@@ -136,7 +136,11 @@ export class Worker {
         }
       }
     };
-    const timer = setInterval(() => void beat(), this.options.heartbeatMs ?? leaseMs / 3);
+    // Frequent enough that a cancel request is noticed promptly, whatever the lease.
+    const timer = setInterval(
+      () => void beat(),
+      this.options.heartbeatMs ?? Math.min(leaseMs / 3, 10_000),
+    );
 
     log.info({ taskId }, "task claimed");
     try {

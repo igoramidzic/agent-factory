@@ -1,0 +1,207 @@
+# Decision log
+
+Decisions made while building the factory, with the reason for each and what was given up. The research behind the architecture is in [research.md](research.md).
+
+## Preferences the requester chose
+
+These four were real preference questions and were asked before building.
+
+| Question               | Answer                                                                                                                                                                 |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Sandbox                | Local OCI containers, driven through the Docker or Podman CLI, behind a sandbox interface. A stronger isolation boundary comes with the move to GCP.                   |
+| GitHub auth            | A personal GitHub token for now, read by the worker from the environment. GitHub App authentication is implemented in the adapter and selected by configuration.       |
+| Demo repository        | A new, private, throwaway repository (a small TypeScript library with lint and tests), registered under two sample TLAs so that repo confirmation can be demonstrated. |
+| Git flow for this repo | Commit as work lands and push straight to `main`. No secrets are committed.                                                                                            |
+
+Everything below was decided without asking.
+
+## Architecture
+
+### 1. PostgreSQL is the system of record and the work queue
+
+**Decision.** Tasks, events, questions, checkpoints and the catalog live in PostgreSQL. The `tasks` table is also the queue: a worker claims the oldest `queued` task with `FOR UPDATE SKIP LOCKED`, takes a lease, and renews it with heartbeats. There is no separate broker.
+
+**Why.** The requirement is that task state is never in a client session and survives any process dying. With one store, "the task is queued" and "the task exists" cannot disagree, and a claim, a status change and its event commit in one transaction. One dependency is also the simplest standard setup locally and on any cloud.
+
+**Trade-off.** A dedicated queue (Redis, Pub/Sub, SQS) scales to higher throughput and has delayed delivery built in. Tasks here take minutes and arrive at human pace, so queue throughput is not the constraint.
+
+### 2. Append-only event log, LISTEN/NOTIFY, and SSE resumable by sequence number
+
+**Decision.** Every step appends a row to `task_events` with a global, increasing `seq`. The API streams events over Server-Sent Events. A stream reads forward from a cursor (`?after=` or `Last-Event-ID`), and a PostgreSQL notification only tells it to read again. Each API process holds one LISTEN connection and fans notices out in memory. The 15-second keep-alive ping also triggers a re-read.
+
+**Why.** A notification carries no data, so a lost or duplicated one cannot lose or duplicate an event; the ping bounds the delay if one is lost. Because the log is the source, "live progress" and "history after reconnecting" are the same code path. SSE works through ordinary HTTP infrastructure and with `fetch`.
+
+**Trade-off.** WebSockets would allow replies on the same connection. Replies are rare and are ordinary POST requests, so a one-way stream is enough.
+
+### 3. A blueprint-style pipeline: deterministic steps in code, agents only where judgment is needed
+
+**Decision.** The pipeline has fixed phases, `resolve -> implement -> review -> publish`. Cloning, planning and running checks, checkpointing, publishing the branch and opening the PR are plain code. Only implementing and reviewing are agent steps.
+
+**Why.** This is the main lesson from Stripe's Minions and similar in-house systems: an agent that is told to "run the tests and open a PR" sometimes does not, or reports that it did. Code that always runs the checks and always reports their real output cannot be talked out of it.
+
+**Trade-off.** A fully agentic loop adapts to unusual repositories without configuration. Here such repositories state their commands in the catalog or in `.agent-factory.yml`.
+
+### 4. A checkpoint is a base SHA plus a binary patch, stored in PostgreSQL
+
+**Decision.** After each author pass the staged diff against the base commit (`git diff --cached --binary`) is saved with the base SHA. When a task waits for a human, the sandbox is destroyed. Whichever worker resumes the task creates a fresh sandbox, clones, and applies the patch.
+
+**Why.** A question can wait for days. Holding a container that long costs money and ties the task to one machine. With the patch in the database, a worker crash, a deploy or a restart loses at most the pass in progress.
+
+**Trade-off.** Untracked build output and installed dependencies are not part of the checkpoint, so setup runs again on resume. Patches are capped at 20 MB.
+
+### 5. The agent loop runs in the worker; the sandbox only executes tool calls
+
+**Decision.** The conversation with the model happens in the worker process. The sandbox receives shell commands and file reads and writes.
+
+**Why.** The model key and the conversation never enter the place where untrusted repository code runs. The same loop works with any sandbox provider, and swapping the model means swapping one adapter rather than a harness installed inside an image.
+
+**Trade-off.** Every tool call is a round trip from worker to container. Running a ready-made agent harness inside the sandbox would give its built-in tools for free, at the cost of putting credentials next to untrusted code and tying the factory to one vendor's harness.
+
+### 6. The write credential never enters a sandbox
+
+**Decision.** The worker reads the changed files out of the sandbox and publishes the branch through the SCM API (on GitHub, the Git Data API: blobs, tree, commit, ref). The clone credential is passed only in the environment of the single clone command and is not written to the container's git configuration. Git hooks are disabled in the workspace.
+
+**Why.** Code under the agent's control, including the repository's own install and test scripts, runs in the sandbox. If a push credential were there, a prompt injection or a malicious dependency could use it.
+
+**Trade-off.** Because the credential is not kept, later fetches are impossible, so the clone is a full clone rather than a partial one. Changes to submodule pointers cannot be expressed as file contents and are skipped, and the PR says so.
+
+### 7. Verification is planned from the base commit and compared against a baseline
+
+**Decision.** The commands come from, in order: the catalog entry for the repo, `.agent-factory.yml` at the base commit, detection from the toolchain. The checks first run on the untouched base commit; a check that fails there is marked as failing on base.
+
+**Why.** Reading the plan from the base commit means a change cannot weaken its own checks. The baseline separates "the change broke this" from "this was already broken", so neither agent wastes rounds on failures that predate the task, and the PR table shows which is which.
+
+**Trade-off.** The baseline run costs one extra run of the checks per task. `AF_VERIFY_BASELINE=false` turns it off.
+
+## Review protocol
+
+### 8. The reviewer starts fresh and never sees the author's conversation
+
+**Decision.** The reviewer gets the task text, the diff, the check results and the open findings. It can read files and run commands in the sandbox but cannot edit. After each review the workspace is reset to the checkpoint.
+
+**Why.** A reviewer that reads the author's reasoning tends to adopt it. Independent context is what makes the review adversarial rather than a second opinion from the same mind. Resetting the workspace means nothing the reviewer ran can leak into the change.
+
+### 9. Structured findings and a ledger decide agreement, not the verdict word
+
+**Decision.** The reviewer submits findings with a severity (`blocker`, `major`, `minor`, `nit`) through a tool with a strict schema. Findings are kept in a ledger across rounds. `blocker` and `major` block. The author must answer each blocking finding as `fixed` or `disputed` with a note, and the reviewer rules on each answer as resolved, conceded or still open. The loop has agreement when no blocking finding is open, whatever the verdict says.
+
+**Why.** "Approve" with open blockers and "request changes" with only nits both happen. Counting findings is checkable; a verdict word is not.
+
+**Details that follow from it.**
+
+- Silence is not assent: a blocking finding the author did not answer stays open.
+- Failing checks become findings raised by the verifier. They close only when the command passes or the requester accepts the failure.
+- Stalemate detection: a finding the author disputes and the reviewer re-affirms escalates immediately rather than burning the remaining rounds.
+- Round limit: 3 by default (`AF_MAX_REVIEW_ROUNDS`), overridable per TLA (`maxReviewRounds`) and per task (`--max-rounds`).
+
+### 10. Unresolved disagreements go to the requester, and the task waits
+
+**Decision.** At a stalemate or the round limit the task asks the requester, showing each disputed finding with both positions. The answer is `fix_all`, `accept_all`, `abandon`, or a decision per finding, optionally with free-text instructions. Ordered fixes go back to the author, followed by one advisory review round that is recorded in the PR but cannot block. If a check that passed on the base commit still fails at the end, the PR is opened as a draft.
+
+**Why.** The requester owns the task and is the right tiebreaker. The advisory round keeps a second pair of eyes on fixes the requester ordered, without reopening an argument the requester already settled.
+
+### 11. Author and reviewer models are configured separately
+
+**Decision.** Both default to `claude-opus-5-5`. `AF_AUTHOR_MODEL` and `AF_REVIEWER_MODEL` set them globally, and `authorModel` and `reviewerModel` set them per TLA.
+
+**Why.** A reviewer on a different model shares fewer blind spots with the author, and some TLAs will want that. It is a cost and preference choice per unit, so it is configuration.
+
+## Repo resolution
+
+### 12. Deterministic rules first; a model only orders the candidates
+
+**Decision.** A request "clearly names" its repo when it gives hints (`--tla`, `--repo`), a slug or URL, `KEY/repo`, or a TLA key in upper case or a TLA name together with a repo name or alias as whole words. Then the task starts without a question. Otherwise the factory ranks candidates (lexical match, then optionally a model ranker) and asks the requester to confirm in one step. A free-text answer that matches nothing produces a fresh list rather than a failure.
+
+**Why.** Starting work in the wrong repository is the expensive mistake, so a model's guess is never enough to start. A rule that either matches or does not is predictable for users.
+
+**Trade-off.** Some requests a person would find obvious still get one confirmation.
+
+## API, auth and tenancy
+
+### 13. One public API; every client is a thin adapter
+
+**Decision.** All clients use the same `/v1` HTTP API. The contract is a set of zod schemas in `packages/core/src/api-contract.ts`; the server validates with them and `@af/client` is typed by them. Questions to the user are generic: a question, options, and optional free text.
+
+**Why.** New clients (Slack, Teams, Antigravity, other agents) should need no server change. A generic question shape means a chat bot can render a repo confirmation and a review escalation with the same code.
+
+### 14. Auth is per-user API tokens behind a port
+
+**Decision.** `AuthProvider` answers one question: who is this request from. The first adapter is bearer tokens, generated by an operator command, shown once, stored as SHA-256 hashes and revocable.
+
+**Why.** Simple and real. Tokens are random 256-bit values, so a fast hash is sufficient. Moving to Okta means adding one adapter that verifies a JWT; routes and clients stay as they are.
+
+### 15. TLA is a first-class concept, and tasks belong to their requester
+
+**Decision.** Repos, members and settings belong to a TLA. A user may submit against a TLA if they are a member, if the TLA allows `any-user`, or if they are an admin. Tasks are visible only to their requester: another user's task id returns 404, the same as an unknown id. Being an admin widens the catalog, not access to other people's tasks.
+
+**Why.** 404 rather than 403 avoids confirming that a task id exists.
+
+### 16. The catalog is a YAML file synced into PostgreSQL
+
+**Decision.** TLAs, repos and members are declared in `config/factory.yaml` and loaded into the database at API start or with `admin sync`. The sync is idempotent. Entries removed from the file are deactivated, never deleted.
+
+**Why.** Adding a TLA is a reviewed change to a file, not code and not a manual database edit. Deactivating keeps old tasks pointing at valid rows.
+
+**Trade-off.** There is no API for editing the catalog. That is deliberate for now: the file is the single source.
+
+### 17. One config layer: environment variables plus one YAML file
+
+**Decision.** `packages/core/src/config.ts` parses the environment with a schema and loads the catalog. No other application code reads `process.env`, and no cloud resource name appears in code. Locally a `.env` file is loaded; variables already set take precedence.
+
+**Why.** Production configuration will come from a separate `gcp-resources` repository. Everything it needs to provide is one list of variables. See [gcp-migration.md](gcp-migration.md).
+
+## Model adapter
+
+### 18. Anthropic adapter choices
+
+**Decision.**
+
+- Requests are streamed and collected with `finalMessage()`, so long turns do not hit HTTP timeouts.
+- Thinking is left adaptive (the current models reject an explicit budget); depth is set with the effort parameter (`AF_MODEL_EFFORT`, default `high`).
+- Tool choice is never forced, because current models reject forced tool use. The agent loop steers through the prompt, checks that the finish tool was called, and nudges up to twice if it was not.
+- Tools are declared strict. JSON Schema keywords that strict mode does not support (numeric and length bounds, patterns) are stripped before sending and enforced client-side by validating every tool input against its zod schema.
+- Tool inputs stream eagerly, so large file bodies arrive as they are generated; a response whose stream cannot be parsed is re-issued a bounded number of times.
+- Prompt caching is on. The loop's history is append-only, which is the shape caching needs, and provider blocks (including thinking) are replayed unchanged.
+- **Server-side refusal fallback is enabled by default.** If a safety classifier declines a request, the API re-runs it on its default fallback model within the same call. To turn it off, construct the adapter with `createAnthropicModel({ refusalFallback: false })` in `apps/worker/src/providers.ts`.
+
+**Why.** These follow the current Messages API. The fallback keeps a task from failing on a false-positive refusal; it is called out here because it means a response can occasionally come from a different model than the one configured. The adapter reports the model that actually served each response, and each review round records it.
+
+## Runtime
+
+### 19. Worker shutdown requeues; crashes are covered by lease expiry
+
+**Decision.** On SIGTERM a worker stops claiming, interrupts its running tasks and puts them back in the queue. A worker that dies without warning stops sending heartbeats; when its lease expires any worker requeues the task and counts an attempt, and after `AF_WORKER_MAX_ATTEMPTS` the task fails. A cancel request reaches a running task at its next heartbeat. Containers left behind by a dead worker are removed by a periodic sweep.
+
+**Why.** Deploys should not cost users their tasks, and no single process should be able to strand one.
+
+### 20. Packages export TypeScript source; services run with tsx
+
+**Decision.** Workspace packages point their `exports` at `src/*.ts`. The API and worker run with `tsx`, in development and in the container image. Only the CLI and the MCP server are bundled (with tsup), because they are distributed to users' machines.
+
+**Why.** No build order to maintain, no stale `dist` directories, and typecheck, tests and runtime all see the same files.
+
+**Trade-off.** Slightly slower service start, and the image carries dev dependencies.
+
+### 21. TypeScript is pinned to 6.0
+
+**Decision.** `typescript` is pinned to `~6.0.3`.
+
+**Why.** typescript-eslint's supported range ends below 6.1, and type-checked lint rules (such as no floating promises) are worth more here than the newest compiler.
+
+### 22. Database tests run against a real PostgreSQL
+
+**Decision.** Store, API, worker and end-to-end tests each create a throwaway database on the server named by `TEST_DATABASE_URL`. They are skipped without it; CI sets `REQUIRE_DB_TESTS` so that a missing database fails the run. The outside systems (model, SCM, sandbox) have test doubles in `@af/core/testing`; the container adapter has its own integration tests against a real runtime.
+
+**Why.** The queue, the leases and LISTEN/NOTIFY are PostgreSQL behaviour. A mock would test the mock.
+
+## Known limitations
+
+- **Container isolation is weaker than a microVM.** Sandboxes are ordinary containers sharing the host kernel. gVisor or a microVM boundary is planned with the move to GCP.
+- **No fencing of a worker that lost its lease.** Such a worker is told to stop at its next heartbeat, but the store does not reject a late write from it.
+- **Full clones.** Large repositories clone slowly, because the clone credential is deliberately not kept for later fetches.
+- **A personal GitHub token cannot request the PR author as reviewer.** With a personal token the requester is the author, so the PR stays unassigned. A GitHub App fixes this.
+- **Sandbox network is open by default.** Dependency installs need it. An egress allowlist is a deployment concern and is not implemented here.
+- **The local worker image runs as root.** It talks to the host's container socket, which is root-owned. A Kubernetes sandbox adapter needs neither the socket nor root.
+- **No rate limits or quotas per TLA or per user.**
+- **No web UI.** The CLI and the MCP server are the clients.
+- **The catalog has no edit API.** It changes by editing the file and syncing.

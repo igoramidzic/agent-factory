@@ -1,0 +1,357 @@
+# Agent Factory
+
+A service where engineers hand coding tasks to background agents. A task is a sentence in plain language; the factory finds the repository, makes the change in an isolated sandbox, runs the repository's lint and tests, puts the change through an adversarial review by a second agent, and opens a pull request. It serves many organisational units (TLAs, three-letter-acronym teams), each with its own repositories, members and settings.
+
+```
+  CLI        MCP server        (later: Slack, Teams, Antigravity, other agents)
+    \            /
+     \          /   thin adapters over @af/client
+      v        v
+  +---------------------+        +--------------------------------------+
+  | Public API (/v1)    | <----> | PostgreSQL                           |
+  | Fastify, token auth |        | tasks, event log, questions,         |
+  | SSE event streams   |        | checkpoints, catalog, work queue     |
+  +---------------------+        +--------------------------------------+
+                                        ^
+                                        | claim with lease, heartbeat
+                                 +------+-------+
+                                 | Worker       |
+                                 +------+-------+
+                                        |
+            resolve -> implement -> review -> publish        (the pipeline)
+                |          |           |          |
+                v          v           v          v
+            +--------------------------------------------+
+            | Ports                                      |
+            |  SCM      -> GitHub (token or GitHub App)  |
+            |  Model    -> Anthropic                     |
+            |  Sandbox  -> OCI containers (Docker/Podman)|
+            |  Auth     -> per-user API tokens           |
+            +--------------------------------------------+
+```
+
+Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
+
+Background reading: [research](docs/research.md), [decision log](docs/decisions.md), [GCP migration](docs/gcp-migration.md).
+
+## Repository layout
+
+| Path                       | What it is                                                                                                                    |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`                 | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                 |
+| `apps/worker`              | Claims tasks from PostgreSQL and runs the pipeline. The only place that wires adapters to ports.                              |
+| `apps/cli`                 | The `af` command line client.                                                                                                 |
+| `apps/mcp-server`          | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                              |
+| `packages/core`            | Domain model, ports, API contract, config layer, agent loop, repo resolution, review protocol, pipeline. No I/O dependencies. |
+| `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                    |
+| `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                        |
+| `packages/scm-github`      | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                    |
+| `packages/model-anthropic` | Model port on the Anthropic Messages API.                                                                                     |
+| `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                          |
+| `config/`                  | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.              |
+| `deploy/docker/`           | One Dockerfile with `api` and `worker` targets.                                                                               |
+
+## Local setup
+
+Prerequisites:
+
+- Node.js 24 and pnpm (`corepack enable` picks up the version pinned in `package.json`)
+- Docker or Podman
+- A GitHub token that can read the target repositories and open pull requests (`gh auth token` works)
+- An Anthropic API key
+
+1. Install dependencies.
+
+   ```sh
+   pnpm install
+   ```
+
+2. Start PostgreSQL.
+
+   ```sh
+   docker compose up -d postgres
+   ```
+
+   With Podman and no compose plugin, the equivalent is:
+
+   ```sh
+   podman run -d --name af-postgres -e POSTGRES_USER=af -e POSTGRES_PASSWORD=af -e POSTGRES_DB=agent_factory -p 5432:5432 docker.io/library/postgres:17
+   ```
+
+3. Create the environment file and fill in the two secrets, `ANTHROPIC_API_KEY` and `GITHUB_TOKEN`.
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   When using Podman, also set `AF_SANDBOX_RUNTIME=podman` and a fully qualified image, for example `AF_SANDBOX_IMAGE=docker.io/library/node:24-bookworm`.
+
+4. Create the catalog and edit it: your TLAs, their repositories, and the people who may submit tasks.
+
+   ```sh
+   cp config/factory.example.yaml config/factory.yaml
+   ```
+
+5. Start the API. On start it applies database migrations and loads the catalog file into PostgreSQL.
+
+   ```sh
+   pnpm dev:api
+   ```
+
+6. Start a worker in a second terminal.
+
+   ```sh
+   pnpm dev:worker
+   ```
+
+7. Create an API token. Users listed in the catalog file already exist after step 5, so this is usually all that is needed:
+
+   ```sh
+   pnpm admin token create ada@example.com
+   ```
+
+   The token is printed once and only its SHA-256 is stored. For a person who is not in the catalog file, create the user first:
+
+   ```sh
+   pnpm admin user add grace@example.com --name "Grace Hopper" --github grace-h
+   ```
+
+8. Log in with the CLI. This checks the token against the API and saves it to `~/.config/agent-factory/config.json`.
+
+   ```sh
+   pnpm af login --token <token>
+   ```
+
+   The API URL defaults to `http://127.0.0.1:8080`; pass `--url` for another one. `AF_API_URL` and `AF_API_TOKEN` in the environment override the saved file. The token can also be piped on stdin instead of passed as a flag.
+
+9. Use it.
+
+   ```sh
+   pnpm af repos
+   pnpm af submit "In PAY/ledger, round half-cents up instead of down and add a test"
+   pnpm af list
+   pnpm af status <id>
+   pnpm af watch <id>
+   pnpm af reply <id> 1
+   pnpm af cancel <id>
+   ```
+
+   A task id can be shortened to any unique prefix of six or more characters.
+
+### CLI reference
+
+| Command                  | What it does                                                                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                       |
+| `af whoami`              | Show the authenticated user.                                                                                                                          |
+| `af repos`               | List the TLAs and repos you may submit to.                                                                                                            |
+| `af submit <text...>`    | Create a task and follow it. `--tla`, `--repo`, `--base <branch>`, `--max-rounds <n>`, `--no-watch`.                                                  |
+| `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                      |
+| `af status <id>`         | One task, with any pending question and the PR link.                                                                                                  |
+| `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                              |
+| `af reply <id> [answer]` | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`. |
+| `af cancel <id>`         | Cancel a task.                                                                                                                                        |
+
+`whoami`, `repos`, `list` and `status` take `--json`.
+
+### Operator commands
+
+These talk to the database directly and run where the database credentials are.
+
+```sh
+pnpm admin migrate                          # apply pending migrations
+pnpm admin sync                             # load the catalog file into the database
+pnpm admin user add <email> [--name N] [--admin] [--github LOGIN]
+pnpm admin token create <email> [--name LABEL]
+pnpm admin token revoke <email>
+```
+
+## The life of a task
+
+1. **Intake.** A client posts the request text to `POST /v1/tasks`. The task is stored as `queued` and the call returns immediately. Every later step appends to the task's event log, which clients read as a list or as a live stream.
+
+2. **Repo resolution.** The factory can see every repository in every TLA the requester may use. If the request clearly names the TLA and the repo (`--tla`/`--repo` hints, a slug or URL, `PAY/ledger`, or the TLA key or name together with a repo name or alias), it starts straight away. Otherwise the task moves to `awaiting_input` with a ranked list of candidates, and the requester confirms in one step: `af reply <id> 1`, or `af reply <id> PAY/ledger`.
+
+3. **Execution.** The worker creates a fresh container, clones the repository at the base branch, and reads the verification plan from the base commit. The author agent edits files and runs commands in the container through tools; the agent loop itself runs in the worker. When the author says it is done, the pipeline (not the agent) runs the repository's checks and reports what they printed. Checks that already fail on the base commit are marked as such and do not count against the change.
+
+4. **Adversarial review.** A separate reviewer agent starts with a fresh context: it gets the task, the diff and the check results, never the author's conversation. It can read files and run commands, and returns structured findings with a severity. `blocker` and `major` findings block; `minor` and `nit` do not. The author must answer each blocking finding by fixing it or disputing it with a reason, and the reviewer rules on each answer in the next round. A ledger of findings decides whether there is agreement, not the reviewer's verdict word. The loop ends when no blocking finding is open, when the two sides are deadlocked on a finding, or at the round limit (3 by default; configurable per TLA and per task).
+
+5. **Escalation.** Unresolved disagreements go to the requester and the task waits in `awaiting_input`. Nothing is held while it waits: the change is stored as a patch in PostgreSQL and the container is destroyed. The requester sees each disputed finding with both positions and answers with one of:
+
+   ```sh
+   pnpm af reply <id> --fix-all                 # side with the reviewer on everything
+   pnpm af reply <id> --accept-all              # side with the author on everything
+   pnpm af reply <id> --fix R1-F1 --accept R2-F1 --note "keep the public signature"
+   pnpm af reply <id> --abandon                 # cancel, open no PR
+   ```
+
+   Ordered fixes go back to the author, followed by one advisory review round that is recorded but cannot block.
+
+6. **Pull request.** The worker publishes the branch through the SCM API and opens a pull request whose body contains the summary, the verification results, the review discussion round by round, the requester's decisions, and any points left open for the human reviewer. If a check that passed on the base commit still fails, the PR is opened as a draft. The requester is requested as reviewer when the SCM allows it. GitHub does not allow requesting a review from the PR's author, so with a personal token (where the requester is the author) the PR stays unassigned; with a GitHub App the author is the app and the request succeeds.
+
+**Disconnect and reconnect.** No client holds task state. Kill the terminal, open another one, and `af list` shows every task you own with its status; `af status <id>` shows a pending question; `af watch <id>` replays the recent history and resumes the live stream. The stream is resumable by event sequence number (`?after=` or `Last-Event-ID`).
+
+**Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist.
+
+## Using it from Claude Code (MCP)
+
+```sh
+claude mcp add agent-factory \
+  --env AF_API_URL=http://127.0.0.1:8080 \
+  --env AF_API_TOKEN=<your token> \
+  -- pnpm --dir /path/to/agent-factory --filter @af/mcp-server start
+```
+
+After `af login` the `--env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `cancel_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
+
+## Configuration
+
+There are two layers, and nothing outside the config layer in `packages/core/src/config.ts` reads the environment.
+
+### Environment variables: infrastructure, secrets, limits
+
+`.env.example` lists all of them with their defaults. Locally they come from `.env` (the nearest one above the working directory); variables already set in the environment win, so in a deployed environment the file is not needed.
+
+| Variable                                                     | Default                                         | Meaning                                                                     |
+| ------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`                                          | none                                            | Model key. Stays in the worker process.                                     |
+| `GITHUB_TOKEN`                                               | none                                            | GitHub credential when `AF_SCM_GITHUB_AUTH=token`. Stays in the worker.     |
+| `DATABASE_URL`                                               | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                      |
+| `AF_API_HOST`, `AF_API_PORT`                                 | `127.0.0.1`, `8080`                             | Where the API listens.                                                      |
+| `AF_CONFIG_PATH`                                             | `config/factory.yaml`                           | The catalog file.                                                           |
+| `AF_AUTO_MIGRATE`                                            | `true`                                          | Apply migrations and sync the catalog when the API starts.                  |
+| `AF_AUTH_PROVIDER`                                           | `token`                                         | Which auth adapter the API uses.                                            |
+| `AF_MODEL_PROVIDER`                                          | `anthropic`                                     | Which model adapter the worker uses.                                        |
+| `AF_SANDBOX_PROVIDER`                                        | `docker`                                        | Which sandbox adapter the worker uses.                                      |
+| `AF_SCM_GITHUB_AUTH`                                         | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`. |
+| `AF_SCM_GITHUB_MODE`                                         | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.           |
+| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`  | `claude-opus-5-5`                               | Model per role.                                                             |
+| `AF_MODEL_EFFORT`                                            | `high`                                          | `low`, `medium` or `high`.                                                  |
+| `AF_SANDBOX_RUNTIME`                                         | `docker`                                        | The container CLI: `docker` or `podman`.                                    |
+| `AF_SANDBOX_IMAGE`                                           | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                    |
+| `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS` | `bridge`, `3g`, `2`                             | Container limits.                                                           |
+| `AF_WORKER_CONCURRENCY`                                      | `2`                                             | Tasks one worker runs at once.                                              |
+| `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`          | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.               |
+| `AF_MAX_REVIEW_ROUNDS`                                       | `3`                                             | Review rounds before disagreements go to the requester.                     |
+| `AF_MAX_CHECK_FIX_ATTEMPTS`                                  | `2`                                             | Author passes spent on failing checks before the reviewer sees the change.  |
+| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`            | `900`, `true`                                   | Check timeout; whether checks also run on the base commit.                  |
+| `AF_BRANCH_PREFIX`                                           | `agent-factory/`                                | Prefix of the branches the factory creates.                                 |
+
+### The catalog: TLAs, repos, members
+
+`config/factory.yaml` describes the organisation. Adding a TLA, a repository or a member is an edit to this file, never code. The API loads it at start, and `pnpm admin sync` does the same on demand. Entries removed from the file are deactivated, not deleted, so history that refers to them stays intact.
+
+```yaml
+users:
+  - email: ada@example.com
+    name: Ada Lovelace
+    scm:
+      github: ada-l # used to request her as PR reviewer
+
+tlas:
+  - key: PAY # exactly three upper-case letters
+    name: Payments
+    members: [ada@example.com]
+    maxReviewRounds: 4 # optional per-TLA overrides
+    repos:
+      - name: ledger # people say "PAY/ledger"
+        slug: acme/ledger
+        aliases: [books]
+        verify: ["pnpm lint", "pnpm test"] # optional
+```
+
+Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sandboxImage`, and `submission` (`members`, the default, or `any-user`). Per repo: `aliases`, `defaultBranch`, `setup`, `verify`, `sandboxImage`, `readOnly`. Users marked `admin: true` may submit against every TLA. See `config/factory.example.yaml` for a commented example.
+
+### Per-repository checks: `.agent-factory.yml`
+
+A repository can state how it is prepared and verified:
+
+```yaml
+setup:
+  - npm ci
+verify:
+  - npm run lint
+  - npm test
+```
+
+The order of precedence is: `setup`/`verify` in the catalog, then this file, then detection from the toolchain (`package.json` scripts named `lint`, `typecheck` and `test`; Go; Cargo; pytest; a Makefile). The file is read from the base commit, so a change cannot weaken its own checks.
+
+## Security model
+
+- The SCM write credential never enters a sandbox. The worker reads the changed files out of the container and publishes the branch through the SCM API.
+- The model key never enters a sandbox. The agent loop runs in the worker; the container only executes the tool calls.
+- The clone credential is passed only in the environment of the single `git clone` command, not written to the container's git config. Git hooks are disabled in the workspace.
+- The verification plan comes from the base commit, and the pipeline runs the checks itself rather than trusting the agent's account of them.
+- Sandboxes are ephemeral: one container per run, destroyed when the run ends or waits on a human.
+- Users see and control only their own tasks. TLA membership decides which repositories a user can target.
+- API tokens are shown once and stored as SHA-256 hashes.
+
+Container isolation is weaker than a microVM. See the known limitations in [docs/decisions.md](docs/decisions.md).
+
+## Extending
+
+The core depends on four ports and knows no vendor. Each adapter is its own package, and the wiring lives in two files: `apps/worker/src/providers.ts` and `apps/api/src/auth.ts`.
+
+### Add an SCM adapter (for example GitLab)
+
+1. Create `packages/scm-gitlab` and implement `ScmProvider` from `packages/core/src/ports/scm.ts`: `getRepo`, `getBranchHead`, `getCloneAccess`, `publishBranch` (create a commit on a new branch from a list of file changes), `openPullRequest`, `requestReviewers`, and the `canWrite` flag.
+2. Register it in `createScmRegistry` in `apps/worker/src/providers.ts` by adding a `gitlab` entry to the factories map. Add its settings to the env schema in `packages/core/src/config.ts`.
+3. In the catalog, set `scmProvider: gitlab` on a TLA, or as `defaults.scmProvider`, and add each user's login under `scm.gitlab`.
+
+Providers are created on first use, so a deployment with one GitLab TLA does not need GitHub credentials for it.
+
+### Add a model adapter (for example Gemini)
+
+1. Create `packages/model-gemini` and implement `ModelProvider` from `packages/core/src/ports/model.ts`: one method, `generate(request)`, taking a system prompt, messages, tool specs and an effort level, and returning content blocks, a stop reason and token usage.
+2. Map the neutral content blocks (`text`, `tool_call`, `tool_result`) to the provider's format. Blocks that only mean something to the provider (reasoning, signatures) go back as `opaque` blocks, and a `raw` field on text and tool-call blocks lets the adapter replay its own output unchanged. Blocks from another provider are dropped.
+3. Register it in `createModelProvider` in `apps/worker/src/providers.ts`, select it with `AF_MODEL_PROVIDER`, and set the model names with `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL` and `AF_RESOLVER_MODEL`.
+
+### Add a sandbox provider
+
+Implement `SandboxProvider` from `packages/core/src/ports/sandbox.ts` (`create` returns a `Sandbox` with `exec`, `readFile`, `writeFile`, `destroy`) and register it in `createSandboxRuntime` in `apps/worker/src/providers.ts`, together with a cleanup function for sandboxes left behind by crashed workers. Select it with `AF_SANDBOX_PROVIDER`.
+
+### Add an auth provider (for example Okta)
+
+Implement `AuthProvider` from `packages/core/src/ports/auth.ts`: one method that takes the request's `Authorization` header and returns a `Principal` or null. An Okta adapter verifies the bearer JWT against Okta's keys and maps its claims to a user. Register it in `createAuthProvider` in `apps/api/src/auth.ts` and select it with `AF_AUTH_PROVIDER`. The API routes do not change.
+
+### Add a client (Slack, Teams, Antigravity, another agent)
+
+A client is a thin adapter over `@af/client`; the contract it speaks is `packages/core/src/api-contract.ts`. A chat bot does this:
+
+1. Map the chat user to a factory identity and call the API as that user.
+2. On a mention, `POST /v1/tasks` with the message text.
+3. Follow the task with `followTask` from `@af/client` (the SSE stream) and post progress to the thread.
+4. When the task stops in `awaiting_input`, render `pendingInput.question` and `pendingInput.options`. Questions are deliberately generic (a question, options, optional free text), so the bot does not need to know what kind of question it is.
+5. Send the user's answer with `POST /v1/tasks/:id/reply`.
+6. When the task completes, post the PR link from `result`.
+
+The CLI (`apps/cli`) and the MCP server (`apps/mcp-server`) are the two worked examples.
+
+## Development
+
+```sh
+pnpm check          # format check, lint, typecheck, tests
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build          # bundles the CLI and the MCP server
+pnpm format
+```
+
+Database integration tests (the store, the API, the worker loop, and an in-process end-to-end run of API, worker and pipeline) need a PostgreSQL server. Each test file creates and drops its own database on it:
+
+```sh
+TEST_DATABASE_URL=postgres://af:af@localhost:5432/agent_factory pnpm test
+```
+
+Without `TEST_DATABASE_URL` those tests are skipped. CI sets `REQUIRE_DB_TESTS=1`, which turns a missing database into a failure instead of a skip.
+
+The container sandbox adapter has integration tests that run against a real runtime:
+
+```sh
+AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
+```
+
+CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck, tests (with PostgreSQL and Docker) and build on every push to `main` and on every pull request.
+
+Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`.
