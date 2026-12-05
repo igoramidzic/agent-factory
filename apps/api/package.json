@@ -1,0 +1,29 @@
+{
+  "name": "@af/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/app.ts",
+    "./auth": "./src/auth.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "admin": "tsx src/admin.ts"
+  },
+  "dependencies": {
+    "@af/core": "workspace:*",
+    "@af/db": "workspace:*",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "@af/client": "workspace:*"
+  }
+}

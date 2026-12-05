@@ -1,0 +1,346 @@
+/**
+ * The whole service in one process: the public API, a worker and the real
+ * pipeline over PostgreSQL. Only the three outside systems are doubles (a scripted
+ * model, a local-directory sandbox, an SCM backed by a local git repository), so
+ * this covers everything a client can observe.
+ */
+
+import type { AddressInfo } from "node:net";
+import { buildApp } from "@af/api";
+import { createTokenAuth, generateToken, hashToken } from "@af/api/auth";
+import { createClient, followTask, type AgentFactoryClient } from "@af/client";
+import { runTask, type EventDto, type FactoryConfig, type PipelineConfig } from "@af/core";
+import {
+  FakeScm,
+  LocalSandboxProvider,
+  ScriptedModel,
+  createGitFixture,
+  type AgentKind,
+  type GitFixture,
+  type ScriptedTurn,
+} from "@af/core/testing";
+import { syncCatalog } from "@af/db";
+import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Worker } from "../src/worker";
+
+const catalog: FactoryConfig = {
+  version: 1,
+  defaults: { scmProvider: "github" },
+  users: [
+    { email: "dev@example.com", name: "Dev", admin: false, scm: { github: "dev-login" } },
+    { email: "other@example.com", name: "Other", admin: false, scm: {} },
+  ],
+  tlas: [
+    {
+      key: "PAY",
+      name: "Payments",
+      description: "",
+      submission: "members",
+      members: ["dev@example.com"],
+      repos: [
+        {
+          name: "greeter",
+          slug: "acme/greeter",
+          description: "Greeting service",
+          aliases: [],
+          readOnly: false,
+        },
+      ],
+    },
+    {
+      key: "OPS",
+      name: "Operations",
+      description: "",
+      submission: "members",
+      members: ["dev@example.com"],
+      repos: [
+        {
+          name: "runbooks",
+          slug: "acme/runbooks",
+          description: "On-call docs",
+          aliases: [],
+          readOnly: false,
+        },
+      ],
+    },
+  ],
+};
+
+const pipeline: PipelineConfig = {
+  authorModel: "author-model",
+  reviewerModel: "reviewer-model",
+  resolverModel: "resolver-model",
+  effort: "low",
+  maxReviewRounds: 3,
+  maxCheckFixAttempts: 2,
+  authorMaxTurns: 10,
+  reviewerMaxTurns: 10,
+  verifyTimeoutMs: 30_000,
+  baselineVerify: true,
+  branchPrefix: "agent-factory/",
+  sandboxImage: "unused",
+};
+
+const write = (path: string, content: string) => ({ tool: "write_file", input: { path, content } });
+const submitWork = (
+  title: string,
+  responses: { finding_id: string; action: "fixed" | "disputed"; note: string }[] = [],
+) => ({
+  tool: "submit_work",
+  input: { title, summary: `Summary of ${title}`, testing: "ran checks", responses },
+});
+const review = (
+  verdict: "approve" | "request_changes",
+  findings: { severity: string; title: string }[] = [],
+  prior: { id: string; status: "resolved" | "conceded" | "still_open"; note: string }[] = [],
+) => ({
+  tool: "submit_review",
+  input: {
+    verdict,
+    summary: verdict === "approve" ? "Looks right." : "Not yet.",
+    findings: findings.map((finding) => ({
+      ...finding,
+      detail: "Evidence here.",
+      file: "greet.txt",
+      line: 1,
+      suggestion: null,
+    })),
+    prior_findings: prior,
+  },
+});
+
+describe.skipIf(!hasTestDatabase)("service end to end", () => {
+  let db: TestDatabase;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let worker: Worker;
+  let fixture: GitFixture;
+  let scm: FakeScm;
+  let sandboxes: LocalSandboxProvider;
+  let baseUrl: string;
+  let token: string;
+  let otherToken: string;
+  let script: (agent: AgentKind, run: number) => ScriptedTurn[] = () => [];
+
+  async function tokenFor(email: string): Promise<string> {
+    const user = await db.store.findUserByEmail(email);
+    const value = generateToken();
+    await db.store.createApiToken({ userId: user!.id, name: "e2e", tokenHash: hashToken(value) });
+    return value;
+  }
+
+  /** A fresh client each time: nothing a session holds matters to the server. */
+  const connect = (as = token): AgentFactoryClient => createClient({ baseUrl, token: as });
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    await syncCatalog(db.pool, catalog, { scmProvider: "github" });
+    fixture = await createGitFixture({
+      "greet.txt": "hello\n",
+      ".agent-factory.yml": 'verify:\n  - "! grep -q broken greet.txt"\n',
+    });
+    scm = new FakeScm({ "acme/greeter": fixture });
+    sandboxes = new LocalSandboxProvider();
+
+    app = await buildApp({ store: db.store, auth: createTokenAuth(db.store) });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    token = await tokenFor("dev@example.com");
+    otherToken = await tokenFor("other@example.com");
+
+    const deps = {
+      store: db.store,
+      scm,
+      sandboxes,
+      config: pipeline,
+      model: new ScriptedModel((agent, run) => script(agent, run)),
+    };
+    worker = new Worker({
+      store: db.store,
+      run: (taskId, signal) => runTask(deps, taskId, { signal }),
+      workerId: "e2e-worker",
+      concurrency: 1,
+      leaseMs: 30_000,
+      maxAttempts: 3,
+      log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    });
+    await worker.start();
+  });
+
+  afterAll(async () => {
+    await worker.stop();
+    await app.close();
+    await Promise.all(sandboxes.created.map((sandbox) => sandbox.destroy()));
+    await fixture.cleanup();
+    await db.cleanup();
+  });
+
+  it("confirms the repo, survives a disconnect, and ends in a reviewed pull request", async () => {
+    script = (agent) => {
+      if (agent === "resolver") {
+        return [
+          [
+            {
+              tool: "rank_repositories",
+              input: { candidates: [{ tla: "PAY", repo: "greeter", reason: "owns the greeting" }] },
+            },
+          ],
+        ];
+      }
+      return agent === "author"
+        ? [
+            [{ text: "Editing the greeting." }, write("greet.txt", "hi there\n")],
+            [submitWork("Friendlier greeting")],
+          ]
+        : [[review("approve")]];
+    };
+
+    // Session one: submit, watch until the task needs an answer, then vanish.
+    const first = connect();
+    const submitted = await first.createTask({ prompt: "make the greeting friendlier" });
+    const before: EventDto[] = [];
+    const waiting = await followTask(first, submitted.id, {
+      onEvent: (event) => before.push(event),
+    });
+    expect(waiting.status).toBe("awaiting_input");
+    expect(waiting.pendingInput).toMatchObject({ kind: "repo_confirmation" });
+    expect(waiting.pendingInput!.options[0]).toMatchObject({ id: "1", label: "PAY/greeter" });
+    expect(scm.pullRequests).toHaveLength(0);
+
+    // Session two knows nothing but the token: it finds the task and its question.
+    const second = connect();
+    const mine = await second.listTasks({ status: "awaiting_input" });
+    expect(mine.tasks.map((task) => task.id)).toEqual([submitted.id]);
+    expect((await second.getTask(submitted.id)).pendingInput!.question).toContain("PAY/greeter");
+
+    // Nobody else can see it, answer it or stop it.
+    const stranger = connect(otherToken);
+    expect((await stranger.listTasks()).tasks).toEqual([]);
+    await expect(stranger.reply(submitted.id, { choice: "1" })).rejects.toMatchObject({
+      status: 404,
+    });
+
+    await second.reply(submitted.id, { choice: "1" });
+    const lastSeen = before.at(-1)!.seq;
+    const after: EventDto[] = [];
+    const done = await followTask(second, submitted.id, {
+      after: lastSeen,
+      onEvent: (event) => after.push(event),
+    });
+
+    expect(done).toMatchObject({
+      status: "completed",
+      phase: "done",
+      tla: "PAY",
+      repo: "greeter",
+      repoSlug: "acme/greeter",
+      title: "Friendlier greeting",
+      reviewRounds: 1,
+      pendingInput: null,
+    });
+    expect(done.result).toMatchObject({
+      kind: "pull_request",
+      draft: false,
+      reviewerRequested: "dev-login",
+    });
+
+    // The resumed stream starts exactly where the first one stopped.
+    expect(after.every((event) => event.seq > lastSeen)).toBe(true);
+    const types = [...before, ...after].map((event) => event.type);
+    for (const expected of [
+      "task.created",
+      "input.requested",
+      "input.answered",
+      "repo.resolved",
+      "agent.message",
+      "agent.tool",
+      "verify.result",
+      "review.round",
+      "pr.opened",
+      "task.completed",
+    ]) {
+      expect(types).toContain(expected);
+    }
+    const round = after.find((event) => event.type === "review.round")!;
+    expect(round.payload).toMatchObject({ round: 1, verdict: "approve", outcome: "agreed" });
+
+    const pr = scm.pullRequests.at(-1)!.input;
+    expect(pr.title).toBe("Friendlier greeting");
+    expect(pr.body).toContain("agreed after 1 round");
+    expect(scm.reviewRequests.at(-1)!.logins).toEqual(["dev-login"]);
+    // History stays readable after the fact, from any session.
+    const history = await connect().listEvents(submitted.id);
+    expect(history.events.length).toBe(before.length + after.length);
+  });
+
+  it("escalates a deadlocked review to the requester and records their decision in the PR", async () => {
+    const opened = scm.pullRequests.length;
+    script = (agent, run) => {
+      // Runs are counted across the whole suite; this scenario's own first run of
+      // each agent is the one whose conversation starts without prior findings.
+      const firstRun = run === 2;
+      if (agent === "author") {
+        return firstRun
+          ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]]
+          : [
+              [
+                submitWork("Say hi", [
+                  {
+                    finding_id: "R1-F1",
+                    action: "disputed",
+                    note: "The task asked for exactly 'hi'.",
+                  },
+                ]),
+              ],
+            ];
+      }
+      return firstRun
+        ? [[review("request_changes", [{ severity: "major", title: "Should say hello instead" }])]]
+        : [
+            [
+              review(
+                "request_changes",
+                [],
+                [{ id: "R1-F1", status: "still_open", note: "Hello is better." }],
+              ),
+            ],
+          ];
+    };
+
+    const client = connect();
+    const submitted = await client.createTask({ prompt: "In PAY/greeter, say hi" });
+    const waiting = await followTask(client, submitted.id, { onEvent: () => undefined });
+    expect(waiting.status).toBe("awaiting_input");
+    expect(waiting.pendingInput).toMatchObject({ kind: "escalation" });
+    expect(waiting.pendingInput!.question).toContain("The task asked for exactly 'hi'.");
+    expect(waiting.reviewRounds).toBe(2);
+    expect(scm.pullRequests).toHaveLength(opened);
+
+    await expect(
+      client.reply(submitted.id, { decisions: [{ findingId: "nope", decision: "accept" }] }),
+    ).rejects.toMatchObject({ status: 422 });
+    await client.reply(submitted.id, {
+      decisions: [{ findingId: "R1-F1", decision: "accept", note: "hi is what I want" }],
+    });
+    const done = await followTask(connect(), submitted.id, { onEvent: () => undefined });
+
+    expect(done.status).toBe("completed");
+    expect(done.result).toMatchObject({ kind: "pull_request" });
+    const body = scm.pullRequests.at(-1)!.input.body;
+    expect(body).toContain("Escalated to the requester");
+    expect(body).toContain("hi is what I want");
+  });
+
+  it("cancels a task that is waiting for an answer", async () => {
+    script = () => [[{ tool: "rank_repositories", input: { candidates: [] } }]];
+    const client = connect();
+    const submitted = await client.createTask({ prompt: "do something somewhere" });
+    const waiting = await followTask(client, submitted.id, { onEvent: () => undefined });
+    expect(waiting.status).toBe("awaiting_input");
+
+    const cancelled = await client.cancel(submitted.id);
+    expect(cancelled).toMatchObject({ status: "cancelled", pendingInput: null });
+    const types = (await client.listEvents(submitted.id)).events.map((event) => event.type);
+    expect(types.at(-1)).toBe("task.cancelled");
+  });
+});

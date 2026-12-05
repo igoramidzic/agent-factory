@@ -1,0 +1,161 @@
+/**
+ * The work loop. PostgreSQL is the queue: a worker claims a task with a lease,
+ * keeps the lease alive while the pipeline runs, and lets go when the pipeline
+ * stops. Workers hold no state of their own, so any number can run, and one that
+ * dies is covered by lease expiry.
+ */
+
+import { CANCEL_REASON, errorMessage, type RunOutcome, type TaskStore } from "@af/core";
+
+export const SHUTDOWN_REASON = "shutdown";
+export const LEASE_LOST_REASON = "lease_lost";
+
+export interface WorkerLogger {
+  info(fields: object, message: string): void;
+  warn(fields: object, message: string): void;
+  error(fields: object, message: string): void;
+}
+
+export interface WorkerOptions {
+  store: TaskStore;
+  /** Runs the pipeline for one task until it finishes, waits on a human, or is aborted. */
+  run(taskId: string, signal: AbortSignal): Promise<RunOutcome>;
+  workerId: string;
+  concurrency: number;
+  leaseMs: number;
+  maxAttempts: number;
+  log: WorkerLogger;
+  /** Fallback poll for new work; notifications make the common case immediate. */
+  pollMs?: number;
+  heartbeatMs?: number;
+  /** How often expired leases are recovered. */
+  recoverMs?: number;
+}
+
+export class Worker {
+  private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private timers: NodeJS.Timeout[] = [];
+  private unsubscribe: (() => Promise<void>) | null = null;
+  private stopping = false;
+  private pumping = false;
+  private pumpAgain = false;
+
+  constructor(private readonly options: WorkerOptions) {}
+
+  get activeCount(): number {
+    return this.active.size;
+  }
+
+  async start(): Promise<void> {
+    const { store, leaseMs } = this.options;
+    this.unsubscribe = await store.onTaskQueued(() => this.pump());
+    this.timers.push(
+      setInterval(() => this.pump(), this.options.pollMs ?? 5000),
+      setInterval(() => void this.recover(), this.options.recoverMs ?? Math.max(1000, leaseMs / 2)),
+    );
+    await this.recover();
+    this.pump();
+  }
+
+  /** Stop claiming, interrupt running tasks and hand them back to the queue. */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers = [];
+    await this.unsubscribe?.();
+    this.unsubscribe = null;
+    for (const { controller } of this.active.values()) controller.abort(SHUTDOWN_REASON);
+    await Promise.all([...this.active.values()].map((entry) => entry.done));
+  }
+
+  private async recover(): Promise<void> {
+    try {
+      const recovered = await this.options.store.recoverExpired(this.options.maxAttempts);
+      if (recovered > 0) {
+        this.options.log.warn({ recovered }, "recovered tasks whose worker stopped responding");
+        this.pump();
+      }
+    } catch (error) {
+      this.options.log.error({ error: errorMessage(error) }, "lease recovery failed");
+    }
+  }
+
+  /** Claim tasks until at capacity or the queue is empty. Safe to call at any time. */
+  private pump(): void {
+    if (this.pumping) {
+      this.pumpAgain = true;
+      return;
+    }
+    this.pumping = true;
+    void (async () => {
+      try {
+        do {
+          this.pumpAgain = false;
+          while (!this.stopping && this.active.size < this.options.concurrency) {
+            const task = await this.options.store.claimNextTask(
+              this.options.workerId,
+              this.options.leaseMs,
+            );
+            if (!task) break;
+            this.launch(task.id);
+          }
+        } while (this.pumpAgain && !this.stopping);
+      } catch (error) {
+        this.options.log.error({ error: errorMessage(error) }, "claiming work failed");
+      } finally {
+        this.pumping = false;
+      }
+    })();
+  }
+
+  private launch(taskId: string): void {
+    const controller = new AbortController();
+    const done = this.execute(taskId, controller).finally(() => {
+      this.active.delete(taskId);
+      if (!this.stopping) this.pump();
+    });
+    this.active.set(taskId, { controller, done });
+  }
+
+  private async execute(taskId: string, controller: AbortController): Promise<void> {
+    const { store, workerId, leaseMs, log } = this.options;
+    let lastBeat = Date.now();
+    const beat = async () => {
+      try {
+        const heartbeat = await store.heartbeat(taskId, workerId, leaseMs);
+        lastBeat = Date.now();
+        if (controller.signal.aborted) return;
+        if (!heartbeat.owned) controller.abort(LEASE_LOST_REASON);
+        else if (heartbeat.cancelRequested) controller.abort(CANCEL_REASON);
+      } catch (error) {
+        log.warn({ taskId, error: errorMessage(error) }, "heartbeat failed");
+        // Without a heartbeat the lease runs out and another worker takes the task;
+        // stop before two workers are on it.
+        if (Date.now() - lastBeat > leaseMs && !controller.signal.aborted) {
+          controller.abort(LEASE_LOST_REASON);
+        }
+      }
+    };
+    const timer = setInterval(() => void beat(), this.options.heartbeatMs ?? leaseMs / 3);
+
+    log.info({ taskId }, "task claimed");
+    try {
+      const outcome = await this.options.run(taskId, controller.signal);
+      log.info({ taskId, outcome }, "task run ended");
+      if (outcome === "interrupted" && controller.signal.reason === SHUTDOWN_REASON) {
+        // Hand it straight back instead of making the next worker wait out the lease.
+        await store.updateTask(taskId, { status: "queued" });
+        await store.appendEvent(taskId, "task.log", {
+          message: "Worker shutting down; task returned to the queue.",
+        });
+      }
+    } catch (error) {
+      // The pipeline records its own failures; reaching here means it could not even
+      // do that (database down). Keep the lease untouched: when it runs out, lease
+      // recovery requeues the task and counts the attempt.
+      log.error({ taskId, error: errorMessage(error) }, "task run crashed");
+    } finally {
+      clearInterval(timer);
+    }
+  }
+}

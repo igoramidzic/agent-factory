@@ -1,0 +1,361 @@
+import type { AddressInfo } from "node:net";
+import { ApiError, createClient, type AgentFactoryClient } from "@af/client";
+import { buildEscalation, type EventDto, type FactoryConfig, type Finding } from "@af/core";
+import { syncCatalog } from "@af/db";
+import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+
+const catalog: FactoryConfig = {
+  version: 1,
+  defaults: { scmProvider: "github" },
+  users: [
+    { email: "ada@example.com", name: "Ada", admin: false, scm: { github: "ada" } },
+    { email: "eve@example.com", name: "Eve", admin: false, scm: {} },
+    { email: "root@example.com", name: "Root", admin: true, scm: {} },
+  ],
+  tlas: [
+    {
+      key: "PAY",
+      name: "Payments",
+      description: "Money in and out",
+      submission: "members",
+      members: ["ada@example.com"],
+      repos: [
+        {
+          name: "ledger",
+          slug: "acme/ledger",
+          description: "",
+          aliases: ["books"],
+          readOnly: false,
+        },
+      ],
+    },
+    {
+      key: "OPS",
+      name: "Operations",
+      description: "",
+      submission: "members",
+      members: [],
+      repos: [
+        { name: "runbooks", slug: "acme/runbooks", description: "", aliases: [], readOnly: false },
+      ],
+    },
+  ],
+};
+
+async function status(promise: Promise<unknown>): Promise<number> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof ApiError) return error.status;
+    throw error;
+  }
+  throw new Error("expected the request to fail");
+}
+
+/** Reads a streaming body until `marker` has arrived. */
+async function readUntil(response: Response, marker: string): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    text += decoder.decode(chunk, { stream: true });
+    if (text.includes(marker)) break;
+  }
+  return text;
+}
+
+describe.skipIf(!hasTestDatabase)("public API", () => {
+  let db: TestDatabase;
+  let app: FastifyInstance;
+  let baseUrl: string;
+  let ada: AgentFactoryClient;
+  let eve: AgentFactoryClient;
+  let root: AgentFactoryClient;
+  let adaToken: string;
+
+  async function clientFor(email: string): Promise<{ client: AgentFactoryClient; token: string }> {
+    const user = await db.store.findUserByEmail(email);
+    const token = generateToken();
+    await db.store.createApiToken({ userId: user!.id, name: "test", tokenHash: hashToken(token) });
+    return { client: createClient({ baseUrl, token }), token };
+  }
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    await syncCatalog(db.pool, catalog, { scmProvider: "github" });
+    app = await buildApp({ store: db.store, auth: createTokenAuth(db.store), pingIntervalMs: 200 });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    ({ client: ada, token: adaToken } = await clientFor("ada@example.com"));
+    ({ client: eve } = await clientFor("eve@example.com"));
+    ({ client: root } = await clientFor("root@example.com"));
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await db.cleanup();
+  });
+
+  it("answers health checks without credentials and nothing else", async () => {
+    const health = await fetch(`${baseUrl}/healthz`);
+    expect(await health.json()).toEqual({ ok: true });
+
+    const anonymous = await fetch(`${baseUrl}/v1/me`);
+    expect(anonymous.status).toBe(401);
+    expect(await anonymous.json()).toMatchObject({ error: { code: "unauthorized" } });
+
+    const forged = createClient({ baseUrl, token: generateToken() });
+    expect(await status(forged.me())).toBe(401);
+    const malformed = await fetch(`${baseUrl}/v1/tasks`, {
+      headers: { authorization: "Basic abc" },
+    });
+    expect(malformed.status).toBe(401);
+  });
+
+  it("identifies the caller from the token, and stops when the token is revoked", async () => {
+    expect((await ada.me()).user).toMatchObject({ email: "ada@example.com", isAdmin: false });
+    const { client: temporary } = await clientFor("root@example.com");
+    expect((await temporary.me()).user).toMatchObject({ email: "root@example.com", isAdmin: true });
+    const user = await db.store.findUserByEmail("root@example.com");
+    await db.store.revokeApiTokens(user!.id);
+    expect(await status(temporary.me())).toBe(401);
+    ({ client: root } = await clientFor("root@example.com"));
+  });
+
+  it("scopes the catalog to the caller's TLAs", async () => {
+    expect((await ada.catalog()).tlas.map((tla) => tla.key)).toEqual(["PAY"]);
+    expect((await eve.catalog()).tlas).toEqual([]);
+    expect((await root.catalog()).tlas.map((tla) => tla.key)).toEqual(["OPS", "PAY"]);
+    expect((await ada.catalog()).tlas[0]!.repos[0]).toMatchObject({
+      name: "ledger",
+      slug: "acme/ledger",
+      aliases: ["books"],
+    });
+  });
+
+  it("creates, lists and shows a task for its owner only", async () => {
+    const created = await ada.createTask({
+      prompt: "Fix the rounding bug in PAY/ledger\n\nIt rounds half down.",
+      tla: "PAY",
+      repo: "ledger",
+      maxReviewRounds: 2,
+    });
+    expect(created).toMatchObject({
+      status: "queued",
+      phase: "resolve",
+      title: "Fix the rounding bug in PAY/ledger",
+      tla: null,
+      repo: null,
+      reviewRounds: 0,
+      pendingInput: null,
+    });
+    const stored = await db.store.getTask(created.id);
+    expect(stored!.options).toEqual({ tlaHint: "PAY", repoHint: "ledger", maxReviewRounds: 2 });
+
+    expect((await ada.getTask(created.id)).id).toBe(created.id);
+    expect((await ada.listTasks()).tasks.map((task) => task.id)).toContain(created.id);
+
+    // Someone else's task looks exactly like a task that does not exist.
+    expect(await status(eve.getTask(created.id))).toBe(404);
+    expect(await status(eve.listEvents(created.id))).toBe(404);
+    expect(await status(eve.reply(created.id, { choice: "1" }))).toBe(404);
+    expect(await status(eve.cancel(created.id))).toBe(404);
+    expect((await eve.listTasks()).tasks).toEqual([]);
+    // Being an admin widens the catalog, not access to other people's tasks.
+    expect(await status(root.getTask(created.id))).toBe(404);
+    const stream = await fetch(`${baseUrl}/v1/tasks/${created.id}/events/stream`, {
+      headers: { authorization: `Bearer ${(await clientFor("eve@example.com")).token}` },
+    });
+    expect(stream.status).toBe(404);
+  });
+
+  it("names the TLA and repo once the task has one", async () => {
+    const task = await ada.createTask({ prompt: "Tidy PAY ledger" });
+    const repo = (await db.store.listReposForUser((await ada.me()).user.id))[0]!;
+    await db.store.updateTask(task.id, { tlaId: repo.tlaId, repoId: repo.id });
+    expect(await ada.getTask(task.id)).toMatchObject({
+      tla: "PAY",
+      repo: "ledger",
+      repoSlug: "acme/ledger",
+    });
+  });
+
+  it("rejects malformed requests with 400 and unknown ids with 404", async () => {
+    expect(await status(ada.createTask({ prompt: "   " }))).toBe(400);
+    expect(await status(ada.listTasks({ status: "bogus" }))).toBe(400);
+    const badBefore = await fetch(`${baseUrl}/v1/tasks?before=yesterday`, {
+      headers: { authorization: `Bearer ${adaToken}` },
+    });
+    expect(badBefore.status).toBe(400);
+    expect(await status(ada.getTask("not-a-uuid"))).toBe(404);
+    expect(await status(ada.getTask("00000000-0000-4000-8000-000000000000"))).toBe(404);
+    const unknownRoute = await fetch(`${baseUrl}/v1/nope`, {
+      headers: { authorization: `Bearer ${adaToken}` },
+    });
+    expect(unknownRoute.status).toBe(404);
+    expect(await unknownRoute.json()).toMatchObject({ error: { code: "not_found" } });
+  });
+
+  it("filters and pages the task list", async () => {
+    const first = await ada.createTask({ prompt: "paging one" });
+    const second = await ada.createTask({ prompt: "paging two" });
+    await ada.cancel(second.id);
+
+    const cancelled = await fetch(`${baseUrl}/v1/tasks?status=cancelled,failed`, {
+      headers: { authorization: `Bearer ${adaToken}` },
+    });
+    const cancelledIds = ((await cancelled.json()) as { tasks: { id: string }[] }).tasks.map(
+      (t) => t.id,
+    );
+    expect(cancelledIds).toContain(second.id);
+    expect(cancelledIds).not.toContain(first.id);
+
+    const older = await fetch(
+      `${baseUrl}/v1/tasks?limit=200&before=${encodeURIComponent(second.createdAt)}`,
+      { headers: { authorization: `Bearer ${adaToken}` } },
+    );
+    const olderIds = ((await older.json()) as { tasks: { id: string }[] }).tasks.map((t) => t.id);
+    expect(olderIds).toContain(first.id);
+    expect(olderIds).not.toContain(second.id);
+  });
+
+  it("takes a reply to a repo confirmation and requeues the task", async () => {
+    const task = await ada.createTask({ prompt: "Fix the thing" });
+    expect(await status(ada.reply(task.id, { choice: "1" }))).toBe(409);
+
+    await db.store.requestInput(task.id, {
+      kind: "repo_confirmation",
+      question: "Which repository?",
+      options: [
+        { id: "1", label: "PAY/ledger" },
+        { id: "2", label: "OPS/runbooks" },
+      ],
+      details: { note: "", candidates: [] },
+    });
+    const waiting = await ada.getTask(task.id);
+    expect(waiting.status).toBe("awaiting_input");
+    expect(waiting.pendingInput).toMatchObject({ kind: "repo_confirmation", status: "pending" });
+    expect(waiting.pendingInput!.options).toHaveLength(2);
+
+    expect(await status(ada.reply(task.id, { choice: "7" }))).toBe(422);
+    expect(await status(ada.reply(task.id, { choice: "1", inputId: task.id }))).toBe(409);
+    expect((await ada.getTask(task.id)).status).toBe("awaiting_input");
+
+    const resumed = await ada.reply(task.id, { choice: "1" });
+    expect(resumed).toMatchObject({ status: "queued", pendingInput: null });
+    const answered = await db.store.latestAnswer(task.id, "repo_confirmation");
+    expect(answered!.answer).toEqual({ choice: "1" });
+    expect(await status(ada.reply(task.id, { choice: "1" }))).toBe(409);
+    const types = (await ada.listEvents(task.id)).events.map((event) => event.type);
+    expect(types).toEqual(
+      expect.arrayContaining(["task.created", "input.requested", "input.answered"]),
+    );
+  });
+
+  it("validates an escalation reply against the disputed findings", async () => {
+    const task = await ada.createTask({ prompt: "Escalate me" });
+    const finding = {
+      id: "R1-F1",
+      round: 1,
+      raisedBy: "reviewer",
+      severity: "major",
+      title: "Off by one",
+      detail: "The loop skips the last element.",
+      file: "src/a.ts",
+      line: 3,
+      suggestion: null,
+      status: "open",
+      command: null,
+      authorResponse: null,
+      reviewerRuling: null,
+      disputesOverruled: 1,
+      userDecision: null,
+    } as unknown as Finding;
+    await db.store.requestInput(task.id, {
+      kind: "escalation",
+      ...buildEscalation([finding], "stalemate", 2),
+    });
+
+    expect(await status(ada.reply(task.id, { choice: "shrug" }))).toBe(422);
+    expect(
+      await status(ada.reply(task.id, { decisions: [{ findingId: "R9-F9", decision: "fix" }] })),
+    ).toBe(422);
+    const resumed = await ada.reply(task.id, {
+      decisions: [{ findingId: "R1-F1", decision: "accept", note: "Intended." }],
+      text: "Leave the loop as is.",
+    });
+    expect(resumed.status).toBe("queued");
+    const answered = await db.store.latestAnswer(task.id, "escalation");
+    expect(answered!.answer).toEqual({
+      decisions: [{ findingId: "R1-F1", decision: "accept", note: "Intended." }],
+      text: "Leave the loop as is.",
+    });
+  });
+
+  it("cancels a waiting task and is idempotent about it", async () => {
+    const task = await ada.createTask({ prompt: "Cancel me" });
+    expect((await ada.cancel(task.id)).status).toBe("cancelled");
+    expect((await ada.cancel(task.id)).status).toBe("cancelled");
+    expect(await status(ada.reply(task.id, { text: "too late" }))).toBe(409);
+  });
+
+  it("streams the backlog, then live events, and resumes from a cursor", async () => {
+    const task = await ada.createTask({ prompt: "Stream me" });
+    await db.store.appendEvent(task.id, "task.log", { message: "one" });
+
+    const seen: EventDto[] = [];
+    const abort = new AbortController();
+    const reading = (async () => {
+      for await (const event of ada.streamEvents(task.id, { signal: abort.signal })) {
+        seen.push(event);
+        if (event.type === "task.cancelled") break;
+      }
+    })();
+
+    await expect.poll(() => seen.length).toBe(2);
+    await db.store.appendEvent(task.id, "agent.message", { role: "author", text: "live" });
+    await expect.poll(() => seen.length).toBe(3);
+    await ada.cancel(task.id);
+    await reading;
+    abort.abort();
+
+    expect(seen.map((event) => event.type)).toEqual([
+      "task.created",
+      "task.log",
+      "agent.message",
+      "task.cancelled",
+    ]);
+    expect(seen.map((event) => event.seq)).toEqual(
+      [...seen.map((e) => e.seq)].sort((a, b) => a - b),
+    );
+    expect(seen[2]!.payload).toEqual({ role: "author", text: "live" });
+
+    // Reconnect the way a browser EventSource would: Last-Event-ID wins over ?after.
+    const resume = new AbortController();
+    const response = await fetch(`${baseUrl}/v1/tasks/${task.id}/events/stream?after=0`, {
+      headers: { authorization: `Bearer ${adaToken}`, "last-event-id": String(seen[1]!.seq) },
+      signal: resume.signal,
+    });
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const text = await readUntil(response, "task.cancelled");
+    resume.abort();
+    expect(text).toContain(`id: ${seen[2]!.seq}\nevent: agent.message\n`);
+    expect(text).not.toContain("event: task.log");
+    expect(text).not.toContain("event: task.created");
+  });
+
+  it("keeps an idle stream alive with pings", async () => {
+    const task = await ada.createTask({ prompt: "Idle" });
+    const abort = new AbortController();
+    const response = await fetch(`${baseUrl}/v1/tasks/${task.id}/events/stream`, {
+      headers: { authorization: `Bearer ${adaToken}` },
+      signal: abort.signal,
+    });
+    const text = await readUntil(response, ": ping");
+    abort.abort();
+    expect(text).toContain(": ping\n\n");
+  });
+});

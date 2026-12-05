@@ -1,0 +1,28 @@
+{
+  "name": "@af/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/worker.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@af/core": "workspace:*",
+    "@af/db": "workspace:*",
+    "@af/model-anthropic": "workspace:*",
+    "@af/sandbox-docker": "workspace:*",
+    "@af/scm-github": "workspace:*",
+    "pino": "^10.4.0"
+  },
+  "devDependencies": {
+    "@af/api": "workspace:*",
+    "@af/client": "workspace:*"
+  }
+}
