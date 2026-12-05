@@ -104,6 +104,16 @@ describe("followTask", () => {
     expect(seen).toEqual([5]);
   });
 
+  it("rejects with AbortError when the abort came before the stream was opened", async () => {
+    server = await route({ statuses: ["running"], stream: () => undefined });
+    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
+    const abort = new AbortController();
+    abort.abort();
+    await expect(
+      followTask(client, ID, { signal: abort.signal, onEvent: () => undefined }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("rejects with AbortError when the caller aborts", async () => {
     server = await route({ statuses: ["running"], stream: () => undefined });
     const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });

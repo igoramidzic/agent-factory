@@ -75,6 +75,8 @@ export async function followTask(
   const stop = new AbortController();
   const onAbort = () => stop.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
+  // An abort that arrived during the request above fired before anyone listened.
+  if (options.signal?.aborted) stop.abort();
   try {
     for await (const event of client.streamEvents(taskId, { after, signal: stop.signal })) {
       options.onEvent(event);
