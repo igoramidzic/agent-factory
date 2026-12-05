@@ -8,6 +8,8 @@ export type FlySandboxOptions = {
   token: string;
   /** The Fly app that holds sandbox Machines. It should hold nothing else. */
   app: string;
+  /** Host of the registry that holds built images. Default registry.fly.io. */
+  registry?: string;
   /** Default image when SandboxSpec.image is not set. */
   image: string;
   /** Fly region code. Without it Fly picks the region nearest the caller. */
@@ -42,6 +44,12 @@ const CREATED_KEY = "agent_factory_created_at";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MIN_PIECE_BYTES = 16 * 1024;
 const MAX_ATTEMPTS = 6;
+const MANIFEST_TYPES = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(", ");
 
 /** "3g", "512m" or a plain number of megabytes, rounded up to what Fly accepts. */
 export function parseMemoryMb(value: string): number {
@@ -108,6 +116,12 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
    * One API call. Requests Fly refused before acting on them (429) and transient
    * failures are retried; every helper command is safe to repeat.
    */
+  function imageRef(key: string): { host: string; tag: string; ref: string } {
+    const host = options.registry ?? "registry.fly.io";
+    const tag = `env-${key.replace(/[^A-Za-z0-9_.-]/g, "-")}`;
+    return { host, tag, ref: `${host}/${options.app}:${tag}` };
+  }
+
   async function api<T>(
     method: string,
     url: string,
@@ -464,6 +478,30 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
 
   return {
     id: "fly",
+
+    // Images built from a repository's Dockerfile live in the sandbox app's own
+    // repository in Fly's registry, which its Machines can pull without credentials.
+    images: {
+      async find(key: string): Promise<string | null> {
+        const { host, tag, ref } = imageRef(key);
+        const response = await doFetch(`https://${host}/v2/${options.app}/manifests/${tag}`, {
+          method: "HEAD",
+          headers: {
+            authorization: `Basic ${Buffer.from(`x:${options.token}`).toString("base64")}`,
+            accept: MANIFEST_TYPES,
+          },
+        });
+        if (response.status === 200) return ref;
+        if (response.status === 404) return null;
+        throw new SandboxRuntimeError(
+          `Fly registry answered ${response.status} looking for ${ref}`,
+        );
+      },
+      pushTarget(key: string) {
+        const { host, ref } = imageRef(key);
+        return Promise.resolve({ ref, registry: host, username: "x", password: options.token });
+      },
+    },
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const metadata: Record<string, string> = {};

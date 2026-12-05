@@ -390,4 +390,4 @@ AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
 
 CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck, tests (with PostgreSQL and Docker) and build on every push to `main` and on every pull request.
 
-Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/fly.md](docs/fly.md).
+Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/fly.md](docs/fly.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).

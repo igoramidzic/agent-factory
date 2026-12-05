@@ -53,8 +53,64 @@ export async function planVerification(sandbox: Sandbox, repo: Repo): Promise<Ve
   return detected;
 }
 
-async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
+/** Files that pin tool versions, which mise reads. */
+const VERSION_FILES = [
+  ".tool-versions",
+  "mise.toml",
+  ".mise.toml",
+  ".nvmrc",
+  ".node-version",
+  ".python-version",
+  ".go-version",
+  ".ruby-version",
+  ".java-version",
+];
+
+/** A manifest that implies a tool, for tools the default image does not carry. */
+const IMPLIED_TOOLS: { files: string[]; command: string; tool: string }[] = [
+  { files: ["go.mod"], command: "go", tool: "go@latest" },
+  { files: ["Gemfile"], command: "ruby", tool: "ruby@latest" },
+  { files: ["pom.xml", "build.gradle", "build.gradle.kts"], command: "java", tool: "java@lts" },
+  { files: ["bun.lock", "bun.lockb"], command: "bun", tool: "bun@latest" },
+  { files: ["deno.json", "deno.jsonc"], command: "deno", tool: "deno@latest" },
+];
+
+async function existsAny(sandbox: Sandbox, files: readonly string[]): Promise<boolean> {
+  const tests = files.map((file) => `test -e ${shellQuote(file)}`).join(" || ");
+  return (await sandbox.exec(tests)).exitCode === 0;
+}
+
+/**
+ * Commands that bring the toolchains to the versions the repository pins. Each
+ * does nothing where its installer is absent, as in an image the repository chose
+ * itself, which is expected to be complete.
+ */
+async function toolchainSetup(sandbox: Sandbox): Promise<string[]> {
   const setup: string[] = [];
+  if (await existsAny(sandbox, ["rust-toolchain.toml", "rust-toolchain"])) {
+    setup.push(
+      "if command -v rustup >/dev/null 2>&1; then rustup toolchain install || rustup show active-toolchain; fi",
+    );
+  }
+  if (await exists(sandbox, "global.json")) {
+    setup.push(
+      'if command -v dotnet-install.sh >/dev/null 2>&1; then dotnet --version >/dev/null 2>&1 || dotnet-install.sh --jsonfile global.json --install-dir "$DOTNET_ROOT" --no-path; fi',
+    );
+  }
+  if (await existsAny(sandbox, VERSION_FILES)) {
+    setup.push("if command -v mise >/dev/null 2>&1; then mise install; fi");
+  }
+  for (const { files, command, tool } of IMPLIED_TOOLS) {
+    if (!(await existsAny(sandbox, files))) continue;
+    setup.push(
+      `command -v ${command} >/dev/null 2>&1 || { command -v mise >/dev/null 2>&1 && mise use --global ${tool}; }`,
+    );
+  }
+  return setup;
+}
+
+async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
+  const setup: string[] = await toolchainSetup(sandbox);
   const verify: string[] = [];
 
   const packageJson = await readText(sandbox, "package.json");
@@ -93,11 +149,63 @@ async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
     verify.push("go vet ./...", "go test ./...");
   }
   if (await exists(sandbox, "Cargo.toml")) {
-    verify.push("cargo test");
+    setup.push("cargo fetch");
+    verify.push(
+      "cargo fmt --all --check",
+      "cargo clippy --all-targets -- -D warnings",
+      "cargo test",
+    );
   }
+
+  const dotnet = await sandbox.exec(
+    "ls *.sln *.slnx *.csproj *.fsproj 2>/dev/null | head -1; test -e global.json",
+  );
+  if (dotnet.stdout.trim() !== "" || dotnet.exitCode === 0) {
+    setup.push("dotnet restore");
+    verify.push("dotnet build --no-restore", "dotnet test --no-build");
+  }
+
   const pyproject = await readText(sandbox, "pyproject.toml");
-  if (pyproject?.includes("pytest")) {
-    verify.push("python -m pytest -q");
+  const python =
+    pyproject !== null ||
+    (await existsAny(sandbox, ["requirements.txt", "setup.py", "uv.lock", "poetry.lock"]));
+  // Python commands go through `run`, so they use the project's own environment.
+  let run = "";
+  if (await exists(sandbox, "uv.lock")) {
+    setup.push("uv sync --all-extras --dev");
+    run = "uv run ";
+  } else if (await exists(sandbox, "poetry.lock")) {
+    setup.push("(command -v poetry >/dev/null 2>&1 || pip install -q poetry) && poetry install");
+    run = "poetry run ";
+  } else if (python) {
+    // Outside the checkout, so it is never part of the change.
+    const venv = '"$HOME/.af-venv"';
+    const installs = [`python -m venv ${venv}`, `${venv}/bin/pip install -q --upgrade pip`];
+    if (await exists(sandbox, "requirements.txt")) {
+      installs.push(`${venv}/bin/pip install -q -r requirements.txt`);
+    }
+    if (await exists(sandbox, "requirements-dev.txt")) {
+      installs.push(`${venv}/bin/pip install -q -r requirements-dev.txt`);
+    }
+    if (pyproject !== null || (await exists(sandbox, "setup.py"))) {
+      installs.push(
+        `(${venv}/bin/pip install -q -e '.[dev]' || ${venv}/bin/pip install -q -e '.[test]' || ${venv}/bin/pip install -q -e .)`,
+      );
+    }
+    setup.push(installs.join(" && "));
+    run = `${venv}/bin/`;
+  }
+  if (python) {
+    const config = `${pyproject ?? ""}\n${(await readText(sandbox, "requirements-dev.txt")) ?? ""}\n${(await readText(sandbox, "requirements.txt")) ?? ""}`;
+    if (/\[tool\.ruff|\bruff\b/.test(config) || (await exists(sandbox, "ruff.toml"))) {
+      verify.push(`${run}ruff check .`);
+    }
+    if (
+      /pytest/.test(config) ||
+      (await existsAny(sandbox, ["pytest.ini", "tests", "test", "conftest.py"]))
+    ) {
+      verify.push(run === "" ? "python -m pytest -q" : `${run}python -m pytest -q`);
+    }
   }
 
   if (verify.length === 0) {

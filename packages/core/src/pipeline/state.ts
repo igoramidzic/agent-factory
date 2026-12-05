@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { environmentPlanSchema } from "./environment";
 import { findingSchema, reviewRoundSchema } from "../review/protocol";
 
 export const checkReportSchema = z.object({
@@ -46,6 +47,8 @@ export const pipelineStateSchema = z.object({
   baseSha: z.string().nullable(),
   branch: z.string().nullable(),
   plan: verifyPlanSchema.nullable(),
+  /** Where the commands run, decided once from the base commit. Absent on older tasks. */
+  environment: environmentPlanSchema.nullable().default(null),
   /** Check results on the untouched base commit. */
   baseline: z.array(checkReportSchema).nullable(),
   /** Check results on the current change. */
@@ -160,6 +163,7 @@ export function initialState(): PipelineState {
     baseSha: null,
     branch: null,
     plan: null,
+    environment: null,
     baseline: null,
     checks: [],
     directive: { kind: "initial" },

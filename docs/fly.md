@@ -108,7 +108,7 @@ Fly's exec endpoint returns one buffered JSON reply, allows a command at most 60
 - Files are read and written in pieces through the same script. The piece size halves whenever Fly answers that a request or reply is too large.
 - Requests that Fly refuses for rate (429) or that fail in transit are retried. Starting a job twice does not run it twice.
 
-Sandbox images need `bash`, `coreutils` and `base64`. They are pulled by Fly, so they must be public or in Fly's registry.
+Sandbox images need `bash`, `coreutils` and `base64`. They are pulled by Fly, so they must be public or in Fly's registry. Which image a repository runs in, and how a repository's own Dockerfile is built and cached in the sandbox app's registry, is described in [environments.md](environments.md).
 
 ## Tests
 

@@ -175,6 +175,33 @@ describe("requests", () => {
   });
 });
 
+describe("image store", () => {
+  it("names images in the sandbox app's repository and finds them in the registry", async () => {
+    const fake = createFakeFly("af-test");
+    const provider = createFlySandboxProvider({
+      token: "FlyV1 secret-token",
+      app: "af-test",
+      image: "x",
+      fetch: fake.fetch,
+    });
+    const known = "registry.fly.io/af-test:env-abc123";
+    fake.intercept = (request) =>
+      request.method === "HEAD"
+        ? new Response(null, { status: request.path.endsWith("/env-abc123") ? 200 : 404 })
+        : undefined;
+    expect(await provider.images?.find("abc123")).toBe(known);
+    expect(await provider.images?.find("other")).toBeNull();
+    expect(await provider.images?.pushTarget("abc123")).toEqual({
+      ref: known,
+      registry: "registry.fly.io",
+      username: "x",
+      password: "FlyV1 secret-token",
+    });
+    expect(fake.requests.at(-1)?.path).toBe("/v2/af-test/manifests/env-other");
+    await fake.close();
+  });
+});
+
 describe("parseMemoryMb", () => {
   it("reads sizes and rounds up to a multiple of 256", () => {
     expect(parseMemoryMb("3g")).toBe(3072);

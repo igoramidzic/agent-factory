@@ -25,7 +25,8 @@ primary_region = "iad"
   AF_SANDBOX_PROVIDER = "fly"
   AF_SANDBOX_FLY_APP = "agent-factory-sandboxes"
   AF_SANDBOX_FLY_REGION = "iad"
-  AF_SANDBOX_IMAGE = "docker.io/library/node:24-bookworm"
+  # The default environment, built from deploy/docker/sandbox.Dockerfile (docs/environments.md).
+  AF_SANDBOX_IMAGE = "registry.fly.io/agent-factory-sandboxes:toolchain-2"
   AF_SANDBOX_MEMORY = "2g"
   AF_SANDBOX_CPUS = "2"
 

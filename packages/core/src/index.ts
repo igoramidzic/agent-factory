@@ -13,6 +13,7 @@ export * from "./review/prompts";
 export * from "./review/tools";
 export * from "./pipeline/state";
 export * from "./pipeline/shell";
+export * from "./pipeline/environment";
 export * from "./pipeline/verify";
 export * from "./pipeline/workspace";
 export * from "./catalog/resolver";

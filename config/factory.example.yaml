@@ -36,6 +36,7 @@ tlas:
         aliases: [books, accounting]
         # Optional. Without these the factory reads .agent-factory.yml from the repo,
         # and failing that detects the toolchain (package.json scripts, go, cargo, ...).
+        # The environment is the repository's to declare as well: docs/environments.md.
         setup: ["pnpm install --frozen-lockfile"]
         verify: ["pnpm lint", "pnpm test"]
       - name: payouts

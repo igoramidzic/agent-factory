@@ -40,8 +40,20 @@ export interface SandboxSpec {
   labels?: Record<string, string>;
 }
 
+/** Where a provider keeps images built for repositories that bring their own Dockerfile. */
+export interface SandboxImageStore {
+  /** The reference of the image stored under `key`, or null when there is none yet. */
+  find(key: string): Promise<string | null>;
+  /** Where to push the image for `key`, with credentials that may push there. */
+  pushTarget(
+    key: string,
+  ): Promise<{ ref: string; registry: string; username: string; password: string }>;
+}
+
 export interface SandboxProvider {
   readonly id: string;
+  /** Absent when the provider cannot run images built at run time. */
+  readonly images?: SandboxImageStore;
   create(spec: SandboxSpec): Promise<Sandbox>;
   /**
    * Removes sandboxes created at least `olderThanMs` ago, which a crashed worker

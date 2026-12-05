@@ -59,7 +59,7 @@ import type {
 } from "../domain";
 import type { Effort, ModelRegistry } from "../ports/model";
 import type { Sandbox, SandboxProvider } from "../ports/sandbox";
-import type { PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
+import type { CloneAccess, PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
 import type { PipelineStore, UserMessage } from "../ports/store";
 import {
   AUTHOR_SYSTEM,
@@ -87,11 +87,13 @@ import { submitReview, submitWork } from "../review/tools";
 import { z } from "zod";
 import { renderPullRequestBody, renderTurnComment } from "./pr-body";
 import { parseState, type PipelineState } from "./state";
+import { buildEnvironmentImage, ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
 import {
   applyPatch,
   captureDiff,
   cloneRepository,
+  WorkspaceError,
   conflictMarkerCheck,
   diffAgainst,
   diffStat,
@@ -1173,6 +1175,86 @@ class TaskRun {
   // workspace
   // -------------------------------------------------------------------------
 
+  /**
+   * A sandbox with the repository checked out at `baseSha`, in the environment the
+   * repository asks for (see environment.ts). The catalog's image, when set, wins.
+   */
+  private async createSandbox(
+    catalogImage: string | undefined,
+    access: CloneAccess,
+    baseSha: string,
+  ): Promise<Sandbox> {
+    const labels = { "agent-factory.task": this.task.id };
+    const open = async (image: string): Promise<Sandbox> => {
+      const sandbox = await this.deps.sandboxes.create({ image, labels });
+      this.sandbox = sandbox;
+      try {
+        if (!(await ensureGit(sandbox))) {
+          throw new WorkspaceError(`The image ${image} has no git, and it could not be installed.`);
+        }
+        await cloneRepository(sandbox, access, baseSha);
+      } catch (error) {
+        this.sandbox = null;
+        await sandbox.destroy().catch(() => undefined);
+        throw error;
+      }
+      return sandbox;
+    };
+
+    if (catalogImage) {
+      this.state.environment ??= { source: "catalog", image: catalogImage, notes: [] };
+      return open(catalogImage);
+    }
+
+    // Start in the default image: the repository's own files say whether to stay.
+    const first = await open(this.deps.config.sandboxImage);
+    const fresh = this.state.environment === null;
+    const plan = (this.state.environment ??= await resolveEnvironment(first));
+    if (fresh) for (const note of plan.notes) await this.log(`Environment: ${note}`);
+    if (!plan.image && !plan.build) return first;
+
+    let image = plan.image;
+    let problem: string | null = null;
+    if (plan.build) {
+      const images = this.deps.sandboxes.images;
+      if (!images) {
+        problem = `this deployment cannot build ${plan.build.dockerfile} (the ${this.deps.sandboxes.id} sandbox provider has no image store)`;
+      } else {
+        try {
+          image = (await images.find(plan.build.key)) ?? undefined;
+          if (!image) {
+            await this.log(
+              `Building the environment from ${plan.build.dockerfile}. This happens once per version of that file.`,
+            );
+            image = await buildEnvironmentImage(
+              first,
+              images,
+              plan.build,
+              this.deps.config.verifyTimeoutMs * 2,
+            );
+          }
+        } catch (error) {
+          problem = error instanceof Error ? error.message : String(error);
+        }
+      }
+    }
+    // The first sandbox may have held push credentials: it is never handed to an agent.
+    this.sandbox = null;
+    await first.destroy().catch(() => undefined);
+
+    if (image) {
+      try {
+        return await open(image);
+      } catch (error) {
+        problem = `the image ${image} could not be used: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    await this.log(
+      `Environment: ${problem ?? "no image"}. Falling back to the default image, where the checks may not have the tools they need.`,
+    );
+    return open(this.deps.config.sandboxImage);
+  }
+
   /** Create the sandbox on first use and bring it to the latest checkpoint. */
   private async ensureWorkspace(): Promise<Sandbox> {
     if (this.sandbox) return this.sandbox;
@@ -1204,12 +1286,11 @@ class TaskRun {
       repo: repo.slug,
       base: baseSha.slice(0, 12),
     });
-    const sandbox = await this.deps.sandboxes.create({
-      image: repo.sandboxImage ?? tla.settings.sandboxImage ?? this.deps.config.sandboxImage,
-      labels: { "agent-factory.task": this.task.id },
-    });
-    this.sandbox = sandbox;
-    await cloneRepository(sandbox, await scm.getCloneAccess(repo.slug), baseSha);
+    const sandbox = await this.createSandbox(
+      repo.sandboxImage ?? tla.settings.sandboxImage,
+      await scm.getCloneAccess(repo.slug),
+      baseSha,
+    );
 
     // Plan the checks from the base commit: a change cannot edit its own gate.
     this.state.plan ??= await planVerification(sandbox, repo);
