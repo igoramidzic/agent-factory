@@ -1,0 +1,190 @@
+import type {
+  CatalogTla,
+  InputAnswer,
+  InputKind,
+  InputOption,
+  InputRequest,
+  Repo,
+  Task,
+  TaskEvent,
+  TaskEventType,
+  TaskOptions,
+  TaskPhase,
+  TaskResult,
+  TaskStatus,
+  Tla,
+  TlaSettings,
+  User,
+} from "@af/core";
+
+export interface TaskRow {
+  id: string;
+  requester_id: string;
+  tla_id: string | null;
+  repo_id: string | null;
+  prompt: string;
+  title: string;
+  status: TaskStatus;
+  phase: TaskPhase;
+  options: TaskOptions;
+  state: unknown;
+  result: TaskResult | null;
+  error: string | null;
+  cancel_requested: boolean;
+  attempts: number;
+  created_at: Date;
+  updated_at: Date;
+  started_at: Date | null;
+  finished_at: Date | null;
+}
+
+export function mapTask(row: TaskRow): Task {
+  return {
+    id: row.id,
+    requesterId: row.requester_id,
+    tlaId: row.tla_id,
+    repoId: row.repo_id,
+    prompt: row.prompt,
+    title: row.title,
+    status: row.status,
+    phase: row.phase,
+    options: row.options,
+    state: row.state ?? null,
+    result: row.result ?? null,
+    error: row.error,
+    cancelRequested: row.cancel_requested,
+    attempts: row.attempts,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+export interface EventRow {
+  seq: string;
+  task_id: string;
+  type: TaskEventType;
+  payload: Record<string, unknown>;
+  created_at: Date;
+}
+
+export function mapEvent(row: EventRow): TaskEvent {
+  return {
+    // bigserial arrives as a string; sequence values stay far below 2^53.
+    seq: Number(row.seq),
+    taskId: row.task_id,
+    type: row.type,
+    payload: row.payload,
+    createdAt: row.created_at,
+  };
+}
+
+export interface InputRow {
+  id: string;
+  task_id: string;
+  kind: InputKind;
+  question: string;
+  options: InputOption[];
+  details: unknown;
+  status: InputRequest["status"];
+  answer: InputAnswer | null;
+  created_at: Date;
+  answered_at: Date | null;
+}
+
+export function mapInput(row: InputRow): InputRequest {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    kind: row.kind,
+    question: row.question,
+    options: row.options,
+    details: row.details ?? null,
+    status: row.status,
+    answer: row.answer ?? null,
+    createdAt: row.created_at,
+    answeredAt: row.answered_at,
+  };
+}
+
+export interface TlaRow {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  settings: Partial<TlaSettings>;
+}
+
+export function mapTla(row: TlaRow): Tla {
+  return {
+    id: row.id,
+    key: row.key,
+    name: row.name,
+    description: row.description,
+    settings: {
+      ...row.settings,
+      scmProvider: row.settings.scmProvider ?? "github",
+      submission: row.settings.submission ?? "members",
+    },
+  };
+}
+
+export interface RepoRow {
+  id: string;
+  tla_id: string;
+  tla_key: string;
+  name: string;
+  slug: string;
+  scm_provider: string;
+  description: string;
+  aliases: string[];
+  default_branch: string | null;
+  setup: string[] | null;
+  verify: string[] | null;
+  sandbox_image: string | null;
+  read_only: boolean;
+}
+
+export function mapRepo(row: RepoRow): Repo {
+  return {
+    id: row.id,
+    tlaId: row.tla_id,
+    tlaKey: row.tla_key,
+    name: row.name,
+    slug: row.slug,
+    scmProvider: row.scm_provider,
+    description: row.description,
+    aliases: row.aliases,
+    ...(row.default_branch !== null && { defaultBranch: row.default_branch }),
+    ...(row.setup !== null && { setup: row.setup }),
+    ...(row.verify !== null && { verify: row.verify }),
+    ...(row.sandbox_image !== null && { sandboxImage: row.sandbox_image }),
+    readOnly: row.read_only,
+  };
+}
+
+export interface UserRow {
+  id: string;
+  email: string;
+  display_name: string;
+  is_admin: boolean;
+  scm_logins: Record<string, string>;
+}
+
+export function mapUser(row: UserRow): User {
+  return {
+    id: row.id,
+    email: row.email,
+    displayName: row.display_name,
+    isAdmin: row.is_admin,
+    scmLogins: row.scm_logins,
+  };
+}
+
+export type { CatalogTla };
+
+/** SQL NULL for absent values, JSON text otherwise (so a JSON `null` never lands in jsonb). */
+export function toJson(value: unknown): string | null {
+  return value === undefined || value === null ? null : JSON.stringify(value);
+}

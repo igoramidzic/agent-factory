@@ -1,0 +1,612 @@
+import {
+  StoreError,
+  TERMINAL_STATUSES,
+  type CatalogTla,
+  type Checkpoint,
+  type DirectoryStore,
+  type Heartbeat,
+  type InputAnswer,
+  type InputKind,
+  type InputRequest,
+  type NewInputRequest,
+  type NewTask,
+  type Repo,
+  type Task,
+  type TaskEvent,
+  type TaskEventType,
+  type TaskListFilter,
+  type TaskPatch,
+  type TaskStore,
+  type Tla,
+  type User,
+} from "@af/core";
+import type pg from "pg";
+import { ChannelListener } from "./listener";
+import {
+  mapEvent,
+  mapInput,
+  mapRepo,
+  mapTask,
+  mapTla,
+  mapUser,
+  toJson,
+  type EventRow,
+  type InputRow,
+  type RepoRow,
+  type TaskRow,
+  type TlaRow,
+  type UserRow,
+} from "./rows";
+
+type Queryable = Pick<pg.Pool, "query">;
+
+export interface PgStoreOptions {
+  /** End the pool in `close()`. Default false: whoever created the pool closes it. */
+  ownsPool?: boolean;
+}
+
+/** Whether `$1` (a user id) may submit against the TLA aliased `t`. */
+const USER_MAY_USE_TLA = `EXISTS (SELECT 1 FROM users u WHERE u.id = $1) AND (
+  EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.is_admin)
+  OR t.settings->>'submission' = 'any-user'
+  OR EXISTS (SELECT 1 FROM tla_members m WHERE m.tla_id = t.id AND m.user_id = $1)
+)`;
+
+const REPO_COLUMNS = `r.id, r.tla_id, t.key AS tla_key, r.name, r.slug, r.scm_provider, r.description,
+  r.aliases, r.default_branch, r.setup, r.verify, r.sandbox_image, r.read_only`;
+
+const isTerminal = (status: Task["status"]) => TERMINAL_STATUSES.includes(status);
+
+function pgCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error
+    ? String(error.code)
+    : undefined;
+}
+
+export class PgStore implements TaskStore, DirectoryStore {
+  private readonly listener: ChannelListener;
+  private readonly queueListeners = new Set<() => void>();
+
+  constructor(
+    private readonly pool: pg.Pool,
+    private readonly options: PgStoreOptions = {},
+  ) {
+    this.listener = new ChannelListener(pool, ["af_events", "af_queue"], () => {
+      // Wake-ups missed while disconnected: let queue consumers re-poll.
+      this.queueListeners.forEach((listener) => listener());
+    });
+  }
+
+  async close(): Promise<void> {
+    await this.listener.close();
+    this.queueListeners.clear();
+    if (this.options.ownsPool) await this.pool.end();
+  }
+
+  private async tx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  // The notification is part of the inserting statement, so it is delivered at commit.
+  private async insertEvent(
+    db: Queryable,
+    taskId: string,
+    type: TaskEventType,
+    payload: Record<string, unknown>,
+  ): Promise<TaskEvent> {
+    try {
+      const { rows } = await db.query<EventRow>(
+        `WITH e AS (
+           INSERT INTO task_events (task_id, type, payload) VALUES ($1, $2, $3) RETURNING *
+         )
+         SELECT e.*, pg_notify('af_events', json_build_object('taskId', e.task_id, 'seq', e.seq)::text)
+         FROM e`,
+        [taskId, type, JSON.stringify(payload)],
+      );
+      return mapEvent(rows[0]!);
+    } catch (error) {
+      if (pgCode(error) === "23503") throw new StoreError("not_found", `task ${taskId} not found`);
+      throw error;
+    }
+  }
+
+  private async notifyQueued(db: Queryable): Promise<void> {
+    await db.query("SELECT pg_notify('af_queue', '')");
+  }
+
+  private async lockTask(db: Queryable, taskId: string): Promise<TaskRow> {
+    const { rows } = await db.query<TaskRow>("SELECT * FROM tasks WHERE id = $1 FOR UPDATE", [
+      taskId,
+    ]);
+    if (!rows[0]) throw new StoreError("not_found", `task ${taskId} not found`);
+    return rows[0];
+  }
+
+  // ---- PipelineStore ------------------------------------------------------
+
+  async getTask(taskId: string): Promise<Task | null> {
+    const { rows } = await this.pool.query<TaskRow>("SELECT * FROM tasks WHERE id = $1", [taskId]);
+    return rows[0] ? mapTask(rows[0]) : null;
+  }
+
+  async updateTask(taskId: string, patch: TaskPatch): Promise<Task> {
+    const sets: string[] = ["updated_at = now()"];
+    const values: unknown[] = [taskId];
+    const set = (column: string, value: unknown, cast = "") => {
+      values.push(value);
+      sets.push(`${column} = $${values.length}${cast}`);
+    };
+
+    if (patch.phase !== undefined) set("phase", patch.phase);
+    if (patch.tlaId !== undefined) set("tla_id", patch.tlaId);
+    if (patch.repoId !== undefined) set("repo_id", patch.repoId);
+    if (patch.title !== undefined) set("title", patch.title);
+    if (patch.state !== undefined) set("state", toJson(patch.state), "::jsonb");
+    if (patch.result !== undefined) set("result", toJson(patch.result), "::jsonb");
+    if (patch.error !== undefined) set("error", patch.error);
+    if (patch.status !== undefined) {
+      set("status", patch.status);
+      if (patch.status === "running") sets.push("started_at = COALESCE(started_at, now())");
+      if (isTerminal(patch.status)) sets.push("finished_at = now()");
+      // Only a claim hands out a lease; any other status means nobody holds the task.
+      if (patch.status !== "running") sets.push("locked_by = NULL", "lease_expires_at = NULL");
+    }
+
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET ${sets.join(", ")} WHERE id = $1 RETURNING *`,
+        values,
+      );
+      if (!rows[0]) throw new StoreError("not_found", `task ${taskId} not found`);
+      if (patch.status === "queued") await this.notifyQueued(db);
+      return mapTask(rows[0]);
+    });
+  }
+
+  appendEvent(
+    taskId: string,
+    type: TaskEventType,
+    payload: Record<string, unknown>,
+  ): Promise<TaskEvent> {
+    return this.insertEvent(this.pool, taskId, type, payload);
+  }
+
+  async saveCheckpoint(taskId: string, checkpoint: Checkpoint): Promise<void> {
+    try {
+      await this.pool.query(
+        `INSERT INTO task_checkpoints (task_id, base_sha, patch) VALUES ($1, $2, $3)
+         ON CONFLICT (task_id) DO UPDATE
+           SET base_sha = EXCLUDED.base_sha, patch = EXCLUDED.patch, updated_at = now()`,
+        [taskId, checkpoint.baseSha, checkpoint.patch],
+      );
+    } catch (error) {
+      if (pgCode(error) === "23503") throw new StoreError("not_found", `task ${taskId} not found`);
+      throw error;
+    }
+  }
+
+  async loadCheckpoint(taskId: string): Promise<Checkpoint | null> {
+    const { rows } = await this.pool.query<{ base_sha: string; patch: string }>(
+      "SELECT base_sha, patch FROM task_checkpoints WHERE task_id = $1",
+      [taskId],
+    );
+    return rows[0] ? { baseSha: rows[0].base_sha, patch: rows[0].patch } : null;
+  }
+
+  async requestInput(taskId: string, request: NewInputRequest): Promise<InputRequest> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (isTerminal(task.status)) {
+        throw new StoreError("conflict", `task ${taskId} is already ${task.status}`);
+      }
+      let input: InputRow;
+      try {
+        const { rows } = await db.query<InputRow>(
+          `INSERT INTO input_requests (task_id, kind, question, options, details)
+           VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+          [
+            taskId,
+            request.kind,
+            request.question,
+            JSON.stringify(request.options),
+            toJson(request.details),
+          ],
+        );
+        input = rows[0]!;
+      } catch (error) {
+        if (pgCode(error) === "23505") {
+          throw new StoreError("conflict", `task ${taskId} already has a pending input request`);
+        }
+        throw error;
+      }
+      await db.query(
+        `UPDATE tasks SET status = 'awaiting_input', locked_by = NULL, lease_expires_at = NULL,
+                          updated_at = now()
+         WHERE id = $1`,
+        [taskId],
+      );
+      await this.insertEvent(db, taskId, "input.requested", {
+        inputId: input.id,
+        kind: request.kind,
+        question: request.question,
+        options: request.options,
+      });
+      return mapInput(input);
+    });
+  }
+
+  async latestAnswer(
+    taskId: string,
+    kind: InputKind,
+  ): Promise<(InputRequest & { answer: InputAnswer }) | null> {
+    const { rows } = await this.pool.query<InputRow>(
+      `SELECT * FROM input_requests
+       WHERE task_id = $1 AND kind = $2 AND status = 'answered' AND answer IS NOT NULL
+       ORDER BY answered_at DESC, created_at DESC LIMIT 1`,
+      [taskId, kind],
+    );
+    if (!rows[0]) return null;
+    const input = mapInput(rows[0]);
+    return { ...input, answer: input.answer! };
+  }
+
+  async getRepo(repoId: string): Promise<Repo | null> {
+    const { rows } = await this.pool.query<RepoRow>(
+      `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id WHERE r.id = $1`,
+      [repoId],
+    );
+    return rows[0] ? mapRepo(rows[0]) : null;
+  }
+
+  async getTla(tlaId: string): Promise<Tla | null> {
+    const { rows } = await this.pool.query<TlaRow>("SELECT * FROM tlas WHERE id = $1", [tlaId]);
+    return rows[0] ? mapTla(rows[0]) : null;
+  }
+
+  async getUser(userId: string): Promise<User | null> {
+    const { rows } = await this.pool.query<UserRow>("SELECT * FROM users WHERE id = $1", [userId]);
+    return rows[0] ? mapUser(rows[0]) : null;
+  }
+
+  async listReposForUser(userId: string): Promise<Repo[]> {
+    const { rows } = await this.pool.query<RepoRow>(
+      `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id
+       WHERE r.active AND t.active AND ${USER_MAY_USE_TLA}
+       ORDER BY t.key, lower(r.name)`,
+      [userId],
+    );
+    return rows.map(mapRepo);
+  }
+
+  // ---- TaskStore ----------------------------------------------------------
+
+  async createTask(input: NewTask): Promise<Task> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `INSERT INTO tasks (requester_id, prompt, title, options)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [input.requesterId, input.prompt, input.title, JSON.stringify(input.options)],
+      );
+      const task = rows[0]!;
+      await this.insertEvent(db, task.id, "task.created", { title: input.title });
+      await this.notifyQueued(db);
+      return mapTask(task);
+    });
+  }
+
+  async getTaskForUser(taskId: string, userId: string): Promise<Task | null> {
+    const { rows } = await this.pool.query<TaskRow>(
+      "SELECT * FROM tasks WHERE id = $1 AND requester_id = $2",
+      [taskId, userId],
+    );
+    return rows[0] ? mapTask(rows[0]) : null;
+  }
+
+  async listTasksForUser(userId: string, filter: TaskListFilter): Promise<Task[]> {
+    const values: unknown[] = [userId];
+    const where = ["requester_id = $1"];
+    if (filter.statuses && filter.statuses.length > 0) {
+      values.push(filter.statuses);
+      where.push(`status = ANY($${values.length}::text[])`);
+    }
+    if (filter.before) {
+      values.push(filter.before);
+      where.push(`created_at < $${values.length}`);
+    }
+    values.push(filter.limit);
+    const { rows } = await this.pool.query<TaskRow>(
+      `SELECT * FROM tasks WHERE ${where.join(" AND ")}
+       ORDER BY created_at DESC, id DESC LIMIT $${values.length}`,
+      values,
+    );
+    return rows.map(mapTask);
+  }
+
+  async listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]> {
+    const { rows } = await this.pool.query<EventRow>(
+      "SELECT * FROM task_events WHERE task_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
+      [taskId, afterSeq, limit],
+    );
+    return rows.map(mapEvent);
+  }
+
+  async getPendingInput(taskId: string): Promise<InputRequest | null> {
+    const { rows } = await this.pool.query<InputRow>(
+      "SELECT * FROM input_requests WHERE task_id = $1 AND status = 'pending'",
+      [taskId],
+    );
+    return rows[0] ? mapInput(rows[0]) : null;
+  }
+
+  async answerInput(taskId: string, inputId: string, answer: InputAnswer): Promise<InputRequest> {
+    return this.tx(async (db) => {
+      const found = await db.query<InputRow>(
+        "SELECT * FROM input_requests WHERE id = $1 AND task_id = $2 FOR UPDATE",
+        [inputId, taskId],
+      );
+      const existing = found.rows[0];
+      if (!existing) throw new StoreError("not_found", `input request ${inputId} not found`);
+      if (existing.status !== "pending") {
+        throw new StoreError("conflict", `input request ${inputId} is ${existing.status}`);
+      }
+      const task = await this.lockTask(db, taskId);
+      if (task.status !== "awaiting_input") {
+        throw new StoreError("conflict", `task ${taskId} is ${task.status}, not awaiting input`);
+      }
+      const { rows } = await db.query<InputRow>(
+        `UPDATE input_requests SET status = 'answered', answer = $2, answered_at = now()
+         WHERE id = $1 RETURNING *`,
+        [inputId, JSON.stringify(answer)],
+      );
+      await db.query(
+        `UPDATE tasks SET status = 'queued', locked_by = NULL, lease_expires_at = NULL,
+                          updated_at = now()
+         WHERE id = $1`,
+        [taskId],
+      );
+      await this.insertEvent(db, taskId, "input.answered", {
+        inputId,
+        kind: existing.kind,
+        answer,
+      });
+      await this.notifyQueued(db);
+      return mapInput(rows[0]!);
+    });
+  }
+
+  async requestCancel(taskId: string): Promise<Task> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (isTerminal(task.status)) return mapTask(task);
+
+      if (task.status === "running") {
+        const { rows } = await db.query<TaskRow>(
+          "UPDATE tasks SET cancel_requested = true, updated_at = now() WHERE id = $1 RETURNING *",
+          [taskId],
+        );
+        if (!task.cancel_requested) {
+          await this.insertEvent(db, taskId, "task.log", { message: "Cancellation requested" });
+        }
+        return mapTask(rows[0]!);
+      }
+
+      await db.query(
+        "UPDATE input_requests SET status = 'cancelled' WHERE task_id = $1 AND status = 'pending'",
+        [taskId],
+      );
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET status = 'cancelled', finished_at = now(), updated_at = now(),
+                          locked_by = NULL, lease_expires_at = NULL
+         WHERE id = $1 RETURNING *`,
+        [taskId],
+      );
+      await this.insertEvent(db, taskId, "task.cancelled", { reason: "cancelled by request" });
+      return mapTask(rows[0]!);
+    });
+  }
+
+  // ---- Work queue ---------------------------------------------------------
+
+  async claimNextTask(workerId: string, leaseMs: number): Promise<Task | null> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET status = 'running', locked_by = $1,
+                          lease_expires_at = now() + $2::double precision * interval '1 millisecond',
+                          started_at = COALESCE(started_at, now()), updated_at = now()
+         WHERE id = (
+           SELECT id FROM tasks
+           WHERE status = 'queued' AND NOT cancel_requested
+           ORDER BY created_at, id
+           FOR UPDATE SKIP LOCKED
+           LIMIT 1
+         )
+         RETURNING *`,
+        [workerId, leaseMs],
+      );
+      const task = rows[0];
+      if (!task) return null;
+      await this.insertEvent(db, task.id, "task.status", { status: "running" });
+      return mapTask(task);
+    });
+  }
+
+  async heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat> {
+    const { rows } = await this.pool.query<{ cancel_requested: boolean }>(
+      `UPDATE tasks SET lease_expires_at = now() + $3::double precision * interval '1 millisecond'
+       WHERE id = $1 AND locked_by = $2 AND status = 'running'
+       RETURNING cancel_requested`,
+      [taskId, workerId, leaseMs],
+    );
+    if (rows[0]) return { owned: true, cancelRequested: rows[0].cancel_requested };
+    const task = await this.getTask(taskId);
+    return { owned: false, cancelRequested: task?.cancelRequested ?? false };
+  }
+
+  async releaseTask(taskId: string, workerId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE tasks SET locked_by = NULL, lease_expires_at = NULL
+       WHERE id = $1 AND locked_by = $2`,
+      [taskId, workerId],
+    );
+  }
+
+  async recoverExpired(maxAttempts: number): Promise<number> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        // A running task with no lease at all has no worker either: treat it the same.
+        `SELECT * FROM tasks
+         WHERE status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < now())
+         ORDER BY created_at FOR UPDATE SKIP LOCKED`,
+      );
+      let requeued = false;
+      for (const task of rows) {
+        const attempts = task.attempts + 1;
+        if (task.cancel_requested) {
+          await db.query(
+            `UPDATE tasks SET status = 'cancelled', finished_at = now(), updated_at = now(),
+                              locked_by = NULL, lease_expires_at = NULL WHERE id = $1`,
+            [task.id],
+          );
+          await db.query(
+            "UPDATE input_requests SET status = 'cancelled' WHERE task_id = $1 AND status = 'pending'",
+            [task.id],
+          );
+          await this.insertEvent(db, task.id, "task.cancelled", {
+            reason: "cancelled after the worker lost its lease",
+          });
+        } else if (attempts > maxAttempts) {
+          const error = `Worker lease expired ${attempts} times (max ${maxAttempts}); giving up`;
+          await db.query(
+            `UPDATE tasks SET status = 'failed', error = $2, attempts = $3, finished_at = now(),
+                              updated_at = now(), locked_by = NULL, lease_expires_at = NULL
+             WHERE id = $1`,
+            [task.id, error, attempts],
+          );
+          await this.insertEvent(db, task.id, "task.failed", { error });
+        } else {
+          await db.query(
+            `UPDATE tasks SET status = 'queued', attempts = $2, updated_at = now(),
+                              locked_by = NULL, lease_expires_at = NULL
+             WHERE id = $1`,
+            [task.id, attempts],
+          );
+          await this.insertEvent(db, task.id, "task.log", {
+            message: `Worker lease expired; requeued (attempt ${attempts} of ${maxAttempts})`,
+          });
+          requeued = true;
+        }
+      }
+      if (requeued) await this.notifyQueued(db);
+      return rows.length;
+    });
+  }
+
+  // ---- Notifications ------------------------------------------------------
+
+  async onEvent(
+    listener: (notice: { taskId: string; seq: number }) => void,
+  ): Promise<() => Promise<void>> {
+    const unsubscribe = await this.listener.subscribe("af_events", (payload) => {
+      const parsed = JSON.parse(payload) as { taskId: string; seq: number | string };
+      listener({ taskId: parsed.taskId, seq: Number(parsed.seq) });
+    });
+    return async () => unsubscribe();
+  }
+
+  async onTaskQueued(listener: () => void): Promise<() => Promise<void>> {
+    const wrapped = () => listener();
+    this.queueListeners.add(wrapped);
+    try {
+      const unsubscribe = await this.listener.subscribe("af_queue", wrapped);
+      return async () => {
+        unsubscribe();
+        this.queueListeners.delete(wrapped);
+      };
+    } catch (error) {
+      this.queueListeners.delete(wrapped);
+      throw error;
+    }
+  }
+
+  // ---- DirectoryStore -----------------------------------------------------
+
+  async listCatalogForUser(userId: string): Promise<CatalogTla[]> {
+    const { rows } = await this.pool.query<TlaRow>(
+      `SELECT t.* FROM tlas t WHERE t.active AND ${USER_MAY_USE_TLA} ORDER BY t.key`,
+      [userId],
+    );
+    const repos = await this.listReposForUser(userId);
+    return rows.map((row) => ({
+      ...mapTla(row),
+      repos: repos.filter((repo) => repo.tlaId === row.id),
+    }));
+  }
+
+  async findUserByEmail(email: string): Promise<User | null> {
+    const { rows } = await this.pool.query<UserRow>(
+      "SELECT * FROM users WHERE lower(email) = lower($1)",
+      [email],
+    );
+    return rows[0] ? mapUser(rows[0]) : null;
+  }
+
+  async upsertUser(input: {
+    email: string;
+    displayName: string;
+    isAdmin: boolean;
+    scmLogins: Record<string, string>;
+  }): Promise<User> {
+    const { rows } = await this.pool.query<UserRow>(
+      `INSERT INTO users (email, display_name, is_admin, scm_logins) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (lower(email)) DO UPDATE
+         SET display_name = EXCLUDED.display_name, is_admin = EXCLUDED.is_admin,
+             scm_logins = EXCLUDED.scm_logins
+       RETURNING *`,
+      [input.email, input.displayName, input.isAdmin, JSON.stringify(input.scmLogins)],
+    );
+    return mapUser(rows[0]!);
+  }
+
+  async createApiToken(input: {
+    userId: string;
+    name: string;
+    tokenHash: string;
+  }): Promise<{ id: string }> {
+    const { rows } = await this.pool.query<{ id: string }>(
+      "INSERT INTO api_tokens (user_id, name, token_hash) VALUES ($1, $2, $3) RETURNING id",
+      [input.userId, input.name, input.tokenHash],
+    );
+    return { id: rows[0]!.id };
+  }
+
+  async findUserByTokenHash(tokenHash: string): Promise<User | null> {
+    const { rows } = await this.pool.query<UserRow>(
+      `WITH t AS (
+         UPDATE api_tokens SET last_used_at = now()
+         WHERE token_hash = $1 AND revoked_at IS NULL RETURNING user_id
+       )
+       SELECT u.* FROM users u JOIN t ON t.user_id = u.id`,
+      [tokenHash],
+    );
+    return rows[0] ? mapUser(rows[0]) : null;
+  }
+
+  async revokeApiTokens(userId: string): Promise<number> {
+    const result = await this.pool.query(
+      "UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+      [userId],
+    );
+    return result.rowCount ?? 0;
+  }
+}

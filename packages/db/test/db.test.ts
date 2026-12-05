@@ -1,0 +1,477 @@
+import { StoreError, type FactoryConfig } from "@af/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { migrate, syncCatalog } from "../src/index";
+import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
+import { config, seedTask, seedUser, sleep, waitFor } from "./helpers";
+
+describe.skipIf(!hasTestDatabase)("PgStore", () => {
+  let db: TestDatabase;
+  beforeAll(async () => {
+    db = await createTestDatabase();
+  });
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  const rejectsWith = async (promise: Promise<unknown>, code: StoreError["code"]) => {
+    const error = await promise.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(StoreError);
+    expect((error as StoreError).code).toBe(code);
+  };
+
+  // Tests share one database, so each claims only its own tasks by draining the queue first.
+  const drainQueue = async () => {
+    await db.pool.query("UPDATE tasks SET status = 'cancelled' WHERE status = 'queued'");
+  };
+
+  it("migrations are idempotent", async () => {
+    expect(await migrate(db.pool)).toEqual([]);
+    const { rows } = await db.pool.query<{ version: string }>(
+      "SELECT version FROM schema_migrations",
+    );
+    expect(rows.map((r) => r.version)).toEqual(["0001_init"]);
+  });
+
+  it("concurrent migrators do not race", async () => {
+    const fresh = await createTestDatabase();
+    try {
+      await fresh.pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+      const results = await Promise.all([
+        migrate(fresh.pool),
+        migrate(fresh.pool),
+        migrate(fresh.pool),
+      ]);
+      expect(results.flat()).toEqual(["0001_init"]);
+    } finally {
+      await fresh.cleanup();
+    }
+  });
+
+  it("runs a task through its lifecycle with the right events", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "life@example.com");
+    const created = await seedTask(db, user.id, "life");
+    expect(created).toMatchObject({ status: "queued", phase: "resolve", attempts: 0 });
+
+    const claimed = await db.store.claimNextTask("w1", 60_000);
+    expect(claimed?.id).toBe(created.id);
+    expect(claimed?.status).toBe("running");
+    expect(claimed?.startedAt).not.toBeNull();
+
+    expect(await db.store.heartbeat(created.id, "w1", 60_000)).toEqual({
+      owned: true,
+      cancelRequested: false,
+    });
+    expect((await db.store.heartbeat(created.id, "other", 60_000)).owned).toBe(false);
+
+    const updated = await db.store.updateTask(created.id, {
+      phase: "implement",
+      title: "renamed",
+      state: { step: 2 },
+    });
+    expect(updated).toMatchObject({ phase: "implement", title: "renamed", state: { step: 2 } });
+    expect(updated.updatedAt.getTime()).toBeGreaterThanOrEqual(created.updatedAt.getTime());
+
+    const done = await db.store.updateTask(created.id, {
+      status: "completed",
+      phase: "done",
+      result: { kind: "no_changes", reason: "nothing to do" },
+    });
+    expect(done.status).toBe("completed");
+    expect(done.finishedAt).not.toBeNull();
+    expect(done.startedAt?.getTime()).toBe(claimed?.startedAt?.getTime());
+    expect((await db.store.heartbeat(created.id, "w1", 1000)).owned).toBe(false);
+
+    await db.store.appendEvent(created.id, "task.completed", {});
+    const events = await db.store.listEvents(created.id, 0, 100);
+    expect(events.map((e) => e.type)).toEqual(["task.created", "task.status", "task.completed"]);
+    expect(events[1]?.payload).toEqual({ status: "running" });
+    const later = await db.store.listEvents(created.id, events[1]!.seq, 100);
+    expect(later.map((e) => e.type)).toEqual(["task.completed"]);
+    await rejectsWith(db.store.updateTask("00000000-0000-0000-0000-000000000000", {}), "not_found");
+  });
+
+  it("updateTask does not clobber cancel_requested", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "clobber@example.com");
+    const task = await seedTask(db, user.id);
+    await db.store.claimNextTask("w", 60_000);
+    expect((await db.store.requestCancel(task.id)).cancelRequested).toBe(true);
+    const after = await db.store.updateTask(task.id, { phase: "review" });
+    expect(after.cancelRequested).toBe(true);
+    expect(await db.store.heartbeat(task.id, "w", 1000)).toEqual({
+      owned: true,
+      cancelRequested: true,
+    });
+  });
+
+  it("never hands the same task to two concurrent claimers", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "race@example.com");
+    for (let i = 0; i < 5; i++) await seedTask(db, user.id, `race${i}`);
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => db.store.claimNextTask(`w${i}`, 60_000)),
+    );
+    const ids = results.filter((t) => t !== null).map((t) => t.id);
+    expect(ids).toHaveLength(5);
+    expect(new Set(ids).size).toBe(5);
+  });
+
+  it("claims oldest first", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "order@example.com");
+    const first = await seedTask(db, user.id, "first");
+    await seedTask(db, user.id, "second");
+    expect((await db.store.claimNextTask("w", 1000))?.id).toBe(first.id);
+  });
+
+  it("recovers expired leases and gives up after maxAttempts", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "recover@example.com");
+    const task = await seedTask(db, user.id);
+    await db.store.claimNextTask("w", 1);
+    await sleep(15);
+    expect(await db.store.recoverExpired(2)).toBe(1);
+    let current = (await db.store.getTask(task.id))!;
+    expect(current).toMatchObject({ status: "queued", attempts: 1 });
+    expect(
+      (await db.pool.query("SELECT locked_by FROM tasks WHERE id = $1", [task.id])).rows[0],
+    ).toEqual({
+      locked_by: null,
+    });
+
+    await db.store.claimNextTask("w", 1);
+    await sleep(15);
+    await db.store.recoverExpired(2);
+    expect((await db.store.getTask(task.id))?.attempts).toBe(2);
+
+    await db.store.claimNextTask("w", 1);
+    await sleep(15);
+    expect(await db.store.recoverExpired(2)).toBe(1);
+    current = (await db.store.getTask(task.id))!;
+    expect(current.status).toBe("failed");
+    expect(current.error).toMatch(/lease expired/);
+    expect(current.finishedAt).not.toBeNull();
+
+    const types = (await db.store.listEvents(task.id, 0, 100)).map((e) => e.type);
+    expect(types).toEqual([
+      "task.created",
+      "task.status",
+      "task.log",
+      "task.status",
+      "task.log",
+      "task.status",
+      "task.failed",
+    ]);
+  });
+
+  it("does not recover tasks whose lease is still valid", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "valid@example.com");
+    await seedTask(db, user.id);
+    await db.store.claimNextTask("w", 60_000);
+    expect(await db.store.recoverExpired(3)).toBe(0);
+  });
+
+  it("requestInput / answerInput round trip", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "input@example.com");
+    const task = await seedTask(db, user.id);
+    await db.store.claimNextTask("w", 60_000);
+
+    const input = await db.store.requestInput(task.id, {
+      kind: "repo_confirmation",
+      question: "Which repo?",
+      options: [{ id: "a", label: "A" }],
+      details: { candidates: ["a"] },
+    });
+    expect(input).toMatchObject({ status: "pending", answer: null });
+    const waiting = (await db.store.getTask(task.id))!;
+    expect(waiting.status).toBe("awaiting_input");
+    expect((await db.store.getPendingInput(task.id))?.id).toBe(input.id);
+    expect((await db.store.heartbeat(task.id, "w", 1000)).owned).toBe(false);
+
+    await rejectsWith(
+      db.store.requestInput(task.id, {
+        kind: "escalation",
+        question: "?",
+        options: [],
+        details: null,
+      }),
+      "conflict",
+    );
+
+    const answered = await db.store.answerInput(task.id, input.id, { choice: "a" });
+    expect(answered).toMatchObject({ status: "answered", answer: { choice: "a" } });
+    expect(answered.answeredAt).not.toBeNull();
+    expect((await db.store.getTask(task.id))?.status).toBe("queued");
+    expect(await db.store.getPendingInput(task.id)).toBeNull();
+    expect((await db.store.latestAnswer(task.id, "repo_confirmation"))?.answer).toEqual({
+      choice: "a",
+    });
+    expect(await db.store.latestAnswer(task.id, "escalation")).toBeNull();
+
+    const events = await db.store.listEvents(task.id, 0, 100);
+    const requested = events.find((e) => e.type === "input.requested");
+    expect(requested?.payload).toEqual({
+      inputId: input.id,
+      kind: "repo_confirmation",
+      question: "Which repo?",
+      options: [{ id: "a", label: "A" }],
+    });
+    expect(events.find((e) => e.type === "input.answered")?.payload).toEqual({
+      inputId: input.id,
+      kind: "repo_confirmation",
+      answer: { choice: "a" },
+    });
+  });
+
+  it("answerInput rejects unknown, repeated and mismatched requests", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "conflict@example.com");
+    const task = await seedTask(db, user.id);
+    await db.store.claimNextTask("w", 60_000);
+    const input = await db.store.requestInput(task.id, {
+      kind: "escalation",
+      question: "?",
+      options: [],
+      details: null,
+    });
+    await rejectsWith(
+      db.store.answerInput(task.id, "00000000-0000-0000-0000-000000000000", {}),
+      "not_found",
+    );
+    const other = await seedTask(db, user.id, "other");
+    await rejectsWith(db.store.answerInput(other.id, input.id, {}), "not_found");
+    await db.store.answerInput(task.id, input.id, { text: "go" });
+    await rejectsWith(db.store.answerInput(task.id, input.id, { text: "again" }), "conflict");
+  });
+
+  it("requestCancel handles queued, awaiting, running and terminal tasks", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "cancel@example.com");
+
+    const queued = await seedTask(db, user.id, "queued");
+    const cancelledQueued = await db.store.requestCancel(queued.id);
+    expect(cancelledQueued.status).toBe("cancelled");
+    expect(cancelledQueued.finishedAt).not.toBeNull();
+    expect((await db.store.listEvents(queued.id, 0, 10)).map((e) => e.type)).toEqual([
+      "task.created",
+      "task.cancelled",
+    ]);
+    expect(await db.store.claimNextTask("w", 1000)).toBeNull();
+    expect((await db.store.requestCancel(queued.id)).status).toBe("cancelled");
+
+    const waiting = await seedTask(db, user.id, "waiting");
+    await db.store.claimNextTask("w", 60_000);
+    const input = await db.store.requestInput(waiting.id, {
+      kind: "escalation",
+      question: "?",
+      options: [],
+      details: null,
+    });
+    expect((await db.store.requestCancel(waiting.id)).status).toBe("cancelled");
+    expect(await db.store.getPendingInput(waiting.id)).toBeNull();
+    await rejectsWith(db.store.answerInput(waiting.id, input.id, {}), "conflict");
+
+    const running = await seedTask(db, user.id, "running");
+    await db.store.claimNextTask("w", 60_000);
+    const flagged = await db.store.requestCancel(running.id);
+    expect(flagged).toMatchObject({ status: "running", cancelRequested: true });
+    expect(flagged.finishedAt).toBeNull();
+    await rejectsWith(db.store.requestCancel("00000000-0000-0000-0000-000000000000"), "not_found");
+  });
+
+  it("scopes tasks to their requester", async () => {
+    const a = await seedUser(db, "scope-a@example.com");
+    const b = await seedUser(db, "scope-b@example.com");
+    const t1 = await seedTask(db, a.id, "a1");
+    await seedTask(db, a.id, "a2");
+    const t3 = await seedTask(db, b.id, "b1");
+
+    expect((await db.store.getTaskForUser(t1.id, a.id))?.id).toBe(t1.id);
+    expect(await db.store.getTaskForUser(t1.id, b.id)).toBeNull();
+    const listA = await db.store.listTasksForUser(a.id, { limit: 10 });
+    expect(listA.map((t) => t.title)).toEqual(["a2", "a1"]);
+    expect((await db.store.listTasksForUser(b.id, { limit: 10 })).map((t) => t.id)).toEqual([
+      t3.id,
+    ]);
+
+    const page = await db.store.listTasksForUser(a.id, { limit: 10, before: listA[0]!.createdAt });
+    expect(page.map((t) => t.title)).toEqual(["a1"]);
+    await db.store.requestCancel(t1.id);
+    const cancelled = await db.store.listTasksForUser(a.id, { limit: 10, statuses: ["cancelled"] });
+    expect(cancelled.map((t) => t.id)).toEqual([t1.id]);
+  });
+
+  it("onEvent fires after appendEvent and stops after unsubscribe", async () => {
+    const user = await seedUser(db, "notify@example.com");
+    const task = await seedTask(db, user.id);
+    const seen: { taskId: string; seq: number }[] = [];
+    const unsubscribe = await db.store.onEvent((n) => seen.push(n));
+    const event = await db.store.appendEvent(task.id, "task.log", { message: "hi" });
+    await waitFor(() => seen.some((n) => n.seq === event.seq));
+    expect(seen.find((n) => n.seq === event.seq)?.taskId).toBe(task.id);
+
+    await unsubscribe();
+    const count = seen.length;
+    await db.store.appendEvent(task.id, "task.log", { message: "again" });
+    await sleep(150);
+    expect(seen).toHaveLength(count);
+  });
+
+  it("does not deliver events from a rolled back transaction", async () => {
+    const user = await seedUser(db, "rollback@example.com");
+    const task = await seedTask(db, user.id);
+    let fired = 0;
+    const unsubscribe = await db.store.onEvent(() => fired++);
+    // The creation event's own notification may still be in flight on the listener socket.
+    await sleep(150);
+    fired = 0;
+    const client = await db.pool.connect();
+    await client.query("BEGIN");
+    await client.query(
+      "INSERT INTO task_events (task_id, type, payload) VALUES ($1, 'task.log', '{}')",
+      [task.id],
+    );
+    await client.query("SELECT pg_notify('af_events', '{}')");
+    await client.query("ROLLBACK");
+    client.release();
+    await sleep(150);
+    expect(fired).toBe(0);
+    await unsubscribe();
+  });
+
+  it("onTaskQueued fires when a task is queued", async () => {
+    const user = await seedUser(db, "queued@example.com");
+    let fired = 0;
+    const unsubscribe = await db.store.onTaskQueued(() => fired++);
+    const task = await seedTask(db, user.id);
+    await waitFor(() => fired >= 1);
+    const before = fired;
+    await db.store.claimNextTask("w", 60_000);
+    await db.store.updateTask(task.id, { status: "queued" });
+    await waitFor(() => fired > before);
+    await unsubscribe();
+  });
+
+  it("looks users up by token hash and honours revocation", async () => {
+    const user = await seedUser(db, "token@example.com");
+    await db.store.createApiToken({ userId: user.id, name: "laptop", tokenHash: "hash-1" });
+    expect((await db.store.findUserByTokenHash("hash-1"))?.id).toBe(user.id);
+    expect(await db.store.findUserByTokenHash("nope")).toBeNull();
+    const { rows } = await db.pool.query<{ last_used_at: Date | null }>(
+      "SELECT last_used_at FROM api_tokens WHERE token_hash = 'hash-1'",
+    );
+    expect(rows[0]?.last_used_at).not.toBeNull();
+
+    expect(await db.store.revokeApiTokens(user.id)).toBe(1);
+    expect(await db.store.findUserByTokenHash("hash-1")).toBeNull();
+    expect(await db.store.revokeApiTokens(user.id)).toBe(0);
+    expect((await db.store.findUserByEmail("TOKEN@example.com"))?.id).toBe(user.id);
+  });
+
+  it("saves, overwrites and loads checkpoints", async () => {
+    const user = await seedUser(db, "ckpt@example.com");
+    const task = await seedTask(db, user.id);
+    expect(await db.store.loadCheckpoint(task.id)).toBeNull();
+    await db.store.saveCheckpoint(task.id, { baseSha: "abc", patch: "diff 1" });
+    await db.store.saveCheckpoint(task.id, { baseSha: "def", patch: "" });
+    expect(await db.store.loadCheckpoint(task.id)).toEqual({ baseSha: "def", patch: "" });
+    await rejectsWith(
+      db.store.saveCheckpoint("00000000-0000-0000-0000-000000000000", { baseSha: "x", patch: "" }),
+      "not_found",
+    );
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
+  let db: TestDatabase;
+  beforeAll(async () => {
+    db = await createTestDatabase();
+  });
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  const names = (repos: { name: string }[]) => repos.map((r) => r.name);
+
+  it("is idempotent and reports unknown members", async () => {
+    const first = await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    expect(first).toMatchObject({ tlas: 2, repos: 3, users: 3 });
+    expect(first.warnings).toHaveLength(1);
+    expect(first.warnings[0]).toContain("nobody@example.com");
+    await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    for (const table of ["users", "tlas", "repos", "tla_members"]) {
+      const { rows } = await db.pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${table}`);
+      expect(Number(rows[0]!.n)).toBe({ users: 3, tlas: 2, repos: 3, tla_members: 1 }[table]);
+    }
+    const ada = await db.store.findUserByEmail("ADA@example.com");
+    expect(ada).toMatchObject({ displayName: "Ada", scmLogins: { github: "ada" } });
+  });
+
+  it("applies visibility rules", async () => {
+    await syncCatalog(db.pool, config(), { scmProvider: "gitlab" });
+    const ada = (await db.store.findUserByEmail("ada@example.com"))!;
+    const root = (await db.store.findUserByEmail("root@example.com"))!;
+    const eve = (await db.store.findUserByEmail("eve@example.com"))!;
+
+    expect(names(await db.store.listReposForUser(ada.id))).toEqual(["site", "api", "ledger"]);
+    const adaCatalog = await db.store.listCatalogForUser(ada.id);
+    expect(adaCatalog.map((t) => t.key)).toEqual(["OPN", "PAY"]);
+    expect(names(adaCatalog.find((t) => t.key === "PAY")!.repos)).toEqual(["api", "ledger"]);
+    expect(adaCatalog[0]?.repos[0]).toMatchObject({
+      tlaKey: "OPN",
+      name: "site",
+      scmProvider: "gitlab",
+    });
+    expect(adaCatalog[0]?.settings).toMatchObject({
+      submission: "any-user",
+      scmProvider: "gitlab",
+    });
+
+    expect((await db.store.listCatalogForUser(eve.id)).map((t) => t.key)).toEqual(["OPN"]);
+    expect((await db.store.listCatalogForUser(root.id)).map((t) => t.key)).toEqual(["OPN", "PAY"]);
+    expect(await db.store.listCatalogForUser("00000000-0000-0000-0000-000000000000")).toEqual([]);
+
+    const ledger = (await db.store.listReposForUser(ada.id)).find((r) => r.name === "ledger")!;
+    expect(ledger).toMatchObject({ aliases: ["l"], setup: ["pnpm i"], readOnly: false });
+    expect(ledger.verify).toBeUndefined();
+    expect((await db.store.getRepo(ledger.id))?.tlaKey).toBe("PAY");
+  });
+
+  it("replaces membership and deactivates what left the config", async () => {
+    await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    const ada = (await db.store.findUserByEmail("ada@example.com"))!;
+    const eve = (await db.store.findUserByEmail("eve@example.com"))!;
+    const base = config();
+    const pay = base.tlas[0]!;
+    const smaller: FactoryConfig = {
+      ...base,
+      tlas: [{ ...pay, members: ["eve@example.com"], repos: [pay.repos[0]!] }],
+    };
+    await syncCatalog(db.pool, smaller, { scmProvider: "github" });
+
+    expect((await db.store.listCatalogForUser(ada.id)).map((t) => t.key)).toEqual([]);
+    const eveCatalog = await db.store.listCatalogForUser(eve.id);
+    expect(eveCatalog.map((t) => t.key)).toEqual(["PAY"]);
+    expect(names(eveCatalog[0]!.repos)).toEqual(["ledger"]);
+
+    const { rows } = await db.pool.query<{ key: string; active: boolean }>(
+      "SELECT key, active FROM tlas ORDER BY key",
+    );
+    expect(rows).toEqual([
+      { key: "OPN", active: false },
+      { key: "PAY", active: true },
+    ]);
+    const repoCount = await db.pool.query<{ n: string }>("SELECT count(*) AS n FROM repos");
+    expect(Number(repoCount.rows[0]!.n)).toBe(3);
+
+    await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    expect((await db.store.listCatalogForUser(ada.id)).map((t) => t.key)).toEqual(["OPN", "PAY"]);
+    expect(names((await db.store.listCatalogForUser(ada.id))[1]!.repos)).toEqual(["api", "ledger"]);
+  });
+});
