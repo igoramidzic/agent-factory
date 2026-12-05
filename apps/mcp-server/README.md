@@ -34,15 +34,16 @@ If `AF_API_URL` / `AF_API_TOKEN` are not set, the server reads `~/.config/agent-
 
 ## Tools
 
-| Tool              | What it does                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------ |
-| `submit_task`     | Create a background task; may come back asking a question (e.g. which repo).         |
-| `list_tasks`      | The user's tasks, newest first, optionally filtered by status.                       |
-| `get_task`        | Status, phase, pending question with options, PR link, and the last ~15 events.      |
-| `get_task_events` | The event log after a sequence number.                                               |
-| `wait_for_task`   | Block until the task finishes or needs input, or a timeout (default 120 s, max 600). |
-| `reply_to_task`   | Answer the pending question. The agent must ask the human, not answer for them.      |
-| `cancel_task`     | Cancel a task.                                                                       |
-| `list_repos`      | The TLAs and repos the user may use.                                                 |
+| Tool              | What it does                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `submit_task`     | Create a background task (optionally on an existing PR via `pr`); may ask a question. |
+| `list_tasks`      | The user's tasks, newest first, optionally filtered by status.                        |
+| `get_task`        | Status, phase, pending question with options, PR link, and the last ~15 events.       |
+| `get_task_events` | The event log after a sequence number.                                                |
+| `wait_for_task`   | Block until the task finishes or needs input, or a timeout (default 120 s, max 600).  |
+| `reply_to_task`   | Answer the pending question. The agent must ask the human, not answer for them.       |
+| `send_message`    | Follow-up on a stopped task: ask for changes; same branch and PR. Not while waiting.  |
+| `cancel_task`     | Cancel a task.                                                                        |
+| `list_repos`      | The TLAs and repos the user may use.                                                  |
 
 API errors come back as tool results with `isError: true` and the server's message. Nothing but JSON-RPC is written to stdout; diagnostics go to stderr.

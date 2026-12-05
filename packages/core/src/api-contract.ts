@@ -15,6 +15,8 @@ export const createTaskRequestSchema = z.object({
   repo: z.string().trim().min(1).optional(),
   baseBranch: z.string().trim().min(1).optional(),
   maxReviewRounds: z.number().int().min(1).max(10).optional(),
+  /** Work on this existing pull request (its branch is updated; no new PR is opened). */
+  pr: z.number().int().positive().optional(),
 });
 export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
 
@@ -60,6 +62,8 @@ export const taskSchema = z.object({
   result: taskResultSchema.nullable(),
   error: z.string().nullable(),
   reviewRounds: z.number(),
+  /** Turns of the conversation so far: 1 for the original request, +1 per follow-up. */
+  turns: z.number(),
   createdAt: z.string(),
   updatedAt: z.string(),
   startedAt: z.string().nullable(),
@@ -102,6 +106,12 @@ export const replyRequestSchema = z
     message: "Give a choice, text, or decisions.",
   });
 export type ReplyRequest = z.infer<typeof replyRequestSchema>;
+
+/** A follow-up message on a task that has stopped. Starts a new turn. */
+export const sendMessageRequestSchema = z.object({
+  text: z.string().trim().min(1).max(20_000),
+});
+export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 
 export const eventSchema = z.object({
   seq: z.number(),
@@ -166,6 +176,11 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    Each SSE message: `id: <seq>`, `event: <type>`, `data: <EventDto JSON>`.
  *                                    A `: ping` comment is sent every 15 s.
  *   POST /tasks/:id/reply         -> TaskDetailDto        body: ReplyRequest
+ *   POST /tasks/:id/messages      -> TaskDetailDto        body: SendMessageRequest. Continues a
+ *                                    task that has stopped (completed, failed, cancelled): the
+ *                                    agent picks the conversation up again on the same branch and
+ *                                    pull request. 409 while the task is queued, running or
+ *                                    waiting for an answer (answer with /reply instead).
  *   POST /tasks/:id/cancel        -> TaskDetailDto
  *
  * Unauthenticated: GET /healthz -> { ok: true }
@@ -179,5 +194,6 @@ export const ROUTES = {
   events: (id: string) => `/tasks/${encodeURIComponent(id)}/events`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
+  messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
 } as const;

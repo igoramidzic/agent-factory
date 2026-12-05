@@ -153,6 +153,35 @@ describe("tasks", () => {
     expect(text).toContain("use --fix");
   });
 
+  it("renders follow-up messages, PR updates and the agent's summary", () => {
+    expect(renderEvent(ev(1, "user.message", { text: "line one\nline two" }), ctx)).toEqual([
+      "You: line one",
+      "     line two",
+    ]);
+    expect(
+      renderEvent(
+        ev(2, "pr.updated", { url: "https://x/pr/7", number: 7, branch: "b", commit: "c" }),
+        ctx,
+      ),
+    ).toEqual(["PR updated #7: https://x/pr/7"]);
+    const long = "word ".repeat(60).trim();
+    expect(renderEvent(ev(3, "task.completed", { summary: `Done.\n${long}` }), ctx)).toEqual([
+      "Completed",
+      "| Done.",
+      `| ${long}`,
+    ]);
+    expect(renderEvent(ev(4, "task.completed", {}), ctx)).toEqual(["Completed"]);
+  });
+
+  it("shows the turn count only for conversations", () => {
+    const one = renderTaskDetail(makeTask(), ctx, { now }).join("\n");
+    expect(one).not.toContain("turns:");
+    const many = renderTaskDetail(makeTask({ turns: 3 }), ctx, { now }).join("\n");
+    expect(many).toContain("turns:    3");
+    expect(renderTaskList([makeTask({ turns: 3 })], ctx, now)[0]).toContain("(3 turns)");
+    expect(renderTaskList([makeTask()], ctx, now)[0]).not.toContain("turns");
+  });
+
   it("truncates safely", () => {
     expect(truncate("abcdef", 4)).toBe("abc…");
     expect(truncate("abc", 4)).toBe("abc");

@@ -21,6 +21,7 @@ export function makeTask(overrides: Partial<TaskDetailDto> = {}): TaskDetailDto 
     result: null,
     error: null,
     reviewRounds: 0,
+    turns: 1,
     createdAt: "2026-01-01T12:00:00.000Z",
     updatedAt: "2026-01-01T12:00:00.000Z",
     startedAt: null,

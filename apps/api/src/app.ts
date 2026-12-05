@@ -11,6 +11,7 @@ import {
   eventsQuerySchema,
   listTasksQuerySchema,
   replyRequestSchema,
+  sendMessageRequestSchema,
   validateEscalationAnswer,
   type AuthProvider,
   type CatalogResponse,
@@ -91,14 +92,18 @@ function validateAnswer(pending: InputRequest, answer: InputAnswer): string | nu
   if (pending.kind === "escalation") {
     return validateEscalationAnswer(pending.details as EscalationDetails, answer);
   }
-  // Repo confirmation: an option number, or free text naming a repo. Text that names
-  // nothing usable is not rejected here: the task answers with a fresh list.
+  // Repo or pull request confirmation: an option, or free text naming one. Text
+  // that names nothing usable is not rejected here: the task answers with a fresh list.
+  const freeText =
+    pending.kind === "pr_confirmation"
+      ? "text giving the pull request number"
+      : "text naming the TLA and repo";
   if (answer.choice !== undefined && !pending.options.some((o) => o.id === answer.choice)) {
     const ids = pending.options.map((o) => o.id).join(", ");
-    return `Unknown option "${answer.choice}".${ids ? ` Options: ${ids}.` : ""} Or reply with text naming the TLA and repo.`;
+    return `Unknown option "${answer.choice}".${ids ? ` Options: ${ids}.` : ""} Or reply with ${freeText}.`;
   }
   if (answer.choice === undefined && answer.text === undefined) {
-    return "Reply with an option or with text naming the TLA and repo.";
+    return `Reply with an option or with ${freeText}.`;
   }
   return null;
 }
@@ -216,6 +221,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             ...(body.repo !== undefined && { repoHint: body.repo }),
             ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
             ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
+            ...(body.pr !== undefined && { pullRequest: body.pr }),
           },
         });
         return reply.status(201).send(await detail(task));
@@ -345,6 +351,28 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         if (problem) throw new HttpError(422, "invalid_answer", problem);
         await store.answerInput(task.id, pending.id, answer);
         return detail((await store.getTask(task.id)) ?? task);
+      });
+
+      // A follow-up: the next turn of the same task, with everything it already knows.
+      api.post("/tasks/:id/messages", async (request) => {
+        const task = await ownTask(request);
+        const body = parse(sendMessageRequestSchema, request.body);
+        if (task.status === "awaiting_input") {
+          throw new HttpError(
+            409,
+            "conflict",
+            "This task is waiting for an answer to its question. Reply to that first.",
+          );
+        }
+        if (task.status === "queued" || task.status === "running") {
+          throw new HttpError(
+            409,
+            "conflict",
+            "This task is still working. Send the message when it has finished, or cancel it first.",
+          );
+        }
+        // The store checks again under a lock: two messages at once cannot both win.
+        return detail(await store.postMessage(task.id, body.text));
       });
 
       api.post("/tasks/:id/cancel", async (request) => {

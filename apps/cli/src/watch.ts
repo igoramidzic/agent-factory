@@ -10,7 +10,7 @@ import {
 } from "@af/client";
 import type { InputRequestDto, ReplyRequest } from "@af/core";
 import { parseReply, lineToReplyArgs } from "./reply";
-import { replyHint } from "./hints";
+import { followUpHint, replyHint } from "./hints";
 
 /** The terminal, abstracted so the watch loop is the same for TTY, pipes, and tests. */
 export interface Terminal {
@@ -27,6 +27,29 @@ const HISTORY_TAIL = 20;
 export interface WatchOptions {
   fromStart: boolean;
   signal: AbortSignal;
+  /** Skip the history replay and follow events after this seq (used after `af send`). */
+  after?: number;
+}
+
+/** Prints the recent tail of a task's history; returns the seq of its last event. */
+export async function replayHistory(
+  client: AgentFactoryClient,
+  taskId: string,
+  term: Terminal,
+  fromStart: boolean,
+): Promise<number> {
+  const { ctx } = term;
+  const history = await listAllEvents(client, taskId, 0);
+  const shown = fromStart ? history : history.slice(-HISTORY_TAIL);
+  if (shown.length < history.length) {
+    term.out(
+      ctx.style.dim(
+        `... ${history.length - shown.length} earlier events hidden (--from-start shows all)`,
+      ),
+    );
+  }
+  for (const event of shown) for (const line of renderEvent(event, ctx)) term.out(line);
+  return history[history.length - 1]?.seq ?? 0;
 }
 
 export async function watchTask(
@@ -36,18 +59,7 @@ export async function watchTask(
   options: WatchOptions,
 ): Promise<void> {
   const { ctx } = term;
-  const history = await listAllEvents(client, taskId, 0);
-  const shown = options.fromStart ? history : history.slice(-HISTORY_TAIL);
-  if (shown.length < history.length) {
-    term.out(
-      ctx.style.dim(
-        `... ${history.length - shown.length} earlier events hidden (--from-start shows all)`,
-      ),
-    );
-  }
-  for (const event of shown) for (const line of renderEvent(event, ctx)) term.out(line);
-
-  let after = history[history.length - 1]?.seq ?? 0;
+  let after = options.after ?? (await replayHistory(client, taskId, term, options.fromStart));
   let lastAnswered: string | null = null;
 
   for (;;) {
@@ -75,6 +87,7 @@ export async function watchTask(
     if (isTerminalStatus(task.status)) {
       term.out("");
       for (const line of renderOutcome(task, ctx)) term.out(line);
+      term.out(ctx.style.dim(followUpHint(taskId)));
       return;
     }
 

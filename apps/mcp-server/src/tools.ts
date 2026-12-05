@@ -162,6 +162,14 @@ export function createTools(client: AgentFactoryClient): Tool[] {
           .max(10)
           .optional()
           .describe("Cap on author/reviewer rounds."),
+        pr: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            "Number of an existing pull request to work on: its branch is updated and no new PR is opened. Optional.",
+          ),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       async run(args) {
@@ -171,6 +179,7 @@ export function createTools(client: AgentFactoryClient): Tool[] {
           ...(args.repo ? { repo: args.repo } : {}),
           ...(args.base_branch ? { baseBranch: args.base_branch } : {}),
           ...(args.max_review_rounds ? { maxReviewRounds: args.max_review_rounds } : {}),
+          ...(args.pr ? { pr: args.pr } : {}),
         });
         const lines = [
           `Task submitted: ${task.id}`,
@@ -347,6 +356,32 @@ export function createTools(client: AgentFactoryClient): Tool[] {
           `Answer sent. Task ${task.id} is now ${task.status} (${task.phase}). Use wait_for_task to follow it.`,
           { task },
         );
+      },
+    }),
+
+    defineTool({
+      name: "send_message",
+      title: "Send a follow-up to a task",
+      description:
+        "Continue a task that has stopped (completed, failed or cancelled) with a follow-up message. Use it to ask for changes or fixes to work the task already produced: the agent keeps the same context and reuses the same branch and pull request, and the task runs again. " +
+        "Use reply_to_task instead when the task is waiting on a question (awaiting_input); this tool is rejected while the task is queued, running or awaiting input. Follow the new run with wait_for_task.",
+      shape: {
+        task_id: taskId,
+        text: z
+          .string()
+          .min(1)
+          .max(20_000)
+          .describe("The follow-up request or question, in plain language."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async run(args) {
+        const task = await client.sendMessage(args.task_id, { text: args.text });
+        const events = await recentEvents(client, args.task_id);
+        return taskReport({
+          task,
+          recentEvents: events,
+          note: `Message sent. Task ${task.id} is now ${task.status} (${task.phase}); use wait_for_task to follow it.`,
+        });
       },
     }),
 

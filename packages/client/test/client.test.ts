@@ -37,6 +37,33 @@ describe("requests", () => {
   });
 });
 
+describe("sendMessage", () => {
+  it("POSTs the text to the messages route and parses the task", async () => {
+    server = await startServer((_req, res) => json(res, 200, task({ status: "queued", turns: 2 })));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    const updated = await client.sendMessage(ID, { text: "also add a test" });
+    expect(server.requests[0]?.method).toBe("POST");
+    expect(server.requests[0]?.path).toBe(`/v1/tasks/${ID}/messages`);
+    expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({ text: "also add a test" });
+    expect(updated).toMatchObject({ status: "queued", turns: 2 });
+  });
+
+  it("surfaces a 409 as ApiError", async () => {
+    server = await startServer((_req, res) =>
+      json(res, 409, { error: { code: "conflict", message: "Task is running." } }),
+    );
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.sendMessage(ID, { text: "x" })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("passes pr through createTask", async () => {
+    server = await startServer((_req, res) => json(res, 201, task()));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await client.createTask({ prompt: "fix", pr: 42 });
+    expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({ prompt: "fix", pr: 42 });
+  });
+});
+
 describe("errors", () => {
   it("maps the server's ErrorResponse to ApiError", async () => {
     server = await startServer((_req, res) =>

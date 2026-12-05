@@ -56,6 +56,7 @@ export function task(overrides: Record<string, unknown> = {}) {
     result: null,
     error: null,
     reviewRounds: 0,
+    turns: 1,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
     startedAt: null,

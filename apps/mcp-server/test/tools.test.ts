@@ -17,6 +17,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     getTask: vi.fn(() => Promise.resolve(makeTask())),
     listEvents: vi.fn(() => Promise.resolve({ events: [] as EventDto[] })),
     reply: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
+    sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
     cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
     streamEvents: vi.fn(async function* () {}),
   };
@@ -43,12 +44,53 @@ describe("tool set", () => {
       "list_repos",
       "list_tasks",
       "reply_to_task",
+      "send_message",
       "submit_task",
       "wait_for_task",
     ]);
     expect(tools["submit_task"]?.description).toMatch(/background/);
     expect(tools["submit_task"]?.description).toMatch(/reply_to_task/);
     expect(tools["reply_to_task"]?.description).toMatch(/never answer on the user's behalf/i);
+  });
+});
+
+describe("send_message and pr", () => {
+  it("send_message calls the client and reports like get_task", async () => {
+    const fake = fakeClient();
+    const tools = toolsFor(fake);
+    const result = await tools["send_message"]?.call({ task_id: ID, text: "also add a test" });
+    expect(fake["sendMessage"]).toHaveBeenCalledWith(ID, { text: "also add a test" });
+    expect(result?.isError).toBeUndefined();
+    expect(textOf(result as never)).toContain("Message sent");
+    expect(textOf(result as never)).toContain("turns:    2");
+    expect(result?.structuredContent).toHaveProperty("task");
+    expect(tools["send_message"]?.description).toMatch(/same branch and pull request/);
+    expect(tools["send_message"]?.description).toMatch(/reply_to_task/);
+  });
+
+  it("send_message returns API conflicts as tool errors", async () => {
+    const fake = fakeClient({
+      sendMessage: vi.fn(() =>
+        Promise.reject(new ApiError(409, "conflict", "The task is still running.")),
+      ),
+    });
+    const result = await toolsFor(fake)["send_message"]?.call({ task_id: ID, text: "x" });
+    expect(result?.isError).toBe(true);
+    expect(textOf(result as never)).toContain("still running");
+  });
+
+  it("send_message rejects empty text", async () => {
+    const result = await toolsFor(fakeClient())["send_message"]?.call({ task_id: ID, text: "" });
+    expect(result?.isError).toBe(true);
+  });
+
+  it("submit_task passes pr through and rejects a non-positive one", async () => {
+    const fake = fakeClient();
+    const tools = toolsFor(fake);
+    await tools["submit_task"]?.call({ prompt: "fix", pr: 42 });
+    expect(fake["createTask"]).toHaveBeenCalledWith({ prompt: "fix", pr: 42 });
+    const bad = await tools["submit_task"]?.call({ prompt: "fix", pr: 0 });
+    expect(bad?.isError).toBe(true);
   });
 });
 

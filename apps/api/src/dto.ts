@@ -40,9 +40,12 @@ export class NameLookup {
   }
 }
 
-function reviewRounds(state: unknown): number {
+/** What the list and detail views show of the pipeline's state. */
+function progress(state: unknown): { reviewRounds: number; turns: number } {
   const parsed = pipelineStateSchema.safeParse(state);
-  return parsed.success ? parsed.data.rounds.length : 0;
+  return parsed.success
+    ? { reviewRounds: parsed.data.rounds.length, turns: parsed.data.turn }
+    : { reviewRounds: 0, turns: 1 };
 }
 
 export async function toTaskDto(task: Task, names: NameLookup): Promise<TaskDto> {
@@ -59,7 +62,7 @@ export async function toTaskDto(task: Task, names: NameLookup): Promise<TaskDto>
     repoSlug: repo?.slug ?? null,
     result: task.result,
     error: task.error,
-    reviewRounds: reviewRounds(task.state),
+    ...progress(task.state),
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     startedAt: task.startedAt?.toISOString() ?? null,

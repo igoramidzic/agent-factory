@@ -32,7 +32,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     const { rows } = await db.pool.query<{ version: string }>(
       "SELECT version FROM schema_migrations",
     );
-    expect(rows.map((r) => r.version)).toEqual(["0001_init"]);
+    expect(rows.map((r) => r.version).sort()).toEqual(["0001_init", "0002_conversations"]);
   });
 
   it("concurrent migrators do not race", async () => {
@@ -44,7 +44,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         migrate(fresh.pool),
         migrate(fresh.pool),
       ]);
-      expect(results.flat()).toEqual(["0001_init"]);
+      expect(results.flat()).toEqual(["0001_init", "0002_conversations"]);
     } finally {
       await fresh.cleanup();
     }
@@ -283,6 +283,79 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     expect(flagged).toMatchObject({ status: "running", cancelRequested: true });
     expect(flagged.finishedAt).toBeNull();
     await rejectsWith(db.store.requestCancel("00000000-0000-0000-0000-000000000000"), "not_found");
+  });
+
+  it("postMessage requeues a stopped task with its message, and only a stopped one", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "followup@example.com");
+    const task = await seedTask(db, user.id, "followup");
+
+    await rejectsWith(db.store.postMessage(task.id, "too early"), "conflict");
+    await db.store.claimNextTask("w", 60_000);
+    await rejectsWith(db.store.postMessage(task.id, "still running"), "conflict");
+    await db.store.updateTask(task.id, { status: "failed", error: "boom" });
+    expect(await db.store.listMessages(task.id, 0)).toEqual([]);
+
+    const requeued = await db.store.postMessage(task.id, "try again");
+    expect(requeued).toMatchObject({
+      status: "queued",
+      error: null,
+      finishedAt: null,
+      cancelRequested: false,
+      attempts: 0,
+    });
+    const messages = await db.store.listMessages(task.id, 0);
+    expect(messages.map((message) => message.text)).toEqual(["try again"]);
+    expect(await db.store.listMessages(task.id, messages[0]!.seq)).toEqual([]);
+    expect((await db.store.listEvents(task.id, 0, 50)).map((e) => e.type).slice(-2)).toEqual([
+      "user.message",
+      "task.status",
+    ]);
+
+    // It is back in the queue for any worker.
+    expect((await db.store.claimNextTask("w2", 60_000))?.id).toBe(task.id);
+    await rejectsWith(
+      db.store.postMessage("00000000-0000-0000-0000-000000000000", "nobody"),
+      "not_found",
+    );
+  });
+
+  it("accepts the pr_confirmation input kind", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "prconfirm@example.com");
+    const task = await seedTask(db, user.id, "prconfirm");
+    await db.store.claimNextTask("w", 60_000);
+    const input = await db.store.requestInput(task.id, {
+      kind: "pr_confirmation",
+      question: "Which pull request?",
+      options: [{ id: "pr-1", label: "#1" }],
+      details: null,
+    });
+    await db.store.answerInput(task.id, input.id, { choice: "pr-1" });
+    expect((await db.store.latestAnswer(task.id, "pr_confirmation"))?.answer).toEqual({
+      choice: "pr-1",
+    });
+  });
+
+  it("saves, replaces and loads agent transcripts", async () => {
+    const user = await seedUser(db, "transcript@example.com");
+    const task = await seedTask(db, user.id);
+    expect(await db.store.loadTranscript(task.id, "author")).toBeNull();
+    await db.store.saveTranscript(task.id, "author", [{ role: "user", content: [] }]);
+    const messages = [
+      { role: "user", content: [{ type: "text", text: "binary \u0000 output" }] },
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
+    ];
+    await db.store.saveTranscript(task.id, "author", messages);
+    expect(await db.store.loadTranscript(task.id, "author")).toEqual([
+      { role: "user", content: [{ type: "text", text: "binary  output" }] },
+      messages[1],
+    ]);
+    expect(await db.store.loadTranscript(task.id, "reviewer")).toBeNull();
+    await rejectsWith(
+      db.store.saveTranscript("00000000-0000-0000-0000-000000000000", "author", []),
+      "not_found",
+    );
   });
 
   it("scopes tasks to their requester", async () => {

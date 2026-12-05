@@ -32,6 +32,48 @@ const base = {
 };
 
 describe("runAgent", () => {
+  it("returns a closed conversation that a later run continues", async () => {
+    const calls: string[] = [];
+    const model = new ScriptedModel((_agent, run) =>
+      run === 1
+        ? [
+            [
+              { tool: "echo", input: { value: "a" } },
+              { tool: "done", input: { answer: "first" } },
+              { tool: "echo", input: { value: "never" } },
+            ],
+          ]
+        : [[{ tool: "done", input: { answer: "second" } }]],
+    );
+    const first = await runAgent({ ...base, model, tools: [echoTool(calls)] });
+    expect(first.result).toEqual({ answer: "first" });
+    // Calls after the finish call are not run, but every call gets a result, so
+    // the conversation is valid to send again.
+    expect(calls).toEqual(["a"]);
+    const closing = first.messages.at(-1)!;
+    expect(closing.role).toBe("user");
+    expect(closing.content.map((block) => block.type)).toEqual([
+      "tool_result",
+      "tool_result",
+      "tool_result",
+    ]);
+
+    const second = await runAgent({
+      ...base,
+      model,
+      tools: [echoTool(calls)],
+      prompt: "and now this",
+      history: first.messages,
+    });
+    expect(second.result).toEqual({ answer: "second" });
+    const request = model.requests.at(-1)!;
+    // The new prompt joins the closing tool results: roles still alternate.
+    expect(request.messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
+    expect(request.messages[2]!.content.at(-1)).toEqual({ type: "text", text: "and now this" });
+    expect(first.messages).toHaveLength(3);
+    expect(first.messages[2]!.content).toHaveLength(3);
+  });
+
   it("runs tools, feeds results back in one message, and returns the finish input", async () => {
     const calls: string[] = [];
     const model = new ScriptedModel(() => [

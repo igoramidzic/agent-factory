@@ -39,6 +39,12 @@ export interface RunAgentOptions<Result> {
   modelName: string;
   system: string;
   prompt: string;
+  /**
+   * An earlier conversation of the same agent (the `messages` of a previous run).
+   * The run continues it: `prompt` becomes the next user message, so the agent
+   * keeps everything it learned before.
+   */
+  history?: readonly ModelMessage[];
   tools: AgentTool[];
   /** The agent finishes by calling this tool; its validated input is the result. */
   finish: { spec: ToolSpec; schema: z.ZodType<Result> };
@@ -55,6 +61,8 @@ export interface AgentRun<Result> {
   usage: ModelUsage;
   /** The model that served the last turn. */
   model: string;
+  /** The whole conversation, closed so that a later run can continue it. */
+  messages: ModelMessage[];
 }
 
 export class AgentError extends Error {
@@ -69,15 +77,35 @@ export class AgentError extends Error {
 
 const MAX_NUDGES = 2;
 
+const NUDGE_SUBMIT = "You have not submitted a result.";
+const NUDGE_BUDGET = "You have used your turn budget.";
+
+/** True for the loop's own reminders, as opposed to a prompt that starts a run. */
+export function isNudge(text: string): boolean {
+  return text.startsWith(NUDGE_SUBMIT) || text.startsWith(NUDGE_BUDGET);
+}
+
+/**
+ * The first message list of a run. A continued conversation ends with the tool
+ * results that closed the previous run (never sent to the model yet), so the new
+ * prompt joins that message: roles keep alternating and no sent message changes.
+ */
+function openConversation(history: readonly ModelMessage[], prompt: string): ModelMessage[] {
+  const text: ContentBlock = { type: "text", text: prompt };
+  const last = history.at(-1);
+  if (last?.role === "user") {
+    return [...history.slice(0, -1), { role: "user", content: [...last.content, text] }];
+  }
+  return [...history, { role: "user", content: [text] }];
+}
+
 export async function runAgent<Result>(
   options: RunAgentOptions<Result>,
 ): Promise<AgentRun<Result>> {
   const { role, model, finish, tools } = options;
   const toolsByName = new Map(tools.map((tool) => [tool.spec.name, tool]));
   const specs = [...tools.map((tool) => tool.spec), finish.spec];
-  const messages: ModelMessage[] = [
-    { role: "user", content: [{ type: "text", text: options.prompt }] },
-  ];
+  const messages = openConversation(options.history ?? [], options.prompt);
   const usage: ModelUsage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
   let nudges = 0;
 
@@ -121,7 +149,7 @@ export async function runAgent<Result>(
         content: [
           {
             type: "text",
-            text: `You have not submitted a result. When your work is complete, call the \`${finish.spec.name}\` tool; that is the only way to finish.`,
+            text: `${NUDGE_SUBMIT} When your work is complete, call the \`${finish.spec.name}\` tool; that is the only way to finish.`,
           },
         ],
       });
@@ -134,7 +162,7 @@ export async function runAgent<Result>(
     const outOfTurns = turn >= options.maxTurns;
     const results: ContentBlock[] = [];
 
-    for (const call of calls) {
+    for (const [index, call] of calls.entries()) {
       if (truncated) {
         results.push(
           errorResult(
@@ -147,7 +175,14 @@ export async function runAgent<Result>(
       if (call.name === finish.spec.name) {
         const parsed = finish.schema.safeParse(call.input);
         if (parsed.success) {
-          return { result: parsed.data, turns: turn, usage, model: response.model };
+          // Close the conversation so it can be continued later: every call of
+          // this turn gets its result, including the ones that will never run.
+          results.push({ type: "tool_result", toolCallId: call.id, content: "Submitted." });
+          for (const skipped of calls.slice(index + 1)) {
+            results.push(errorResult(skipped.id, "Not run: the result was already submitted."));
+          }
+          messages.push({ role: "user", content: results });
+          return { result: parsed.data, turns: turn, usage, model: response.model, messages };
         }
         results.push(errorResult(call.id, `Invalid input: ${formatIssues(parsed.error)}`));
         continue;
@@ -186,7 +221,7 @@ export async function runAgent<Result>(
       nudges++;
       results.push({
         type: "text",
-        text: `You have used your turn budget. Stop working and call \`${finish.spec.name}\` now with the state of the work as it is.`,
+        text: `${NUDGE_BUDGET} Stop working and call \`${finish.spec.name}\` now with the state of the work as it is.`,
       });
     }
     // All results for one assistant turn go back in a single user message.

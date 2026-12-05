@@ -24,6 +24,8 @@ export const directiveSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("fix_checks") }),
   z.object({ kind: z.literal("revise") }),
   z.object({ kind: z.literal("user_directed"), instructions: z.string().nullable() }),
+  /** A new turn: the requester came back with a follow-up message. */
+  z.object({ kind: z.literal("follow_up"), instructions: z.string() }),
 ]);
 
 /**
@@ -78,6 +80,59 @@ export const pipelineStateSchema = z.object({
     outputTokens: z.number(),
     cachedInputTokens: z.number(),
   }),
+
+  // --- Conversation. Defaults keep state written before these existed readable. ---
+
+  /** 1 for the original request; each follow-up message starts the next turn. */
+  turn: z.number().int().default(1),
+  /** Highest `user.message` event already turned into a turn. */
+  lastMessageSeq: z.number().int().default(0),
+  /** The requester's follow-up messages, oldest first. */
+  followUps: z.array(z.object({ turn: z.number().int(), text: z.string() })).default([]),
+  /** What each finished turn produced, for the next turn's prompt and the PR. */
+  history: z
+    .array(
+      z.object({
+        turn: z.number().int(),
+        title: z.string(),
+        summary: z.string(),
+        outcome: z.string(),
+      }),
+    )
+    .default([]),
+  /** `round` when the current turn began: the round limit counts from here. */
+  turnStartRound: z.number().int().default(0),
+  /** The turn whose work the stored checkpoint holds. */
+  checkpointTurn: z.number().int().default(1),
+  /** The pull request this conversation works on, once there is one. */
+  pullRequest: z
+    .object({
+      number: z.number().int(),
+      url: z.string(),
+      branch: z.string(),
+      baseBranch: z.string(),
+      /** False for a pull request the factory was pointed at but did not open. */
+      owned: z.boolean(),
+    })
+    .nullable()
+    .default(null),
+  /**
+   * Set while a turn builds on an existing branch: the workspace then starts as
+   * the base branch with that branch squashed in, instead of the bare base.
+   */
+  continuation: z
+    .object({
+      /** The branch head the turn builds on. */
+      headSha: z.string(),
+      /** True when the base had commits the branch lacked, so the commit merges it in. */
+      mergedBase: z.boolean(),
+      /** Files that conflicted when the base was merged in. */
+      conflicts: z.array(z.string()),
+      /** Hash of the workspace patch before the author touched anything. */
+      seedHash: z.string(),
+    })
+    .nullable()
+    .default(null),
 });
 export type PipelineState = z.infer<typeof pipelineStateSchema>;
 
@@ -102,6 +157,14 @@ export function initialState(): PipelineState {
     afterEscalation: false,
     advisoryReviewDone: false,
     usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+    turn: 1,
+    lastMessageSeq: 0,
+    followUps: [],
+    history: [],
+    turnStartRound: 0,
+    checkpointTurn: 1,
+    pullRequest: null,
+    continuation: null,
   };
 }
 

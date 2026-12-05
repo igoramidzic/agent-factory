@@ -1,6 +1,7 @@
 import {
   StoreError,
   TERMINAL_STATUSES,
+  type AgentRole,
   type CatalogTla,
   type Checkpoint,
   type DirectoryStore,
@@ -19,6 +20,7 @@ import {
   type TaskStore,
   type Tla,
   type User,
+  type UserMessage,
 } from "@af/core";
 import type pg from "pg";
 import { ChannelListener } from "./listener";
@@ -56,6 +58,22 @@ const REPO_COLUMNS = `r.id, r.tla_id, t.key AS tla_key, r.name, r.slug, r.scm_pr
   r.aliases, r.default_branch, r.setup, r.verify, r.sandbox_image, r.read_only`;
 
 const isTerminal = (status: Task["status"]) => TERMINAL_STATUSES.includes(status);
+
+/**
+ * A copy without NUL characters in its strings. jsonb cannot hold them, and tool
+ * output (a binary file read as text) can contain them.
+ */
+function withoutNul(value: unknown): unknown {
+  if (typeof value === "string")
+    return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value;
+  if (Array.isArray(value)) return value.map(withoutNul);
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [key, withoutNul(entry)]),
+    );
+  }
+  return value;
+}
 
 function pgCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
@@ -202,6 +220,40 @@ export class PgStore implements TaskStore, DirectoryStore {
       [taskId],
     );
     return rows[0] ? { baseSha: rows[0].base_sha, patch: rows[0].patch } : null;
+  }
+
+  async listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]> {
+    const { rows } = await this.pool.query<EventRow>(
+      "SELECT * FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 ORDER BY seq",
+      [taskId, afterSeq],
+    );
+    return rows.map(mapEvent).map((event) => ({
+      seq: event.seq,
+      text: typeof event.payload.text === "string" ? event.payload.text : "",
+      createdAt: event.createdAt,
+    }));
+  }
+
+  async saveTranscript(taskId: string, role: AgentRole, messages: unknown): Promise<void> {
+    try {
+      await this.pool.query(
+        `INSERT INTO task_transcripts (task_id, role, messages) VALUES ($1, $2, $3)
+         ON CONFLICT (task_id, role) DO UPDATE
+           SET messages = EXCLUDED.messages, updated_at = now()`,
+        [taskId, role, JSON.stringify(withoutNul(messages))],
+      );
+    } catch (error) {
+      if (pgCode(error) === "23503") throw new StoreError("not_found", `task ${taskId} not found`);
+      throw error;
+    }
+  }
+
+  async loadTranscript(taskId: string, role: AgentRole): Promise<unknown> {
+    const { rows } = await this.pool.query<{ messages: unknown }>(
+      "SELECT messages FROM task_transcripts WHERE task_id = $1 AND role = $2",
+      [taskId, role],
+    );
+    return rows[0]?.messages ?? null;
   }
 
   async requestInput(taskId: string, request: NewInputRequest): Promise<InputRequest> {
@@ -382,6 +434,31 @@ export class PgStore implements TaskStore, DirectoryStore {
       });
       await this.notifyQueued(db);
       return mapInput(rows[0]!);
+    });
+  }
+
+  async postMessage(taskId: string, text: string): Promise<Task> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (!["completed", "failed", "cancelled"].includes(task.status)) {
+        throw new StoreError(
+          "conflict",
+          `task ${taskId} is ${task.status}; it takes a message once it has stopped`,
+        );
+      }
+      await this.insertEvent(db, taskId, "user.message", { text });
+      // The message and the requeue commit together: a worker can never pick the
+      // task up without seeing what it was woken for.
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
+                          cancel_requested = false, attempts = 0,
+                          locked_by = NULL, lease_expires_at = NULL, updated_at = now()
+         WHERE id = $1 RETURNING *`,
+        [taskId],
+      );
+      await this.insertEvent(db, taskId, "task.status", { status: "queued" });
+      await this.notifyQueued(db);
+      return mapTask(rows[0]!);
     });
   }
 

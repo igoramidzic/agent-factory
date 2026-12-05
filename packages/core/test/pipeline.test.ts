@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelRequest } from "../src/ports/model";
 import {
   CANCEL_REASON,
+  findPullRequestNumber,
+  refersToExistingPullRequest,
   runTask,
   type PipelineConfig,
   type PipelineDeps,
@@ -12,7 +14,9 @@ import {
   InMemoryStore,
   LocalSandboxProvider,
   ScriptedModel,
+  commitToFixture,
   createGitFixture,
+  readFromFixture,
   type AgentKind,
   type GitFixture,
   type ScriptedTurn,
@@ -231,13 +235,13 @@ describe("pipeline", () => {
     expect(d.model.runsOf("author")).toBe(2);
     expect(d.model.runsOf("reviewer")).toBe(2);
 
-    // The second author pass is a fresh conversation that is told about the finding.
-    const secondAuthor = d.model.requests.filter(
-      (r) => r.messages.length === 1 && r.tools.some((t) => t.name === "submit_work"),
-    )[1]!;
-    const prompt = (secondAuthor.messages[0]!.content[0] as { text: string }).text;
+    // The second author pass continues the author's own conversation and is told
+    // about the finding, without the task being explained again.
+    const secondAuthor = d.model.startsOf("author")[1]!;
+    expect(secondAuthor.messages.length).toBeGreaterThan(1);
+    const prompt = d.model.promptsOf("author")[1]!;
     expect(prompt).toContain("R1-F1 [major] Greeting lacks punctuation");
-    expect(prompt).toContain("already worked on this task");
+    expect(prompt).not.toContain("Task from the requester");
 
     const body = scm.pullRequests[0]!.input.body;
     expect(body).toContain("agreed after 2 round(s)");
@@ -339,10 +343,7 @@ describe("pipeline", () => {
     store.answer(task.id, { choice: "fix_all", text: "use hello" });
     expect(await runTask(d, task.id)).toBe("completed");
 
-    const directed = d.model.requests.filter(
-      (r) => r.messages.length === 1 && r.tools.some((t) => t.name === "submit_work"),
-    )[1]!;
-    const prompt = (directed.messages[0]!.content[0] as { text: string }).text;
+    const prompt = d.model.promptsOf("author")[1]!;
     expect(prompt).toContain("REQUESTER DECISION (binding): fix this.");
     expect(prompt).toContain("use hello");
 
@@ -388,10 +389,7 @@ describe("pipeline", () => {
     expect(d.model.runsOf("author")).toBe(2);
     expect(d.model.runsOf("reviewer")).toBe(1);
 
-    const fixPass = d.model.requests.filter(
-      (r) => r.messages.length === 1 && r.tools.some((t) => t.name === "submit_work"),
-    )[1]!;
-    expect((fixPass.messages[0]!.content[0] as { text: string }).text).toContain("some failed");
+    expect(d.model.promptsOf("author")[1]).toContain("some failed");
     const results = store.eventsOf(task.id, "verify.result").map((e) => e.payload.passed);
     expect(results).toEqual([false, true]);
     expect(scm.pullRequests[0]!.input.draft).toBe(false);
@@ -567,5 +565,336 @@ describe("pipeline", () => {
         (scm.published[0]!.input.changes[0] as { content: Uint8Array }).content,
       ),
     ).toBe("hi\n");
+  });
+
+  describe("conversation", () => {
+    /** A first turn that changes the greeting and ends in pull request #1. */
+    async function firstTurn(
+      later: (agent: AgentKind, run: number, request: ModelRequest) => ScriptedTurn[],
+    ) {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      const d = deps((agent, run, request) => {
+        if (run > 1) return later(agent, run, request);
+        return agent === "author"
+          ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]]
+          : [[approve()]];
+      });
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(scm.pullRequests).toHaveLength(1);
+      const branch = scm.published[0]!.input.branch;
+      return { task, d, branch, firstCommit: scm.published[0]!.commitSha };
+    }
+
+    it("takes a follow-up on the same branch and pull request, with the author's context", async () => {
+      const { task, d, branch, firstCommit } = await firstTurn((agent) =>
+        agent === "author"
+          ? [[write("greet.txt", "hi there\n")], [submitWork("Say hi there")]]
+          : [[approve()]],
+      );
+
+      await store.postMessage(task.id, "Make it say hi there instead");
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      // No second pull request: a commit on top of the first one.
+      expect(scm.pullRequests).toHaveLength(1);
+      expect(scm.published).toHaveLength(2);
+      expect(scm.published[1]!.input).toMatchObject({ branch, parents: [firstCommit] });
+      expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi there");
+      expect(store.eventsOf(task.id, "pr.opened")).toHaveLength(1);
+      expect(store.eventsOf(task.id, "pr.updated")[0]!.payload).toMatchObject({
+        number: 1,
+        branch,
+        commit: scm.published[1]!.commitSha,
+      });
+
+      // The author continued its own conversation instead of starting over.
+      const second = d.model.startsOf("author")[1]!;
+      expect(second.messages.length).toBeGreaterThan(1);
+      const prompt = d.model.promptsOf("author")[1]!;
+      expect(prompt).toContain("Make it say hi there instead");
+      expect(prompt).toContain(`existing branch \`${branch}\``);
+      expect(prompt).not.toContain("Task from the requester");
+
+      // The reviewer is fresh, knows the conversation, and sees what this turn changed.
+      const review = d.model.promptsOf("reviewer")[1]!;
+      expect(review).toContain("Make it say hi there instead");
+      expect(review).toMatch(/<turn_diff>[\s\S]*-hi\n\+hi there[\s\S]*<\/turn_diff>/);
+
+      // The pull request tells the story: description rewritten, a comment for the turn.
+      expect(scm.prUpdates).toHaveLength(1);
+      expect(scm.prUpdates[0]!.patch.body).toContain("## Follow-ups");
+      expect(scm.prUpdates[0]!.patch.body).toContain("Summary of Say hi\n");
+      expect(scm.prUpdates[0]!.patch.body).toContain("Summary of Say hi there");
+      expect(scm.comments).toHaveLength(1);
+      expect(scm.comments[0]!.body).toContain("> Make it say hi there instead");
+
+      const done = store.tasks.get(task.id)!;
+      expect(done).toMatchObject({ status: "completed", title: "Say hi" });
+      expect(done.result).toMatchObject({ kind: "pull_request", number: 1, branch });
+      const state = parseState(done.state);
+      expect(state.turn).toBe(2);
+      expect(state.history.map((entry) => entry.outcome)).toEqual([
+        "opened pull request #1",
+        "updated pull request #1",
+      ]);
+      expect(store.eventsOf(task.id, "task.completed")[1]!.payload).toMatchObject({
+        turn: 2,
+        summary: "Summary of Say hi there",
+      });
+    });
+
+    it("merges the base in when it has moved, and will not publish an unresolved conflict", async () => {
+      const { task, d, branch, firstCommit } = await firstTurn((agent, run) => {
+        if (agent === "reviewer") return [[approve()]];
+        // The author first submits without resolving anything, then does it properly.
+        return run === 2
+          ? [[submitWork("Merge main")]]
+          : [[write("greet.txt", "hi world\n")], [submitWork("Resolve the conflict")]];
+      });
+      const upstream = await commitToFixture(fixture, {
+        "greet.txt": "hello world\n",
+        "other.txt": "new upstream file\n",
+      });
+
+      await store.postMessage(task.id, "Fix the merge conflict with main");
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      const prompt = d.model.promptsOf("author")[1]!;
+      expect(prompt).toContain("conflict markers");
+      expect(prompt).toContain("- greet.txt");
+      // The unresolved pass was caught by the pipeline's own check, not by luck.
+      expect(d.model.runsOf("author")).toBe(3);
+      expect(d.model.promptsOf("author")[2]).toContain("some failed");
+
+      // One merge commit on the same branch: the pull request is mergeable again.
+      expect(scm.pullRequests).toHaveLength(1);
+      expect(scm.published).toHaveLength(2);
+      expect(scm.published[1]!.input.parents).toEqual([firstCommit, upstream]);
+      expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi world");
+      expect(await readFromFixture(fixture, branch, "other.txt")).toBe("new upstream file");
+      expect(scm.comments[0]!.body).toContain("resolved conflicts in `greet.txt`");
+    });
+
+    it("works on an existing pull request when the task names one", async () => {
+      const { commitSha } = await scm.publishBranch("acme/greeter", {
+        baseSha: fixture.head,
+        branch: "feature/hey",
+        message: "Say hey",
+        changes: [
+          {
+            path: "greet.txt",
+            kind: "upsert",
+            content: new TextEncoder().encode("hey\n"),
+            mode: "100644",
+          },
+        ],
+      });
+      await scm.openPullRequest("acme/greeter", {
+        head: "feature/hey",
+        base: "main",
+        title: "Say hey",
+        body: "Written by a person.",
+        draft: false,
+      });
+
+      const task = submit("In PAY/greeter, add an exclamation mark", { pullRequest: 1 });
+      const d = deps((agent) =>
+        agent === "author"
+          ? [[write("greet.txt", "hey!\n")], [submitWork("Add exclamation mark")]]
+          : [[approve()]],
+      );
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      expect(scm.pullRequests).toHaveLength(1);
+      expect(scm.published.at(-1)!.input).toMatchObject({
+        branch: "feature/hey",
+        parents: [commitSha],
+      });
+      expect(await readFromFixture(fixture, "feature/hey", "greet.txt")).toBe("hey!");
+      // Someone else's description is left alone; the update is reported in a comment.
+      expect(scm.prUpdates).toHaveLength(0);
+      expect(scm.comments).toHaveLength(1);
+      expect(store.tasks.get(task.id)!.result).toMatchObject({
+        kind: "pull_request",
+        number: 1,
+        branch: "feature/hey",
+      });
+      expect(d.model.promptsOf("author")[0]).toContain("existing branch `feature/hey`");
+    });
+
+    it("asks which pull request when the request speaks of one without naming it", async () => {
+      for (const name of ["one", "two"]) {
+        await scm.publishBranch("acme/greeter", {
+          baseSha: fixture.head,
+          branch: `feature/${name}`,
+          message: name,
+          changes: [
+            {
+              path: `${name}.txt`,
+              kind: "upsert",
+              content: new TextEncoder().encode(`${name}\n`),
+              mode: "100644",
+            },
+          ],
+        });
+        await scm.openPullRequest("acme/greeter", {
+          head: `feature/${name}`,
+          base: "main",
+          title: `Add ${name}`,
+          body: "",
+          draft: false,
+        });
+      }
+
+      const task = submit("In PAY/greeter, tidy up the open PR");
+      const d = deps((agent) =>
+        agent === "author"
+          ? [[write("one.txt", "one, tidy\n")], [submitWork("Tidy")]]
+          : [[approve()]],
+      );
+      expect(await runTask(d, task.id)).toBe("awaiting_input");
+      const pending = store.pendingInput(task.id)!;
+      expect(pending.kind).toBe("pr_confirmation");
+      expect(pending.options.map((option) => option.id)).toEqual(["pr-2", "pr-1", "new"]);
+      expect(d.model.requests).toHaveLength(0);
+
+      store.answer(task.id, { choice: "pr-1" });
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(scm.pullRequests).toHaveLength(2);
+      expect(await readFromFixture(fixture, "feature/one", "one.txt")).toBe("one, tidy");
+      expect(store.tasks.get(task.id)!.result).toMatchObject({ number: 1 });
+    });
+
+    it("starts a new pull request when the earlier one was merged", async () => {
+      const { task, d, branch } = await firstTurn((agent) =>
+        agent === "author"
+          ? [[write("bye.txt", "bye\n")], [submitWork("Add a farewell")]]
+          : [[approve()]],
+      );
+      scm.setPullRequestState(1, "merged");
+
+      await store.postMessage(task.id, "Also add a farewell file");
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      expect(scm.pullRequests).toHaveLength(2);
+      const next = scm.pullRequests[1]!.input.head;
+      expect(next).not.toBe(branch);
+      expect(next).toMatch(/-t2$/);
+      expect(scm.published[1]!.input.parents).toBeUndefined();
+      expect(store.tasks.get(task.id)!.result).toMatchObject({ number: 2, branch: next });
+      expect(
+        store
+          .eventsOf(task.id, "task.log")
+          .some((e) => String(e.payload.message).includes("is merged")),
+      ).toBe(true);
+    });
+
+    it("answers a question without touching the branch", async () => {
+      const { task, d } = await firstTurn(() => [[submitWork("Why hi")]]);
+
+      await store.postMessage(task.id, "Why hi and not hey?");
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      expect(scm.published).toHaveLength(1);
+      expect(scm.comments).toHaveLength(0);
+      expect(d.model.runsOf("reviewer")).toBe(1);
+      expect(store.tasks.get(task.id)!.result).toMatchObject({ kind: "pull_request", number: 1 });
+      expect(store.eventsOf(task.id, "task.completed")[1]!.payload).toMatchObject({
+        summary: "Summary of Why hi",
+      });
+    });
+
+    it("brings a branch up to date without a review when the author adds nothing", async () => {
+      const { task, d, branch, firstCommit } = await firstTurn(() => [[submitWork("Up to date")]]);
+      const upstream = await commitToFixture(fixture, { "other.txt": "new upstream file\n" });
+
+      await store.postMessage(task.id, "Update the branch with main");
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      expect(scm.published[1]!.input.parents).toEqual([firstCommit, upstream]);
+      expect(await readFromFixture(fixture, branch, "other.txt")).toBe("new upstream file");
+      expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi");
+      expect(d.model.runsOf("reviewer")).toBe(1);
+      expect(scm.comments[0]!.body).toContain("there were no conflicts");
+      expect(scm.comments[0]!.body).toContain("No review was needed");
+    });
+
+    it("does not reopen minor findings an earlier turn was published with", async () => {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      const d = deps((agent, run) => {
+        if (agent === "author") {
+          return run === 1
+            ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]]
+            : [[write("greet.txt", "hi!\n")], [submitWork("Add punctuation")]];
+        }
+        return run === 1
+          ? [
+              [
+                {
+                  tool: "submit_review",
+                  input: {
+                    verdict: "approve",
+                    summary: "Fine.",
+                    findings: [
+                      {
+                        severity: "nit",
+                        title: "Could be capitalised",
+                        detail: "Style only.",
+                        file: "greet.txt",
+                        line: 1,
+                        suggestion: null,
+                      },
+                    ],
+                    prior_findings: [],
+                  },
+                },
+              ],
+            ]
+          : [[approve()]];
+      });
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      await store.postMessage(task.id, "Add an exclamation mark");
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(d.model.promptsOf("author")[1]).not.toContain("Could be capitalised");
+      expect(d.model.promptsOf("reviewer")[1]).not.toContain("Could be capitalised");
+      // It is still on record for the human reviewer.
+      expect(scm.prUpdates[0]!.patch.body).toContain("Could be capitalised");
+    });
+
+    it("picks up unpublished work when a follow-up comes after a failure", async () => {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      const d = deps((agent, run) => {
+        if (agent === "author") {
+          return run === 1
+            ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]]
+            : [[write("bye.txt", "bye\n")], [submitWork("Add bye")]];
+        }
+        // The first review never produces a verdict, which fails the task.
+        return run === 1 ? [[{ text: "hm" }], [{ text: "hm" }], [{ text: "hm" }]] : [[approve()]];
+      });
+      expect(await runTask(d, task.id)).toBe("failed");
+      expect(scm.published).toHaveLength(0);
+
+      await store.postMessage(task.id, "Try again, and add a bye.txt too");
+      expect(await runTask(d, task.id)).toBe("completed");
+
+      const branch = scm.published[0]!.input.branch;
+      expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi");
+      expect(await readFromFixture(fixture, branch, "bye.txt")).toBe("bye");
+      expect(store.tasks.get(task.id)).toMatchObject({ status: "completed", error: null });
+    });
+  });
+
+  it("recognises a pull request named in the request", () => {
+    expect(findPullRequestNumber("fix https://github.com/acme/greeter/pull/12 please")).toBe(12);
+    expect(findPullRequestNumber("resolve the conflicts in PR #3")).toBe(3);
+    expect(findPullRequestNumber("update pull request 7")).toBe(7);
+    expect(findPullRequestNumber("fix issue #9 and open a PR")).toBeUndefined();
+
+    expect(refersToExistingPullRequest("resolve the conflicts in the open PR")).toBe(true);
+    expect(refersToExistingPullRequest("update my pull request")).toBe(true);
+    expect(refersToExistingPullRequest("add a flag and open a PR")).toBe(false);
+    expect(refersToExistingPullRequest("say hi")).toBe(false);
   });
 });

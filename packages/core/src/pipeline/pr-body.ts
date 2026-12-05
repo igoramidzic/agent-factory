@@ -72,6 +72,71 @@ function renderRound(round: ReviewRound, findings: readonly Finding[]): string[]
   return lines;
 }
 
+/** The author's summary for a turn: recorded when the turn ended, or the one in progress. */
+function summaryOfTurn(state: PipelineState, turn: number): string {
+  const recorded = state.history.find((entry) => entry.turn === turn)?.summary.trim();
+  if (recorded) return recorded;
+  return turn === state.turn ? (state.author?.summary.trim() ?? "") : "";
+}
+
+function checkResult(check: PipelineState["checks"][number]): string {
+  return check.passed
+    ? "passed"
+    : check.failedOnBase
+      ? "fails (also fails on the base branch)"
+      : check.timedOut
+        ? "**timed out**"
+        : `**fails** (exit ${check.exitCode})`;
+}
+
+/** How this turn's review went, in a sentence. */
+export function describeTurnReview(state: PipelineState): string {
+  const rounds = state.rounds.filter((round) => round.round > state.turnStartRound);
+  if (rounds.length === 0) return "No review was needed for this update.";
+  const blocking = rounds.filter((round) => !round.advisory).length;
+  const escalated = state.escalation !== null && state.escalation.round > state.turnStartRound;
+  return escalated
+    ? `Escalated to the requester after ${blocking} review round(s); published on their decision.`
+    : `Author and reviewer agreed after ${blocking} review round(s).`;
+}
+
+/**
+ * The comment left on a pull request each time a turn adds a commit to it. The
+ * description is only rewritten on pull requests the factory opened; the comment
+ * is what tells a human following the pull request that it moved, and why.
+ */
+export function renderTurnComment(input: {
+  taskId: string;
+  requester: User;
+  state: PipelineState;
+  commitSha: string;
+  baseBranch: string;
+}): string {
+  const { state } = input;
+  const message =
+    state.followUps.find((entry) => entry.turn === state.turn)?.text ?? "(the original request)";
+  const sections = [
+    `**Updated by Agent Factory** for ${input.requester.displayName} (commit ${input.commitSha.slice(0, 12)})`,
+    quote(message),
+    state.author?.summary.trim() || "_No summary provided._",
+  ];
+  const continuation = state.continuation;
+  if (continuation?.mergedBase) {
+    sections.push(
+      continuation.conflicts.length > 0
+        ? `Merged \`${input.baseBranch}\` in and resolved conflicts in ${continuation.conflicts.map((file) => `\`${file}\``).join(", ")}.`
+        : `Merged \`${input.baseBranch}\` in; there were no conflicts.`,
+    );
+  }
+  if (state.checks.length > 0) {
+    sections.push(
+      state.checks.map((check) => `- \`${check.command}\`: ${checkResult(check)}`).join("\n"),
+    );
+  }
+  sections.push(`${describeTurnReview(state)} Task \`${input.taskId}\`, turn ${state.turn}.`);
+  return sections.join("\n\n");
+}
+
 export function describeOutcome(state: PipelineState): string {
   const blocking = state.rounds.filter((round) => !round.advisory).length;
   if (state.escalation) {
@@ -95,7 +160,21 @@ export function renderPullRequestBody(input: {
   const { state } = input;
   const sections: string[] = [];
 
-  sections.push("## Summary", state.author?.summary.trim() || "_No summary provided._");
+  sections.push("## Summary", summaryOfTurn(state, 1) || "_No summary provided._");
+  if (state.followUps.length > 0) {
+    sections.push(
+      "## Follow-ups",
+      state.followUps
+        .map((entry) =>
+          [
+            `**Turn ${entry.turn}**, the requester asked:`,
+            quote(entry.text),
+            summaryOfTurn(state, entry.turn) || "_No summary recorded._",
+          ].join("\n\n"),
+        )
+        .join("\n\n"),
+    );
+  }
   if (state.author?.testing.trim())
     sections.push(`**Testing (author's account):** ${state.author.testing.trim()}`);
 
@@ -115,16 +194,7 @@ export function renderPullRequestBody(input: {
       [
         "| Check | Result |",
         "| --- | --- |",
-        ...state.checks.map((check) => {
-          const result = check.passed
-            ? "passed"
-            : check.failedOnBase
-              ? "fails (also fails on the base branch)"
-              : check.timedOut
-                ? "**timed out**"
-                : `**fails** (exit ${check.exitCode})`;
-          return `| \`${check.command}\` | ${result} |`;
-        }),
+        ...state.checks.map((check) => `| \`${check.command}\` | ${checkResult(check)} |`),
       ].join("\n"),
     );
   }

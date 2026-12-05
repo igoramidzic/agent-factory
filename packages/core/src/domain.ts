@@ -83,6 +83,8 @@ export interface TaskOptions {
   repoHint?: string;
   baseBranch?: string;
   maxReviewRounds?: number;
+  /** Work on this existing pull request's branch instead of opening a new one. */
+  pullRequest?: number;
 }
 
 export interface Task {
@@ -123,7 +125,7 @@ export type TaskResult =
 // Human input
 // ---------------------------------------------------------------------------
 
-export const INPUT_KINDS = ["repo_confirmation", "escalation"] as const;
+export const INPUT_KINDS = ["repo_confirmation", "pr_confirmation", "escalation"] as const;
 export type InputKind = (typeof INPUT_KINDS)[number];
 
 export interface InputOption {
@@ -178,6 +180,8 @@ export const EVENT_TYPES = [
   "repo.resolved",
   "input.requested",
   "input.answered",
+  /** A follow-up message from the requester; starts a new turn of the conversation. */
+  "user.message",
   "step.started",
   "step.finished",
   "agent.message",
@@ -185,6 +189,8 @@ export const EVENT_TYPES = [
   "verify.result",
   "review.round",
   "pr.opened",
+  /** A follow-up turn added a commit to the task's existing pull request. */
+  "pr.updated",
   "task.completed",
   "task.failed",
   "task.cancelled",

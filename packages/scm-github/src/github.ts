@@ -6,6 +6,7 @@ import type {
   OpenPullRequestInput,
   PublishBranchInput,
   PullRequest,
+  PullRequestInfo,
   RepoInfo,
   ReviewerRequestResult,
   ScmProvider,
@@ -37,11 +38,43 @@ const SLUG_PATTERN = /^([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\/([A-Za-z0-9._
 
 type Permissions = Record<string, "read" | "write">;
 const READ_PERMISSIONS: Permissions = { contents: "read" };
+const PR_READ_PERMISSIONS: Permissions = { contents: "read", pull_requests: "read" };
 const WRITE_PERMISSIONS: Permissions = { contents: "write", pull_requests: "write" };
 
 interface Repo {
   owner: string;
   name: string;
+}
+
+interface PullRequestPayload {
+  number: number;
+  html_url: string;
+  title: string;
+  state: string;
+  draft?: boolean | undefined;
+  merged?: boolean | undefined;
+  merged_at?: string | null | undefined;
+  head: { ref: string; sha: string; repo?: { full_name: string } | null | undefined };
+  base: { ref: string; repo: { full_name: string } };
+  user?: { login: string } | null | undefined;
+}
+
+function toPullRequestInfo(pr: PullRequestPayload): PullRequestInfo {
+  const merged = pr.merged === true || (pr.merged_at !== undefined && pr.merged_at !== null);
+  const headRepo = pr.head.repo?.full_name;
+  return {
+    number: pr.number,
+    url: pr.html_url,
+    title: pr.title,
+    state: merged ? "merged" : pr.state === "open" ? "open" : "closed",
+    draft: pr.draft ?? false,
+    headBranch: pr.head.ref,
+    headSha: pr.head.sha,
+    baseBranch: pr.base.ref,
+    sameRepo:
+      headRepo !== undefined && headRepo.toLowerCase() === pr.base.repo.full_name.toLowerCase(),
+    authorLogin: pr.user?.login ?? null,
+  };
 }
 
 function parseSlug(slug: string): Repo {
@@ -237,10 +270,64 @@ export function createGitHubScm(options: GitHubScmOptions): ScmProvider {
         repo: repoName,
         message: input.message,
         tree: createdTree.data.sha,
-        parents: [input.baseSha],
+        parents: input.parents ?? [input.baseSha],
       });
 
       const ref = `refs/heads/${input.branch}`;
+      // `{+ref}` keeps the slashes in branch names literal; GitHub 404s on %2F here.
+      const refPath = `heads/${input.branch}`;
+
+      if (input.parents) {
+        try {
+          await octokit.request("PATCH /repos/{owner}/{repo}/git/refs/{+ref}", {
+            owner,
+            repo: repoName,
+            ref: refPath,
+            sha: commit.data.sha,
+            force: false,
+          });
+        } catch (error) {
+          if (statusOf(error) !== 422) throw error;
+          let existing: string | null;
+          try {
+            const found = (await octokit.request("GET /repos/{owner}/{repo}/git/ref/{+ref}", {
+              owner,
+              repo: repoName,
+              ref: refPath,
+            })) as { data: { object: { sha: string } } };
+            existing = found.data.object.sha;
+          } catch (lookupError) {
+            if (statusOf(lookupError) !== 404) throw lookupError;
+            existing = null;
+          }
+          if (existing === null) {
+            await octokit.request("POST /repos/{owner}/{repo}/git/refs", {
+              owner,
+              repo: repoName,
+              ref,
+              sha: commit.data.sha,
+            });
+            return { commitSha: commit.data.sha };
+          }
+          const current = await octokit.request(
+            "GET /repos/{owner}/{repo}/git/commits/{commit_sha}",
+            { owner, repo: repoName, commit_sha: existing },
+          );
+          const currentParents = current.data.parents.map((parent) => parent.sha);
+          const sameParents =
+            currentParents.length === input.parents.length &&
+            currentParents.every((sha, i) => sha === input.parents?.[i]);
+          if (current.data.tree.sha === createdTree.data.sha && sameParents) {
+            return { commitSha: current.data.sha };
+          }
+          throw new ScmError(
+            `Branch "${input.branch}" in ${owner}/${repoName} has moved since the work started (someone pushed to it). Nothing was overwritten.`,
+            409,
+          );
+        }
+        return { commitSha: commit.data.sha };
+      }
+
       try {
         await octokit.request("POST /repos/{owner}/{repo}/git/refs", {
           owner,
@@ -251,11 +338,10 @@ export function createGitHubScm(options: GitHubScmOptions): ScmProvider {
       } catch (error) {
         if (statusOf(error) !== 422) throw error;
         // The branch belongs to the factory, so a retried publish force-moves it.
-        // `{+ref}` keeps the slashes in branch names literal; GitHub 404s on %2F here.
         await octokit.request("PATCH /repos/{owner}/{repo}/git/refs/{+ref}", {
           owner,
           repo: repoName,
-          ref: `heads/${input.branch}`,
+          ref: refPath,
           sha: commit.data.sha,
           force: true,
         });
@@ -381,15 +467,72 @@ export function createGitHubScm(options: GitHubScmOptions): ScmProvider {
           return response.data.commit.sha;
         });
       } catch (error) {
-        if (error instanceof ScmError && error.status === 404) {
-          throw new ScmError(
-            `Branch "${branch}" was not found in ${repo.owner}/${repo.name}.`,
-            404,
-            { cause: error },
-          );
-        }
+        if (error instanceof ScmError && error.status === 404) return null;
         throw error;
       }
+    },
+
+    async getPullRequest(slug, prNumber) {
+      const repo = parseSlug(slug);
+      const octokit = await client(repo, PR_READ_PERMISSIONS);
+      try {
+        return await call("getPullRequest", repo, async () => {
+          const { data } = await octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", {
+            owner: repo.owner,
+            repo: repo.name,
+            pull_number: prNumber,
+          });
+          return toPullRequestInfo(data);
+        });
+      } catch (error) {
+        if (error instanceof ScmError && error.status === 404) return null;
+        throw error;
+      }
+    },
+
+    async listOpenPullRequests(slug, limit) {
+      const repo = parseSlug(slug);
+      const octokit = await client(repo, PR_READ_PERMISSIONS);
+      return call("listOpenPullRequests", repo, async () => {
+        const { data } = await octokit.request("GET /repos/{owner}/{repo}/pulls", {
+          owner: repo.owner,
+          repo: repo.name,
+          state: "open",
+          sort: "updated",
+          direction: "desc",
+          per_page: Math.min(limit, 100),
+        });
+        return data.map((pr) => toPullRequestInfo(pr));
+      });
+    },
+
+    async updatePullRequest(slug, prNumber, patch) {
+      requireWrite("updatePullRequest");
+      const repo = parseSlug(slug);
+      const octokit = await client(repo, WRITE_PERMISSIONS);
+      await call("updatePullRequest", repo, async () => {
+        await octokit.request("PATCH /repos/{owner}/{repo}/pulls/{pull_number}", {
+          owner: repo.owner,
+          repo: repo.name,
+          pull_number: prNumber,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.body !== undefined ? { body: patch.body } : {}),
+        });
+      });
+    },
+
+    async commentOnPullRequest(slug, prNumber, body) {
+      requireWrite("commentOnPullRequest");
+      const repo = parseSlug(slug);
+      const octokit = await client(repo, WRITE_PERMISSIONS);
+      await call("commentOnPullRequest", repo, async () => {
+        await octokit.request("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", {
+          owner: repo.owner,
+          repo: repo.name,
+          issue_number: prNumber,
+          body,
+        });
+      });
     },
 
     async getCloneAccess(slug): Promise<CloneAccess> {

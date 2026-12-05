@@ -133,24 +133,30 @@ Prerequisites:
    pnpm af status <id>
    pnpm af watch <id>
    pnpm af reply <id> 1
+   pnpm af send <id> "Rename the helper to roundHalfUp"
+   pnpm af resume <id>
    pnpm af cancel <id>
    ```
 
    A task id can be shortened to any unique prefix of six or more characters.
 
+   In a terminal, `af submit` and `af resume` stay open as a conversation: answer the task's questions at the `> ` prompt, and when it has finished, type what you want changed. `/help` lists the commands, `/exit` (or Ctrl-D) leaves, and Ctrl-C while the task is working detaches without cancelling it. Nothing is lost by leaving: `af resume <id>` picks the conversation up from any terminal.
+
 ### CLI reference
 
-| Command                  | What it does                                                                                                                                          |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                       |
-| `af whoami`              | Show the authenticated user.                                                                                                                          |
-| `af repos`               | List the TLAs and repos you may submit to.                                                                                                            |
-| `af submit <text...>`    | Create a task and follow it. `--tla`, `--repo`, `--base <branch>`, `--max-rounds <n>`, `--no-watch`.                                                  |
-| `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                      |
-| `af status <id>`         | One task, with any pending question and the PR link.                                                                                                  |
-| `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                              |
-| `af reply <id> [answer]` | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`. |
-| `af cancel <id>`         | Cancel a task.                                                                                                                                        |
+| Command                  | What it does                                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                                    |
+| `af whoami`              | Show the authenticated user.                                                                                                                                       |
+| `af repos`               | List the TLAs and repos you may submit to.                                                                                                                         |
+| `af submit <text...>`    | Create a task and stay in the conversation. `--tla`, `--repo`, `--base <branch>`, `--pr <n>` (work on an existing pull request), `--max-rounds <n>`, `--no-watch`. |
+| `af resume [id]`         | Reattach to a task: recent history, then keep talking to it. Without an id it lists your recent tasks to pick from. Aliases: `chat`, `attach`.                     |
+| `af send <id> <text...>` | Send one follow-up message to a stopped task and follow that turn. `--no-watch`.                                                                                   |
+| `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                                   |
+| `af status <id>`         | One task, with any pending question and the PR link.                                                                                                               |
+| `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                                           |
+| `af reply <id> [answer]` | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`.              |
+| `af cancel <id>`         | Cancel a task.                                                                                                                                                     |
 
 `whoami`, `repos`, `list` and `status` take `--json`.
 
@@ -189,7 +195,17 @@ pnpm admin token revoke <email>
 
 6. **Pull request.** The worker publishes the branch through the SCM API and opens a pull request whose body contains the summary, the verification results, the review discussion round by round, the requester's decisions, and any points left open for the human reviewer. If a check that passed on the base commit still fails, the PR is opened as a draft. The requester is requested as reviewer when the SCM allows it. GitHub does not allow requesting a review from the PR's author, so with a personal token (where the requester is the author) the PR stays unassigned; with a GitHub App the author is the app and the request succeeds.
 
-**Disconnect and reconnect.** No client holds task state. Kill the terminal, open another one, and `af list` shows every task you own with its status; `af status <id>` shows a pending question; `af watch <id>` replays the recent history and resumes the live stream. The stream is resumable by event sequence number (`?after=` or `Last-Event-ID`).
+7. **Follow-ups.** A finished task is not closed. Send it another message (`af send <id> "..."`, the prompt in `af resume`, `send_message` over MCP, or `POST /v1/tasks/:id/messages`) and it starts another turn:
+   - The author continues its own earlier conversation, so it still knows what it did and why. The conversation is stored in PostgreSQL, not in a client or a worker.
+   - The workspace starts from the branch that is already published. If the base branch has moved, it is merged in first; files that conflict are handed to the author to resolve, and the pipeline refuses to publish while conflict markers remain.
+   - The checks and the adversarial review run again. The reviewer is fresh as always, but is told the conversation and shown what this turn changed.
+   - The result is one more commit on the same branch and the same pull request, plus a comment on the pull request saying what was asked and what was done. No second pull request is opened. If the earlier pull request was merged or closed in the meantime, the turn starts a new one.
+   - A follow-up that is only a question is answered without touching the branch.
+   - A task that failed or was cancelled can be continued the same way; work it had not published yet is picked up from its checkpoint.
+
+   A new task can also work on a pull request that already exists: pass `--pr 12`, or name it in the request ("PR #12", or its URL). If the request speaks of an existing pull request without saying which one ("fix the conflicts in the open PR"), the task asks which, in one step. The task then adds commits to that pull request's branch. It never rewrites a description it did not write, and it never force-pushes: if someone else pushed to the branch while the agent worked, the update fails rather than overwriting them.
+
+**Disconnect and reconnect.** No client holds task state. Kill the terminal, open another one, and `af list` shows every task you own with its status; `af status <id>` shows a pending question; `af watch <id>` replays the recent history and resumes the live stream, and `af resume <id>` does the same and lets you keep talking. The stream is resumable by event sequence number (`?after=` or `Last-Event-ID`).
 
 **Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist.
 
@@ -202,7 +218,7 @@ claude mcp add agent-factory \
   -- pnpm --dir /path/to/agent-factory --filter @af/mcp-server start
 ```
 
-After `af login` the `--env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `cancel_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
+After `af login` the `--env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `send_message`, `cancel_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
 
 ## Configuration
 
@@ -323,7 +339,8 @@ A client is a thin adapter over `@af/client`; the contract it speaks is `package
 3. Follow the task with `followTask` from `@af/client` (the SSE stream) and post progress to the thread.
 4. When the task stops in `awaiting_input`, render `pendingInput.question` and `pendingInput.options`. Questions are deliberately generic (a question, options, optional free text), so the bot does not need to know what kind of question it is.
 5. Send the user's answer with `POST /v1/tasks/:id/reply`.
-6. When the task completes, post the PR link from `result`.
+6. When the task completes, post the PR link from `result` and the author's reply (`summary` on the `task.completed` event).
+7. A later message in the same thread is a follow-up: `POST /v1/tasks/:id/messages`, then follow the task again.
 
 The CLI (`apps/cli`) and the MCP server (`apps/mcp-server`) are the two worked examples.
 

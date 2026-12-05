@@ -1,4 +1,5 @@
 import type {
+  AgentRole,
   InputAnswer,
   InputKind,
   InputOption,
@@ -64,6 +65,22 @@ export interface PipelineStore {
   getUser(userId: string): Promise<User | null>;
   /** Repos in TLAs this user may submit tasks against. */
   listReposForUser(userId: string): Promise<Repo[]>;
+
+  /** The requester's follow-up messages (`user.message` events) with `seq > afterSeq`, oldest first. */
+  listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]>;
+
+  /**
+   * An agent's conversation, kept so a later pass or a later turn continues it
+   * instead of starting cold. Opaque to the store; null clears it.
+   */
+  saveTranscript(taskId: string, role: AgentRole, messages: unknown): Promise<void>;
+  loadTranscript(taskId: string, role: AgentRole): Promise<unknown>;
+}
+
+export interface UserMessage {
+  seq: number;
+  text: string;
+  createdAt: Date;
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +133,14 @@ export interface TaskStore extends PipelineStore {
    * the request is not pending.
    */
   answerInput(taskId: string, inputId: string, answer: InputAnswer): Promise<InputRequest>;
+  /**
+   * A follow-up from the requester on a task that has stopped (completed, failed
+   * or cancelled). Atomically: append `user.message`, clear the error and any
+   * cancel request, and put the task back in the queue. The pipeline starts a new
+   * turn from it. Throws StoreError("conflict") while the task is queued, running
+   * or waiting for an answer.
+   */
+  postMessage(taskId: string, text: string): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`

@@ -174,3 +174,82 @@ export function lineToReplyArgs(line: string): ReplyArgs {
   }
   return { answer: [], fix: fix.join(","), accept: accept.join(",") };
 }
+
+/** Splits a line into words, honouring single and double quotes and backslash escapes. */
+export function tokenize(line: string): string[] | { error: string } {
+  const tokens: string[] = [];
+  let current = "";
+  let started = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i] ?? "";
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"' && i + 1 < line.length) current += line[++i] ?? "";
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started) tokens.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += ch;
+      started = true;
+    }
+  }
+  if (quote) return { error: `Unclosed ${quote} in the answer.` };
+  if (started) tokens.push(current);
+  return tokens;
+}
+
+const VALUE_FLAGS = new Set(["--fix", "--accept", "--note"]);
+const BOOLEAN_FLAGS = new Set(["--fix-all", "--accept-all", "--abandon"]);
+
+/**
+ * One typed line, parsed like the arguments of `af reply`. A line that starts with `--`
+ * uses the flag syntax (`--fix R1-F1 --accept R2-F1 --note "..."`, `--fix-all`, ...);
+ * anything else is an option number/id, free text, or the short `fix R1-F1 accept R1-F2` form.
+ */
+export function parseReplyLine(input: InputRequestDto, line: string): ParsedReply {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("--")) return parseReply(input, lineToReplyArgs(trimmed));
+
+  const tokens = tokenize(trimmed);
+  if (!Array.isArray(tokens)) return fail(tokens.error);
+  const args: {
+    answer: string[];
+    fix?: string;
+    accept?: string;
+    fixAll?: boolean;
+    acceptAll?: boolean;
+    abandon?: boolean;
+    note?: string;
+  } = { answer: [] };
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] ?? "";
+    if (!token.startsWith("--")) {
+      args.answer.push(token);
+      continue;
+    }
+    const eq = token.indexOf("=");
+    const name = eq === -1 ? token : token.slice(0, eq);
+    if (BOOLEAN_FLAGS.has(name)) {
+      if (name === "--fix-all") args.fixAll = true;
+      else if (name === "--accept-all") args.acceptAll = true;
+      else args.abandon = true;
+    } else if (VALUE_FLAGS.has(name)) {
+      const value = eq === -1 ? tokens[++i] : token.slice(eq + 1);
+      if (value === undefined || value === "") return fail(`${name} needs a value.`);
+      if (name === "--fix") args.fix = args.fix ? `${args.fix},${value}` : value;
+      else if (name === "--accept") args.accept = args.accept ? `${args.accept},${value}` : value;
+      else args.note = value;
+    } else {
+      return fail(
+        `Unknown option ${name}. Use --fix, --accept, --fix-all, --accept-all, --abandon, --note.`,
+      );
+    }
+  }
+  return parseReply(input, args);
+}

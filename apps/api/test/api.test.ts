@@ -295,6 +295,27 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     });
   });
 
+  it("takes a follow-up message once the task has stopped, and not before", async () => {
+    const task = await ada.createTask({ prompt: "Add a flag to PAY/ledger", pr: 7 });
+    expect((await db.store.getTask(task.id))!.options).toEqual({ pullRequest: 7 });
+    expect(task.turns).toBe(1);
+
+    // Still queued: there is nothing to follow up on yet.
+    expect(await status(ada.sendMessage(task.id, { text: "one more thing" }))).toBe(409);
+    expect(await status(eve.sendMessage(task.id, { text: "not mine" }))).toBe(404);
+    expect(await status(ada.sendMessage(task.id, { text: "   " }))).toBe(400);
+
+    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
+    const requeued = await ada.sendMessage(task.id, { text: "Rename the flag to --dry-run" });
+    expect(requeued).toMatchObject({ status: "queued", error: null, finishedAt: null });
+    const events = (await ada.listEvents(task.id)).events;
+    expect(events.find((event) => event.type === "user.message")?.payload).toEqual({
+      text: "Rename the flag to --dry-run",
+    });
+    // Queued again: a second message has to wait for this turn.
+    expect(await status(ada.sendMessage(task.id, { text: "and another" }))).toBe(409);
+  });
+
   it("cancels a waiting task and is idempotent about it", async () => {
     const task = await ada.createTask({ prompt: "Cancel me" });
     expect((await ada.cancel(task.id)).status).toBe("cancelled");

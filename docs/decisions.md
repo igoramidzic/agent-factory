@@ -194,7 +194,44 @@ Everything below was decided without asking.
 
 **Why.** The queue, the leases and LISTEN/NOTIFY are PostgreSQL behaviour. A mock would test the mock.
 
+## Conversations
+
+### 23. A task is a conversation of turns, not a one-shot job
+
+**Decision.** A message sent to a stopped task (`POST /v1/tasks/:id/messages`) is stored as a `user.message` event and requeues the same task, in one transaction. The worker that picks it up starts the next turn. There is no separate "conversation" object: the task id is the conversation id, and its event log is the transcript the requester sees.
+
+**Why.** The first version ended every task at its pull request, so "fix that one thing" meant a new task with no memory, a new branch and a second pull request. Requesters expect to keep talking to the thing that did the work. Reusing the task keeps ownership, visibility, the event stream and resume-on-any-worker exactly as they were.
+
+**Trade-off.** A message is refused (409) while the task is queued, running or waiting for an answer; it is not queued behind the current turn. Steering a running agent mid-turn would need the loop to poll for messages, which it does not do yet.
+
+### 24. A follow-up builds on the published branch, with the base merged in
+
+**Decision.** For a turn that continues an existing pull request, the workspace is the current base branch with the pull request's branch squash-merged into it (`git merge --squash`, no commit). The change is therefore still "the staged diff against the base", which is what checkpoints, checks, review and publishing already work with. The turn is published as one commit whose first parent is the branch head it started from; when the base had moved, the base commit is the second parent, so the commit is a real merge and the pull request becomes mergeable again. Conflicting files are left with their markers for the author, and the pipeline adds a check that fails while any marker remains.
+
+**Why.** The alternative, giving the sandbox push access and letting the agent run `git merge` and `git push`, would put a write credential inside the sandbox (decision 6). Doing the merge deterministically in the pipeline keeps the credential out and makes the merge repeatable: a worker that resumes the turn redoes the same merge to learn what the turn started from.
+
+**Trade-off.** Each turn is one commit; the agent cannot shape history. The branch is only ever moved fast-forward, so if someone pushes to it while the agent works, the turn fails and the requester sends another message to redo it on the new head.
+
+### 25. The author keeps its conversation; the reviewer still starts fresh
+
+**Decision.** The author's message history is saved in PostgreSQL (`task_transcripts`) when each run ends and is continued by the next one: across check-fix passes, review rounds and follow-up turns. If it has grown past roughly a hundred thousand tokens, or the model rejects it, the next run starts from a written summary of the task so far instead. The reviewer never gets the author's history (decision 8); on a follow-up it is given the requester's messages and a diff of what the turn changed on top of the published branch.
+
+**Why.** "The same context" is the point of a follow-up: the author should not rediscover the repository or forget why it made a choice. A stored transcript also survives the worker and the sandbox, which a live session would not. The reviewer's value is that it has not been talked into anything, so it stays independent.
+
+**Trade-off.** The transcript can hold tool output from the repository, so it is as sensitive as the checkpoint patch. It is replaced on every run, deleted with the task, and never sent to a client.
+
+### 26. Existing pull requests are updated, never taken over
+
+**Decision.** A task can target an open pull request it did not create (`--pr`, a URL or "PR #12" in the text, or a one-step confirmation when the text only says "the open PR"). The task adds commits to that branch and leaves a comment per turn. It rewrites the description only on pull requests the factory itself opened, never force-pushes, and refuses pull requests from forks and ones already merged or closed.
+
+**Why.** The report that led to this was a requester asking the agent to fix a conflict in an open pull request and getting a third pull request instead. Guessing the target from loose wording would be worse than asking, so a number is taken as given and anything vaguer is confirmed.
+
+**Trade-off.** "The open PR" always costs one confirmation, even when only one is open.
+
 ## Known limitations
+
+- **No steering in the middle of a turn.** A follow-up message is accepted only once the task has stopped; cancel it first to redirect it sooner.
+- **A turn that changes nothing still publishes a merge commit when the base has moved.** That keeps the pull request up to date (the checks run on it; there is no review round, because the author added nothing), but it means a question sent after the base moved also updates the branch.
 
 - **Container isolation is weaker than a microVM.** Sandboxes are ordinary containers sharing the host kernel. gVisor or a microVM boundary is planned with the move to GCP.
 - **No fencing of a worker that lost its lease.** Such a worker is told to stop at its next heartbeat, but the store does not reject a late write from it.

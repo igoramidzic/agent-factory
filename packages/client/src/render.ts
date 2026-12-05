@@ -173,8 +173,31 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
         `${style.green("PR opened")}${number !== undefined ? ` #${number}` : ""}${url ? `: ${url}` : ""}${p["draft"] === true ? " (draft)" : ""}`,
       ];
     }
+    case "user.message": {
+      const text = str(p, "text", "message");
+      if (!text) return [style.dim(`user.message ${truncate(compactJson(p), room)}`)];
+      const [first = "", ...rest] = text.trim().split("\n");
+      return [`${style.bold("You:")} ${first}`, ...rest.map((line) => `     ${line}`)];
+    }
+    case "pr.updated": {
+      const url = str(p, "url");
+      const number = num(p, "number");
+      return [
+        `${style.green("PR updated")}${number !== undefined ? ` #${number}` : ""}${url ? `: ${url}` : ""}`,
+      ];
+    }
     case "task.completed": {
-      const note = str(p, "summary", "message", "reason");
+      const summary = str(p, "summary");
+      if (summary) {
+        return [
+          style.green("Completed"),
+          ...summary
+            .trim()
+            .split("\n")
+            .map((line) => `${style.cyan("|")} ${line}`.trimEnd()),
+        ];
+      }
+      const note = str(p, "message", "reason");
       return [style.green("Completed") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
     }
     case "task.failed": {
@@ -279,6 +302,7 @@ export function renderTaskList(
     target: taskTarget(task),
     age: formatAge(task.createdAt, now),
     title: task.title,
+    turns: task.turns,
     waiting: task.status === "awaiting_input",
   }));
   const w = (key: "status" | "phase" | "target" | "age") =>
@@ -290,8 +314,9 @@ export function renderTaskList(
       ? ctx.style.yellow(status)
       : colorStatus(c.status, status, ctx.style);
     const fixed = `${c.id}  ${status}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  `;
-    const title = truncate(oneLine(c.title), Math.max(10, ctx.width - fixed.length));
-    return `${c.id}  ${coloredStatus}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  ${title}`;
+    const turns = c.turns > 1 ? ` (${c.turns} turns)` : "";
+    const title = truncate(oneLine(c.title), Math.max(10, ctx.width - fixed.length - turns.length));
+    return `${c.id}  ${coloredStatus}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  ${title}${ctx.style.dim(turns)}`;
   });
 }
 
@@ -323,6 +348,7 @@ export function renderTaskDetail(
     `created:  ${formatAge(task.createdAt, now)} ago`,
     `rounds:   ${task.reviewRounds} review round(s)`,
   ];
+  if (task.turns > 1) lines.push(`turns:    ${task.turns}`);
   if (task.result) lines.push(...renderResult(task.result, style));
   if (task.error) lines.push(`${style.red("error:")}    ${task.error}`);
   if (task.pendingInput) {

@@ -4,16 +4,23 @@
  * only implementing and reviewing are agent steps.
  *
  *   resolve ──▶ implement ──▶ review ──▶ publish ──▶ done
- *      │            ▲            │
- *      ▼            └── revise ──┤
- *   ask user                     ▼
- *                            ask user (escalation)
+ *      │            ▲            │                      │
+ *      ▼            └── revise ──┤                      │ the requester sends
+ *   ask user                     ▼                      ▼ a follow-up message
+ *                            ask user (escalation)   next turn: implement again,
+ *                                                    on the same branch
+ *
+ * A task is a conversation. Each message from the requester after the first is a
+ * new turn: the author picks up its earlier conversation, the workspace starts
+ * from the branch already published (with the base merged in if it has moved),
+ * and the result is a new commit on that branch and pull request.
  *
  * Every step ends by persisting the task's phase and state, and the workspace is
  * checkpointed as base commit + patch. So a run can stop at any point (waiting for
  * a person, a worker crash) and any worker can resume it in a fresh sandbox.
  */
 
+import { createHash } from "node:crypto";
 import { runAgent, AgentError, errorMessage, type AgentEvent } from "../agent/loop";
 import { authorTools, reviewerTools, toolSpec } from "../agent/tools";
 import {
@@ -25,40 +32,58 @@ import {
   type Ranker,
   type RepoConfirmationDetails,
 } from "../catalog/resolver";
-import type { AgentRole, Repo, Task, TaskEventType, TaskResult, Tla, User } from "../domain";
-import type { Effort, ModelProvider, ModelUsage } from "../ports/model";
+import type {
+  AgentRole,
+  InputAnswer,
+  InputKind,
+  InputOption,
+  Repo,
+  Task,
+  TaskEventType,
+  TaskResult,
+  Tla,
+  User,
+} from "../domain";
+import type { Effort, ModelMessage, ModelProvider, ModelUsage } from "../ports/model";
 import type { Sandbox, SandboxProvider } from "../ports/sandbox";
-import type { ScmProvider, ScmRegistry } from "../ports/scm";
+import type { PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
 import type { PipelineStore } from "../ports/store";
 import {
   AUTHOR_SYSTEM,
   REVIEWER_SYSTEM,
   buildAuthorPrompt,
   buildReviewerPrompt,
+  type BranchContext,
+  type Conversation,
 } from "../review/prompts";
 import {
   applyAuthorResponses,
   applyReview,
   assess,
   buildEscalation,
+  isBlocking,
   openFindings,
   resolveEscalation,
   syncVerifierFindings,
   type AuthorSubmission,
   type EscalationDetails,
+  type Finding,
   type ReviewSubmission,
 } from "../review/protocol";
 import { submitReview, submitWork } from "../review/tools";
 import { z } from "zod";
-import { renderPullRequestBody } from "./pr-body";
+import { renderPullRequestBody, renderTurnComment } from "./pr-body";
 import { parseState, type PipelineState } from "./state";
 import { planVerification, runChecks, runSetup } from "./verify";
 import {
   applyPatch,
   captureDiff,
   cloneRepository,
+  conflictMarkerCheck,
+  diffAgainst,
   diffStat,
   listChanges,
+  mergeIntoWorkspace,
   restoreWorkspace,
 } from "./workspace";
 
@@ -107,6 +132,31 @@ export class PipelineFailure extends Error {
 
 type Step = "continue" | "wait" | "cancelled";
 
+type PullRequestTarget = NonNullable<PipelineState["pullRequest"]>;
+
+/**
+ * An author conversation longer than this (as JSON) is not continued: the next
+ * pass starts from a summary of the task instead. Roughly a hundred thousand tokens.
+ */
+const MAX_TRANSCRIPT_CHARS = 400_000;
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** A stored conversation, if it has the shape the loop can continue. */
+function parseTranscript(stored: unknown): ModelMessage[] {
+  if (!Array.isArray(stored) || stored.length === 0) return [];
+  const valid = stored.every((message: unknown) => {
+    if (typeof message !== "object" || message === null) return false;
+    const { role, content } = message as { role?: unknown; content?: unknown };
+    return (role === "user" || role === "assistant") && Array.isArray(content);
+  });
+  if (!valid) return [];
+  const messages = stored as ModelMessage[];
+  return messages.at(-1)?.role === "user" ? messages : [];
+}
+
 export async function runTask(
   deps: PipelineDeps,
   taskId: string,
@@ -123,6 +173,8 @@ class TaskRun {
   private sandbox: Sandbox | null = null;
   private repoCache: Repo | null = null;
   private tlaCache: Tla | null = null;
+  /** The tree the turn started from, when it builds on an existing branch. */
+  private seedTree: string | null = null;
 
   constructor(
     private readonly deps: PipelineDeps,
@@ -134,6 +186,7 @@ class TaskRun {
 
   async execute(): Promise<RunOutcome> {
     try {
+      await this.beginTurn();
       for (;;) {
         this.throwIfStopped();
         let step: Step;
@@ -182,7 +235,90 @@ class TaskRun {
   // resolve
   // -------------------------------------------------------------------------
 
+  /**
+   * Start the next turn if the requester has sent a message since the last one.
+   * The message itself was stored (and the task requeued) by the API; here it
+   * becomes the author's next instruction.
+   */
+  private async beginTurn(): Promise<void> {
+    const state = this.state;
+    const messages = await this.deps.store.listMessages(this.task.id, state.lastMessageSeq);
+    const last = messages.at(-1);
+    if (!last) return;
+
+    const finished = this.task.phase === "done";
+    const result = this.task.result;
+    if (!state.history.some((entry) => entry.turn === state.turn)) {
+      state.history.push({
+        turn: state.turn,
+        title: state.author?.title ?? this.task.title,
+        summary: finished ? (state.author?.summary ?? "") : "",
+        outcome: finished ? describeResult(result) : "stopped before it finished",
+      });
+    }
+    // Tasks finished before conversations existed recorded their pull request
+    // only in the result.
+    if (!state.pullRequest && result?.kind === "pull_request" && state.baseBranch) {
+      state.pullRequest = {
+        number: result.number,
+        url: result.url,
+        branch: result.branch,
+        baseBranch: state.baseBranch,
+        owned: true,
+      };
+    }
+
+    const text = messages.map((message) => message.text).join("\n\n");
+    state.turn += 1;
+    state.lastMessageSeq = last.seq;
+    state.followUps.push({ turn: state.turn, text });
+    state.directive = { kind: "follow_up", instructions: text };
+    state.turnStartRound = state.round;
+    state.fixAttempts = 0;
+    state.afterEscalation = false;
+    state.advisoryReviewDone = false;
+
+    if (state.baseSha && (!finished || result?.kind === "patch")) {
+      // Unpublished work is still in the checkpoint: carry on from it.
+      state.checkpointTurn = state.turn;
+    } else {
+      // The last turn's work is published (or there was none): start from the
+      // repository as it is now.
+      state.baseSha = null;
+      state.plan = null;
+      state.baseline = null;
+      state.checks = [];
+      state.continuation = null;
+    }
+
+    const resolved = this.task.repoId !== null && this.task.phase !== "resolve";
+    await this.save({ phase: resolved ? "implement" : "resolve" });
+  }
+
+  /** Everything the requester has written, newest first. */
+  private requestText(): string {
+    return [...this.state.followUps.map((entry) => entry.text).reverse(), this.task.prompt].join(
+      "\n",
+    );
+  }
+
+  private conversation(): Conversation {
+    return {
+      turn: this.state.turn,
+      followUps: this.state.followUps,
+      history: this.state.history,
+    };
+  }
+
   private async resolve(): Promise<Step> {
+    if (!this.task.repoId) {
+      const step = await this.resolveRepository();
+      if (step !== "continue") return step;
+    }
+    return this.resolveTarget();
+  }
+
+  private async resolveRepository(): Promise<Step> {
     const catalog = await this.loadCatalog();
     const answered = await this.deps.store.latestAnswer(this.task.id, "repo_confirmation");
 
@@ -193,7 +329,7 @@ class TaskRun {
       if (repo) return this.adoptRepo(repo, "confirmed by the requester");
 
       const tried = answered.answer.text ?? answered.answer.choice ?? "";
-      const again = await resolveRepo({ prompt: `${tried}\n${this.task.prompt}` }, catalog);
+      const again = await resolveRepo({ prompt: `${tried}\n${this.requestText()}` }, catalog);
       const candidates = again.kind === "candidates" ? again.candidates : [];
       await this.save({});
       await this.ask(
@@ -206,7 +342,7 @@ class TaskRun {
     await this.emit("step.started", { step: "resolve" });
     const resolution = await resolveRepo(
       {
-        prompt: this.task.prompt,
+        prompt: this.requestText(),
         tlaHint: this.task.options.tlaHint,
         repoHint: this.task.options.repoHint,
       },
@@ -232,7 +368,74 @@ class TaskRun {
       slug: repo.slug,
       reason,
     });
-    await this.save({ tlaId: repo.tlaId, repoId: repo.id, phase: "implement" });
+    await this.save({ tlaId: repo.tlaId, repoId: repo.id });
+    return "continue";
+  }
+
+  /**
+   * Decide whether the task starts a new pull request or works on an existing
+   * one: named by number (option, URL or "PR #12" in the text), or, when the
+   * text speaks of an existing pull request without saying which, confirmed by
+   * the requester in one step.
+   */
+  private async resolveTarget(): Promise<Step> {
+    if (this.state.pullRequest) {
+      await this.save({ phase: "implement" });
+      return "continue";
+    }
+    const repo = await this.repo();
+    const scm = this.scm(repo);
+    const text = this.requestText();
+    let number = this.task.options.pullRequest ?? findPullRequestNumber(text);
+    let startNew = false;
+    let note = "";
+
+    const answered = await this.deps.store.latestAnswer(this.task.id, "pr_confirmation");
+    if (number === undefined && answered && !this.state.consumedInputs.includes(answered.id)) {
+      this.state.consumedInputs.push(answered.id);
+      const choice = readPullRequestChoice(answered.answer);
+      if (choice === "new") startNew = true;
+      else if (choice !== null) number = choice;
+      else note = "That is not one of the open pull requests.";
+    }
+
+    const unsure = note !== "" || refersToExistingPullRequest(text);
+    if (number === undefined && !startNew && unsure) {
+      const open = (await scm.listOpenPullRequests(repo.slug, 10)).filter((pr) => pr.sameRepo);
+      if (open.length > 0) {
+        await this.save({});
+        await this.ask("pr_confirmation", buildPullRequestConfirmation(open, note));
+        return "wait";
+      }
+      await this.log(`${repo.slug} has no open pull request, so this starts a new one.`);
+    }
+
+    if (number !== undefined) {
+      const info = await scm.getPullRequest(repo.slug, number);
+      if (!info) throw new PipelineFailure(`${repo.slug} has no pull request #${number}.`);
+      if (info.state !== "open") {
+        throw new PipelineFailure(
+          `Pull request #${number} is ${info.state}, so it cannot be updated. Submit the task without it to start a new pull request.`,
+        );
+      }
+      if (!info.sameRepo) {
+        throw new PipelineFailure(
+          `Pull request #${number} comes from a fork, and its branch cannot be updated from here.`,
+        );
+      }
+      this.state.pullRequest = {
+        number: info.number,
+        url: info.url,
+        branch: info.headBranch,
+        baseBranch: info.baseBranch,
+        // Its description belongs to whoever opened it: updates are reported in a comment.
+        owned: false,
+      };
+      await this.log(
+        `Working on pull request #${info.number} "${info.title}" (branch ${info.headBranch}).`,
+      );
+    }
+    await this.save({ phase: "implement" });
     return "continue";
   }
 
@@ -309,31 +512,51 @@ class TaskRun {
       pass: this.state.authorPasses + 1,
       reason: directive.kind,
     });
-    const open = openFindings(this.state.findings);
-    const run = await runAgent<AuthorSubmission>({
-      role: "author",
-      model: this.deps.model,
-      modelName: tla.settings.authorModel ?? this.deps.config.authorModel,
-      system: AUTHOR_SYSTEM,
-      prompt: buildAuthorPrompt({
-        task: this.task.prompt,
-        repo,
-        baseBranch: this.state.baseBranch ?? "",
-        baseSha,
-        directive,
-        verifyCommands: plan.verify,
-        baseline: this.state.baseline ?? [],
-        lastChecks: this.state.checks,
-        open,
-      }),
-      tools: authorTools(sandbox),
-      finish: submitWork,
-      maxTurns: this.deps.config.authorMaxTurns,
-      effort: this.deps.config.effort,
-      onEvent: (event) => this.onAgentEvent(event),
-      ...(this.signal ? { signal: this.signal } : {}),
-    });
+    const open = this.findingsInPlay();
+    const attempt = (history: ModelMessage[]) =>
+      runAgent<AuthorSubmission>({
+        role: "author",
+        model: this.deps.model,
+        modelName: tla.settings.authorModel ?? this.deps.config.authorModel,
+        system: AUTHOR_SYSTEM,
+        prompt: buildAuthorPrompt({
+          task: this.task.prompt,
+          repo,
+          baseBranch: this.state.baseBranch ?? "",
+          baseSha,
+          directive,
+          verifyCommands: plan.verify,
+          baseline: this.state.baseline ?? [],
+          lastChecks: this.state.checks,
+          open,
+          conversation: this.conversation(),
+          branch: this.branchContext(),
+          continued: history.length > 0,
+        }),
+        history,
+        tools: authorTools(sandbox),
+        finish: submitWork,
+        maxTurns: this.deps.config.authorMaxTurns,
+        effort: this.deps.config.effort,
+        onEvent: (event) => this.onAgentEvent(event),
+        ...(this.signal ? { signal: this.signal } : {}),
+      });
+
+    // The author keeps one conversation for the whole task: across fix passes,
+    // review rounds and the requester's follow-ups, on whichever worker runs it.
+    const earlier = await this.authorTranscript();
+    let run: Awaited<ReturnType<typeof attempt>>;
+    try {
+      run = await attempt(earlier);
+    } catch (error) {
+      if (earlier.length === 0 || this.signal?.aborted || error instanceof AgentError) throw error;
+      await this.log(
+        `The author's earlier conversation could not be continued (${errorMessage(error)}); starting it afresh.`,
+      );
+      run = await attempt([]);
+    }
     this.addUsage(run.usage);
+    await this.deps.store.saveTranscript(this.task.id, "author", run.messages);
     const submission = run.result;
 
     this.state.author = {
@@ -352,15 +575,20 @@ class TaskRun {
     // part of the change.
     const patch = await captureDiff(sandbox, baseSha);
     await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+    this.state.checkpointTurn = this.state.turn;
+    // The task keeps the name it got in its first turn.
+    const title = this.state.turn === 1 ? { title: this.state.author.title } : {};
+    const unchanged = this.nothingToPublish(patch);
     await this.emit("step.finished", {
       step: "implement",
       title: this.state.author.title,
       summary: submission.summary,
-      changed: patch.trim().length > 0,
+      changed: !unchanged,
     });
 
-    if (patch.trim().length === 0) {
-      await this.save({ title: this.state.author.title, phase: "publish" });
+    if (unchanged) {
+      // Nothing to check or review: the author's summary is the answer.
+      await this.save({ ...title, phase: "publish" });
       return "continue";
     }
 
@@ -375,13 +603,69 @@ class TaskRun {
       // the reviewer (and in the end a person) sees the failure as it is.
       this.state.fixAttempts += 1;
       this.state.directive = { kind: "fix_checks" };
-      await this.save({ title: this.state.author.title });
+      await this.save(title);
       return "continue";
     }
 
     this.state.fixAttempts = 0;
-    await this.save({ title: this.state.author.title, phase: "review" });
+    const seed = this.state.continuation;
+    if (seed && sha256(patch) === seed.seedHash && failing.length === 0) {
+      // The author added nothing: the only news is the base branch, merged in
+      // cleanly and passing the checks. There is no new work to review.
+      await this.log(
+        `Nothing changed apart from merging ${this.state.baseBranch ?? "the base branch"} in, so this update is published without a review round.`,
+      );
+      await this.save({ ...title, phase: "publish" });
+      return "continue";
+    }
+    await this.save({ ...title, phase: "review" });
     return "continue";
+  }
+
+  /**
+   * The findings this turn still has to deal with. Minor points left open when an
+   * earlier turn was published were handed to the human reviewer in the pull
+   * request; a follow-up about something else does not reopen them.
+   */
+  private findingsInPlay(): Finding[] {
+    return openFindings(this.state.findings).filter(
+      (finding) => finding.round > this.state.turnStartRound || isBlocking(finding),
+    );
+  }
+
+  private async authorTranscript(): Promise<ModelMessage[]> {
+    const stored = parseTranscript(await this.deps.store.loadTranscript(this.task.id, "author"));
+    if (stored.length === 0) return [];
+    if (JSON.stringify(stored).length > MAX_TRANSCRIPT_CHARS) {
+      await this.log(
+        "The author's earlier conversation has grown too long to continue; it starts again from a summary of the task so far.",
+      );
+      return [];
+    }
+    return stored;
+  }
+
+  private branchContext(): BranchContext | null {
+    const target = this.state.pullRequest;
+    const seed = this.state.continuation;
+    if (!target || !seed) return null;
+    return {
+      branch: target.branch,
+      pullRequest: target.number,
+      mergedBase: seed.mergedBase,
+      conflicts: seed.conflicts,
+    };
+  }
+
+  /**
+   * True when the workspace holds nothing a commit would add. On an existing
+   * branch that means the tree is still what the turn started from, unless the
+   * base was merged in: that merge is worth publishing by itself.
+   */
+  private nothingToPublish(patch: string): boolean {
+    const seed = this.state.continuation;
+    if (seed) return !seed.mergedBase && sha256(patch) === seed.seedHash;
+    return patch.trim().length === 0;
   }
 
   private async verify(
@@ -390,6 +674,9 @@ class TaskRun {
     patch: string,
     commands: readonly string[],
   ): Promise<void> {
+    // A merge conflict nobody resolved must never be published as if it were code.
+    const conflicts = this.state.continuation?.conflicts ?? [];
+    if (conflicts.length > 0) commands = [...commands, conflictMarkerCheck(conflicts)];
     if (commands.length > 0) await this.emit("step.started", { step: "verify", commands });
     const checks = await runChecks(
       sandbox,
@@ -437,10 +724,13 @@ class TaskRun {
     const sandbox = await this.ensureWorkspace();
     const round = this.state.round + 1;
     const advisory = this.state.afterEscalation;
+    // Rounds are numbered across the whole task, so finding ids stay unique; the
+    // limit applies to each turn.
     const maxRounds =
-      this.task.options.maxReviewRounds ??
-      tla.settings.maxReviewRounds ??
-      this.deps.config.maxReviewRounds;
+      this.state.turnStartRound +
+      (this.task.options.maxReviewRounds ??
+        tla.settings.maxReviewRounds ??
+        this.deps.config.maxReviewRounds);
     await this.emit("step.started", { step: "review", round, maxRounds, advisory });
 
     // The reviewer starts from nothing but the task, the diff and the evidence:
@@ -463,8 +753,10 @@ class TaskRun {
         diff: patch,
         diffStat: await diffStat(sandbox, baseSha),
         checks: this.state.checks,
-        open: openFindings(this.state.findings).filter((f) => f.raisedBy === "reviewer"),
+        open: this.findingsInPlay().filter((f) => f.raisedBy === "reviewer"),
         decisions: this.state.escalation?.decisions ?? [],
+        conversation: this.conversation(),
+        turnDiff: this.seedTree ? await diffAgainst(sandbox, this.seedTree) : null,
       }),
       tools: reviewerTools(sandbox),
       finish: submitReview,
@@ -567,11 +859,17 @@ class TaskRun {
 
   private async publish(): Promise<void> {
     const checkpoint = await this.deps.store.loadCheckpoint(this.task.id);
-    if (!checkpoint || checkpoint.patch.trim().length === 0) {
-      await this.complete({
-        kind: "no_changes",
-        reason: this.state.author?.summary || "The author made no changes.",
-      });
+    if (!checkpoint || this.nothingToPublish(checkpoint.patch)) {
+      // A turn that changed nothing leaves the pull request it works on as it is.
+      const existing = this.state.pullRequest;
+      if (existing) {
+        await this.complete(this.pullRequestResult(existing), "answered without changing files");
+      } else {
+        await this.complete({
+          kind: "no_changes",
+          reason: this.state.author?.summary || "The author made no changes.",
+        });
+      }
       return;
     }
 
@@ -594,24 +892,84 @@ class TaskRun {
     const { changes, skipped } = await listChanges(sandbox, baseSha);
 
     const title = this.state.author?.title ?? this.task.title;
+    const message = [
+      title,
+      "",
+      this.state.author?.summary ?? "",
+      "",
+      `Agent-Factory-Task: ${this.task.id}`,
+      `Requested-by: ${requester.displayName}`,
+    ].join("\n");
+
+    const existing = this.state.pullRequest;
+    const seed = this.state.continuation;
+    if (existing && seed) {
+      // Add a commit to the branch the pull request is on. Its first parent is
+      // the branch head the work was built on; the base follows when it was
+      // merged in, which is what makes the pull request mergeable again.
+      let commitSha: string;
+      try {
+        ({ commitSha } = await scm.publishBranch(repo.slug, {
+          baseSha,
+          branch: existing.branch,
+          message,
+          changes,
+          parents: [seed.headSha, ...(seed.mergedBase ? [baseSha] : [])],
+        }));
+      } catch (error) {
+        throw new PipelineFailure(
+          `Could not update branch ${existing.branch}: ${errorMessage(error)} Send another message to try again on the branch as it is now.`,
+        );
+      }
+      if (existing.owned) {
+        await this.bestEffort("update the pull request description", () =>
+          scm.updatePullRequest(repo.slug, existing.number, {
+            body: renderPullRequestBody({
+              taskId: this.task.id,
+              prompt: this.task.prompt,
+              repo,
+              requester,
+              state: this.state,
+              skippedPaths: skipped,
+            }),
+          }),
+        );
+      }
+      await this.bestEffort("comment on the pull request", () =>
+        scm.commentOnPullRequest(
+          repo.slug,
+          existing.number,
+          renderTurnComment({
+            taskId: this.task.id,
+            requester,
+            state: this.state,
+            commitSha,
+            baseBranch: existing.baseBranch,
+          }),
+        ),
+      );
+      await this.emit("pr.updated", {
+        url: existing.url,
+        number: existing.number,
+        branch: existing.branch,
+        commit: commitSha,
+      });
+      await this.complete(
+        this.pullRequestResult(existing),
+        `updated pull request #${existing.number}`,
+      );
+      return;
+    }
+
     if (!this.state.branch) {
-      this.state.branch = branchName(this.deps.config.branchPrefix, this.task.id, title);
+      // A later turn only gets here when the earlier pull request is gone
+      // (merged, closed): its branch name is not reused.
+      const suffix = this.state.turn > 1 ? `-t${this.state.turn}` : "";
+      this.state.branch = `${branchName(this.deps.config.branchPrefix, this.task.id, title)}${suffix}`;
       await this.save({});
     }
     const branch = this.state.branch;
-    await scm.publishBranch(repo.slug, {
-      baseSha,
-      branch,
-      message: [
-        title,
-        "",
-        this.state.author?.summary ?? "",
-        "",
-        `Agent-Factory-Task: ${this.task.id}`,
-        `Requested-by: ${requester.displayName}`,
-      ].join("\n"),
-      changes,
-    });
+    await scm.publishBranch(repo.slug, { baseSha, branch, message, changes });
 
     // A change whose checks fail is still worth a human's eyes, but as a draft.
     const draft = this.state.checks.some((check) => !check.passed && !check.failedOnBase);
@@ -650,6 +1008,13 @@ class TaskRun {
       }
     }
 
+    this.state.pullRequest = {
+      number: pr.number,
+      url: pr.url,
+      branch,
+      baseBranch: this.state.baseBranch ?? "",
+      owned: true,
+    };
     await this.emit("pr.opened", {
       url: pr.url,
       number: pr.number,
@@ -679,13 +1044,20 @@ class TaskRun {
     const scm = this.scm(repo);
 
     if (!this.state.baseSha) {
-      // Pin the base commit once, so every later sandbox starts from the same tree.
+      await this.refreshTarget(repo, scm);
+      // Pin the base commit once per turn, so every later sandbox starts from the
+      // same tree. A pull request brings its own base branch.
       const baseBranch =
+        this.state.pullRequest?.baseBranch ??
         this.task.options.baseBranch ??
         repo.defaultBranch ??
         (await scm.getRepo(repo.slug)).defaultBranch;
+      const head = await scm.getBranchHead(repo.slug, baseBranch);
+      if (!head) {
+        throw new PipelineFailure(`${repo.slug} has no branch named ${baseBranch}.`);
+      }
       this.state.baseBranch = baseBranch;
-      this.state.baseSha = await scm.getBranchHead(repo.slug, baseBranch);
+      this.state.baseSha = head;
       await this.save({});
     }
     const baseSha = this.state.baseSha;
@@ -727,19 +1099,122 @@ class TaskRun {
     }
 
     // Drop whatever setup and the baseline run left behind, then restore the work.
+    // A checkpoint counts only if it was taken in this turn, on this base.
     const checkpoint = await this.deps.store.loadCheckpoint(this.task.id);
-    const patch = checkpoint && checkpoint.baseSha === baseSha ? checkpoint.patch : "";
+    const resumable =
+      checkpoint !== null &&
+      checkpoint.baseSha === baseSha &&
+      this.state.checkpointTurn === this.state.turn;
     await restoreWorkspace(sandbox, baseSha, "");
-    await applyPatch(sandbox, patch);
+
+    let patch = resumable ? checkpoint.patch : "";
+    const target = this.state.pullRequest;
+    const seed = this.state.continuation;
+    if (target && seed && resumable) {
+      // Resuming in a fresh sandbox: redo the merge the turn started from (it is
+      // deterministic) to know that starting point again, then put the work back.
+      const merge = await mergeIntoWorkspace(sandbox, baseSha, seed.headSha);
+      this.seedTree = merge?.tree ?? null;
+      await restoreWorkspace(sandbox, baseSha, patch);
+    } else if (target) {
+      patch = await this.seedFromBranch(sandbox, baseSha, target);
+    } else {
+      this.state.continuation = null;
+      if (!resumable) {
+        // Whatever an earlier turn left in the checkpoint is published or obsolete.
+        if (checkpoint) await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
+        this.state.checkpointTurn = this.state.turn;
+      }
+      await applyPatch(sandbox, patch);
+    }
 
     await this.save({});
     await this.emit("step.finished", {
       step: "workspace",
       checks: plan.verify,
       checksFrom: plan.source,
-      resumed: patch.trim().length > 0,
+      resumed: resumable && patch.trim().length > 0,
+      branch: this.state.pullRequest?.branch ?? null,
     });
     return sandbox;
+  }
+
+  /**
+   * A turn on an existing pull request first makes sure it is still there to be
+   * updated. If it was merged or closed in the meantime, the turn starts a new
+   * branch and pull request instead.
+   */
+  private async refreshTarget(repo: Repo, scm: ScmProvider): Promise<void> {
+    const target = this.state.pullRequest;
+    if (!target) return;
+    const info = await scm.getPullRequest(repo.slug, target.number);
+    if (info?.state === "open" && info.sameRepo) {
+      target.branch = info.headBranch;
+      target.baseBranch = info.baseBranch;
+      return;
+    }
+    const why = !info
+      ? "no longer exists"
+      : info.state === "open"
+        ? "now comes from a fork"
+        : `is ${info.state}`;
+    await this.log(
+      `Pull request #${target.number} ${why}, so this turn starts a new branch and pull request.`,
+    );
+    this.dropTarget();
+  }
+
+  private dropTarget(): void {
+    this.state.pullRequest = null;
+    this.state.continuation = null;
+    this.state.branch = null;
+  }
+
+  /**
+   * Start the turn from the branch as it is published: the base with the branch
+   * merged in. Returns the resulting patch, which is also the turn's first
+   * checkpoint.
+   */
+  private async seedFromBranch(
+    sandbox: Sandbox,
+    baseSha: string,
+    target: PullRequestTarget,
+  ): Promise<string> {
+    const merge = await mergeIntoWorkspace(
+      sandbox,
+      baseSha,
+      `refs/remotes/origin/${target.branch}`,
+    );
+    if (!merge) {
+      await this.log(
+        `Branch ${target.branch} no longer exists, so this turn starts a new branch and pull request.`,
+      );
+      this.dropTarget();
+      await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
+      this.state.checkpointTurn = this.state.turn;
+      return "";
+    }
+    const patch = await captureDiff(sandbox, baseSha);
+    await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+    this.state.checkpointTurn = this.state.turn;
+    this.state.continuation = {
+      headSha: merge.headSha,
+      mergedBase: merge.mergedBase,
+      conflicts: merge.conflicts,
+      seedHash: sha256(patch),
+    };
+    this.seedTree = merge.tree;
+
+    const base = this.state.baseBranch ?? "the base branch";
+    const merged = !merge.mergedBase
+      ? `It is up to date with ${base}.`
+      : merge.conflicts.length === 0
+        ? `${base} has moved and was merged in without conflicts.`
+        : `${base} has moved; merging it in left conflicts for the author to resolve in: ${merge.conflicts.join(", ")}.`;
+    await this.log(
+      `Continuing on branch ${target.branch} (pull request #${target.number}). ${merged}`,
+    );
+    return patch;
   }
 
   // -------------------------------------------------------------------------
@@ -802,24 +1277,57 @@ class TaskRun {
   }
 
   private async ask(
-    kind: "repo_confirmation" | "escalation",
-    request: {
-      question: string;
-      options: { id: string; label: string; description?: string }[];
-      details: unknown;
-    },
+    kind: InputKind,
+    request: { question: string; options: InputOption[]; details: unknown },
   ): Promise<void> {
     await this.deps.store.requestInput(this.task.id, { kind, ...request });
   }
 
-  private async complete(result: TaskResult): Promise<void> {
+  /** The task's result while it works on `target`, keeping what is known about it. */
+  private pullRequestResult(target: PullRequestTarget): TaskResult {
+    const previous = this.task.result;
+    if (previous?.kind === "pull_request" && previous.number === target.number) return previous;
+    return {
+      kind: "pull_request",
+      url: target.url,
+      number: target.number,
+      branch: target.branch,
+      draft: false,
+      reviewerRequested: null,
+    };
+  }
+
+  /** Run a step whose failure should be reported but must not fail the task. */
+  private async bestEffort(what: string, action: () => Promise<void>): Promise<void> {
+    try {
+      await action();
+    } catch (error) {
+      await this.log(`Could not ${what}: ${errorMessage(error)}`);
+    }
+  }
+
+  private async complete(result: TaskResult, outcome = describeResult(result)): Promise<void> {
+    const summary = this.state.author?.summary ?? "";
+    this.state.history = this.state.history.filter((entry) => entry.turn !== this.state.turn);
+    this.state.history.push({
+      turn: this.state.turn,
+      title: this.state.author?.title ?? this.task.title,
+      summary,
+      outcome,
+    });
     this.task = await this.deps.store.updateTask(this.task.id, {
       status: "completed",
       phase: "done",
       result,
       state: this.state,
     });
-    await this.emit("task.completed", { result, usage: this.state.usage });
+    // `summary` is the author's reply to the requester for this turn.
+    await this.emit("task.completed", {
+      result,
+      usage: this.state.usage,
+      turn: this.state.turn,
+      summary,
+    });
   }
 
   private async finishCancelled(reason: string): Promise<void> {
@@ -846,6 +1354,100 @@ class TaskRun {
       await this.emit("agent.tool", { role, tool: event.tool, summary: event.summary });
     }
   }
+}
+
+function describeResult(result: TaskResult | null): string {
+  switch (result?.kind) {
+    case "pull_request":
+      return `opened pull request #${result.number}`;
+    case "patch":
+      return "produced a patch, no pull request";
+    case "no_changes":
+      return "changed nothing";
+    default:
+      return "no result";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pull request targets
+// ---------------------------------------------------------------------------
+
+/** A pull request named outright: its URL, "PR #12", "pull request 12". */
+export function findPullRequestNumber(text: string): number | undefined {
+  const match =
+    /\/pull\/(\d+)\b/.exec(text) ??
+    /\b(?:pr|pull[ -]request|merge[ -]request)\s*#?\s*(\d+)\b/i.exec(text);
+  const number = match?.[1] ? Number(match[1]) : undefined;
+  return number && Number.isSafeInteger(number) && number > 0 ? number : undefined;
+}
+
+/**
+ * Whether the text speaks of a pull request that already exists ("the open PR",
+ * "my pull request") rather than one to be opened. A cheap guess, which is why
+ * the requester confirms it.
+ */
+export function refersToExistingPullRequest(text: string): boolean {
+  return /\b(?:the|that|this|my|our|your|existing|same)\s+(?:[\w-]+\s+){0,2}(?:prs?|pull[ -]requests?)\b/i.test(
+    text,
+  );
+}
+
+export const NEW_PULL_REQUEST_OPTION = "new";
+
+export interface PullRequestConfirmationDetails {
+  note: string;
+  candidates: { option: string; number: number; title: string; branch: string }[];
+}
+
+export function buildPullRequestConfirmation(
+  open: readonly PullRequestInfo[],
+  note: string,
+): { question: string; options: InputOption[]; details: PullRequestConfirmationDetails } {
+  const options: InputOption[] = [
+    ...open.map((pr) => ({
+      id: `pr-${pr.number}`,
+      label: `#${pr.number} ${pr.title}`,
+      description: `${pr.headBranch} → ${pr.baseBranch}${pr.draft ? ", draft" : ""}`,
+    })),
+    {
+      id: NEW_PULL_REQUEST_OPTION,
+      label: "Start a new pull request",
+      description: "Leave the open ones alone",
+    },
+  ];
+  const question = [
+    note,
+    "Should this update an open pull request?",
+    ...options.map(
+      (option, index) => `  ${index + 1}. ${option.label}  (${option.description ?? ""})`,
+    ),
+    "Reply with a number from the list, or with a pull request number such as #12.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return {
+    question,
+    options,
+    details: {
+      note,
+      candidates: open.map((pr) => ({
+        option: `pr-${pr.number}`,
+        number: pr.number,
+        title: pr.title,
+        branch: pr.headBranch,
+      })),
+    },
+  };
+}
+
+/** `"new"`, a pull request number, or null when the answer names neither. */
+function readPullRequestChoice(answer: InputAnswer): number | "new" | null {
+  const raw = (answer.choice ?? answer.text ?? "").trim().toLowerCase();
+  if (raw === NEW_PULL_REQUEST_OPTION) return "new";
+  const match = /^(?:pr-|#|pr\s*#?)?(\d+)$/.exec(raw);
+  const number = match?.[1] ? Number(match[1]) : null;
+  return number && Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
 export function branchName(prefix: string, taskId: string, title: string): string {

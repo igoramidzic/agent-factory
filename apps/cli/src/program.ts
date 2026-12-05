@@ -9,15 +9,19 @@ import {
   renderTaskList,
   resolveCredentials,
   writeConfigFile,
+  isTerminalStatus,
+  listAllEvents,
   type AgentFactoryClient,
 } from "@af/client";
 import type { CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
 import { UsageError } from "./errors";
-import { replyHint } from "./hints";
+import { chatLoop } from "./chat";
+import { followUpHint, replyHint } from "./hints";
 import { resolveTaskId } from "./ids";
 import { parseReply } from "./reply";
-import { createTerminal } from "./terminal";
+import { resumeTask } from "./resume";
+import { createTerminal, readLine } from "./terminal";
 import { promptForReply, watchTask } from "./watch";
 
 function parseInteger(min: number, max: number) {
@@ -29,6 +33,11 @@ function parseInteger(min: number, max: number) {
     return n;
   };
 }
+
+const chatIo = (term: ReturnType<typeof createTerminal>) => ({
+  readLine,
+  write: (text: string) => term.out(text),
+});
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -111,11 +120,19 @@ export function buildProgram(): Command {
     .option("--repo <name>", "repo name or alias")
     .option("--base <branch>", "base branch")
     .option("--max-rounds <n>", "maximum review rounds (1-10)", parseInteger(1, 10))
+    .option("--pr <number>", "work on this existing pull request", parseInteger(1, 2_147_483_647))
     .option("--no-watch", "print the task id and return")
     .action(
       async (
         text: string[],
-        opts: { tla?: string; repo?: string; base?: string; maxRounds?: number; watch: boolean },
+        opts: {
+          tla?: string;
+          repo?: string;
+          base?: string;
+          maxRounds?: number;
+          pr?: number;
+          watch: boolean;
+        },
       ) => {
         const client = await connect();
         const request: CreateTaskRequest = {
@@ -124,14 +141,55 @@ export function buildProgram(): Command {
           ...(opts.repo ? { repo: opts.repo } : {}),
           ...(opts.base ? { baseBranch: opts.base } : {}),
           ...(opts.maxRounds ? { maxReviewRounds: opts.maxRounds } : {}),
+          ...(opts.pr ? { pr: opts.pr } : {}),
         };
         const task = await client.createTask(request);
         console.log(`Task ${task.id}`);
         if (!opts.watch) return;
         const term = createTerminal({ time: true });
+        if (term.interactive) {
+          await withSigint((signal) =>
+            chatLoop({ client, taskId: task.id, ctx: term.ctx, io: chatIo(term), signal }),
+          );
+          return;
+        }
         await withSigint((signal) => watchTask(client, task.id, term, { fromStart: true, signal }));
       },
     );
+
+  program
+    .command("resume")
+    .aliases(["chat", "attach"])
+    .description("Reattach to a conversation: recent history, then keep talking to the task")
+    .argument("[id]", "task id or unique prefix (6+ characters); omit to pick from recent tasks")
+    .action(async (idArg: string | undefined) => {
+      const term = createTerminal({ time: true });
+      if (!idArg && !term.interactive) {
+        throw new UsageError("`af resume` needs a task id when there is no terminal to ask on.");
+      }
+      const client = await connect();
+      await withSigint((signal) => resumeTask({ client, term, io: chatIo(term), signal, idArg }));
+    });
+
+  program
+    .command("send")
+    .description("Send a follow-up message to a stopped task and follow it")
+    .argument("<id>", "task id or unique prefix")
+    .argument("<text...>", "your message")
+    .option("--no-watch", "send and return")
+    .action(async (idArg: string, text: string[], opts: { watch: boolean }) => {
+      const client = await connect();
+      const id = await resolveTaskId(client, idArg);
+      const message = text.join(" ");
+      const lastSeq = (await listAllEvents(client, id)).at(-1)?.seq ?? 0;
+      const task = await client.sendMessage(id, { text: message });
+      console.log(`Sent. Task ${id.slice(0, 8)} is now ${task.status}.`);
+      if (!opts.watch) return;
+      const term = createTerminal({ time: true });
+      await withSigint((signal) =>
+        watchTask(client, id, term, { fromStart: true, signal, after: lastSeq }),
+      );
+    });
 
   program
     .command("list")
@@ -159,10 +217,12 @@ export function buildProgram(): Command {
     .option("--json", "print JSON")
     .action(async (idArg: string, opts: { json?: boolean }) => {
       const client = await connect();
-      const task = await client.getTask(await resolveTaskId(client, idArg));
+      const id = await resolveTaskId(client, idArg);
+      const task = await client.getTask(id);
       if (opts.json) return print(task);
       for (const line of renderTaskDetail(task, createTerminal({ time: false }).ctx, { replyHint }))
         console.log(line);
+      if (isTerminalStatus(task.status)) console.log(followUpHint(id));
     });
 
   program

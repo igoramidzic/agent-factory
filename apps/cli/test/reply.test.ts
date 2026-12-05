@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineToReplyArgs, parseReply } from "../src/reply";
+import { lineToReplyArgs, parseReply, parseReplyLine } from "../src/reply";
 import { escalation, repoQuestion } from "./fixtures";
 
 const request = (result: ReturnType<typeof parseReply>) => {
@@ -105,5 +105,34 @@ describe("short finding ids", () => {
     expect(result.ok && result.request.decisions).toEqual([
       { findingId: "R1-F1", decision: "fix" },
     ]);
+  });
+});
+
+describe("parseReplyLine", () => {
+  it("parses inline flags like the af reply options", () => {
+    const parsed = parseReplyLine(escalation, '--fix-all --note "do it carefully"');
+    expect(parsed).toEqual({
+      ok: true,
+      request: { inputId: "in-2", choice: "fix_all", text: "do it carefully" },
+    });
+  });
+
+  it("falls back to numbers, free text and the short fix/accept form", () => {
+    expect(parseReplyLine(repoQuestion, "2")).toEqual({
+      ok: true,
+      request: { inputId: "in-1", choice: "PAY/billing" },
+    });
+    expect(parseReplyLine(repoQuestion, "PAY/other")).toEqual({
+      ok: true,
+      request: { inputId: "in-1", text: "PAY/other" },
+    });
+    const short = parseReplyLine(escalation, "fix R1-F1 accept R2-F1 V-abc");
+    expect(short.ok).toBe(true);
+  });
+
+  it("rejects unknown flags, missing values and unbalanced quotes", () => {
+    expect(parseReplyLine(escalation, "--bogus")).toMatchObject({ ok: false });
+    expect(parseReplyLine(escalation, "--fix")).toMatchObject({ ok: false });
+    expect(parseReplyLine(escalation, '--note "oops')).toMatchObject({ ok: false });
   });
 });

@@ -17,6 +17,7 @@ import {
   type ListTasksResponse,
   type MeResponse,
   type ReplyRequest,
+  type SendMessageRequest,
   type TaskDetailDto,
 } from "@af/core";
 import { ApiError, isAbortError } from "./errors";
@@ -61,6 +62,8 @@ export interface AgentFactoryClient {
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
+  /** Follow-up message on a stopped task; starts a new turn on the same branch and PR. */
+  sendMessage(id: string, request: SendMessageRequest): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
   /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */
   streamEvents(id: string, options?: StreamOptions): AsyncIterable<EventDto>;
@@ -234,6 +237,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         query: { after: opts.after, limit: opts.limit },
       }),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
+    sendMessage: (taskId, body) =>
+      request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
     streamEvents,
   };

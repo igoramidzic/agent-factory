@@ -114,6 +114,73 @@ export async function restoreWorkspace(
   await applyPatch(sandbox, patch);
 }
 
+export interface BranchMerge {
+  /** The commit that was merged. */
+  headSha: string;
+  /** False when that commit already contained the base: nothing new came from the base. */
+  mergedBase: boolean;
+  /** Files left with conflict markers for the author to resolve. */
+  conflicts: string[];
+  /** The resulting tree, staged. `git diff --cached <tree>` shows later edits on top of it. */
+  tree: string;
+}
+
+/**
+ * Bring an existing branch's work into a workspace that sits on `baseSha`.
+ *
+ * `git merge --squash` leaves HEAD on the base and puts the merged result in the
+ * index and tree, which is exactly the shape the rest of the pipeline expects:
+ * "the change" is still the staged diff against the base. Conflicts stay in the
+ * files as markers; they are the author's first job. The merge is deterministic,
+ * so repeating it in a fresh sandbox gives the same tree. Returns null when the
+ * clone does not have `commitish`.
+ */
+export async function mergeIntoWorkspace(
+  sandbox: Sandbox,
+  baseSha: string,
+  commitish: string,
+): Promise<BranchMerge | null> {
+  const head = await sandbox.exec(
+    `git rev-parse --verify --quiet ${shellQuote(`${commitish}^{commit}`)}`,
+  );
+  if (head.exitCode !== 0) return null;
+  const headSha = head.stdout.trim();
+
+  const contained = await sandbox.exec(
+    `git merge-base --is-ancestor ${shellQuote(baseSha)} ${shellQuote(headSha)}`,
+  );
+  // Exit 1 is the normal outcome when files conflict; anything else is checked below.
+  const merge = await sandbox.exec(`git merge --squash --no-commit ${shellQuote(headSha)}`, {
+    timeoutMs: 10 * 60_000,
+  });
+  const unmerged = await git(
+    sandbox,
+    "git diff --name-only --diff-filter=U -z",
+    "Listing conflicts",
+  );
+  const conflicts = unmerged.split("\0").filter((path) => path.length > 0);
+  if (merge.exitCode !== 0 && conflicts.length === 0) {
+    throw new WorkspaceError(
+      `Merging ${commitish} into the base failed: ${tail(merge.stderr.trim() || merge.stdout.trim(), 2000)}`,
+    );
+  }
+  const tree = await git(sandbox, "git add -A . && git write-tree", "Staging the merge");
+  return { headSha, mergedBase: contained.exitCode !== 0, conflicts, tree: tree.trim() };
+}
+
+/** What the staged tree changes relative to another tree or commit, as text. */
+export async function diffAgainst(sandbox: Sandbox, treeish: string): Promise<string> {
+  const result = await sandbox.exec(`git add -A . && git diff --cached ${shellQuote(treeish)}`, {
+    timeoutMs: 5 * 60_000,
+  });
+  return result.exitCode === 0 ? result.stdout : "";
+}
+
+/** A check that fails while any of `files` still holds a conflict marker. */
+export function conflictMarkerCheck(files: readonly string[]): string {
+  return `! grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- ${files.map(shellQuote).join(" ")}`;
+}
+
 export interface ChangeSet {
   changes: FileChange[];
   /** Paths that cannot be published through an API commit (submodules). */

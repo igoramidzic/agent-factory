@@ -343,4 +343,56 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     const types = (await client.listEvents(submitted.id)).events.map((event) => event.type);
     expect(types.at(-1)).toBe("task.cancelled");
   });
+
+  it("continues a finished task from another session, on the same pull request", async () => {
+    script = (agent) =>
+      agent === "author"
+        ? [[write("farewell.txt", "bye\n")], [submitWork("Add a farewell")]]
+        : [[review("approve")]];
+    const first = connect();
+    const submitted = await first.createTask({ prompt: "In PAY/greeter, add a farewell file" });
+    let seen = 0;
+    const opened = await followTask(first, submitted.id, {
+      onEvent: (event) => (seen = event.seq),
+    });
+    expect(opened.result).toMatchObject({ kind: "pull_request" });
+    const pullRequests = scm.pullRequests.length;
+    const published = scm.published.length;
+    const branch = scm.published.at(-1)!.input.branch;
+    const firstCommit = scm.published.at(-1)!.commitSha;
+
+    // A different session, later: it knows the task only by its id.
+    script = (agent) =>
+      agent === "author"
+        ? [[write("farewell.txt", "goodbye\n")], [submitWork("Say goodbye instead")]]
+        : [[review("approve")]];
+    const second = connect();
+    await expect(
+      connect(otherToken).sendMessage(submitted.id, { text: "not mine" }),
+    ).rejects.toMatchObject({ status: 404 });
+    const queued = await second.sendMessage(submitted.id, { text: "Make it say goodbye" });
+    expect(queued.status).toBe("queued");
+    const events: EventDto[] = [];
+    const done = await followTask(second, submitted.id, {
+      after: seen,
+      onEvent: (event) => events.push(event),
+    });
+
+    expect(done).toMatchObject({ status: "completed", turns: 2, title: "Add a farewell" });
+    expect(done.result).toMatchObject({ kind: "pull_request", branch });
+    // Same pull request, one more commit on its branch.
+    expect(scm.pullRequests).toHaveLength(pullRequests);
+    expect(scm.published).toHaveLength(published + 1);
+    expect(scm.published.at(-1)!.input).toMatchObject({ branch, parents: [firstCommit] });
+    expect(scm.comments.at(-1)!.body).toContain("> Make it say goodbye");
+
+    const types = events.map((event) => event.type);
+    expect(types).toContain("user.message");
+    expect(types).toContain("pr.updated");
+    expect(types).not.toContain("pr.opened");
+    expect(events.findLast((event) => event.type === "task.completed")!.payload).toMatchObject({
+      turn: 2,
+      summary: "Summary of Say goodbye instead",
+    });
+  });
 });

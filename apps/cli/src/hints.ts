@@ -12,3 +12,9 @@ export function replyHint(input: InputRequestDto, taskId: string): string {
         : `af reply ${id} "<answer>"`;
   return `Reply with: ${how}`;
 }
+
+/** How to continue a conversation once a task has stopped. */
+export function followUpHint(taskId: string): string {
+  const id = shortId(taskId);
+  return `Ask for changes with: af send ${id} "<message>"   or keep chatting: af resume ${id}`;
+}

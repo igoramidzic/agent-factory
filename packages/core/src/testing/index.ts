@@ -12,7 +12,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { isNudge } from "../agent/loop";
 import type {
+  AgentRole,
   InputAnswer,
   InputKind,
   InputRequest,
@@ -31,12 +33,19 @@ import type {
   OpenPullRequestInput,
   PublishBranchInput,
   PullRequest,
+  PullRequestInfo,
   RepoInfo,
   ReviewerRequestResult,
   ScmProvider,
   ScmRegistry,
 } from "../ports/scm";
-import type { Checkpoint, NewInputRequest, PipelineStore, TaskPatch } from "../ports/store";
+import type {
+  Checkpoint,
+  NewInputRequest,
+  PipelineStore,
+  TaskPatch,
+  UserMessage,
+} from "../ports/store";
 
 const execFileAsync = promisify(execFile);
 
@@ -110,9 +119,61 @@ export class LocalSandboxProvider implements SandboxProvider {
 export interface GitFixture {
   /** Path of a local repository usable as a clone URL. */
   path: string;
+  /** The first commit. */
   head: string;
   branch: string;
   cleanup(): Promise<void>;
+}
+
+/** Run git in `dir`, optionally with stdin and extra environment. Rejects on failure. */
+function gitIn(
+  dir: string,
+  args: string[],
+  options: { stdin?: Uint8Array | string; env?: Record<string, string> } = {},
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { cwd: dir, env: { ...process.env, ...options.env } });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error(`git ${args.join(" ")} failed (${code}): ${stderr.trim()}`));
+    });
+    if (options.stdin !== undefined) child.stdin.write(options.stdin);
+    child.stdin.end();
+  });
+}
+
+/** Commit to the fixture's checked-out branch, as a colleague pushing would. */
+export async function commitToFixture(
+  fixture: GitFixture,
+  files: Record<string, string>,
+  message = "upstream change",
+): Promise<string> {
+  for (const [name, content] of Object.entries(files)) {
+    const target = path.join(fixture.path, name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+  await gitIn(fixture.path, ["add", "-A"]);
+  await gitIn(fixture.path, ["commit", "--quiet", "-m", message]);
+  return gitIn(fixture.path, ["rev-parse", "HEAD"]);
+}
+
+/** The content of a file on a branch of the fixture, or null when it is not there. */
+export async function readFromFixture(
+  fixture: GitFixture,
+  branch: string,
+  file: string,
+): Promise<string | null> {
+  try {
+    return await gitIn(fixture.path, ["show", `refs/heads/${branch}:${file}`]);
+  } catch {
+    return null;
+  }
 }
 
 export async function createGitFixture(files: Record<string, string>): Promise<GitFixture> {
@@ -137,14 +198,31 @@ export async function createGitFixture(files: Record<string, string>): Promise<G
   };
 }
 
-/** An SCM double backed by local repositories: slug -> fixture. */
+type PullRequestState = PullRequestInfo["state"];
+
+/**
+ * An SCM double backed by local repositories: slug -> fixture. Publishing writes
+ * real commits and branches into the fixture, so a later clone sees them, and
+ * pull requests are kept in memory.
+ */
 export class FakeScm implements ScmProvider, ScmRegistry {
   readonly id = "fake";
   canWrite = true;
   botLogin = "factory-bot";
-  readonly published: { slug: string; input: PublishBranchInput }[] = [];
-  readonly pullRequests: { slug: string; input: OpenPullRequestInput; number: number }[] = [];
+  readonly published: { slug: string; input: PublishBranchInput; commitSha: string }[] = [];
+  readonly pullRequests: {
+    slug: string;
+    input: OpenPullRequestInput;
+    number: number;
+    state: PullRequestState;
+  }[] = [];
   readonly reviewRequests: { slug: string; prNumber: number; logins: string[] }[] = [];
+  readonly prUpdates: {
+    slug: string;
+    prNumber: number;
+    patch: { title?: string; body?: string };
+  }[] = [];
+  readonly comments: { slug: string; prNumber: number; body: string }[] = [];
 
   constructor(private readonly repos: Record<string, GitFixture>) {}
 
@@ -158,12 +236,28 @@ export class FakeScm implements ScmProvider, ScmRegistry {
     return fixture;
   }
 
+  /** What merging or closing a pull request on the provider does. */
+  setPullRequestState(number: number, state: PullRequestState): void {
+    const pr = this.pullRequests.find((entry) => entry.number === number);
+    if (!pr) throw new Error(`No pull request #${number}`);
+    pr.state = state;
+  }
+
   async getRepo(slug: string): Promise<RepoInfo> {
     return { defaultBranch: this.fixture(slug).branch, isPrivate: true, description: "" };
   }
 
-  async getBranchHead(slug: string): Promise<string> {
-    return this.fixture(slug).head;
+  async getBranchHead(slug: string, branch: string): Promise<string | null> {
+    try {
+      return await gitIn(this.fixture(slug).path, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/${branch}^{commit}`,
+      ]);
+    } catch {
+      return null;
+    }
   }
 
   async getCloneAccess(slug: string): Promise<CloneAccess> {
@@ -171,18 +265,119 @@ export class FakeScm implements ScmProvider, ScmRegistry {
   }
 
   async publishBranch(slug: string, input: PublishBranchInput): Promise<{ commitSha: string }> {
-    this.published.push({ slug, input });
-    return { commitSha: "c".repeat(40) };
+    const dir = this.fixture(slug).path;
+    // Build the tree in a scratch index, like the provider's API does: nothing
+    // touches the fixture's own checkout.
+    const env = { GIT_INDEX_FILE: path.join(dir, ".git", `index-${randomUUID()}`) };
+    let tree: string;
+    try {
+      await gitIn(dir, ["read-tree", input.baseSha], { env });
+      for (const change of input.changes) {
+        if (change.kind === "delete") {
+          await gitIn(dir, ["update-index", "--force-remove", "--", change.path], { env });
+        } else {
+          const blob = await gitIn(dir, ["hash-object", "-w", "--stdin"], {
+            stdin: change.content,
+          });
+          await gitIn(
+            dir,
+            ["update-index", "--add", "--cacheinfo", `${change.mode},${blob},${change.path}`],
+            { env },
+          );
+        }
+      }
+      tree = await gitIn(dir, ["write-tree"], { env });
+    } finally {
+      await rm(env.GIT_INDEX_FILE, { force: true });
+    }
+
+    const parents = input.parents ?? [input.baseSha];
+    const commitSha = await gitIn(dir, [
+      "commit-tree",
+      tree,
+      ...parents.flatMap((parent) => ["-p", parent]),
+      "-m",
+      input.message,
+    ]);
+    const ref = `refs/heads/${input.branch}`;
+    const current = await this.getBranchHead(slug, input.branch);
+
+    if (input.parents && current) {
+      const fastForward = await gitIn(dir, ["merge-base", "--is-ancestor", current, commitSha])
+        .then(() => true)
+        .catch(() => false);
+      if (!fastForward) {
+        const same =
+          (await gitIn(dir, ["rev-parse", `${current}^{tree}`])) === tree &&
+          (await gitIn(dir, ["rev-list", "--parents", "-n", "1", current])) ===
+            [current, ...parents].join(" ");
+        if (!same) throw new Error(`Branch ${input.branch} has moved.`);
+        this.published.push({ slug, input, commitSha: current });
+        return { commitSha: current };
+      }
+    }
+    await gitIn(dir, ["update-ref", ref, commitSha]);
+    this.published.push({ slug, input, commitSha });
+    return { commitSha };
+  }
+
+  private url(slug: string, number: number): string {
+    return `https://scm.example.test/${slug}/pull/${number}`;
   }
 
   async openPullRequest(slug: string, input: OpenPullRequestInput): Promise<PullRequest> {
-    const number = this.pullRequests.length + 1;
-    this.pullRequests.push({ slug, input, number });
+    const open = this.pullRequests.find(
+      (pr) =>
+        pr.slug === slug &&
+        pr.state === "open" &&
+        pr.input.head === input.head &&
+        pr.input.base === input.base,
+    );
+    const number = open?.number ?? this.pullRequests.length + 1;
+    if (!open) this.pullRequests.push({ slug, input, number, state: "open" });
+    return { number, url: this.url(slug, number), authorLogin: this.botLogin };
+  }
+
+  private async info(pr: FakeScm["pullRequests"][number]): Promise<PullRequestInfo> {
     return {
-      number,
-      url: `https://scm.example.test/${slug}/pull/${number}`,
+      number: pr.number,
+      url: this.url(pr.slug, pr.number),
+      title: pr.input.title,
+      state: pr.state,
+      draft: pr.input.draft,
+      headBranch: pr.input.head,
+      headSha: (await this.getBranchHead(pr.slug, pr.input.head)) ?? "",
+      baseBranch: pr.input.base,
+      sameRepo: true,
       authorLogin: this.botLogin,
     };
+  }
+
+  async getPullRequest(slug: string, prNumber: number): Promise<PullRequestInfo | null> {
+    const pr = this.pullRequests.find((entry) => entry.slug === slug && entry.number === prNumber);
+    return pr ? this.info(pr) : null;
+  }
+
+  async listOpenPullRequests(slug: string, limit: number): Promise<PullRequestInfo[]> {
+    const open = this.pullRequests.filter((pr) => pr.slug === slug && pr.state === "open");
+    return Promise.all(
+      open
+        .reverse()
+        .slice(0, limit)
+        .map((pr) => this.info(pr)),
+    );
+  }
+
+  async updatePullRequest(
+    slug: string,
+    prNumber: number,
+    patch: { title?: string; body?: string },
+  ): Promise<void> {
+    this.prUpdates.push({ slug, prNumber, patch });
+  }
+
+  async commentOnPullRequest(slug: string, prNumber: number, body: string): Promise<void> {
+    this.comments.push({ slug, prNumber, body });
   }
 
   async requestReviewers(
@@ -211,13 +406,15 @@ export type ScriptedTurn = ({ text: string } | { tool: string; input: unknown })
 export type AgentKind = "author" | "reviewer" | "resolver" | "other";
 
 /**
- * A model double. For each new conversation it asks `script` for the turns to
- * play, given which agent is speaking and how many runs that agent has had.
+ * A model double. For each new run it asks `script` for the turns to play, given
+ * which agent is speaking and how many runs that agent has had. A run starts with
+ * a prompt from the pipeline, which may continue an earlier conversation.
  */
 export class ScriptedModel implements ModelProvider {
   readonly id = "scripted";
   readonly requests: ModelRequest[] = [];
   private readonly runs = new Map<AgentKind, number>();
+  private readonly starts: { agent: AgentKind; request: ModelRequest }[] = [];
   private pending: ScriptedTurn[] = [];
   private callId = 0;
 
@@ -233,13 +430,24 @@ export class ScriptedModel implements ModelProvider {
     return this.runs.get(agent) ?? 0;
   }
 
+  /** The first request of each of an agent's runs, in order. */
+  startsOf(agent: AgentKind): ModelRequest[] {
+    return this.starts.filter((start) => start.agent === agent).map((start) => start.request);
+  }
+
+  /** The prompt that started each of an agent's runs, in order. */
+  promptsOf(agent: AgentKind): string[] {
+    return this.startsOf(agent).map(promptOf);
+  }
+
   async generate(request: ModelRequest): Promise<ModelResponse> {
     // Snapshot: the loop keeps appending to the same messages array.
     this.requests.push({ ...request, messages: [...request.messages] });
-    if (request.messages.length === 1) {
+    if (startsRun(request)) {
       const agent = classify(request);
       const run = (this.runs.get(agent) ?? 0) + 1;
       this.runs.set(agent, run);
+      this.starts.push({ agent, request: this.requests.at(-1) ?? request });
       this.pending = [...this.script(agent, run, request)];
     }
     const turn = this.pending.shift() ?? [{ text: "(script exhausted)" }];
@@ -255,6 +463,27 @@ export class ScriptedModel implements ModelProvider {
       model: request.model,
     };
   }
+}
+
+/** True when the last message is a prompt, not tool results or one of the loop's reminders. */
+function startsRun(request: ModelRequest): boolean {
+  const last = request.messages.at(-1);
+  return (
+    last?.role === "user" &&
+    last.content.some((block) => block.type === "text" && !isNudge(block.text))
+  );
+}
+
+/** The prompt that started the run a request belongs to. */
+export function promptOf(request: ModelRequest): string {
+  for (const message of [...request.messages].reverse()) {
+    if (message.role !== "user") continue;
+    const text = message.content.flatMap((block) =>
+      block.type === "text" && !isNudge(block.text) ? [block.text] : [],
+    );
+    if (text.length > 0) return text.join("\n");
+  }
+  return "";
 }
 
 function classify(request: ModelRequest): AgentKind {
@@ -273,6 +502,7 @@ export class InMemoryStore implements PipelineStore {
   readonly events: TaskEvent[] = [];
   readonly inputs: InputRequest[] = [];
   readonly checkpoints = new Map<string, Checkpoint>();
+  readonly transcripts = new Map<string, unknown>();
   readonly repos: Repo[] = [];
   readonly tlas: Tla[] = [];
   readonly users: User[] = [];
@@ -349,6 +579,16 @@ export class InMemoryStore implements PipelineStore {
     this.tasks.set(taskId, { ...task, status: "running" });
   }
 
+  /** What the API does when the user sends a follow-up to a stopped task. */
+  async postMessage(taskId: string, text: string): Promise<void> {
+    const task = this.mustGet(taskId);
+    if (!["completed", "failed", "cancelled"].includes(task.status)) {
+      throw new Error(`Task is ${task.status}; it cannot take a message now.`);
+    }
+    await this.appendEvent(taskId, "user.message", { text });
+    this.tasks.set(taskId, { ...task, status: "running", error: null, cancelRequested: false });
+  }
+
   pendingInput(taskId: string): InputRequest | undefined {
     return this.inputs.find((r) => r.taskId === taskId && r.status === "pending");
   }
@@ -399,6 +639,25 @@ export class InMemoryStore implements PipelineStore {
 
   async loadCheckpoint(taskId: string): Promise<Checkpoint | null> {
     return this.checkpoints.get(taskId) ?? null;
+  }
+
+  async listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]> {
+    return this.eventsOf(taskId, "user.message")
+      .filter((event) => event.seq > afterSeq)
+      .map((event) => ({
+        seq: event.seq,
+        text: String(event.payload.text),
+        createdAt: event.createdAt,
+      }));
+  }
+
+  async saveTranscript(taskId: string, role: AgentRole, messages: unknown): Promise<void> {
+    // Round-trip through JSON, as a real database would.
+    this.transcripts.set(`${taskId}:${role}`, JSON.parse(JSON.stringify(messages)));
+  }
+
+  async loadTranscript(taskId: string, role: AgentRole): Promise<unknown> {
+    return this.transcripts.get(`${taskId}:${role}`) ?? null;
   }
 
   async requestInput(taskId: string, request: NewInputRequest): Promise<InputRequest> {
