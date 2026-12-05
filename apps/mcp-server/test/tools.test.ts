@@ -1,0 +1,244 @@
+import { ApiError, type AgentFactoryClient } from "@af/client";
+import type { EventDto } from "@af/core";
+import { describe, expect, it, vi } from "vitest";
+import { createTools, type Tool } from "../src/tools";
+import { ev, escalation, makeTask, repoQuestion } from "./fixtures";
+
+const ID = "aaaaaaaa-1111-4111-8111-111111111111";
+
+type Fake = { [K in keyof AgentFactoryClient]: ReturnType<typeof vi.fn> };
+
+function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>> = {}) {
+  const fake: Fake = {
+    me: vi.fn(),
+    catalog: vi.fn(() => Promise.resolve({ tlas: [] })),
+    createTask: vi.fn(() => Promise.resolve(makeTask({ status: "queued", phase: "resolve" }))),
+    listTasks: vi.fn(() => Promise.resolve({ tasks: [makeTask()] })),
+    getTask: vi.fn(() => Promise.resolve(makeTask())),
+    listEvents: vi.fn(() => Promise.resolve({ events: [] as EventDto[] })),
+    reply: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
+    cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
+    streamEvents: vi.fn(async function* () {}),
+  };
+  Object.assign(fake, overrides);
+  return fake;
+}
+
+function toolsFor(fake: Fake): Record<string, Tool> {
+  return Object.fromEntries(
+    createTools(fake as unknown as AgentFactoryClient).map((t) => [t.name, t]),
+  );
+}
+
+const textOf = (result: { content: { type: string; text?: string }[] }) =>
+  result.content.map((c) => c.text ?? "").join("\n");
+
+describe("tool set", () => {
+  it("exposes the documented tools with descriptions that steer the caller", () => {
+    const tools = toolsFor(fakeClient());
+    expect(Object.keys(tools).sort()).toEqual([
+      "cancel_task",
+      "get_task",
+      "get_task_events",
+      "list_repos",
+      "list_tasks",
+      "reply_to_task",
+      "submit_task",
+      "wait_for_task",
+    ]);
+    expect(tools["submit_task"]?.description).toMatch(/background/);
+    expect(tools["submit_task"]?.description).toMatch(/reply_to_task/);
+    expect(tools["reply_to_task"]?.description).toMatch(/never answer on the user's behalf/i);
+  });
+});
+
+describe("handlers", () => {
+  it("submit_task maps snake_case input to the API request", async () => {
+    const fake = fakeClient();
+    const result = await toolsFor(fake)["submit_task"]?.call({
+      prompt: "add retry",
+      tla: "PAY",
+      base_branch: "develop",
+      max_review_rounds: 2,
+    });
+    expect(fake["createTask"]).toHaveBeenCalledWith({
+      prompt: "add retry",
+      tla: "PAY",
+      baseBranch: "develop",
+      maxReviewRounds: 2,
+    });
+    expect(result?.isError).toBeUndefined();
+    expect(textOf(result as never)).toContain(`Task submitted: ${ID}`);
+    expect(result?.structuredContent).toHaveProperty("task");
+  });
+
+  it("list_tasks passes filters and prints full ids", async () => {
+    const fake = fakeClient();
+    const result = await toolsFor(fake)["list_tasks"]?.call({ status: "running,awaiting_input" });
+    expect(fake["listTasks"]).toHaveBeenCalledWith({ status: "running,awaiting_input", limit: 20 });
+    expect(textOf(result as never)).toContain(ID);
+  });
+
+  it("get_task shows the question to relay and the recent events", async () => {
+    const events = Array.from({ length: 20 }, (_, i) =>
+      ev(i + 1, "task.log", { message: `m${i + 1}` }),
+    );
+    const fake = fakeClient({
+      getTask: vi.fn(() =>
+        Promise.resolve(makeTask({ status: "awaiting_input", pendingInput: repoQuestion })),
+      ),
+      listEvents: vi.fn(() => Promise.resolve({ events })),
+    });
+    const result = await toolsFor(fake)["get_task"]?.call({ task_id: ID });
+    const text = textOf(result as never);
+    expect(text).toContain("1) PAY/ledger-api [PAY/ledger-api]");
+    expect(text).toMatch(/do not answer for them/);
+    expect(text).toContain("Last 15 event(s)");
+    expect(text).toContain("[20] m20");
+    expect(text).not.toContain("[5] m5");
+    expect(result?.structuredContent).toMatchObject({ lastSeq: 20 });
+  });
+
+  it("get_task_events pages by sequence number", async () => {
+    const fake = fakeClient({
+      listEvents: vi.fn(() =>
+        Promise.resolve({ events: [ev(8, "step.started", { step: "review" })] }),
+      ),
+    });
+    const result = await toolsFor(fake)["get_task_events"]?.call({ task_id: ID, after_seq: 7 });
+    expect(fake["listEvents"]).toHaveBeenCalledWith(ID, { after: 7, limit: 50 });
+    expect(textOf(result as never)).toBe("[8] -> review");
+    expect(result?.structuredContent).toMatchObject({ lastSeq: 8 });
+  });
+
+  it("reply_to_task maps decisions and refuses an empty answer without calling the API", async () => {
+    const fake = fakeClient();
+    const tools = toolsFor(fake);
+    const empty = await tools["reply_to_task"]?.call({ task_id: ID });
+    expect(empty?.isError).toBe(true);
+    expect(fake["reply"]).not.toHaveBeenCalled();
+
+    await tools["reply_to_task"]?.call({
+      task_id: ID,
+      decisions: [{ finding_id: "R1-F1", decision: "fix", note: "yes" }],
+      text: "careful",
+    });
+    expect(fake["reply"]).toHaveBeenCalledWith(ID, {
+      text: "careful",
+      decisions: [{ findingId: "R1-F1", decision: "fix", note: "yes" }],
+    });
+  });
+
+  it("escalations tell the caller to ask the human", async () => {
+    const fake = fakeClient({
+      getTask: vi.fn(() =>
+        Promise.resolve(makeTask({ status: "awaiting_input", pendingInput: escalation })),
+      ),
+    });
+    const text = textOf((await toolsFor(fake)["get_task"]?.call({ task_id: ID })) as never);
+    expect(text).toMatch(/Ask the user how to proceed/);
+  });
+
+  it("cancel_task and list_repos call through", async () => {
+    const fake = fakeClient();
+    const tools = toolsFor(fake);
+    expect(textOf((await tools["cancel_task"]?.call({ task_id: ID })) as never)).toContain(
+      "cancelled",
+    );
+    expect(textOf((await tools["list_repos"]?.call({})) as never)).toContain("No repositories");
+  });
+});
+
+describe("errors", () => {
+  it("maps ApiError to an isError result carrying the server's message", async () => {
+    const fake = fakeClient({
+      getTask: vi.fn(() => Promise.reject(new ApiError(404, "not_found", "No such task."))),
+    });
+    const result = await toolsFor(fake)["get_task"]?.call({ task_id: ID });
+    expect(result?.isError).toBe(true);
+    expect(textOf(result as never)).toContain("No such task.");
+    expect(textOf(result as never)).toContain("404");
+  });
+
+  it("reports network failures and bad input as tool errors, not exceptions", async () => {
+    const fake = fakeClient({
+      listTasks: vi.fn(() =>
+        Promise.reject(
+          new ApiError(0, "network_error", "Cannot reach the Agent Factory API at http://x"),
+        ),
+      ),
+    });
+    const tools = toolsFor(fake);
+    const down = await tools["list_tasks"]?.call({});
+    expect(down?.isError).toBe(true);
+    expect(textOf(down as never)).toContain("http://x");
+
+    const bad = await tools["get_task"]?.call({});
+    expect(bad?.isError).toBe(true);
+    expect(textOf(bad as never)).toContain("task_id");
+  });
+});
+
+describe("wait_for_task", () => {
+  it("returns as soon as the task is awaiting input", async () => {
+    const fake = fakeClient({
+      getTask: vi.fn(() =>
+        Promise.resolve(makeTask({ status: "awaiting_input", pendingInput: repoQuestion })),
+      ),
+    });
+    const result = await toolsFor(fake)["wait_for_task"]?.call({ task_id: ID });
+    expect(result?.structuredContent).toMatchObject({ timedOut: false });
+    expect(textOf(result as never)).toContain("Waiting for your answer");
+  });
+
+  it("waits on the stream, then reports the terminal state", async () => {
+    let calls = 0;
+    const fake = fakeClient({
+      getTask: vi.fn(() => {
+        calls += 1;
+        return Promise.resolve(makeTask({ status: calls < 2 ? "running" : "completed" }));
+      }),
+      streamEvents: vi.fn(async function* () {
+        yield ev(1, "task.completed");
+      }),
+    });
+    const result = await toolsFor(fake)["wait_for_task"]?.call({ task_id: ID, timeout_seconds: 5 });
+    expect(result?.structuredContent).toMatchObject({ timedOut: false });
+    expect(textOf(result as never)).toContain("status:   completed");
+  });
+
+  it("times out with a hint to call again when nothing happens", async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeClient({
+        streamEvents: vi.fn((_id: string, opts: { signal?: AbortSignal }) => ({
+          // Ends only when aborted, like the real stream.
+          [Symbol.asyncIterator]: () => ({
+            next: () =>
+              new Promise<IteratorResult<EventDto>>((resolve) =>
+                opts.signal?.addEventListener("abort", () =>
+                  resolve({ done: true, value: undefined }),
+                ),
+              ),
+          }),
+        })),
+      });
+      const pending = toolsFor(fake)["wait_for_task"]?.call({ task_id: ID, timeout_seconds: 30 });
+      await vi.advanceTimersByTimeAsync(30_000);
+      const result = await pending;
+      expect(result?.isError).toBeUndefined();
+      expect(result?.structuredContent).toMatchObject({ timedOut: true });
+      expect(textOf(result as never)).toMatch(/Timed out after 30s.*still running/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects timeouts above the maximum", async () => {
+    const result = await toolsFor(fakeClient())["wait_for_task"]?.call({
+      task_id: ID,
+      timeout_seconds: 601,
+    });
+    expect(result?.isError).toBe(true);
+  });
+});

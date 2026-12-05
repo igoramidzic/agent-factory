@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { ApiError, createClient } from "../src";
+import { event, json, sse, startServer, task, writeEvent, type FakeServer } from "./helpers";
+
+let server: FakeServer | undefined;
+afterEach(async () => {
+  await server?.close();
+  server = undefined;
+});
+
+const ID = "11111111-1111-1111-1111-111111111111";
+
+describe("requests", () => {
+  it("sends the bearer token, JSON body, and query parameters", async () => {
+    server = await startServer((req, res) => {
+      if (req.method === "POST") return json(res, 201, task());
+      json(res, 200, { tasks: [task()] });
+    });
+    const client = createClient({ baseUrl: `${server.url}/`, token: "secret" });
+
+    await client.createTask({ prompt: "do it", tla: "PAY" });
+    await client.listTasks({ status: ["running", "queued"], limit: 5, before: "abc" });
+
+    const [post, get] = server.requests;
+    expect(post?.path).toBe("/v1/tasks");
+    expect(post?.headers.authorization).toBe("Bearer secret");
+    expect(post?.headers["content-type"]).toBe("application/json");
+    expect(JSON.parse(post?.body ?? "")).toEqual({ prompt: "do it", tla: "PAY" });
+    expect(get?.path).toBe("/v1/tasks?status=running%2Cqueued&limit=5&before=abc");
+  });
+
+  it("omits undefined query values and passes event paging", async () => {
+    server = await startServer((_req, res) => json(res, 200, { events: [] }));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await client.listEvents(ID, { after: 7 });
+    expect(server.requests[0]?.path).toBe(`/v1/tasks/${ID}/events?after=7`);
+  });
+});
+
+describe("errors", () => {
+  it("maps the server's ErrorResponse to ApiError", async () => {
+    server = await startServer((_req, res) =>
+      json(res, 404, { error: { code: "not_found", message: "No such task." } }),
+    );
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    const error = await client.getTask(ID).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 404, code: "not_found", message: "No such task." });
+  });
+
+  it("falls back to a generic error for non-JSON failures", async () => {
+    server = await startServer((_req, res) => {
+      res.writeHead(502);
+      res.end("<html>Bad gateway</html>");
+    });
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.me()).rejects.toMatchObject({ status: 502, code: "http_error" });
+  });
+
+  it("maps network failures to status 0 naming the base URL", async () => {
+    const client = createClient({ baseUrl: "http://127.0.0.1:1", token: "t" });
+    const error = await client.me().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 0, code: "network_error" });
+    expect((error as ApiError).message).toContain("http://127.0.0.1:1");
+  });
+
+  it("rejects responses that do not match the schema", async () => {
+    server = await startServer((_req, res) => json(res, 200, { user: { id: 1 } }));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.me()).rejects.toMatchObject({ code: "invalid_response" });
+  });
+});
+
+describe("streamEvents", () => {
+  const tuning = { initialDelayMs: 5, maxDelayMs: 20 };
+
+  it("parses SSE messages, including ones split across chunks", async () => {
+    server = await startServer((_req, res) => {
+      sse(res);
+      const text = `id: 1\nevent: step.started\ndata: ${JSON.stringify(event(1, "step.started", { step: "a" }))}\n\n`;
+      res.write(text.slice(0, 20));
+      setTimeout(() => {
+        res.write(text.slice(20));
+        writeEvent(res, event(2, "step.finished"));
+      }, 10);
+    });
+    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
+    const abort = new AbortController();
+    const seen: number[] = [];
+    for await (const e of client.streamEvents(ID, { signal: abort.signal })) {
+      seen.push(e.seq);
+      if (seen.length === 2) abort.abort();
+    }
+    expect(seen).toEqual([1, 2]);
+  });
+
+  it("reconnects from the last seen seq after the server drops the connection", async () => {
+    let connections = 0;
+    server = await startServer((_req, res) => {
+      connections += 1;
+      sse(res);
+      if (connections === 1) {
+        writeEvent(res, event(1, "step.started"));
+        writeEvent(res, event(2, "agent.message"));
+        setTimeout(() => res.destroy(), 20);
+      } else {
+        // Replays seq 2 to prove duplicates are dropped.
+        writeEvent(res, event(2, "agent.message"));
+        writeEvent(res, event(3, "step.finished"));
+      }
+    });
+    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
+    const abort = new AbortController();
+    const seen: number[] = [];
+    for await (const e of client.streamEvents(ID, { signal: abort.signal })) {
+      seen.push(e.seq);
+      if (e.seq === 3) abort.abort();
+    }
+    expect(seen).toEqual([1, 2, 3]);
+    expect(server.requests[1]?.path).toContain("after=2");
+  });
+
+  it("retries 5xx but throws on 401", async () => {
+    let calls = 0;
+    server = await startServer((_req, res) => {
+      calls += 1;
+      if (calls === 1) return json(res, 503, { error: { code: "unavailable", message: "later" } });
+      json(res, 401, { error: { code: "unauthorized", message: "Bad token." } });
+    });
+    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
+    const iterate = async () => {
+      for await (const _ of client.streamEvents(ID)) {
+        // no events expected
+      }
+    };
+    await expect(iterate()).rejects.toMatchObject({ status: 401 });
+    expect(calls).toBe(2);
+  });
+
+  it("ends quietly when aborted before connecting", async () => {
+    const client = createClient({ baseUrl: "http://127.0.0.1:1", token: "t" });
+    const abort = new AbortController();
+    abort.abort();
+    const seen: unknown[] = [];
+    for await (const e of client.streamEvents(ID, { signal: abort.signal })) seen.push(e);
+    expect(seen).toEqual([]);
+  });
+});

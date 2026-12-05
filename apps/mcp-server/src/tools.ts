@@ -1,0 +1,384 @@
+/**
+ * The MCP tools as plain objects: each maps validated input to one client call and
+ * formats the result. Registration with the SDK is separate (see server.ts) so the
+ * handlers can be tested against a fake client with no transport.
+ */
+import {
+  ApiError,
+  ConfigError,
+  followTask,
+  listAllEvents,
+  renderCatalog,
+  renderEvent,
+  renderQuestion,
+  renderTaskDetail,
+  renderTaskList,
+  plainStyle,
+  type AgentFactoryClient,
+  type RenderContext,
+} from "@af/client";
+import type { EventDto, InputRequestDto, TaskDetailDto } from "@af/core";
+import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+
+const ctx: RenderContext = { style: plainStyle, width: 110, time: false, idLength: 36 };
+
+export const RECENT_EVENTS = 15;
+export const DEFAULT_WAIT_SECONDS = 120;
+export const MAX_WAIT_SECONDS = 600;
+
+export interface ToolCallContext {
+  /** Fires when the MCP client cancels the request. */
+  signal?: AbortSignal | undefined;
+}
+
+export interface Tool {
+  name: string;
+  title: string;
+  description: string;
+  shape: z.ZodRawShape;
+  annotations: ToolAnnotations;
+  /** Validates `rawArgs` against `shape`, runs the handler, and never throws. */
+  call(rawArgs: unknown, context?: ToolCallContext): Promise<CallToolResult>;
+}
+
+function defineTool<S extends z.ZodRawShape>(def: {
+  name: string;
+  title: string;
+  description: string;
+  shape: S;
+  annotations: ToolAnnotations;
+  run: (args: z.infer<z.ZodObject<S>>, context: ToolCallContext) => Promise<CallToolResult>;
+}): Tool {
+  const schema = z.object(def.shape);
+  return {
+    name: def.name,
+    title: def.title,
+    description: def.description,
+    shape: def.shape,
+    annotations: def.annotations,
+    async call(rawArgs, context = {}) {
+      const parsed = schema.safeParse(rawArgs ?? {});
+      if (!parsed.success) {
+        return errorResult(
+          `Invalid arguments: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
+        );
+      }
+      try {
+        return await def.run(parsed.data, context);
+      } catch (error) {
+        return errorResult(describeError(error));
+      }
+    },
+  };
+}
+
+export function describeError(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.status > 0
+      ? `${error.message} (HTTP ${error.status}, ${error.code})`
+      : error.message;
+  }
+  if (error instanceof ConfigError) return error.message;
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorResult(message: string): CallToolResult {
+  return { isError: true, content: [{ type: "text", text: message }] };
+}
+
+function ok(text: string, structured?: Record<string, unknown>): CallToolResult {
+  return {
+    content: [{ type: "text", text }],
+    ...(structured ? { structuredContent: structured } : {}),
+  };
+}
+
+const answerHint = (input: InputRequestDto, taskId: string): string =>
+  input.kind === "escalation"
+    ? `Ask the user how to proceed (do not decide for them), then call reply_to_task with task_id ${taskId} and either choice (an option id above) or decisions [{finding_id, decision: "fix"|"accept"}] covering every finding listed, optionally with text for extra instructions.`
+    : `Show this question to the user and ask them; do not answer for them. Then call reply_to_task with task_id ${taskId} and choice (an option id above) or text (free-form, e.g. a repo as TLA/repo).`;
+
+async function recentEvents(client: AgentFactoryClient, id: string): Promise<EventDto[]> {
+  return (await listAllEvents(client, id)).slice(-RECENT_EVENTS);
+}
+
+interface TaskReport {
+  task: TaskDetailDto;
+  recentEvents: EventDto[];
+  extra?: Record<string, unknown>;
+  note?: string;
+}
+
+function taskReport({ task, recentEvents: events, extra, note }: TaskReport): CallToolResult {
+  const lines = [
+    ...(note ? [note, ""] : []),
+    ...renderTaskDetail(task, ctx, { replyHint: answerHint }),
+  ];
+  if (events.length > 0) {
+    lines.push("", `Last ${events.length} event(s):`);
+    for (const event of events) {
+      for (const line of renderEvent(event, ctx)) lines.push(`  [${event.seq}] ${line}`);
+    }
+  }
+  return ok(lines.join("\n"), {
+    task,
+    recentEvents: events,
+    lastSeq: events[events.length - 1]?.seq ?? 0,
+    ...extra,
+  });
+}
+
+export function createTools(client: AgentFactoryClient): Tool[] {
+  const taskId = z
+    .string()
+    .min(1)
+    .describe("The full task id (UUID) from submit_task or list_tasks.");
+
+  return [
+    defineTool({
+      name: "submit_task",
+      title: "Submit a coding task",
+      description:
+        "Submit a coding task in natural language to the Agent Factory. The task runs in the background on the server (an agent edits the repo in a sandbox, a reviewer agent critiques it, then a pull request is opened), so this returns immediately with a task id and does not wait for the result. " +
+        "The task may first ask a question, most often to confirm which repository is meant: when the returned or later status is awaiting_input, show the question and its options to the user and send their answer with reply_to_task. Follow progress with get_task or wait_for_task. " +
+        "Give tla and repo only if the user named them; otherwise leave them out and let the factory resolve them.",
+      shape: {
+        prompt: z
+          .string()
+          .min(1)
+          .max(20_000)
+          .describe("What to change, in plain language, with enough context for an engineer."),
+        tla: z.string().optional().describe("Three-letter area key, e.g. PAY. Optional."),
+        repo: z.string().optional().describe("Repository name or alias. Optional."),
+        base_branch: z
+          .string()
+          .optional()
+          .describe("Branch to base the change on. Defaults to the repo's default branch."),
+        max_review_rounds: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("Cap on author/reviewer rounds."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async run(args) {
+        const task = await client.createTask({
+          prompt: args.prompt,
+          ...(args.tla ? { tla: args.tla } : {}),
+          ...(args.repo ? { repo: args.repo } : {}),
+          ...(args.base_branch ? { baseBranch: args.base_branch } : {}),
+          ...(args.max_review_rounds ? { maxReviewRounds: args.max_review_rounds } : {}),
+        });
+        const lines = [
+          `Task submitted: ${task.id}`,
+          `Status: ${task.status} (${task.phase}). It runs in the background; use get_task or wait_for_task to follow it.`,
+        ];
+        if (task.pendingInput) {
+          lines.push(
+            "",
+            ...renderQuestion(task.pendingInput, ctx, answerHint(task.pendingInput, task.id)),
+          );
+        }
+        return ok(lines.join("\n"), { task });
+      },
+    }),
+
+    defineTool({
+      name: "list_tasks",
+      title: "List tasks",
+      description:
+        "List the user's tasks, newest first, with id, status, phase, target repo and title. Tasks with status awaiting_input are blocked on a question for the user.",
+      shape: {
+        status: z
+          .string()
+          .optional()
+          .describe(
+            "Comma-separated statuses to include: queued, running, awaiting_input, completed, failed, cancelled.",
+          ),
+        limit: z.number().int().min(1).max(100).default(20).describe("Maximum number of tasks."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run(args) {
+        const { tasks } = await client.listTasks({ status: args.status, limit: args.limit });
+        return ok(renderTaskList(tasks, ctx).join("\n"), { tasks });
+      },
+    }),
+
+    defineTool({
+      name: "get_task",
+      title: "Get task status",
+      description:
+        "Get one task's current status and phase, its pending question with options (if it is awaiting_input), its pull request link or error (if finished), and the last events as text. This is a snapshot; use wait_for_task to block until something changes.",
+      shape: { task_id: taskId },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run(args) {
+        const [task, events] = await Promise.all([
+          client.getTask(args.task_id),
+          recentEvents(client, args.task_id),
+        ]);
+        return taskReport({ task, recentEvents: events });
+      },
+    }),
+
+    defineTool({
+      name: "get_task_events",
+      title: "Get task events",
+      description:
+        "Read a task's event log (steps, agent messages, check results, review rounds) in order, after a given sequence number. Use the returned lastSeq as after_seq to page forward.",
+      shape: {
+        task_id: taskId,
+        after_seq: z
+          .number()
+          .int()
+          .min(0)
+          .default(0)
+          .describe("Return only events with seq greater than this."),
+        limit: z.number().int().min(1).max(200).default(50).describe("Maximum number of events."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run(args) {
+        const { events } = await client.listEvents(args.task_id, {
+          after: args.after_seq,
+          limit: args.limit,
+        });
+        const lines = events.flatMap((event) =>
+          renderEvent(event, ctx).map((line) => `[${event.seq}] ${line}`),
+        );
+        const lastSeq = events[events.length - 1]?.seq ?? args.after_seq;
+        return ok(lines.length > 0 ? lines.join("\n") : "No new events.", { events, lastSeq });
+      },
+    }),
+
+    defineTool({
+      name: "wait_for_task",
+      title: "Wait for a task",
+      description:
+        `Block until the task finishes (completed, failed, cancelled) or needs the user's input (awaiting_input), or until timeout_seconds passes (default ${DEFAULT_WAIT_SECONDS}, max ${MAX_WAIT_SECONDS}). ` +
+        "Returns the same report as get_task, plus timedOut in the structured result. If it timed out the task is still running: call it again to keep waiting. Use this instead of polling get_task.",
+      shape: {
+        task_id: taskId,
+        timeout_seconds: z
+          .number()
+          .min(0)
+          .max(MAX_WAIT_SECONDS)
+          .default(DEFAULT_WAIT_SECONDS)
+          .describe("How long to wait before giving up and reporting the current state."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run(args, context) {
+        const timer = new AbortController();
+        const handle = setTimeout(() => timer.abort(), args.timeout_seconds * 1000);
+        const onCancel = () => timer.abort();
+        context.signal?.addEventListener("abort", onCancel, { once: true });
+        let timedOut = false;
+        try {
+          await followTask(client, args.task_id, {
+            signal: timer.signal,
+            onEvent: () => undefined,
+          });
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "AbortError")) throw error;
+          timedOut = true;
+        } finally {
+          clearTimeout(handle);
+          context.signal?.removeEventListener("abort", onCancel);
+        }
+        const [task, events] = await Promise.all([
+          client.getTask(args.task_id),
+          recentEvents(client, args.task_id),
+        ]);
+        const note = timedOut
+          ? `Timed out after ${args.timeout_seconds}s; the task is still ${task.status}. Call wait_for_task again to keep waiting.`
+          : undefined;
+        return taskReport({
+          task,
+          recentEvents: events,
+          extra: { timedOut },
+          ...(note ? { note } : {}),
+        });
+      },
+    }),
+
+    defineTool({
+      name: "reply_to_task",
+      title: "Answer a task's question",
+      description:
+        "Answer the question a task is waiting on (status awaiting_input). IMPORTANT: ask the human and relay their answer; never answer on the user's behalf, because these questions are decisions that belong to them (which repo to change, or how to settle a review disagreement before a PR is opened). " +
+        "Give choice (an option id from the question), or text (free-form, e.g. a repo as TLA/repo, or instructions to the author), or for a review escalation, decisions: one entry per disputed finding with decision 'fix' (side with the reviewer) or 'accept' (ship as is).",
+      shape: {
+        task_id: taskId,
+        choice: z.string().optional().describe("An option id from the pending question."),
+        text: z.string().optional().describe("Free-form answer or extra instructions."),
+        decisions: z
+          .array(
+            z.object({
+              finding_id: z.string().describe("Finding id from the escalation, e.g. R1-F1."),
+              decision: z.enum(["fix", "accept"]),
+              note: z.string().optional(),
+            }),
+          )
+          .optional()
+          .describe(
+            "Per-finding decisions for a review escalation; must cover every disputed finding.",
+          ),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      async run(args) {
+        if (!args.choice && !args.text && !args.decisions?.length) {
+          return errorResult("Give a choice, text, or decisions.");
+        }
+        const task = await client.reply(args.task_id, {
+          ...(args.choice ? { choice: args.choice } : {}),
+          ...(args.text ? { text: args.text } : {}),
+          ...(args.decisions?.length
+            ? {
+                decisions: args.decisions.map((d) => ({
+                  findingId: d.finding_id,
+                  decision: d.decision,
+                  ...(d.note ? { note: d.note } : {}),
+                })),
+              }
+            : {}),
+        });
+        return ok(
+          `Answer sent. Task ${task.id} is now ${task.status} (${task.phase}). Use wait_for_task to follow it.`,
+          { task },
+        );
+      },
+    }),
+
+    defineTool({
+      name: "cancel_task",
+      title: "Cancel a task",
+      description:
+        "Cancel a task that has not finished. No pull request is opened. Only do this when the user asks.",
+      shape: { task_id: taskId },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      async run(args) {
+        const task = await client.cancel(args.task_id);
+        return ok(`Task ${task.id} is now ${task.status}.`, { task });
+      },
+    }),
+
+    defineTool({
+      name: "list_repos",
+      title: "List repositories",
+      description:
+        "List the TLAs (three-letter areas) and repositories the user may submit tasks to, with descriptions and aliases. Use it to choose or check tla/repo for submit_task, or to help the user answer a repo question.",
+      shape: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run() {
+        const catalog = await client.catalog();
+        return ok(renderCatalog(catalog, ctx).join("\n"), { ...catalog });
+      },
+    }),
+  ];
+}

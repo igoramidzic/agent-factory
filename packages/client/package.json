@@ -1,0 +1,19 @@
+{
+  "name": "@af/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@af/core": "workspace:*",
+    "eventsource-parser": "^4.1.3",
+    "zod": "^4.6.7"
+  }
+}

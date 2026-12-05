@@ -1,0 +1,85 @@
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { ConfigError } from "./errors";
+
+export const DEFAULT_API_URL = "http://127.0.0.1:8080";
+
+export interface StoredConfig {
+  apiUrl?: string;
+  token?: string;
+}
+
+export interface ResolveOptions {
+  apiUrl?: string | undefined;
+  token?: string | undefined;
+  /** Defaults to `process.env`; injectable so tests do not touch the real environment. */
+  env?: Record<string, string | undefined>;
+  /** Defaults to `defaultConfigPath()`. */
+  configPath?: string;
+}
+
+export interface ResolvedConfig {
+  baseUrl: string;
+  token: string | undefined;
+}
+
+export function defaultConfigPath(): string {
+  return path.join(homedir(), ".config", "agent-factory", "config.json");
+}
+
+/** A missing or unreadable file is not an error: env vars alone are a valid setup. */
+export async function readConfigFile(configPath = defaultConfigPath()): Promise<StoredConfig> {
+  let raw: string;
+  try {
+    raw = await readFile(configPath, "utf8");
+  } catch {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ConfigError(`${configPath} is not valid JSON.`);
+  }
+  if (typeof parsed !== "object" || parsed === null) return {};
+  const record = parsed as Record<string, unknown>;
+  const result: StoredConfig = {};
+  if (typeof record["apiUrl"] === "string" && record["apiUrl"]) result.apiUrl = record["apiUrl"];
+  if (typeof record["token"] === "string" && record["token"]) result.token = record["token"];
+  return result;
+}
+
+/** The file holds a bearer token, so it is created 0600 inside a 0700 directory. */
+export async function writeConfigFile(
+  config: Required<StoredConfig>,
+  configPath = defaultConfigPath(),
+): Promise<string> {
+  await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  // `mode` only applies when the file is created; tighten a pre-existing file too.
+  await chmod(configPath, 0o600);
+  return configPath;
+}
+
+/** Order: explicit options, then AF_API_URL / AF_API_TOKEN, then the config file. */
+export async function resolveConfig(options: ResolveOptions = {}): Promise<ResolvedConfig> {
+  const env = options.env ?? process.env;
+  const file = await readConfigFile(options.configPath);
+  const baseUrl = options.apiUrl || env["AF_API_URL"] || file.apiUrl || DEFAULT_API_URL;
+  const token = options.token || env["AF_API_TOKEN"] || file.token || undefined;
+  return { baseUrl: baseUrl.replace(/\/+$/, ""), token };
+}
+
+/** Like `resolveConfig`, but fails with an actionable message when there is no token. */
+export async function resolveCredentials(
+  options: ResolveOptions = {},
+): Promise<{ baseUrl: string; token: string }> {
+  const { baseUrl, token } = await resolveConfig(options);
+  if (!token) {
+    throw new ConfigError(
+      "No API token. Run `af login --url <url> --token <token>` or set AF_API_TOKEN.",
+    );
+  }
+  return { baseUrl, token };
+}

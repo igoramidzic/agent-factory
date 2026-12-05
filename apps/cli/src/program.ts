@@ -1,0 +1,271 @@
+import {
+  ApiError,
+  ConfigError,
+  createClient,
+  resolveConfig,
+  renderCatalog,
+  renderQuestion,
+  renderTaskDetail,
+  renderTaskList,
+  resolveCredentials,
+  writeConfigFile,
+  type AgentFactoryClient,
+} from "@af/client";
+import type { CreateTaskRequest } from "@af/core";
+import { Command, InvalidArgumentError } from "commander";
+import { UsageError } from "./errors";
+import { replyHint } from "./hints";
+import { resolveTaskId } from "./ids";
+import { parseReply } from "./reply";
+import { createTerminal } from "./terminal";
+import { promptForReply, watchTask } from "./watch";
+
+function parseInteger(min: number, max: number) {
+  return (value: string): number => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < min || n > max) {
+      throw new InvalidArgumentError(`must be an integer from ${min} to ${max}.`);
+    }
+    return n;
+  };
+}
+
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+
+async function connect(): Promise<AgentFactoryClient> {
+  return createClient(await resolveCredentials());
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
+
+/** Runs `fn` with a signal that fires on Ctrl-C, so watching can detach instead of dying. */
+async function withSigint<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const onSigint = () => controller.abort();
+  process.on("SIGINT", onSigint);
+  try {
+    return await fn(controller.signal);
+  } finally {
+    process.off("SIGINT", onSigint);
+  }
+}
+
+export function buildProgram(): Command {
+  const program = new Command("af")
+    .description("Agent Factory: submit coding tasks to background agents and follow them.")
+    .showHelpAfterError()
+    .exitOverride();
+
+  program
+    .command("login")
+    .description(
+      "Verify a token against the API and save it to ~/.config/agent-factory/config.json",
+    )
+    .option("--url <url>", "API base URL")
+    .option("--token <token>", "API token (or pipe it on stdin)")
+    .action(async (opts: { url?: string; token?: string }) => {
+      let token = opts.token;
+      if (!token && !process.stdin.isTTY) token = await readStdin();
+      if (!token) throw new UsageError("Give --token <token> or pipe the token on stdin.");
+      const { baseUrl } = await resolveConfig({ apiUrl: opts.url });
+      const { user } = await createClient({ baseUrl, token }).me();
+      const file = await writeConfigFile({ apiUrl: baseUrl, token });
+      console.log(`Logged in as ${user.displayName} <${user.email}> at ${baseUrl}`);
+      console.log(`Saved to ${file}`);
+    });
+
+  program
+    .command("whoami")
+    .description("Show the authenticated user")
+    .option("--json", "print JSON")
+    .action(async (opts: { json?: boolean }) => {
+      const client = await connect();
+      const me = await client.me();
+      if (opts.json) return print(me);
+      const { baseUrl } = await resolveConfig();
+      console.log(
+        `${me.user.displayName} <${me.user.email}>${me.user.isAdmin ? " (admin)" : ""} at ${baseUrl}`,
+      );
+    });
+
+  program
+    .command("repos")
+    .description("List the TLAs and repos you can submit tasks to")
+    .option("--json", "print JSON")
+    .action(async (opts: { json?: boolean }) => {
+      const catalog = await (await connect()).catalog();
+      if (opts.json) return print(catalog);
+      for (const line of renderCatalog(catalog, createTerminal({ time: false }).ctx))
+        console.log(line);
+    });
+
+  program
+    .command("submit")
+    .description("Create a task and follow it")
+    .argument("<text...>", "what you want done, in plain language")
+    .option("--tla <key>", "three-letter area key")
+    .option("--repo <name>", "repo name or alias")
+    .option("--base <branch>", "base branch")
+    .option("--max-rounds <n>", "maximum review rounds (1-10)", parseInteger(1, 10))
+    .option("--no-watch", "print the task id and return")
+    .action(
+      async (
+        text: string[],
+        opts: { tla?: string; repo?: string; base?: string; maxRounds?: number; watch: boolean },
+      ) => {
+        const client = await connect();
+        const request: CreateTaskRequest = {
+          prompt: text.join(" "),
+          ...(opts.tla ? { tla: opts.tla } : {}),
+          ...(opts.repo ? { repo: opts.repo } : {}),
+          ...(opts.base ? { baseBranch: opts.base } : {}),
+          ...(opts.maxRounds ? { maxReviewRounds: opts.maxRounds } : {}),
+        };
+        const task = await client.createTask(request);
+        console.log(`Task ${task.id}`);
+        if (!opts.watch) return;
+        const term = createTerminal({ time: true });
+        await withSigint((signal) => watchTask(client, task.id, term, { fromStart: true, signal }));
+      },
+    );
+
+  program
+    .command("list")
+    .alias("ls")
+    .description("List your tasks, newest first")
+    .option("--status <list>", "comma-separated statuses, e.g. running,awaiting_input")
+    .option("--limit <n>", "how many to show", parseInteger(1, 200), 20)
+    .option("--all", "show as many as the API returns in one page (200)")
+    .option("--json", "print JSON")
+    .action(async (opts: { status?: string; limit: number; all?: boolean; json?: boolean }) => {
+      const client = await connect();
+      const { tasks } = await client.listTasks({
+        status: opts.status,
+        limit: opts.all ? 200 : opts.limit,
+      });
+      if (opts.json) return print(tasks);
+      for (const line of renderTaskList(tasks, createTerminal({ time: false }).ctx))
+        console.log(line);
+    });
+
+  program
+    .command("status")
+    .description("Show a task, including any pending question and its PR")
+    .argument("<id>", "task id or unique prefix (6+ characters)")
+    .option("--json", "print JSON")
+    .action(async (idArg: string, opts: { json?: boolean }) => {
+      const client = await connect();
+      const task = await client.getTask(await resolveTaskId(client, idArg));
+      if (opts.json) return print(task);
+      for (const line of renderTaskDetail(task, createTerminal({ time: false }).ctx, { replyHint }))
+        console.log(line);
+    });
+
+  program
+    .command("watch")
+    .description("Replay recent history and stream live events; Ctrl-C detaches")
+    .argument("<id>", "task id or unique prefix")
+    .option("--from-start", "replay the whole history, not just the recent tail")
+    .action(async (idArg: string, opts: { fromStart?: boolean }) => {
+      const client = await connect();
+      const id = await resolveTaskId(client, idArg);
+      const term = createTerminal({ time: true });
+      await withSigint((signal) =>
+        watchTask(client, id, term, { fromStart: Boolean(opts.fromStart), signal }),
+      );
+    });
+
+  program
+    .command("reply")
+    .description("Answer the question a task is waiting on")
+    .argument("<id>", "task id or unique prefix")
+    .argument("[answer...]", "option number, option id, or free text")
+    .option("--fix <ids>", "escalation: finding ids to fix (side with the reviewer)")
+    .option("--accept <ids>", "escalation: finding ids to accept as is (side with the author)")
+    .option("--fix-all", "escalation: fix every disputed finding")
+    .option("--accept-all", "escalation: accept every disputed finding")
+    .option("--abandon", "escalation: cancel the task, open no PR")
+    .option("--note <text>", "extra instructions for the author")
+    .action(
+      async (
+        idArg: string,
+        answer: string[],
+        opts: {
+          fix?: string;
+          accept?: string;
+          fixAll?: boolean;
+          acceptAll?: boolean;
+          abandon?: boolean;
+          note?: string;
+        },
+      ) => {
+        const client = await connect();
+        const id = await resolveTaskId(client, idArg);
+        const task = await client.getTask(id);
+        const pending = task.pendingInput;
+        if (task.status !== "awaiting_input" || !pending) {
+          throw new Error(
+            `Task ${id.slice(0, 8)} is not waiting for input (status: ${task.status}).`,
+          );
+        }
+
+        const term = createTerminal({ time: false });
+        const given =
+          answer.length > 0 ||
+          opts.fix ||
+          opts.accept ||
+          opts.fixAll ||
+          opts.acceptAll ||
+          opts.abandon ||
+          opts.note;
+        let request;
+        if (given) {
+          const parsed = parseReply(pending, { ...opts, answer });
+          if (!parsed.ok) throw new UsageError(parsed.error);
+          request = parsed.request;
+        } else {
+          if (!term.interactive) {
+            throw new UsageError(
+              "No answer given and no terminal to ask on. See `af reply --help`.",
+            );
+          }
+          for (const line of renderQuestion(pending, term.ctx, replyHint(pending, id)))
+            term.out(line);
+          request = await promptForReply(term, pending);
+          if (!request) return;
+        }
+        const updated = await client.reply(id, request);
+        console.log(
+          `Answered. Task is now ${updated.status}; follow it with: af watch ${id.slice(0, 8)}`,
+        );
+      },
+    );
+
+  program
+    .command("cancel")
+    .description("Cancel a task")
+    .argument("<id>", "task id or unique prefix")
+    .action(async (idArg: string) => {
+      const client = await connect();
+      const id = await resolveTaskId(client, idArg);
+      const task = await client.cancel(id);
+      console.log(`Task ${id.slice(0, 8)} is now ${task.status}.`);
+    });
+
+  return program;
+}
+
+/** One line to stderr and the right exit code; nothing else leaks. */
+export function exitCodeFor(error: unknown): { code: number; message: string } {
+  if (error instanceof UsageError) return { code: 2, message: error.message };
+  if (error instanceof ApiError) {
+    const hint = error.status === 401 ? " (run `af login`)" : "";
+    return { code: 1, message: `${error.message}${hint}` };
+  }
+  if (error instanceof ConfigError) return { code: 1, message: error.message };
+  return { code: 1, message: error instanceof Error ? error.message : String(error) };
+}

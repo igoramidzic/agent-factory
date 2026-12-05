@@ -1,0 +1,407 @@
+/**
+ * Pure rendering: API objects in, lines of text out. No I/O, so it is unit-testable and
+ * shared by every command. Event payloads are not specified by the API contract, so
+ * every field is read defensively and unknown shapes degrade to a compact summary.
+ */
+import type { CatalogResponse, EventDto, InputRequestDto, TaskDetailDto, TaskDto } from "@af/core";
+import { SEVERITIES } from "@af/core";
+import { plainStyle, type Style } from "./style";
+
+export interface RenderContext {
+  style: Style;
+  /** Terminal width used to truncate long single-line output. */
+  width: number;
+  /** Prefix events with a local HH:MM:SS timestamp. */
+  time: boolean;
+  /** Characters of the task id shown in lists; machine consumers want the whole id. */
+  idLength?: number;
+}
+
+export const defaultContext: RenderContext = { style: plainStyle, width: 100, time: false };
+
+type Payload = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Payload {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(payload: Payload, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
+}
+
+function num(payload: Payload, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export function truncate(text: string, max: number): string {
+  if (max <= 1 || text.length <= max) return text;
+  return `${text.slice(0, max - 1)}…`;
+}
+
+export function shortId(id: string): string {
+  return id.slice(0, 8);
+}
+
+export function formatAge(iso: string, now: Date = new Date()): string {
+  const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000));
+  if (Number.isNaN(seconds)) return "?";
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m${String(Math.round(seconds % 60)).padStart(2, "0")}s`;
+}
+
+function compactJson(value: unknown): string {
+  try {
+    return oneLine(JSON.stringify(value) ?? "");
+  } catch {
+    return "";
+  }
+}
+
+function clock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "        ";
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+const SEVERITY_RANK = new Map<string, number>(SEVERITIES.map((s, i) => [s, i]));
+
+export function renderEvent(event: EventDto, ctx: RenderContext = defaultContext): string[] {
+  const lines = eventLines(event, ctx);
+  if (lines.length === 0) return [];
+  const prefix = ctx.time ? `${ctx.style.dim(clock(event.createdAt))} ` : "";
+  const pad = " ".repeat(ctx.time ? 9 : 0);
+  return lines.map((line, index) => (index === 0 ? prefix : pad) + line);
+}
+
+function eventLines(event: EventDto, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  const p = event.payload;
+  const room = Math.max(20, ctx.width - 12);
+
+  switch (event.type) {
+    case "task.created":
+      return [style.bold("Task created")];
+    case "task.status": {
+      const status = str(p, "status");
+      const phase = str(p, "phase");
+      return [
+        style.dim(`status: ${[status, phase].filter(Boolean).join(" / ") || compactJson(p)}`),
+      ];
+    }
+    case "task.log":
+      return [style.dim(truncate(oneLine(str(p, "message", "text") ?? compactJson(p)), room))];
+    case "repo.resolved": {
+      const tla = str(p, "tla", "tlaKey");
+      const repo = str(p, "repo", "repoName", "slug", "repoSlug");
+      const target = tla && repo ? `${tla}/${repo}` : (repo ?? tla ?? compactJson(p));
+      return [`Repo: ${style.bold(target)}`];
+    }
+    case "input.requested": {
+      const question = str(p, "question");
+      return [
+        style.yellow("? Waiting for your input") +
+          (question ? style.dim(` - ${truncate(oneLine(question), room - 26)}`) : ""),
+      ];
+    }
+    case "input.answered": {
+      const answer = str(p, "choice", "text", "answer");
+      return [style.dim(`Answered${answer ? `: ${truncate(oneLine(answer), room)}` : ""}`)];
+    }
+    case "step.started":
+      return [`${style.cyan("->")} ${stepName(p)}`];
+    case "step.finished": {
+      const ok = stepOk(p);
+      const ms = num(p, "durationMs", "elapsedMs");
+      const detail = [
+        str(p, "status", "outcome"),
+        ms !== undefined ? formatDuration(ms) : undefined,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const mark = ok === false ? style.red("!!") : style.green("ok");
+      return [`${mark} ${stepName(p)}${detail ? style.dim(` (${detail})`) : ""}`];
+    }
+    case "agent.message": {
+      const role = str(p, "role", "agent") ?? "agent";
+      const text = oneLine(str(p, "text", "message", "content") ?? compactJson(p));
+      return [`${style.dim(`[${role}]`)} ${truncate(text, room - role.length - 3)}`];
+    }
+    case "agent.tool": {
+      const tool = str(p, "tool", "name") ?? "tool";
+      const arg =
+        str(p, "summary", "command", "path") ?? (p["input"] ? compactJson(p["input"]) : "");
+      return [style.dim(truncate(`   ${tool}${arg ? ` ${oneLine(arg)}` : ""}`, ctx.width - 12))];
+    }
+    case "verify.result":
+      return verifyLines(p, ctx);
+    case "review.round":
+      return reviewLines(p, ctx);
+    case "pr.opened": {
+      const url = str(p, "url");
+      const number = num(p, "number");
+      return [
+        `${style.green("PR opened")}${number !== undefined ? ` #${number}` : ""}${url ? `: ${url}` : ""}${p["draft"] === true ? " (draft)" : ""}`,
+      ];
+    }
+    case "task.completed": {
+      const note = str(p, "summary", "message", "reason");
+      return [style.green("Completed") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
+    }
+    case "task.failed": {
+      const note = str(p, "error", "message", "reason");
+      return [style.red("Failed") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
+    }
+    case "task.cancelled": {
+      const note = str(p, "reason", "message");
+      return [style.yellow("Cancelled") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
+    }
+    default: {
+      // Exhaustive today; a newer server may send types this client does not know.
+      const type: string = event.type;
+      return [style.dim(`${type} ${truncate(compactJson(p), room)}`)];
+    }
+  }
+}
+
+function stepName(p: Payload): string {
+  return str(p, "step", "name", "title", "label") ?? "step";
+}
+
+function stepOk(p: Payload): boolean | undefined {
+  for (const key of ["ok", "success", "passed"]) {
+    if (typeof p[key] === "boolean") return p[key];
+  }
+  const status = str(p, "status", "outcome");
+  if (status && /fail|error/i.test(status)) return false;
+  return undefined;
+}
+
+function verifyLines(p: Payload, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  const checks = Array.isArray(p["checks"]) ? p["checks"].filter(isRecord) : [p];
+  const lines = checks.map((check) => {
+    const command = str(check, "command") ?? "check";
+    const passed = check["passed"] === true;
+    const onBase = check["failedOnBase"] === true;
+    if (passed) return `${style.green("PASS")} ${command}`;
+    return `${style.red("FAIL")} ${command}${onBase ? style.dim(" (also fails on the base commit)") : ""}`;
+  });
+  return lines.length > 0 ? lines : [style.dim(`checks ${compactJson(p)}`)];
+}
+
+function reviewLines(p: Payload, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  const round = num(p, "round");
+  const verdict = str(p, "verdict");
+  const summary = str(p, "summary");
+  const head = [
+    style.bold(`Review round ${round ?? "?"}`),
+    verdict ? (verdict === "approve" ? style.green(verdict) : style.yellow(verdict)) : undefined,
+    p["advisory"] === true ? style.dim("(advisory)") : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const lines = [head];
+  if (summary) lines.push(`   ${truncate(oneLine(summary), Math.max(20, ctx.width - 14))}`);
+
+  const findings = (Array.isArray(p["findings"]) ? p["findings"] : []).filter(isRecord);
+  const sorted = [...findings].sort(
+    (a, b) =>
+      (SEVERITY_RANK.get(str(a, "severity") ?? "") ?? 99) -
+      (SEVERITY_RANK.get(str(b, "severity") ?? "") ?? 99),
+  );
+  for (const finding of sorted) {
+    const severity = str(finding, "severity") ?? "?";
+    const id = str(finding, "id", "findingId");
+    const title = str(finding, "title") ?? "(untitled)";
+    const file = str(finding, "file");
+    const line = num(finding, "line");
+    const where = file ? ` (${file}${line !== undefined ? `:${line}` : ""})` : "";
+    const tag = `[${severity}]`;
+    const colored =
+      severity === "blocker" || severity === "major" ? style.red(tag) : style.dim(tag);
+    lines.push(
+      `   ${colored}${id ? ` ${id}` : ""} ${truncate(oneLine(title), ctx.width - 24)}${style.dim(where)}`,
+    );
+  }
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------
+
+export function taskTarget(task: Pick<TaskDto, "tla" | "repo">): string {
+  if (task.tla && task.repo) return `${task.tla}/${task.repo}`;
+  return task.repo ?? task.tla ?? "-";
+}
+
+export function renderTaskList(
+  tasks: readonly TaskDto[],
+  ctx: RenderContext = defaultContext,
+  now: Date = new Date(),
+): string[] {
+  if (tasks.length === 0) return ["No tasks."];
+  const cols = tasks.map((task) => ({
+    id: task.id.slice(0, ctx.idLength ?? 8),
+    status: task.status === "awaiting_input" ? "INPUT" : task.status,
+    phase: task.phase,
+    target: taskTarget(task),
+    age: formatAge(task.createdAt, now),
+    title: task.title,
+    waiting: task.status === "awaiting_input",
+  }));
+  const w = (key: "status" | "phase" | "target" | "age") =>
+    Math.max(...cols.map((c) => c[key].length));
+  const [ws, wp, wt, wa] = [w("status"), w("phase"), w("target"), w("age")];
+  return cols.map((c) => {
+    const status = c.status.padEnd(ws);
+    const coloredStatus = c.waiting
+      ? ctx.style.yellow(status)
+      : colorStatus(c.status, status, ctx.style);
+    const fixed = `${c.id}  ${status}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  `;
+    const title = truncate(oneLine(c.title), Math.max(10, ctx.width - fixed.length));
+    return `${c.id}  ${coloredStatus}  ${c.phase.padEnd(wp)}  ${c.target.padEnd(wt)}  ${c.age.padStart(wa)}  ${title}`;
+  });
+}
+
+function colorStatus(status: string, padded: string, style: Style): string {
+  if (status === "completed") return style.green(padded);
+  if (status === "failed") return style.red(padded);
+  if (status === "cancelled" || status === "queued") return style.dim(padded);
+  return padded;
+}
+
+export interface TaskDetailOptions {
+  now?: Date;
+  /** Appended under a pending question. */
+  replyHint?: (input: InputRequestDto, taskId: string) => string;
+}
+
+export function renderTaskDetail(
+  task: TaskDetailDto,
+  ctx: RenderContext = defaultContext,
+  options: TaskDetailOptions = {},
+): string[] {
+  const now = options.now ?? new Date();
+  const { style } = ctx;
+  const lines = [
+    `${style.bold(task.title)}`,
+    `id:       ${task.id}`,
+    `status:   ${task.status} (${task.phase})`,
+    `target:   ${taskTarget(task)}${task.repoSlug ? ` [${task.repoSlug}]` : ""}`,
+    `created:  ${formatAge(task.createdAt, now)} ago`,
+    `rounds:   ${task.reviewRounds} review round(s)`,
+  ];
+  if (task.result) lines.push(...renderResult(task.result, style));
+  if (task.error) lines.push(`${style.red("error:")}    ${task.error}`);
+  if (task.pendingInput) {
+    lines.push(
+      "",
+      ...renderQuestion(task.pendingInput, ctx, options.replyHint?.(task.pendingInput, task.id)),
+    );
+  }
+  return lines;
+}
+
+function renderResult(result: NonNullable<TaskDto["result"]>, style: Style): string[] {
+  switch (result.kind) {
+    case "pull_request":
+      return [
+        `${style.green("PR:")}       ${result.url}${result.draft ? " (draft)" : ""} [${result.branch}]`,
+      ];
+    case "patch":
+      return [`result:   patch only (${result.reason})`];
+    case "no_changes":
+      return [`result:   no changes (${result.reason})`];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Questions
+// ---------------------------------------------------------------------------
+
+export function renderQuestion(
+  input: InputRequestDto,
+  ctx: RenderContext = defaultContext,
+  /** Client-specific instructions for answering, e.g. the exact `af reply` command. */
+  hint?: string,
+): string[] {
+  const { style } = ctx;
+  const lines = [style.yellow("Waiting for your answer:"), "", ...input.question.split("\n")];
+  if (input.options.length > 0) {
+    lines.push("");
+    input.options.forEach((option, index) => {
+      const description = option.description ? style.dim(` - ${option.description}`) : "";
+      lines.push(`  ${index + 1}) ${option.label} ${style.dim(`[${option.id}]`)}${description}`);
+    });
+  }
+  if (hint) lines.push("", style.dim(hint));
+  return lines;
+}
+
+export function renderCatalog(
+  catalog: CatalogResponse,
+  ctx: RenderContext = defaultContext,
+): string[] {
+  if (catalog.tlas.length === 0) return ["No repositories available to you."];
+  const lines: string[] = [];
+  for (const tla of catalog.tlas) {
+    if (lines.length > 0) lines.push("");
+    lines.push(
+      `${ctx.style.bold(tla.key)}  ${tla.name}${tla.description ? ctx.style.dim(` - ${oneLine(tla.description)}`) : ""}`,
+    );
+    for (const repo of tla.repos) {
+      const aliases = repo.aliases.length > 0 ? ` (aka ${repo.aliases.join(", ")})` : "";
+      const description = repo.description ? ` - ${truncate(oneLine(repo.description), 70)}` : "";
+      lines.push(`  ${repo.name}${ctx.style.dim(`${aliases}${description}`)}`);
+    }
+    if (tla.repos.length === 0) lines.push(ctx.style.dim("  (no repos)"));
+  }
+  return lines;
+}
+
+/** Closing lines for a task that has stopped for good. */
+export function renderOutcome(task: TaskDetailDto, ctx: RenderContext = defaultContext): string[] {
+  const { style } = ctx;
+  const head =
+    task.status === "completed"
+      ? style.green("Task completed.")
+      : task.status === "failed"
+        ? style.red("Task failed.")
+        : `Task ${task.status}.`;
+  const lines = [head];
+  if (task.result) lines.push(...renderResult(task.result, style));
+  if (task.error) lines.push(`${style.red("error:")}    ${task.error}`);
+  return lines;
+}

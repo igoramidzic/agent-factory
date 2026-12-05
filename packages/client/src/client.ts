@@ -1,0 +1,271 @@
+import { createParser } from "eventsource-parser";
+import type { z } from "zod";
+import {
+  API_PREFIX,
+  ROUTES,
+  catalogResponseSchema,
+  errorResponseSchema,
+  eventSchema,
+  eventsResponseSchema,
+  listTasksResponseSchema,
+  meResponseSchema,
+  taskDetailSchema,
+  type CatalogResponse,
+  type CreateTaskRequest,
+  type EventDto,
+  type EventsResponse,
+  type ListTasksResponse,
+  type MeResponse,
+  type ReplyRequest,
+  type TaskDetailDto,
+} from "@af/core";
+import { ApiError, isAbortError } from "./errors";
+
+export interface ClientOptions {
+  baseUrl: string;
+  token: string;
+  /** Injectable for tests and proxies. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+  /** Reconnect backoff for `streamEvents`. */
+  stream?: Partial<StreamTuning>;
+}
+
+export interface StreamTuning {
+  initialDelayMs: number;
+  maxDelayMs: number;
+  /** The server pings every 15 s; silence for longer than this means a dead connection. */
+  idleTimeoutMs: number;
+}
+
+export interface ListTasksOptions {
+  status?: string | readonly string[] | undefined;
+  limit?: number | undefined;
+  before?: string | undefined;
+}
+
+export interface ListEventsOptions {
+  after?: number | undefined;
+  limit?: number | undefined;
+}
+
+export interface StreamOptions {
+  after?: number | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+export interface AgentFactoryClient {
+  me(): Promise<MeResponse>;
+  catalog(): Promise<CatalogResponse>;
+  createTask(request: CreateTaskRequest): Promise<TaskDetailDto>;
+  listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
+  getTask(id: string): Promise<TaskDetailDto>;
+  listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
+  reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
+  cancel(id: string): Promise<TaskDetailDto>;
+  /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */
+  streamEvents(id: string, options?: StreamOptions): AsyncIterable<EventDto>;
+}
+
+const DEFAULT_TUNING: StreamTuning = {
+  initialDelayMs: 500,
+  maxDelayMs: 10_000,
+  idleTimeoutMs: 45_000,
+};
+
+export function createClient(options: ClientOptions): AgentFactoryClient {
+  const baseUrl = options.baseUrl.replace(/\/+$/, "");
+  const doFetch = options.fetch ?? fetch;
+  const tuning = { ...DEFAULT_TUNING, ...options.stream };
+
+  const url = (route: string, query?: Record<string, string | number | undefined>): string => {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== undefined) search.set(key, String(value));
+    }
+    const qs = search.toString();
+    return `${baseUrl}${API_PREFIX}${route}${qs ? `?${qs}` : ""}`;
+  };
+
+  const headers = (extra?: Record<string, string>): Record<string, string> => ({
+    authorization: `Bearer ${options.token}`,
+    ...extra,
+  });
+
+  const send = async (target: string, init: RequestInit): Promise<Response> => {
+    let response: Response;
+    try {
+      response = await doFetch(target, init);
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : null;
+      throw new ApiError(
+        0,
+        "network_error",
+        `Cannot reach the Agent Factory API at ${baseUrl}: ${cause?.message ?? reason}`,
+      );
+    }
+    if (!response.ok) throw await toApiError(response);
+    return response;
+  };
+
+  async function request<S extends z.ZodType>(
+    method: "GET" | "POST",
+    route: string,
+    schema: S,
+    extra: { query?: Record<string, string | number | undefined>; body?: unknown } = {},
+  ): Promise<z.output<S>> {
+    const hasBody = extra.body !== undefined;
+    const response = await send(url(route, extra.query), {
+      method,
+      headers: headers({
+        accept: "application/json",
+        ...(hasBody ? { "content-type": "application/json" } : {}),
+      }),
+      ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
+    });
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      throw new ApiError(response.status, "invalid_response", "The server sent a non-JSON body.");
+    }
+    const parsed = schema.safeParse(json);
+    if (!parsed.success) {
+      throw new ApiError(
+        response.status,
+        "invalid_response",
+        `Unexpected response from ${route}: ${parsed.error.issues
+          .slice(0, 3)
+          .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+          .join("; ")}`,
+      );
+    }
+    return parsed.data;
+  }
+
+  async function* streamEvents(id: string, opts: StreamOptions = {}): AsyncGenerator<EventDto> {
+    const { signal } = opts;
+    let last = opts.after ?? 0;
+    let failures = 0;
+
+    while (!signal?.aborted) {
+      // One controller per connection so an idle timeout can kill just this attempt.
+      const attempt = new AbortController();
+      const onAbort = () => attempt.abort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      const armIdle = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => attempt.abort(), tuning.idleTimeoutMs);
+      };
+
+      try {
+        armIdle();
+        const response = await send(url(ROUTES.eventStream(id), { after: last }), {
+          method: "GET",
+          headers: headers({ accept: "text/event-stream" }),
+          signal: attempt.signal,
+        });
+        if (!response.body) throw new Error("empty stream body");
+
+        const pending: EventDto[] = [];
+        const parser = createParser({
+          onEvent: (message) => {
+            let data: unknown;
+            try {
+              data = JSON.parse(message.data);
+            } catch {
+              return;
+            }
+            // Unknown event types from a newer server are skipped, not fatal.
+            const parsed = eventSchema.safeParse(data);
+            if (parsed.success) pending.push(parsed.data);
+          },
+        });
+
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          armIdle();
+          parser.feed(value);
+          for (const event of pending.splice(0)) {
+            if (event.seq <= last) continue;
+            last = event.seq;
+            failures = 0;
+            yield event;
+          }
+        }
+        // Server closed cleanly (restart, deploy): fall through to reconnect.
+      } catch (error) {
+        if (signal?.aborted) return;
+        // Auth and not-found will not fix themselves; surface them.
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+          if (error.status !== 408 && error.status !== 429) throw error;
+        }
+      } finally {
+        clearTimeout(idle);
+        signal?.removeEventListener("abort", onAbort);
+        attempt.abort();
+      }
+
+      failures += 1;
+      const delay = Math.min(tuning.maxDelayMs, tuning.initialDelayMs * 2 ** (failures - 1));
+      await sleep(delay, signal);
+    }
+  }
+
+  return {
+    me: () => request("GET", ROUTES.me, meResponseSchema),
+    catalog: () => request("GET", ROUTES.catalog, catalogResponseSchema),
+    createTask: (body) => request("POST", ROUTES.tasks, taskDetailSchema, { body }),
+    listTasks: (opts = {}) =>
+      request("GET", ROUTES.tasks, listTasksResponseSchema, {
+        query: {
+          status: typeof opts.status === "string" ? opts.status : opts.status?.join(","),
+          limit: opts.limit,
+          before: opts.before,
+        },
+      }),
+    getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
+    listEvents: (taskId, opts = {}) =>
+      request("GET", ROUTES.events(taskId), eventsResponseSchema, {
+        query: { after: opts.after, limit: opts.limit },
+      }),
+    reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
+    cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
+    streamEvents,
+  };
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  const text = await response.text().catch(() => "");
+  try {
+    const parsed = errorResponseSchema.safeParse(JSON.parse(text));
+    if (parsed.success) {
+      return new ApiError(response.status, parsed.data.error.code, parsed.data.error.message);
+    }
+  } catch {
+    // Not JSON (a proxy's HTML error page, for instance); fall through.
+  }
+  const snippet = text.trim().slice(0, 200);
+  return new ApiError(
+    response.status,
+    "http_error",
+    `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}${snippet ? `: ${snippet}` : ""}`,
+  );
+}
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}

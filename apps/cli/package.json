@@ -1,0 +1,21 @@
+{
+  "name": "@af/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "af": "tsx src/main.ts",
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@af/client": "workspace:*",
+    "@af/core": "workspace:*",
+    "commander": "^15.1.0"
+  }
+}

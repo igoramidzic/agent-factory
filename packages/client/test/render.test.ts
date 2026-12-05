@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import {
+  defaultContext,
+  formatAge,
+  renderEvent,
+  renderQuestion,
+  renderTaskDetail,
+  renderTaskList,
+  truncate,
+} from "../src/render";
+import { ev, escalation, makeTask, repoQuestion } from "./fixtures";
+
+const ctx = { ...defaultContext, width: 80 };
+
+describe("renderEvent", () => {
+  it("renders steps", () => {
+    expect(renderEvent(ev(1, "step.started", { step: "implement" }), ctx)).toEqual([
+      "-> implement",
+    ]);
+    expect(
+      renderEvent(ev(2, "step.finished", { step: "implement", ok: true, durationMs: 65_000 }), ctx),
+    ).toEqual(["ok implement (1m05s)"]);
+    expect(renderEvent(ev(3, "step.finished", { step: "verify", ok: false }), ctx)).toEqual([
+      "!! verify",
+    ]);
+  });
+
+  it("collapses and truncates agent messages to one line", () => {
+    const [line, ...rest] = renderEvent(
+      ev(1, "agent.message", { role: "author", text: `hello\n\n${"word ".repeat(100)}` }),
+      ctx,
+    );
+    expect(rest).toEqual([]);
+    expect(line).not.toContain("\n");
+    expect(line?.length).toBeLessThanOrEqual(80);
+    expect(line?.startsWith("[author] hello word")).toBe(true);
+    expect(line?.endsWith("…")).toBe(true);
+  });
+
+  it("renders tool calls compactly", () => {
+    expect(renderEvent(ev(1, "agent.tool", { tool: "bash", command: "pnpm test" }), ctx)).toEqual([
+      "   bash pnpm test",
+    ]);
+  });
+
+  it("renders check results, flagging failures that also fail on base", () => {
+    const lines = renderEvent(
+      ev(1, "verify.result", {
+        checks: [
+          { command: "pnpm lint", passed: true },
+          { command: "pnpm test", passed: false, failedOnBase: true },
+        ],
+      }),
+      ctx,
+    );
+    expect(lines).toEqual(["PASS pnpm lint", "FAIL pnpm test (also fails on the base commit)"]);
+  });
+
+  it("lists review findings by severity, most severe first", () => {
+    const lines = renderEvent(
+      ev(1, "review.round", {
+        round: 2,
+        verdict: "request_changes",
+        summary: "Two problems.",
+        findings: [
+          { id: "R2-F1", severity: "nit", title: "naming" },
+          { id: "R2-F2", severity: "blocker", title: "race", file: "a.ts", line: 9 },
+          { id: "R2-F3", severity: "major", title: "leak" },
+        ],
+      }),
+      ctx,
+    );
+    expect(lines[0]).toBe("Review round 2 request_changes");
+    expect(lines.slice(2)).toEqual([
+      "   [blocker] R2-F2 race (a.ts:9)",
+      "   [major] R2-F3 leak",
+      "   [nit] R2-F1 naming",
+    ]);
+  });
+
+  it("renders PR and terminal events", () => {
+    expect(renderEvent(ev(1, "pr.opened", { url: "https://x/pr/7", number: 7 }), ctx)).toEqual([
+      "PR opened #7: https://x/pr/7",
+    ]);
+    expect(renderEvent(ev(2, "task.failed", { error: "sandbox died" }), ctx)).toEqual([
+      "Failed: sandbox died",
+    ]);
+    expect(renderEvent(ev(3, "task.cancelled"), ctx)).toEqual(["Cancelled"]);
+  });
+
+  it("degrades gracefully on unexpected payloads", () => {
+    expect(renderEvent(ev(1, "agent.message", { weird: 1 }), ctx)[0]).toContain('{"weird":1}');
+    expect(renderEvent(ev(2, "review.round", {}), ctx)).toEqual(["Review round ?"]);
+  });
+
+  it("prefixes a timestamp when asked", () => {
+    const [line] = renderEvent(ev(1, "task.created"), { ...ctx, time: true });
+    expect(line).toMatch(/^\d\d:\d\d:\d\d Task created$/);
+  });
+});
+
+describe("tasks", () => {
+  const now = new Date("2026-01-01T12:10:00.000Z");
+
+  it("formats ages", () => {
+    expect(formatAge("2026-01-01T12:09:30.000Z", now)).toBe("30s");
+    expect(formatAge("2026-01-01T11:00:00.000Z", now)).toBe("1h");
+    expect(formatAge("2025-12-28T12:10:00.000Z", now)).toBe("4d");
+  });
+
+  it("lists tasks with short id, flagging those awaiting input", () => {
+    const lines = renderTaskList(
+      [
+        makeTask(),
+        makeTask({ id: "bbbbbbbb-2222-4222-8222-222222222222", status: "awaiting_input" }),
+      ],
+      ctx,
+      now,
+    );
+    expect(lines[0]).toMatch(
+      /^aaaaaaaa {2}running {2}implement {2}PAY\/ledger-api {2}10m {2}Add retry/,
+    );
+    expect(lines[1]).toContain("INPUT");
+    expect(renderTaskList([], ctx)).toEqual(["No tasks."]);
+  });
+
+  it("shows the pending question and PR link in status", () => {
+    const lines = renderTaskDetail(
+      makeTask({
+        status: "awaiting_input",
+        pendingInput: repoQuestion,
+        result: {
+          kind: "pull_request",
+          url: "https://x/pr/1",
+          number: 1,
+          branch: "af/x",
+          draft: false,
+          reviewerRequested: null,
+        },
+      }),
+      ctx,
+      { now, replyHint: (_input, id) => `af reply ${id.slice(0, 8)} 1` },
+    ).join("\n");
+    expect(lines).toContain("PR:       https://x/pr/1");
+    expect(lines).toContain("1) PAY/ledger-api [PAY/ledger-api]");
+    expect(lines).toContain("2) PAY/billing [PAY/billing] - Invoices");
+    expect(lines).toContain("af reply aaaaaaaa 1");
+  });
+
+  it("numbers escalation options and mentions --fix/--accept", () => {
+    const text = renderQuestion(escalation, ctx, "use --fix").join("\n");
+    expect(text).toContain("3) Abandon [abandon]");
+    expect(text).toContain("use --fix");
+  });
+
+  it("truncates safely", () => {
+    expect(truncate("abcdef", 4)).toBe("abc…");
+    expect(truncate("abc", 4)).toBe("abc");
+  });
+});
