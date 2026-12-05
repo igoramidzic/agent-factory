@@ -1,0 +1,38 @@
+{
+  "name": "agent-factory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-TLA background coding agent factory: task intake, sandboxed execution, adversarial review, PR.",
+  "type": "module",
+  "packageManager": "pnpm@12.4.1",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "pnpm format:check && turbo run lint typecheck test",
+    "db:migrate": "pnpm --filter @af/db run migrate",
+    "dev:api": "pnpm --filter @af/api run dev",
+    "dev:worker": "pnpm --filter @af/worker run dev",
+    "af": "pnpm --filter @af/cli run --silent af",
+    "admin": "pnpm --filter @af/api run --silent admin"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "prettier": "^3.10.2",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.13",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

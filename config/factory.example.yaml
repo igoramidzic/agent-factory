@@ -1,0 +1,58 @@
+# The organisation, as the factory sees it. Copy to config/factory.yaml (git-ignored)
+# and edit. The API loads it into PostgreSQL at startup; `pnpm admin sync` does the
+# same on demand. Adding a TLA, a repo or a member is an edit to this file, never code.
+#
+# Removing an entry deactivates it; history that refers to it is kept.
+version: 1
+
+defaults:
+  # SCM adapter used by TLAs that do not name one.
+  scmProvider: github
+
+users:
+  - email: ada@example.com
+    name: Ada Lovelace
+    # Login per SCM provider: lets the factory request this person as PR reviewer.
+    scm:
+      github: ada-l
+  - email: grace@example.com
+    name: Grace Hopper
+    admin: true # admins may submit against every TLA
+
+tlas:
+  - key: PAY # exactly three upper-case letters
+    name: Payments
+    description: Card processing, ledger and payouts
+    members: [ada@example.com]
+    # Optional per-TLA overrides of the factory defaults:
+    maxReviewRounds: 4
+    # authorModel: claude-opus-5-5
+    # reviewerModel: claude-opus-5-5
+    # sandboxImage: ghcr.io/acme/pay-toolchain:latest
+    repos:
+      - name: ledger # how people refer to it: "PAY/ledger"
+        slug: acme/ledger # owner/name on the SCM
+        description: Double-entry ledger service
+        aliases: [books, accounting]
+        # Optional. Without these the factory reads .agent-factory.yml from the repo,
+        # and failing that detects the toolchain (package.json scripts, go, cargo, ...).
+        setup: ["pnpm install --frozen-lockfile"]
+        verify: ["pnpm lint", "pnpm test"]
+      - name: payouts
+        slug: acme/payouts
+        description: Scheduled payouts to merchants
+
+  - key: GRO
+    name: Growth
+    description: Onboarding and experiments
+    # any-user: any authenticated user may submit; members: only the people listed.
+    submission: any-user
+    repos:
+      - name: web
+        slug: acme/growth-web
+        description: Marketing site and signup flow
+        defaultBranch: develop
+      - name: vendor-sdk
+        slug: acme/vendor-sdk
+        description: Vendored SDK; changes go upstream as a patch
+        readOnly: true # the factory never pushes here: tasks end with a patch

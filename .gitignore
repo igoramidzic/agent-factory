@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+# The real catalog names real people; the example is what is committed.
+config/factory.yaml
+*.pem
+.DS_Store

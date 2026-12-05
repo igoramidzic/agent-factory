@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: af
+          POSTGRES_PASSWORD: af
+          POSTGRES_DB: agent_factory
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U af -d agent_factory"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://af:af@localhost:5432/agent_factory
+      # Fail instead of skipping when the database tests cannot run.
+      REQUIRE_DB_TESTS: "1"
+      # Exercise the container sandbox adapter against the runner's Docker.
+      AF_TEST_SANDBOX_RUNTIME: docker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
