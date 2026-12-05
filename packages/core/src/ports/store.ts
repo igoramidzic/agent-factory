@@ -1,0 +1,168 @@
+import type {
+  InputAnswer,
+  InputKind,
+  InputOption,
+  InputRequest,
+  Repo,
+  Task,
+  TaskEvent,
+  TaskEventType,
+  TaskPhase,
+  TaskResult,
+  TaskStatus,
+  Tla,
+  User,
+} from "../domain";
+
+/** What the pipeline needs to persist. Implemented on PostgreSQL in @af/db. */
+export interface TaskPatch {
+  status?: TaskStatus;
+  phase?: TaskPhase;
+  tlaId?: string | null;
+  repoId?: string | null;
+  title?: string;
+  state?: unknown;
+  result?: TaskResult | null;
+  error?: string | null;
+}
+
+export interface Checkpoint {
+  baseSha: string;
+  /** Output of `git diff --cached --binary <baseSha>`; empty when nothing changed. */
+  patch: string;
+}
+
+export interface NewInputRequest {
+  kind: InputKind;
+  question: string;
+  options: InputOption[];
+  details: unknown;
+}
+
+export interface PipelineStore {
+  getTask(taskId: string): Promise<Task | null>;
+  updateTask(taskId: string, patch: TaskPatch): Promise<Task>;
+  appendEvent(
+    taskId: string,
+    type: TaskEventType,
+    payload: Record<string, unknown>,
+  ): Promise<TaskEvent>;
+
+  saveCheckpoint(taskId: string, checkpoint: Checkpoint): Promise<void>;
+  loadCheckpoint(taskId: string): Promise<Checkpoint | null>;
+
+  /** Creates the question and moves the task to `awaiting_input` atomically. */
+  requestInput(taskId: string, request: NewInputRequest): Promise<InputRequest>;
+  /** The most recent answered request of a kind, or null. */
+  latestAnswer(
+    taskId: string,
+    kind: InputKind,
+  ): Promise<(InputRequest & { answer: InputAnswer }) | null>;
+
+  getRepo(repoId: string): Promise<Repo | null>;
+  getTla(tlaId: string): Promise<Tla | null>;
+  getUser(userId: string): Promise<User | null>;
+  /** Repos in TLAs this user may submit tasks against. */
+  listReposForUser(userId: string): Promise<Repo[]>;
+}
+
+// ---------------------------------------------------------------------------
+// The rest of the persistence surface, used by the API and the worker.
+// ---------------------------------------------------------------------------
+
+export interface NewTask {
+  requesterId: string;
+  prompt: string;
+  title: string;
+  options: Task["options"];
+}
+
+export interface TaskListFilter {
+  statuses?: TaskStatus[];
+  limit: number;
+  /** Return tasks created strictly before this instant (keyset pagination). */
+  before?: Date;
+}
+
+export interface Heartbeat {
+  /** False when the lease was lost; the worker must stop touching the task. */
+  owned: boolean;
+  cancelRequested: boolean;
+}
+
+export class StoreError extends Error {
+  constructor(
+    readonly code: "not_found" | "conflict" | "invalid",
+    message: string,
+  ) {
+    super(message);
+    this.name = "StoreError";
+  }
+}
+
+export interface TaskStore extends PipelineStore {
+  /** Inserts the task as `queued` in phase `resolve` and appends `task.created`. */
+  createTask(input: NewTask): Promise<Task>;
+  /** Null when the task does not exist or belongs to someone else. */
+  getTaskForUser(taskId: string, userId: string): Promise<Task | null>;
+  /** Newest first. */
+  listTasksForUser(userId: string, filter: TaskListFilter): Promise<Task[]>;
+  /** Events with `seq > afterSeq`, oldest first. */
+  listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]>;
+  getPendingInput(taskId: string): Promise<InputRequest | null>;
+  /**
+   * Atomically: mark the request answered, append `input.answered`, and move the
+   * task from `awaiting_input` back to `queued`. Throws StoreError("conflict") when
+   * the request is not pending.
+   */
+  answerInput(taskId: string, inputId: string, answer: InputAnswer): Promise<InputRequest>;
+  /**
+   * A queued or waiting task is cancelled on the spot (pending questions are
+   * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`
+   * and its worker stops at the next heartbeat. Terminal tasks are returned unchanged.
+   */
+  requestCancel(taskId: string): Promise<Task>;
+
+  // Work queue: the tasks table is the queue.
+  /** Claim the oldest `queued` task (FOR UPDATE SKIP LOCKED), mark it `running`, take a lease. */
+  claimNextTask(workerId: string, leaseMs: number): Promise<Task | null>;
+  heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat>;
+  /** Drop the lease without changing status (the pipeline already set it). */
+  releaseTask(taskId: string, workerId: string): Promise<void>;
+  /**
+   * Running tasks whose lease expired go back to `queued` with attempts + 1, or to
+   * `failed` once attempts exceed `maxAttempts`. Returns how many were touched.
+   */
+  recoverExpired(maxAttempts: number): Promise<number>;
+
+  // Notifications (LISTEN/NOTIFY on PostgreSQL). Both return an unsubscribe function.
+  onEvent(
+    listener: (notice: { taskId: string; seq: number }) => void,
+  ): Promise<() => Promise<void>>;
+  onTaskQueued(listener: () => void): Promise<() => Promise<void>>;
+}
+
+export interface CatalogTla extends Tla {
+  repos: Repo[];
+}
+
+export interface DirectoryStore {
+  /** TLAs (with repos) this user may submit tasks against. Admins see all. */
+  listCatalogForUser(userId: string): Promise<CatalogTla[]>;
+  findUserByEmail(email: string): Promise<User | null>;
+  upsertUser(input: {
+    email: string;
+    displayName: string;
+    isAdmin: boolean;
+    scmLogins: Record<string, string>;
+  }): Promise<User>;
+  /** Stores only a hash. `tokenHash` is the hex SHA-256 of the token. */
+  createApiToken(input: {
+    userId: string;
+    name: string;
+    tokenHash: string;
+  }): Promise<{ id: string }>;
+  /** Looks the user up by token hash and records last use. Null for unknown or revoked tokens. */
+  findUserByTokenHash(tokenHash: string): Promise<User | null>;
+  revokeApiTokens(userId: string): Promise<number>;
+}
