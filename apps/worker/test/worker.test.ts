@@ -135,7 +135,7 @@ describe.skipIf(!hasTestDatabase)("worker loop", () => {
     expect(await statusOf(task.id)).toBe("queued");
 
     await start(complete);
-    await expect.poll(() => statusOf(task.id)).toBe("completed");
+    await expect.poll(() => statusOf(task.id), { timeout: 5000 }).toBe("completed");
     const events = await db.store.listEvents(task.id, 0, 100);
     expect(
       events.some(

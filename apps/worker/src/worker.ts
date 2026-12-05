@@ -30,6 +30,8 @@ export interface WorkerOptions {
   heartbeatMs?: number;
   /** How often expired leases are recovered. */
   recoverMs?: number;
+  /** Delay before the one extra look at the queue after it seemed empty. */
+  settleMs?: number;
 }
 
 export class Worker {
@@ -39,6 +41,7 @@ export class Worker {
   private stopping = false;
   private pumping = false;
   private pumpAgain = false;
+  private settle: NodeJS.Timeout | null = null;
 
   constructor(private readonly options: WorkerOptions) {}
 
@@ -62,6 +65,8 @@ export class Worker {
     this.stopping = true;
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
+    if (this.settle) clearTimeout(this.settle);
+    this.settle = null;
     await this.unsubscribe?.();
     this.unsubscribe = null;
     for (const { controller } of this.active.values()) controller.abort(SHUTDOWN_REASON);
@@ -81,13 +86,14 @@ export class Worker {
   }
 
   /** Claim tasks until at capacity or the queue is empty. Safe to call at any time. */
-  private pump(): void {
+  private pump(settling = false): void {
     if (this.pumping) {
       this.pumpAgain = true;
       return;
     }
     this.pumping = true;
     void (async () => {
+      let sawEmpty = false;
       try {
         do {
           this.pumpAgain = false;
@@ -96,7 +102,10 @@ export class Worker {
               this.options.workerId,
               this.options.leaseMs,
             );
-            if (!task) break;
+            if (!task) {
+              sawEmpty = true;
+              break;
+            }
             this.launch(task.id);
           }
         } while (this.pumpAgain && !this.stopping);
@@ -104,6 +113,15 @@ export class Worker {
         this.options.log.error({ error: errorMessage(error) }, "claiming work failed");
       } finally {
         this.pumping = false;
+      }
+      // The claim skips rows another transaction holds a lock on, so a task that
+      // was being written to at that instant looks like an empty queue. Look once
+      // more shortly after, instead of leaving it to the fallback poll.
+      if (sawEmpty && !settling && !this.stopping && !this.settle) {
+        this.settle = setTimeout(() => {
+          this.settle = null;
+          this.pump(true);
+        }, this.options.settleMs ?? 250);
       }
     })();
   }
