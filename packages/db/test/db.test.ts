@@ -32,7 +32,11 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     const { rows } = await db.pool.query<{ version: string }>(
       "SELECT version FROM schema_migrations",
     );
-    expect(rows.map((r) => r.version).sort()).toEqual(["0001_init", "0002_conversations"]);
+    expect(rows.map((r) => r.version).sort()).toEqual([
+      "0001_init",
+      "0002_conversations",
+      "0003_transcripts_json",
+    ]);
   });
 
   it("concurrent migrators do not race", async () => {
@@ -44,7 +48,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         migrate(fresh.pool),
         migrate(fresh.pool),
       ]);
-      expect(results.flat()).toEqual(["0001_init", "0002_conversations"]);
+      expect(results.flat()).toEqual(["0001_init", "0002_conversations", "0003_transcripts_json"]);
     } finally {
       await fresh.cleanup();
     }
@@ -285,17 +289,25 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await rejectsWith(db.store.requestCancel("00000000-0000-0000-0000-000000000000"), "not_found");
   });
 
-  it("postMessage requeues a stopped task with its message, and only a stopped one", async () => {
+  it("postMessage requeues a stopped task, and steers one that is working", async () => {
     await drainQueue();
     const user = await seedUser(db, "followup@example.com");
     const task = await seedTask(db, user.id, "followup");
 
-    await rejectsWith(db.store.postMessage(task.id, "too early"), "conflict");
+    // Queued or running: stored as guidance for the turn in progress, task untouched.
+    const queued = await db.store.postMessage(task.id, "before it starts");
+    expect(queued).toMatchObject({ status: "queued" });
     await db.store.claimNextTask("w", 60_000);
-    await rejectsWith(db.store.postMessage(task.id, "still running"), "conflict");
-    await db.store.updateTask(task.id, { status: "failed", error: "boom" });
-    expect(await db.store.listMessages(task.id, 0)).toEqual([]);
+    const running = await db.store.postMessage(task.id, "while it runs");
+    expect(running).toMatchObject({ status: "running" });
+    expect(await db.store.listMessages(task.id, 0)).toMatchObject([
+      { text: "before it starts", steer: true },
+      { text: "while it runs", steer: true },
+    ]);
+    const steered = await db.store.listMessages(task.id, 0);
+    const lastSteer = steered.at(-1)!.seq;
 
+    await db.store.updateTask(task.id, { status: "failed", error: "boom" });
     const requeued = await db.store.postMessage(task.id, "try again");
     expect(requeued).toMatchObject({
       status: "queued",
@@ -304,8 +316,8 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       cancelRequested: false,
       attempts: 0,
     });
-    const messages = await db.store.listMessages(task.id, 0);
-    expect(messages.map((message) => message.text)).toEqual(["try again"]);
+    const messages = await db.store.listMessages(task.id, lastSteer);
+    expect(messages).toMatchObject([{ text: "try again", steer: false }]);
     expect(await db.store.listMessages(task.id, messages[0]!.seq)).toEqual([]);
     expect((await db.store.listEvents(task.id, 0, 50)).map((e) => e.type).slice(-2)).toEqual([
       "user.message",
@@ -314,10 +326,43 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
 
     // It is back in the queue for any worker.
     expect((await db.store.claimNextTask("w2", 60_000))?.id).toBe(task.id);
+
+    // Not while it waits for an answer, nor while it is being cancelled.
+    await db.store.requestInput(task.id, {
+      kind: "repo_confirmation",
+      question: "Which repo?",
+      options: [],
+      details: {},
+    });
+    await rejectsWith(db.store.postMessage(task.id, "too soon"), "conflict");
+    const other = await seedTask(db, user.id, "cancelling");
+    await db.store.claimNextTask("w3", 60_000);
+    await db.store.requestCancel(other.id);
+    await rejectsWith(db.store.postMessage(other.id, "never mind"), "conflict");
     await rejectsWith(
       db.store.postMessage("00000000-0000-0000-0000-000000000000", "nobody"),
       "not_found",
     );
+  });
+
+  it("requeueForMessages requeues a finished task only for messages it has not seen", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "late@example.com");
+    const task = await seedTask(db, user.id, "late message");
+    await db.store.claimNextTask("w", 60_000);
+    await db.store.postMessage(task.id, "one more thing");
+    const [message] = await db.store.listMessages(task.id, 0);
+
+    // Still running: the pipeline handles it itself.
+    expect(await db.store.requeueForMessages(task.id, 0)).toBe(false);
+    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
+    // Already taken in by the run.
+    expect(await db.store.requeueForMessages(task.id, message!.seq)).toBe(false);
+    expect(await db.store.requeueForMessages(task.id, 0)).toBe(true);
+    expect(await db.store.getTask(task.id)).toMatchObject({ status: "queued", attempts: 0 });
+    // Once queued, a second call changes nothing.
+    expect(await db.store.requeueForMessages(task.id, 0)).toBe(false);
+    expect((await db.store.claimNextTask("w2", 60_000))?.id).toBe(task.id);
   });
 
   it("accepts the pr_confirmation input kind", async () => {

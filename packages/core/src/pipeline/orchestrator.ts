@@ -15,14 +15,27 @@
  * from the branch already published (with the base merged in if it has moved),
  * and the result is a new commit on that branch and pull request.
  *
+ * A message sent while the task is still working steers the turn in progress
+ * instead. During the author's pass it reaches the author at its next step. At
+ * any other time the author reads it in its next pass; if the change was on its
+ * way to review or publication, that pass is added for it.
+ *
  * Every step ends by persisting the task's phase and state, and the workspace is
  * checkpointed as base commit + patch. So a run can stop at any point (waiting for
  * a person, a worker crash) and any worker can resume it in a fresh sandbox.
  */
 
 import { createHash } from "node:crypto";
-import { runAgent, AgentError, errorMessage, type AgentEvent } from "../agent/loop";
-import { authorTools, reviewerTools, toolSpec } from "../agent/tools";
+import { modelMessageSchema, type ModelMessage } from "ai";
+import {
+  runAgent,
+  AgentError,
+  AgentInbox,
+  errorMessage,
+  type AgentEvent,
+  type ModelUsage,
+} from "../agent/loop";
+import { authorTools, reviewerTools } from "../agent/tools";
 import {
   applyRepoConfirmation,
   buildRepoConfirmation,
@@ -44,10 +57,10 @@ import type {
   Tla,
   User,
 } from "../domain";
-import type { Effort, ModelMessage, ModelProvider, ModelUsage } from "../ports/model";
+import type { Effort, ModelRegistry } from "../ports/model";
 import type { Sandbox, SandboxProvider } from "../ports/sandbox";
 import type { PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
-import type { PipelineStore } from "../ports/store";
+import type { PipelineStore, UserMessage } from "../ports/store";
 import {
   AUTHOR_SYSTEM,
   REVIEWER_SYSTEM,
@@ -102,12 +115,14 @@ export interface PipelineConfig {
   baselineVerify: boolean;
   branchPrefix: string;
   sandboxImage: string;
+  /** How often the author's pass looks for new messages from the requester. Default 2s. */
+  messagePollMs?: number;
 }
 
 export interface PipelineDeps {
   store: PipelineStore;
   scm: ScmRegistry;
-  model: ModelProvider;
+  models: ModelRegistry;
   sandboxes: SandboxProvider;
   config: PipelineConfig;
 }
@@ -140,21 +155,22 @@ type PullRequestTarget = NonNullable<PipelineState["pullRequest"]>;
  */
 const MAX_TRANSCRIPT_CHARS = 400_000;
 
+const DEFAULT_MESSAGE_POLL_MS = 2_000;
+
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/** A stored conversation, if it has the shape the loop can continue. */
+/**
+ * A stored conversation, if it is one the loop can continue: AI SDK messages that
+ * end with the results of the run's last tool calls. Anything else, including a
+ * transcript saved in an older format, means starting afresh.
+ */
 function parseTranscript(stored: unknown): ModelMessage[] {
   if (!Array.isArray(stored) || stored.length === 0) return [];
-  const valid = stored.every((message: unknown) => {
-    if (typeof message !== "object" || message === null) return false;
-    const { role, content } = message as { role?: unknown; content?: unknown };
-    return (role === "user" || role === "assistant") && Array.isArray(content);
-  });
-  if (!valid) return [];
-  const messages = stored as ModelMessage[];
-  return messages.at(-1)?.role === "user" ? messages : [];
+  const parsed = z.array(modelMessageSchema).safeParse(stored);
+  if (!parsed.success) return [];
+  return parsed.data.at(-1)?.role === "tool" ? parsed.data : [];
 }
 
 export async function runTask(
@@ -165,7 +181,13 @@ export async function runTask(
   const task = await deps.store.getTask(taskId);
   if (!task) throw new Error(`Task ${taskId} does not exist.`);
   const run = new TaskRun(deps, task, options.signal);
-  return run.execute();
+  const outcome = await run.execute();
+  if (outcome === "completed" || outcome === "failed") {
+    // A message sent while the run was finishing is not lost: if it came after
+    // the pipeline last looked, the task goes back in the queue for it.
+    await deps.store.requeueForMessages(taskId, run.lastMessageSeq);
+  }
+  return outcome;
 }
 
 class TaskRun {
@@ -184,11 +206,17 @@ class TaskRun {
     this.state = parseState(task.state);
   }
 
+  /** The last requester message this run has taken in. */
+  get lastMessageSeq(): number {
+    return this.state.lastMessageSeq;
+  }
+
   async execute(): Promise<RunOutcome> {
     try {
       await this.beginTurn();
       for (;;) {
         this.throwIfStopped();
+        await this.takeSteering();
         let step: Step;
         switch (this.task.phase) {
           case "resolve":
@@ -238,7 +266,8 @@ class TaskRun {
   /**
    * Start the next turn if the requester has sent a message since the last one.
    * The message itself was stored (and the task requeued) by the API; here it
-   * becomes the author's next instruction.
+   * becomes the author's next instruction. Messages sent while the task was still
+   * working belong to the turn in progress instead, unless that turn has finished.
    */
   private async beginTurn(): Promise<void> {
     const state = this.state;
@@ -247,6 +276,10 @@ class TaskRun {
     if (!last) return;
 
     const finished = this.task.phase === "done";
+    if (!finished && messages.every((message) => message.steer)) {
+      await this.absorb(messages);
+      return;
+    }
     const result = this.task.result;
     if (!state.history.some((entry) => entry.turn === state.turn)) {
       state.history.push({
@@ -268,7 +301,13 @@ class TaskRun {
       };
     }
 
-    const text = messages.map((message) => message.text).join("\n\n");
+    // Messages from the last turn that its author never read open this one.
+    const unread = state.steering.filter((entry) => !entry.seen);
+    for (const entry of unread) entry.seen = true;
+    const text = [
+      ...unread.map((entry) => entry.text),
+      ...messages.map((message) => message.text),
+    ].join("\n\n");
     state.turn += 1;
     state.lastMessageSeq = last.seq;
     state.followUps.push({ turn: state.turn, text });
@@ -297,16 +336,100 @@ class TaskRun {
 
   /** Everything the requester has written, newest first. */
   private requestText(): string {
-    return [...this.state.followUps.map((entry) => entry.text).reverse(), this.task.prompt].join(
-      "\n",
-    );
+    const written = [
+      ...this.state.followUps.map((entry) => ({ turn: entry.turn, order: 0, text: entry.text })),
+      ...this.state.steering.map((entry) => ({ turn: entry.turn, order: 1, text: entry.text })),
+    ].sort((a, b) => b.turn - a.turn || b.order - a.order);
+    return [...written.map((entry) => entry.text), this.task.prompt].join("\n");
   }
 
   private conversation(): Conversation {
     return {
       turn: this.state.turn,
       followUps: this.state.followUps,
+      steering: this.state.steering,
       history: this.state.history,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // messages while the task works
+  // -------------------------------------------------------------------------
+
+  /** Take messages sent during the turn into its state, unread. */
+  private async absorb(messages: readonly UserMessage[]): Promise<void> {
+    const last = messages.at(-1);
+    if (!last) return;
+    for (const message of messages) {
+      this.state.steering.push({
+        turn: this.state.turn,
+        seq: message.seq,
+        text: message.text,
+        seen: false,
+      });
+    }
+    this.state.lastMessageSeq = last.seq;
+    await this.save({});
+  }
+
+  private unreadSteering(): PipelineState["steering"] {
+    return this.state.steering.filter((entry) => !entry.seen && entry.turn === this.state.turn);
+  }
+
+  /**
+   * Between steps: take in new messages, and if the author has not read one yet
+   * but the change is headed for review or publication, send it back to the
+   * author first. Elsewhere the author's next pass reads it anyway.
+   */
+  private async takeSteering(): Promise<void> {
+    await this.absorb(await this.deps.store.listMessages(this.task.id, this.state.lastMessageSeq));
+    if (this.unreadSteering().length === 0) return;
+    const phase = this.task.phase;
+    if (phase !== "review" && phase !== "publish") return;
+    if (phase === "review") {
+      // The requester's answer to an escalation is applied first.
+      const answered = await this.deps.store.latestAnswer(this.task.id, "escalation");
+      if (answered && !this.state.consumedInputs.includes(answered.id)) return;
+    }
+    await this.log(
+      `The requester sent a message after the author's last pass, so the author takes another pass before the change is ${phase === "review" ? "reviewed" : "published"}.`,
+    );
+    this.state.directive = { kind: "steer" };
+    this.state.fixAttempts = 0;
+    await this.save({ phase: "implement" });
+  }
+
+  /**
+   * While the author works, look for new messages and hand them over. Returns a
+   * function that stops looking and gives the seqs of the messages the author got.
+   */
+  private relayMessages(inbox: AgentInbox): () => Promise<number[]> {
+    const delivered: number[] = [];
+    const handovers: Promise<void>[] = [];
+    let looking = Promise.resolve();
+    const look = async () => {
+      const messages = await this.deps.store.listMessages(this.task.id, this.state.lastMessageSeq);
+      if (messages.length === 0) return;
+      await this.absorb(messages);
+      for (const message of messages) {
+        handovers.push(
+          inbox.send(message.text).then(async (received) => {
+            if (!received) return;
+            delivered.push(message.seq);
+            await this.log("The author has read your message.");
+          }),
+        );
+      }
+    };
+    const timer = setInterval(() => {
+      looking = looking.then(look).catch(() => undefined);
+    }, this.deps.config.messagePollMs ?? DEFAULT_MESSAGE_POLL_MS);
+    return async () => {
+      clearInterval(timer);
+      await looking;
+      inbox.close();
+      await Promise.all(handovers);
+      return delivered;
     };
   }
 
@@ -465,19 +588,16 @@ class TaskRun {
         .join("\n");
       const run = await runAgent({
         role: "resolver",
-        model: this.deps.model,
-        modelName: this.deps.config.resolverModel,
+        model: this.deps.models.languageModel(this.deps.config.resolverModel),
         system:
           "You route engineering tasks to the repository they belong in. You are given a task and a catalog of repositories grouped by team (TLA). Pick the repositories most likely meant, best first, and say in a few words why. List at most four; list fewer if the others are implausible. Finish by calling rank_repositories.",
         prompt: `Task:\n<task>\n${prompt}\n</task>\n\nRepositories:\n${listing}`,
         tools: [],
         finish: {
-          schema,
-          spec: toolSpec(
-            "rank_repositories",
+          name: "rank_repositories",
+          description:
             "Report the likely repositories, best first. `tla` and `repo` must be copied exactly from the catalog.",
-            schema,
-          ),
+          schema,
         },
         maxTurns: 2,
         effort: "low",
@@ -513,34 +633,49 @@ class TaskRun {
       reason: directive.kind,
     });
     const open = this.findingsInPlay();
-    const attempt = (history: ModelMessage[]) =>
-      runAgent<AuthorSubmission>({
-        role: "author",
-        model: this.deps.model,
-        modelName: tla.settings.authorModel ?? this.deps.config.authorModel,
-        system: AUTHOR_SYSTEM,
-        prompt: buildAuthorPrompt({
-          task: this.task.prompt,
-          repo,
-          baseBranch: this.state.baseBranch ?? "",
-          baseSha,
-          directive,
-          verifyCommands: plan.verify,
-          baseline: this.state.baseline ?? [],
-          lastChecks: this.state.checks,
-          open,
-          conversation: this.conversation(),
-          branch: this.branchContext(),
-          continued: history.length > 0,
-        }),
-        history,
-        tools: authorTools(sandbox),
-        finish: submitWork,
-        maxTurns: this.deps.config.authorMaxTurns,
-        effort: this.deps.config.effort,
-        onEvent: (event) => this.onAgentEvent(event),
-        ...(this.signal ? { signal: this.signal } : {}),
-      });
+    // Messages in the prompt, and messages handed over while the author works.
+    const read = new Set<number>();
+    const attempt = async (history: ModelMessage[]) => {
+      const unread = this.unreadSteering();
+      const inbox = new AgentInbox();
+      const stopRelay = this.relayMessages(inbox);
+      try {
+        const run = await runAgent<AuthorSubmission>({
+          role: "author",
+          model: this.deps.models.languageModel(
+            tla.settings.authorModel ?? this.deps.config.authorModel,
+          ),
+          system: AUTHOR_SYSTEM,
+          prompt: buildAuthorPrompt({
+            task: this.task.prompt,
+            repo,
+            baseBranch: this.state.baseBranch ?? "",
+            baseSha,
+            directive,
+            verifyCommands: plan.verify,
+            baseline: this.state.baseline ?? [],
+            lastChecks: this.state.checks,
+            open,
+            conversation: this.conversation(),
+            branch: this.branchContext(),
+            continued: history.length > 0,
+            steering: unread.map((entry) => entry.text),
+          }),
+          history,
+          tools: authorTools(sandbox),
+          finish: submitWork,
+          maxTurns: this.deps.config.authorMaxTurns,
+          effort: this.deps.config.effort,
+          onEvent: (event) => this.onAgentEvent(event),
+          inbox,
+          ...(this.signal ? { signal: this.signal } : {}),
+        });
+        for (const entry of unread) read.add(entry.seq);
+        return run;
+      } finally {
+        for (const seq of await stopRelay()) read.add(seq);
+      }
+    };
 
     // The author keeps one conversation for the whole task: across fix passes,
     // review rounds and the requester's follow-ups, on whichever worker runs it.
@@ -557,6 +692,7 @@ class TaskRun {
     }
     this.addUsage(run.usage);
     await this.deps.store.saveTranscript(this.task.id, "author", run.messages);
+    for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
     const submission = run.result;
 
     this.state.author = {
@@ -737,8 +873,9 @@ class TaskRun {
     // it never sees the author's conversation.
     const run = await runAgent<ReviewSubmission>({
       role: "reviewer",
-      model: this.deps.model,
-      modelName: tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
+      model: this.deps.models.languageModel(
+        tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
+      ),
       system: REVIEWER_SYSTEM,
       prompt: buildReviewerPrompt({
         task: this.task.prompt,

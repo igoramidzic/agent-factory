@@ -24,7 +24,7 @@ A service where engineers hand coding tasks to background agents. A task is a se
             +--------------------------------------------+
             | Ports                                      |
             |  SCM      -> GitHub (token or GitHub App)  |
-            |  Model    -> Anthropic                     |
+            |  Model    -> AI SDK (Anthropic, Google, ...)|
             |  Sandbox  -> OCI containers (Docker/Podman)|
             |  Auth     -> per-user API tokens           |
             +--------------------------------------------+
@@ -36,20 +36,20 @@ Background reading: [research](docs/research.md), [decision log](docs/decisions.
 
 ## Repository layout
 
-| Path                       | What it is                                                                                                                    |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `apps/api`                 | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                 |
-| `apps/worker`              | Claims tasks from PostgreSQL and runs the pipeline. The only place that wires adapters to ports.                              |
-| `apps/cli`                 | The `af` command line client.                                                                                                 |
-| `apps/mcp-server`          | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                              |
-| `packages/core`            | Domain model, ports, API contract, config layer, agent loop, repo resolution, review protocol, pipeline. No I/O dependencies. |
-| `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                    |
-| `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                        |
-| `packages/scm-github`      | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                    |
-| `packages/model-anthropic` | Model port on the Anthropic Messages API.                                                                                     |
-| `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                          |
-| `config/`                  | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.              |
-| `deploy/docker/`           | One Dockerfile with `api` and `worker` targets.                                                                               |
+| Path                      | What it is                                                                                                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`                | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                   |
+| `apps/worker`             | Claims tasks from PostgreSQL and runs the pipeline. The only place that wires adapters to ports, including model providers.     |
+| `apps/cli`                | The `af` command line client.                                                                                                   |
+| `apps/mcp-server`         | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                                |
+| `packages/core`           | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline. |
+| `packages/db`             | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                      |
+| `packages/client`         | Typed client for the public API, shared by the CLI and the MCP server.                                                          |
+| `packages/scm-github`     | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                      |
+| `packages/sandbox-docker` | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                            |
+| `packages/sandbox-fly`    | Sandbox port on Fly Machines: one microVM per sandbox, through the Machines API.                                                |
+| `config/`                 | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                |
+| `deploy/docker/`          | One Dockerfile with `api`, `worker` and `worker-docker` targets. `fly.toml` at the root deploys it to Fly.io.                   |
 
 ## Local setup
 
@@ -124,7 +124,20 @@ Prerequisites:
 
    The API URL defaults to `http://127.0.0.1:8080`; pass `--url` for another one. `AF_API_URL` and `AF_API_TOKEN` in the environment override the saved file. The token can also be piped on stdin instead of passed as a flag.
 
-9. Use it.
+9. Use it. The simplest way is the chat:
+
+   ```sh
+   pnpm af
+   ```
+
+   Type what you want done and press Enter: that starts a task, and its progress streams above the prompt. The `af ›` prompt stays open the whole time, and what you type goes to the current task, whatever it is doing:
+   - while it works, your message steers it: the author reads it at its next step and carries on with it;
+   - when it asks a question, your message is the answer (an option number, or text);
+   - once it has finished, your message is a follow-up, done on the same branch and pull request.
+
+   `/new` leaves the current task running and starts another, `/tasks` and `/open <n>` switch between your tasks, and `/status`, `/cancel`, `/repos` and `/help` do what they say. `/exit`, Ctrl-D or Ctrl-C twice leaves; tasks keep running on the server.
+
+   Every action is also a command of its own, for scripts and other terminals:
 
    ```sh
    pnpm af repos
@@ -140,18 +153,19 @@ Prerequisites:
 
    A task id can be shortened to any unique prefix of six or more characters.
 
-   In a terminal, `af submit` and `af resume` stay open as a conversation: answer the task's questions at the `> ` prompt, and when it has finished, type what you want changed. `/help` lists the commands, `/exit` (or Ctrl-D) leaves, and Ctrl-C while the task is working detaches without cancelling it. Nothing is lost by leaving: `af resume <id>` picks the conversation up from any terminal.
+   In a terminal, `af submit` and `af resume` open the same chat on their task. Nothing is lost by leaving it: `af resume <id>` (or `af`, then `/open`) picks the conversation up from any terminal.
 
 ### CLI reference
 
 | Command                  | What it does                                                                                                                                                       |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `af`                     | The chat: start, steer, answer and follow up on tasks at one prompt. `/help` lists its commands.                                                                   |
 | `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                                    |
 | `af whoami`              | Show the authenticated user.                                                                                                                                       |
 | `af repos`               | List the TLAs and repos you may submit to.                                                                                                                         |
 | `af submit <text...>`    | Create a task and stay in the conversation. `--tla`, `--repo`, `--base <branch>`, `--pr <n>` (work on an existing pull request), `--max-rounds <n>`, `--no-watch`. |
 | `af resume [id]`         | Reattach to a task: recent history, then keep talking to it. Without an id it lists your recent tasks to pick from. Aliases: `chat`, `attach`.                     |
-| `af send <id> <text...>` | Send one follow-up message to a stopped task and follow that turn. `--no-watch`.                                                                                   |
+| `af send <id> <text...>` | Send a message and follow the task: steers it while it works, or starts its next turn once it has stopped. `--no-watch`.                                           |
 | `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                                   |
 | `af status <id>`         | One task, with any pending question and the PR link.                                                                                                               |
 | `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                                           |
@@ -203,6 +217,8 @@ pnpm admin token revoke <email>
    - A follow-up that is only a question is answered without touching the branch.
    - A task that failed or was cancelled can be continued the same way; work it had not published yet is picked up from its checkpoint.
 
+   **Steering.** A task that is still working takes messages too: type at the chat's prompt, or use the same commands. Such a message does not start a new turn; it changes the one in progress. While the author is working, it gets the message at its next step (after the tool call it is running) and carries on from there with it, in the same conversation. At any other time, the author reads it in its next pass. If the change was already on its way to review or to the pull request, it goes back to the author first, then through the checks and a review again. The task's events show when the author has read the message. A message that arrives just as the task finishes is not lost: it becomes the next turn.
+
    A new task can also work on a pull request that already exists: pass `--pr 12`, or name it in the request ("PR #12", or its URL). If the request speaks of an existing pull request without saying which one ("fix the conflicts in the open PR"), the task asks which, in one step. The task then adds commits to that pull request's branch. It never rewrites a description it did not write, and it never force-pushes: if someone else pushed to the branch while the agent worked, the update fails rather than overwriting them.
 
 **Disconnect and reconnect.** No client holds task state. Kill the terminal, open another one, and `af list` shows every task you own with its status; `af status <id>` shows a pending question; `af watch <id>` replays the recent history and resumes the live stream, and `af resume <id>` does the same and lets you keep talking. The stream is resumable by event sequence number (`?after=` or `Last-Event-ID`).
@@ -228,30 +244,33 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 
 `.env.example` lists all of them with their defaults. Locally they come from `.env` (the nearest one above the working directory); variables already set in the environment win, so in a deployed environment the file is not needed.
 
-| Variable                                                     | Default                                         | Meaning                                                                     |
-| ------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`                                          | none                                            | Model key. Stays in the worker process.                                     |
-| `GITHUB_TOKEN`                                               | none                                            | GitHub credential when `AF_SCM_GITHUB_AUTH=token`. Stays in the worker.     |
-| `DATABASE_URL`                                               | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                      |
-| `AF_API_HOST`, `AF_API_PORT`                                 | `127.0.0.1`, `8080`                             | Where the API listens.                                                      |
-| `AF_CONFIG_PATH`                                             | `config/factory.yaml`                           | The catalog file.                                                           |
-| `AF_AUTO_MIGRATE`                                            | `true`                                          | Apply migrations and sync the catalog when the API starts.                  |
-| `AF_AUTH_PROVIDER`                                           | `token`                                         | Which auth adapter the API uses.                                            |
-| `AF_MODEL_PROVIDER`                                          | `anthropic`                                     | Which model adapter the worker uses.                                        |
-| `AF_SANDBOX_PROVIDER`                                        | `docker`                                        | Which sandbox adapter the worker uses.                                      |
-| `AF_SCM_GITHUB_AUTH`                                         | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`. |
-| `AF_SCM_GITHUB_MODE`                                         | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.           |
-| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`  | `claude-opus-5-5`                               | Model per role.                                                             |
-| `AF_MODEL_EFFORT`                                            | `high`                                          | `low`, `medium` or `high`.                                                  |
-| `AF_SANDBOX_RUNTIME`                                         | `docker`                                        | The container CLI: `docker` or `podman`.                                    |
-| `AF_SANDBOX_IMAGE`                                           | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                    |
-| `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS` | `bridge`, `3g`, `2`                             | Container limits.                                                           |
-| `AF_WORKER_CONCURRENCY`                                      | `2`                                             | Tasks one worker runs at once.                                              |
-| `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`          | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.               |
-| `AF_MAX_REVIEW_ROUNDS`                                       | `3`                                             | Review rounds before disagreements go to the requester.                     |
-| `AF_MAX_CHECK_FIX_ATTEMPTS`                                  | `2`                                             | Author passes spent on failing checks before the reviewer sees the change.  |
-| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`            | `900`, `true`                                   | Check timeout; whether checks also run on the base commit.                  |
-| `AF_BRANCH_PREFIX`                                           | `agent-factory/`                                | Prefix of the branches the factory creates.                                 |
+| Variable                                                     | Default                                         | Meaning                                                                                                         |
+| ------------------------------------------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`                                          | none                                            | Model key. Stays in the worker process.                                                                         |
+| `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`             | none                                            | Keys for `google:` and `openai:` model names. Needed only if one is used.                                       |
+| `GITHUB_TOKEN`                                               | none                                            | GitHub credential when `AF_SCM_GITHUB_AUTH=token`. Stays in the worker.                                         |
+| `DATABASE_URL`                                               | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                                                          |
+| `AF_API_HOST`, `AF_API_PORT`                                 | `127.0.0.1`, `8080`                             | Where the API listens.                                                                                          |
+| `AF_CONFIG_PATH`                                             | `config/factory.yaml`                           | The catalog file.                                                                                               |
+| `AF_AUTO_MIGRATE`                                            | `true`                                          | Apply migrations and sync the catalog when the API starts.                                                      |
+| `AF_AUTH_PROVIDER`                                           | `token`                                         | Which auth adapter the API uses.                                                                                |
+| `AF_MODEL_PROVIDER`                                          | `anthropic`                                     | Provider for model names without a `provider:` prefix.                                                          |
+| `AF_SANDBOX_PROVIDER`                                        | `docker`                                        | Which sandbox adapter the worker uses: `docker` or `fly`.                                                       |
+| `AF_SCM_GITHUB_AUTH`                                         | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`.                                     |
+| `AF_SCM_GITHUB_MODE`                                         | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.                                               |
+| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`  | `claude-opus-5-5`                               | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                       |
+| `AF_MODEL_EFFORT`                                            | `high`                                          | `low`, `medium` or `high`.                                                                                      |
+| `AF_SANDBOX_RUNTIME`                                         | `docker`                                        | The container CLI: `docker` or `podman`.                                                                        |
+| `AF_SANDBOX_IMAGE`                                           | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                        |
+| `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS` | `bridge`, `3g`, `2`                             | Sandbox limits. The network setting is for containers only.                                                     |
+| `FLY_API_TOKEN`, `AF_SANDBOX_FLY_APP`                        | none                                            | For `AF_SANDBOX_PROVIDER=fly`: a token scoped to the sandbox app, and that app. See [docs/fly.md](docs/fly.md). |
+| `AF_SANDBOX_FLY_REGION`, `AF_SANDBOX_FLY_CPU_KIND`           | nearest, `shared`                               | Where sandbox Machines run and on which CPU class.                                                              |
+| `AF_WORKER_CONCURRENCY`                                      | `2`                                             | Tasks one worker runs at once.                                                                                  |
+| `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`          | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                   |
+| `AF_MAX_REVIEW_ROUNDS`                                       | `3`                                             | Review rounds before disagreements go to the requester.                                                         |
+| `AF_MAX_CHECK_FIX_ATTEMPTS`                                  | `2`                                             | Author passes spent on failing checks before the reviewer sees the change.                                      |
+| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`            | `900`, `true`                                   | Check timeout; whether checks also run on the base commit.                                                      |
+| `AF_BRANCH_PREFIX`                                           | `agent-factory/`                                | Prefix of the branches the factory creates.                                                                     |
 
 ### The catalog: TLAs, repos, members
 
@@ -316,15 +335,15 @@ The core depends on four ports and knows no vendor. Each adapter is its own pack
 
 Providers are created on first use, so a deployment with one GitLab TLA does not need GitHub credentials for it.
 
-### Add a model adapter (for example Gemini)
+### Use another model provider
 
-1. Create `packages/model-gemini` and implement `ModelProvider` from `packages/core/src/ports/model.ts`: one method, `generate(request)`, taking a system prompt, messages, tool specs and an effort level, and returning content blocks, a stop reason and token usage.
-2. Map the neutral content blocks (`text`, `tool_call`, `tool_result`) to the provider's format. Blocks that only mean something to the provider (reasoning, signatures) go back as `opaque` blocks, and a `raw` field on text and tool-call blocks lets the adapter replay its own output unchanged. Blocks from another provider are dropped.
-3. Register it in `createModelProvider` in `apps/worker/src/providers.ts`, select it with `AF_MODEL_PROVIDER`, and set the model names with `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL` and `AF_RESOLVER_MODEL`.
+The agent loop runs on the [Vercel AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. `anthropic`, `google` and `openai` are registered; a bare name such as `claude-opus-5-5` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+
+To add a provider the SDK supports (Vertex, Bedrock, Mistral, an OpenAI-compatible endpoint, ...), install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get (the Anthropic entry turns on prompt caching and the refusal fallback there). Add its settings to the env schema in `packages/core/src/config.ts`.
 
 ### Add a sandbox provider
 
-Implement `SandboxProvider` from `packages/core/src/ports/sandbox.ts` (`create` returns a `Sandbox` with `exec`, `readFile`, `writeFile`, `destroy`) and register it in `createSandboxRuntime` in `apps/worker/src/providers.ts`, together with a cleanup function for sandboxes left behind by crashed workers. Select it with `AF_SANDBOX_PROVIDER`.
+Implement `SandboxProvider` from `packages/core/src/ports/sandbox.ts` (`create` returns a `Sandbox` with `exec`, `readFile`, `writeFile`, `destroy`) and `cleanup` removes sandboxes left behind by crashed workers) and register it in `createSandboxProvider` in `apps/worker/src/providers.ts`. Run the shared contract suite, `describeSandboxContract` from `@af/core/testing/sandbox-contract`, against it from the adapter's tests. Select it with `AF_SANDBOX_PROVIDER`. `packages/sandbox-fly` is an example of a remote provider.
 
 ### Add an auth provider (for example Okta)
 
@@ -371,4 +390,4 @@ AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
 
 CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck, tests (with PostgreSQL and Docker) and build on every push to `main` and on every pull request.
 
-Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`.
+Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/fly.md](docs/fly.md).

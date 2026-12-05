@@ -49,6 +49,15 @@ describe("af send", () => {
     await run("send", id, "please", "add", "tests", "--no-watch");
     expect(fake.sendMessage).toHaveBeenCalledWith(id, { text: "please add tests" });
   });
+
+  it("says when the message steers a task that is still working", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    fake.getTask.mockResolvedValueOnce(makeTask({ status: "running" }));
+    await run("send", "aaaaaaaa-1111-4111-8111-111111111111", "use", "tabs", "--no-watch");
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("reads your message at its next step"),
+    );
+  });
 });
 
 describe("af resume", () => {

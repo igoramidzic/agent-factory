@@ -217,6 +217,24 @@ describe("publishBranch with parents", () => {
     expect(requests.some((r) => r.method === "POST" && r.path.endsWith("/git/refs"))).toBe(false);
   });
 
+  it("commits the base tree as it is when nothing differs from the base", async () => {
+    // A turn that undid the branch's whole change: GitHub rejects an empty tree request.
+    const { scm, requests } = make({
+      [`PATCH ${refPath}`]: { json: {} },
+      "POST /repos/acme/widgets/git/trees": {
+        status: 422,
+        json: { message: "Invalid tree info" },
+      },
+    });
+    const reverted = { ...input, changes: [] };
+    expect(await scm.publishBranch("acme/widgets", reverted)).toEqual({ commitSha: "commit1" });
+    expect(requests.some((r) => r.path.endsWith("/git/trees"))).toBe(false);
+    expect(
+      requests.find((r) => r.path.endsWith("/git/commits") && r.method === "POST")?.body,
+    ).toMatchObject({ tree: "tree0", parents: ["head1", "base1"] });
+    expect(requests.at(-1)?.body).toEqual({ sha: "commit1", force: false });
+  });
+
   it("creates the ref when the fast-forward fails and the ref is missing", async () => {
     const { scm, requests } = make({
       [`PATCH ${refPath}`]: unprocessable,

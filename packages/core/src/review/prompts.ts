@@ -24,6 +24,7 @@ How to work
 
 Conversation
 A task is a conversation. After your change is published the requester may reply with a follow-up: a correction, an extra request, or a question. You then continue on the same branch and pull request, with your earlier changes already in the working tree. Do what the latest message asks and keep the rest of the change intact. If the message is only a question, answer it in the summary and leave the files alone. The summary you submit is shown to the requester as your reply, so write it for them.
+The requester can also write while you are working. Such a message reaches you in the middle of your work, after your last tool call; take it into account from there, changing course if it asks you to.
 
 Review findings
 When you are given findings, answer every one. Fix it if it is right. If it is wrong, out of scope, or would make the code worse, dispute it and give your reasoning; do not make a change you believe is wrong just to end the discussion. A decision marked as coming from the requester is binding: carry it out.
@@ -128,6 +129,8 @@ export type AuthorDirective =
   | { kind: "fix_checks" }
   | { kind: "revise" }
   | { kind: "user_directed"; instructions: string | null }
+  /** Messages arrived after the author finished its pass: one more pass for them. */
+  | { kind: "steer" }
   | { kind: "follow_up"; instructions: string };
 
 /** The requester's messages after the original request, and what came of each turn. */
@@ -135,6 +138,8 @@ export interface Conversation {
   /** The turn in progress; 1 is the original request. */
   turn: number;
   followUps: readonly { turn: number; text: string }[];
+  /** Messages the requester sent while a turn was in progress. */
+  steering?: readonly { turn: number; text: string }[];
   history: readonly { turn: number; title: string; summary: string; outcome: string }[];
 }
 
@@ -155,6 +160,9 @@ function describeConversation(conversation: Conversation): string {
     const message = conversation.followUps.find((entry) => entry.turn === turn);
     const result = conversation.history.find((entry) => entry.turn === turn);
     if (message) lines.push(`Turn ${turn}, the requester followed up:\n${indent(message.text)}`);
+    for (const entry of steeringOf(conversation, turn)) {
+      lines.push(`Turn ${turn}, while it was in progress the requester added:\n${indent(entry)}`);
+    }
     if (result) {
       lines.push(
         `Turn ${turn}, result (${result.outcome}): ${result.title}${result.summary ? `\n${indent(result.summary)}` : ""}`,
@@ -162,6 +170,16 @@ function describeConversation(conversation: Conversation): string {
     }
   }
   return lines.join("\n\n");
+}
+
+function steeringOf(conversation: Conversation, turn: number): string[] {
+  return (conversation.steering ?? [])
+    .filter((entry) => entry.turn === turn)
+    .map((entry) => entry.text);
+}
+
+function quoteMessages(messages: readonly string[]): string {
+  return messages.map((message) => `<message>\n${message}\n</message>`).join("\n");
 }
 
 function describeBranch(context: BranchContext, baseBranch: string, baseSha: string): string {
@@ -198,6 +216,8 @@ export function buildAuthorPrompt(input: {
    * already holds the task and everything done so far: only what is new is said.
    */
   continued?: boolean;
+  /** Messages the requester sent during this turn that the author has not read yet. */
+  steering?: readonly string[];
 }): string {
   const sections: string[] = [];
 
@@ -245,6 +265,16 @@ export function buildAuthorPrompt(input: {
       `Instructions from the requester (binding):\n<instructions>\n${input.directive.instructions}\n</instructions>`,
     );
   }
+  const steering = input.steering ?? [];
+  if (steering.length > 0) {
+    const when =
+      input.directive.kind === "steer"
+        ? "After you submitted your last pass, and before it was published, the requester wrote"
+        : "While this task was in progress, the requester wrote";
+    sections.push(
+      `${when}:\n${quoteMessages(steering)}\n\nAct on ${steering.length === 1 ? "it" : "them"} on top of the change as it stands. If ${steering.length === 1 ? "it is" : "one is"} only a question, answer it in your summary.`,
+    );
+  }
   return sections.join("\n\n");
 }
 
@@ -285,6 +315,12 @@ export function buildReviewerPrompt(input: {
       ]
         .filter(Boolean)
         .join("\n\n"),
+    );
+  }
+  const added = conversation ? steeringOf(conversation, conversation.turn) : [];
+  if (added.length > 0) {
+    sections.push(
+      `While the author worked, the requester added to the task. These messages are part of what the change must do, and they win where they contradict the task:\n${quoteMessages(added)}`,
     );
   }
   sections.push(

@@ -153,7 +153,7 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
       scm,
       sandboxes,
       config: pipeline,
-      model: new ScriptedModel((agent, run) => script(agent, run)),
+      models: new ScriptedModel((agent, run) => script(agent, run)),
     };
     worker = new Worker({
       store: db.store,

@@ -361,10 +361,11 @@ export function createTools(client: AgentFactoryClient): Tool[] {
 
     defineTool({
       name: "send_message",
-      title: "Send a follow-up to a task",
+      title: "Send a message to a task",
       description:
-        "Continue a task that has stopped (completed, failed or cancelled) with a follow-up message. Use it to ask for changes or fixes to work the task already produced: the agent keeps the same context and reuses the same branch and pull request, and the task runs again. " +
-        "Use reply_to_task instead when the task is waiting on a question (awaiting_input); this tool is rejected while the task is queued, running or awaiting input. Follow the new run with wait_for_task.",
+        "Send the task a message. On a task that has stopped (completed, failed or cancelled) it starts the next turn: ask for changes or fixes to work the task already produced, and the agent continues with the same context on the same branch and pull request. " +
+        "On a task that is queued or running it steers the work in progress: the author reads it at its next step (after its current tool call), or in its next pass if it has already handed the change on, in which case the change goes back to it before it is published. " +
+        "Use reply_to_task instead when the task is waiting on a question (awaiting_input); this tool is rejected then, and while a cancellation is pending. Follow the task with wait_for_task.",
       shape: {
         task_id: taskId,
         text: z

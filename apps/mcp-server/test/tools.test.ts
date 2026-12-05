@@ -66,17 +66,18 @@ describe("send_message and pr", () => {
     expect(result?.structuredContent).toHaveProperty("task");
     expect(tools["send_message"]?.description).toMatch(/same branch and pull request/);
     expect(tools["send_message"]?.description).toMatch(/reply_to_task/);
+    expect(tools["send_message"]?.description).toMatch(/steers the work in progress/);
   });
 
   it("send_message returns API conflicts as tool errors", async () => {
     const fake = fakeClient({
       sendMessage: vi.fn(() =>
-        Promise.reject(new ApiError(409, "conflict", "The task is still running.")),
+        Promise.reject(new ApiError(409, "conflict", "This task is waiting for an answer.")),
       ),
     });
     const result = await toolsFor(fake)["send_message"]?.call({ task_id: ID, text: "x" });
     expect(result?.isError).toBe(true);
-    expect(textOf(result as never)).toContain("still running");
+    expect(textOf(result as never)).toContain("waiting for an answer");
   });
 
   it("send_message rejects empty text", async () => {

@@ -120,6 +120,7 @@ export const envSchema = z.object({
 
   /** Which adapter implements each port. */
   AF_AUTH_PROVIDER: z.string().default("token"),
+  /** The model provider for model names without a `provider:` prefix. */
   AF_MODEL_PROVIDER: z.string().default("anthropic"),
   AF_SANDBOX_PROVIDER: z.string().default("docker"),
 
@@ -132,8 +133,11 @@ export const envSchema = z.object({
   GITHUB_APP_PRIVATE_KEY: z.string().optional(),
   GITHUB_APP_PRIVATE_KEY_PATH: z.string().optional(),
 
-  // Model
+  // Models. A model name is `provider:model`; a bare name belongs to
+  // AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
   ANTHROPIC_API_KEY: z.string().optional(),
+  GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
   AF_AUTHOR_MODEL: z.string().default("claude-opus-5-5"),
   AF_REVIEWER_MODEL: z.string().default("claude-opus-5-5"),
   AF_RESOLVER_MODEL: z.string().default("claude-opus-5-5"),
@@ -146,6 +150,16 @@ export const envSchema = z.object({
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
+
+  // Sandbox: Fly Machines (AF_SANDBOX_PROVIDER=fly). Image, memory and CPUs above apply too.
+  /** Token that may manage Machines in the sandbox app, and nothing else. */
+  FLY_API_TOKEN: z.string().optional(),
+  /** The Fly app that holds sandbox Machines, on a private network of its own. */
+  AF_SANDBOX_FLY_APP: z.string().optional(),
+  /** Fly region code, e.g. `iad`. Empty: the region nearest the worker. */
+  AF_SANDBOX_FLY_REGION: z.string().optional(),
+  AF_SANDBOX_FLY_CPU_KIND: z.enum(["shared", "performance"]).default("shared"),
+  AF_SANDBOX_FLY_API_URL: z.string().default("https://api.machines.dev"),
 
   // Worker and pipeline limits
   AF_WORKER_CONCURRENCY: int(2),

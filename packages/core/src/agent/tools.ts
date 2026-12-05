@@ -5,7 +5,6 @@
 
 import path from "node:path";
 import { z } from "zod";
-import type { JsonSchema, ToolSpec } from "../ports/model";
 import type { Sandbox } from "../ports/sandbox";
 import type { AgentTool } from "./loop";
 
@@ -18,12 +17,6 @@ export function truncateMiddle(text: string, max = MAX_TOOL_OUTPUT): string {
   const tail = max - head;
   const dropped = text.length - max;
   return `${text.slice(0, head)}\n\n[... ${dropped} characters omitted ...]\n\n${text.slice(-tail)}`;
-}
-
-/** JSON Schema for a tool's input, in the strict form model providers accept. */
-export function toolSpec(name: string, description: string, schema: z.ZodType): ToolSpec {
-  const { $schema: _ignored, ...inputSchema } = z.toJSONSchema(schema) as JsonSchema;
-  return { name, description, inputSchema };
 }
 
 /** Resolve a model-supplied path inside the workspace; reject anything that escapes it. */
@@ -51,11 +44,9 @@ export function bashTool(
 ): AgentTool {
   const maxTimeout = options.maxTimeoutSeconds ?? 900;
   const tool: AgentTool<z.infer<typeof bashInput>> = {
-    spec: toolSpec(
-      "bash",
+    name: "bash",
+    description:
       "Run a shell command in the repository workspace and return its exit code and output. Each call is a fresh shell: `cd` and exported variables do not carry over. Use it to explore (ls, grep, git log), build, and run tests. Long output is truncated in the middle.",
-      bashInput,
-    ),
     schema: bashInput,
     describe: (input) => input.command.split("\n")[0]?.slice(0, 200) ?? "",
     async run(input) {
@@ -80,11 +71,9 @@ const readInput = z.object({
 
 export function readFileTool(sandbox: Sandbox): AgentTool {
   const tool: AgentTool<z.infer<typeof readInput>> = {
-    spec: toolSpec(
-      "read_file",
+    name: "read_file",
+    description:
       "Read a text file from the workspace. Returns numbered lines so you can cite and edit precisely.",
-      readInput,
-    ),
     schema: readInput,
     describe: (input) => input.path,
     async run(input) {
@@ -111,11 +100,9 @@ const writeInput = z.object({
 
 export function writeFileTool(sandbox: Sandbox): AgentTool {
   const tool: AgentTool<z.infer<typeof writeInput>> = {
-    spec: toolSpec(
-      "write_file",
+    name: "write_file",
+    description:
       "Create a file, or replace its whole contents. Parent directories are created. For a small change to an existing file prefer edit_file.",
-      writeInput,
-    ),
     schema: writeInput,
     describe: (input) => input.path,
     async run(input) {
@@ -138,11 +125,9 @@ const editInput = z.object({
 
 export function editFileTool(sandbox: Sandbox): AgentTool {
   const tool: AgentTool<z.infer<typeof editInput>> = {
-    spec: toolSpec(
-      "edit_file",
+    name: "edit_file",
+    description:
       "Replace an exact piece of text in an existing file. Fails if old_text is missing, or occurs more than once while replace_all is false.",
-      editInput,
-    ),
     schema: editInput,
     describe: (input) => input.path,
     async run(input) {

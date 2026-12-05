@@ -12,7 +12,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { isNudge } from "../agent/loop";
+import type {
+  LanguageModelV4CallOptions,
+  LanguageModelV4Message,
+  LanguageModelV4StreamPart,
+} from "@ai-sdk/provider";
+import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
+import { isInboxMessage, isNudge } from "../agent/loop";
 import type {
   AgentRole,
   InputAnswer,
@@ -26,7 +32,7 @@ import type {
   Tla,
   User,
 } from "../domain";
-import type { ContentBlock, ModelProvider, ModelRequest, ModelResponse } from "../ports/model";
+import type { LanguageModel, ModelRegistry } from "../ports/model";
 import type { ExecOptions, ExecResult, Sandbox, SandboxProvider } from "../ports/sandbox";
 import type {
   CloneAccess,
@@ -109,6 +115,10 @@ export class LocalSandboxProvider implements SandboxProvider {
     const sandbox = new LocalSandbox(await mkdtemp(path.join(tmpdir(), "af-sbx-")));
     this.created.push(sandbox);
     return sandbox;
+  }
+
+  async cleanup(): Promise<number> {
+    return 0;
   }
 }
 
@@ -405,16 +415,27 @@ export type ScriptedTurn = ({ text: string } | { tool: string; input: unknown })
 
 export type AgentKind = "author" | "reviewer" | "resolver" | "other";
 
+/** One request as the model received it, after the AI SDK's own conversion. */
+export interface ScriptedRequest {
+  model: string;
+  system: string;
+  /** The conversation without the system prompt, in the provider-level format. */
+  messages: Exclude<LanguageModelV4Message, { role: "system" }>[];
+  tools: { name: string }[];
+  /** The input schema each tool was declared with, by name. */
+  toolSchemas: Record<string, unknown>;
+}
+
 /**
- * A model double. For each new run it asks `script` for the turns to play, given
+ * A model double, served through the AI SDK like a real provider, so tests run the
+ * real tool loop. For each new run it asks `script` for the turns to play, given
  * which agent is speaking and how many runs that agent has had. A run starts with
  * a prompt from the pipeline, which may continue an earlier conversation.
  */
-export class ScriptedModel implements ModelProvider {
-  readonly id = "scripted";
-  readonly requests: ModelRequest[] = [];
+export class ScriptedModel implements ModelRegistry {
+  readonly requests: ScriptedRequest[] = [];
   private readonly runs = new Map<AgentKind, number>();
-  private readonly starts: { agent: AgentKind; request: ModelRequest }[] = [];
+  private readonly starts: { agent: AgentKind; request: ScriptedRequest }[] = [];
   private pending: ScriptedTurn[] = [];
   private callId = 0;
 
@@ -422,16 +443,24 @@ export class ScriptedModel implements ModelProvider {
     private readonly script: (
       agent: AgentKind,
       run: number,
-      request: ModelRequest,
+      request: ScriptedRequest,
     ) => ScriptedTurn[],
   ) {}
+
+  languageModel(name: string): LanguageModel {
+    return new MockLanguageModelV4({
+      provider: "scripted",
+      modelId: name,
+      doStream: async (options) => ({ stream: this.play(name, options) }),
+    });
+  }
 
   runsOf(agent: AgentKind): number {
     return this.runs.get(agent) ?? 0;
   }
 
   /** The first request of each of an agent's runs, in order. */
-  startsOf(agent: AgentKind): ModelRequest[] {
+  startsOf(agent: AgentKind): ScriptedRequest[] {
     return this.starts.filter((start) => start.agent === agent).map((start) => start.request);
   }
 
@@ -440,53 +469,94 @@ export class ScriptedModel implements ModelProvider {
     return this.startsOf(agent).map(promptOf);
   }
 
-  async generate(request: ModelRequest): Promise<ModelResponse> {
-    // Snapshot: the loop keeps appending to the same messages array.
-    this.requests.push({ ...request, messages: [...request.messages] });
+  private play(
+    model: string,
+    options: LanguageModelV4CallOptions,
+  ): ReadableStream<LanguageModelV4StreamPart> {
+    const request: ScriptedRequest = {
+      model,
+      system: options.prompt
+        .flatMap((message) => (message.role === "system" ? [message.content] : []))
+        .join("\n"),
+      messages: options.prompt.filter((message) => message.role !== "system"),
+      tools: (options.tools ?? []).flatMap((tool) =>
+        tool.type === "function" ? [{ name: tool.name }] : [],
+      ),
+      toolSchemas: Object.fromEntries(
+        (options.tools ?? []).flatMap((tool) =>
+          tool.type === "function" ? [[tool.name, tool.inputSchema]] : [],
+        ),
+      ),
+    };
+    this.requests.push(request);
     if (startsRun(request)) {
       const agent = classify(request);
       const run = (this.runs.get(agent) ?? 0) + 1;
       this.runs.set(agent, run);
-      this.starts.push({ agent, request: this.requests.at(-1) ?? request });
+      this.starts.push({ agent, request });
       this.pending = [...this.script(agent, run, request)];
     }
     const turn = this.pending.shift() ?? [{ text: "(script exhausted)" }];
-    const content: ContentBlock[] = turn.map((part) =>
-      "text" in part
-        ? { type: "text", text: part.text }
-        : { type: "tool_call", id: `call_${++this.callId}`, name: part.tool, input: part.input },
-    );
-    return {
-      content,
-      stopReason: content.some((block) => block.type === "tool_call") ? "tool_calls" : "end",
-      usage: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 0 },
-      model: request.model,
-    };
+    const parts: LanguageModelV4StreamPart[] = [
+      { type: "stream-start", warnings: [] },
+      { type: "response-metadata", modelId: model },
+    ];
+    for (const part of turn) {
+      const id = `call_${++this.callId}`;
+      if ("text" in part) {
+        parts.push(
+          { type: "text-start", id },
+          { type: "text-delta", id, delta: part.text },
+          { type: "text-end", id },
+        );
+      } else {
+        parts.push({
+          type: "tool-call",
+          toolCallId: id,
+          toolName: part.tool,
+          input: JSON.stringify(part.input),
+        });
+      }
+    }
+    const calls = turn.some((part) => "tool" in part);
+    parts.push({
+      type: "finish",
+      finishReason: { unified: calls ? "tool-calls" : "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: undefined },
+      },
+    });
+    return convertArrayToReadableStream(parts);
   }
 }
 
-/** True when the last message is a prompt, not tool results or one of the loop's reminders. */
-function startsRun(request: ModelRequest): boolean {
-  const last = request.messages.at(-1);
-  return (
-    last?.role === "user" &&
-    last.content.some((block) => block.type === "text" && !isNudge(block.text))
+function textOf(message: ScriptedRequest["messages"][number]): string[] {
+  if (message.role !== "user") return [];
+  return message.content.flatMap((part) =>
+    part.type === "text" && !isNudge(part.text) && !isInboxMessage(part.text) ? [part.text] : [],
   );
 }
 
+/**
+ * True when the last message is a prompt: not tool results, one of the loop's
+ * reminders, or a message from the inbox.
+ */
+function startsRun(request: ScriptedRequest): boolean {
+  const last = request.messages.at(-1);
+  return last !== undefined && textOf(last).length > 0;
+}
+
 /** The prompt that started the run a request belongs to. */
-export function promptOf(request: ModelRequest): string {
+export function promptOf(request: ScriptedRequest): string {
   for (const message of [...request.messages].reverse()) {
-    if (message.role !== "user") continue;
-    const text = message.content.flatMap((block) =>
-      block.type === "text" && !isNudge(block.text) ? [block.text] : [],
-    );
+    const text = textOf(message);
     if (text.length > 0) return text.join("\n");
   }
   return "";
 }
 
-function classify(request: ModelRequest): AgentKind {
+function classify(request: ScriptedRequest): AgentKind {
   if (request.tools.some((tool) => tool.name === "submit_work")) return "author";
   if (request.tools.some((tool) => tool.name === "submit_review")) return "reviewer";
   if (request.tools.some((tool) => tool.name === "rank_repositories")) return "resolver";
@@ -579,13 +649,38 @@ export class InMemoryStore implements PipelineStore {
     this.tasks.set(taskId, { ...task, status: "running" });
   }
 
-  /** What the API does when the user sends a follow-up to a stopped task. */
+  /**
+   * What the API does when the user sends a message: a follow-up to a stopped
+   * task, or guidance for a task that is still working.
+   */
   async postMessage(taskId: string, text: string): Promise<void> {
     const task = this.mustGet(taskId);
-    if (!["completed", "failed", "cancelled"].includes(task.status)) {
+    if (task.status === "awaiting_input" || task.cancelRequested) {
       throw new Error(`Task is ${task.status}; it cannot take a message now.`);
     }
+    if (task.status === "queued" || task.status === "running") {
+      await this.appendEvent(taskId, "user.message", { text, steer: true });
+      return;
+    }
     await this.appendEvent(taskId, "user.message", { text });
+    this.requeue(taskId);
+  }
+
+  /** Calls made to requeueForMessages that requeued the task. */
+  requeuedForMessages = 0;
+
+  async requeueForMessages(taskId: string, afterSeq: number): Promise<boolean> {
+    const task = this.mustGet(taskId);
+    if (task.status !== "completed" && task.status !== "failed") return false;
+    if ((await this.listMessages(taskId, afterSeq)).length === 0) return false;
+    this.requeue(taskId);
+    this.requeuedForMessages += 1;
+    return true;
+  }
+
+  /** Back in the queue; tests run the next pass straight away, so it shows as running. */
+  private requeue(taskId: string): void {
+    const task = this.mustGet(taskId);
     this.tasks.set(taskId, { ...task, status: "running", error: null, cancelRequested: false });
   }
 
@@ -647,6 +742,7 @@ export class InMemoryStore implements PipelineStore {
       .map((event) => ({
         seq: event.seq,
         text: String(event.payload.text),
+        steer: event.payload.steer === true,
         createdAt: event.createdAt,
       }));
   }

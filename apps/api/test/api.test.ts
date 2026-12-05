@@ -295,24 +295,34 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     });
   });
 
-  it("takes a follow-up message once the task has stopped, and not before", async () => {
+  it("takes a message at any time except while the task waits for an answer", async () => {
     const task = await ada.createTask({ prompt: "Add a flag to PAY/ledger", pr: 7 });
     expect((await db.store.getTask(task.id))!.options).toEqual({ pullRequest: 7 });
     expect(task.turns).toBe(1);
 
-    // Still queued: there is nothing to follow up on yet.
-    expect(await status(ada.sendMessage(task.id, { text: "one more thing" }))).toBe(409);
+    // Still queued: the message steers the turn about to start.
+    const steered = await ada.sendMessage(task.id, { text: "Call it --dry-run" });
+    expect(steered.status).toBe("queued");
     expect(await status(eve.sendMessage(task.id, { text: "not mine" }))).toBe(404);
     expect(await status(ada.sendMessage(task.id, { text: "   " }))).toBe(400);
 
     await db.store.updateTask(task.id, { status: "completed", phase: "done" });
     const requeued = await ada.sendMessage(task.id, { text: "Rename the flag to --dry-run" });
     expect(requeued).toMatchObject({ status: "queued", error: null, finishedAt: null });
-    const events = (await ada.listEvents(task.id)).events;
-    expect(events.find((event) => event.type === "user.message")?.payload).toEqual({
-      text: "Rename the flag to --dry-run",
+    const payloads = (await ada.listEvents(task.id)).events
+      .filter((event) => event.type === "user.message")
+      .map((event) => event.payload);
+    expect(payloads).toEqual([
+      { text: "Call it --dry-run", steer: true },
+      { text: "Rename the flag to --dry-run" },
+    ]);
+
+    await db.store.requestInput(task.id, {
+      kind: "repo_confirmation",
+      question: "Which repo?",
+      options: [],
+      details: {},
     });
-    // Queued again: a second message has to wait for this turn.
     expect(await status(ada.sendMessage(task.id, { text: "and another" }))).toBe(409);
   });
 

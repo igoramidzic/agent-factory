@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ModelRequest } from "../src/ports/model";
 import {
   CANCEL_REASON,
   findPullRequestNumber,
@@ -19,6 +18,7 @@ import {
   readFromFixture,
   type AgentKind,
   type GitFixture,
+  type ScriptedRequest,
   type ScriptedTurn,
 } from "../src/testing";
 
@@ -35,6 +35,7 @@ const config: PipelineConfig = {
   baselineVerify: true,
   branchPrefix: "agent-factory/",
   sandboxImage: "unused",
+  messagePollMs: 10,
 };
 
 const submitWork = (
@@ -66,6 +67,18 @@ const requestChanges = (
   },
 });
 const write = (path: string, content: string) => ({ tool: "write_file", input: { path, content } });
+const bash = (command: string) => ({ tool: "bash", input: { command, timeout_seconds: null } });
+
+/** The text of every user message in a request. */
+function userTexts(request: ScriptedRequest): string {
+  return request.messages
+    .flatMap((message) =>
+      message.role === "user"
+        ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+        : [],
+    )
+    .join("\n");
+}
 
 describe("pipeline", () => {
   let fixture: GitFixture;
@@ -95,11 +108,11 @@ describe("pipeline", () => {
   });
 
   function deps(
-    script: (agent: AgentKind, run: number, request: ModelRequest) => ScriptedTurn[],
+    script: (agent: AgentKind, run: number, request: ScriptedRequest) => ScriptedTurn[],
   ): PipelineDeps & {
-    model: ScriptedModel;
+    models: ScriptedModel;
   } {
-    return { store, scm, sandboxes, config, model: new ScriptedModel(script) };
+    return { store, scm, sandboxes, config, models: new ScriptedModel(script) };
   }
 
   function submit(prompt: string, options = {}) {
@@ -149,7 +162,7 @@ describe("pipeline", () => {
     expect(pr.body).toContain("| `! grep -q broken greet.txt` | passed |");
 
     // The reviewer has a different model and never sees the author's conversation.
-    const reviewerRequest = d.model.requests.find((r) =>
+    const reviewerRequest = d.models.requests.find((r) =>
       r.tools.some((t) => t.name === "submit_review"),
     )!;
     expect(reviewerRequest.model).toBe("reviewer-model");
@@ -232,14 +245,14 @@ describe("pipeline", () => {
     });
 
     expect(await runTask(d, task.id)).toBe("completed");
-    expect(d.model.runsOf("author")).toBe(2);
-    expect(d.model.runsOf("reviewer")).toBe(2);
+    expect(d.models.runsOf("author")).toBe(2);
+    expect(d.models.runsOf("reviewer")).toBe(2);
 
     // The second author pass continues the author's own conversation and is told
     // about the finding, without the task being explained again.
-    const secondAuthor = d.model.startsOf("author")[1]!;
+    const secondAuthor = d.models.startsOf("author")[1]!;
     expect(secondAuthor.messages.length).toBeGreaterThan(1);
-    const prompt = d.model.promptsOf("author")[1]!;
+    const prompt = d.models.promptsOf("author")[1]!;
     expect(prompt).toContain("R1-F1 [major] Greeting lacks punctuation");
     expect(prompt).not.toContain("Task from the requester");
 
@@ -298,8 +311,8 @@ describe("pipeline", () => {
     expect(await runTask(d, task.id)).toBe("completed");
 
     // Accepting changes nothing, so no further agent runs were needed.
-    expect(d.model.runsOf("author")).toBe(2);
-    expect(d.model.runsOf("reviewer")).toBe(2);
+    expect(d.models.runsOf("author")).toBe(2);
+    expect(d.models.runsOf("reviewer")).toBe(2);
     const body = scm.pullRequests[0]!.input.body;
     expect(body).toContain("Escalated to the requester");
     expect(body).toContain("## Requester decisions");
@@ -343,7 +356,7 @@ describe("pipeline", () => {
     store.answer(task.id, { choice: "fix_all", text: "use hello" });
     expect(await runTask(d, task.id)).toBe("completed");
 
-    const prompt = d.model.promptsOf("author")[1]!;
+    const prompt = d.models.promptsOf("author")[1]!;
     expect(prompt).toContain("REQUESTER DECISION (binding): fix this.");
     expect(prompt).toContain("use hello");
 
@@ -386,10 +399,10 @@ describe("pipeline", () => {
       return [[approve()]];
     });
     expect(await runTask(d, task.id)).toBe("completed");
-    expect(d.model.runsOf("author")).toBe(2);
-    expect(d.model.runsOf("reviewer")).toBe(1);
+    expect(d.models.runsOf("author")).toBe(2);
+    expect(d.models.runsOf("reviewer")).toBe(1);
 
-    expect(d.model.promptsOf("author")[1]).toContain("some failed");
+    expect(d.models.promptsOf("author")[1]).toContain("some failed");
     const results = store.eventsOf(task.id, "verify.result").map((e) => e.payload.passed);
     expect(results).toEqual([false, true]);
     expect(scm.pullRequests[0]!.input.draft).toBe(false);
@@ -404,7 +417,7 @@ describe("pipeline", () => {
     );
     // Three author passes (one plus two fix attempts), then one review round, then escalation.
     expect(await runTask(d, task.id)).toBe("awaiting_input");
-    expect(d.model.runsOf("author")).toBe(3);
+    expect(d.models.runsOf("author")).toBe(3);
     const escalation = store.pendingInput(task.id)!;
     expect(escalation.question).toContain("Check fails");
 
@@ -426,7 +439,7 @@ describe("pipeline", () => {
       agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
     );
     expect(await runTask(d, task.id)).toBe("completed");
-    expect(d.model.runsOf("author")).toBe(1);
+    expect(d.models.runsOf("author")).toBe(1);
     expect(scm.pullRequests[0]!.input.draft).toBe(false);
     expect(scm.pullRequests[0]!.input.body).toContain("also fails on the base branch");
   });
@@ -488,7 +501,7 @@ describe("pipeline", () => {
     const d = deps(() => [[submitWork("Nothing to do")]]);
     expect(await runTask(d, task.id)).toBe("completed");
     expect(store.tasks.get(task.id)!.result).toMatchObject({ kind: "no_changes" });
-    expect(d.model.runsOf("reviewer")).toBe(0);
+    expect(d.models.runsOf("reviewer")).toBe(0);
     expect(scm.pullRequests).toHaveLength(0);
   });
 
@@ -549,16 +562,18 @@ describe("pipeline", () => {
       controller.abort("shutdown");
       return [[approve()]];
     });
-    // The review turn in flight finishes; the run stops at the next step boundary
-    // without touching the task's status.
+    // The review in flight is cut off; the run stops without touching the task's
+    // status, and the author's checkpointed work is kept.
     expect(await runTask(d, task.id, { signal: controller.signal })).toBe("interrupted");
-    expect(store.tasks.get(task.id)).toMatchObject({ status: "running", phase: "publish" });
+    expect(store.tasks.get(task.id)).toMatchObject({ status: "running", phase: "review" });
     expect(scm.pullRequests).toHaveLength(0);
 
-    // A different worker picks it up: new sandbox, same base commit, work restored.
-    const d2 = deps(() => []);
+    // A different worker picks it up: new sandbox, same base commit, work restored,
+    // and only the interrupted review runs again.
+    const d2 = deps(() => [[approve()]]);
     expect(await runTask(d2, task.id)).toBe("completed");
-    expect(d2.model.requests).toHaveLength(0);
+    expect(d2.models.runsOf("author")).toBe(0);
+    expect(d2.models.runsOf("reviewer")).toBe(1);
     expect(sandboxes.created).toHaveLength(2);
     expect(
       new TextDecoder().decode(
@@ -567,10 +582,125 @@ describe("pipeline", () => {
     ).toBe("hi\n");
   });
 
+  describe("messages while the task works", () => {
+    it("hands a message to the author mid-pass, in the same conversation", async () => {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      const d = deps((agent) => {
+        if (agent !== "author") return [[approve()]];
+        // The requester writes as soon as the author starts.
+        void store.postMessage(task.id, "Actually, make it say hey");
+        return [
+          // Long enough for the pipeline to notice the message before the next step.
+          [write("greet.txt", "hi\n"), bash("sleep 0.3")],
+          [write("greet.txt", "hey\n")],
+          [submitWork("Say hey")],
+        ];
+      });
+
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(d.models.runsOf("author")).toBe(1);
+      const requests = d.models.requests.filter((request) =>
+        request.tools.some((tool) => tool.name === "submit_work"),
+      );
+      expect(userTexts(requests[0]!)).not.toContain("make it say hey");
+      expect(userTexts(requests[1]!)).toContain("Actually, make it say hey");
+      expect(await readFromFixture(fixture, scm.published[0]!.input.branch, "greet.txt")).toBe(
+        "hey",
+      );
+
+      const state = parseState(store.tasks.get(task.id)!.state);
+      expect(state.steering).toMatchObject([
+        { turn: 1, text: "Actually, make it say hey", seen: true },
+      ]);
+      expect(state.turn).toBe(1);
+      const logs = store.eventsOf(task.id, "task.log").map((event) => event.payload.message);
+      expect(logs).toContain("The author has read your message.");
+      // The message is in the author's saved conversation, for later turns.
+      expect(JSON.stringify(await store.loadTranscript(task.id, "author"))).toContain(
+        "Actually, make it say hey",
+      );
+      // And the reviewer judged the change against it.
+      expect(d.models.promptsOf("reviewer")[0]).toContain("Actually, make it say hey");
+    });
+
+    it("puts a message sent before the run started into the author's first prompt", async () => {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      await store.postMessage(task.id, "Use lower case");
+      const d = deps((agent) =>
+        agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
+      );
+      expect(await runTask(d, task.id)).toBe("completed");
+      const prompt = d.models.promptsOf("author")[0]!;
+      expect(prompt).toContain("While this task was in progress, the requester wrote");
+      expect(prompt).toContain("Use lower case");
+      expect(parseState(store.tasks.get(task.id)!.state).steering[0]!.seen).toBe(true);
+    });
+
+    it("sends the change back to the author when a message arrives during review", async () => {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      const d = deps((agent, run) => {
+        if (agent === "author") {
+          return run === 1
+            ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]]
+            : [[write("greet.txt", "hi!\n")], [submitWork("Say hi!")]];
+        }
+        if (run === 1) void store.postMessage(task.id, "Add an exclamation mark");
+        return [[approve()]];
+      });
+
+      expect(await runTask(d, task.id)).toBe("completed");
+      // The approved change was not published as it was: the author went again,
+      // and the new pass was reviewed.
+      expect(d.models.runsOf("author")).toBe(2);
+      expect(d.models.runsOf("reviewer")).toBe(2);
+      const second = d.models.promptsOf("author")[1]!;
+      expect(second).toContain("After you submitted your last pass");
+      expect(second).toContain("Add an exclamation mark");
+      expect(d.models.promptsOf("reviewer")[1]).toContain(
+        "While the author worked, the requester added",
+      );
+      expect(scm.published).toHaveLength(1);
+      expect(await readFromFixture(fixture, scm.published[0]!.input.branch, "greet.txt")).toBe(
+        "hi!",
+      );
+      const state = parseState(store.tasks.get(task.id)!.state);
+      expect(state.turn).toBe(1);
+      expect(state.steering.every((entry) => entry.seen)).toBe(true);
+    });
+
+    it("requeues the task for a message that arrives as it finishes", async () => {
+      const task = submit("In PAY/greeter, change the greeting to say hi");
+      const d = deps((agent, run) => {
+        if (agent === "reviewer") return [[approve()]];
+        return run === 1
+          ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]]
+          : [[write("greet.txt", "hi there\n")], [submitWork("Say hi there")]];
+      });
+      // The message lands after the pipeline's last look, just before it completes.
+      const updateTask = store.updateTask.bind(store);
+      let sent = false;
+      store.updateTask = async (taskId, patch) => {
+        if (patch.status === "completed" && !sent) {
+          sent = true;
+          await store.postMessage(taskId, "Make it hi there");
+        }
+        return updateTask(taskId, patch);
+      };
+
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(store.requeuedForMessages).toBe(1);
+      // The next run takes it as the next turn.
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(d.models.promptsOf("author")[1]).toContain("Make it hi there");
+      expect(parseState(store.tasks.get(task.id)!.state).turn).toBe(2);
+      expect(store.requeuedForMessages).toBe(1);
+    });
+  });
+
   describe("conversation", () => {
     /** A first turn that changes the greeting and ends in pull request #1. */
     async function firstTurn(
-      later: (agent: AgentKind, run: number, request: ModelRequest) => ScriptedTurn[],
+      later: (agent: AgentKind, run: number, request: ScriptedRequest) => ScriptedTurn[],
     ) {
       const task = submit("In PAY/greeter, change the greeting to say hi");
       const d = deps((agent, run, request) => {
@@ -608,15 +738,15 @@ describe("pipeline", () => {
       });
 
       // The author continued its own conversation instead of starting over.
-      const second = d.model.startsOf("author")[1]!;
+      const second = d.models.startsOf("author")[1]!;
       expect(second.messages.length).toBeGreaterThan(1);
-      const prompt = d.model.promptsOf("author")[1]!;
+      const prompt = d.models.promptsOf("author")[1]!;
       expect(prompt).toContain("Make it say hi there instead");
       expect(prompt).toContain(`existing branch \`${branch}\``);
       expect(prompt).not.toContain("Task from the requester");
 
       // The reviewer is fresh, knows the conversation, and sees what this turn changed.
-      const review = d.model.promptsOf("reviewer")[1]!;
+      const review = d.models.promptsOf("reviewer")[1]!;
       expect(review).toContain("Make it say hi there instead");
       expect(review).toMatch(/<turn_diff>[\s\S]*-hi\n\+hi there[\s\S]*<\/turn_diff>/);
 
@@ -659,12 +789,12 @@ describe("pipeline", () => {
       await store.postMessage(task.id, "Fix the merge conflict with main");
       expect(await runTask(d, task.id)).toBe("completed");
 
-      const prompt = d.model.promptsOf("author")[1]!;
+      const prompt = d.models.promptsOf("author")[1]!;
       expect(prompt).toContain("conflict markers");
       expect(prompt).toContain("- greet.txt");
       // The unresolved pass was caught by the pipeline's own check, not by luck.
-      expect(d.model.runsOf("author")).toBe(3);
-      expect(d.model.promptsOf("author")[2]).toContain("some failed");
+      expect(d.models.runsOf("author")).toBe(3);
+      expect(d.models.promptsOf("author")[2]).toContain("some failed");
 
       // One merge commit on the same branch: the pull request is mergeable again.
       expect(scm.pullRequests).toHaveLength(1);
@@ -719,7 +849,7 @@ describe("pipeline", () => {
         number: 1,
         branch: "feature/hey",
       });
-      expect(d.model.promptsOf("author")[0]).toContain("existing branch `feature/hey`");
+      expect(d.models.promptsOf("author")[0]).toContain("existing branch `feature/hey`");
     });
 
     it("asks which pull request when the request speaks of one without naming it", async () => {
@@ -756,7 +886,7 @@ describe("pipeline", () => {
       const pending = store.pendingInput(task.id)!;
       expect(pending.kind).toBe("pr_confirmation");
       expect(pending.options.map((option) => option.id)).toEqual(["pr-2", "pr-1", "new"]);
-      expect(d.model.requests).toHaveLength(0);
+      expect(d.models.requests).toHaveLength(0);
 
       store.answer(task.id, { choice: "pr-1" });
       expect(await runTask(d, task.id)).toBe("completed");
@@ -797,7 +927,7 @@ describe("pipeline", () => {
 
       expect(scm.published).toHaveLength(1);
       expect(scm.comments).toHaveLength(0);
-      expect(d.model.runsOf("reviewer")).toBe(1);
+      expect(d.models.runsOf("reviewer")).toBe(1);
       expect(store.tasks.get(task.id)!.result).toMatchObject({ kind: "pull_request", number: 1 });
       expect(store.eventsOf(task.id, "task.completed")[1]!.payload).toMatchObject({
         summary: "Summary of Why hi",
@@ -814,7 +944,7 @@ describe("pipeline", () => {
       expect(scm.published[1]!.input.parents).toEqual([firstCommit, upstream]);
       expect(await readFromFixture(fixture, branch, "other.txt")).toBe("new upstream file");
       expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi");
-      expect(d.model.runsOf("reviewer")).toBe(1);
+      expect(d.models.runsOf("reviewer")).toBe(1);
       expect(scm.comments[0]!.body).toContain("there were no conflicts");
       expect(scm.comments[0]!.body).toContain("No review was needed");
     });
@@ -856,8 +986,8 @@ describe("pipeline", () => {
 
       await store.postMessage(task.id, "Add an exclamation mark");
       expect(await runTask(d, task.id)).toBe("completed");
-      expect(d.model.promptsOf("author")[1]).not.toContain("Could be capitalised");
-      expect(d.model.promptsOf("reviewer")[1]).not.toContain("Could be capitalised");
+      expect(d.models.promptsOf("author")[1]).not.toContain("Could be capitalised");
+      expect(d.models.promptsOf("reviewer")[1]).not.toContain("Could be capitalised");
       // It is still on record for the human reviewer.
       expect(scm.prUpdates[0]!.patch.body).toContain("Could be capitalised");
     });

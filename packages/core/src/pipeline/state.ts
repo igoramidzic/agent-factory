@@ -26,6 +26,8 @@ export const directiveSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("user_directed"), instructions: z.string().nullable() }),
   /** A new turn: the requester came back with a follow-up message. */
   z.object({ kind: z.literal("follow_up"), instructions: z.string() }),
+  /** The requester wrote while the turn was in progress, after the author's pass. */
+  z.object({ kind: z.literal("steer") }),
 ]);
 
 /**
@@ -89,6 +91,20 @@ export const pipelineStateSchema = z.object({
   lastMessageSeq: z.number().int().default(0),
   /** The requester's follow-up messages, oldest first. */
   followUps: z.array(z.object({ turn: z.number().int(), text: z.string() })).default([]),
+  /**
+   * Messages the requester sent while a turn was in progress, oldest first.
+   * `seen` once the author has read one, in its prompt or mid-run.
+   */
+  steering: z
+    .array(
+      z.object({
+        turn: z.number().int(),
+        seq: z.number().int(),
+        text: z.string(),
+        seen: z.boolean(),
+      }),
+    )
+    .default([]),
   /** What each finished turn produced, for the next turn's prompt and the PR. */
   history: z
     .array(
@@ -160,6 +176,7 @@ export function initialState(): PipelineState {
     turn: 1,
     lastMessageSeq: 0,
     followUps: [],
+    steering: [],
     history: [],
     turnStartRound: 0,
     checkpointTurn: 1,

@@ -1,19 +1,13 @@
 /**
  * The only place that knows which adapter implements which port. Adding a
  * provider means adding a case to one of these functions; nothing else changes.
+ * Model providers live in ./models.
  */
 
 import { readFileSync } from "node:fs";
-import type {
-  Env,
-  ModelProvider,
-  PipelineConfig,
-  SandboxProvider,
-  ScmProvider,
-  ScmRegistry,
-} from "@af/core";
-import { createAnthropicModel } from "@af/model-anthropic";
-import { cleanupOrphans, createDockerSandboxProvider } from "@af/sandbox-docker";
+import type { Env, PipelineConfig, SandboxProvider, ScmProvider, ScmRegistry } from "@af/core";
+import { createDockerSandboxProvider } from "@af/sandbox-docker";
+import { createFlySandboxProvider, parseMemoryMb } from "@af/sandbox-fly";
 import { createGitHubScm } from "@af/scm-github";
 
 function createGitHub(env: Env): ScmProvider {
@@ -66,42 +60,39 @@ export function createScmRegistry(env: Env): ScmRegistry {
   };
 }
 
-export function createModelProvider(env: Env): ModelProvider {
-  switch (env.AF_MODEL_PROVIDER) {
-    case "anthropic":
-      if (!env.ANTHROPIC_API_KEY)
-        throw new Error("AF_MODEL_PROVIDER=anthropic needs ANTHROPIC_API_KEY.");
-      return createAnthropicModel({ apiKey: env.ANTHROPIC_API_KEY });
-    default:
-      throw new Error(`Unknown model provider "${env.AF_MODEL_PROVIDER}". Known: anthropic.`);
-  }
-}
-
-export interface SandboxRuntime {
-  provider: SandboxProvider;
-  /** Removes sandboxes a crashed worker left behind. Returns how many. */
-  cleanup(): Promise<number>;
-}
-
-export function createSandboxRuntime(env: Env): SandboxRuntime {
+export function createSandboxProvider(env: Env): SandboxProvider {
   switch (env.AF_SANDBOX_PROVIDER) {
     case "docker":
-      return {
-        provider: createDockerSandboxProvider({
-          runtime: env.AF_SANDBOX_RUNTIME,
-          image: env.AF_SANDBOX_IMAGE,
-          network: env.AF_SANDBOX_NETWORK,
-          memory: env.AF_SANDBOX_MEMORY,
-          cpus: env.AF_SANDBOX_CPUS,
-        }),
-        cleanup: () =>
-          cleanupOrphans({
-            runtime: env.AF_SANDBOX_RUNTIME,
-            olderThanMs: env.AF_SANDBOX_ORPHAN_MINUTES * 60_000,
-          }),
-      };
+      return createDockerSandboxProvider({
+        runtime: env.AF_SANDBOX_RUNTIME,
+        image: env.AF_SANDBOX_IMAGE,
+        network: env.AF_SANDBOX_NETWORK,
+        memory: env.AF_SANDBOX_MEMORY,
+        cpus: env.AF_SANDBOX_CPUS,
+      });
+    case "fly": {
+      if (!env.FLY_API_TOKEN || !env.AF_SANDBOX_FLY_APP) {
+        throw new Error("AF_SANDBOX_PROVIDER=fly needs FLY_API_TOKEN and AF_SANDBOX_FLY_APP.");
+      }
+      const cpus = Number(env.AF_SANDBOX_CPUS);
+      if (!Number.isInteger(cpus) || cpus < 1) {
+        throw new Error(
+          `AF_SANDBOX_CPUS must be a whole number for Fly, got "${env.AF_SANDBOX_CPUS}".`,
+        );
+      }
+      return createFlySandboxProvider({
+        token: env.FLY_API_TOKEN,
+        app: env.AF_SANDBOX_FLY_APP,
+        image: env.AF_SANDBOX_IMAGE,
+        region: env.AF_SANDBOX_FLY_REGION || undefined,
+        cpuKind: env.AF_SANDBOX_FLY_CPU_KIND,
+        cpus,
+        memoryMb: parseMemoryMb(env.AF_SANDBOX_MEMORY),
+        apiUrl: env.AF_SANDBOX_FLY_API_URL,
+      });
+    }
     default:
-      throw new Error(`Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker.`);
+      throw new Error(`Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, fly.`);
   }
 }
 

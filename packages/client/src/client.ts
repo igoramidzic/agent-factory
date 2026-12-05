@@ -62,7 +62,10 @@ export interface AgentFactoryClient {
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
-  /** Follow-up message on a stopped task; starts a new turn on the same branch and PR. */
+  /**
+   * A message to a task. On a stopped task it starts a new turn on the same branch
+   * and PR; on a queued or running one it steers the turn in progress.
+   */
   sendMessage(id: string, request: SendMessageRequest): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
   /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */

@@ -230,6 +230,7 @@ export class PgStore implements TaskStore, DirectoryStore {
     return rows.map(mapEvent).map((event) => ({
       seq: event.seq,
       text: typeof event.payload.text === "string" ? event.payload.text : "",
+      steer: event.payload.steer === true,
       createdAt: event.createdAt,
     }));
   }
@@ -440,26 +441,51 @@ export class PgStore implements TaskStore, DirectoryStore {
   async postMessage(taskId: string, text: string): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      if (!["completed", "failed", "cancelled"].includes(task.status)) {
-        throw new StoreError(
-          "conflict",
-          `task ${taskId} is ${task.status}; it takes a message once it has stopped`,
-        );
+      if (task.status === "awaiting_input") {
+        throw new StoreError("conflict", `task ${taskId} is waiting for an answer to its question`);
+      }
+      if (task.cancel_requested) {
+        throw new StoreError("conflict", `task ${taskId} is being cancelled`);
+      }
+      if (task.status === "queued" || task.status === "running") {
+        // Guidance for the turn in progress. The worker picks it up while it runs;
+        // the row lock orders this against the run finishing, so a message that
+        // lands just after the last look is still found (see requeueForMessages).
+        await this.insertEvent(db, taskId, "user.message", { text, steer: true });
+        return mapTask(task);
       }
       await this.insertEvent(db, taskId, "user.message", { text });
       // The message and the requeue commit together: a worker can never pick the
       // task up without seeing what it was woken for.
-      const { rows } = await db.query<TaskRow>(
-        `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
-                          cancel_requested = false, attempts = 0,
-                          locked_by = NULL, lease_expires_at = NULL, updated_at = now()
-         WHERE id = $1 RETURNING *`,
-        [taskId],
-      );
-      await this.insertEvent(db, taskId, "task.status", { status: "queued" });
-      await this.notifyQueued(db);
-      return mapTask(rows[0]!);
+      return this.requeue(db, taskId);
     });
+  }
+
+  async requeueForMessages(taskId: string, afterSeq: number): Promise<boolean> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (task.status !== "completed" && task.status !== "failed") return false;
+      const { rows } = await db.query(
+        "SELECT 1 FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 LIMIT 1",
+        [taskId, afterSeq],
+      );
+      if (rows.length === 0) return false;
+      await this.requeue(db, taskId);
+      return true;
+    });
+  }
+
+  private async requeue(db: Queryable, taskId: string): Promise<Task> {
+    const { rows } = await db.query<TaskRow>(
+      `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
+                        cancel_requested = false, attempts = 0,
+                        locked_by = NULL, lease_expires_at = NULL, updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [taskId],
+    );
+    await this.insertEvent(db, taskId, "task.status", { status: "queued" });
+    await this.notifyQueued(db);
+    return mapTask(rows[0]!);
   }
 
   async requestCancel(taskId: string): Promise<Task> {

@@ -2,6 +2,7 @@
  * Sandbox port: an isolated, ephemeral machine where untrusted, model-directed
  * commands run. Five operations are enough for every provider surveyed in
  * docs/research.md (OCI containers, E2B, GKE Agent Sandbox, Cloud Run sandboxes).
+ * Every adapter runs the shared contract tests in `@af/core/testing/sandbox-contract`.
  */
 
 export interface ExecOptions {
@@ -42,4 +43,9 @@ export interface SandboxSpec {
 export interface SandboxProvider {
   readonly id: string;
   create(spec: SandboxSpec): Promise<Sandbox>;
+  /**
+   * Removes sandboxes created at least `olderThanMs` ago, which a crashed worker
+   * left behind. Returns how many were removed.
+   */
+  cleanup(olderThanMs: number): Promise<number>;
 }

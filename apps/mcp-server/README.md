@@ -42,7 +42,7 @@ If `AF_API_URL` / `AF_API_TOKEN` are not set, the server reads `~/.config/agent-
 | `get_task_events` | The event log after a sequence number.                                                |
 | `wait_for_task`   | Block until the task finishes or needs input, or a timeout (default 120 s, max 600).  |
 | `reply_to_task`   | Answer the pending question. The agent must ask the human, not answer for them.       |
-| `send_message`    | Follow-up on a stopped task: ask for changes; same branch and PR. Not while waiting.  |
+| `send_message`    | Steer a working task, or follow up on a stopped one (same branch and PR).             |
 | `cancel_task`     | Cancel a task.                                                                        |
 | `list_repos`      | The TLAs and repos the user may use.                                                  |
 

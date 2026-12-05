@@ -42,7 +42,7 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/Dockerfile
-      target: worker
+      target: worker-docker
     env_file: .env
     environment:
       DATABASE_URL: postgres://af:af@postgres:5432/agent_factory

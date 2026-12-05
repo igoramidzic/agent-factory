@@ -353,7 +353,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return detail((await store.getTask(task.id)) ?? task);
       });
 
-      // A follow-up: the next turn of the same task, with everything it already knows.
+      // A message to the task. Once it has stopped, the message starts its next turn,
+      // with everything it already knows. While it works, the message steers the
+      // turn in progress: the author reads it at its next step.
       api.post("/tasks/:id/messages", async (request) => {
         const task = await ownTask(request);
         const body = parse(sendMessageRequestSchema, request.body);
@@ -364,14 +366,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             "This task is waiting for an answer to its question. Reply to that first.",
           );
         }
-        if (task.status === "queued" || task.status === "running") {
-          throw new HttpError(
-            409,
-            "conflict",
-            "This task is still working. Send the message when it has finished, or cancel it first.",
-          );
+        if (task.cancelRequested) {
+          throw new HttpError(409, "conflict", "This task is being cancelled.");
         }
-        // The store checks again under a lock: two messages at once cannot both win.
+        // The store checks again under a lock, against the task as it is then.
         return detail(await store.postMessage(task.id, body.text));
       });
 

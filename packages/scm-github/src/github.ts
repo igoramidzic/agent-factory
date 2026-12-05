@@ -259,17 +259,25 @@ export function createGitHubScm(options: GitHubScmOptions): ScmProvider {
               sha: blobByPath.get(change.path) as string,
             },
       );
-      const createdTree = await octokit.request("POST /repos/{owner}/{repo}/git/trees", {
-        owner,
-        repo: repoName,
-        base_tree: base.data.tree.sha,
-        tree,
-      });
+      // No entries means the commit's tree is the base tree exactly, as when a turn
+      // undoes a branch's whole change. GitHub refuses a tree request with no
+      // entries ("Invalid tree info"), so the base tree is used as it is.
+      const treeSha =
+        tree.length === 0
+          ? base.data.tree.sha
+          : (
+              await octokit.request("POST /repos/{owner}/{repo}/git/trees", {
+                owner,
+                repo: repoName,
+                base_tree: base.data.tree.sha,
+                tree,
+              })
+            ).data.sha;
       const commit = await octokit.request("POST /repos/{owner}/{repo}/git/commits", {
         owner,
         repo: repoName,
         message: input.message,
-        tree: createdTree.data.sha,
+        tree: treeSha,
         parents: input.parents ?? [input.baseSha],
       });
 
@@ -317,7 +325,7 @@ export function createGitHubScm(options: GitHubScmOptions): ScmProvider {
           const sameParents =
             currentParents.length === input.parents.length &&
             currentParents.every((sha, i) => sha === input.parents?.[i]);
-          if (current.data.tree.sha === createdTree.data.sha && sameParents) {
+          if (current.data.tree.sha === treeSha && sameParents) {
             return { commitSha: current.data.sha };
           }
           throw new ScmError(

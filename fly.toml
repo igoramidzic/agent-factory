@@ -1,0 +1,63 @@
+# Fly.io deployment of the control plane: the API and the worker as two process
+# groups of one app, built from one image. Sandboxes are not here: they are
+# Machines in a second app on a private network of its own. See docs/fly.md.
+#
+# Secrets are not in this file. They are set with `fly secrets` (docs/fly.md).
+
+# App names are global on Fly. Change this one and AF_SANDBOX_FLY_APP below.
+app = "agent-factory"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/docker/Dockerfile"
+  # No container CLI and no root: the worker reaches sandboxes over the Fly API.
+  build-target = "worker"
+
+[processes]
+  api = "pnpm --filter @af/api start"
+  worker = "pnpm --filter @af/worker start"
+
+[env]
+  LOG_LEVEL = "info"
+  AF_API_HOST = "0.0.0.0"
+  AF_API_PORT = "8080"
+  AF_CONFIG_PATH = "/config/factory.yaml"
+  AF_SANDBOX_PROVIDER = "fly"
+  AF_SANDBOX_FLY_APP = "agent-factory-sandboxes"
+  AF_SANDBOX_FLY_REGION = "iad"
+  AF_SANDBOX_IMAGE = "docker.io/library/node:24-bookworm"
+  AF_SANDBOX_MEMORY = "2g"
+  AF_SANDBOX_CPUS = "2"
+
+# The catalog names real people, so it is not in the image or the repository. It is
+# a secret holding the base64 of config/factory.yaml, written to a file at boot.
+[[files]]
+  guest_path = "/config/factory.yaml"
+  secret_name = "AF_CATALOG"
+  processes = ["api"]
+
+[http_service]
+  processes = ["api"]
+  internal_port = 8080
+  force_https = true
+  # Always on: clients hold event streams open and submit at any time.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "30s"
+
+[[vm]]
+  processes = ["api"]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+[[vm]]
+  processes = ["worker"]
+  size = "shared-cpu-1x"
+  memory = "1gb"

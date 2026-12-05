@@ -214,6 +214,10 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       }
       return sandbox;
     },
+
+    cleanup(olderThanMs: number): Promise<number> {
+      return cleanupOrphans({ runtime, olderThanMs, spawn });
+    },
   };
 }
 

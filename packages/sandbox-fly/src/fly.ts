@@ -1,0 +1,556 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { posix } from "node:path";
+import type { ExecOptions, ExecResult, Sandbox, SandboxProvider, SandboxSpec } from "@af/core";
+
+export type FlySandboxOptions = {
+  /** A Fly API token that may manage Machines in `app`. Sent only to `apiUrl`. */
+  token: string;
+  /** The Fly app that holds sandbox Machines. It should hold nothing else. */
+  app: string;
+  /** Default image when SandboxSpec.image is not set. */
+  image: string;
+  /** Fly region code. Without it Fly picks the region nearest the caller. */
+  region?: string;
+  cpuKind?: "shared" | "performance";
+  cpus?: number;
+  memoryMb?: number;
+  workdir?: string;
+  apiUrl?: string;
+  /** Per-stream cap on command output; the tail is kept. */
+  maxOutputBytes?: number;
+  /** How long one request waits for a running command before asking again. */
+  pollMs?: number;
+  /** How long a new Machine may take to start, image pull included. */
+  startTimeoutMs?: number;
+  /** Test seams. */
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+};
+
+export class SandboxRuntimeError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "SandboxRuntimeError";
+  }
+}
+
+const HELPER_SOURCE = readFileSync(new URL("./helper.sh", import.meta.url));
+const HELPER_PATH = "/usr/local/lib/af-sandbox.sh";
+const FACTORY_KEY = "agent_factory";
+const CREATED_KEY = "agent_factory_created_at";
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MIN_PIECE_BYTES = 16 * 1024;
+const MAX_ATTEMPTS = 6;
+
+/** "3g", "512m" or a plain number of megabytes, rounded up to what Fly accepts. */
+export function parseMemoryMb(value: string): number {
+  const match = /^(\d+(?:\.\d+)?)\s*([gm])?b?$/i.exec(value.trim());
+  if (!match) throw new Error(`Cannot read "${value}" as a memory size. Examples: 3g, 512m.`);
+  const megabytes = Number(match[1]) * (match[2]?.toLowerCase() === "g" ? 1024 : 1);
+  return Math.max(256, Math.ceil(megabytes / 256) * 256);
+}
+
+function base64(data: string | Uint8Array): string {
+  return Buffer.from(data).toString("base64");
+}
+
+class FlyApiError extends Error {
+  constructor(
+    readonly httpStatus: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+interface ExecResponse {
+  stdout?: string;
+  stderr?: string;
+  exit_code?: number;
+}
+
+interface MachineSummary {
+  id: string;
+  config?: { metadata?: Record<string, string> };
+}
+
+interface JobReport {
+  done: boolean;
+  exitCode: number;
+  stdoutBytes: number;
+  stderrBytes: number;
+  /** Present when the output was small enough to come back with the report. */
+  inline?: { stdout: Buffer; stderr: Buffer };
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+}
+
+export function createFlySandboxProvider(options: FlySandboxOptions): SandboxProvider {
+  const doFetch = options.fetch ?? fetch;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const apiUrl = (options.apiUrl ?? "https://api.machines.dev").replace(/\/+$/, "");
+  const machinesUrl = `${apiUrl}/v1/apps/${encodeURIComponent(options.app)}/machines`;
+  const workdir = posix.resolve("/", options.workdir ?? "/workspace");
+  const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
+  const pollMs = options.pollMs ?? 45_000;
+  const startTimeoutMs = options.startTimeoutMs ?? 5 * 60_000;
+  // Fly does not document its request and response size limits, only that it answers
+  // 413 beyond them. These start at a size that works and shrink when it says so.
+  let readPieceBytes = 512 * 1024;
+  let writePieceBytes = 256 * 1024;
+
+  /**
+   * One API call. Requests Fly refused before acting on them (429) and transient
+   * failures are retried; every helper command is safe to repeat.
+   */
+  async function api<T>(
+    method: string,
+    url: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      let response: Response;
+      try {
+        response = await doFetch(url, {
+          method,
+          headers: {
+            authorization: `Bearer ${options.token}`,
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal,
+        });
+      } catch (error) {
+        if (signal?.aborted || isAbort(error)) throw error;
+        if (attempt >= MAX_ATTEMPTS) {
+          throw new SandboxRuntimeError(`Fly API request failed: ${method} ${url}`, {
+            cause: error,
+          });
+        }
+        await sleep(500 * 2 ** (attempt - 1));
+        continue;
+      }
+      const text = await response.text();
+      if (response.ok) return (text ? JSON.parse(text) : {}) as T;
+
+      let detail: { error?: string; status?: string } = {};
+      try {
+        detail = JSON.parse(text) as typeof detail;
+      } catch {
+        // Not JSON: the raw text is the message.
+      }
+      const retryable = response.status === 429 || response.status >= 500;
+      if (retryable && attempt < MAX_ATTEMPTS) {
+        const retryAfter = Number(response.headers.get("retry-after"));
+        await sleep(
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter * 1000
+            : 500 * 2 ** (attempt - 1),
+        );
+        continue;
+      }
+      throw new FlyApiError(
+        response.status,
+        detail.status,
+        detail.error ?? (text.trim() || `HTTP ${response.status}`),
+      );
+    }
+  }
+
+  function describe(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+  }
+
+  async function destroyMachine(id: string): Promise<void> {
+    try {
+      await api("DELETE", `${machinesUrl}/${id}?force=true`);
+    } catch (error) {
+      if (error instanceof FlyApiError && error.httpStatus === 404) return;
+      throw new SandboxRuntimeError(`Could not destroy sandbox ${id}: ${describe(error)}`, {
+        cause: error,
+      });
+    }
+  }
+
+  function makeSandbox(machineId: string): Sandbox {
+    const resolvePath = (path: string): string => posix.resolve(workdir, path);
+    const execUrl = `${machinesUrl}/${machineId}/exec`;
+    /** Finished jobs whose files the next start removes, saving a request each. */
+    let finished: string[] = [];
+    let destroyed: Promise<void> | undefined;
+
+    /** Runs the helper inside the Machine. Rejects unless it exits 0. */
+    async function helper(
+      args: (string | number)[],
+      input: { stdin?: string; signal?: AbortSignal; waitMs?: number } = {},
+    ): Promise<string> {
+      let response: ExecResponse;
+      try {
+        response = await api<ExecResponse>(
+          "POST",
+          execUrl,
+          {
+            command: ["/bin/bash", HELPER_PATH, ...args.map(String)],
+            ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+            // The helper returns by itself after `waitMs`; this is only the backstop.
+            timeout: Math.min(600, Math.ceil((input.waitMs ?? 0) / 1000) + 60),
+          },
+          input.signal,
+        );
+      } catch (error) {
+        if (error instanceof FlyApiError && error.httpStatus !== 413) {
+          throw new SandboxRuntimeError(
+            `Sandbox ${machineId} did not run "${String(args[0])}": ${error.message}`,
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+      if (response.exit_code !== 0) {
+        throw new SandboxRuntimeError(
+          (response.stderr ?? "").trim() ||
+            `helper "${String(args[0])}" exited with ${response.exit_code}`,
+        );
+      }
+      return response.stdout ?? "";
+    }
+
+    function isTooLarge(error: unknown): boolean {
+      return error instanceof FlyApiError && error.httpStatus === 413;
+    }
+
+    function parseReport(output: string): JobReport {
+      const lines = output.split("\n");
+      const head = (lines[0] ?? "").split(" ");
+      if (head[0] === "running")
+        return { done: false, exitCode: 0, stdoutBytes: 0, stderrBytes: 0 };
+      if (head[0] !== "exit" || head.length !== 4) {
+        throw new SandboxRuntimeError(
+          `Unexpected reply from sandbox ${machineId}: ${output.slice(0, 200)}`,
+        );
+      }
+      const report: JobReport = {
+        done: true,
+        exitCode: Number(head[1]),
+        stdoutBytes: Number(head[2]),
+        stderrBytes: Number(head[3]),
+      };
+      if (lines.length >= 3) {
+        report.inline = {
+          stdout: Buffer.from(lines[1] ?? "", "base64"),
+          stderr: Buffer.from(lines[2] ?? "", "base64"),
+        };
+      }
+      return report;
+    }
+
+    /** Asks for the job's state, waiting up to `waitMs` for it to finish. */
+    async function poll(jobId: string, waitMs: number, signal?: AbortSignal): Promise<JobReport> {
+      for (;;) {
+        try {
+          const tenths = Math.max(1, Math.ceil(waitMs / 100));
+          return parseReport(
+            await helper(["wait", jobId, tenths, Math.floor(readPieceBytes / 2)], {
+              signal,
+              waitMs,
+            }),
+          );
+        } catch (error) {
+          if (!isTooLarge(error) || readPieceBytes <= MIN_PIECE_BYTES) throw error;
+          readPieceBytes = Math.floor(readPieceBytes / 2);
+        }
+      }
+    }
+
+    /** The last `maxOutputBytes` of one of a finished job's output streams. */
+    async function readStream(jobId: string, stream: "out" | "err", size: number): Promise<Buffer> {
+      const chunks: Buffer[] = [];
+      let offset = Math.max(0, size - maxOutputBytes);
+      while (offset < size) {
+        try {
+          const length = Math.min(readPieceBytes, size - offset);
+          const piece = Buffer.from(
+            await helper(["read", jobId, stream, offset, length]),
+            "base64",
+          );
+          if (piece.length === 0) break;
+          chunks.push(piece);
+          offset += piece.length;
+        } catch (error) {
+          if (!isTooLarge(error) || readPieceBytes <= MIN_PIECE_BYTES) throw error;
+          readPieceBytes = Math.floor(readPieceBytes / 2);
+        }
+      }
+      return Buffer.concat(chunks);
+    }
+
+    return {
+      id: machineId,
+      workdir,
+
+      async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
+        const env = execOptions.env ?? {};
+        for (const key of Object.keys(env)) {
+          if (!ENV_NAME.test(key))
+            throw new SandboxRuntimeError(`Invalid environment variable name "${key}".`);
+        }
+        const signal = execOptions.signal;
+        if (signal?.aborted) return { exitCode: 130, stdout: "", stderr: "", timedOut: false };
+
+        const jobId = randomUUID();
+        const deadline =
+          execOptions.timeoutMs === undefined
+            ? Number.POSITIVE_INFINITY
+            : Date.now() + execOptions.timeoutMs;
+        const window = (): number => Math.max(100, Math.min(pollMs, deadline - Date.now()));
+        // The job description travels on stdin: Fly's exec has no per-command
+        // environment, and argv would show the values to every process in the sandbox.
+        const description =
+          [
+            base64(command),
+            base64(resolvePath(execOptions.cwd ?? ".")),
+            execOptions.stdin === undefined ? "-" : base64(execOptions.stdin),
+            ...Object.entries(env).map(([key, value]) => `${key} ${base64(value)}`),
+          ].join("\n") + "\n";
+
+        let timedOut = false;
+        let aborted = false;
+        let report: JobReport | undefined;
+        try {
+          const purge = finished;
+          const waitMs = window();
+          let output: string;
+          try {
+            output = await helper(
+              [
+                "start",
+                jobId,
+                Math.ceil(waitMs / 100),
+                Math.floor(readPieceBytes / 2),
+                purge.length > 0 ? purge.join(",") : "-",
+              ],
+              { stdin: description, signal, waitMs },
+            );
+          } catch (error) {
+            // The reply was too big to return; the job itself is unaffected.
+            if (!isTooLarge(error)) throw error;
+            output = "running";
+          }
+          finished = finished.filter((id) => !purge.includes(id));
+          report = parseReport(output);
+          while (!report.done) {
+            if (signal?.aborted) {
+              aborted = true;
+              break;
+            }
+            if (Date.now() >= deadline) {
+              timedOut = true;
+              break;
+            }
+            report = await poll(jobId, window(), signal);
+          }
+        } catch (error) {
+          if (!signal?.aborted) throw error;
+          aborted = true;
+        }
+
+        if (timedOut || aborted) {
+          // Stop the whole process tree, then collect what the command printed.
+          await helper(["kill", jobId]);
+          report = await poll(jobId, 3000);
+        }
+        finished.push(jobId);
+        if (!report?.done) {
+          return {
+            exitCode: timedOut ? 124 : 130,
+            stdout: "",
+            stderr: `The command could not be stopped in sandbox ${machineId}.`,
+            timedOut,
+          };
+        }
+        const stdout =
+          report.inline?.stdout ?? (await readStream(jobId, "out", report.stdoutBytes));
+        const stderr =
+          report.inline?.stderr ?? (await readStream(jobId, "err", report.stderrBytes));
+        return {
+          exitCode: timedOut ? 124 : aborted ? 130 : report.exitCode,
+          stdout: stdout.subarray(Math.max(0, stdout.length - maxOutputBytes)).toString("utf8"),
+          stderr: stderr.subarray(Math.max(0, stderr.length - maxOutputBytes)).toString("utf8"),
+          timedOut,
+        };
+      },
+
+      async readFile(path: string): Promise<Uint8Array> {
+        const absolute = resolvePath(path);
+        const chunks: Buffer[] = [];
+        let offset = 0;
+        let size = Number.POSITIVE_INFINITY;
+        while (offset < size) {
+          let output: string;
+          try {
+            output = await helper(["get", absolute, offset, readPieceBytes]);
+          } catch (error) {
+            if (isTooLarge(error) && readPieceBytes > MIN_PIECE_BYTES) {
+              readPieceBytes = Math.floor(readPieceBytes / 2);
+              continue;
+            }
+            throw new SandboxRuntimeError(
+              `Cannot read ${absolute} in sandbox ${machineId}: ${describe(error)}`,
+              { cause: error },
+            );
+          }
+          const [head = "", data = ""] = output.split("\n");
+          size = Number(head.replace(/^size /, ""));
+          const piece = Buffer.from(data, "base64");
+          if (!Number.isFinite(size) || (piece.length === 0 && offset < size)) {
+            throw new SandboxRuntimeError(
+              `Cannot read ${absolute} in sandbox ${machineId}: unexpected reply.`,
+            );
+          }
+          chunks.push(piece);
+          offset += piece.length;
+        }
+        return new Uint8Array(Buffer.concat(chunks));
+      },
+
+      async writeFile(path: string, data: string | Uint8Array): Promise<void> {
+        const absolute = resolvePath(path);
+        const bytes = Buffer.from(data);
+        let offset = 0;
+        do {
+          const piece = bytes.subarray(offset, offset + writePieceBytes);
+          try {
+            await helper(["put", absolute, offset], { stdin: piece.toString("base64") });
+          } catch (error) {
+            if (isTooLarge(error) && writePieceBytes > MIN_PIECE_BYTES) {
+              writePieceBytes = Math.floor(writePieceBytes / 2);
+              continue;
+            }
+            throw new SandboxRuntimeError(
+              `Cannot write ${absolute} in sandbox ${machineId}: ${describe(error)}`,
+              { cause: error },
+            );
+          }
+          offset += piece.length;
+        } while (offset < bytes.length);
+      },
+
+      destroy(): Promise<void> {
+        destroyed ??= destroyMachine(machineId);
+        return destroyed;
+      },
+    };
+  }
+
+  async function waitUntilStarted(machineId: string): Promise<void> {
+    const deadline = Date.now() + startTimeoutMs;
+    for (;;) {
+      try {
+        await api("GET", `${machinesUrl}/${machineId}/wait?state=started&timeout=60`);
+        return;
+      } catch (error) {
+        // 408: not started within this request's window. Anything else is final.
+        const waiting = error instanceof FlyApiError && error.httpStatus === 408;
+        if (!waiting || Date.now() >= deadline) throw error;
+      }
+    }
+  }
+
+  return {
+    id: "fly",
+
+    async create(spec: SandboxSpec): Promise<Sandbox> {
+      const metadata: Record<string, string> = {};
+      for (const [key, value] of Object.entries(spec.labels ?? {})) {
+        if (key !== "" && key !== FACTORY_KEY && key !== CREATED_KEY) metadata[key] = value;
+      }
+      metadata[FACTORY_KEY] = "1";
+      metadata[CREATED_KEY] = String(Date.now());
+
+      let machine: { id: string };
+      try {
+        machine = await api<{ id: string }>("POST", machinesUrl, {
+          name: `af-sbx-${randomUUID().replaceAll("-", "").slice(0, 16)}`,
+          ...(options.region ? { region: options.region } : {}),
+          config: {
+            image: spec.image ?? options.image,
+            // Deliberately no env, no services and no volumes: nothing from the worker
+            // reaches the sandbox except the commands it is asked to run.
+            init: { exec: ["sleep", "infinity"] },
+            guest: {
+              cpu_kind: options.cpuKind ?? "shared",
+              cpus: options.cpus ?? 2,
+              memory_mb: options.memoryMb ?? 2048,
+            },
+            restart: { policy: "no" },
+            auto_destroy: true,
+            metadata,
+            files: [
+              { guest_path: HELPER_PATH, raw_value: HELPER_SOURCE.toString("base64"), mode: 0o755 },
+            ],
+          },
+        });
+      } catch (error) {
+        throw new SandboxRuntimeError(`Fly could not create a sandbox: ${describe(error)}`, {
+          cause: error,
+        });
+      }
+
+      const sandbox = makeSandbox(machine.id);
+      try {
+        await waitUntilStarted(machine.id);
+        await api("POST", `${machinesUrl}/${machine.id}/exec`, {
+          command: ["/bin/bash", HELPER_PATH, "prepare", workdir],
+          timeout: 60,
+        }).then((result) => {
+          const { exit_code, stderr } = result as ExecResponse;
+          if (exit_code !== 0) throw new Error((stderr ?? "").trim() || `exit code ${exit_code}`);
+        });
+      } catch (error) {
+        await sandbox.destroy().catch(() => undefined);
+        throw new SandboxRuntimeError(
+          `Could not prepare sandbox ${machine.id}: ${describe(error)}`,
+          { cause: error },
+        );
+      }
+      return sandbox;
+    },
+
+    async cleanup(olderThanMs: number): Promise<number> {
+      let machines: MachineSummary[];
+      try {
+        machines = await api<MachineSummary[]>("GET", `${machinesUrl}?metadata.${FACTORY_KEY}=1`);
+      } catch (error) {
+        throw new SandboxRuntimeError(`Could not list Fly sandboxes: ${describe(error)}`, {
+          cause: error,
+        });
+      }
+      let removed = 0;
+      for (const machine of machines) {
+        // The filter is repeated here so that a server that ignored it cannot make
+        // this delete Machines the factory did not create.
+        if (machine.config?.metadata?.[FACTORY_KEY] !== "1") continue;
+        const createdAt = Number(machine.config.metadata[CREATED_KEY]);
+        // A sandbox without a usable timestamp cannot be proven young, so it is treated as old.
+        const age =
+          Number.isFinite(createdAt) && createdAt > 0
+            ? Date.now() - createdAt
+            : Number.POSITIVE_INFINITY;
+        if (age < olderThanMs) continue;
+        try {
+          await destroyMachine(machine.id);
+          removed++;
+        } catch {
+          // Left for the next sweep.
+        }
+      }
+      return removed;
+    },
+  };
+}

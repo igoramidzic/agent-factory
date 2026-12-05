@@ -3,12 +3,8 @@ import { hostname } from "node:os";
 import { errorMessage, loadDotEnv, loadEnv, runTask, type PipelineDeps } from "@af/core";
 import { PgStore, createPool } from "@af/db";
 import pino from "pino";
-import {
-  createModelProvider,
-  createSandboxRuntime,
-  createScmRegistry,
-  pipelineConfig,
-} from "./providers";
+import { createModelRegistry } from "./models";
+import { createSandboxProvider, createScmRegistry, pipelineConfig } from "./providers";
 import { Worker } from "./worker";
 
 loadDotEnv();
@@ -16,13 +12,18 @@ const env = loadEnv();
 const log = pino({ level: env.LOG_LEVEL });
 const pool = createPool(env.DATABASE_URL);
 const store = new PgStore(pool);
-const sandbox = createSandboxRuntime(env);
+const sandboxes = createSandboxProvider(env);
+const models = createModelRegistry(env);
+// Fail at start, not on the first task, if a configured model has no provider or key.
+for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL, env.AF_RESOLVER_MODEL])) {
+  models.languageModel(name);
+}
 
 const deps: PipelineDeps = {
   store,
   scm: createScmRegistry(env),
-  model: createModelProvider(env),
-  sandboxes: sandbox.provider,
+  models,
+  sandboxes,
   config: pipelineConfig(env),
 };
 
@@ -39,7 +40,7 @@ const worker = new Worker({
 
 const sweep = async () => {
   try {
-    const removed = await sandbox.cleanup();
+    const removed = await sandboxes.cleanup(env.AF_SANDBOX_ORPHAN_MINUTES * 60_000);
     if (removed > 0) log.warn({ removed }, "removed orphaned sandboxes");
   } catch (error) {
     log.warn({ error: errorMessage(error) }, "sandbox cleanup failed");
@@ -53,8 +54,8 @@ log.info(
   {
     workerId,
     concurrency: env.AF_WORKER_CONCURRENCY,
-    model: env.AF_MODEL_PROVIDER,
-    sandbox: `${env.AF_SANDBOX_PROVIDER}/${env.AF_SANDBOX_RUNTIME}`,
+    models: { author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL },
+    sandbox: sandboxes.id,
   },
   "worker started",
 );

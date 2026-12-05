@@ -16,12 +16,12 @@ import {
 import type { CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
 import { UsageError } from "./errors";
-import { chatLoop } from "./chat";
 import { followUpHint, replyHint } from "./hints";
 import { resolveTaskId } from "./ids";
 import { parseReply } from "./reply";
-import { resumeTask } from "./resume";
-import { createTerminal, readLine } from "./terminal";
+import { createPromptIo } from "./prompt";
+import { runSession, type StartWith } from "./session";
+import { createTerminal } from "./terminal";
 import { promptForReply, watchTask } from "./watch";
 
 function parseInteger(min: number, max: number) {
@@ -34,10 +34,14 @@ function parseInteger(min: number, max: number) {
   };
 }
 
-const chatIo = (term: ReturnType<typeof createTerminal>) => ({
-  readLine,
-  write: (text: string) => term.out(text),
-});
+/** The interactive chat, in this terminal. */
+async function chat(client: AgentFactoryClient, start: StartWith): Promise<void> {
+  const term = createTerminal({ time: true });
+  await runSession(
+    { client, ctx: term.ctx, io: createPromptIo((text) => term.ctx.style.dim(text)) },
+    start,
+  );
+}
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
@@ -65,9 +69,22 @@ async function withSigint<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T
 
 export function buildProgram(): Command {
   const program = new Command("af")
-    .description("Agent Factory: submit coding tasks to background agents and follow them.")
+    .description(
+      "Agent Factory: submit coding tasks to background agents and follow them. Run `af` alone for a chat.",
+    )
     .showHelpAfterError()
-    .exitOverride();
+    .exitOverride()
+    .usage("[options] [command]")
+    .argument("[command]")
+    .action(async (unknown: string | undefined) => {
+      if (unknown) throw new UsageError(`Unknown command "${unknown}". See af --help.`);
+      // Bare `af`: the chat, where a typed line starts, steers or answers a task.
+      if (!createTerminal({ time: false }).interactive) {
+        program.outputHelp();
+        return;
+      }
+      await chat(await connect(), { kind: "none" });
+    });
 
   program
     .command("login")
@@ -135,6 +152,7 @@ export function buildProgram(): Command {
         },
       ) => {
         const client = await connect();
+        const term = createTerminal({ time: true });
         const request: CreateTaskRequest = {
           prompt: text.join(" "),
           ...(opts.tla ? { tla: opts.tla } : {}),
@@ -143,16 +161,13 @@ export function buildProgram(): Command {
           ...(opts.maxRounds ? { maxReviewRounds: opts.maxRounds } : {}),
           ...(opts.pr ? { pr: opts.pr } : {}),
         };
+        if (opts.watch && term.interactive) {
+          await chat(client, { kind: "submit", request });
+          return;
+        }
         const task = await client.createTask(request);
         console.log(`Task ${task.id}`);
         if (!opts.watch) return;
-        const term = createTerminal({ time: true });
-        if (term.interactive) {
-          await withSigint((signal) =>
-            chatLoop({ client, taskId: task.id, ctx: term.ctx, io: chatIo(term), signal }),
-          );
-          return;
-        }
         await withSigint((signal) => watchTask(client, task.id, term, { fromStart: true, signal }));
       },
     );
@@ -168,12 +183,18 @@ export function buildProgram(): Command {
         throw new UsageError("`af resume` needs a task id when there is no terminal to ask on.");
       }
       const client = await connect();
-      await withSigint((signal) => resumeTask({ client, term, io: chatIo(term), signal, idArg }));
+      if (!idArg) return chat(client, { kind: "pick" });
+      const id = await resolveTaskId(client, idArg);
+      if (term.interactive) return chat(client, { kind: "open", taskId: id });
+      // Nothing to type into: behave like `af watch`.
+      await withSigint((signal) => watchTask(client, id, term, { fromStart: false, signal }));
     });
 
   program
     .command("send")
-    .description("Send a follow-up message to a stopped task and follow it")
+    .description(
+      "Send a message to a task and follow it: steers it while it works, or starts its next turn once it has stopped",
+    )
     .argument("<id>", "task id or unique prefix")
     .argument("<text...>", "your message")
     .option("--no-watch", "send and return")
@@ -182,8 +203,13 @@ export function buildProgram(): Command {
       const id = await resolveTaskId(client, idArg);
       const message = text.join(" ");
       const lastSeq = (await listAllEvents(client, id)).at(-1)?.seq ?? 0;
+      const before = await client.getTask(id);
       const task = await client.sendMessage(id, { text: message });
-      console.log(`Sent. Task ${id.slice(0, 8)} is now ${task.status}.`);
+      console.log(
+        before.status === "queued" || before.status === "running"
+          ? `Sent. Task ${id.slice(0, 8)} is still working; the author reads your message at its next step.`
+          : `Sent. Task ${id.slice(0, 8)} is now ${task.status}.`,
+      );
       if (!opts.watch) return;
       const term = createTerminal({ time: true });
       await withSigint((signal) =>

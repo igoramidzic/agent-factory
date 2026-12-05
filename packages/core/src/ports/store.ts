@@ -66,8 +66,15 @@ export interface PipelineStore {
   /** Repos in TLAs this user may submit tasks against. */
   listReposForUser(userId: string): Promise<Repo[]>;
 
-  /** The requester's follow-up messages (`user.message` events) with `seq > afterSeq`, oldest first. */
+  /** The requester's messages after the first (`user.message` events) with `seq > afterSeq`, oldest first. */
   listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]>;
+  /**
+   * Called when a run has stopped: if the task is completed or failed and has
+   * messages with `seq > afterSeq` (sent while it was still working, after the
+   * pipeline last looked), put it back in the queue so they are not left unread.
+   * Returns whether it was requeued.
+   */
+  requeueForMessages(taskId: string, afterSeq: number): Promise<boolean>;
 
   /**
    * An agent's conversation, kept so a later pass or a later turn continues it
@@ -80,6 +87,8 @@ export interface PipelineStore {
 export interface UserMessage {
   seq: number;
   text: string;
+  /** True when it was sent while the task was still working: guidance for the current turn. */
+  steer: boolean;
   createdAt: Date;
 }
 
@@ -134,11 +143,13 @@ export interface TaskStore extends PipelineStore {
    */
   answerInput(taskId: string, inputId: string, answer: InputAnswer): Promise<InputRequest>;
   /**
-   * A follow-up from the requester on a task that has stopped (completed, failed
-   * or cancelled). Atomically: append `user.message`, clear the error and any
-   * cancel request, and put the task back in the queue. The pipeline starts a new
-   * turn from it. Throws StoreError("conflict") while the task is queued, running
-   * or waiting for an answer.
+   * A message from the requester. On a task that has stopped (completed, failed or
+   * cancelled), atomically: append `user.message`, clear the error and any cancel
+   * request, and put the task back in the queue; the pipeline starts a new turn
+   * from it. On a queued or running task: append `user.message` with `steer: true`
+   * and leave the task as it is; the pipeline hands it to the current turn.
+   * Throws StoreError("conflict") while the task waits for an answer or is being
+   * cancelled.
    */
   postMessage(taskId: string, text: string): Promise<Task>;
   /**

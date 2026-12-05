@@ -53,7 +53,7 @@ Everything below was decided without asking.
 
 **Decision.** The conversation with the model happens in the worker process. The sandbox receives shell commands and file reads and writes.
 
-**Why.** The model key and the conversation never enter the place where untrusted repository code runs. The same loop works with any sandbox provider, and swapping the model means swapping one adapter rather than a harness installed inside an image.
+**Why.** The model key and the conversation never enter the place where untrusted repository code runs. The same loop works with any sandbox provider, and the model is a configuration value rather than a harness installed inside an image (see decision 27).
 
 **Trade-off.** Every tool call is a round trip from worker to container. Running a ready-made agent harness inside the sandbox would give its built-in tools for free, at the cost of putting credentials next to untrusted code and tying the factory to one vendor's harness.
 
@@ -102,7 +102,7 @@ Everything below was decided without asking.
 
 ### 11. Author and reviewer models are configured separately
 
-**Decision.** Both default to `claude-opus-5-5`. `AF_AUTHOR_MODEL` and `AF_REVIEWER_MODEL` set them globally, and `authorModel` and `reviewerModel` set them per TLA.
+**Decision.** Both default to `claude-opus-5-5`. `AF_AUTHOR_MODEL` and `AF_REVIEWER_MODEL` set them globally, and `authorModel` and `reviewerModel` set them per TLA. A name may carry its provider (`google:gemini-3-pro`), so author and reviewer can be on different vendors.
 
 **Why.** A reviewer on a different model shares fewer blind spots with the author, and some TLAs will want that. It is a cost and preference choice per unit, so it is configuration.
 
@@ -152,19 +152,20 @@ Everything below was decided without asking.
 
 ## Model adapter
 
-### 18. Anthropic adapter choices
+### 18. Model calls go through the Vercel AI SDK; provider defaults live in the worker
 
 **Decision.**
 
-- Requests are streamed and collected with `finalMessage()`, so long turns do not hit HTTP timeouts.
-- Thinking is left adaptive (the current models reject an explicit budget); depth is set with the effort parameter (`AF_MODEL_EFFORT`, default `high`).
-- Tool choice is never forced, because current models reject forced tool use. The agent loop steers through the prompt, checks that the finish tool was called, and nudges up to twice if it was not.
-- Tools are declared strict. JSON Schema keywords that strict mode does not support (numeric and length bounds, patterns) are stripped before sending and enforced client-side by validating every tool input against its zod schema.
-- Tool inputs stream eagerly, so large file bodies arrive as they are generated; a response whose stream cannot be parsed is re-issued a bounded number of times.
-- Prompt caching is on. The loop's history is append-only, which is the shape caching needs, and provider blocks (including thinking) are replayed unchanged.
-- **Server-side refusal fallback is enabled by default.** If a safety classifier declines a request, the API re-runs it on its default fallback model within the same call. To turn it off, construct the adapter with `createAnthropicModel({ refusalFallback: false })` in `apps/worker/src/providers.ts`.
+- The loop calls `streamText` with `stopWhen`, so long turns stream instead of waiting on one HTTP response. API errors are retried four times and a stream that breaks mid-response twice.
+- Depth is set with the SDK's portable `reasoning` option from `AF_MODEL_EFFORT`; each provider maps it to its own control (Anthropic's `effort`, Gemini's thinking level, OpenAI's reasoning effort).
+- Tool choice is never forced. The loop steers through the prompt, checks that the finish tool was called, and nudges up to twice if it was not.
+- Tools are declared strict. The loop leaves out of each tool's JSON Schema the keywords strict modes reject (numeric and length bounds, patterns; Anthropic refuses the whole request otherwise, and the SDK does not strip them for tools), and the SDK validates every input against the full zod schema, so the bounds still hold. An invalid call, an unknown tool or a tool that throws goes back to the model as an error result.
+- Tools run one at a time (`toolCallConcurrency: 1`), because they share one sandbox.
+- Model names resolve through `apps/worker/src/models.ts`. Anthropic models get prompt caching (top-level `cache_control`), a 32k output cap and the **server-side refusal fallback** (`fallbacks: "default"`) as defaults there. To turn the fallback off, remove it from `anthropicDefaults` in that file. A test in `apps/worker/test/models.test.ts` checks these fields in the outgoing request.
 
-**Why.** These follow the current Messages API. The fallback keeps a task from failing on a false-positive refusal; it is called out here because it means a response can occasionally come from a different model than the one configured. The adapter reports the model that actually served each response, and each review round records it.
+**Why.** These follow the current provider APIs, and keeping provider defaults in the worker leaves the core free of vendor options. The fallback keeps a task from failing on a false-positive refusal; it means a response can occasionally come from a different model than the one configured. The loop reports the model that actually served each run, and each review round records it.
+
+**Trade-off.** The old loop refused to run tool calls from a response cut off at the output limit. The SDK only runs calls whose input parsed and validated, and a cut-off object cannot parse, so that guard is gone.
 
 ## Runtime
 
@@ -202,7 +203,7 @@ Everything below was decided without asking.
 
 **Why.** The first version ended every task at its pull request, so "fix that one thing" meant a new task with no memory, a new branch and a second pull request. Requesters expect to keep talking to the thing that did the work. Reusing the task keeps ownership, visibility, the event stream and resume-on-any-worker exactly as they were.
 
-**Trade-off.** A message is refused (409) while the task is queued, running or waiting for an answer; it is not queued behind the current turn. Steering a running agent mid-turn would need the loop to poll for messages, which it does not do yet.
+**Trade-off.** A message is refused (409) while the task waits for an answer, because the answer is what it is waiting for. A message sent while the task is queued or running does not start a turn: it steers the one in progress (decision 28).
 
 ### 24. A follow-up builds on the published branch, with the base merged in
 
@@ -214,7 +215,7 @@ Everything below was decided without asking.
 
 ### 25. The author keeps its conversation; the reviewer still starts fresh
 
-**Decision.** The author's message history is saved in PostgreSQL (`task_transcripts`) when each run ends and is continued by the next one: across check-fix passes, review rounds and follow-up turns. If it has grown past roughly a hundred thousand tokens, or the model rejects it, the next run starts from a written summary of the task so far instead. The reviewer never gets the author's history (decision 8); on a follow-up it is given the requester's messages and a diff of what the turn changed on top of the published branch.
+**Decision.** The author's message history (AI SDK messages, stored as `json` so replays are byte-identical and hit the prompt cache) is saved in PostgreSQL (`task_transcripts`) when each run ends and is continued by the next one: across check-fix passes, review rounds and follow-up turns. If it has grown past roughly a hundred thousand tokens, or the model rejects it, the next run starts from a written summary of the task so far instead. The reviewer never gets the author's history (decision 8); on a follow-up it is given the requester's messages and a diff of what the turn changed on top of the published branch.
 
 **Why.** "The same context" is the point of a follow-up: the author should not rediscover the repository or forget why it made a choice. A stored transcript also survives the worker and the sandbox, which a live session would not. The reviewer's value is that it has not been talked into anything, so it stays independent.
 
@@ -228,17 +229,36 @@ Everything below was decided without asking.
 
 **Trade-off.** "The open PR" always costs one confirmation, even when only one is open.
 
+## Harness
+
+### 27. The agent loop is the Vercel AI SDK's, not our own
+
+**Decision.** `runAgent` in `packages/core/src/agent/loop.ts` is a thin layer over the AI SDK's tool loop. The SDK owns provider translation, streaming, retries, reasoning blocks, tool input validation and the step loop. The factory keeps what is specific to it: the finish tool, the turn budget and reminders, sequential tools, progress events, and the four sandbox tools. The model port is now just "a name in, an AI SDK model out" (`ModelRegistry`), and the hand-written Anthropic adapter is gone.
+
+**Why.** The loop and the adapter were the parts of the factory that tracked vendor API changes, and every new vendor meant another adapter. The AI SDK is open source, TypeScript-native, supports every major provider through one interface, and lets tools be our own functions, so the loop still runs in the worker and decisions 4, 5, 6 and 25 hold unchanged.
+
+**Alternatives considered.** Full coding agents (OpenCode, goose, OpenHands, the Claude Agent SDK, and the AI SDK's own experimental `HarnessAgent`) bring their own tools and context management, but they run inside the sandbox, which puts model credentials next to repository code, keep session state there instead of in PostgreSQL, and support a typed finish result unevenly; the Claude Agent SDK is also tied to one vendor. pi (`pi-agent-core`) fits the same way the AI SDK does and was the runner-up; the AI SDK won on maturity and maintenance backing.
+
+**Trade-off.** The factory depends on a fast-moving SDK. Only its stable surface is used, apart from steering (decision 28), the version is pinned to the 7.x line, and the tests drive the real SDK loop through its mock provider, so an upgrade that changes behaviour fails the suite. Transcripts saved by the old loop are in a different format; a task continued after the upgrade starts its author from a summary instead (the existing fallback for transcripts that cannot be continued).
+
+### 28. A message sent while the task works steers the turn in progress
+
+**Decision.** The messages endpoint accepts a message while the task is queued or running. The store saves it as a `user.message` event marked `steer` and leaves the task alone. While the author works, the pipeline looks for new messages every two seconds and hands each one to the agent loop's `AgentInbox`, which adds it to the conversation at the author's next step: after the current model call and tool calls, never in the middle of a tool. The author cannot submit while a message is waiting for it. A message that arrives at any other point (resolving, checks, review) is read in the author's next pass. If the change was on its way to review or publication, that pass is added for it, followed by the checks and a review as usual. A message that lands as the run finishes, after the pipeline last looked, puts the task back in the queue (`requeueForMessages`, ordered against `postMessage` by the task's row lock), and it becomes the next turn. Delivered messages are part of the author's saved conversation, the reviewer is told about them, and the task's event log shows when the author read one.
+
+**Why.** Cancelling and starting again throws away a pass that was nearly right, and waiting for the turn to end means the author keeps working in a direction the requester already knows is wrong. The SDK supports adding user messages at step boundaries (`experimental_createSteering`), so the only new plumbing is ours: the API, the poll and the routing.
+
+**Trade-off.** Steering is the one experimental SDK feature in use. It is confined to `AgentInbox` in `loop.ts`, and the loop tests drive it through the real SDK, so a change to it shows up there. A message is not instant: it waits up to two seconds for the poll, and then for the current tool call to finish. A long check run or review round is not interrupted either: it finishes, and the author's extra pass comes after it. There is no "stop now"; that is still cancel.
+
 ## Known limitations
 
-- **No steering in the middle of a turn.** A follow-up message is accepted only once the task has stopped; cancel it first to redirect it sooner.
 - **A turn that changes nothing still publishes a merge commit when the base has moved.** That keeps the pull request up to date (the checks run on it; there is no review round, because the author added nothing), but it means a question sent after the base moved also updates the branch.
 
-- **Container isolation is weaker than a microVM.** Sandboxes are ordinary containers sharing the host kernel. gVisor or a microVM boundary is planned with the move to GCP.
+- **Container isolation is weaker than a microVM.** With the container adapter, sandboxes are ordinary containers sharing the host kernel. The Fly adapter (`AF_SANDBOX_PROVIDER=fly`, see [fly.md](fly.md)) gives each sandbox a microVM; gVisor on GKE is planned with the move to GCP.
 - **No fencing of a worker that lost its lease.** Such a worker is told to stop at its next heartbeat, but the store does not reject a late write from it.
 - **Full clones.** Large repositories clone slowly, because the clone credential is deliberately not kept for later fetches.
 - **A personal GitHub token cannot request the PR author as reviewer.** With a personal token the requester is the author, so the PR stays unassigned. A GitHub App fixes this.
 - **Sandbox network is open by default.** Dependency installs need it. An egress allowlist is a deployment concern and is not implemented here.
-- **The local worker image runs as root.** It talks to the host's container socket, which is root-owned. A Kubernetes sandbox adapter needs neither the socket nor root.
+- **The `worker-docker` image runs as root.** It talks to the host's container socket, which is root-owned. The `worker` image, used with a remote sandbox provider, needs neither the socket nor root.
 - **No rate limits or quotas per TLA or per user.**
 - **No web UI.** The CLI and the MCP server are the clients.
 - **The catalog has no edit API.** It changes by editing the file and syncing.

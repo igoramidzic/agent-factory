@@ -1,0 +1,186 @@
+import { describeSandboxContract } from "@af/core/testing/sandbox-contract";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createFlySandboxProvider, parseMemoryMb } from "../src";
+import { createFakeFly } from "./fake-fly";
+import type { FakeFly } from "./fake-fly";
+
+const APP = "af-sandboxes";
+
+function providerFor(
+  fake: FakeFly,
+  extra: Partial<Parameters<typeof createFlySandboxProvider>[0]> = {},
+) {
+  return createFlySandboxProvider({
+    token: "FlyV1 secret-token",
+    app: APP,
+    image: "img:1",
+    workdir: fake.workdir,
+    fetch: fake.fetch,
+    sleep: () => Promise.resolve(),
+    ...extra,
+  });
+}
+
+// The whole contract, with the helper script really running, on a fake API. A short
+// poll window makes ordinary commands take the waiting path too.
+const contractFake = createFakeFly(APP);
+describeSandboxContract("Fly adapter on a fake API", {
+  provider: () => providerFor(contractFake, { pollMs: 500 }),
+  longCommandSeconds: 2,
+});
+
+describe("requests", () => {
+  let fake: FakeFly;
+  beforeEach(() => {
+    fake = createFakeFly(APP);
+  });
+  afterEach(async () => {
+    await fake.close();
+  });
+
+  it("creates a Machine with no env, the helper file and factory metadata", async () => {
+    const provider = providerFor(fake, { region: "iad", cpus: 4, memoryMb: 4096 });
+    const sandbox = await provider.create({
+      image: "custom:2",
+      labels: { task: "t1", agent_factory: "0" },
+    });
+    const create = fake.requests[0];
+    expect(create).toMatchObject({
+      method: "POST",
+      path: `/v1/apps/${APP}/machines`,
+      authorization: "Bearer FlyV1 secret-token",
+    });
+    expect(create?.body?.region).toBe("iad");
+    const config = create?.body?.config as Record<string, unknown>;
+    expect(config).toMatchObject({
+      image: "custom:2",
+      init: { exec: ["sleep", "infinity"] },
+      guest: { cpu_kind: "shared", cpus: 4, memory_mb: 4096 },
+      restart: { policy: "no" },
+      auto_destroy: true,
+      metadata: { task: "t1", agent_factory: "1" },
+    });
+    expect(config).not.toHaveProperty("env");
+    expect(config).not.toHaveProperty("services");
+    expect((config.files as unknown[]).length).toBe(1);
+    expect(fake.requests.map((r) => r.path.split("/").pop()?.split("?")[0])).toEqual([
+      "machines",
+      "wait",
+      "exec",
+    ]);
+    await sandbox.destroy();
+  });
+
+  it("keeps per-command env and stdin out of the command line", async () => {
+    const sandbox = await providerFor(fake).create({});
+    fake.requests.length = 0;
+    const result = await sandbox.exec('printf %s "$TOKEN"; cat', {
+      env: { TOKEN: "hunter2\n" },
+      stdin: "in",
+    });
+    expect(result.stdout).toBe("hunter2\nin");
+    const exec = fake.requests[0];
+    expect(JSON.stringify(exec?.body?.command)).not.toContain("hunter2");
+    expect(String(exec?.body?.stdin)).not.toContain("hunter2");
+    expect(fake.requests.length).toBe(1);
+    await expect(sandbox.exec("true", { env: { "BAD-NAME": "x" } })).rejects.toThrow(
+      /Invalid environment variable name/,
+    );
+  });
+
+  it("retries when rate limited, without running the command twice", async () => {
+    const sandbox = await providerFor(fake).create({});
+    let refused = 0;
+    fake.intercept = (request) => {
+      if (request.path.endsWith("/exec") && refused < 2) {
+        refused++;
+        return new Response(JSON.stringify({ error: "rate limited" }), { status: 429 });
+      }
+      return undefined;
+    };
+    await sandbox.exec("echo run >> counter");
+    expect(refused).toBe(2);
+    expect((await sandbox.exec("wc -l < counter")).stdout.trim()).toBe("1");
+  });
+
+  it("shrinks its pieces when Fly says a reply or request is too large", async () => {
+    const sandbox = await providerFor(fake, { maxOutputBytes: 300_000 }).create({});
+    // Refuse anything that moves more than ~64 KiB in either direction.
+    fake.intercept = (request) => {
+      if (!request.path.endsWith("/exec")) return undefined;
+      const command = request.body?.command as string[];
+      const verb = command[2];
+      const asked =
+        verb === "read" || verb === "get"
+          ? Number(command.at(-1))
+          : verb === "start" || verb === "wait"
+            ? Number(command[5])
+            : verb === "put"
+              ? String(request.body?.stdin).length
+              : 0;
+      if (asked <= 90_000) return undefined;
+      return new Response(
+        JSON.stringify({
+          error: "too large",
+          status: verb === "put" ? "exec_request_too_large" : "exec_output_too_large",
+        }),
+        { status: 413 },
+      );
+    };
+    const text = "0123456789".repeat(40_000);
+    await sandbox.writeFile("big.txt", text);
+    expect(Buffer.from(await sandbox.readFile("big.txt")).toString()).toBe(text);
+    const result = await sandbox.exec("cat big.txt");
+    expect(result.stdout).toBe(text.slice(-300_000));
+  });
+
+  it("reports a Machine that is not running", async () => {
+    const sandbox = await providerFor(fake).create({});
+    fake.intercept = (request) =>
+      request.path.endsWith("/exec")
+        ? new Response(JSON.stringify({ error: "machine not running" }), { status: 412 })
+        : undefined;
+    await expect(sandbox.exec("true")).rejects.toThrow(/machine not running/);
+    await expect(sandbox.readFile("x")).rejects.toThrow(/Cannot read .*machine not running/);
+  });
+
+  it("destroys the Machine when it cannot be prepared", async () => {
+    fake.intercept = (request) =>
+      request.path.endsWith("/exec")
+        ? new Response(JSON.stringify({ error: "boom" }), { status: 412 })
+        : undefined;
+    await expect(providerFor(fake).create({})).rejects.toThrow(/Could not prepare sandbox/);
+    expect(fake.machines.size).toBe(0);
+  });
+
+  it("cleanup never deletes Machines the factory did not create", async () => {
+    const provider = providerFor(fake);
+    await provider.create({});
+    fake.machines.set("foreign", {
+      id: "foreign",
+      dir: "/nonexistent",
+      config: { image: "x", metadata: { owner: "someone-else" } },
+      files: new Map(),
+    });
+    // A server that ignores the metadata filter.
+    fake.intercept = (request) =>
+      request.method === "GET" && request.path.includes("metadata.")
+        ? new Response(
+            JSON.stringify([...fake.machines.values()].map(({ id, config }) => ({ id, config }))),
+            { status: 200 },
+          )
+        : undefined;
+    expect(await provider.cleanup(0)).toBe(1);
+    expect([...fake.machines.keys()]).toEqual(["foreign"]);
+  });
+});
+
+describe("parseMemoryMb", () => {
+  it("reads sizes and rounds up to a multiple of 256", () => {
+    expect(parseMemoryMb("3g")).toBe(3072);
+    expect(parseMemoryMb("512m")).toBe(512);
+    expect(parseMemoryMb("1000")).toBe(1024);
+    expect(parseMemoryMb("0.1g")).toBe(256);
+    expect(() => parseMemoryMb("lots")).toThrow(/memory size/);
+  });
+});

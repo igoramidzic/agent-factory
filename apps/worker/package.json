@@ -16,9 +16,13 @@
   "dependencies": {
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
-    "@af/model-anthropic": "workspace:*",
     "@af/sandbox-docker": "workspace:*",
+    "@af/sandbox-fly": "workspace:*",
     "@af/scm-github": "workspace:*",
+    "@ai-sdk/anthropic": "^4.0.114",
+    "@ai-sdk/google": "^4.0.132",
+    "@ai-sdk/openai": "^4.0.129",
+    "ai": "^7.1.0",
     "pino": "^10.4.0"
   },
   "devDependencies": {

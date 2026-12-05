@@ -1,4 +1,4 @@
-# One image definition, two targets: `api` and `worker`. Both run the TypeScript
+# One image definition, three targets: `api`, `worker` and `worker-docker`. All run the TypeScript
 # sources directly with tsx; there is no separate compile step to keep in sync.
 # Nothing environment-specific is baked in: configuration arrives as environment
 # variables and a mounted catalog file.
@@ -17,8 +17,8 @@ COPY --chown=node:node packages/core/package.json packages/core/
 COPY --chown=node:node packages/db/package.json packages/db/
 COPY --chown=node:node packages/client/package.json packages/client/
 COPY --chown=node:node packages/scm-github/package.json packages/scm-github/
-COPY --chown=node:node packages/model-anthropic/package.json packages/model-anthropic/
 COPY --chown=node:node packages/sandbox-docker/package.json packages/sandbox-docker/
+COPY --chown=node:node packages/sandbox-fly/package.json packages/sandbox-fly/
 # tsx is a dev dependency, and it is what runs the services.
 RUN pnpm install --frozen-lockfile --prod=false
 
@@ -30,10 +30,13 @@ FROM base AS api
 EXPOSE 8080
 CMD ["pnpm", "--filter", "@af/api", "start"]
 
+# For a remote sandbox provider (AF_SANDBOX_PROVIDER=fly): no container CLI, no root.
 FROM base AS worker
-# The worker drives sandboxes through a container CLI talking to the host's socket,
-# which is root-owned. This target is for local Compose; a Kubernetes sandbox
-# adapter needs neither the CLI nor root.
+CMD ["pnpm", "--filter", "@af/worker", "start"]
+
+# For the container adapter: the worker drives sandboxes through a container CLI
+# talking to the host's socket, which is root-owned. Local Compose uses this.
+FROM base AS worker-docker
 USER root
 COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 CMD ["pnpm", "--filter", "@af/worker", "start"]

@@ -1,5 +1,5 @@
 {
-  "name": "@af/model-anthropic",
+  "name": "@af/sandbox-fly",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,6 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@af/core": "workspace:*",
-    "@anthropic-ai/sdk": "^1.17.0"
+    "@af/core": "workspace:*"
   }
 }
