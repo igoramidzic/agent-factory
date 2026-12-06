@@ -93,6 +93,12 @@ export interface RunAgentOptions<Result> {
   signal?: AbortSignal;
   /** Messages for the agent while it runs; see AgentInbox. */
   inbox?: AgentInbox;
+  /**
+   * Called after each step whose tool calls all have their results, with the whole
+   * conversation so far: closed, so a later run could continue it as `history`.
+   * For saving progress; a failure here is ignored.
+   */
+  onProgress?: (messages: ModelMessage[]) => void | Promise<void>;
 }
 
 export interface AgentRun<Result> {
@@ -346,6 +352,8 @@ export async function runAgent<Result>(
     for (;;) {
       if (options.signal?.aborted) throw new AgentError("aborted", "The run was cancelled.");
 
+      // Steps of this call, as they end; the loop adds them to `messages` below.
+      const progress: ModelMessage[] = [];
       const result = streamText({
         model: options.model,
         instructions: options.system,
@@ -360,6 +368,27 @@ export async function runAgent<Result>(
         ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
         ...(options.signal ? { abortSignal: options.signal } : {}),
         ...(options.inbox ? { experimental_steering: options.inbox.open() } : {}),
+        ...(options.onProgress
+          ? {
+              onStepEnd: async (step: {
+                experimental_steeringMessages?: ModelMessage[];
+                response: { messages: ModelMessage[] };
+              }) => {
+                progress.push(
+                  ...(step.experimental_steeringMessages ?? []),
+                  ...step.response.messages,
+                );
+                // Only a step that ends on tool results leaves a conversation that
+                // can be continued; one that ends in plain text is about to be nudged.
+                if (progress.at(-1)?.role !== "tool" || submitted) return;
+                try {
+                  await options.onProgress?.([...messages, ...progress]);
+                } catch {
+                  // Saving progress must never stop the work.
+                }
+              },
+            }
+          : {}),
       });
 
       // Text is reported when each block ends, which is before the tool calls that

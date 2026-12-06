@@ -284,16 +284,33 @@ export function buildAuthorPrompt(input: {
       `Instructions from the requester (binding):\n<instructions>\n${input.directive.instructions}\n</instructions>`,
     );
   }
-  const steering = input.steering ?? [];
-  if (steering.length > 0) {
-    const when =
-      input.directive.kind === "steer"
-        ? "After you submitted your last pass, and before it was published, the requester wrote"
-        : "While this task was in progress, the requester wrote";
-    sections.push(
-      `${when}:\n${quoteMessages(steering)}\n\nAct on ${steering.length === 1 ? "it" : "them"} on top of the change as it stands. If ${steering.length === 1 ? "it is" : "one is"} only a question, answer it in your summary.`,
-    );
-  }
+  const steering = describeSteering(input.steering ?? [], input.directive);
+  if (steering) sections.push(steering);
+  return sections.join("\n\n");
+}
+
+function describeSteering(steering: readonly string[], directive: AuthorDirective): string {
+  if (steering.length === 0) return "";
+  const when =
+    directive.kind === "steer"
+      ? "After you submitted your last pass, and before it was published, the requester wrote"
+      : "While this task was in progress, the requester wrote";
+  return `${when}:\n${quoteMessages(steering)}\n\nAct on ${steering.length === 1 ? "it" : "them"} on top of the change as it stands. If ${steering.length === 1 ? "it is" : "one is"} only a question, answer it in your summary.`;
+}
+
+/**
+ * The next message of a pass that a restarted worker continues from its saved
+ * progress: the conversation is back, the sandbox is new.
+ */
+export function buildResumePrompt(input: {
+  directive: AuthorDirective;
+  steering?: readonly string[];
+}): string {
+  const sections = [
+    `The worker running this task restarted while you were working, so you continue in a fresh sandbox. Your conversation is as it was at your last saved step; progress is saved every half minute or so, so your last few steps may be missing. The repository holds your changes as they were at that step, staged; anything changed after it is gone, and so is everything outside the repository (files in /tmp, background processes, tools you installed). Run \`git status\` to see where things stand, then carry on with the task from where you left off. Finish by calling submit_work, as before.`,
+  ];
+  const steering = describeSteering(input.steering ?? [], input.directive);
+  if (steering) sections.push(steering);
   return sections.join("\n\n");
 }
 

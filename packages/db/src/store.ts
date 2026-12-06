@@ -1,9 +1,9 @@
 import {
   StoreError,
   TERMINAL_STATUSES,
-  type AgentRole,
   type CatalogTla,
   type Checkpoint,
+  type TranscriptKey,
   type AccountStore,
   type DirectoryStore,
   type Heartbeat,
@@ -246,7 +246,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
     }));
   }
 
-  async saveTranscript(taskId: string, role: AgentRole, messages: unknown): Promise<void> {
+  async saveTranscript(taskId: string, role: TranscriptKey, messages: unknown): Promise<void> {
     try {
       await this.pool.query(
         `INSERT INTO task_transcripts (task_id, role, messages) VALUES ($1, $2, $3)
@@ -260,7 +260,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
     }
   }
 
-  async loadTranscript(taskId: string, role: AgentRole): Promise<unknown> {
+  async loadTranscript(taskId: string, role: TranscriptKey): Promise<unknown> {
     const { rows } = await this.pool.query<{ messages: unknown }>(
       "SELECT messages FROM task_transcripts WHERE task_id = $1 AND role = $2",
       [taskId, role],

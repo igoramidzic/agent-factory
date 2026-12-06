@@ -1,3 +1,4 @@
+import type { ModelMessage } from "ai";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -53,6 +54,44 @@ function lastToolOutputs(request: ScriptedRequest) {
 }
 
 describe("runAgent", () => {
+  it("reports progress after each tool step, as a conversation another run can continue", async () => {
+    const calls: string[] = [];
+    const model = new ScriptedModel(() => [
+      [{ tool: "echo", input: { value: "a" } }],
+      [{ text: "thinking aloud" }, { tool: "echo", input: { value: "b" } }],
+      [{ tool: "done", input: { answer: "42" } }],
+    ]);
+    const saved: ModelMessage[][] = [];
+    const run = await runAgent({
+      ...base(model),
+      tools: [echoTool(calls)],
+      onProgress: (messages) => void saved.push(messages),
+    });
+    expect(run.result).toEqual({ answer: "42" });
+    // One save per tool step; none for the finishing one.
+    expect(saved).toHaveLength(2);
+    for (const messages of saved) expect(messages.at(-1)?.role).toBe("tool");
+    expect(saved[0]).toHaveLength(3); // prompt, call, result
+    expect(saved[1]).toHaveLength(5);
+    // What was saved is a prefix of the final conversation.
+    expect(run.messages.slice(0, 5)).toEqual(saved[1]);
+
+    // A failing save does not stop the run.
+    const failing = await runAgent({
+      ...base(
+        new ScriptedModel(() => [
+          [{ tool: "echo", input: { value: "c" } }],
+          [{ tool: "done", input: { answer: "7" } }],
+        ]),
+      ),
+      tools: [echoTool(calls)],
+      onProgress: () => {
+        throw new Error("database down");
+      },
+    });
+    expect(failing.result).toEqual({ answer: "7" });
+  });
+
   it("returns a closed conversation that a later run continues", async () => {
     const calls: string[] = [];
     const model = new ScriptedModel((_agent, run) =>

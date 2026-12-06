@@ -27,6 +27,12 @@ export interface TaskPatch {
   error?: string | null;
 }
 
+/**
+ * Whose conversation a transcript is. `author.partial` is the author's pass in
+ * progress, saved as it goes so that a restarted worker can continue it.
+ */
+export type TranscriptKey = AgentRole | "author.partial";
+
 export interface Checkpoint {
   baseSha: string;
   /** Output of `git diff --cached --binary <baseSha>`; empty when nothing changed. */
@@ -80,8 +86,8 @@ export interface PipelineStore {
    * An agent's conversation, kept so a later pass or a later turn continues it
    * instead of starting cold. Opaque to the store; null clears it.
    */
-  saveTranscript(taskId: string, role: AgentRole, messages: unknown): Promise<void>;
-  loadTranscript(taskId: string, role: AgentRole): Promise<unknown>;
+  saveTranscript(taskId: string, role: TranscriptKey, messages: unknown): Promise<void>;
+  loadTranscript(taskId: string, role: TranscriptKey): Promise<unknown>;
 }
 
 export interface UserMessage {

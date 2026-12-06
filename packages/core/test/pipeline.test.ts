@@ -15,6 +15,7 @@ import {
   ScriptedModel,
   commitToFixture,
   createGitFixture,
+  promptOf,
   readFromFixture,
   type AgentKind,
   type GitFixture,
@@ -631,6 +632,60 @@ describe("pipeline", () => {
         (scm.published[0]!.input.changes[0] as { content: Uint8Array }).content,
       ),
     ).toBe("hi\n");
+  });
+
+  it("continues an author's pass a restart cut off, from its saved progress", async () => {
+    const task = submit("In PAY/greeter, say hi");
+    const controller = new AbortController();
+    // Save after every step, and stop the worker as soon as the first save lands,
+    // as a deploy would.
+    const saveTranscript = store.saveTranscript.bind(store);
+    store.saveTranscript = async (taskId, role, messages) => {
+      await saveTranscript(taskId, role, messages);
+      if (role === "author.partial" && messages) controller.abort("shutdown");
+    };
+    const first = {
+      ...deps((agent) =>
+        agent === "author"
+          ? [[write("greet.txt", "hi\n")], [bash("echo never runs")], [submitWork("Say hi")]]
+          : [[approve()]],
+      ),
+      config: { ...config, authorProgressMs: 0 },
+    };
+    expect(await runTask(first, task.id, { signal: controller.signal })).toBe("interrupted");
+    store.saveTranscript = saveTranscript;
+
+    const second = deps((agent) =>
+      agent === "author" ? [[bash("cat greet.txt")], [submitWork("Say hi")]] : [[approve()]],
+    );
+    expect(await runTask(second, task.id)).toBe("completed");
+
+    // The author picked up its own conversation, told that the sandbox is new...
+    expect(second.models.runsOf("author")).toBe(1);
+    const resumed = second.models.startsOf("author")[0]!;
+    expect(promptOf(resumed)).toContain("The worker running this task restarted");
+    expect(promptOf(resumed)).not.toContain("Task from the requester");
+    expect(
+      resumed.messages.some(
+        (message) =>
+          message.role === "assistant" &&
+          message.content.some(
+            (part) => part.type === "tool-call" && part.toolName === "write_file",
+          ),
+      ),
+    ).toBe(true);
+    // ...with the work it had done back in the tree.
+    const logs = store.events
+      .filter((e) => e.taskId === task.id && e.type === "task.log")
+      .map((e) => String(e.payload.message));
+    expect(logs.some((line) => line.startsWith("Continuing the author's pass"))).toBe(true);
+    expect(
+      new TextDecoder().decode(
+        (scm.published[0]!.input.changes[0] as { content: Uint8Array }).content,
+      ),
+    ).toBe("hi\n");
+    // A finished pass leaves no progress behind for a later pass to mistake for its own.
+    expect(await store.loadTranscript(task.id, "author.partial")).toBeNull();
   });
 
   describe("messages while the task works", () => {

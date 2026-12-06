@@ -65,6 +65,7 @@ import {
   AUTHOR_SYSTEM,
   REVIEWER_SYSTEM,
   buildAuthorPrompt,
+  buildResumePrompt,
   buildReviewerPrompt,
   type BranchContext,
   type Conversation,
@@ -120,6 +121,11 @@ export interface PipelineConfig {
   sandboxImage: string;
   /** How often the author's pass looks for new messages from the requester. Default 2s. */
   messagePollMs?: number;
+  /**
+   * At most how often the author's pass in progress is saved (conversation and
+   * working tree), for a restarted worker to continue. Default 30 s.
+   */
+  authorProgressMs?: number;
 }
 
 export interface PipelineDeps {
@@ -169,6 +175,14 @@ function sha256(text: string): string {
  * end with the results of the run's last tool calls. Anything else, including a
  * transcript saved in an older format, means starting afresh.
  */
+const progressSchema = z.object({
+  turn: z.number(),
+  pass: z.number(),
+  baseSha: z.string(),
+  savedAt: z.string(),
+  messages: z.unknown(),
+});
+
 function parseTranscript(stored: unknown): ModelMessage[] {
   if (!Array.isArray(stored) || stored.length === 0) return [];
   const parsed = z.array(modelMessageSchema).safeParse(stored);
@@ -200,6 +214,8 @@ class TaskRun {
   private tlaCache: Tla | null = null;
   /** The tree the turn started from, when it builds on an existing branch. */
   private seedTree: string | null = null;
+  /** True once this run's sandbox holds the work saved earlier in this turn. */
+  private checkpointRestored = false;
 
   constructor(
     private readonly deps: PipelineDeps,
@@ -652,7 +668,33 @@ class TaskRun {
     const open = this.findingsInPlay();
     // Messages in the prompt, and messages handed over while the author works.
     const read = new Set<number>();
-    const attempt = async (history: ModelMessage[]) => {
+    // Progress is saved as the author goes, so that a restarted worker continues
+    // the pass instead of starting it over.
+    const progressKey = { turn: this.state.turn, pass: this.state.authorPasses, baseSha };
+    const progressEvery = this.deps.config.authorProgressMs ?? 30_000;
+    let lastProgress = Date.now();
+    let progressFailed = false;
+    const saveProgress = async (messages: ModelMessage[]) => {
+      if (Date.now() - lastProgress < progressEvery) return;
+      lastProgress = Date.now();
+      try {
+        // The tree first: a conversation must never be ahead of the work it describes.
+        const patch = await captureDiff(sandbox, baseSha);
+        await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+        await this.deps.store.saveTranscript(this.task.id, "author.partial", {
+          ...progressKey,
+          savedAt: new Date().toISOString(),
+          messages,
+        });
+      } catch (error) {
+        if (!progressFailed) {
+          progressFailed = true;
+          await this.log(`Could not save the author's progress: ${errorMessage(error)}`);
+        }
+      }
+    };
+
+    const attempt = async (history: ModelMessage[], resumed = false) => {
       const unread = this.unreadSteering();
       const inbox = new AgentInbox();
       const stopRelay = this.relayMessages(inbox);
@@ -663,24 +705,27 @@ class TaskRun {
             tla.settings.authorModel ?? this.deps.config.authorModel,
           ),
           system: AUTHOR_SYSTEM,
-          prompt: buildAuthorPrompt({
-            task: this.task.prompt,
-            repo,
-            baseBranch: this.state.baseBranch ?? "",
-            baseSha,
-            directive,
-            verifyCommands: plan.verify,
-            baseline: this.state.baseline ?? [],
-            lastChecks: this.state.checks,
-            open,
-            conversation: this.conversation(),
-            branch: this.branchContext(),
-            continued: history.length > 0,
-            steering: unread.map((entry) => entry.text),
-          }),
+          prompt: resumed
+            ? buildResumePrompt({ directive, steering: unread.map((entry) => entry.text) })
+            : buildAuthorPrompt({
+                task: this.task.prompt,
+                repo,
+                baseBranch: this.state.baseBranch ?? "",
+                baseSha,
+                directive,
+                verifyCommands: plan.verify,
+                baseline: this.state.baseline ?? [],
+                lastChecks: this.state.checks,
+                open,
+                conversation: this.conversation(),
+                branch: this.branchContext(),
+                continued: history.length > 0,
+                steering: unread.map((entry) => entry.text),
+              }),
           history,
           tools: authorTools(sandbox),
           finish: submitWork,
+          onProgress: saveProgress,
           maxTurns: this.deps.config.authorMaxTurns,
           effort: this.deps.config.effort,
           onEvent: (event) => this.onAgentEvent(event),
@@ -696,10 +741,16 @@ class TaskRun {
 
     // The author keeps one conversation for the whole task: across fix passes,
     // review rounds and the requester's follow-ups, on whichever worker runs it.
-    const earlier = await this.authorTranscript();
+    const partial = this.checkpointRestored ? await this.authorProgress(progressKey) : null;
+    const earlier = partial ? partial.messages : await this.authorTranscript();
+    if (partial) {
+      await this.log(
+        `Continuing the author's pass from its progress saved at ${partial.savedAt.slice(11, 19)} UTC, instead of starting it over.`,
+      );
+    }
     let run: Awaited<ReturnType<typeof attempt>>;
     try {
-      run = await attempt(earlier);
+      run = await attempt(earlier, partial !== null);
     } catch (error) {
       if (earlier.length === 0 || this.signal?.aborted || error instanceof AgentError) throw error;
       await this.log(
@@ -709,6 +760,7 @@ class TaskRun {
     }
     this.addUsage(run.usage);
     await this.deps.store.saveTranscript(this.task.id, "author", run.messages);
+    await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
     for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
     const submission = run.result;
 
@@ -784,6 +836,27 @@ class TaskRun {
     return openFindings(this.state.findings).filter(
       (finding) => finding.round > this.state.turnStartRound || isBlocking(finding),
     );
+  }
+
+  /** The author's pass in progress, if one was saved for exactly this pass. */
+  private async authorProgress(key: {
+    turn: number;
+    pass: number;
+    baseSha: string;
+  }): Promise<{ savedAt: string; messages: ModelMessage[] } | null> {
+    const parsed = progressSchema.safeParse(
+      await this.deps.store.loadTranscript(this.task.id, "author.partial"),
+    );
+    if (!parsed.success) return null;
+    const saved = parsed.data;
+    if (saved.turn !== key.turn || saved.pass !== key.pass || saved.baseSha !== key.baseSha) {
+      return null;
+    }
+    const messages = parseTranscript(saved.messages);
+    if (messages.length === 0 || JSON.stringify(messages).length > MAX_TRANSCRIPT_CHARS) {
+      return null;
+    }
+    return { savedAt: saved.savedAt, messages };
   }
 
   private async authorTranscript(): Promise<ModelMessage[]> {
@@ -1372,9 +1445,11 @@ class TaskRun {
       const merge = await mergeIntoWorkspace(sandbox, baseSha, seed.headSha);
       this.seedTree = merge?.tree ?? null;
       await restoreWorkspace(sandbox, baseSha, patch);
+      this.checkpointRestored = true;
     } else if (target) {
       patch = await this.seedFromBranch(sandbox, baseSha, target);
     } else {
+      this.checkpointRestored = resumable;
       this.state.continuation = null;
       if (!resumable) {
         // Whatever an earlier turn left in the checkpoint is published or obsolete.

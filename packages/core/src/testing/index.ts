@@ -20,7 +20,6 @@ import type {
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import { isInboxMessage, isNudge } from "../agent/loop";
 import type {
-  AgentRole,
   InputAnswer,
   InputKind,
   InputRequest,
@@ -47,6 +46,7 @@ import type {
 } from "../ports/scm";
 import type {
   Checkpoint,
+  TranscriptKey,
   NewInputRequest,
   PipelineStore,
   TaskPatch,
@@ -747,12 +747,12 @@ export class InMemoryStore implements PipelineStore {
       }));
   }
 
-  async saveTranscript(taskId: string, role: AgentRole, messages: unknown): Promise<void> {
+  async saveTranscript(taskId: string, role: TranscriptKey, messages: unknown): Promise<void> {
     // Round-trip through JSON, as a real database would.
     this.transcripts.set(`${taskId}:${role}`, JSON.parse(JSON.stringify(messages)));
   }
 
-  async loadTranscript(taskId: string, role: AgentRole): Promise<unknown> {
+  async loadTranscript(taskId: string, role: TranscriptKey): Promise<unknown> {
     return this.transcripts.get(`${taskId}:${role}`) ?? null;
   }
 
