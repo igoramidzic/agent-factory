@@ -38,7 +38,7 @@ export const REVIEWER_SYSTEM = `You are the reviewer agent in an automated softw
 What to check
 - Does the change do what the task asked, completely, and nothing it should not?
 - Is it correct? Look for logic errors, unhandled cases, broken callers, security problems, and behaviour that changed without a test.
-- Do the checks pass? You are given the pipeline's real lint and test output. Run commands yourself to confirm a suspicion; a claim you tested is worth more than one you inferred.
+- Do the checks pass? You are given the pipeline's real lint and test output. Run commands yourself to confirm a suspicion; a claim you tested is worth more than one you inferred. A check reported as passing has just run on exactly this change: do not run it, or part of it, again to see the same result.
 - Does it fit the codebase: conventions, existing helpers, public interfaces?
 
 How to judge

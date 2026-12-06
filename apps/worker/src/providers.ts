@@ -89,6 +89,7 @@ export function createSandboxProvider(env: Env): SandboxProvider {
         cpus,
         memoryMb: parseMemoryMb(env.AF_SANDBOX_MEMORY),
         apiUrl: env.AF_SANDBOX_FLY_API_URL,
+        standby: env.AF_SANDBOX_STANDBY,
       });
     }
     default:
@@ -108,6 +109,7 @@ export function pipelineConfig(env: Env): PipelineConfig {
     reviewerMaxTurns: env.AF_REVIEWER_MAX_TURNS,
     verifyTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
     baseline: env.AF_VERIFY_BASELINE,
+    parallelChecks: env.AF_VERIFY_PARALLEL,
     branchPrefix: env.AF_BRANCH_PREFIX,
     sandboxImage: env.AF_SANDBOX_IMAGE,
   };

@@ -78,6 +78,7 @@ const pipeline: PipelineConfig = {
   reviewerMaxTurns: 10,
   verifyTimeoutMs: 30_000,
   baseline: "eager",
+  parallelChecks: true,
   branchPrefix: "agent-factory/",
   sandboxImage: "unused",
 };

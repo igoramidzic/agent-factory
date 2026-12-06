@@ -13,6 +13,7 @@ import path from "node:path";
 interface FakeMachine {
   id: string;
   dir: string;
+  state?: string;
   config: {
     image: string;
     metadata?: Record<string, string>;
@@ -113,6 +114,7 @@ export function createFakeFly(app: string): FakeFly {
         const machine: FakeMachine = {
           id: `m${++counter}`,
           dir: path.join(root, `machine-${counter}`),
+          state: "started",
           config,
           files: new Map(),
         };
@@ -137,18 +139,29 @@ export function createFakeFly(app: string): FakeFly {
                   machine.config.metadata?.[key.slice("metadata.".length)] === value,
               ),
             )
-            .map(({ id: machineId, config }) => ({ id: machineId, config })),
+            .map(({ id: machineId, config, state }) => ({ id: machineId, config, state })),
         );
       }
 
       const machine = id ? machines.get(id) : undefined;
       if (!machine) return json(404, { error: "machine not found" });
+      if (action === "lease") {
+        return json(200, method === "POST" ? { data: { nonce: `nonce-${machine.id}` } } : {});
+      }
       if (method === "DELETE") {
         machines.delete(machine.id);
         await rm(machine.dir, { recursive: true, force: true });
         return json(200, { ok: true });
       }
       if (action === "wait") return json(200, { ok: true });
+      if (action === "start" || action === "stop") {
+        machine.state = action === "start" ? "started" : "stopped";
+        return json(200, { ok: true });
+      }
+      if (!action && method === "POST") {
+        machine.config = { ...machine.config, ...(body?.config as FakeMachine["config"]) };
+        return json(200, { id: machine.id, config: machine.config });
+      }
       if (action === "exec" && method === "POST") {
         const argv = (body?.command as string[]).map((arg) => machine.files.get(arg) ?? arg);
         // A clean environment, as a Machine has: nothing of this process leaks in.

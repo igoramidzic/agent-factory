@@ -302,6 +302,85 @@ describe("starting", () => {
   });
 });
 
+describe("standby Machines", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it("keeps a stopped Machine ready and starts it as the next sandbox", async () => {
+    const fake = createFakeFly(APP);
+    try {
+      const provider = providerFor(fake, { standby: 1 });
+      await provider.cleanup(60_000);
+      await settle();
+      const [standby] = [...fake.machines.values()];
+      expect(standby).toMatchObject({ state: "stopped" });
+      expect(standby?.config.metadata?.agent_factory).toBeUndefined();
+      // The sweep does not take a standby for an orphan, however old it is.
+      expect(await provider.cleanup(0)).toBe(0);
+      await settle();
+      expect(fake.machines.size).toBe(1);
+
+      fake.requests.length = 0;
+      const sandbox = await provider.create({ labels: { task: "t1" } });
+      expect(sandbox.id).toContain(standby?.id);
+      expect(standby).toMatchObject({ state: "started" });
+      expect(standby?.config).toMatchObject({
+        auto_destroy: true,
+        metadata: { agent_factory: "1", task: "t1" },
+      });
+      expect(standby?.config.metadata?.agent_factory_standby).toBeUndefined();
+      expect((await sandbox.exec("echo hi")).stdout.trim()).toBe("hi");
+      // Another takes its place for the next task.
+      await settle();
+      expect([...fake.machines.values()].map((machine) => machine.state).sort()).toEqual([
+        "started",
+        "stopped",
+      ]);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("makes a new Machine when the standby is for another image or cannot be taken", async () => {
+    const fake = createFakeFly(APP);
+    try {
+      const provider = providerFor(fake, { standby: 1 });
+      await provider.cleanup(60_000);
+      await settle();
+      const [standby] = [...fake.machines.keys()];
+      const custom = await provider.create({ image: "custom:2" });
+      expect(custom.id).not.toContain(standby);
+
+      fake.intercept = (request) =>
+        request.path.endsWith("/lease") && request.method === "POST"
+          ? new Response(JSON.stringify({ error: "lease held" }), { status: 409 })
+          : undefined;
+      const fresh = await provider.create({});
+      expect(fresh.id).not.toContain(standby);
+      expect(fake.machines.get(standby ?? "")?.state).toBe("stopped");
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it("replaces a standby made for another size and removes them all when turned off", async () => {
+    const fake = createFakeFly(APP);
+    try {
+      await providerFor(fake, { standby: 1, cpus: 2 }).cleanup(60_000);
+      await settle();
+      const [old] = [...fake.machines.keys()];
+      await providerFor(fake, { standby: 1, cpus: 8 }).cleanup(60_000);
+      await settle();
+      expect(fake.machines.size).toBe(1);
+      expect(fake.machines.has(old ?? "")).toBe(false);
+      await providerFor(fake).cleanup(60_000);
+      await settle();
+      expect(fake.machines.size).toBe(0);
+    } finally {
+      await fake.close();
+    }
+  });
+});
+
 describe("image store", () => {
   it("names images in the sandbox app's repository and finds them in the registry", async () => {
     const fake = createFakeFly("af-test");

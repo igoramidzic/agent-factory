@@ -253,20 +253,28 @@ export async function runSetup(
   return results;
 }
 
-/** Run each check. `baseline` marks failures that already existed on the base commit. */
+/**
+ * Run each check. `baseline` marks failures that already existed on the base commit.
+ *
+ * With `parallel` the checks run at the same time, which takes about as long as
+ * the slowest instead of the sum. Checks that share a build directory, depend on
+ * each other's output or together need more memory than there is can fail only
+ * because they ran together, so a check that fails is run again alone, and that
+ * result is the one that counts.
+ */
 export async function runChecks(
   sandbox: Sandbox,
   commands: readonly string[],
   baseline: readonly CheckReport[] | null,
   timeoutMs: number,
+  options: { parallel?: boolean } = {},
 ): Promise<(CheckReport & { durationMs: number })[]> {
-  const reports: (CheckReport & { durationMs: number })[] = [];
-  for (const command of commands) {
+  const run = async (command: string): Promise<CheckReport & { durationMs: number }> => {
     const started = Date.now();
     const result = await sandbox.exec(command, { timeoutMs, env: NON_INTERACTIVE_ENV });
     const passed = result.exitCode === 0 && !result.timedOut;
     const base = baseline?.find((check) => check.command === command);
-    reports.push({
+    return {
       command,
       exitCode: result.exitCode,
       passed,
@@ -274,7 +282,19 @@ export async function runChecks(
       timedOut: result.timedOut,
       outputTail: tail(`${result.stdout}\n${result.stderr}`.trim(), 8000),
       durationMs: Date.now() - started,
-    });
+    };
+  };
+
+  const reports: (CheckReport & { durationMs: number })[] = [];
+  if (!options.parallel || commands.length < 2) {
+    for (const command of commands) reports.push(await run(command));
+    return reports;
+  }
+  reports.push(...(await Promise.all(commands.map(run))));
+  for (const [index, report] of reports.entries()) {
+    if (report.passed) continue;
+    const alone = await run(report.command);
+    reports[index] = { ...alone, durationMs: report.durationMs + alone.durationMs };
   }
   return reports;
 }

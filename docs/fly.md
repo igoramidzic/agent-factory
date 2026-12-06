@@ -20,12 +20,13 @@ This is the always-on deployment: nothing runs on a laptop. It is separate from 
 
 From Fly's pricing page in December 2026; check it before relying on these.
 
-| Piece                            | Size                  | Per month                                                        |
-| -------------------------------- | --------------------- | ---------------------------------------------------------------- |
-| API                              | shared-cpu-1x, 512 MB | about $4                                                         |
-| Worker                           | shared-cpu-1x, 1 GB   | about $7                                                         |
-| Managed Postgres, Developer plan | 256 MB, 1 GB storage  | $4                                                               |
-| Sandboxes                        | performance-8x, 16 GB | by the second while a task runs; about $265 if one ran all month |
+| Piece                                  | Size                    | Per month                                                        |
+| -------------------------------------- | ----------------------- | ---------------------------------------------------------------- |
+| API                                    | shared-cpu-1x, 512 MB   | about $4                                                         |
+| Worker                                 | shared-cpu-1x, 1 GB     | about $7                                                         |
+| Managed Postgres, Developer plan       | 256 MB, 1 GB storage    | $4                                                               |
+| Sandboxes                              | performance-8x, 16 GB   | by the second while a task runs; about $265 if one ran all month |
+| Standby sandbox (`AF_SANDBOX_STANDBY`) | performance-8x, stopped | storage only, well under $1                                      |
 
 ## Set it up
 

@@ -32,6 +32,12 @@ export type FlySandboxOptions = {
   pollMs?: number;
   /** How long a new Machine may take to start, image pull included. */
   startTimeoutMs?: number;
+  /**
+   * Stopped Machines to keep ready with the default image and size. Fly pulls a
+   * Machine's image when it first starts, which takes most of a minute on a host
+   * that has not seen it; starting a stopped Machine takes seconds. Default 0.
+   */
+  standby?: number;
   /** Test seams. */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -48,6 +54,11 @@ const HELPER_SOURCE = readFileSync(new URL("./helper.sh", import.meta.url));
 const HELPER_PATH = "/usr/local/lib/af-sandbox.sh";
 const FACTORY_KEY = "agent_factory";
 const CREATED_KEY = "agent_factory_created_at";
+/** Marks a standby Machine; the value says which image and size it was made for. */
+const STANDBY_KEY = "agent_factory_standby";
+const LEASE_HEADER = "fly-machine-lease-nonce";
+/** A standby still running after this long was left behind while being made. */
+const STANDBY_STUCK_MS = 5 * 60_000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MIN_PIECE_BYTES = 16 * 1024;
 /** Waits in a row that Fly may cut off before the sandbox counts as unreachable. */
@@ -91,6 +102,7 @@ interface ExecResponse {
 
 interface MachineSummary {
   id: string;
+  state?: string;
   config?: { metadata?: Record<string, string> };
 }
 
@@ -137,6 +149,7 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
     url: string,
     body?: unknown,
     signal?: AbortSignal,
+    headers?: Record<string, string>,
   ): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       let response: Response;
@@ -146,6 +159,7 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
           headers: {
             authorization: `Bearer ${options.token}`,
             ...(body === undefined ? {} : { "content-type": "application/json" }),
+            ...headers,
           },
           body: body === undefined ? undefined : JSON.stringify(body),
           signal,
@@ -527,6 +541,150 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
     }
   }
 
+  const standbyCount = options.standby ?? 0;
+  const guest = {
+    cpu_kind: options.cpuKind ?? "shared",
+    cpus: options.cpus ?? 2,
+    memory_mb: options.memoryMb ?? 2048,
+  };
+  const standbySpec = [options.image, guest.cpu_kind, guest.cpus, guest.memory_mb].join("|");
+
+  function machineConfig(image: string, metadata: Record<string, string>, autoDestroy: boolean) {
+    return {
+      image,
+      // Deliberately no env, no services and no volumes: nothing from the worker
+      // reaches the sandbox except the commands it is asked to run.
+      init: { exec: ["sleep", "infinity"] },
+      guest,
+      restart: { policy: "no" },
+      auto_destroy: autoDestroy,
+      metadata,
+      files: [
+        { guest_path: HELPER_PATH, raw_value: HELPER_SOURCE.toString("base64"), mode: 0o755 },
+      ],
+    };
+  }
+
+  function machineName(): string {
+    return `af-sbx-${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  }
+
+  /** Wait for the Machine and make its workdir; a Machine that cannot be used is destroyed. */
+  async function ready(machineId: string): Promise<Sandbox> {
+    const sandbox = makeSandbox(machineId);
+    try {
+      await waitUntilStarted(machineId);
+      await api("POST", `${machinesUrl}/${machineId}/exec`, {
+        command: ["/bin/bash", HELPER_PATH, "prepare", workdir],
+        timeout: 60,
+      }).then((result) => {
+        const { exit_code, stderr } = result as ExecResponse;
+        if (exit_code !== 0) throw new Error((stderr ?? "").trim() || `exit code ${exit_code}`);
+      });
+    } catch (error) {
+      await sandbox.destroy().catch(() => undefined);
+      throw new SandboxRuntimeError(`Could not prepare sandbox ${machineId}: ${describe(error)}`, {
+        cause: error,
+      });
+    }
+    return sandbox;
+  }
+
+  // Standby Machines carry STANDBY_KEY and not FACTORY_KEY, so `cleanup` leaves
+  // them alone. Taking one rewrites its metadata to that of an ordinary sandbox,
+  // under a Fly lease so that two workers cannot take the same one. A Machine's
+  // root filesystem is new on every start, and a standby has never run a command.
+  async function listStandby(): Promise<MachineSummary[]> {
+    const machines = await api<MachineSummary[]>("GET", machinesUrl);
+    return machines.filter((machine) => machine.config?.metadata?.[STANDBY_KEY] !== undefined);
+  }
+
+  /** Start a stopped standby as a sandbox with `metadata`. Null when there is none to take. */
+  async function takeStandby(metadata: Record<string, string>): Promise<string | null> {
+    if (standbyCount === 0) return null;
+    let machines: MachineSummary[];
+    try {
+      machines = await listStandby();
+    } catch {
+      return null;
+    }
+    for (const machine of machines) {
+      if (machine.state !== "stopped") continue;
+      if (machine.config?.metadata?.[STANDBY_KEY] !== standbySpec) continue;
+      const url = `${machinesUrl}/${machine.id}`;
+      let lease: Record<string, string> | undefined;
+      try {
+        const granted = await api<{ data?: { nonce?: string } }>("POST", `${url}/lease`, {
+          ttl: 60,
+        });
+        if (!granted.data?.nonce) continue;
+        lease = { [LEASE_HEADER]: granted.data.nonce };
+        await api(
+          "POST",
+          url,
+          { config: machineConfig(options.image, metadata, true), skip_launch: true },
+          undefined,
+          lease,
+        );
+        await api("POST", `${url}/start`, undefined, undefined, lease);
+        await api("DELETE", `${url}/lease`, undefined, undefined, lease).catch(() => undefined);
+        return machine.id;
+      } catch {
+        // Another worker holds it, or it would not start: try the next one. Once its
+        // metadata is rewritten it is an ordinary sandbox, which `cleanup` removes.
+        if (lease) {
+          await api("DELETE", `${url}/lease`, undefined, undefined, lease).catch(() => undefined);
+        }
+      }
+    }
+    return null;
+  }
+
+  let replenishing: Promise<void> | undefined;
+  /** Bring the standby Machines to the configured number, image and size. */
+  function replenish(): Promise<void> {
+    replenishing ??= (async () => {
+      const machines = await listStandby();
+      let kept = 0;
+      for (const machine of machines) {
+        const metadata = machine.config?.metadata ?? {};
+        if (metadata[STANDBY_KEY] !== standbySpec || kept >= standbyCount) {
+          await destroyMachine(machine.id).catch(() => undefined);
+          continue;
+        }
+        kept++;
+        const age = Date.now() - Number(metadata[CREATED_KEY]);
+        if (machine.state === "started" && !(age < STANDBY_STUCK_MS)) {
+          await api("POST", `${machinesUrl}/${machine.id}/stop`).catch(() => undefined);
+        }
+      }
+      for (; kept < standbyCount; kept++) {
+        const machine = await api<{ id: string }>("POST", machinesUrl, {
+          name: machineName(),
+          ...(options.region ? { region: options.region } : {}),
+          config: machineConfig(
+            options.image,
+            { [STANDBY_KEY]: standbySpec, [CREATED_KEY]: String(Date.now()) },
+            false,
+          ),
+        });
+        try {
+          // Its first start is what puts the image on the host.
+          await waitUntilStarted(machine.id);
+          await api("POST", `${machinesUrl}/${machine.id}/stop`);
+        } catch (error) {
+          await destroyMachine(machine.id).catch(() => undefined);
+          throw error;
+        }
+      }
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        replenishing = undefined;
+      });
+    return replenishing;
+  }
+
   return {
     id: "fly",
 
@@ -562,56 +720,37 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
       metadata[FACTORY_KEY] = "1";
       metadata[CREATED_KEY] = String(Date.now());
 
+      const image = spec.image ?? options.image;
+      if (image === options.image) {
+        const taken = await takeStandby(metadata);
+        if (taken) {
+          void replenish();
+          try {
+            return await ready(taken);
+          } catch {
+            // A standby that will not start is no reason to fail: make a new Machine.
+          }
+        }
+      }
+
       let machine: { id: string };
       try {
         machine = await api<{ id: string }>("POST", machinesUrl, {
-          name: `af-sbx-${randomUUID().replaceAll("-", "").slice(0, 16)}`,
+          name: machineName(),
           ...(options.region ? { region: options.region } : {}),
-          config: {
-            image: spec.image ?? options.image,
-            // Deliberately no env, no services and no volumes: nothing from the worker
-            // reaches the sandbox except the commands it is asked to run.
-            init: { exec: ["sleep", "infinity"] },
-            guest: {
-              cpu_kind: options.cpuKind ?? "shared",
-              cpus: options.cpus ?? 2,
-              memory_mb: options.memoryMb ?? 2048,
-            },
-            restart: { policy: "no" },
-            auto_destroy: true,
-            metadata,
-            files: [
-              { guest_path: HELPER_PATH, raw_value: HELPER_SOURCE.toString("base64"), mode: 0o755 },
-            ],
-          },
+          config: machineConfig(image, metadata, true),
         });
       } catch (error) {
         throw new SandboxRuntimeError(`Fly could not create a sandbox: ${describe(error)}`, {
           cause: error,
         });
       }
-
-      const sandbox = makeSandbox(machine.id);
-      try {
-        await waitUntilStarted(machine.id);
-        await api("POST", `${machinesUrl}/${machine.id}/exec`, {
-          command: ["/bin/bash", HELPER_PATH, "prepare", workdir],
-          timeout: 60,
-        }).then((result) => {
-          const { exit_code, stderr } = result as ExecResponse;
-          if (exit_code !== 0) throw new Error((stderr ?? "").trim() || `exit code ${exit_code}`);
-        });
-      } catch (error) {
-        await sandbox.destroy().catch(() => undefined);
-        throw new SandboxRuntimeError(
-          `Could not prepare sandbox ${machine.id}: ${describe(error)}`,
-          { cause: error },
-        );
-      }
-      return sandbox;
+      return ready(machine.id);
     },
 
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
+      // The sweep is also what keeps the standby Machines in place; it does not wait.
+      void replenish();
       let machines: MachineSummary[];
       try {
         machines = await api<MachineSummary[]>("GET", `${machinesUrl}?metadata.${FACTORY_KEY}=1`);

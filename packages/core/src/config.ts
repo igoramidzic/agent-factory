@@ -166,6 +166,12 @@ export const envSchema = z.object({
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
+  /**
+   * Fly only: how many stopped Machines to keep ready with the default image
+   * already on their host. A task then starts one in seconds instead of waiting
+   * for the image to be pulled. Stopped Machines cost storage only.
+   */
+  AF_SANDBOX_STANDBY: z.coerce.number().int().min(0).max(10).default(0),
 
   // Sandbox: Fly Machines (AF_SANDBOX_PROVIDER=fly). Image, memory and CPUs above apply too.
   /** Token that may manage Machines in the sandbox app, and nothing else. */
@@ -202,6 +208,11 @@ export const envSchema = z.object({
           ? "off"
           : value,
     ),
+  /**
+   * Run a change's checks at the same time instead of one after another. A check
+   * that fails this way is run again alone before the failure counts.
+   */
+  AF_VERIFY_PARALLEL: flag(true),
   AF_BRANCH_PREFIX: z.string().default("agent-factory/"),
 
   /** Apply pending migrations and sync the catalog file when the API starts. */

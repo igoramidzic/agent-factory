@@ -43,6 +43,9 @@ kill_timeout = 60
   # its typecheck (43 s) and a single test file never did: they are one thread.
   AF_SANDBOX_FLY_CPU_KIND = "performance"
   AF_SANDBOX_CPUS = "8"
+  # One stopped sandbox kept ready: a task starts it in seconds instead of waiting
+  # for Fly to pull the image. A stopped Machine costs storage only.
+  AF_SANDBOX_STANDBY = "1"
   # That suite peaks at 6.5 GB on 4 cores and 8 GB on 8 (one worker per core), so
   # 8 GB leaves nothing over; with 2 GB a typecheck alone ran out of memory.
   # 16 GB is what performance-8x includes.

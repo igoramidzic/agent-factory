@@ -123,6 +123,8 @@ export interface PipelineConfig {
    * checks on every task but tells the author up front what is broken. `off`: never.
    */
   baseline: "lazy" | "eager" | "off";
+  /** Run the checks on a change at the same time; one that fails is run again alone. */
+  parallelChecks: boolean;
   branchPrefix: string;
   sandboxImage: string;
   /** How often the author's pass looks for new messages from the requester. Default 2s. */
@@ -945,6 +947,7 @@ class TaskRun {
       commands,
       this.state.baseline,
       this.deps.config.verifyTimeoutMs,
+      { parallel: this.deps.config.parallelChecks },
     );
     this.state.timing.verify += Date.now() - started;
 

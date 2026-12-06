@@ -34,6 +34,7 @@ const config: PipelineConfig = {
   reviewerMaxTurns: 10,
   verifyTimeoutMs: 30_000,
   baseline: "lazy",
+  parallelChecks: false,
   branchPrefix: "agent-factory/",
   sandboxImage: "unused",
   messagePollMs: 10,
