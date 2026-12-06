@@ -35,7 +35,12 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // The command runs in its own session (setsid) so that, on timeout, the whole process group
 // can be killed from outside, including background jobs that were reparented to init and
 // would escape a parent/child walk. The pid file lets the kill step find the group.
-const RECORD_AND_RUN = 'echo $$ > "$1"; shift; exec bash -lc "$1"';
+//
+// A login shell resets PATH, which would hide the tools an image puts on it through
+// its environment (ENV PATH=... in a Dockerfile). The image's directories are put back
+// in front; the login shell's own stay reachable.
+const RECORD_AND_RUN =
+  'echo $$ > "$1"; shift; command="PATH=\\"\\$AF_IMAGE_PATH:\\$PATH\\"; unset AF_IMAGE_PATH; $1"; AF_IMAGE_PATH="$PATH" exec bash -lc "$command"';
 const EXEC_WRAPPER = `if command -v setsid >/dev/null 2>&1; then exec setsid -w bash -c '${RECORD_AND_RUN}' af-inner "$@"; else exec bash -c '${RECORD_AND_RUN}' af-inner "$@"; fi`;
 const KILL_TREE = `
 pid=$(cat "$1" 2>/dev/null) || exit 0

@@ -44,6 +44,7 @@ const CREATED_KEY = "agent_factory_created_at";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MIN_PIECE_BYTES = 16 * 1024;
 const MAX_ATTEMPTS = 6;
+const NEW_MACHINE_GRACE_MS = 20_000;
 const MANIFEST_TYPES = [
   "application/vnd.oci.image.index.v1+json",
   "application/vnd.oci.image.manifest.v1+json",
@@ -463,15 +464,20 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
   }
 
   async function waitUntilStarted(machineId: string): Promise<void> {
-    const deadline = Date.now() + startTimeoutMs;
+    const started = Date.now();
+    const deadline = started + startTimeoutMs;
     for (;;) {
       try {
         await api("GET", `${machinesUrl}/${machineId}/wait?state=started&timeout=60`);
         return;
       } catch (error) {
-        // 408: not started within this request's window. Anything else is final.
-        const waiting = error instanceof FlyApiError && error.httpStatus === 408;
+        // 408: not started within this request's window. 404 in the first seconds:
+        // the Machine was just created and not every API host knows it yet.
+        const status = error instanceof FlyApiError ? error.httpStatus : 0;
+        const waiting =
+          status === 408 || (status === 404 && Date.now() - started < NEW_MACHINE_GRACE_MS);
         if (!waiting || Date.now() >= deadline) throw error;
+        if (status === 404) await sleep(1000);
       }
     }
   }

@@ -19,6 +19,9 @@
 # GNU-only flags so the adapter's tests can run it on macOS too.
 set -u
 
+# Where `prepare` records the image's environment, for `job` to load.
+image_env=${AF_SANDBOX_IMAGE_ENV:-/usr/local/lib/af-image-env.sh}
+
 jobs="${AF_SANDBOX_JOBS:-/tmp/.af-jobs}"
 
 encode() { base64 | tr -d '\n'; }
@@ -112,6 +115,9 @@ job)
     # Job control puts the command in a process group of its own, so that `kill` can
     # take the whole group, including background jobs that were reparented to init.
     set -m
+    if [ -r "$image_env" ]; then
+      job_command=". $(printf %q "$image_env"); $job_command"
+    fi
     /bin/bash -c 'echo $$ > "$0/pid"; exec bash -lc "$1"' "$dir" "$job_command" \
       <"$input" >"$dir/out" 2>"$dir/err" &
     wait $!
@@ -176,7 +182,30 @@ put)
   ;;
 
 prepare)
-  mkdir -p -- "$1" && find "$1" -mindepth 1 -delete
+  mkdir -p -- "$1" && find "$1" -mindepth 1 -delete || exit 1
+  # An image configures its tools through its environment (ENV in a Dockerfile),
+  # which the Machine's main process has and exec requests do not. Record it, for
+  # every command to start from. See `job`.
+  for proc in /proc/[0-9]*; do
+    [ -r "$proc/environ" ] || continue
+    [ "$(tr '\0' ' ' <"$proc/cmdline" 2>/dev/null)" = "sleep infinity " ] || continue
+    while IFS= read -r -d '' pair; do
+      name=${pair%%=*}
+      value=${pair#*=}
+      case $name in
+      '' | *[!A-Za-z0-9_]* | [0-9]* | FLY_* | TERM | cgroup_enable) continue ;;
+      # The image's directories come first; a login shell's own stay reachable.
+      PATH) printf 'export PATH=%q:"$PATH"\n' "$value" ;;
+      # An exec request has no home; the main process has the user's.
+      HOME) printf 'export HOME=%q\n' "$value" ;;
+      # Anything the command was given explicitly, or the login shell set, wins.
+      *) printf '[ -n "${%s+x}" ] || export %s=%q\n' "$name" "$name" "$value" ;;
+      esac
+    done <"$proc/environ" >"$image_env.tmp" 2>/dev/null
+    mv -f "$image_env.tmp" "$image_env"
+    break
+  done
+  exit 0
   ;;
 
 *)
