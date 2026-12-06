@@ -62,6 +62,35 @@ const RECENT_TASKS = 10;
 /** The chat's prompt. The same whatever the task is doing; its events say that. */
 export const PROMPT = "af › ";
 
+export interface SlashCommand {
+  name: string;
+  /** Other names that run it. */
+  aliases?: string[];
+  /** Its arguments, as shown in help: `<required>` or `[optional]`. */
+  args?: string;
+  description: string;
+}
+
+/** The chat's slash commands, for /help and the menu that opens on "/". */
+export const COMMANDS: SlashCommand[] = [
+  {
+    name: "/new",
+    args: "[text]",
+    description: "leave the current task (it keeps running) and start another",
+  },
+  { name: "/tasks", aliases: ["/list"], description: "your recent tasks, numbered" },
+  { name: "/open", args: "<n|id>", description: "switch to a task from /tasks, or by id" },
+  { name: "/status", description: "show the current task" },
+  { name: "/cancel", description: "cancel the current task" },
+  { name: "/repos", description: "the repositories you can submit to" },
+  { name: "/help", description: "this help" },
+  {
+    name: "/exit",
+    aliases: ["/quit"],
+    description: "leave (also /quit, Ctrl-D, or Ctrl-C twice); tasks keep running",
+  },
+];
+
 export const HELP = [
   "Type to talk to the current task:",
   "  with no task open, your message starts one",
@@ -69,15 +98,8 @@ export const HELP = [
   "  when it asks a question, your message answers it",
   "  once it has stopped, your message is a follow-up on the same branch and PR",
   "",
-  "Commands:",
-  "  /new [text]     leave the current task (it keeps running) and start another",
-  "  /tasks          your recent tasks, numbered",
-  "  /open <n|id>    switch to a task from /tasks, or by id",
-  "  /status         show the current task",
-  "  /cancel         cancel the current task",
-  "  /repos          the repositories you can submit to",
-  "  /help           this help",
-  "  /exit           leave (also /quit, Ctrl-D, or Ctrl-C twice); tasks keep running",
+  "Commands (type / to pick one):",
+  ...COMMANDS.map((c) => `  ${`${c.name} ${c.args ?? ""}`.padEnd(16)}${c.description}`),
 ];
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
