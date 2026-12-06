@@ -16,7 +16,7 @@ import {
   type ConnectionsResponse,
   type DeviceLoginResponse,
   type DevicePollResponse,
-} from "@af/core";
+} from "@af/core/api-contract";
 import { toApiError } from "./client";
 import { ApiError, isAbortError } from "./errors";
 

@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./api-contract": "./src/api-contract.ts",
+    "./domain": "./src/domain.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/sandbox-contract": "./src/testing/sandbox-contract.ts"
   },

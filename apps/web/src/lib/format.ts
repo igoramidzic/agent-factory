@@ -1,0 +1,57 @@
+import type { TaskDto } from "@af/core/api-contract";
+
+export function shortId(id: string): string {
+  return id.slice(0, 8);
+}
+
+export function taskTarget(task: Pick<TaskDto, "tla" | "repo">): string | null {
+  if (task.tla && task.repo) return `${task.tla}/${task.repo}`;
+  return task.repo ?? task.tla;
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "0s";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+export function formatAge(iso: string, now: number): string {
+  const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (Number.isNaN(seconds)) return "?";
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+export function formatClock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+/** How long the task has been, or was, worked on. */
+export function taskElapsedMs(
+  task: Pick<TaskDto, "startedAt" | "finishedAt">,
+  now: number,
+): number | null {
+  if (!task.startedAt) return null;
+  const end = task.finishedAt ? new Date(task.finishedAt).getTime() : now;
+  return Math.max(0, end - new Date(task.startedAt).getTime());
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

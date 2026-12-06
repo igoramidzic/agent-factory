@@ -13,6 +13,7 @@ COPY --chown=node:node apps/api/package.json apps/api/
 COPY --chown=node:node apps/worker/package.json apps/worker/
 COPY --chown=node:node apps/cli/package.json apps/cli/
 COPY --chown=node:node apps/mcp-server/package.json apps/mcp-server/
+COPY --chown=node:node apps/web/package.json apps/web/
 COPY --chown=node:node packages/core/package.json packages/core/
 COPY --chown=node:node packages/db/package.json packages/db/
 COPY --chown=node:node packages/client/package.json packages/client/

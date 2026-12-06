@@ -19,7 +19,7 @@ import {
   type ReplyRequest,
   type SendMessageRequest,
   type TaskDetailDto,
-} from "@af/core";
+} from "@af/core/api-contract";
 import { ApiError, isAbortError } from "./errors";
 
 export interface ClientOptions {
