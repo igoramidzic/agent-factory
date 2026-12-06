@@ -94,7 +94,14 @@ export function repoCount(count: number): string {
 export async function connectRepos(
   client: Pick<AccountClient, "connections" | "syncConnection">,
   io: AccountIo,
-  options: { browser: boolean; wait: boolean; timeoutMs?: number; signal?: AbortSignal },
+  options: {
+    browser: boolean;
+    wait: boolean;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    /** What to say while waiting; the default suits the `af connect` command. */
+    waitingLine?: string;
+  },
 ): Promise<ConnectionDto> {
   const { connections } = await client.connections();
   const current = connections[0];
@@ -111,7 +118,10 @@ export async function connectRepos(
   io.out(`    ${current.installUrl}`);
   io.out("");
   if (options.browser) io.openUrl(current.installUrl);
-  io.out("Waiting for your choice… (Ctrl-C to stop waiting; `af connect --no-wait` re-checks)");
+  io.out(
+    options.waitingLine ??
+      "Waiting for your choice… (Ctrl-C to stop waiting; `af connect --no-wait` re-checks)",
+  );
 
   const before = latest.repos;
   const deadline = Date.now() + (options.timeoutMs ?? 10 * 60_000);

@@ -25,7 +25,8 @@ import {
   type AgentFactoryClient,
   type RenderContext,
 } from "@af/client";
-import type { CreateTaskRequest, InputRequestDto, TaskDto } from "@af/core";
+import type { ConnectionDto, CreateTaskRequest, InputRequestDto, TaskDto } from "@af/core";
+import { repoCount } from "./account";
 import { replyHint } from "./hints";
 import { resolveTaskId } from "./ids";
 import { parseReplyLine } from "./reply";
@@ -46,6 +47,12 @@ export interface SessionOptions {
   io: SessionIo;
   /** Delay before re-checking a task whose answered question is still showing. */
   settleMs?: number;
+  /**
+   * Sends the person to choose repositories, printing through `out`, and resolves with
+   * the connection once the choice changes, the wait times out, or `signal` fires.
+   * Without it, /connect points to `af connect`.
+   */
+  connectRepos?: (out: (line: string) => void, signal: AbortSignal) => Promise<ConnectionDto>;
 }
 
 export type StartWith =
@@ -83,6 +90,7 @@ export const COMMANDS: SlashCommand[] = [
   { name: "/status", description: "show the current task" },
   { name: "/cancel", description: "cancel the current task" },
   { name: "/repos", description: "the repositories you can submit to" },
+  { name: "/connect", description: "choose which repositories Agent Factory may work on" },
   { name: "/help", description: "this help" },
   {
     name: "/exit",
@@ -121,6 +129,8 @@ export class ChatSession {
   private followAgain = false;
   private lastAnswered: string | null = null;
   private recent: TaskDto[] = [];
+  /** Waiting, in the background, for a repository choice made from /connect. */
+  private connecting: AbortController | null = null;
 
   constructor(private readonly options: SessionOptions) {}
 
@@ -167,6 +177,7 @@ export class ChatSession {
   /** Stop following. The task itself carries on on the server. */
   close(): void {
     this.detach();
+    this.connecting?.abort();
     if (this.taskId) {
       this.say(
         this.style.dim(
@@ -257,10 +268,42 @@ export class ChatSession {
           this.say(l);
         }
         return undefined;
+      case "/connect":
+        this.connect();
+        return undefined;
       default:
         this.say(this.style.red(`Unknown command ${name}. Type /help.`));
         return undefined;
     }
+  }
+
+  /**
+   * Opens the repository choice and waits for it in the background, so the chat stays
+   * usable meanwhile; the new count is announced when it arrives.
+   */
+  private connect(): void {
+    const { connectRepos } = this.options;
+    if (!connectRepos) {
+      this.say(this.style.dim("Run `af connect` to choose repositories."));
+      return;
+    }
+    this.connecting?.abort();
+    const controller = new AbortController();
+    this.connecting = controller;
+    connectRepos((line) => this.say(line), controller.signal)
+      .then((connection) => {
+        if (controller.signal.aborted) return;
+        this.say(
+          `${repoCount(connection.repos)} connected as ${connection.login}. /repos lists them.`,
+        );
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        this.say(this.style.red(error instanceof Error ? error.message : String(error)));
+      })
+      .finally(() => {
+        if (this.connecting === controller) this.connecting = null;
+      });
   }
 
   private requireTask(): string | null {

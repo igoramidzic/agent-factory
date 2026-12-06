@@ -40,7 +40,25 @@ function parseInteger(min: number, max: number) {
 /** The interactive chat, in this terminal. */
 async function chat(client: AgentFactoryClient, start: StartWith): Promise<void> {
   const term = createTerminal({ time: true });
-  await runSession({ client, ctx: term.ctx, io: createPromptIo(term.ctx.style) }, start);
+  await runSession(
+    {
+      client,
+      ctx: term.ctx,
+      io: createPromptIo(term.ctx.style),
+      connectRepos: async (out, signal) =>
+        connectRepos(
+          createAccountClient(await resolveCredentials()),
+          { ...defaultAccountIo, out },
+          {
+            browser: true,
+            wait: true,
+            signal,
+            waitingLine: "Waiting for your choice; carry on meanwhile.",
+          },
+        ),
+    },
+    start,
+  );
 }
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
