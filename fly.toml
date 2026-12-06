@@ -8,6 +8,15 @@
 app = "agent-factory"
 primary_region = "iad"
 
+# Stopping a worker (a deploy, a restart) interrupts its tasks, destroys their
+# sandboxes and puts the tasks back in the queue for the next worker. Fly's default
+# signal is SIGINT, which pnpm does not pass on to the process it started, and its
+# default 5 s is too short to tear sandboxes down: so SIGTERM, and a minute.
+# These must stay above every [table]: below one, TOML makes them its keys (under
+# [env] they were once environment variables and Fly used its defaults).
+kill_signal = "SIGTERM"
+kill_timeout = 60
+
 [build]
   dockerfile = "deploy/docker/Dockerfile"
   # No container CLI and no root: the worker reaches sandboxes over the Fly API.
@@ -42,12 +51,6 @@ primary_region = "iad"
 
 # The catalog names real people, so it is not in the image or the repository. It is
 # a secret holding the base64 of config/factory.yaml, written to a file at boot.
-# Stopping a worker (a deploy, a restart) interrupts its tasks, destroys their
-# sandboxes and puts the tasks back in the queue for the next worker. Fly's default
-# signal is SIGINT, which pnpm does not pass on to the process it started, and its
-# default 5 s is too short to tear sandboxes down: so SIGTERM, and a minute.
-kill_signal = "SIGTERM"
-kill_timeout = 60
 
 [[files]]
   guest_path = "/config/factory.yaml"
