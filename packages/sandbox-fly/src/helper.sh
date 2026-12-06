@@ -2,10 +2,10 @@
 # In-sandbox helper for the Fly Machines adapter. The adapter installs this file
 # when it creates a Machine and reaches it through the Machines exec endpoint.
 #
-# That endpoint returns one buffered JSON body, allows at most 600 seconds, has no
-# per-command environment and caps the size of requests and responses. So commands
-# run here as detached jobs that the adapter starts, long-polls and reads back in
-# pieces. Anything that is not plain ASCII travels base64-encoded.
+# That endpoint returns one buffered JSON body, drops a request that runs past
+# about 65 seconds with a 408 (whatever timeout it asks for), has no per-command
+# environment and caps the size of requests and responses. So commands run here
+# as detached jobs that the adapter starts, long-polls and reads back in pieces. Anything that is not plain ASCII travels base64-encoded.
 #
 #   start <id> <deciseconds> <inline-bytes> <purge-ids|->   stdin: job description
 #   wait  <id> <deciseconds> <inline-bytes>
@@ -27,9 +27,14 @@ jobs="${AF_SANDBOX_JOBS:-/tmp/.af-jobs}"
 encode() { base64 | tr -d '\n'; }
 size() { wc -c <"$1" | tr -d ' '; }
 
+# Waits up to <deciseconds> for the job to finish. Counting sleeps is not enough:
+# on a busy Machine each `sleep 0.1` takes longer, and Fly drops an exec request
+# at about 65 s with a 408. So the clock ($SECONDS, since this script started)
+# bounds it too.
 wait_done() {
   local n=$2
-  while [ ! -e "$jobs/$1/exit" ] && [ "$n" -gt 0 ]; do
+  local limit=$((($2 + 9) / 10))
+  while [ ! -e "$jobs/$1/exit" ] && [ "$n" -gt 0 ] && [ "$SECONDS" -lt "$limit" ]; do
     sleep 0.1
     n=$((n - 1))
   done

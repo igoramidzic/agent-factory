@@ -1,10 +1,18 @@
 import { describeSandboxContract } from "@af/core/testing/sandbox-contract";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFlySandboxProvider, parseMemoryMb } from "../src";
 import { createFakeFly } from "./fake-fly";
 import type { FakeFly } from "./fake-fly";
 
 const APP = "af-sandboxes";
+const HELPER = fileURLToPath(new URL("../src/helper.sh", import.meta.url));
+const run = promisify(execFile);
 
 function providerFor(
   fake: FakeFly,
@@ -134,6 +142,33 @@ describe("requests", () => {
     expect(result.stdout).toBe(text.slice(-300_000));
   });
 
+  it("asks again when Fly cuts off a wait, since the job runs on", async () => {
+    const sandbox = await providerFor(fake, { pollMs: 200 }).create({});
+    let cutOffs = 2;
+    fake.intercept = (request) => {
+      const command = request.body?.command as string[] | undefined;
+      if (!request.path.endsWith("/exec") || command?.[2] !== "wait" || cutOffs <= 0) {
+        return undefined;
+      }
+      cutOffs--;
+      return new Response(JSON.stringify({ error: "deadline exceeded" }), { status: 408 });
+    };
+    const result = await sandbox.exec("sleep 1; echo done");
+    expect(cutOffs).toBe(0);
+    expect(result).toMatchObject({ exitCode: 0, stdout: "done\n" });
+  });
+
+  it("gives up on a sandbox whose waits Fly keeps cutting off", async () => {
+    const sandbox = await providerFor(fake, { pollMs: 200 }).create({});
+    fake.intercept = (request) => {
+      const command = request.body?.command as string[] | undefined;
+      return request.path.endsWith("/exec") && command?.[2] === "wait"
+        ? new Response(JSON.stringify({ error: "deadline exceeded" }), { status: 408 })
+        : undefined;
+    };
+    await expect(sandbox.exec("sleep 5")).rejects.toThrow(/did not run "wait"/);
+  });
+
   it("reports a Machine that is not running", async () => {
     const sandbox = await providerFor(fake).create({});
     fake.intercept = (request) =>
@@ -252,5 +287,24 @@ describe("parseMemoryMb", () => {
     expect(parseMemoryMb("1000")).toBe(1024);
     expect(parseMemoryMb("0.1g")).toBe(256);
     expect(() => parseMemoryMb("lots")).toThrow(/memory size/);
+  });
+});
+
+describe("helper", () => {
+  it("stops waiting on the clock when the Machine is too busy to keep count", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "af-helper-"));
+    try {
+      // A `sleep` that takes five times as long, as on a loaded Machine.
+      await writeFile(join(dir, "sleep"), '#!/bin/sh\nexec /bin/sleep 0.5\n', { mode: 0o755 });
+      const started = Date.now();
+      // 2 s by the clock; counting slow sleeps alone would take 10 s.
+      const { stdout } = await run("/bin/bash", [HELPER, "wait", "no-such-job", "20", "100"], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AF_SANDBOX_JOBS: dir },
+      });
+      expect(stdout.trim()).toBe("running");
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

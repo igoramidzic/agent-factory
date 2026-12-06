@@ -50,6 +50,8 @@ const FACTORY_KEY = "agent_factory";
 const CREATED_KEY = "agent_factory_created_at";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MIN_PIECE_BYTES = 16 * 1024;
+/** Waits in a row that Fly may cut off before the sandbox counts as unreachable. */
+const MAX_CUT_OFF_POLLS = 3;
 const MAX_ATTEMPTS = 6;
 const NEW_MACHINE_GRACE_MS = 20_000;
 const MANIFEST_TYPES = [
@@ -247,6 +249,12 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
       return error instanceof FlyApiError && error.httpStatus === 413;
     }
 
+    /** Fly gave up on the exec request (408); `helper` wraps it. */
+    function isCutOff(error: unknown): boolean {
+      const cause = error instanceof SandboxRuntimeError ? error.cause : error;
+      return cause instanceof FlyApiError && cause.httpStatus === 408;
+    }
+
     function parseReport(output: string): JobReport {
       const lines = output.split("\n");
       const head = (lines[0] ?? "").split(" ");
@@ -274,6 +282,7 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
 
     /** Asks for the job's state, waiting up to `waitMs` for it to finish. */
     async function poll(jobId: string, waitMs: number, signal?: AbortSignal): Promise<JobReport> {
+      let cutOff = 0;
       for (;;) {
         try {
           const tenths = Math.max(1, Math.ceil(waitMs / 100));
@@ -284,6 +293,12 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
             }),
           );
         } catch (error) {
+          // Fly drops an exec request that runs past about 65 s with a 408. Waiting
+          // changes nothing in the sandbox and the job runs on, so just ask again.
+          if (isCutOff(error) && cutOff < MAX_CUT_OFF_POLLS && !signal?.aborted) {
+            cutOff++;
+            continue;
+          }
           if (!isTooLarge(error) || readPieceBytes <= MIN_PIECE_BYTES) throw error;
           readPieceBytes = Math.floor(readPieceBytes / 2);
         }

@@ -37,6 +37,30 @@ describe("renderEvent", () => {
     expect(line?.endsWith("…")).toBe(true);
   });
 
+  it("shows log lines in full, wrapped to the terminal", () => {
+    const checks = Array.from({ length: 6 }, (_, i) => `pnpm run check-${i}`).join(", ");
+    const message = `Running checks on the base commit: ${checks}`;
+    const lines = renderEvent(ev(1, "task.log", { message }), ctx);
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(80);
+    expect(lines.join(" ")).toBe(message);
+    expect(lines.join("")).not.toContain("…");
+  });
+
+  it("keeps a log's own line breaks", () => {
+    expect(
+      renderEvent(ev(1, "task.log", { message: "Setup command failed: x\nline one\nline two" }), ctx),
+    ).toEqual(["Setup command failed: x", "line one", "line two"]);
+  });
+
+  it("shows a long failure in full", () => {
+    const error = `Unexpected error: ${"detail ".repeat(30).trim()}`;
+    const [first = "", ...rest] = renderEvent(ev(1, "task.failed", { error }), ctx);
+    expect(first.startsWith("Failed: Unexpected error:")).toBe(true);
+    expect(rest.length).toBeGreaterThan(0);
+    expect([first.slice("Failed: ".length), ...rest.map((l) => l.trim())].join(" ")).toBe(error);
+  });
+
   it("renders tool calls compactly", () => {
     expect(renderEvent(ev(1, "agent.tool", { tool: "bash", command: "pnpm test" }), ctx)).toEqual([
       "   bash pnpm test",

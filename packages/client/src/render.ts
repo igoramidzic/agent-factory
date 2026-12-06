@@ -50,6 +50,26 @@ export function truncate(text: string, max: number): string {
   return `${text.slice(0, max - 1)}…`;
 }
 
+/**
+ * Breaks text into lines of at most `width` characters, at spaces where it can,
+ * keeping the text's own line breaks. Nothing is dropped.
+ */
+export function wrap(text: string, width: number): string[] {
+  const room = Math.max(10, width);
+  const lines: string[] = [];
+  for (const raw of text.trimEnd().split("\n")) {
+    let rest = raw.replace(/\s+$/, "");
+    while (rest.length > room) {
+      const space = rest.lastIndexOf(" ", room);
+      const cut = space > 0 ? space : room;
+      lines.push(rest.slice(0, cut));
+      rest = rest.slice(cut).replace(/^ +/, "");
+    }
+    lines.push(rest);
+  }
+  return lines;
+}
+
 export function shortId(id: string): string {
   return id.slice(0, 8);
 }
@@ -119,7 +139,10 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       ];
     }
     case "task.log":
-      return [style.dim(truncate(oneLine(str(p, "message", "text") ?? compactJson(p)), room))];
+      // In full: these are what the task says it is doing, or why something broke.
+      return wrap(str(p, "message", "text") ?? compactJson(p), room).map((line) =>
+        style.dim(line),
+      );
     case "repo.resolved": {
       const tla = str(p, "tla", "tlaKey");
       const repo = str(p, "repo", "repoName", "slug", "repoSlug");
@@ -202,7 +225,9 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
     }
     case "task.failed": {
       const note = str(p, "error", "message", "reason");
-      return [style.red("Failed") + (note ? `: ${truncate(oneLine(note), room)}` : "")];
+      if (!note) return [style.red("Failed")];
+      const [first = "", ...rest] = wrap(note, room - 8);
+      return [`${style.red("Failed")}: ${first}`, ...rest.map((line) => `        ${line}`)];
     }
     case "task.cancelled": {
       const note = str(p, "reason", "message");
