@@ -70,8 +70,27 @@ function describeChecks(commands: readonly string[], baseline: readonly CheckRep
     const note = base && !base.passed ? "  (already failing before your change)" : "";
     return `- \`${command}\`${note}`;
   });
-  return `The pipeline will run these checks on your change:\n${lines.join("\n")}`;
+  const sections = [`The pipeline will run these checks on your change:\n${lines.join("\n")}`];
+  const broken = commands
+    .map((command) => baseline.find((check) => check.command === command))
+    .filter((check): check is CheckReport => check !== undefined && !check.passed);
+  if (broken.length > 0) {
+    // The pipeline already ran these on the base commit. Showing what it saw saves
+    // the author from re-running a slow suite just to find out what fails.
+    const budget = Math.floor(BASELINE_OUTPUT_BUDGET / broken.length);
+    const outputs = broken.map((check) => {
+      const status = check.timedOut ? "timed out" : `exit ${check.exitCode}`;
+      return `$ ${check.command}  (${status} on the base commit)\n${indent(truncateMiddle(check.outputTail, budget))}`;
+    });
+    sections.push(
+      `Before you started, the pipeline ran the failing checks on the base commit. This is the end of their output. Start from it instead of re-running a whole suite to find the failures; re-run only what you need to confirm a fix.\n\n${outputs.join("\n\n")}`,
+    );
+  }
+  return sections.join("\n\n");
 }
+
+/** Characters of base-commit check output shown to the author, shared among failing checks. */
+const BASELINE_OUTPUT_BUDGET = 8000;
 
 export function formatChecks(checks: readonly CheckReport[]): string {
   if (checks.length === 0) return "No checks were run: none are configured or detected.";

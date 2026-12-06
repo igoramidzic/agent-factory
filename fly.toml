@@ -27,13 +27,16 @@ primary_region = "iad"
   AF_SANDBOX_FLY_REGION = "iad"
   # The default environment, built from deploy/docker/sandbox.Dockerfile (docs/environments.md).
   AF_SANDBOX_IMAGE = "registry.fly.io/agent-factory-sandboxes:toolchain-2"
-  # performance-2x: whole cores. Shared CPUs are guaranteed 6.25% of a core and
+  # performance-4x: whole cores. Shared CPUs are guaranteed 6.25% of a core and
   # start with 5 s of burst, which a fresh sandbox spends on its first install.
+  # Test suites and typechecks are CPU-bound, and on 2 cores one vitest run of an
+  # Angular project took 40-85 s; 4 cores roughly halve that for the same cost per
+  # task, since the Machine lives half as long.
   AF_SANDBOX_FLY_CPU_KIND = "performance"
-  AF_SANDBOX_CPUS = "2"
+  AF_SANDBOX_CPUS = "4"
   # With 2 GB, Node gets about a 1 GB heap and a typecheck or test run of a large
-  # TypeScript repo runs out of memory. 4 GB is what performance-2x includes.
-  AF_SANDBOX_MEMORY = "4g"
+  # TypeScript repo runs out of memory. 8 GB is what performance-4x includes.
+  AF_SANDBOX_MEMORY = "8g"
   # Tasks the worker runs at once: each has one sandbox Machine at a time.
   AF_WORKER_CONCURRENCY = "2"
 
