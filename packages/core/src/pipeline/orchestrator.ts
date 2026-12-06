@@ -1305,11 +1305,13 @@ class TaskRun {
       await scm.getCloneAccess(repo.slug),
       baseSha,
     );
+    await this.log("Sandbox ready, repository cloned.");
 
     // Plan the checks from the base commit: a change cannot edit its own gate.
     this.state.plan ??= await planVerification(sandbox, repo);
     const plan = this.state.plan;
 
+    if (plan.setup.length > 0) await this.log(`Running setup: ${plan.setup.join(" && ")}`);
     const setup = await runSetup(sandbox, plan.setup, this.deps.config.verifyTimeoutMs);
     const failedSetup = setup.find((result) => result.exitCode !== 0);
     if (failedSetup) {
@@ -1319,6 +1321,9 @@ class TaskRun {
     }
 
     if (this.state.baseline === null) {
+      if (this.deps.config.baselineVerify && plan.verify.length > 0) {
+        await this.log(`Running checks on the base commit: ${plan.verify.join(", ")}`);
+      }
       this.state.baseline = this.deps.config.baselineVerify
         ? await runChecks(sandbox, plan.verify, null, this.deps.config.verifyTimeoutMs)
         : [];

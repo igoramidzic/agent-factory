@@ -541,6 +541,29 @@ describe("pipeline", () => {
     expect(scm.published).toHaveLength(0);
   });
 
+  it("reports progress while it prepares the workspace", async () => {
+    const task = submit("In PAY/greeter, say hi");
+    const d = deps((agent) =>
+      agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
+    );
+    expect(await runTask(d, task.id)).toBe("completed");
+    const events = store.eventsOf(task.id);
+    const started = events.findIndex(
+      (e) => e.type === "step.started" && e.payload.step === "workspace",
+    );
+    const finished = events.findIndex(
+      (e) => e.type === "step.finished" && e.payload.step === "workspace",
+    );
+    const logs = events
+      .slice(started, finished)
+      .filter((e) => e.type === "task.log")
+      .map((e) => e.payload.message);
+    expect(logs).toEqual([
+      "Sandbox ready, repository cloned.",
+      "Running checks on the base commit: ! grep -q broken greet.txt",
+    ]);
+  });
+
   it("leaves the PR unassigned when the requester would be its author", async () => {
     scm.botLogin = "dev-login";
     const task = submit("In PAY/greeter, say hi");
