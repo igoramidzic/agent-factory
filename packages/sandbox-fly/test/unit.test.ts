@@ -1,6 +1,6 @@
 import { describeSandboxContract } from "@af/core/testing/sandbox-contract";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -158,6 +158,35 @@ describe("requests", () => {
     expect(result).toMatchObject({ exitCode: 0, stdout: "done\n" });
   });
 
+  it("follows a job whose start Fly cut off after it began", async () => {
+    let cutOff = false;
+    // Serve the request (the job really starts), then answer as Fly does past 65 s.
+    const fetchCuttingStart: typeof fetch = async (input, init) => {
+      const response = await fake.fetch(input, init);
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (!cutOff && body.includes('"start"')) {
+        cutOff = true;
+        return new Response(JSON.stringify({ error: "deadline exceeded" }), { status: 408 });
+      }
+      return response;
+    };
+    const sandbox = await providerFor(fake, { pollMs: 200, fetch: fetchCuttingStart }).create({});
+    const result = await sandbox.exec("sleep 1; echo started");
+    expect(cutOff).toBe(true);
+    expect(result).toMatchObject({ exitCode: 0, stdout: "started\n" });
+  });
+
+  it("says so when a start Fly cut off never began", async () => {
+    const sandbox = await providerFor(fake, { pollMs: 200 }).create({});
+    fake.intercept = (request) => {
+      const command = request.body?.command as string[] | undefined;
+      return request.path.endsWith("/exec") && command?.[2] === "start"
+        ? new Response(JSON.stringify({ error: "deadline exceeded" }), { status: 408 })
+        : undefined;
+    };
+    await expect(sandbox.exec("echo never")).rejects.toThrow(/did not start/);
+  });
+
   it("gives up on a sandbox whose waits Fly keeps cutting off", async () => {
     const sandbox = await providerFor(fake, { pollMs: 200 }).create({});
     fake.intercept = (request) => {
@@ -296,10 +325,12 @@ describe("helper", () => {
     try {
       // A `sleep` that takes five times as long, as on a loaded Machine.
       await writeFile(join(dir, "sleep"), '#!/bin/sh\nexec /bin/sleep 0.5\n', { mode: 0o755 });
+      // A job that has started and not finished.
+      await mkdir(join(dir, "jobs", "busy-job"), { recursive: true });
       const started = Date.now();
       // 2 s by the clock; counting slow sleeps alone would take 10 s.
-      const { stdout } = await run("/bin/bash", [HELPER, "wait", "no-such-job", "20", "100"], {
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AF_SANDBOX_JOBS: dir },
+      const { stdout } = await run("/bin/bash", [HELPER, "wait", "busy-job", "20", "100"], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AF_SANDBOX_JOBS: join(dir, "jobs") },
       });
       expect(stdout.trim()).toBe("running");
       expect(Date.now() - started).toBeLessThan(5000);

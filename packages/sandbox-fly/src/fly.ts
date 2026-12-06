@@ -260,6 +260,11 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
       const head = (lines[0] ?? "").split(" ");
       if (head[0] === "running")
         return { done: false, exitCode: 0, stdoutBytes: 0, stderrBytes: 0 };
+      if (head[0] === "missing") {
+        throw new SandboxRuntimeError(
+          `The command did not start in sandbox ${machineId}: Fly cut off the request that starts it.`,
+        );
+      }
       if (head[0] !== "exit" || head.length !== 4) {
         throw new SandboxRuntimeError(
           `Unexpected reply from sandbox ${machineId}: ${output.slice(0, 200)}`,
@@ -375,8 +380,10 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
               { stdin: description, signal, waitMs },
             );
           } catch (error) {
-            // The reply was too big to return; the job itself is unaffected.
-            if (!isTooLarge(error)) throw error;
+            // The reply was too big to return, or Fly cut the request off while the
+            // helper waited (408): the job runs on either way, and the next poll
+            // says if it never started.
+            if (!isTooLarge(error) && !isCutOff(error)) throw error;
             output = "running";
           }
           finished = finished.filter((id) => !purge.includes(id));

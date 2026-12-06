@@ -34,16 +34,22 @@ size() { wc -c <"$1" | tr -d ' '; }
 wait_done() {
   local n=$2
   local limit=$((($2 + 9) / 10))
-  while [ ! -e "$jobs/$1/exit" ] && [ "$n" -gt 0 ] && [ "$SECONDS" -lt "$limit" ]; do
+  while [ -d "$jobs/$1" ] && [ ! -e "$jobs/$1/exit" ] && [ "$n" -gt 0 ] &&
+    [ "$SECONDS" -lt "$limit" ]; do
     sleep 0.1
     n=$((n - 1))
   done
 }
 
-# "running", or "exit <code> <stdout bytes> <stderr bytes>" followed, when both
+# "missing", "running", or "exit <code> <stdout bytes> <stderr bytes>" followed, when both
 # streams fit in <inline-bytes>, by one base64 line for each.
 report() {
   local dir="$jobs/$1" out err
+  # A `start` that Fly cut off may not have got as far as creating the job.
+  if [ ! -d "$dir" ]; then
+    echo missing
+    return
+  fi
   if [ ! -e "$dir/exit" ]; then
     echo running
     return
