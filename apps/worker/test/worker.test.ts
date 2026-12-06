@@ -95,9 +95,12 @@ describe.skipIf(!hasTestDatabase)("worker loop", () => {
 
     await expect.poll(() => gates.length).toBe(2);
     expect(worker.activeCount).toBe(2);
-    while (gates.length > 0) {
+    // Release all four, waiting for each to arrive: on a slow machine the next task
+    // may not have reached its gate yet when the one before it is let go.
+    for (let released = 0; released < tasks.length; released++) {
+      await expect.poll(() => gates.length).toBeGreaterThan(0);
+      expect(worker.activeCount).toBeLessThanOrEqual(2);
       gates.shift()!();
-      await new Promise((resolve) => setTimeout(resolve, 30));
     }
     await expect
       .poll(async () => (await Promise.all(tasks.map((t) => statusOf(t.id)))).join())
