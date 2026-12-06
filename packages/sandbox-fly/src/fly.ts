@@ -626,7 +626,17 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
           undefined,
           lease,
         );
-        await api("POST", `${url}/start`, undefined, undefined, lease);
+        // Fly refuses to start a Machine for a moment after its config changed.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await api("POST", `${url}/start`, undefined, undefined, lease);
+            break;
+          } catch (error) {
+            const replacing = error instanceof FlyApiError && error.httpStatus === 412;
+            if (!replacing || attempt >= 40) throw error;
+            await sleep(250);
+          }
+        }
         await api("DELETE", `${url}/lease`, undefined, undefined, lease).catch(() => undefined);
         return machine.id;
       } catch {

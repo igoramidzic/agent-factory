@@ -14,6 +14,7 @@ interface FakeMachine {
   id: string;
   dir: string;
   state?: string;
+  replacing?: boolean;
   config: {
     image: string;
     metadata?: Record<string, string>;
@@ -154,12 +155,18 @@ export function createFakeFly(app: string): FakeFly {
         return json(200, { ok: true });
       }
       if (action === "wait") return json(200, { ok: true });
+      if (action === "start" && machine.replacing) {
+        // As Fly does for a moment after a config update.
+        machine.replacing = false;
+        return json(412, { error: "failed_precondition: machine getting replaced" });
+      }
       if (action === "start" || action === "stop") {
         machine.state = action === "start" ? "started" : "stopped";
         return json(200, { ok: true });
       }
       if (!action && method === "POST") {
         machine.config = { ...machine.config, ...(body?.config as FakeMachine["config"]) };
+        machine.replacing = true;
         return json(200, { id: machine.id, config: machine.config });
       }
       if (action === "exec" && method === "POST") {

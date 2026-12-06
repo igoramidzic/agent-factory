@@ -210,9 +210,10 @@ export const envSchema = z.object({
     ),
   /**
    * Run a change's checks at the same time instead of one after another. A check
-   * that fails this way is run again alone before the failure counts.
+   * that fails this way is run again alone before the failure counts, so this
+   * pays off only where checks usually pass and do not slow each other down.
    */
-  AF_VERIFY_PARALLEL: flag(true),
+  AF_VERIFY_PARALLEL: flag(false),
   AF_BRANCH_PREFIX: z.string().default("agent-factory/"),
 
   /** Apply pending migrations and sync the catalog file when the API starts. */
