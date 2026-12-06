@@ -148,7 +148,9 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     const task = await seedTask(db, user.id);
     await db.store.claimNextTask("w", 1);
     await sleep(15);
-    expect(await db.store.recoverExpired(2)).toBe(1);
+    // At least: other test packages share this database and may leave expired
+    // tasks of their own. What matters is what happened to this one.
+    expect(await db.store.recoverExpired(2)).toBeGreaterThanOrEqual(1);
     let current = (await db.store.getTask(task.id))!;
     expect(current).toMatchObject({ status: "queued", attempts: 1 });
     expect(
@@ -164,7 +166,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
 
     await db.store.claimNextTask("w", 1);
     await sleep(15);
-    expect(await db.store.recoverExpired(2)).toBe(1);
+    expect(await db.store.recoverExpired(2)).toBeGreaterThanOrEqual(1);
     current = (await db.store.getTask(task.id))!;
     expect(current.status).toBe("failed");
     expect(current.error).toMatch(/lease expired/);
@@ -185,9 +187,10 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
   it("does not recover tasks whose lease is still valid", async () => {
     await drainQueue();
     const user = await seedUser(db, "valid@example.com");
-    await seedTask(db, user.id);
-    await db.store.claimNextTask("w", 60_000);
-    expect(await db.store.recoverExpired(3)).toBe(0);
+    const task = await seedTask(db, user.id);
+    expect((await db.store.claimNextTask("w", 60_000))?.id).toBe(task.id);
+    await db.store.recoverExpired(3);
+    expect(await db.store.getTask(task.id)).toMatchObject({ status: "running", attempts: 0 });
   });
 
   it("requestInput / answerInput round trip", async () => {
