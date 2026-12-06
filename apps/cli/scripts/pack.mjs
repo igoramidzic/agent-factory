@@ -54,10 +54,12 @@ writeFileSync(
 The \`af\` command for Agent Factory at ${apiUrl}.
 
 \`\`\`sh
-npx ${name} login     # sign in with GitHub in your browser
-npx ${name} connect   # choose which repositories it may work on
-npx ${name}           # describe a change; it opens a pull request
+npx ${name}
 \`\`\`
+
+The first time, it asks you to press Enter, signs you in with GitHub in your browser,
+and has you choose which repositories it may work on. Then describe a change and it
+opens a pull request.
 
 Or install it once and use \`af\`:
 

@@ -25,7 +25,7 @@ import { parseReply } from "./reply";
 import { createPromptIo } from "./prompt";
 import { runSession, type StartWith } from "./session";
 import { createTerminal } from "./terminal";
-import { promptForReply, watchTask } from "./watch";
+import { promptForReply, watchTask, type Terminal } from "./watch";
 
 function parseInteger(min: number, max: number) {
   return (value: string): number => {
@@ -85,6 +85,74 @@ async function withSigint<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T
   }
 }
 
+/**
+ * The browser sign-in, saved to the config file. A first sign-in with nothing to work
+ * on carries straight on to choosing repositories unless `connect` is off.
+ * Null when the person stopped it.
+ */
+async function signIn(
+  baseUrl: string,
+  opts: { browser: boolean; connect: boolean },
+): Promise<{ token: string; repos: number; firstChoice: boolean } | null> {
+  const granted = await withSigint((signal) =>
+    deviceLogin(createAccountClient({ baseUrl }), defaultAccountIo, {
+      browser: opts.browser,
+      signal,
+    }),
+  );
+  if (!granted) return null;
+  await writeConfigFile({ apiUrl: baseUrl, token: granted.token });
+  const { user, connection, token } = granted;
+  console.log(`Signed in as ${user.displayName} (${connection.login}) at ${baseUrl}`);
+  if (connection.repos > 0 || !opts.connect) {
+    return { token, repos: connection.repos, firstChoice: false };
+  }
+  // A first sign-in is not finished until there is something to work on.
+  console.log("");
+  const account = createAccountClient({ baseUrl, token });
+  const chosen = await withSigint((signal) =>
+    connectRepos(account, defaultAccountIo, { browser: opts.browser, wait: true, signal }),
+  );
+  return { token, repos: chosen.repos, firstChoice: true };
+}
+
+/**
+ * Bare `af` in a terminal: a client that is signed in, signing in first (after the
+ * person presses Enter) when there is no saved login or it no longer works.
+ * Null when they chose not to.
+ */
+async function connectOrSignIn(term: Terminal): Promise<AgentFactoryClient | null> {
+  const { baseUrl, token } = await resolveConfig();
+  if (token) {
+    const client = createClient({ baseUrl, token });
+    try {
+      await client.me();
+      return client;
+    } catch (error) {
+      // Anything but a refused login (the server is down, say) is the chat's to report.
+      if (!(error instanceof ApiError && error.status === 401)) return client;
+      term.out("Your saved login no longer works.");
+    }
+  } else {
+    term.out(term.ctx.style.bold("Welcome to Agent Factory."));
+    term.out("You are not signed in yet.");
+  }
+  const answer = await term.ask(
+    "Press Enter to sign in with GitHub in your browser (Ctrl-C to quit) ",
+  );
+  if (answer === null) return null;
+  term.out("");
+  const signedIn = await signIn(baseUrl, { browser: true, connect: true });
+  if (!signedIn) return null;
+  if (signedIn.repos === 0) {
+    term.out("No repositories connected yet. Run `af connect` when you are ready to choose some.");
+    return null;
+  }
+  term.out(`${repoCount(signedIn.repos)} connected.`);
+  term.out("");
+  return createClient({ baseUrl, token: signedIn.token });
+}
+
 export function buildProgram(): Command {
   const program = new Command("af")
     .description(
@@ -97,11 +165,13 @@ export function buildProgram(): Command {
     .action(async (unknown: string | undefined) => {
       if (unknown) throw new UsageError(`Unknown command "${unknown}". See af --help.`);
       // Bare `af`: the chat, where a typed line starts, steers or answers a task.
-      if (!createTerminal({ time: false }).interactive) {
+      const term = createTerminal({ time: false });
+      if (!term.interactive) {
         program.outputHelp();
         return;
       }
-      await chat(await connect(), { kind: "none" });
+      const client = await connectOrSignIn(term);
+      if (client) await chat(client, { kind: "none" });
     });
 
   program
@@ -122,40 +192,21 @@ export function buildProgram(): Command {
         console.log(`Saved to ${file}`);
         return;
       }
-      const granted = await withSigint((signal) =>
-        deviceLogin(createAccountClient({ baseUrl }), defaultAccountIo, {
-          browser: opts.browser,
-          signal,
-        }),
-      );
-      if (!granted) return;
-      await writeConfigFile({ apiUrl: baseUrl, token: granted.token });
-      const { user, connection } = granted;
-      console.log(`Signed in as ${user.displayName} (${connection.login}) at ${baseUrl}`);
-      if (connection.repos > 0) {
+      const signedIn = await signIn(baseUrl, opts);
+      if (!signedIn) return;
+      if (signedIn.repos > 0) {
         console.log(
-          `${repoCount(connection.repos)} connected. Run \`af\` to start, or \`af connect\` to change them.`,
+          signedIn.firstChoice
+            ? `${repoCount(signedIn.repos)} connected. Run \`af\` to start.`
+            : `${repoCount(signedIn.repos)} connected. Run \`af\` to start, or \`af connect\` to change them.`,
         );
-        return;
-      }
-      if (!opts.connect) {
+      } else {
         console.log(
-          "No repositories connected yet. Run `af connect` to choose which ones Agent Factory may work on.",
+          opts.connect
+            ? "No repositories connected yet. Run `af connect` when you are ready to choose some."
+            : "No repositories connected yet. Run `af connect` to choose which ones Agent Factory may work on.",
         );
-        return;
       }
-      // A first sign-in is not finished until there is something to work on, so
-      // carry straight on to choosing repositories.
-      console.log("");
-      const account = createAccountClient({ baseUrl, token: granted.token });
-      const chosen = await withSigint((signal) =>
-        connectRepos(account, defaultAccountIo, { browser: opts.browser, wait: true, signal }),
-      );
-      console.log(
-        chosen.repos > 0
-          ? `${repoCount(chosen.repos)} connected. Run \`af\` to start.`
-          : "No repositories connected yet. Run `af connect` when you are ready to choose some.",
-      );
     });
 
   program
