@@ -150,6 +150,13 @@ read)
   ;;
 
 kill)
+  # A job that was only just started may not have recorded its pid yet (a busy
+  # Machine): give it a moment, or it would be left running with nothing to stop it.
+  n=30
+  while [ -d "$jobs/$1" ] && [ ! -s "$jobs/$1/pid" ] && [ ! -e "$jobs/$1/exit" ] && [ "$n" -gt 0 ]; do
+    sleep 0.1
+    n=$((n - 1))
+  done
   pid=$(cat "$jobs/$1/pid" 2>/dev/null) || exit 0
   kill_tree() {
     local child
