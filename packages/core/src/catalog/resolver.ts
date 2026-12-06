@@ -8,8 +8,15 @@
  *   - a full provider slug or URL in the text (`acme/ledger-api`), or
  *   - `PAY/ledger-api` in the text, or
  *   - the TLA (its key in upper case, or its name) and one of its repos (name or
- *     alias) both appearing as whole words.
- * A model is only used to rank candidates when the text is not explicit.
+ *     alias) both appearing as whole words, or
+ *   - a repo name or alias appearing as a whole word when it belongs to exactly
+ *     one repo the user can use (and no other repo is named), since then the TLA
+ *     adds nothing. Very short names are left out: they are too easily ordinary words.
+ * Names are matched loosely ("kualia oss" and "KualiaOSS" both name kualia-oss).
+ *
+ * When the text is not explicit, a model ranks the candidates and says whether it
+ * is confident in its first pick (the task can only mean that repo). A confident
+ * pick starts straight away; anything less is offered for confirmation.
  */
 
 import type { InputOption, Repo } from "../domain";
@@ -24,6 +31,8 @@ export interface RepoCandidate {
   repo: Repo;
   score: number;
   reason: string;
+  /** Set by the model ranker on its first pick when the task can only mean that repo. */
+  confident?: boolean;
 }
 
 export type Resolution =
@@ -53,6 +62,17 @@ function mentions(text: string, token: string, caseSensitive = false): boolean {
     caseSensitive ? "" : "i",
   );
   return pattern.test(text);
+}
+
+/**
+ * Like `mentions`, but separators in a name are optional or interchangeable:
+ * `kualia-oss` matches "kualia oss", "kualia_oss" and "KualiaOSS".
+ */
+function mentionsLoosely(text: string, name: string): boolean {
+  const parts = name.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length === 0) return false;
+  const body = parts.map(escapeRegExp).join("[\\s._-]?");
+  return new RegExp(`(?<![A-Za-z0-9_.-])${body}(?![A-Za-z0-9_-])`, "i").test(text);
 }
 
 function repoNames(repo: Repo): string[] {
@@ -148,7 +168,18 @@ function resolveFromText(prompt: string, catalog: Catalog): Repo | null {
     return tlaNamed && repoNames(repo).some((name) => mentions(prompt, name));
   });
   if (pairs.length === 1 && pairs[0]) return pairs[0];
+
+  // A repo name on its own, when it can only mean one repo.
+  const named = catalog.repos.filter((repo) =>
+    repoNames(repo).some((name) => isDistinctiveName(name) && mentionsLoosely(prompt, name)),
+  );
+  if (named.length === 1 && named[0]) return named[0];
   return null;
+}
+
+/** Long enough, and not a filler word, to count as naming a repo without its TLA. */
+function isDistinctiveName(name: string): boolean {
+  return name.length >= 4 && !STOPWORDS.has(name.toLowerCase());
 }
 
 const STOPWORDS = new Set([
@@ -248,6 +279,13 @@ export async function resolveRepo(
     const explicit = resolveFromText(input.prompt, searchIn);
     if (explicit) return { kind: "resolved", repo: explicit, reason: "named in the request" };
   }
+  if (!hinted && searchIn.repos.length === 1 && searchIn.repos[0]) {
+    return {
+      kind: "resolved",
+      repo: searchIn.repos[0],
+      reason: "the only repository to choose from",
+    };
+  }
 
   let ranked = rankLexical(input.prompt, searchIn);
   if (ranker && searchIn.repos.length > 1) {
@@ -255,6 +293,10 @@ export async function resolveRepo(
       // Keep the model's prompt bounded on a large catalog.
       const shortlist = ranked.slice(0, 60).map((candidate) => candidate.repo);
       const modelRanked = await ranker(input.prompt, shortlist);
+      const top = modelRanked[0];
+      if (!hinted && top?.confident) {
+        return { kind: "resolved", repo: top.repo, reason: top.reason || "clearly meant" };
+      }
       if (modelRanked.length > 0) {
         const seen = new Set(modelRanked.map((candidate) => candidate.repo.id));
         ranked = [...modelRanked, ...ranked.filter((candidate) => !seen.has(candidate.repo.id))];

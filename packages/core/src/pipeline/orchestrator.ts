@@ -578,6 +578,12 @@ class TaskRun {
   private ranker(catalog: Catalog): Ranker {
     const schema = z.object({
       candidates: z.array(z.object({ tla: z.string(), repo: z.string(), reason: z.string() })),
+      confident: z
+        .boolean()
+        .optional()
+        .describe(
+          "True when the task clearly means the first repository and no other listed one is a plausible fit.",
+        ),
     });
     return async (prompt, repos) => {
       const listing = repos
@@ -592,7 +598,7 @@ class TaskRun {
         role: "resolver",
         model: this.deps.models.languageModel(this.deps.config.resolverModel),
         system:
-          "You route engineering tasks to the repository they belong in. You are given a task and a catalog of repositories grouped by team (TLA). Pick the repositories most likely meant, best first, and say in a few words why. List at most four; list fewer if the others are implausible. Finish by calling rank_repositories.",
+          "You route engineering tasks to the repository they belong in. You are given a task and a catalog of repositories grouped by team (TLA). Pick the repositories most likely meant, best first, and say in a few words why. List at most four; list fewer if the others are implausible. Set confident to true when you are reasonably sure of the first pick: the task names it, even loosely, abbreviated or misspelled, or the work can only belong there, and no other listed repository is a plausible fit. Set it to false when two or more are plausible or the task gives too little to go on; the requester is then asked to choose. Finish by calling rank_repositories.",
         prompt: `Task:\n<task>\n${prompt}\n</task>\n\nRepositories:\n${listing}`,
         tools: [],
         finish: {
@@ -612,7 +618,15 @@ class TaskRun {
             entry.tlaKey.toLowerCase() === candidate.tla.toLowerCase() &&
             entry.name.toLowerCase() === candidate.repo.toLowerCase(),
         );
-        return repo ? [{ repo, score: 100 - index, reason: candidate.reason }] : [];
+        if (!repo) return [];
+        return [
+          {
+            repo,
+            score: 100 - index,
+            reason: candidate.reason,
+            ...(index === 0 && run.result.confident ? { confident: true } : {}),
+          },
+        ];
       });
     };
   }

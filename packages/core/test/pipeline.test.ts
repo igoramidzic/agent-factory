@@ -215,6 +215,31 @@ describe("pipeline", () => {
     expect(store.tasks.get(task.id)!.result).toMatchObject({ kind: "pull_request" });
   });
 
+  it("starts without asking when the resolver is confident", async () => {
+    const task = submit("make the greeting friendlier");
+    const d = deps((agent) => {
+      if (agent === "resolver") {
+        return [
+          [
+            {
+              tool: "rank_repositories",
+              input: {
+                candidates: [{ tla: "PAY", repo: "greeter", reason: "owns the greeting" }],
+                confident: true,
+              },
+            },
+          ],
+        ];
+      }
+      return agent === "author"
+        ? [[write("greet.txt", "hi there\n")], [submitWork("Friendlier greeting")]]
+        : [[approve()]];
+    });
+
+    expect(await runTask(d, task.id)).toBe("completed");
+    expect(store.pendingInput(task.id)).toBeFalsy();
+  });
+
   it("re-asks when the confirmation names nothing usable", async () => {
     const task = submit("make the greeting friendlier");
     const d = deps(() => [[{ tool: "rank_repositories", input: { candidates: [] } }]]);

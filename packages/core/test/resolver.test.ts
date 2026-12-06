@@ -111,6 +111,85 @@ describe("resolveRepo", () => {
     expect(result.candidates.length).toBeLessThanOrEqual(4);
   });
 
+  it("resolves a repo named on its own when only one repo has that name", async () => {
+    const result = await resolveRepo({ prompt: "Add some more unit tests to runbooks" }, catalog);
+    expect(result).toMatchObject({ kind: "resolved", repo: { id: "OPS-runbooks" } });
+    const byAlias = await resolveRepo({ prompt: "the ledger needs retries" }, catalog);
+    expect(byAlias).toMatchObject({ kind: "resolved", repo: { id: "PAY-ledger-api" } });
+  });
+
+  it("matches a repo name written with other separators", async () => {
+    for (const prompt of [
+      "tidy checkout web styles",
+      "tidy CheckoutWeb styles",
+      "tidy checkout_web",
+    ]) {
+      const result = await resolveRepo({ prompt }, catalog);
+      expect(result).toMatchObject({ kind: "resolved", repo: { id: "PAY-checkout-web" } });
+    }
+  });
+
+  it("goes with the model's pick when it is confident", async () => {
+    const result = await resolveRepo(
+      { prompt: "the pager page needs a section on escalation" },
+      catalog,
+      async (_p, repos) => [
+        {
+          repo: repos.find((r) => r.name === "runbooks")!,
+          score: 1,
+          reason: "on-call docs live here",
+          confident: true,
+        },
+      ],
+    );
+    expect(result).toMatchObject({
+      kind: "resolved",
+      repo: { id: "OPS-runbooks" },
+      reason: "on-call docs live here",
+    });
+  });
+
+  it("asks when the model is not confident", async () => {
+    const result = await resolveRepo({ prompt: "speed up the build" }, catalog, async (_p, repos) =>
+      repos.slice(0, 2).map((repo) => ({ repo, score: 1, reason: "maybe" })),
+    );
+    expect(result.kind).toBe("candidates");
+  });
+
+  it("does not let a confident model override an explicit hint that missed", async () => {
+    const result = await resolveRepo(
+      { prompt: "fix it", repoHint: "ledger-api" },
+      catalog,
+      async (_p, repos) => [{ repo: repos[0]!, score: 1, reason: "x", confident: true }],
+    );
+    expect(result.kind).toBe("candidates");
+  });
+
+  it("starts in the only repository there is", async () => {
+    const single: Catalog = { repos: [repo("WEB", "site")], tlaNames: new Map() };
+    expect(await resolveRepo({ prompt: "fix the footer" }, single)).toMatchObject({
+      kind: "resolved",
+      repo: { id: "WEB-site" },
+    });
+  });
+
+  it("still asks when the text names more than one repo", async () => {
+    const result = await resolveRepo(
+      { prompt: "move the checkout-web docs into runbooks" },
+      catalog,
+    );
+    expect(result.kind).toBe("candidates");
+  });
+
+  it("does not resolve on a very short or filler-word repo name", async () => {
+    const small: Catalog = {
+      repos: [repo("WEB", "app"), repo("WEB", "code"), repo("WEB", "site-builder")],
+      tlaNames: new Map(),
+    };
+    expect((await resolveRepo({ prompt: "fix the app crash" }, small)).kind).toBe("candidates");
+    expect((await resolveRepo({ prompt: "clean up the code" }, small)).kind).toBe("candidates");
+  });
+
   it("uses the model ranker when given, and falls back when it throws", async () => {
     const ranked = await resolveRepo(
       { prompt: "improve on-call docs" },
@@ -122,7 +201,7 @@ describe("resolveRepo", () => {
     expect(ranked.kind === "candidates" && ranked.candidates[0]?.reason).toBe("docs live here");
 
     const fallback = await resolveRepo(
-      { prompt: "improve incident runbooks" },
+      { prompt: "improve the incident pages" },
       catalog,
       async () => {
         throw new Error("model down");
