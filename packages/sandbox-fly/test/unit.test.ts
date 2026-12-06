@@ -142,6 +142,26 @@ describe("requests", () => {
     expect(result.stdout).toBe(text.slice(-300_000));
   });
 
+  it("keeps a job's output while it is read, even if another command starts meanwhile", async () => {
+    // Too big to come back inline (256 KiB), so it is read back in pieces.
+    const sandbox = await providerFor(fake, { maxOutputBytes: 1_000_000 }).create({});
+    const text = "0123456789".repeat(60_000);
+    await sandbox.writeFile("big.txt", text);
+    await sandbox.exec("true"); // something finished, for the next start to purge
+    let side: Promise<unknown> | null = null;
+    fake.intercept = async (request) => {
+      const command = request.body?.command as string[] | undefined;
+      if (side || command?.[2] !== "read") return undefined;
+      // A second command (a sampler, say) starts and finishes between two pieces.
+      side = sandbox.exec("echo side");
+      await side;
+      return undefined;
+    };
+    const result = await sandbox.exec("cat big.txt");
+    expect(side).not.toBeNull();
+    expect(result.stdout).toBe(text);
+  });
+
   it("asks again when Fly cuts off a wait, since the job runs on", async () => {
     const sandbox = await providerFor(fake, { pollMs: 200 }).create({});
     let cutOffs = 2;

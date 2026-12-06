@@ -70,6 +70,52 @@ describe("renderEvent", () => {
     ]);
   });
 
+  it("renders how a tool call ended, and its output when verbose", () => {
+    const result = ev(1, "agent.tool", {
+      tool: "bash",
+      phase: "finished",
+      summary: "-> exit 1 in 56s",
+      durationMs: 56_400,
+      isError: true,
+      exitCode: 1,
+      timedOut: false,
+      outputTail: "exit code: 1\n\nstdout:\n FAIL web/a.spec.ts\n Tests  1 failed\n",
+    });
+    expect(renderEvent(result, ctx)).toEqual(["      -> exit 1 in 56.4s"]);
+    expect(renderEvent(result, { ...ctx, verbose: true })).toEqual([
+      "      -> exit 1 in 56.4s",
+      "         exit code: 1",
+      "         ",
+      "         stdout:",
+      "          FAIL web/a.spec.ts",
+      "          Tests  1 failed",
+    ]);
+  });
+
+  it("renders a live sandbox sample on one line", () => {
+    const sample = ev(1, "task.log", {
+      kind: "sandbox.stats",
+      message: "Sandbox: ...",
+      command: "pnpm exec vitest run",
+      runningMs: 47_000,
+      cpus: 4,
+      cpuPercent: 26,
+      load1: 1.1,
+      memUsedMb: 3072,
+      memTotalMb: 8192,
+      oomKills: 0,
+      top: [{ rssMb: 2048, command: "node   vitest" }],
+    });
+    expect(renderEvent(sample, { ...ctx, width: 120 })).toEqual([
+      "      sandbox: 47.0s | cpu 26% of 4 | mem 3.0/8.0 GB | 2.0 GB node vitest",
+    ]);
+    // Narrow terminals lose the end of the process name, not its size.
+    expect(renderEvent(sample, ctx)[0]).toMatch(/\| 2\.0 GB node …$/);
+    expect(renderEvent(ev(2, "task.log", { ...sample.payload, oomKills: 2 }), ctx)[0]).toContain(
+      "OOM kills 2",
+    );
+  });
+
   it("renders check results, flagging failures that also fail on base", () => {
     const lines = renderEvent(
       ev(1, "verify.result", {

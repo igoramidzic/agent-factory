@@ -15,6 +15,8 @@ export interface RenderContext {
   time: boolean;
   /** Characters of the task id shown in lists; machine consumers want the whole id. */
   idLength?: number;
+  /** Show the end of each tool call's output, not just how it ended. */
+  verbose?: boolean;
 }
 
 export const defaultContext: RenderContext = { style: plainStyle, width: 100, time: false };
@@ -113,6 +115,59 @@ function clock(iso: string): string {
 // Events
 // ---------------------------------------------------------------------------
 
+/** How a tool call ended, under the line that started it; its output when verbose. */
+function toolResultLines(p: Payload, ctx: RenderContext): string[] {
+  const { style } = ctx;
+  const ms = num(p, "durationMs");
+  const exitCode = num(p, "exitCode");
+  const status =
+    p["timedOut"] === true
+      ? "timed out"
+      : exitCode !== undefined
+        ? `exit ${exitCode}`
+        : p["isError"] === true
+          ? "error"
+          : "ok";
+  const failed = p["timedOut"] === true || p["isError"] === true;
+  const head = `      -> ${status}${ms !== undefined ? ` in ${formatDuration(ms)}` : ""}`;
+  const lines = [failed ? style.red(head) : style.dim(head)];
+  const output = str(p, "outputTail");
+  if (ctx.verbose && output) {
+    const tail = output.trimEnd().split("\n").slice(-VERBOSE_OUTPUT_LINES);
+    for (const line of tail) lines.push(style.dim(`         ${truncate(line, ctx.width - 21)}`));
+  }
+  return lines;
+}
+
+const VERBOSE_OUTPUT_LINES = 12;
+
+/** A live sample of the sandbox: red when memory is nearly gone or the kernel killed something. */
+function sandboxStatsLine(p: Payload, ctx: RenderContext): string {
+  const { style } = ctx;
+  const used = num(p, "memUsedMb");
+  const total = num(p, "memTotalMb");
+  const cpu = num(p, "cpuPercent");
+  const cpus = num(p, "cpus");
+  const oom = num(p, "oomKills") ?? 0;
+  const running = num(p, "runningMs");
+  if (used === undefined || total === undefined) {
+    return style.dim(truncate(str(p, "message") ?? compactJson(p), ctx.width - 12));
+  }
+  const gb = (mb: number) => (mb / 1024).toFixed(1);
+  const top = Array.isArray(p["top"]) && isRecord(p["top"][0]) ? p["top"][0] : undefined;
+  const topCommand = top ? str(top, "command") : undefined;
+  const topRss = top ? num(top, "rssMb") : undefined;
+  const parts = [
+    running !== undefined ? formatDuration(running) : undefined,
+    `cpu ${cpu === undefined ? "?" : `${cpu}%`}${cpus !== undefined ? ` of ${cpus}` : ""}`,
+    `mem ${gb(used)}/${gb(total)} GB`,
+    oom > 0 ? `OOM kills ${oom}` : undefined,
+    topCommand && topRss !== undefined ? `${gb(topRss)} GB ${oneLine(topCommand)}` : undefined,
+  ].filter(Boolean);
+  const line = truncate(`      sandbox: ${parts.join(" | ")}`, ctx.width - 12);
+  return oom > 0 || used / total >= 0.9 ? style.red(line) : style.dim(line);
+}
+
 const SEVERITY_RANK = new Map<string, number>(SEVERITIES.map((s, i) => [s, i]));
 
 export function renderEvent(event: EventDto, ctx: RenderContext = defaultContext): string[] {
@@ -139,6 +194,7 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       ];
     }
     case "task.log":
+      if (p["kind"] === "sandbox.stats") return [sandboxStatsLine(p, ctx)];
       // In full: these are what the task says it is doing, or why something broke.
       return wrap(str(p, "message", "text") ?? compactJson(p), room).map((line) => style.dim(line));
     case "repo.resolved": {
@@ -178,6 +234,7 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
       return [`${style.dim(`[${role}]`)} ${truncate(text, room - role.length - 3)}`];
     }
     case "agent.tool": {
+      if (p["phase"] === "finished") return toolResultLines(p, ctx);
       const tool = str(p, "tool", "name") ?? "tool";
       const arg =
         str(p, "summary", "command", "path") ?? (p["input"] ? compactJson(p["input"]) : "");

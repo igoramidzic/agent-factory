@@ -230,6 +230,7 @@ export interface SetupResult {
   command: string;
   exitCode: number;
   outputTail: string;
+  durationMs: number;
 }
 
 export async function runSetup(
@@ -239,11 +240,13 @@ export async function runSetup(
 ): Promise<SetupResult[]> {
   const results: SetupResult[] = [];
   for (const command of commands) {
+    const started = Date.now();
     const result = await sandbox.exec(command, { timeoutMs, env: NON_INTERACTIVE_ENV });
     results.push({
       command,
       exitCode: result.exitCode,
       outputTail: tail(`${result.stdout}\n${result.stderr}`.trim(), 4000),
+      durationMs: Date.now() - started,
     });
     if (result.exitCode !== 0) break;
   }

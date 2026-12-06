@@ -89,6 +89,7 @@ import { renderPullRequestBody, renderTurnComment } from "./pr-body";
 import { parseState, type PipelineState } from "./state";
 import { buildEnvironmentImage, ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
+import { describeStats, monitorSandbox } from "./monitor";
 import {
   applyPatch,
   captureDiff,
@@ -1200,7 +1201,10 @@ class TaskRun {
   ): Promise<Sandbox> {
     const labels = { "agent-factory.task": this.task.id };
     const open = async (image: string): Promise<Sandbox> => {
-      const sandbox = await this.deps.sandboxes.create({ image, labels });
+      const sandbox = monitorSandbox(await this.deps.sandboxes.create({ image, labels }), {
+        // Live CPU and memory while a long command runs, so a slow task says why.
+        report: (stats) => this.log(describeStats(stats), { kind: "sandbox.stats", ...stats }),
+      });
       this.sandbox = sandbox;
       try {
         if (!(await ensureGit(sandbox))) {
@@ -1313,6 +1317,11 @@ class TaskRun {
 
     if (plan.setup.length > 0) await this.log(`Running setup: ${plan.setup.join(" && ")}`);
     const setup = await runSetup(sandbox, plan.setup, this.deps.config.verifyTimeoutMs);
+    if (setup.length > 0) {
+      await this.log(
+        `Setup took ${seconds(setup.reduce((sum, result) => sum + result.durationMs, 0))}.`,
+      );
+    }
     const failedSetup = setup.find((result) => result.exitCode !== 0);
     if (failedSetup) {
       await this.log(
@@ -1327,6 +1336,16 @@ class TaskRun {
       this.state.baseline = this.deps.config.baselineVerify
         ? await runChecks(sandbox, plan.verify, null, this.deps.config.verifyTimeoutMs)
         : [];
+      if (this.state.baseline.length > 0) {
+        await this.log(
+          `Base-commit checks: ${this.state.baseline
+            .map(
+              (check) =>
+                `${check.command} ${check.passed ? "passed" : check.timedOut ? "timed out" : `failed (exit ${check.exitCode})`} in ${seconds(check.durationMs)}`,
+            )
+            .join(", ")}.`,
+        );
+      }
       const broken = this.state.baseline.filter((check) => !check.passed);
       if (broken.length > 0) {
         await this.log(
@@ -1579,18 +1598,49 @@ class TaskRun {
     await this.deps.store.appendEvent(this.task.id, type, payload);
   }
 
-  private async log(message: string): Promise<void> {
-    await this.emit("task.log", { message });
+  /** `extra` adds structured fields beside the message, for clients that read them. */
+  private async log(message: string, extra: Record<string, unknown> = {}): Promise<void> {
+    await this.emit("task.log", { ...extra, message });
   }
 
   private async onAgentEvent(event: AgentEvent): Promise<void> {
     const role: AgentRole = event.role;
     if (event.type === "message") {
       await this.emit("agent.message", { role, text: event.text.slice(0, 4000) });
-    } else {
+    } else if (event.type === "tool") {
       await this.emit("agent.tool", { role, tool: event.tool, summary: event.summary });
+    } else {
+      // The same event type as the call, so clients that predate results still read
+      // it: they show `summary`. Newer ones use `phase` and the fields beside it.
+      const exit = /^exit code: (-?\d+)/.exec(event.output);
+      const timedOut = /^exit code: -?\d+ \(timed out/.test(event.output);
+      const status = timedOut
+        ? "timed out"
+        : exit
+          ? `exit ${exit[1]}`
+          : event.isError
+            ? "error"
+            : "ok";
+      await this.emit("agent.tool", {
+        role,
+        tool: event.tool,
+        phase: "finished",
+        summary: `-> ${status} in ${seconds(event.durationMs)}`,
+        durationMs: event.durationMs,
+        isError: event.isError,
+        exitCode: exit ? Number(exit[1]) : null,
+        timedOut,
+        outputTail: event.output.slice(-TOOL_OUTPUT_TAIL),
+      });
     }
   }
+}
+
+/** Characters of each tool call's output kept in its event, from the end. */
+const TOOL_OUTPUT_TAIL = 3000;
+
+function seconds(ms: number): string {
+  return ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`;
 }
 
 function describeResult(result: TaskResult | null): string {

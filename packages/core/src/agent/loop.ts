@@ -56,7 +56,16 @@ export interface FinishTool<Result> {
 
 export type AgentEvent =
   | { type: "message"; role: AgentRole; text: string }
-  | { type: "tool"; role: AgentRole; tool: string; summary: string };
+  | { type: "tool"; role: AgentRole; tool: string; summary: string }
+  /** A tool call ended. `output` is what the model was given back. */
+  | {
+      type: "tool_result";
+      role: AgentRole;
+      tool: string;
+      durationMs: number;
+      isError: boolean;
+      output: string;
+    };
 
 export interface ModelUsage {
   inputTokens: number;
@@ -292,11 +301,22 @@ export async function runAgent<Result>(
           tool: agentTool.name,
           summary: agentTool.describe(input),
         });
+        const started = Date.now();
+        let output: ToolOutput;
         try {
-          return await agentTool.run(input);
+          output = await agentTool.run(input);
         } catch (error) {
-          return { content: `Tool failed: ${errorMessage(error)}`, isError: true };
+          output = { content: `Tool failed: ${errorMessage(error)}`, isError: true };
         }
+        await options.onEvent?.({
+          type: "tool_result",
+          role,
+          tool: agentTool.name,
+          durationMs: Date.now() - started,
+          isError: output.isError === true,
+          output: output.content,
+        });
+        return output;
       },
       toModelOutput,
     });

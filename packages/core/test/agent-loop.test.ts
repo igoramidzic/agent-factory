@@ -112,12 +112,24 @@ describe("runAgent", () => {
       ...base(model),
       tools: [echoTool(calls, 20)],
       onEvent: (event) =>
-        void events.push(event.type === "tool" ? `tool:${event.summary}` : `msg:${event.text}`),
+        void events.push(
+          event.type === "tool"
+            ? `tool:${event.summary}`
+            : event.type === "tool_result"
+              ? `result:${event.output}:${event.durationMs >= 15 ? "timed" : "untimed"}`
+              : `msg:${event.text}`,
+        ),
     });
     expect(run.result).toEqual({ answer: "42" });
     // The tools share a sandbox, so the second call waits for the first.
     expect(calls).toEqual(["start:a", "end:a", "start:b", "end:b"]);
-    expect(events).toEqual(["msg:working", "tool:a", "tool:b"]);
+    expect(events).toEqual([
+      "msg:working",
+      "tool:a",
+      "result:echo:a:timed",
+      "tool:b",
+      "result:echo:b:timed",
+    ]);
     const second = model.requests[1]!;
     expect(second.system).toBe("s");
     expect(second.messages).toHaveLength(3);

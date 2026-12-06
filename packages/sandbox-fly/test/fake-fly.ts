@@ -33,8 +33,11 @@ export interface FakeFly {
   fetch: typeof fetch;
   requests: RecordedRequest[];
   machines: Map<string, FakeMachine>;
-  /** Called before each request is served; return a Response to answer in its place. */
-  intercept?: (request: RecordedRequest) => Response | undefined;
+  /**
+   * Called before each request is served; return a Response to answer in its place.
+   * May be async, to do something else before the request goes on.
+   */
+  intercept?: (request: RecordedRequest) => Response | undefined | Promise<Response | undefined>;
   /** Where a new Machine's workdir should be: the adapter's `workdir` option. */
   workdir: string;
   close(): Promise<void>;
@@ -100,7 +103,7 @@ export function createFakeFly(app: string): FakeFly {
         authorization: new Headers(init?.headers).get("authorization"),
       };
       requests.push(request);
-      const intercepted = fake.intercept?.(request);
+      const intercepted = await fake.intercept?.(request);
       if (intercepted) return intercepted;
       if (!url.pathname.startsWith(prefix)) return json(404, { error: "no such app" });
       const [id, action] = url.pathname.slice(prefix.length).split("/").filter(Boolean);

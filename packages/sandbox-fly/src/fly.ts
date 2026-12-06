@@ -409,8 +409,8 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
           await helper(["kill", jobId]);
           report = await poll(jobId, 3000);
         }
-        finished.push(jobId);
         if (!report?.done) {
+          finished.push(jobId);
           return {
             exitCode: timedOut ? 124 : 130,
             stdout: "",
@@ -418,10 +418,17 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
             timedOut,
           };
         }
-        const stdout =
-          report.inline?.stdout ?? (await readStream(jobId, "out", report.stdoutBytes));
-        const stderr =
-          report.inline?.stderr ?? (await readStream(jobId, "err", report.stderrBytes));
+        // Only once its output is read may a later start purge the job: commands can
+        // run side by side (a sampler beside a long command), and one that starts
+        // while this output is read in pieces must not delete it.
+        let stdout: Buffer;
+        let stderr: Buffer;
+        try {
+          stdout = report.inline?.stdout ?? (await readStream(jobId, "out", report.stdoutBytes));
+          stderr = report.inline?.stderr ?? (await readStream(jobId, "err", report.stderrBytes));
+        } finally {
+          finished.push(jobId);
+        }
         return {
           exitCode: timedOut ? 124 : aborted ? 130 : report.exitCode,
           stdout: stdout.subarray(Math.max(0, stdout.length - maxOutputBytes)).toString("utf8"),

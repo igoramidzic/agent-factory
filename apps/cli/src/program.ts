@@ -390,10 +390,11 @@ export function buildProgram(): Command {
     .description("Replay recent history and stream live events; Ctrl-C detaches")
     .argument("<id>", "task id or unique prefix")
     .option("--from-start", "replay the whole history, not just the recent tail")
-    .action(async (idArg: string, opts: { fromStart?: boolean }) => {
+    .option("-v, --verbose", "show the end of each command's output")
+    .action(async (idArg: string, opts: { fromStart?: boolean; verbose?: boolean }) => {
       const client = await connect();
       const id = await resolveTaskId(client, idArg);
-      const term = createTerminal({ time: true });
+      const term = createTerminal({ time: true, verbose: Boolean(opts.verbose) });
       await withSigint((signal) =>
         watchTask(client, id, term, { fromStart: Boolean(opts.fromStart), signal }),
       );
