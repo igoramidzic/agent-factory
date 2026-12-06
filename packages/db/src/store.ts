@@ -90,6 +90,8 @@ function pgCode(error: unknown): string | undefined {
     : undefined;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class PgStore implements TaskStore, DirectoryStore, AccountStore {
   private readonly listener: ChannelListener;
   private readonly queueListeners = new Set<() => void>();
@@ -563,6 +565,17 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
     if (rows[0]) return { owned: true, cancelRequested: rows[0].cancel_requested };
     const task = await this.getTask(taskId);
     return { owned: false, cancelRequested: task?.cancelRequested ?? false };
+  }
+
+  async holdsLease(taskId: string, workerId: string): Promise<boolean> {
+    // Labels come from outside the database; anything that is not a task id holds nothing.
+    if (!UUID.test(taskId)) return false;
+    const { rows } = await this.pool.query(
+      `SELECT 1 FROM tasks
+       WHERE id = $1 AND locked_by = $2 AND status = 'running' AND lease_expires_at > now()`,
+      [taskId, workerId],
+    );
+    return rows.length > 0;
   }
 
   async releaseTask(taskId: string, workerId: string): Promise<void> {

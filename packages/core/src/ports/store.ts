@@ -163,6 +163,8 @@ export interface TaskStore extends PipelineStore {
   /** Claim the oldest `queued` task (FOR UPDATE SKIP LOCKED), mark it `running`, take a lease. */
   claimNextTask(workerId: string, leaseMs: number): Promise<Task | null>;
   heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat>;
+  /** Whether `workerId` holds an unexpired lease on `taskId`, which is running. */
+  holdsLease(taskId: string, workerId: string): Promise<boolean>;
   /** Drop the lease without changing status (the pipeline already set it). */
   releaseTask(taskId: string, workerId: string): Promise<void>;
   /**

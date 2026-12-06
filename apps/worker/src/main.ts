@@ -5,6 +5,7 @@ import { PgStore, createPool } from "@af/db";
 import pino from "pino";
 import { createModelRegistry } from "./models";
 import { createSandboxProvider, createScmRegistry, pipelineConfig } from "./providers";
+import { abandonedWhenUnleased, labelledByWorker } from "./sandboxes";
 import { Worker } from "./worker";
 
 loadDotEnv();
@@ -12,7 +13,8 @@ const env = loadEnv();
 const log = pino({ level: env.LOG_LEVEL });
 const pool = createPool(env.DATABASE_URL);
 const store = new PgStore(pool);
-const sandboxes = createSandboxProvider(env);
+const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
+const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);
 const models = createModelRegistry(env);
 // Fail at start, not on the first task, if a configured model has no provider or key.
 for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL, env.AF_RESOLVER_MODEL])) {
@@ -27,7 +29,6 @@ const deps: PipelineDeps = {
   config: pipelineConfig(env),
 };
 
-const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
 const worker = new Worker({
   store,
   run: (taskId, signal) => runTask(deps, taskId, { signal }),
@@ -38,16 +39,19 @@ const worker = new Worker({
   log,
 });
 
+// Sandboxes of workers that are gone (any worker, this one's predecessors
+// included) go once their task has no lease from them; unlabelled ones by age.
+const abandoned = abandonedWhenUnleased(store, 2 * 60_000);
 const sweep = async () => {
   try {
-    const removed = await sandboxes.cleanup(env.AF_SANDBOX_ORPHAN_MINUTES * 60_000);
+    const removed = await sandboxes.cleanup(env.AF_SANDBOX_ORPHAN_MINUTES * 60_000, abandoned);
     if (removed > 0) log.warn({ removed }, "removed orphaned sandboxes");
   } catch (error) {
     log.warn({ error: errorMessage(error) }, "sandbox cleanup failed");
   }
 };
 await sweep();
-const sweeper = setInterval(() => void sweep(), 10 * 60_000);
+const sweeper = setInterval(() => void sweep(), 2 * 60_000);
 
 await worker.start();
 log.info(
@@ -60,15 +64,30 @@ log.info(
   "worker started",
 );
 
+// Fly stops a Machine with kill_signal (SIGTERM, fly.toml) and kills it kill_timeout
+// later. Running tasks are interrupted, their sandboxes destroyed and the tasks put
+// back in the queue well within that. If something hangs, exit anyway: lease
+// recovery and the sandbox sweep cover what is left.
+const SHUTDOWN_DEADLINE_MS = 40_000;
 let stopping = false;
 const shutdown = async (signal: string) => {
   if (stopping) return;
   stopping = true;
   log.info({ signal, active: worker.activeCount }, "shutting down");
   clearInterval(sweeper);
-  await worker.stop();
-  await store.close();
-  await pool.end();
+  setTimeout(() => {
+    log.error({ active: worker.activeCount }, "shutdown took too long; exiting");
+    process.exit(1);
+  }, SHUTDOWN_DEADLINE_MS).unref();
+  try {
+    await worker.stop();
+    await store.close();
+    await pool.end();
+  } catch (error) {
+    log.error({ error: errorMessage(error) }, "shutdown failed");
+  }
+  log.info({}, "worker stopped");
+  process.exit(0);
 };
 process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));

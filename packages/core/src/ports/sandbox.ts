@@ -50,6 +50,16 @@ export interface SandboxImageStore {
   ): Promise<{ ref: string; registry: string; username: string; password: string }>;
 }
 
+/**
+ * Told a sandbox's labels (as given at create) and age, says whether whoever
+ * created it is gone. Asked only after the sandbox was listed, so an owner that
+ * still holds its task when asked was holding it when the sandbox was made.
+ */
+export type SandboxAbandoned = (
+  labels: Readonly<Record<string, string>>,
+  ageMs: number,
+) => boolean | Promise<boolean>;
+
 export interface SandboxProvider {
   readonly id: string;
   /** Absent when the provider cannot run images built at run time. */
@@ -57,7 +67,8 @@ export interface SandboxProvider {
   create(spec: SandboxSpec): Promise<Sandbox>;
   /**
    * Removes sandboxes created at least `olderThanMs` ago, which a crashed worker
-   * left behind. Returns how many were removed.
+   * left behind, and younger ones that `abandoned` says nobody is using any more.
+   * Returns how many were removed.
    */
-  cleanup(olderThanMs: number): Promise<number>;
+  cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number>;
 }

@@ -279,7 +279,10 @@ describe("cleanupOrphans", () => {
     const { spawn, calls } = harness((call, child) => {
       if (call.args[0] === "ps") child.finish(0, "old\nyoung\nunlabeled\n");
       else if (call.args[0] === "inspect")
-        child.finish(0, `${created[call.args.at(-1) ?? ""] ?? ""}\n`);
+        child.finish(
+          0,
+          `${JSON.stringify({ "agent-factory": "1", "agent-factory.created-at": created[call.args.at(-1) ?? ""] ?? "" })}\n`,
+        );
       else child.finish(0);
     });
     const removed = await cleanupOrphans({
@@ -292,6 +295,40 @@ describe("cleanupOrphans", () => {
     expect(calls[0]?.args).toContain("label=agent-factory=1");
     const rms = calls.filter((c) => c.args[0] === "rm").map((c) => c.args.at(-1));
     expect(rms).toEqual(["old", "unlabeled"]);
+  });
+});
+
+describe("cleanupOrphans with an owner check", () => {
+  it("removes a young container only when its owner is gone", async () => {
+    const labels: Record<string, Record<string, string>> = {
+      old: { "agent-factory": "1", "agent-factory.created-at": "1000", owner: "gone" },
+      mine: { "agent-factory": "1", "agent-factory.created-at": "99000", owner: "alive" },
+      theirs: { "agent-factory": "1", "agent-factory.created-at": "99000", owner: "gone" },
+    };
+    const { spawn, calls } = harness((call, child) => {
+      if (call.args[0] === "ps") child.finish(0, "old\nmine\ntheirs\n");
+      else if (call.args[0] === "inspect")
+        child.finish(0, `${JSON.stringify(labels[call.args.at(-1) ?? ""])}\n`);
+      else child.finish(0);
+    });
+    const asked: Array<[Record<string, string>, number]> = [];
+    const removed = await cleanupOrphans({
+      olderThanMs: 60_000,
+      now: () => 100_000,
+      spawn,
+      abandoned: (seen, age) => {
+        asked.push([{ ...seen }, age]);
+        return seen.owner === "gone";
+      },
+    });
+    expect(removed).toBe(2);
+    const rms = calls.filter((c) => c.args[0] === "rm").map((c) => c.args.at(-1));
+    expect(rms).toEqual(["old", "theirs"]);
+    // Only young containers are asked about, and without the factory's own labels.
+    expect(asked).toEqual([
+      [{ owner: "alive" }, 1000],
+      [{ owner: "gone" }, 1000],
+    ]);
   });
 });
 

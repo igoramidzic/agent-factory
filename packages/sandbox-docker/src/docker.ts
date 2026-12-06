@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
-import type { ExecOptions, ExecResult, Sandbox, SandboxProvider, SandboxSpec } from "@af/core";
+import type {
+  ExecOptions,
+  ExecResult,
+  Sandbox,
+  SandboxAbandoned,
+  SandboxProvider,
+  SandboxSpec,
+} from "@af/core";
 import { defaultSpawn, run } from "./process";
 import type { RunResult, SpawnFn } from "./process";
 
@@ -220,8 +227,8 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       return sandbox;
     },
 
-    cleanup(olderThanMs: number): Promise<number> {
-      return cleanupOrphans({ runtime, olderThanMs, spawn });
+    cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
+      return cleanupOrphans({ runtime, olderThanMs, abandoned, spawn });
     },
   };
 }
@@ -230,9 +237,25 @@ export type CleanupOrphansOptions = {
   runtime?: string;
   /** Remove factory containers created at least this long ago. */
   olderThanMs: number;
+  /** Also remove a younger container when this says its owner is gone. */
+  abandoned?: SandboxAbandoned;
   spawn?: SpawnFn;
   now?: () => number;
 };
+
+function parseLabels(json: string): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed === null || typeof parsed !== "object") return {};
+    const labels: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string") labels[key] = value;
+    }
+    return labels;
+  } catch {
+    return {};
+  }
+}
 
 /** For worker startup: removes factory containers a crashed worker left behind. */
 export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<number> {
@@ -261,15 +284,21 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     const inspected = await run(spawn, runtime, [
       "inspect",
       "--format",
-      `{{index .Config.Labels "${CREATED_LABEL}"}}`,
+      "{{json .Config.Labels}}",
       id,
     ]);
     if (inspected.exitCode !== 0) continue; // already gone
-    const createdAt = Number(text(inspected.stdout).trim());
+    const labels = parseLabels(text(inspected.stdout));
+    const createdAt = Number(labels[CREATED_LABEL]);
     // A container without a usable timestamp cannot be proven young, so it is treated as old.
     const age =
       Number.isFinite(createdAt) && createdAt > 0 ? now() - createdAt : Number.POSITIVE_INFINITY;
-    if (age < options.olderThanMs) continue;
+    if (age < options.olderThanMs) {
+      if (!options.abandoned) continue;
+      delete labels[FACTORY_LABEL];
+      delete labels[CREATED_LABEL];
+      if (!(await options.abandoned(labels, age))) continue;
+    }
     const rm = await run(spawn, runtime, ["rm", "-f", id]);
     if (rm.exitCode === 0) removed++;
   }

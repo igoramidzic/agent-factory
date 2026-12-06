@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import type { ExecOptions, ExecResult, Sandbox, SandboxProvider, SandboxSpec } from "@af/core";
+import type {
+  ExecOptions,
+  ExecResult,
+  Sandbox,
+  SandboxAbandoned,
+  SandboxProvider,
+  SandboxSpec,
+} from "@af/core";
 
 export type FlySandboxOptions = {
   /** A Fly API token that may manage Machines in `app`. Sent only to `apiUrl`. */
@@ -575,7 +582,7 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
       return sandbox;
     },
 
-    async cleanup(olderThanMs: number): Promise<number> {
+    async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
       let machines: MachineSummary[];
       try {
         machines = await api<MachineSummary[]>("GET", `${machinesUrl}?metadata.${FACTORY_KEY}=1`);
@@ -595,7 +602,14 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
           Number.isFinite(createdAt) && createdAt > 0
             ? Date.now() - createdAt
             : Number.POSITIVE_INFINITY;
-        if (age < olderThanMs) continue;
+        if (age < olderThanMs) {
+          if (!abandoned) continue;
+          const labels: Record<string, string> = {};
+          for (const [key, value] of Object.entries(machine.config.metadata)) {
+            if (key !== FACTORY_KEY && key !== CREATED_KEY) labels[key] = value;
+          }
+          if (!(await abandoned(labels, age))) continue;
+        }
         try {
           await destroyMachine(machine.id);
           removed++;

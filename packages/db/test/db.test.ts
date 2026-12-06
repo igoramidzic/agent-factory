@@ -76,6 +76,9 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       cancelRequested: false,
     });
     expect((await db.store.heartbeat(created.id, "other", 60_000)).owned).toBe(false);
+    expect(await db.store.holdsLease(created.id, "w1")).toBe(true);
+    expect(await db.store.holdsLease(created.id, "other")).toBe(false);
+    expect(await db.store.holdsLease("not-a-task-id", "w1")).toBe(false);
 
     const updated = await db.store.updateTask(created.id, {
       phase: "implement",
@@ -94,6 +97,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     expect(done.finishedAt).not.toBeNull();
     expect(done.startedAt?.getTime()).toBe(claimed?.startedAt?.getTime());
     expect((await db.store.heartbeat(created.id, "w1", 1000)).owned).toBe(false);
+    expect(await db.store.holdsLease(created.id, "w1")).toBe(false);
 
     await db.store.appendEvent(created.id, "task.completed", {});
     const events = await db.store.listEvents(created.id, 0, 100);

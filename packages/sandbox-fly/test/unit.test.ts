@@ -175,6 +175,26 @@ describe("requests", () => {
   });
 });
 
+describe("cleanup with an owner check", () => {
+  it("removes a young Machine only when its owner is gone", async () => {
+    const fake = createFakeFly(APP);
+    const provider = providerFor(fake);
+    const kept = await provider.create({ labels: { owner: "alive" } });
+    const dropped = await provider.create({ labels: { owner: "gone" } });
+    const asked: Array<Record<string, string>> = [];
+    const removed = await provider.cleanup(60 * 60_000, (labels) => {
+      asked.push({ ...labels });
+      return labels.owner === "gone";
+    });
+    expect(removed).toBe(1);
+    expect([...fake.machines.keys()]).toEqual([kept.id]);
+    expect(fake.machines.has(dropped.id)).toBe(false);
+    expect(asked).toEqual([{ owner: "alive" }, { owner: "gone" }]);
+    await kept.destroy();
+    await fake.close();
+  });
+});
+
 describe("starting", () => {
   it("waits while Fly does not know a Machine it is still placing", async () => {
     const fake = createFakeFly("af-test");
