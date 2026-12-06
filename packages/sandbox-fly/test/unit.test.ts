@@ -175,6 +175,29 @@ describe("requests", () => {
   });
 });
 
+describe("starting", () => {
+  it("waits while Fly does not know a Machine it is still placing", async () => {
+    const fake = createFakeFly("af-test");
+    const provider = createFlySandboxProvider({
+      token: "FlyV1 secret-token",
+      app: "af-test",
+      image: "x",
+      workdir: fake.workdir,
+      fetch: fake.fetch,
+      sleep: () => Promise.resolve(),
+    });
+    let misses = 3;
+    fake.intercept = (request) =>
+      request.path.includes("/wait") && misses-- > 0
+        ? new Response(JSON.stringify({ error: "machine not found" }), { status: 404 })
+        : undefined;
+    const sandbox = await provider.create({});
+    expect((await sandbox.exec("echo up")).stdout).toBe("up\n");
+    await sandbox.destroy();
+    await fake.close();
+  });
+});
+
 describe("image store", () => {
   it("names images in the sandbox app's repository and finds them in the registry", async () => {
     const fake = createFakeFly("af-test");

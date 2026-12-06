@@ -471,13 +471,22 @@ export function createFlySandboxProvider(options: FlySandboxOptions): SandboxPro
         await api("GET", `${machinesUrl}/${machineId}/wait?state=started&timeout=60`);
         return;
       } catch (error) {
-        // 408: not started within this request's window. 404 in the first seconds:
-        // the Machine was just created and not every API host knows it yet.
+        // 408: not started within this request's window. 404: while a Machine is
+        // being placed and its image pulled, the wait endpoint does not know it yet,
+        // though the Machine exists. Only a Machine that is really gone is final.
         const status = error instanceof FlyApiError ? error.httpStatus : 0;
-        const waiting =
-          status === 408 || (status === 404 && Date.now() - started < NEW_MACHINE_GRACE_MS);
-        if (!waiting || Date.now() >= deadline) throw error;
-        if (status === 404) await sleep(1000);
+        if ((status !== 408 && status !== 404) || Date.now() >= deadline) throw error;
+        if (status === 404) {
+          const exists = await api("GET", `${machinesUrl}/${machineId}`).then(
+            () => true,
+            (lookup: unknown) => {
+              if (lookup instanceof FlyApiError && lookup.httpStatus === 404) return false;
+              throw lookup;
+            },
+          );
+          if (!exists && Date.now() - started >= NEW_MACHINE_GRACE_MS) throw error;
+          await sleep(2000);
+        }
       }
     }
   }
