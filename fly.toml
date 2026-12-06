@@ -36,16 +36,22 @@ kill_timeout = 60
   AF_SANDBOX_FLY_REGION = "iad"
   # The default environment, built from deploy/docker/sandbox.Dockerfile (docs/environments.md).
   AF_SANDBOX_IMAGE = "registry.fly.io/agent-factory-sandboxes:toolchain-2"
-  # performance-4x: whole cores. Shared CPUs are guaranteed 6.25% of a core and
+  # performance-8x: whole cores. Shared CPUs are guaranteed 6.25% of a core and
   # start with 5 s of burst, which a fresh sandbox spends on its first install.
-  # Test suites and typechecks are CPU-bound, and on 2 cores one vitest run of an
-  # Angular project took 40-85 s; 4 cores roughly halve that for the same cost per
-  # task, since the Machine lives half as long.
+  # Measured on a 250-file vitest suite of an Angular monorepo (3,000 tests):
+  # 4 cores 85 s, 8 cores 59 s, 16 cores 52 s. Past 8 the suite stops scaling, and
+  # its typecheck (43 s) and a single test file never did: they are one thread.
   AF_SANDBOX_FLY_CPU_KIND = "performance"
-  AF_SANDBOX_CPUS = "4"
-  # With 2 GB, Node gets about a 1 GB heap and a typecheck or test run of a large
-  # TypeScript repo runs out of memory. 8 GB is what performance-4x includes.
-  AF_SANDBOX_MEMORY = "8g"
+  AF_SANDBOX_CPUS = "8"
+  # That suite peaks at 6.5 GB on 4 cores and 8 GB on 8 (one worker per core), so
+  # 8 GB leaves nothing over; with 2 GB a typecheck alone ran out of memory.
+  # 16 GB is what performance-8x includes.
+  AF_SANDBOX_MEMORY = "16g"
+  # Opus 5.5 at medium effort, for the author, the reviewer and the resolver.
+  AF_AUTHOR_MODEL = "claude-opus-5-5"
+  AF_REVIEWER_MODEL = "claude-opus-5-5"
+  AF_RESOLVER_MODEL = "claude-opus-5-5"
+  AF_MODEL_EFFORT = "medium"
   # Tasks the worker runs at once: each has one sandbox Machine at a time.
   AF_WORKER_CONCURRENCY = "2"
 

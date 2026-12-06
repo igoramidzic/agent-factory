@@ -424,6 +424,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return detail(await store.requestCancel(task.id));
       });
 
+      api.delete("/tasks/:id", async (request) => {
+        const task = await ownTask(request);
+        await store.deleteTask(task.id);
+        return { ok: true as const };
+      });
+
       api.get("/connections", async (request): Promise<ConnectionsResponse> => ({
         connections: (await accounts?.connections(principalOf(request).userId)) ?? [],
       }));

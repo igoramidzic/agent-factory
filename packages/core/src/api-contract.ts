@@ -227,6 +227,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    pull request. 409 while the task is queued, running or
  *                                    waiting for an answer (answer with /reply instead).
  *   POST /tasks/:id/cancel        -> TaskDetailDto
+ *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
+ *                                    while it is running (cancel it first). Pull requests and
+ *                                    branches it opened are not touched.
  *
  *   GET  /connections             -> ConnectionsResponse  the caller's source-control accounts
  *   POST /connections/:provider/sync -> ConnectionDto     re-read which repositories the caller

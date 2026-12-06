@@ -107,7 +107,7 @@ export function pipelineConfig(env: Env): PipelineConfig {
     authorMaxTurns: env.AF_AUTHOR_MAX_TURNS,
     reviewerMaxTurns: env.AF_REVIEWER_MAX_TURNS,
     verifyTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
-    baselineVerify: env.AF_VERIFY_BASELINE,
+    baseline: env.AF_VERIFY_BASELINE,
     branchPrefix: env.AF_BRANCH_PREFIX,
     sandboxImage: env.AF_SANDBOX_IMAGE,
   };

@@ -405,6 +405,24 @@ export function createTools(client: AgentFactoryClient): Tool[] {
     }),
 
     defineTool({
+      name: "delete_task",
+      title: "Delete a task",
+      description:
+        "Permanently delete a task and its history (events, questions, the agent's conversation). Pull requests and branches it opened are left as they are. A running task must be cancelled first. Only do this when the user asks.",
+      shape: { task_id: taskId },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      async run(args) {
+        await client.deleteTask(args.task_id);
+        return ok(`Task ${args.task_id} is deleted.`, { deleted: args.task_id });
+      },
+    }),
+
+    defineTool({
       name: "list_repos",
       title: "List repositories",
       description:

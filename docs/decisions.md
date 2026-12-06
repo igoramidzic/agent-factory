@@ -67,11 +67,11 @@ Everything below was decided without asking.
 
 ### 7. Verification is planned from the base commit and compared against a baseline
 
-**Decision.** The commands come from, in order: the catalog entry for the repo, `.agent-factory.yml` at the base commit, detection from the toolchain. The checks first run on the untouched base commit; a check that fails there is marked as failing on base.
+**Decision.** The commands come from, in order: the catalog entry for the repo, `.agent-factory.yml` at the base commit, detection from the toolchain. A check that fails on the change is then run on the untouched base commit; if it fails there too, it is marked as failing on base.
 
 **Why.** Reading the plan from the base commit means a change cannot weaken its own checks. The baseline separates "the change broke this" from "this was already broken", so neither agent wastes rounds on failures that predate the task, and the PR table shows which is which.
 
-**Trade-off.** The baseline run costs one extra run of the checks per task. `AF_VERIFY_BASELINE=false` turns it off.
+**Trade-off.** The base commit is checked lazily: only for a check that fails on the change, so a change that passes pays nothing. On a repository whose suite takes minutes, running every check on the base commit before the author started was a third of a small task's wall-clock time. The cost of being lazy is that the author is not told up front what is already broken; it finds out when it runs something, or when the pipeline hands the failure back marked as old. `AF_VERIFY_BASELINE=eager` restores the up-front run, and `off` never checks the base.
 
 ## Review protocol
 

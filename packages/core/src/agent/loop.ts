@@ -110,6 +110,17 @@ export interface AgentRun<Result> {
   model: string;
   /** The whole conversation, closed so that a later run can continue it. */
   messages: ModelMessage[];
+  timing: AgentTiming;
+}
+
+/** Where a run's wall-clock time went: waiting for the model, or for its tools. */
+export interface AgentTiming {
+  totalMs: number;
+  /** Time inside tool calls (commands in the sandbox, file reads and writes). */
+  toolMs: number;
+  /** The rest: model calls, from request to the last streamed token. */
+  modelMs: number;
+  toolCalls: number;
 }
 
 export class AgentError extends Error {
@@ -292,6 +303,13 @@ export async function runAgent<Result>(
   const messages: ModelMessage[] = [...(options.history ?? []), userText(options.prompt)];
   const usage: ModelUsage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
   let submitted: { result: Result } | undefined;
+  const runStarted = Date.now();
+  let toolMs = 0;
+  let toolCalls = 0;
+  const timing = (): AgentTiming => {
+    const totalMs = Date.now() - runStarted;
+    return { totalMs, toolMs, modelMs: Math.max(0, totalMs - toolMs), toolCalls };
+  };
 
   const tools: ToolSet = {};
   for (const agentTool of options.tools) {
@@ -314,11 +332,14 @@ export async function runAgent<Result>(
         } catch (error) {
           output = { content: `Tool failed: ${errorMessage(error)}`, isError: true };
         }
+        const durationMs = Date.now() - started;
+        toolMs += durationMs;
+        toolCalls += 1;
         await options.onEvent?.({
           type: "tool_result",
           role,
           tool: agentTool.name,
-          durationMs: Date.now() - started,
+          durationMs,
           isError: output.isError === true,
           output: output.content,
         });
@@ -421,7 +442,14 @@ export async function runAgent<Result>(
       }
 
       if (submitted) {
-        return { result: submitted.result, turns, usage, model: response.modelId, messages };
+        return {
+          result: submitted.result,
+          turns,
+          usage,
+          model: response.modelId,
+          messages,
+          timing: timing(),
+        };
       }
 
       if ((await result.finishReason) === "content-filter") {

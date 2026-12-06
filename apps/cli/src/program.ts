@@ -61,6 +61,38 @@ async function chat(client: AgentFactoryClient, start: StartWith): Promise<void>
   );
 }
 
+/** `90m`, `12h`, `7d` or `2w` as milliseconds. */
+export function parseAge(value: string): number {
+  const match = /^(\d+)\s*([mhdw])$/i.exec(value.trim());
+  if (!match) throw new UsageError(`"${value}" is not an age. Examples: 90m, 12h, 7d, 2w.`);
+  const unit = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[
+    match[2]!.toLowerCase() as "m" | "h" | "d" | "w"
+  ];
+  return Number(match[1]) * unit;
+}
+
+/**
+ * Delete a task. One that is running is cancelled first, and deleted once its
+ * worker has let go of it.
+ */
+export async function deleteStopped(
+  client: Pick<AgentFactoryClient, "deleteTask" | "cancel" | "getTask">,
+  id: string,
+  wait: { tries: number; delayMs: number } = { tries: 45, delayMs: 2_000 },
+): Promise<void> {
+  try {
+    return await client.deleteTask(id);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 409) throw error;
+  }
+  await client.cancel(id);
+  for (let attempt = 0; attempt < wait.tries; attempt++) {
+    if ((await client.getTask(id)).status !== "running") return client.deleteTask(id);
+    await new Promise((resolve) => setTimeout(resolve, wait.delayMs));
+  }
+  throw new Error("it is still stopping; try again in a moment");
+}
+
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
 async function connect(): Promise<AgentFactoryClient> {
@@ -468,14 +500,99 @@ export function buildProgram(): Command {
 
   program
     .command("cancel")
-    .description("Cancel a task")
-    .argument("<id>", "task id or unique prefix")
-    .action(async (idArg: string) => {
+    .description("Cancel one or more tasks")
+    .argument("<id...>", "task ids or unique prefixes")
+    .action(async (idArgs: string[]) => {
       const client = await connect();
-      const id = await resolveTaskId(client, idArg);
-      const task = await client.cancel(id);
-      console.log(`Task ${id.slice(0, 8)} is now ${task.status}.`);
+      for (const idArg of idArgs) {
+        const id = await resolveTaskId(client, idArg);
+        const task = await client.cancel(id);
+        console.log(`Task ${id.slice(0, 8)} is now ${task.status}.`);
+      }
     });
+
+  program
+    .command("delete")
+    .alias("rm")
+    .description(
+      "Delete tasks and their history. Pull requests and branches they opened are left alone",
+    )
+    .argument("[id...]", "task ids or unique prefixes")
+    .option("--stopped", "every task that is completed, failed or cancelled")
+    .option("--status <list>", "every task in these statuses, e.g. failed,awaiting_input")
+    .option("--older-than <age>", "only tasks last updated longer ago than this, e.g. 12h or 7d")
+    .option("-y, --yes", "delete what the options select without listing it first")
+    .action(
+      async (
+        idArgs: string[],
+        opts: { stopped?: boolean; status?: string; olderThan?: string; yes?: boolean },
+      ) => {
+        const client = await connect();
+        const selecting = Boolean(opts.stopped || opts.status || opts.olderThan);
+        if (idArgs.length === 0 && !selecting) {
+          throw new UsageError(
+            "Name the tasks to delete, or select them with --stopped, --status or --older-than.",
+          );
+        }
+        if (idArgs.length > 0 && selecting) {
+          throw new UsageError("Give task ids or selection options, not both.");
+        }
+
+        let targets: { id: string; status: string; title: string }[];
+        if (selecting) {
+          const statuses = [
+            ...(opts.stopped ? ["completed", "failed", "cancelled"] : []),
+            ...(opts.status ? opts.status.split(",").map((s) => s.trim()) : []),
+          ];
+          const cutoff = opts.olderThan ? Date.now() - parseAge(opts.olderThan) : null;
+          const all = [];
+          let before: string | undefined;
+          for (;;) {
+            const { tasks } = await client.listTasks({
+              limit: 200,
+              ...(statuses.length > 0 && { status: statuses.join(",") }),
+              ...(before && { before }),
+            });
+            all.push(...tasks);
+            if (tasks.length < 200) break;
+            before = tasks.at(-1)!.createdAt;
+          }
+          targets = all.filter(
+            (task) => cutoff === null || new Date(task.updatedAt).getTime() < cutoff,
+          );
+          if (targets.length === 0) return console.log("No tasks match.");
+          if (!opts.yes) {
+            for (const task of targets) {
+              console.log(`${task.id.slice(0, 8)}  ${task.status.padEnd(14)}  ${task.title}`);
+            }
+            console.log(
+              `\n${targets.length} task(s) would be deleted. Run again with --yes to delete them.`,
+            );
+            return;
+          }
+        } else {
+          targets = [];
+          for (const idArg of idArgs) {
+            targets.push(await client.getTask(await resolveTaskId(client, idArg)));
+          }
+        }
+
+        let failed = 0;
+        for (const task of targets) {
+          const short = task.id.slice(0, 8);
+          try {
+            await deleteStopped(client, task.id);
+            console.log(`Deleted ${short}  ${task.title}`);
+          } catch (error) {
+            failed++;
+            console.error(
+              `Could not delete ${short}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+        if (failed > 0) throw new Error(`${failed} task(s) were not deleted.`);
+      },
+    );
 
   return program;
 }

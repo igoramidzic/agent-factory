@@ -86,6 +86,22 @@ export const pipelineStateSchema = z.object({
     cachedInputTokens: z.number(),
   }),
 
+  /**
+   * Where this turn's wall-clock time went, in milliseconds. `sandbox` is creating
+   * the machine and cloning; `agentTools` is commands the agents chose to run;
+   * `model` is waiting for the model.
+   */
+  timing: z
+    .object({
+      sandbox: z.number(),
+      setup: z.number(),
+      baseline: z.number(),
+      model: z.number(),
+      agentTools: z.number(),
+      verify: z.number(),
+    })
+    .default(() => emptyTiming()),
+
   // --- Conversation. Defaults keep state written before these existed readable. ---
 
   /** 1 for the original request; each follow-up message starts the next turn. */
@@ -177,6 +193,7 @@ export function initialState(): PipelineState {
     afterEscalation: false,
     advisoryReviewDone: false,
     usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+    timing: emptyTiming(),
     turn: 1,
     lastMessageSeq: 0,
     followUps: [],
@@ -187,6 +204,10 @@ export function initialState(): PipelineState {
     pullRequest: null,
     continuation: null,
   };
+}
+
+export function emptyTiming() {
+  return { sandbox: 0, setup: 0, baseline: 0, model: 0, agentTools: 0, verify: 0 };
 }
 
 export function parseState(raw: unknown): PipelineState {

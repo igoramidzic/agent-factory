@@ -164,6 +164,13 @@ export interface TaskStore extends PipelineStore {
    * and its worker stops at the next heartbeat. Terminal tasks are returned unchanged.
    */
   requestCancel(taskId: string): Promise<Task>;
+  /**
+   * Remove a task and everything kept for it: events, questions, transcripts and
+   * its checkpoint. A running task is not removed (StoreError "conflict"): a worker
+   * holds it and its sandbox, so it is cancelled first. Pull requests and branches
+   * the task opened are left as they are.
+   */
+  deleteTask(taskId: string): Promise<void>;
 
   // Work queue: the tasks table is the queue.
   /** Claim the oldest `queued` task (FOR UPDATE SKIP LOCKED), mark it `running`, take a lease. */

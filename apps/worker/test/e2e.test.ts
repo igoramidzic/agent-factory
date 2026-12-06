@@ -77,7 +77,7 @@ const pipeline: PipelineConfig = {
   authorMaxTurns: 10,
   reviewerMaxTurns: 10,
   verifyTimeoutMs: 30_000,
-  baselineVerify: true,
+  baseline: "eager",
   branchPrefix: "agent-factory/",
   sandboxImage: "unused",
 };

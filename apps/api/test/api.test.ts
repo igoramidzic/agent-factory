@@ -333,6 +333,23 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(ada.reply(task.id, { text: "too late" }))).toBe(409);
   });
 
+  it("deletes a task for its owner only, and not while it runs", async () => {
+    const task = await ada.createTask({ prompt: "Delete me" });
+    expect(await status(eve.deleteTask(task.id))).toBe(404);
+
+    // Other tests leave tasks in the queue: claim until this one is the one running.
+    while ((await ada.getTask(task.id)).status !== "running") {
+      expect(await db.store.claimNextTask("w", 60_000)).not.toBeNull();
+    }
+    expect(await status(ada.deleteTask(task.id))).toBe(409);
+
+    await ada.cancel(task.id);
+    await db.store.updateTask(task.id, { status: "cancelled" });
+    await ada.deleteTask(task.id);
+    expect(await status(ada.getTask(task.id))).toBe(404);
+    expect((await ada.listTasks()).tasks.map((t) => t.id)).not.toContain(task.id);
+  });
+
   it("streams the backlog, then live events, and resumes from a cursor", async () => {
     const task = await ada.createTask({ prompt: "Stream me" });
     await db.store.appendEvent(task.id, "task.log", { message: "one" });

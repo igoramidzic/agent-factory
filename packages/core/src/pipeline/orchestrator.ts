@@ -33,6 +33,7 @@ import {
   AgentInbox,
   errorMessage,
   type AgentEvent,
+  type AgentTiming,
   type ModelUsage,
 } from "../agent/loop";
 import { authorTools, reviewerTools } from "../agent/tools";
@@ -87,7 +88,7 @@ import {
 import { submitReview, submitWork } from "../review/tools";
 import { z } from "zod";
 import { renderPullRequestBody, renderTurnComment } from "./pr-body";
-import { parseState, type PipelineState } from "./state";
+import { emptyTiming, parseState, type PipelineState } from "./state";
 import { buildEnvironmentImage, ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
 import { describeStats, monitorSandbox } from "./monitor";
@@ -115,8 +116,13 @@ export interface PipelineConfig {
   authorMaxTurns: number;
   reviewerMaxTurns: number;
   verifyTimeoutMs: number;
-  /** Run the checks on the base commit first, to tell new failures from old ones. */
-  baselineVerify: boolean;
+  /**
+   * How failures that were already there are told from new ones. `lazy`: a check
+   * that fails on the change is then run on the base commit. `eager`: every check
+   * runs on the base commit before the author starts, which costs a full run of the
+   * checks on every task but tells the author up front what is broken. `off`: never.
+   */
+  baseline: "lazy" | "eager" | "off";
   branchPrefix: string;
   sandboxImage: string;
   /** How often the author's pass looks for new messages from the requester. Default 2s. */
@@ -328,6 +334,7 @@ class TaskRun {
       ...messages.map((message) => message.text),
     ].join("\n\n");
     state.turn += 1;
+    state.timing = emptyTiming();
     state.lastMessageSeq = last.seq;
     state.followUps.push({ turn: state.turn, text });
     state.directive = { kind: "follow_up", instructions: text };
@@ -759,6 +766,7 @@ class TaskRun {
       run = await attempt([]);
     }
     this.addUsage(run.usage);
+    await this.addAgentTiming("author", run);
     await this.deps.store.saveTranscript(this.task.id, "author", run.messages);
     await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
     for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
@@ -894,6 +902,33 @@ class TaskRun {
     return patch.trim().length === 0;
   }
 
+  /** Run `commands` on the tree as it is (the base commit) and say what was found. */
+  private async runBaseline(
+    sandbox: Sandbox,
+    commands: readonly string[],
+  ): Promise<Awaited<ReturnType<typeof runChecks>>> {
+    if (commands.length === 0) return [];
+    await this.log(`Running checks on the base commit: ${commands.join(", ")}`);
+    const started = Date.now();
+    const reports = await runChecks(sandbox, commands, null, this.deps.config.verifyTimeoutMs);
+    this.state.timing.baseline += Date.now() - started;
+    await this.log(
+      `Base-commit checks: ${reports
+        .map(
+          (check) =>
+            `${check.command} ${check.passed ? "passed" : check.timedOut ? "timed out" : `failed (exit ${check.exitCode})`} in ${seconds(check.durationMs)}`,
+        )
+        .join(", ")}.`,
+    );
+    const broken = reports.filter((check) => !check.passed);
+    if (broken.length > 0) {
+      await this.log(
+        `Already failing on the base commit, so not held against the change: ${broken.map((check) => check.command).join(", ")}`,
+      );
+    }
+    return reports;
+  }
+
   private async verify(
     sandbox: Sandbox,
     baseSha: string,
@@ -904,12 +939,33 @@ class TaskRun {
     const conflicts = this.state.continuation?.conflicts ?? [];
     if (conflicts.length > 0) commands = [...commands, conflictMarkerCheck(conflicts)];
     if (commands.length > 0) await this.emit("step.started", { step: "verify", commands });
-    const checks = await runChecks(
+    const started = Date.now();
+    let checks = await runChecks(
       sandbox,
       commands,
       this.state.baseline,
       this.deps.config.verifyTimeoutMs,
     );
+    this.state.timing.verify += Date.now() - started;
+
+    // A check that fails and was never run on the base commit: find out now whether
+    // the change broke it. Most changes pass, and then the base is never checked.
+    const known = this.state.baseline ?? [];
+    const unknown = checks
+      .filter((check) => !check.passed && !known.some((base) => base.command === check.command))
+      .map((check) => check.command)
+      // Only the repository's own checks: the conflict-marker check is about the change.
+      .filter((command) => this.state.plan?.verify.includes(command));
+    if (this.deps.config.baseline === "lazy" && unknown.length > 0) {
+      await restoreWorkspace(sandbox, baseSha, "");
+      const baseline = [...known, ...(await this.runBaseline(sandbox, unknown))];
+      this.state.baseline = baseline;
+      checks = checks.map((check) => ({
+        ...check,
+        failedOnBase:
+          !check.passed && baseline.some((base) => base.command === check.command && !base.passed),
+      }));
+    }
     this.state.checks = checks;
     for (const check of checks) {
       await this.emit("verify.result", {
@@ -993,6 +1049,7 @@ class TaskRun {
       ...(this.signal ? { signal: this.signal } : {}),
     });
     this.addUsage(run.usage);
+    await this.addAgentTiming("reviewer", run);
     // Whatever the reviewer did to the tree while experimenting is discarded.
     await restoreWorkspace(sandbox, baseSha, patch);
 
@@ -1377,12 +1434,14 @@ class TaskRun {
       repo: repo.slug,
       base: baseSha.slice(0, 12),
     });
+    const creating = Date.now();
     const sandbox = await this.createSandbox(
       repo.sandboxImage ?? tla.settings.sandboxImage,
       await scm.getCloneAccess(repo.slug),
       baseSha,
     );
-    await this.log("Sandbox ready, repository cloned.");
+    this.state.timing.sandbox += Date.now() - creating;
+    await this.log(`Sandbox ready, repository cloned (${seconds(Date.now() - creating)}).`);
 
     // Plan the checks from the base commit: a change cannot edit its own gate.
     this.state.plan ??= await planVerification(sandbox, repo);
@@ -1391,9 +1450,9 @@ class TaskRun {
     if (plan.setup.length > 0) await this.log(`Running setup: ${plan.setup.join(" && ")}`);
     const setup = await runSetup(sandbox, plan.setup, this.deps.config.verifyTimeoutMs);
     if (setup.length > 0) {
-      await this.log(
-        `Setup took ${seconds(setup.reduce((sum, result) => sum + result.durationMs, 0))}.`,
-      );
+      const setupMs = setup.reduce((sum, result) => sum + result.durationMs, 0);
+      this.state.timing.setup += setupMs;
+      await this.log(`Setup took ${seconds(setupMs)}.`);
     }
     const failedSetup = setup.find((result) => result.exitCode !== 0);
     if (failedSetup) {
@@ -1403,28 +1462,9 @@ class TaskRun {
     }
 
     if (this.state.baseline === null) {
-      if (this.deps.config.baselineVerify && plan.verify.length > 0) {
-        await this.log(`Running checks on the base commit: ${plan.verify.join(", ")}`);
-      }
-      this.state.baseline = this.deps.config.baselineVerify
-        ? await runChecks(sandbox, plan.verify, null, this.deps.config.verifyTimeoutMs)
-        : [];
-      if (this.state.baseline.length > 0) {
-        await this.log(
-          `Base-commit checks: ${this.state.baseline
-            .map(
-              (check) =>
-                `${check.command} ${check.passed ? "passed" : check.timedOut ? "timed out" : `failed (exit ${check.exitCode})`} in ${seconds(check.durationMs)}`,
-            )
-            .join(", ")}.`,
-        );
-      }
-      const broken = this.state.baseline.filter((check) => !check.passed);
-      if (broken.length > 0) {
-        await this.log(
-          `Already failing on the base commit, so not held against the change: ${broken.map((check) => check.command).join(", ")}`,
-        );
-      }
+      // Lazily, the base commit is only checked for what fails on the change: see verify().
+      this.state.baseline =
+        this.deps.config.baseline === "eager" ? await this.runBaseline(sandbox, plan.verify) : [];
     }
 
     // Drop whatever setup and the baseline run left behind, then restore the work.
@@ -1595,6 +1635,42 @@ class TaskRun {
     this.state.usage.cachedInputTokens += usage.cachedInputTokens;
   }
 
+  /** Say where an agent's run went: thinking, or waiting for commands it ran. */
+  private async addAgentTiming(
+    role: AgentRole,
+    run: { timing: AgentTiming; turns: number; usage: ModelUsage },
+  ): Promise<void> {
+    const { totalMs, modelMs, toolMs, toolCalls } = run.timing;
+    this.state.timing.model += modelMs;
+    this.state.timing.agentTools += toolMs;
+    await this.log(
+      `The ${role} took ${seconds(totalMs)}: ${seconds(modelMs)} in ${run.turns} model calls (${run.usage.outputTokens} output tokens), ${seconds(toolMs)} in ${toolCalls} tool calls.`,
+      { kind: "agent.timing", role, ...run.timing, turns: run.turns, usage: run.usage },
+    );
+  }
+
+  /** One line for the end of a turn: what the wall-clock time was spent on. */
+  private async logTiming(): Promise<void> {
+    const timing = this.state.timing;
+    const total = Object.values(timing).reduce((sum, ms) => sum + ms, 0);
+    if (total === 0) return;
+    const parts: [string, number][] = [
+      ["model", timing.model],
+      ["commands the agents ran", timing.agentTools],
+      ["pipeline checks", timing.verify],
+      ["base-commit checks", timing.baseline],
+      ["setup", timing.setup],
+      ["sandbox and clone", timing.sandbox],
+    ];
+    await this.log(
+      `Time this turn: ${parts
+        .filter(([, ms]) => ms > 0)
+        .map(([name, ms]) => `${name} ${seconds(ms)} (${Math.round((ms / total) * 100)}%)`)
+        .join(", ")}.`,
+      { kind: "task.timing", ...timing },
+    );
+  }
+
   /** Persist state, plus any task fields that change with it. */
   private async save(patch: {
     phase?: Task["phase"];
@@ -1638,6 +1714,7 @@ class TaskRun {
   }
 
   private async complete(result: TaskResult, outcome = describeResult(result)): Promise<void> {
+    await this.logTiming();
     const summary = this.state.author?.summary ?? "";
     this.state.history = this.state.history.filter((entry) => entry.turn !== this.state.turn);
     this.state.history.push({

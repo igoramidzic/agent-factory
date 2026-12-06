@@ -530,6 +530,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
     });
   }
 
+  async deleteTask(taskId: string): Promise<void> {
+    await this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (task.status === "running") {
+        throw new StoreError(
+          "conflict",
+          `task ${taskId} is running; cancel it and delete it once it has stopped`,
+        );
+      }
+      // Events, questions, transcripts and the checkpoint go with it (ON DELETE CASCADE).
+      await db.query("DELETE FROM tasks WHERE id = $1", [taskId]);
+    });
+  }
+
   // ---- Work queue ---------------------------------------------------------
 
   async claimNextTask(workerId: string, leaseMs: number): Promise<Task | null> {

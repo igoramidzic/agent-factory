@@ -68,6 +68,7 @@ function fakeClient(start: TaskDetailDto | null, rounds: Round[], history: Event
       if (current.status !== "running") current = queued();
       return Promise.resolve(current);
     }),
+    deleteTask: vi.fn(() => Promise.resolve()),
     cancel: vi.fn(() => {
       current = makeTask({ status: "cancelled" });
       return Promise.resolve(current);

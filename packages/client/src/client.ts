@@ -1,5 +1,5 @@
 import { createParser } from "eventsource-parser";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   API_PREFIX,
   ROUTES,
@@ -68,6 +68,8 @@ export interface AgentFactoryClient {
    */
   sendMessage(id: string, request: SendMessageRequest): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
+  /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
+  deleteTask(id: string): Promise<void>;
   /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */
   streamEvents(id: string, options?: StreamOptions): AsyncIterable<EventDto>;
 }
@@ -116,7 +118,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   };
 
   async function request<S extends z.ZodType>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE",
     route: string,
     schema: S,
     extra: { query?: Record<string, string | number | undefined>; body?: unknown } = {},
@@ -243,6 +245,9 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     sendMessage: (taskId, body) =>
       request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
+    deleteTask: async (taskId) => {
+      await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
+    },
     streamEvents,
   };
 }

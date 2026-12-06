@@ -33,7 +33,7 @@ const config: PipelineConfig = {
   authorMaxTurns: 10,
   reviewerMaxTurns: 10,
   verifyTimeoutMs: 30_000,
-  baselineVerify: true,
+  baseline: "lazy",
   branchPrefix: "agent-factory/",
   sandboxImage: "unused",
   messagePollMs: 10,
@@ -542,11 +542,61 @@ describe("pipeline", () => {
     expect(scm.published).toHaveLength(0);
   });
 
-  it("reports progress while it prepares the workspace", async () => {
+  it("checks the base commit only for a check that fails on the change", async () => {
+    const baseRuns = (id: string) =>
+      store
+        .eventsOf(id, "task.log")
+        .filter((e) => String(e.payload.message).startsWith("Running checks on the base commit"));
+
+    const passing = submit("In PAY/greeter, say hi");
+    const ok = deps((agent) =>
+      agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
+    );
+    expect(await runTask(ok, passing.id)).toBe("completed");
+    expect(baseRuns(passing.id)).toHaveLength(0);
+
+    // The change breaks the check: the base commit is checked once, passes there,
+    // and the failure is the author's to fix.
+    const failing = submit("In PAY/greeter, say hi again");
+    const bad = deps((agent, run) => {
+      if (agent !== "author") return [[approve()]];
+      return run === 1
+        ? [[write("greet.txt", "broken\n")], [submitWork("Say hi")]]
+        : [[write("greet.txt", "hi\n")], [submitWork("Say hi")]];
+    });
+    expect(await runTask(bad, failing.id)).toBe("completed");
+    expect(baseRuns(failing.id)).toHaveLength(1);
+    expect(bad.models.runsOf("author")).toBe(2);
+    expect(
+      new TextDecoder().decode(
+        (scm.published.at(-1)!.input.changes[0] as { content: Uint8Array }).content,
+      ),
+    ).toBe("hi\n");
+  });
+
+  it("says where the time went when a turn ends", async () => {
     const task = submit("In PAY/greeter, say hi");
     const d = deps((agent) =>
       agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
     );
+    expect(await runTask(d, task.id)).toBe("completed");
+    const logs = store.eventsOf(task.id, "task.log");
+    const agents = logs.filter((e) => e.payload.kind === "agent.timing");
+    expect(agents.map((e) => e.payload.role)).toEqual(["author", "reviewer"]);
+    expect(agents[0]!.payload).toMatchObject({ toolCalls: 1, turns: 2 });
+    const summary = logs.find((e) => e.payload.kind === "task.timing")!;
+    expect(String(summary.payload.message)).toMatch(/^Time this turn: .*model /);
+    expect(summary.payload.baseline).toBe(0);
+  });
+
+  it("reports progress while it prepares the workspace", async () => {
+    const task = submit("In PAY/greeter, say hi");
+    const d = {
+      ...deps((agent) =>
+        agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
+      ),
+      config: { ...config, baseline: "eager" as const },
+    };
     expect(await runTask(d, task.id)).toBe("completed");
     const events = store.eventsOf(task.id);
     const started = events.findIndex(
@@ -560,7 +610,7 @@ describe("pipeline", () => {
       .filter((e) => e.type === "task.log")
       .map((e) => e.payload.message);
     expect(logs).toEqual([
-      "Sandbox ready, repository cloned.",
+      expect.stringMatching(/^Sandbox ready, repository cloned \(\d+\.\ds\)\.$/),
       "Running checks on the base commit: ! grep -q broken greet.txt",
       expect.stringMatching(
         /^Base-commit checks: ! grep -q broken greet\.txt passed in \d+\.\ds\.$/,

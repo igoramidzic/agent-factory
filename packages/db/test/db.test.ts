@@ -267,6 +267,26 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await rejectsWith(db.store.answerInput(task.id, input.id, { text: "again" }), "conflict");
   });
 
+  it("deleteTask removes a stopped task and its history, and refuses a running one", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "delete@example.com");
+
+    const done = await seedTask(db, user.id, "done");
+    await db.store.appendEvent(done.id, "task.log", { message: "kept until deleted" });
+    await db.store.saveCheckpoint(done.id, { baseSha: "abc", patch: "diff" });
+    await db.store.requestCancel(done.id);
+    await db.store.deleteTask(done.id);
+    expect(await db.store.getTask(done.id)).toBeNull();
+    expect(await db.store.listEvents(done.id, 0, 10)).toEqual([]);
+    expect(await db.store.loadCheckpoint(done.id)).toBeNull();
+    await rejectsWith(db.store.deleteTask(done.id), "not_found");
+
+    const running = await seedTask(db, user.id, "running");
+    await db.store.claimNextTask("w", 60_000);
+    await rejectsWith(db.store.deleteTask(running.id), "conflict");
+    expect(await db.store.getTask(running.id)).not.toBeNull();
+  });
+
   it("requestCancel handles queued, awaiting, running and terminal tasks", async () => {
     await drainQueue();
     const user = await seedUser(db, "cancel@example.com");

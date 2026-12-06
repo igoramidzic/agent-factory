@@ -152,6 +152,8 @@ Prerequisites:
    pnpm af send <id> "Rename the helper to roundHalfUp"
    pnpm af resume <id>
    pnpm af cancel <id>
+   pnpm af delete <id>
+   pnpm af delete --stopped --older-than 7d      # lists them; add --yes to delete
    ```
 
    A task id can be shortened to any unique prefix of six or more characters.
@@ -160,20 +162,21 @@ Prerequisites:
 
 ### CLI reference
 
-| Command                  | What it does                                                                                                                                                       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `af`                     | The chat: start, steer, answer and follow up on tasks at one prompt. `/help` lists its commands.                                                                   |
-| `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                                    |
-| `af whoami`              | Show the authenticated user.                                                                                                                                       |
-| `af repos`               | List the TLAs and repos you may submit to.                                                                                                                         |
-| `af submit <text...>`    | Create a task and stay in the conversation. `--tla`, `--repo`, `--base <branch>`, `--pr <n>` (work on an existing pull request), `--max-rounds <n>`, `--no-watch`. |
-| `af resume [id]`         | Reattach to a task: recent history, then keep talking to it. Without an id it lists your recent tasks to pick from. Aliases: `chat`, `attach`.                     |
-| `af send <id> <text...>` | Send a message and follow the task: steers it while it works, or starts its next turn once it has stopped. `--no-watch`.                                           |
-| `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                                   |
-| `af status <id>`         | One task, with any pending question and the PR link.                                                                                                               |
-| `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                                           |
-| `af reply <id> [answer]` | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`.              |
-| `af cancel <id>`         | Cancel a task.                                                                                                                                                     |
+| Command                  | What it does                                                                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `af`                     | The chat: start, steer, answer and follow up on tasks at one prompt. `/help` lists its commands.                                                                       |
+| `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                                        |
+| `af whoami`              | Show the authenticated user.                                                                                                                                           |
+| `af repos`               | List the TLAs and repos you may submit to.                                                                                                                             |
+| `af submit <text...>`    | Create a task and stay in the conversation. `--tla`, `--repo`, `--base <branch>`, `--pr <n>` (work on an existing pull request), `--max-rounds <n>`, `--no-watch`.     |
+| `af resume [id]`         | Reattach to a task: recent history, then keep talking to it. Without an id it lists your recent tasks to pick from. Aliases: `chat`, `attach`.                         |
+| `af send <id> <text...>` | Send a message and follow the task: steers it while it works, or starts its next turn once it has stopped. `--no-watch`.                                               |
+| `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                                       |
+| `af status <id>`         | One task, with any pending question and the PR link.                                                                                                                   |
+| `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                                               |
+| `af reply <id> [answer]` | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`.                  |
+| `af cancel <id...>`      | Cancel one or more tasks.                                                                                                                                              |
+| `af delete <id...>`      | Delete tasks and their history; a running one is cancelled first. Or select them: `--stopped`, `--status <list>`, `--older-than 7d`, then `--yes`. Pull requests stay. |
 
 `whoami`, `repos`, `list` and `status` take `--json`.
 
@@ -237,7 +240,7 @@ claude mcp add agent-factory \
   -- pnpm --dir /path/to/agent-factory --filter @af/mcp-server start
 ```
 
-After `af login` the `--env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `send_message`, `cancel_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
+After `af login` the `--env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `send_message`, `cancel_task`, `delete_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
 
 ## Configuration
 
@@ -262,7 +265,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_SCM_GITHUB_AUTH`                                         | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`.                                     |
 | `AF_SCM_GITHUB_MODE`                                         | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.                                               |
 | `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`  | `claude-opus-5-5`                               | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                       |
-| `AF_MODEL_EFFORT`                                            | `high`                                          | `low`, `medium` or `high`.                                                                                      |
+| `AF_MODEL_EFFORT`                                            | `medium`                                        | `low`, `medium` or `high`.                                                                                      |
 | `AF_SANDBOX_RUNTIME`                                         | `docker`                                        | The container CLI: `docker` or `podman`.                                                                        |
 | `AF_SANDBOX_IMAGE`                                           | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                        |
 | `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS` | `bridge`, `3g`, `2`                             | Sandbox limits. The network setting is for containers only.                                                     |
@@ -272,7 +275,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`          | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                   |
 | `AF_MAX_REVIEW_ROUNDS`                                       | `3`                                             | Review rounds before disagreements go to the requester.                                                         |
 | `AF_MAX_CHECK_FIX_ATTEMPTS`                                  | `2`                                             | Author passes spent on failing checks before the reviewer sees the change.                                      |
-| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`            | `900`, `true`                                   | Check timeout; whether checks also run on the base commit.                                                      |
+| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`            | `900`, `lazy`                                   | Check timeout; when checks run on the base commit: `lazy` (only one that fails on the change), `eager`, `off`.  |
 | `AF_BRANCH_PREFIX`                                           | `agent-factory/`                                | Prefix of the branches the factory creates.                                                                     |
 
 ### The catalog: TLAs, repos, members

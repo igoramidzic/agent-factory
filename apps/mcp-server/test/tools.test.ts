@@ -19,6 +19,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     reply: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
     sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
     cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
+    deleteTask: vi.fn(() => Promise.resolve()),
     streamEvents: vi.fn(async function* () {}),
   };
   Object.assign(fake, overrides);
@@ -39,6 +40,7 @@ describe("tool set", () => {
     const tools = toolsFor(fakeClient());
     expect(Object.keys(tools).sort()).toEqual([
       "cancel_task",
+      "delete_task",
       "get_task",
       "get_task_events",
       "list_repos",

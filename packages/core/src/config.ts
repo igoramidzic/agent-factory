@@ -157,7 +157,7 @@ export const envSchema = z.object({
   AF_AUTHOR_MODEL: z.string().default("claude-opus-5-5"),
   AF_REVIEWER_MODEL: z.string().default("claude-opus-5-5"),
   AF_RESOLVER_MODEL: z.string().default("claude-opus-5-5"),
-  AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("high"),
+  AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
 
   // Sandbox: OCI containers
   /** The container CLI: `docker` or `podman`. */
@@ -186,7 +186,22 @@ export const envSchema = z.object({
   AF_AUTHOR_MAX_TURNS: int(80),
   AF_REVIEWER_MAX_TURNS: int(40),
   AF_VERIFY_TIMEOUT_SECONDS: int(900),
-  AF_VERIFY_BASELINE: flag(true),
+  /**
+   * When the checks run on the base commit, to tell failures that were already
+   * there from new ones. `lazy`: only a check that fails on the change. `eager`:
+   * every check, before the author starts. `off`: never. (`true` and `false` are
+   * the old names for `eager` and `off`.)
+   */
+  AF_VERIFY_BASELINE: z
+    .enum(["lazy", "eager", "off", "true", "false", "1", "0"])
+    .default("lazy")
+    .transform((value) =>
+      value === "true" || value === "1"
+        ? "eager"
+        : value === "false" || value === "0"
+          ? "off"
+          : value,
+    ),
   AF_BRANCH_PREFIX: z.string().default("agent-factory/"),
 
   /** Apply pending migrations and sync the catalog file when the API starts. */

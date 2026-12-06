@@ -96,7 +96,7 @@ Worker:
 | `AF_MODEL_PROVIDER`                                                                                 | Provider for model names without a prefix: `anthropic`, later `vertex` |
 | `ANTHROPIC_API_KEY`                                                                                 | Secret, only while an `anthropic:` model is in use                     |
 | `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`                                         | `provider:model` names, e.g. `vertex:gemini-3-pro`                     |
-| `AF_MODEL_EFFORT`                                                                                   | `high`                                                                 |
+| `AF_MODEL_EFFORT`                                                                                   | `medium`                                                               |
 | `AF_SCM_GITHUB_AUTH`                                                                                | `app`                                                                  |
 | `GITHUB_APP_ID`                                                                                     | The app's id                                                           |
 | `GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`                                           | Secret, as a value or a mounted file                                   |
