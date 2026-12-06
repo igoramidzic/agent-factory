@@ -36,6 +36,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0001_init",
       "0002_conversations",
       "0003_transcripts_json",
+      "0004_accounts",
     ]);
   });
 
@@ -48,7 +49,12 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         migrate(fresh.pool),
         migrate(fresh.pool),
       ]);
-      expect(results.flat()).toEqual(["0001_init", "0002_conversations", "0003_transcripts_json"]);
+      expect(results.flat()).toEqual([
+        "0001_init",
+        "0002_conversations",
+        "0003_transcripts_json",
+        "0004_accounts",
+      ]);
     } finally {
       await fresh.cleanup();
     }

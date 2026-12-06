@@ -27,12 +27,15 @@ A service where engineers hand coding tasks to background agents. A task is a se
             |  Model    -> AI SDK (Anthropic, Google, ...)|
             |  Sandbox  -> OCI containers (Docker/Podman)|
             |  Auth     -> per-user API tokens           |
+            |  Account  -> GitHub sign-in, own repos     |
             +--------------------------------------------+
 ```
 
 Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
 
 Background reading: [research](docs/research.md), [decision log](docs/decisions.md), [GCP migration](docs/gcp-migration.md).
+
+To let other people use a deployment without you adding each one by hand (sign in with GitHub, connect their own repositories, run the CLI with `npx`), see [opening it to other people](docs/production.md).
 
 ## Repository layout
 

@@ -247,7 +247,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   };
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+export async function toApiError(response: Response): Promise<ApiError> {
   const text = await response.text().catch(() => "");
   try {
     const parsed = errorResponseSchema.safeParse(JSON.parse(text));

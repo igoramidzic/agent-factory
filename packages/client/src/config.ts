@@ -3,7 +3,17 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { ConfigError } from "./errors";
 
-export const DEFAULT_API_URL = "http://127.0.0.1:8080";
+declare const __AF_DEFAULT_API_URL__: string | undefined;
+
+/**
+ * Where a client goes when nothing says otherwise. A published build of the CLI
+ * has its service's address compiled in (see apps/cli/tsup.config.ts); run from
+ * source, it is the local API.
+ */
+export const DEFAULT_API_URL =
+  typeof __AF_DEFAULT_API_URL__ === "string" && __AF_DEFAULT_API_URL__
+    ? __AF_DEFAULT_API_URL__
+    : "http://127.0.0.1:8080";
 
 export interface StoredConfig {
   apiUrl?: string;
@@ -63,6 +73,16 @@ export async function writeConfigFile(
 }
 
 /** Order: explicit options, then AF_API_URL / AF_API_TOKEN, then the config file. */
+/** Forgets the saved token and keeps the API URL. Returns whether there was one. */
+export async function clearToken(configPath = defaultConfigPath()): Promise<boolean> {
+  const file = await readConfigFile(configPath);
+  if (!file.token) return false;
+  await writeFile(configPath, `${JSON.stringify({ apiUrl: file.apiUrl }, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  return true;
+}
+
 export async function resolveConfig(options: ResolveOptions = {}): Promise<ResolvedConfig> {
   const env = options.env ?? process.env;
   const file = await readConfigFile(options.configPath);
@@ -77,9 +97,7 @@ export async function resolveCredentials(
 ): Promise<{ baseUrl: string; token: string }> {
   const { baseUrl, token } = await resolveConfig(options);
   if (!token) {
-    throw new ConfigError(
-      "No API token. Run `af login --url <url> --token <token>` or set AF_API_TOKEN.",
-    );
+    throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
   }
   return { baseUrl, token };
 }

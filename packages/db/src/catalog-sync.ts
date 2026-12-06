@@ -117,9 +117,11 @@ export async function syncCatalog(
       );
     }
 
-    await client.query("UPDATE tlas SET active = false WHERE active AND key <> ALL($1::text[])", [
-      tlaKeys,
-    ]);
+    // Workspaces (TLAs with an owner) are not the catalog file's to manage.
+    await client.query(
+      "UPDATE tlas SET active = false WHERE active AND owner_user_id IS NULL AND key <> ALL($1::text[])",
+      [tlaKeys],
+    );
     // Repos of a deactivated TLA are unreachable anyway; keep the flags consistent.
     await client.query(
       "UPDATE repos SET active = false WHERE active AND tla_id IN (SELECT id FROM tlas WHERE NOT active)",

@@ -208,6 +208,9 @@ importers:
       '@af/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@af/scm-github':
+        specifier: workspace:*
+        version: link:../../packages/scm-github
       fastify:
         specifier: ^5.12.8
         version: 5.12.8

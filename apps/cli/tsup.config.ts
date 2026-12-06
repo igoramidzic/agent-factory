@@ -6,10 +6,15 @@ export default defineConfig({
   target: "node22",
   clean: true,
   splitting: false,
-  // Workspace packages ship TypeScript source, so they are compiled into the bundle.
-  noExternal: [/^@af\//],
-  // Their CommonJS dependencies end up in the bundle too and expect `require`.
+  // One file with nothing to install, so `npx` starts at once. Workspace packages
+  // ship TypeScript source and are compiled in; so is everything they depend on.
+  noExternal: [/.*/],
+  // CommonJS dependencies in the bundle expect `require`.
   banner: {
-    js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+    js: '#!/usr/bin/env node\nimport { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
+  },
+  // The service a published build talks to by default. Unset: the local API.
+  define: {
+    __AF_DEFAULT_API_URL__: JSON.stringify(process.env.AF_DEFAULT_API_URL ?? ""),
   },
 });

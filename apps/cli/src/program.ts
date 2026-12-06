@@ -1,6 +1,8 @@
 import {
   ApiError,
   ConfigError,
+  clearToken,
+  createAccountClient,
   createClient,
   resolveConfig,
   renderCatalog,
@@ -15,6 +17,7 @@ import {
 } from "@af/client";
 import type { CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
+import { connectRepos, defaultAccountIo, deviceLogin, repoCount } from "./account";
 import { UsageError } from "./errors";
 import { followUpHint, replyHint } from "./hints";
 import { resolveTaskId } from "./ids";
@@ -88,20 +91,65 @@ export function buildProgram(): Command {
 
   program
     .command("login")
-    .description(
-      "Verify a token against the API and save it to ~/.config/agent-factory/config.json",
-    )
+    .description("Sign in through your browser and save the login to ~/.config/agent-factory")
     .option("--url <url>", "API base URL")
-    .option("--token <token>", "API token (or pipe it on stdin)")
-    .action(async (opts: { url?: string; token?: string }) => {
+    .option("--token <token>", "use an API token from the operator instead (or pipe it on stdin)")
+    .option("--no-browser", "do not open the browser; just print the address")
+    .action(async (opts: { url?: string; token?: string; browser: boolean }) => {
       let token = opts.token;
       if (!token && !process.stdin.isTTY) token = await readStdin();
-      if (!token) throw new UsageError("Give --token <token> or pipe the token on stdin.");
       const { baseUrl } = await resolveConfig({ apiUrl: opts.url });
-      const { user } = await createClient({ baseUrl, token }).me();
-      const file = await writeConfigFile({ apiUrl: baseUrl, token });
-      console.log(`Logged in as ${user.displayName} <${user.email}> at ${baseUrl}`);
-      console.log(`Saved to ${file}`);
+      if (token) {
+        const { user } = await createClient({ baseUrl, token }).me();
+        const file = await writeConfigFile({ apiUrl: baseUrl, token });
+        console.log(`Logged in as ${user.displayName} <${user.email}> at ${baseUrl}`);
+        console.log(`Saved to ${file}`);
+        return;
+      }
+      const granted = await withSigint((signal) =>
+        deviceLogin(createAccountClient({ baseUrl }), defaultAccountIo, {
+          browser: opts.browser,
+          signal,
+        }),
+      );
+      if (!granted) return;
+      await writeConfigFile({ apiUrl: baseUrl, token: granted.token });
+      const { user, connection } = granted;
+      console.log(`Signed in as ${user.displayName} (${connection.login}) at ${baseUrl}`);
+      console.log(
+        connection.repos > 0
+          ? `${repoCount(connection.repos)} connected. Run \`af\` to start, or \`af connect\` to change them.`
+          : "No repositories connected yet. Run `af connect` to choose which ones Agent Factory may work on.",
+      );
+    });
+
+  program
+    .command("connect")
+    .description("Choose which of your repositories Agent Factory may work on")
+    .option("--no-browser", "do not open the browser; just print the address")
+    .option("--no-wait", "re-read your current choice and return")
+    .action(async (opts: { browser: boolean; wait: boolean }) => {
+      const account = createAccountClient(await resolveCredentials());
+      const connection = await withSigint((signal) =>
+        connectRepos(account, defaultAccountIo, { browser: opts.browser, wait: opts.wait, signal }),
+      );
+      console.log(
+        `${repoCount(connection.repos)} connected as ${connection.login}. List them with \`af repos\`.`,
+      );
+    });
+
+  program
+    .command("logout")
+    .description("Revoke this login and forget it")
+    .action(async () => {
+      const { baseUrl, token } = await resolveConfig();
+      if (token) {
+        // Forgetting the login locally must work even when the server cannot be told.
+        await createAccountClient({ baseUrl, token })
+          .logout()
+          .catch(() => undefined);
+      }
+      console.log((await clearToken()) ? "Logged out." : "There was no saved login.");
     });
 
   program
@@ -350,6 +398,13 @@ export function exitCodeFor(error: unknown): { code: number; message: string } {
   if (error instanceof UsageError) return { code: 2, message: error.message };
   if (error instanceof ApiError) {
     const hint = error.status === 401 ? " (run `af login`)" : "";
+    if (error.code === "signin_disabled") {
+      return {
+        code: 1,
+        message:
+          "This Agent Factory has no browser sign-in. Ask its operator for a token and run `af login --token <token>`.",
+      };
+    }
     return { code: 1, message: `${error.message}${hint}` };
   }
   if (error instanceof ConfigError) return { code: 1, message: error.message };

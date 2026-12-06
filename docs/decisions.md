@@ -249,6 +249,18 @@ Everything below was decided without asking.
 
 **Trade-off.** Steering is the one experimental SDK feature in use. It is confined to `AgentInbox` in `loop.ts`, and the loop tests drive it through the real SDK, so a change to it shows up there. A message is not instant: it waits up to two seconds for the poll, and then for the current tool call to finish. A long check run or review round is not interrupted either: it finishes, and the author's extra pass comes after it. There is no "stop now"; that is still cancel.
 
+## Self-service
+
+### 29. People sign in with GitHub's device flow and connect repositories by installing a GitHub App
+
+**Decision.** With a GitHub App configured, `af login` starts a device sign-in through the API: the person enters a code at github.com and the CLI receives an Agent Factory token. They choose repositories by installing the App. Their repositories are those where the App is installed and they can push, read from GitHub with their own token and re-read whenever the copy is more than ten minutes old. They live in a workspace: a TLA with an owner, visible to that person only, which the catalog file does not manage. The person's GitHub token is stored encrypted and used for that one read. Sign-up is an allow list unless opened, and each person has a cap on tasks in progress. See [production.md](production.md).
+
+**Why.** The catalog file and hand-made tokens do not scale past a team that knows its operator. The device flow needs no web front end and no secret in the CLI, which is what lets the CLI be one file run with `npx`. Installing an App is GitHub's own per-repository consent screen, and the worker already knew how to act as an App (short-lived tokens scoped to one repository and operation), so nothing about how code is read or published changed. Asking GitHub what the person can push to, with their token, is the only check that cannot be fooled by naming someone else's repository on which the App happens to be installed.
+
+**Alternatives considered.** A personal access token pasted by each person: broader than needed, long-lived, and the factory would hold a credential that can do whatever its owner can. The OAuth web flow: needs a hosted callback and a browser session to bind to the terminal. Checking access with the App's own credentials instead of storing a user token: one request per repository per person for organisation installations, where the user token answers in one.
+
+**Trade-off.** The factory now holds user tokens, so it needs `AF_SECRET_KEY` and that key must not change. Access removed on GitHub lasts here until the next sync. When a person's sign-in stops working their workspace is emptied until they sign in again, which is strict but never leaves access nobody can vouch for. Pull requests are authored by the App rather than the person. GitLab is not implemented: the account port and the SCM port each need an adapter.
+
 ## Known limitations
 
 - **A turn that changes nothing still publishes a merge commit when the base has moved.** That keeps the pull request up to date (the checks run on it; there is no review round, because the author added nothing), but it means a question sent after the base moved also updates the branch.
@@ -259,6 +271,6 @@ Everything below was decided without asking.
 - **A personal GitHub token cannot request the PR author as reviewer.** With a personal token the requester is the author, so the PR stays unassigned. A GitHub App fixes this.
 - **Sandbox network is open by default.** Dependency installs need it. An egress allowlist is a deployment concern and is not implemented here.
 - **The `worker-docker` image runs as root.** It talks to the host's container socket, which is root-owned. The `worker` image, used with a remote sandbox provider, needs neither the socket nor root.
-- **No rate limits or quotas per TLA or per user.**
+- **No spending limits per TLA or per user.** There is a cap on a person's tasks in progress (`AF_USER_MAX_ACTIVE_TASKS`), not on tokens or cost.
 - **No web UI.** The CLI and the MCP server are the clients.
 - **The catalog has no edit API.** It changes by editing the file and syncing.

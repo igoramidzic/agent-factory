@@ -201,4 +201,60 @@ export interface DirectoryStore {
   /** Looks the user up by token hash and records last use. Null for unknown or revoked tokens. */
   findUserByTokenHash(tokenHash: string): Promise<User | null>;
   revokeApiTokens(userId: string): Promise<number>;
+  /** Revokes one token. False when there is no live token with that hash. */
+  revokeApiToken(tokenHash: string): Promise<boolean>;
+}
+
+/** A person's account at a source-control provider, linked to a factory user. */
+export interface ScmAccount {
+  userId: string;
+  provider: string;
+  /** The provider's immutable account id. */
+  subject: string;
+  login: string;
+  /** The person's provider tokens, encrypted by the API. Null once they stopped working. */
+  credentials: string | null;
+  reposSyncedAt: Date | null;
+}
+
+export interface WorkspaceRepo {
+  name: string;
+  slug: string;
+  description: string;
+  defaultBranch: string;
+}
+
+/**
+ * Self-service accounts. A person who signs in gets a workspace of their own: a
+ * TLA only they can use, holding the repositories they connected.
+ */
+export interface AccountStore {
+  findScmAccount(provider: string, subject: string): Promise<ScmAccount | null>;
+  getScmAccountForUser(userId: string, provider: string): Promise<ScmAccount | null>;
+  /** Inserts or updates by (provider, subject). */
+  saveScmAccount(input: {
+    userId: string;
+    provider: string;
+    subject: string;
+    login: string;
+    credentials: string | null;
+  }): Promise<ScmAccount>;
+  getUser(userId: string): Promise<User | null>;
+  /** A user whose catalog entry names this provider login. */
+  findUserByScmLogin(provider: string, login: string): Promise<User | null>;
+  /**
+   * Makes the person's workspace hold exactly `repos`: new ones are added, the
+   * rest deactivated (tasks keep referring to them). Records the sync time.
+   */
+  syncWorkspace(input: {
+    userId: string;
+    provider: string;
+    key: string;
+    name: string;
+    repos: WorkspaceRepo[];
+  }): Promise<void>;
+  /** Active repos in the person's own workspace. */
+  countWorkspaceRepos(userId: string): Promise<number>;
+  /** Tasks that are queued, running or waiting for input. */
+  countActiveTasks(userId: string): Promise<number>;
 }

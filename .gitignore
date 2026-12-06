@@ -10,3 +10,4 @@ coverage/
 config/factory.yaml
 *.pem
 .DS_Store
+apps/cli/npm/

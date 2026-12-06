@@ -133,6 +133,22 @@ export const envSchema = z.object({
   GITHUB_APP_PRIVATE_KEY: z.string().optional(),
   GITHUB_APP_PRIVATE_KEY_PATH: z.string().optional(),
 
+  // Self-service: people sign in with GitHub from the CLI and connect their own
+  // repositories by installing the GitHub App. On when GITHUB_APP_CLIENT_ID is set.
+  GITHUB_APP_CLIENT_ID: z.string().optional(),
+  /** Needed to refresh expiring user tokens; not needed when the App's tokens do not expire. */
+  GITHUB_APP_CLIENT_SECRET: z.string().optional(),
+  /** The App's URL name: github.com/apps/<slug>. */
+  GITHUB_APP_SLUG: z.string().optional(),
+  /** Encrypts people's provider tokens at rest. Any long random string. */
+  AF_SECRET_KEY: z.string().min(16).optional(),
+  /** `allowlist`: only AF_SIGNUP_ALLOW and people already in the catalog. `open`: anyone. */
+  AF_SIGNUP: z.enum(["allowlist", "open"]).default("allowlist"),
+  /** Comma-separated provider logins that may sign up, e.g. `octocat,hubot`. */
+  AF_SIGNUP_ALLOW: z.string().default(""),
+  /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
+  AF_USER_MAX_ACTIVE_TASKS: int(5),
+
   // Models. A model name is `provider:model`; a bare name belongs to
   // AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
   ANTHROPIC_API_KEY: z.string().optional(),

@@ -4,6 +4,7 @@ import {
   type AgentRole,
   type CatalogTla,
   type Checkpoint,
+  type AccountStore,
   type DirectoryStore,
   type Heartbeat,
   type InputAnswer,
@@ -12,6 +13,7 @@ import {
   type NewInputRequest,
   type NewTask,
   type Repo,
+  type ScmAccount,
   type Task,
   type TaskEvent,
   type TaskEventType,
@@ -21,6 +23,7 @@ import {
   type Tla,
   type User,
   type UserMessage,
+  type WorkspaceRepo,
 } from "@af/core";
 import type pg from "pg";
 import { ChannelListener } from "./listener";
@@ -47,11 +50,17 @@ export interface PgStoreOptions {
   ownsPool?: boolean;
 }
 
-/** Whether `$1` (a user id) may submit against the TLA aliased `t`. */
+/**
+ * Whether `$1` (a user id) may submit against the TLA aliased `t`. A workspace
+ * (a TLA with an owner) is its owner's alone: not even admins see into it.
+ */
 const USER_MAY_USE_TLA = `EXISTS (SELECT 1 FROM users u WHERE u.id = $1) AND (
-  EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.is_admin)
-  OR t.settings->>'submission' = 'any-user'
-  OR EXISTS (SELECT 1 FROM tla_members m WHERE m.tla_id = t.id AND m.user_id = $1)
+  t.owner_user_id = $1
+  OR (t.owner_user_id IS NULL AND (
+    EXISTS (SELECT 1 FROM users u WHERE u.id = $1 AND u.is_admin)
+    OR t.settings->>'submission' = 'any-user'
+    OR EXISTS (SELECT 1 FROM tla_members m WHERE m.tla_id = t.id AND m.user_id = $1)
+  ))
 )`;
 
 const REPO_COLUMNS = `r.id, r.tla_id, t.key AS tla_key, r.name, r.slug, r.scm_provider, r.description,
@@ -81,7 +90,7 @@ function pgCode(error: unknown): string | undefined {
     : undefined;
 }
 
-export class PgStore implements TaskStore, DirectoryStore {
+export class PgStore implements TaskStore, DirectoryStore, AccountStore {
   private readonly listener: ChannelListener;
   private readonly queueListeners = new Set<() => void>();
 
@@ -336,7 +345,7 @@ export class PgStore implements TaskStore, DirectoryStore {
     const { rows } = await this.pool.query<RepoRow>(
       `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id
        WHERE r.active AND t.active AND ${USER_MAY_USE_TLA}
-       ORDER BY t.key, lower(r.name)`,
+       ORDER BY (t.owner_user_id IS NOT NULL), t.key, lower(r.name)`,
       [userId],
     );
     return rows.map(mapRepo);
@@ -646,7 +655,8 @@ export class PgStore implements TaskStore, DirectoryStore {
 
   async listCatalogForUser(userId: string): Promise<CatalogTla[]> {
     const { rows } = await this.pool.query<TlaRow>(
-      `SELECT t.* FROM tlas t WHERE t.active AND ${USER_MAY_USE_TLA} ORDER BY t.key`,
+      `SELECT t.* FROM tlas t WHERE t.active AND ${USER_MAY_USE_TLA}
+       ORDER BY (t.owner_user_id IS NOT NULL), t.key`,
       [userId],
     );
     const repos = await this.listReposForUser(userId);
@@ -712,4 +722,152 @@ export class PgStore implements TaskStore, DirectoryStore {
     );
     return result.rowCount ?? 0;
   }
+
+  async revokeApiToken(tokenHash: string): Promise<boolean> {
+    const result = await this.pool.query(
+      "UPDATE api_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+      [tokenHash],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  // ---- AccountStore -------------------------------------------------------
+
+  async findScmAccount(provider: string, subject: string): Promise<ScmAccount | null> {
+    const { rows } = await this.pool.query<ScmAccountRow>(
+      "SELECT * FROM scm_accounts WHERE provider = $1 AND subject = $2",
+      [provider, subject],
+    );
+    return rows[0] ? mapScmAccount(rows[0]) : null;
+  }
+
+  async getScmAccountForUser(userId: string, provider: string): Promise<ScmAccount | null> {
+    const { rows } = await this.pool.query<ScmAccountRow>(
+      "SELECT * FROM scm_accounts WHERE user_id = $1 AND provider = $2",
+      [userId, provider],
+    );
+    return rows[0] ? mapScmAccount(rows[0]) : null;
+  }
+
+  async saveScmAccount(input: {
+    userId: string;
+    provider: string;
+    subject: string;
+    login: string;
+    credentials: string | null;
+  }): Promise<ScmAccount> {
+    const { rows } = await this.pool.query<ScmAccountRow>(
+      `INSERT INTO scm_accounts (provider, subject, user_id, login, credentials)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (provider, subject) DO UPDATE
+         SET login = EXCLUDED.login, credentials = EXCLUDED.credentials, updated_at = now()
+       RETURNING *`,
+      [input.provider, input.subject, input.userId, input.login, input.credentials],
+    );
+    return mapScmAccount(rows[0]!);
+  }
+
+  async findUserByScmLogin(provider: string, login: string): Promise<User | null> {
+    const { rows } = await this.pool.query<UserRow>(
+      "SELECT * FROM users WHERE lower(scm_logins->>$1) = lower($2) ORDER BY created_at LIMIT 1",
+      [provider, login],
+    );
+    return rows[0] ? mapUser(rows[0]) : null;
+  }
+
+  async syncWorkspace(input: {
+    userId: string;
+    provider: string;
+    key: string;
+    name: string;
+    repos: WorkspaceRepo[];
+  }): Promise<void> {
+    await this.tx(async (db) => {
+      // Keys are unique across TLAs. A login someone else held before a rename can
+      // still be taken here; the user id keeps this one distinct.
+      const taken = await db.query(
+        "SELECT 1 FROM tlas WHERE key = $1 AND owner_user_id IS DISTINCT FROM $2",
+        [input.key, input.userId],
+      );
+      const key = taken.rows.length > 0 ? `${input.key}-${input.userId.slice(0, 8)}` : input.key;
+      const settings = JSON.stringify({ scmProvider: input.provider, submission: "members" });
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO tlas (key, name, description, settings, active, owner_user_id)
+         VALUES ($1, $2, 'Repositories you connected', $3, true, $4)
+         ON CONFLICT (owner_user_id) WHERE owner_user_id IS NOT NULL DO UPDATE
+           SET key = EXCLUDED.key, name = EXCLUDED.name, settings = EXCLUDED.settings,
+               active = true
+         RETURNING id`,
+        [key, input.name, settings, input.userId],
+      );
+      const tlaId = rows[0]!.id;
+      for (const repo of input.repos) {
+        // A repo is recognised by its slug, so a rename of its short name (a clash
+        // that came or went) updates the row instead of adding a second one.
+        const updated = await db.query(
+          `UPDATE repos SET name = $3, description = $4, default_branch = $5,
+                            scm_provider = $6, active = true
+           WHERE tla_id = $1 AND lower(slug) = lower($2)`,
+          [tlaId, repo.slug, repo.name, repo.description, repo.defaultBranch, input.provider],
+        );
+        if ((updated.rowCount ?? 0) > 0) continue;
+        await db.query(
+          `INSERT INTO repos (tla_id, name, slug, scm_provider, description, default_branch)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (tla_id, lower(name)) DO UPDATE
+             SET slug = EXCLUDED.slug, description = EXCLUDED.description,
+                 default_branch = EXCLUDED.default_branch,
+                 scm_provider = EXCLUDED.scm_provider, active = true`,
+          [tlaId, repo.name, repo.slug, input.provider, repo.description, repo.defaultBranch],
+        );
+      }
+      await db.query(
+        `UPDATE repos SET active = false
+         WHERE tla_id = $1 AND active AND lower(slug) <> ALL($2::text[])`,
+        [tlaId, input.repos.map((repo) => repo.slug.toLowerCase())],
+      );
+      await db.query(
+        "UPDATE scm_accounts SET repos_synced_at = now() WHERE user_id = $1 AND provider = $2",
+        [input.userId, input.provider],
+      );
+    });
+  }
+
+  async countWorkspaceRepos(userId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      `SELECT count(*) FROM repos r JOIN tlas t ON t.id = r.tla_id
+       WHERE t.owner_user_id = $1 AND t.active AND r.active`,
+      [userId],
+    );
+    return Number(rows[0]!.count);
+  }
+
+  async countActiveTasks(userId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      `SELECT count(*) FROM tasks
+       WHERE requester_id = $1 AND status IN ('queued', 'running', 'awaiting_input')`,
+      [userId],
+    );
+    return Number(rows[0]!.count);
+  }
+}
+
+interface ScmAccountRow {
+  provider: string;
+  subject: string;
+  user_id: string;
+  login: string;
+  credentials: string | null;
+  repos_synced_at: Date | null;
+}
+
+function mapScmAccount(row: ScmAccountRow): ScmAccount {
+  return {
+    userId: row.user_id,
+    provider: row.provider,
+    subject: row.subject,
+    login: row.login,
+    credentials: row.credentials,
+    reposSyncedAt: row.repos_synced_at,
+  };
 }
