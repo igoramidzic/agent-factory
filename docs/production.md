@@ -3,7 +3,7 @@
 Out of the box the factory is operated by hand: an operator lists people and repositories in `config/factory.yaml` and creates each person's token. This page turns on self-service instead. A person runs one command, signs in with GitHub in their browser, picks the repositories the factory may work on, and starts giving it tasks. Nothing is installed.
 
 ```sh
-npx agent-factory-cli login     # sign in with GitHub
+npx agent-factory-cli login     # sign in with GitHub, then choose repositories
 npx agent-factory-cli connect   # choose repositories
 npx agent-factory-cli           # describe a change; it opens a pull request
 ```

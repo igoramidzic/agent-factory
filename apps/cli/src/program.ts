@@ -95,7 +95,8 @@ export function buildProgram(): Command {
     .option("--url <url>", "API base URL")
     .option("--token <token>", "use an API token from the operator instead (or pipe it on stdin)")
     .option("--no-browser", "do not open the browser; just print the address")
-    .action(async (opts: { url?: string; token?: string; browser: boolean }) => {
+    .option("--no-connect", "sign in only; do not go on to choosing repositories")
+    .action(async (opts: { url?: string; token?: string; browser: boolean; connect: boolean }) => {
       let token = opts.token;
       if (!token && !process.stdin.isTTY) token = await readStdin();
       const { baseUrl } = await resolveConfig({ apiUrl: opts.url });
@@ -116,10 +117,29 @@ export function buildProgram(): Command {
       await writeConfigFile({ apiUrl: baseUrl, token: granted.token });
       const { user, connection } = granted;
       console.log(`Signed in as ${user.displayName} (${connection.login}) at ${baseUrl}`);
+      if (connection.repos > 0) {
+        console.log(
+          `${repoCount(connection.repos)} connected. Run \`af\` to start, or \`af connect\` to change them.`,
+        );
+        return;
+      }
+      if (!opts.connect) {
+        console.log(
+          "No repositories connected yet. Run `af connect` to choose which ones Agent Factory may work on.",
+        );
+        return;
+      }
+      // A first sign-in is not finished until there is something to work on, so
+      // carry straight on to choosing repositories.
+      console.log("");
+      const account = createAccountClient({ baseUrl, token: granted.token });
+      const chosen = await withSigint((signal) =>
+        connectRepos(account, defaultAccountIo, { browser: opts.browser, wait: true, signal }),
+      );
       console.log(
-        connection.repos > 0
-          ? `${repoCount(connection.repos)} connected. Run \`af\` to start, or \`af connect\` to change them.`
-          : "No repositories connected yet. Run `af connect` to choose which ones Agent Factory may work on.",
+        chosen.repos > 0
+          ? `${repoCount(chosen.repos)} connected. Run \`af\` to start.`
+          : "No repositories connected yet. Run `af connect` when you are ready to choose some.",
       );
     });
 
