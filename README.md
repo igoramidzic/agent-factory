@@ -322,11 +322,16 @@ The dev server passes `/v1` on to `http://127.0.0.1:8080`, or to `AF_API_URL` wh
 
 **On Cloudflare.** A Worker ([apps/web/worker/index.ts](apps/web/worker/index.ts)) serves the built files and passes `/v1` on to the API, so the browser talks to one origin and the API needs no CORS. Set `AF_API_URL` in [apps/web/wrangler.jsonc](apps/web/wrangler.jsonc) to your API, then:
 
-```sh
-pnpm --filter @af/web run deploy
-```
+It deploys itself with [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/): Cloudflare watches the repository and deploys every merge to `main`, with no API token kept anywhere. Connect it once, in the Cloudflare dashboard under Workers & Pages, by importing this repository with:
 
-It needs `wrangler login` once, or `CLOUDFLARE_API_TOKEN` (a token with "Workers Scripts: Edit") in CI. `pnpm --filter @af/web preview` runs the same Worker on your machine.
+| Setting        | Value                                                |
+| -------------- | ---------------------------------------------------- |
+| Project name   | `agent-factory-web` (the `name` in `wrangler.jsonc`) |
+| Root directory | empty (the repository root)                          |
+| Build command  | empty                                                |
+| Deploy command | `pnpm --filter @af/web run deploy`                   |
+
+The same command deploys by hand, after `wrangler login`. `pnpm --filter @af/web preview` runs the Worker on your machine.
 
 ### Per-repository checks: `.agent-factory.yml`
 
