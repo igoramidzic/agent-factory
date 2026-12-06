@@ -49,7 +49,10 @@ describe("renderEvent", () => {
 
   it("keeps a log's own line breaks", () => {
     expect(
-      renderEvent(ev(1, "task.log", { message: "Setup command failed: x\nline one\nline two" }), ctx),
+      renderEvent(
+        ev(1, "task.log", { message: "Setup command failed: x\nline one\nline two" }),
+        ctx,
+      ),
     ).toEqual(["Setup command failed: x", "line one", "line two"]);
   });
 

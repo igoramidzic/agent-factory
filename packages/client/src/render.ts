@@ -140,9 +140,7 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
     }
     case "task.log":
       // In full: these are what the task says it is doing, or why something broke.
-      return wrap(str(p, "message", "text") ?? compactJson(p), room).map((line) =>
-        style.dim(line),
-      );
+      return wrap(str(p, "message", "text") ?? compactJson(p), room).map((line) => style.dim(line));
     case "repo.resolved": {
       const tla = str(p, "tla", "tlaKey");
       const repo = str(p, "repo", "repoName", "slug", "repoSlug");

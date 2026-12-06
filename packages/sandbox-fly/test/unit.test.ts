@@ -324,13 +324,17 @@ describe("helper", () => {
     const dir = await mkdtemp(join(tmpdir(), "af-helper-"));
     try {
       // A `sleep` that takes five times as long, as on a loaded Machine.
-      await writeFile(join(dir, "sleep"), '#!/bin/sh\nexec /bin/sleep 0.5\n', { mode: 0o755 });
+      await writeFile(join(dir, "sleep"), "#!/bin/sh\nexec /bin/sleep 0.5\n", { mode: 0o755 });
       // A job that has started and not finished.
       await mkdir(join(dir, "jobs", "busy-job"), { recursive: true });
       const started = Date.now();
       // 2 s by the clock; counting slow sleeps alone would take 10 s.
       const { stdout } = await run("/bin/bash", [HELPER, "wait", "busy-job", "20", "100"], {
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, AF_SANDBOX_JOBS: join(dir, "jobs") },
+        env: {
+          ...process.env,
+          PATH: `${dir}:${process.env.PATH}`,
+          AF_SANDBOX_JOBS: join(dir, "jobs"),
+        },
       });
       expect(stdout.trim()).toBe("running");
       expect(Date.now() - started).toBeLessThan(5000);
