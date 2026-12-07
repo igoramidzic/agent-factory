@@ -2,14 +2,17 @@ import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
 import { ThemeProvider } from "next-themes";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
+import { Confetti } from "@/components/confetti";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
 import { clientsFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
+import { celebratedName } from "@/lib/welcome";
 import { FloorPage } from "@/pages/floor";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
@@ -27,9 +30,12 @@ const queryClient = new QueryClient({
 
 function Signed({
   token,
+  welcome,
   onSignedOut,
 }: {
   token: string;
+  /** True when the person has just signed in here, rather than come back to a stored sign-in. */
+  welcome: boolean;
   onSignedOut: (notice: string | null) => void;
 }) {
   const clients = useMemo(
@@ -57,6 +63,18 @@ function Signed({
         : null,
     [me.data, clients, onSignedOut],
   );
+
+  // A few people get confetti and a hello when they sign in.
+  const [celebrating, setCelebrating] = useState(false);
+  const user = session?.user;
+  useEffect(() => {
+    if (!welcome || !user) return;
+    const name = celebratedName(user.displayName);
+    if (!name) return;
+    setCelebrating(true);
+    toast.success(`Welcome, ${name}!`, { id: "welcome" });
+  }, [welcome, user]);
+  const stopCelebrating = useCallback(() => setCelebrating(false), []);
 
   if (!session) {
     return (
@@ -87,6 +105,7 @@ function Signed({
           </Route>
         </Routes>
       </BrowserRouter>
+      {celebrating && <Confetti onDone={stopCelebrating} />}
     </SessionContext.Provider>
   );
 }
@@ -94,10 +113,13 @@ function Signed({
 export function App() {
   const [token, setToken] = useState(readToken);
   const [notice, setNotice] = useState<string | null>(null);
+  // Set by signing in, not by a token remembered from an earlier visit.
+  const [welcome, setWelcome] = useState(false);
 
   const signedIn = useCallback((value: string) => {
     writeToken(value);
     setNotice(null);
+    setWelcome(true);
     setToken(value);
   }, []);
   const signedOut = useCallback((why: string | null) => {
@@ -105,6 +127,7 @@ export function App() {
     // Nothing one person loaded may be shown to the next.
     queryClient.clear();
     setNotice(why);
+    setWelcome(false);
     setToken(null);
   }, []);
 
@@ -113,7 +136,7 @@ export function App() {
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           {token ? (
-            <Signed key={token} token={token} onSignedOut={signedOut} />
+            <Signed key={token} token={token} welcome={welcome} onSignedOut={signedOut} />
           ) : (
             <SignIn onToken={signedIn} notice={notice} />
           )}
