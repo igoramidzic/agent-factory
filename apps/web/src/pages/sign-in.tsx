@@ -1,15 +1,22 @@
 import { ApiError, createAccountClient, createClient } from "@af/client/browser";
 import type { DeviceLoginResponse } from "@af/core/api-contract";
-import { CopyIcon, ExternalLinkIcon, FactoryIcon, LogInIcon, LoaderIcon } from "lucide-react";
+import { CopyIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { BrandMark } from "@/components/layout/brand-mark";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 import { errorMessage } from "@/lib/format";
 import { API_BASE_URL } from "@/lib/session";
+
+/** GitHub's mark; lucide no longer ships brand icons. */
+function GithubIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+    </svg>
+  );
+}
 
 const account = createAccountClient({ baseUrl: API_BASE_URL });
 
@@ -40,6 +47,7 @@ export function SignIn({
   const [signinOff, setSigninOff] = useState(false);
   const [token, setToken] = useState("");
   const [checking, setChecking] = useState(false);
+  const [showToken, setShowToken] = useState(false);
 
   const start = async () => {
     setStarting(true);
@@ -107,95 +115,97 @@ export function SignIn({
     }
   };
 
-  return (
-    <div className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <div className="mb-2 flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <FactoryIcon className="size-5" />
-          </div>
-          <CardTitle>Agent Factory</CardTitle>
-          <CardDescription>
-            Sign in to see your tasks and the agents working on them.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          {notice && !error && (
-            <Alert>
-              <AlertDescription>{notice}</AlertDescription>
-            </Alert>
-          )}
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
+  const tokenForm = (
+    <form onSubmit={(event) => void submitToken(event)} className="grid gap-2">
+      <Input
+        id="token"
+        type="password"
+        aria-label="API token"
+        autoComplete="off"
+        autoFocus={showToken}
+        placeholder="API token"
+        value={token}
+        onChange={(event) => setToken(event.target.value)}
+      />
+      <Button type="submit" variant="outline" disabled={checking || token.trim() === ""}>
+        {checking && <LoaderIcon className="animate-spin" />}
+        Continue
+      </Button>
+    </form>
+  );
 
-          {login ? (
-            <div className="flex flex-col gap-3">
-              <p className="text-sm text-muted-foreground">
-                Enter this code at GitHub to finish signing in:
-              </p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 rounded-md border bg-muted px-3 py-2 text-center font-mono text-xl font-semibold tracking-widest">
-                  {login.userCode}
-                </code>
-                <Button
-                  variant="outline"
-                  size="icon-lg"
-                  aria-label="Copy the code"
-                  onClick={() => void navigator.clipboard?.writeText(login.userCode)}
-                >
-                  <CopyIcon />
-                </Button>
-              </div>
-              <Button asChild>
-                <a href={login.verificationUri} target="_blank" rel="noreferrer">
-                  Open GitHub <ExternalLinkIcon />
-                </a>
-              </Button>
-              <p className="flex items-center gap-2 text-xs text-muted-foreground">
-                <LoaderIcon className="size-3.5 animate-spin" />
-                Waiting for you to confirm at GitHub
-              </p>
-              <Button variant="ghost" size="sm" onClick={() => setLogin(null)}>
-                Cancel
+  return (
+    <div className="flex min-h-svh items-center justify-center bg-background p-4">
+      <div className="grid w-full max-w-xs gap-6">
+        <div className="grid justify-items-center gap-4 text-center">
+          <BrandMark className="size-9" />
+          <h1 className="text-xl font-semibold tracking-tight">Agent Factory</h1>
+        </div>
+
+        {notice && !error && (
+          <Alert>
+            <AlertDescription>{notice}</AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        {login ? (
+          <div className="grid gap-3">
+            <p className="text-center text-xs text-muted-foreground">Enter this code on GitHub</p>
+            <div className="flex items-stretch gap-2">
+              <code className="flex-1 border bg-muted px-3 py-2 text-center font-mono text-xl font-semibold tracking-widest">
+                {login.userCode}
+              </code>
+              <Button
+                variant="outline"
+                size="icon-lg"
+                className="h-auto"
+                aria-label="Copy the code"
+                onClick={() => void navigator.clipboard?.writeText(login.userCode)}
+              >
+                <CopyIcon />
               </Button>
             </div>
-          ) : (
-            <>
-              {!signinOff && (
-                <>
-                  <Button onClick={() => void start()} disabled={starting}>
-                    {starting ? <LoaderIcon className="animate-spin" /> : <LogInIcon />}
-                    Sign in with GitHub
-                  </Button>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                    <Separator className="flex-1" />
-                    or
-                    <Separator className="flex-1" />
-                  </div>
-                </>
-              )}
-              <form onSubmit={(event) => void submitToken(event)} className="flex flex-col gap-2">
-                <Label htmlFor="token">API token</Label>
-                <Input
-                  id="token"
-                  type="password"
-                  autoComplete="off"
-                  placeholder="From your operator or `af login`"
-                  value={token}
-                  onChange={(event) => setToken(event.target.value)}
-                />
-                <Button type="submit" variant="outline" disabled={checking || token.trim() === ""}>
-                  {checking && <LoaderIcon className="animate-spin" />}
-                  Use this token
-                </Button>
-              </form>
-            </>
-          )}
-        </CardContent>
-      </Card>
+            <Button asChild size="lg">
+              <a href={login.verificationUri} target="_blank" rel="noreferrer">
+                Open GitHub <ExternalLinkIcon data-icon="inline-end" />
+              </a>
+            </Button>
+            <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <LoaderIcon className="size-3.5 animate-spin" />
+              Waiting for GitHub…
+            </p>
+            <Button variant="ghost" size="sm" onClick={() => setLogin(null)}>
+              Cancel
+            </Button>
+          </div>
+        ) : signinOff ? (
+          tokenForm
+        ) : (
+          <div className="grid gap-3">
+            <Button size="lg" onClick={() => void start()} disabled={starting}>
+              {starting ? <LoaderIcon className="animate-spin" /> : <GithubIcon />}
+              Continue with GitHub
+            </Button>
+            {showToken ? (
+              tokenForm
+            ) : (
+              <Button
+                variant="link"
+                size="sm"
+                className="text-muted-foreground"
+                onClick={() => setShowToken(true)}
+              >
+                Use an API token
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

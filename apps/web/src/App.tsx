@@ -69,7 +69,7 @@ function Signed({
             </Button>
           </>
         ) : (
-          <LoaderIcon className="size-5 animate-spin" />
+          <LoaderIcon className="size-5 animate-spin text-muted-foreground" />
         )}
       </div>
     );
@@ -117,7 +117,7 @@ export function App() {
           ) : (
             <SignIn onToken={signedIn} notice={notice} />
           )}
-          <Toaster />
+          <Toaster position="bottom-right" />
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>

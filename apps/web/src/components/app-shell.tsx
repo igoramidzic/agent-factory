@@ -1,14 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  BotIcon,
   ExternalLinkIcon,
-  FactoryIcon,
+  ListIcon,
   LogOutIcon,
+  MonitorIcon,
   MoonIcon,
   SunIcon,
-  UserIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import { NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet } from "react-router";
+import { BrandMark } from "@/components/layout/brand-mark";
 import { NewTaskDialog } from "@/components/new-task-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,100 +19,129 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
-const NAV = [
-  { to: "/", label: "Agents" },
-  { to: "/tasks", label: "Tasks" },
+const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+  { to: "/", label: "Agents", icon: BotIcon },
+  { to: "/tasks", label: "Tasks", icon: ListIcon },
 ];
 
-export function AppShell() {
+/** Raised and underlined for the current page; muted for the rest. */
+const navLinkClass = (active: boolean) =>
+  cn(
+    active
+      ? "border-foreground/15 bg-muted text-foreground shadow-[inset_0_-2px_0_var(--foreground)] dark:border-foreground/20 dark:bg-foreground/15"
+      : "text-muted-foreground",
+  );
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const letters = parts.length > 1 ? parts[0]![0]! + parts.at(-1)![0]! : name.slice(0, 2);
+  return letters.toUpperCase();
+}
+
+function ThemeMenu() {
+  const { theme, resolvedTheme, setTheme } = useTheme();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="Theme" className="text-muted-foreground">
+          {resolvedTheme === "dark" ? <MoonIcon /> : <SunIcon />}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-36">
+        <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>
+          <DropdownMenuRadioItem value="light">
+            <SunIcon /> Light
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark">
+            <MoonIcon /> Dark
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="system">
+            <MonitorIcon /> System
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function UserMenu() {
   const { user, account, signOut } = useSession();
-  const { resolvedTheme, setTheme } = useTheme();
   const connections = useQuery({
     queryKey: ["connections"],
     queryFn: () => account.connections(),
     staleTime: 60_000,
     select: (data) => data.connections,
   });
-
   return (
-    <div className="min-h-svh bg-muted/30">
-      <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
-        <div className="mx-auto flex h-13 max-w-6xl items-center gap-4 px-4">
-          <NavLink to="/" className="flex items-center gap-2 font-semibold">
-            <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-              <FactoryIcon className="size-4" />
-            </span>
-            <span className="hidden sm:inline">Agent Factory</span>
-          </NavLink>
-          <nav className="flex items-center gap-1">
-            {NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === "/"}
-                className={({ isActive }) =>
-                  cn(
-                    "rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors",
-                    isActive
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )
-                }
-              >
-                {item.label}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label="Account">
+          <span className="flex size-6 items-center justify-center bg-muted text-[0.6875rem] font-semibold text-foreground">
+            {initials(user.displayName || user.email)}
+          </span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel className="grid gap-0.5">
+          <span className="truncate font-medium text-foreground">{user.displayName}</span>
+          <span className="truncate font-normal">{user.email}</span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {connections.data?.map((connection) => (
+          <DropdownMenuItem key={connection.provider} asChild>
+            <a href={connection.installUrl} target="_blank" rel="noreferrer">
+              <ExternalLinkIcon />
+              <span className="flex-1">Repositories</span>
+              <span className="text-muted-foreground tabular-nums">{connection.repos}</span>
+            </a>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuItem onSelect={signOut}>
+          <LogOutIcon /> Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function AppShell() {
+  return (
+    <div className="flex min-h-svh w-full min-w-0 flex-col bg-background">
+      <header className="sticky top-0 z-20 h-[calc(3rem+env(safe-area-inset-top))] shrink-0 border-b bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75">
+        <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
+          <Link to="/" aria-label="Agent Factory" className="mr-1 flex shrink-0 items-center">
+            <BrandMark />
+          </Link>
+          <nav aria-label="Main" className="flex items-center gap-1">
+            {NAV.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} end={to === "/"}>
+                {({ isActive }) => (
+                  <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
+                    <span>
+                      <Icon data-icon="inline-start" />
+                      {label}
+                    </span>
+                  </Button>
+                )}
               </NavLink>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             <NewTaskDialog />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Switch between light and dark"
-              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-            >
-              {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
-            </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Account">
-                  <UserIcon />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-64">
-                <DropdownMenuLabel>
-                  <span className="block truncate text-sm text-foreground">{user.displayName}</span>
-                  <span className="block truncate font-normal">{user.email}</span>
-                </DropdownMenuLabel>
-                {connections.data?.map((connection) => (
-                  <DropdownMenuItem key={connection.provider} asChild>
-                    <a href={connection.installUrl} target="_blank" rel="noreferrer">
-                      <ExternalLinkIcon />
-                      <span>
-                        Repositories on {connection.provider}
-                        <span className="block text-xs text-muted-foreground">
-                          {connection.repos} connected as {connection.login}
-                        </span>
-                      </span>
-                    </a>
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={signOut}>
-                  <LogOutIcon /> Sign out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ThemeMenu />
+            <UserMenu />
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="flex-1 pb-[20svh]">
         <Outlet />
       </main>
     </div>
