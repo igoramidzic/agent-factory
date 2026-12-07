@@ -1,6 +1,4 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { CheckIcon } from "lucide-react";
-import { Fragment } from "react";
 import { cn } from "@/lib/utils";
 
 const STAGES = [
@@ -23,63 +21,67 @@ function stageStates(task: Pick<TaskDto, "phase" | "status">): StageState[] {
   });
 }
 
-/** The four stages every task goes through, and where this one is. */
+/**
+ * The four stages every task goes through, as a segmented bar: filled for
+ * done, tinted for the current one. Labels under it unless `compact`.
+ */
 export function Pipeline({
   task,
+  compact = false,
   className,
 }: {
   task: Pick<TaskDto, "phase" | "status">;
+  compact?: boolean;
   className?: string;
 }) {
   const states = stageStates(task);
   const working = task.status === "running";
+  const waiting = task.status === "awaiting_input";
   return (
-    <ol className={cn("flex min-w-0 items-center gap-1", className)} aria-label="Pipeline">
+    <ol
+      aria-label="Pipeline"
+      className={cn("grid grid-cols-4", compact ? "gap-0.5" : "gap-1", className)}
+    >
       {STAGES.map((stage, index) => {
         const state = states[index]!;
         return (
-          <Fragment key={stage.phase}>
-            {index > 0 && (
-              <li
-                aria-hidden
-                className={cn(
-                  "h-px min-w-1 flex-1",
-                  state === "todo" ? "bg-border" : "bg-foreground/40",
-                )}
-              />
-            )}
-            <li
-              className="flex items-center gap-1"
-              aria-current={state === "current" ? "step" : undefined}
+          <li
+            key={stage.phase}
+            aria-current={state === "current" ? "step" : undefined}
+            className="grid min-w-0 gap-1.5"
+          >
+            <span
+              className={cn(
+                "h-1 overflow-hidden",
+                state === "done" && "bg-foreground/70",
+                state === "todo" && "bg-muted",
+                state === "stopped" && "bg-negative",
+                state === "current" && (waiting ? "bg-warning/30" : "bg-info/25"),
+              )}
             >
-              <span
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded-full border text-[10px]",
-                  state === "done" && "border-foreground/70 bg-foreground/70 text-background",
-                  state === "current" && "border-sky-500",
-                  state === "stopped" && "border-red-500",
-                  state === "todo" && "border-border",
-                )}
-              >
-                {state === "done" && <CheckIcon className="size-3" strokeWidth={3} />}
-                {state === "current" && (
-                  <span
-                    className={cn("size-1.5 rounded-full bg-sky-500", working && "animate-pulse")}
-                  />
-                )}
-                {state === "stopped" && <span className="size-1.5 rounded-full bg-red-500" />}
-              </span>
-              <span
-                className={cn(
-                  "text-xs",
-                  state === "todo" ? "text-muted-foreground" : "text-foreground",
-                  state === "current" && "font-medium",
-                )}
-              >
-                {stage.label}
-              </span>
-            </li>
-          </Fragment>
+              {state === "current" && (
+                <span
+                  className={cn(
+                    "block h-full w-1/3",
+                    waiting ? "bg-warning" : "bg-info",
+                    working && "animate-indeterminate",
+                  )}
+                />
+              )}
+            </span>
+            <span
+              className={cn(
+                "truncate text-xs",
+                compact && "sr-only",
+                state === "todo" ? "text-muted-foreground" : "text-foreground",
+                state === "current" && "font-medium",
+              )}
+            >
+              {stage.label}
+              {state === "done" && <span className="sr-only"> (done)</span>}
+              {state === "stopped" && <span className="sr-only"> (stopped)</span>}
+            </span>
+          </li>
         );
       })}
     </ol>

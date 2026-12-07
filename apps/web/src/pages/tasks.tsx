@@ -1,10 +1,13 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { ExternalLinkIcon, LoaderIcon, SearchIcon } from "lucide-react";
+import { GitPullRequestIcon, ListIcon, LoaderIcon, SearchIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
+import { Page, PageHeader } from "@/components/layout/page";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -18,25 +21,17 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNow } from "@/hooks/use-now";
 import { ACTIVE_STATUSES, useAllTasks } from "@/hooks/use-tasks";
-import {
-  errorMessage,
-  formatAge,
-  formatDuration,
-  shortId,
-  taskElapsedMs,
-  taskTarget,
-} from "@/lib/format";
+import { errorMessage, formatAge, taskTarget } from "@/lib/format";
 
 const FILTERS: Record<string, { label: string; statuses: readonly string[] }> = {
   all: { label: "All", statuses: [] },
-  active: { label: "In progress", statuses: ACTIVE_STATUSES },
+  active: { label: "Active", statuses: ACTIVE_STATUSES },
   input: { label: "Needs you", statuses: ["awaiting_input"] },
-  completed: { label: "Completed", statuses: ["completed"] },
-  failed: { label: "Failed", statuses: ["failed"] },
-  cancelled: { label: "Cancelled", statuses: ["cancelled"] },
+  completed: { label: "Done", statuses: ["completed"] },
+  failed: { label: "Failed", statuses: ["failed", "cancelled"] },
 };
 
-function ResultCell({ task }: { task: TaskDto }) {
+function Result({ task }: { task: TaskDto }) {
   const result = task.result;
   if (result?.kind === "pull_request") {
     return (
@@ -45,17 +40,17 @@ function ResultCell({ task }: { task: TaskDto }) {
         target="_blank"
         rel="noreferrer"
         onClick={(event) => event.stopPropagation()}
-        className="inline-flex items-center gap-1 hover:underline"
+        className="inline-flex items-center gap-1 font-medium hover:underline"
       >
-        PR #{result.number}
-        {result.draft && " (draft)"}
-        <ExternalLinkIcon className="size-3" />
+        <GitPullRequestIcon className="size-3.5" />#{result.number}
+        {result.draft && <span className="font-normal text-muted-foreground">draft</span>}
       </a>
     );
   }
-  if (result?.kind === "patch") return <span>Patch only</span>;
-  if (result?.kind === "no_changes") return <span>No changes</span>;
-  return <span className="text-muted-foreground">-</span>;
+  if (result?.kind === "patch") return <span className="text-muted-foreground">Patch</span>;
+  if (result?.kind === "no_changes")
+    return <span className="text-muted-foreground">No changes</span>;
+  return null;
 }
 
 export function TasksPage() {
@@ -85,33 +80,32 @@ export function TasksPage() {
   }, [query.data, search]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-xl font-semibold">Tasks</h1>
-        <p className="text-sm text-muted-foreground">Every task you have started, newest first.</p>
-      </div>
+    <Page>
+      <PageHeader
+        title="Tasks"
+        actions={
+          <div className="relative w-full sm:w-56">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="Search tasks"
+              placeholder="Search…"
+              className="pl-8"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={filter} onValueChange={setFilter}>
-          <TabsList>
-            {Object.entries(FILTERS).map(([key, { label }]) => (
-              <TabsTrigger key={key} value={key}>
-                {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-        <div className="relative w-full sm:w-64">
-          <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            aria-label="Search the loaded tasks"
-            placeholder="Search"
-            className="pl-8"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </div>
-      </div>
+      <Tabs value={filter} onValueChange={setFilter} className="-mt-2">
+        <TabsList variant="line" className="w-full justify-start overflow-x-auto border-b px-0">
+          {Object.entries(FILTERS).map(([key, { label }]) => (
+            <TabsTrigger key={key} value={key} className="flex-none px-2 first:pl-0">
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {query.error && (
         <Alert variant="destructive">
@@ -119,38 +113,38 @@ export function TasksPage() {
         </Alert>
       )}
 
-      <div className="overflow-hidden rounded-xl border bg-card">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-32">Status</TableHead>
-              <TableHead>Task</TableHead>
-              <TableHead>Repository</TableHead>
-              <TableHead>Stage</TableHead>
-              <TableHead>Result</TableHead>
-              <TableHead className="text-right">Worked</TableHead>
-              <TableHead className="text-right">Created</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {query.isPending &&
-              [0, 1, 2, 3].map((row) => (
-                <TableRow key={row}>
-                  <TableCell colSpan={7}>
-                    <Skeleton className="h-5" />
-                  </TableCell>
-                </TableRow>
-              ))}
-            {!query.isPending && tasks.length === 0 && (
+      {!query.isPending && tasks.length === 0 ? (
+        <Card>
+          <Empty className="py-12">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ListIcon />
+              </EmptyMedia>
+              <EmptyTitle>{search.trim() ? "No matches" : "No tasks yet"}</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
+        </Card>
+      ) : (
+        <Card className="py-0">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                  {search.trim() ? "No loaded task matches that search." : "No tasks here."}
-                </TableCell>
+                <TableHead className="pl-4">Task</TableHead>
+                <TableHead className="w-32">Status</TableHead>
+                <TableHead className="hidden w-28 sm:table-cell">Result</TableHead>
+                <TableHead className="w-24 pr-4 text-right">Created</TableHead>
               </TableRow>
-            )}
-            {tasks.map((task) => {
-              const elapsed = taskElapsedMs(task, now);
-              return (
+            </TableHeader>
+            <TableBody>
+              {query.isPending &&
+                [0, 1, 2, 3, 4].map((row) => (
+                  <TableRow key={row}>
+                    <TableCell colSpan={4} className="px-4">
+                      <Skeleton className="h-8" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              {tasks.map((task) => (
                 <TableRow
                   key={task.id}
                   tabIndex={0}
@@ -160,54 +154,39 @@ export function TasksPage() {
                     if (event.key === "Enter") void navigate(`/tasks/${task.id}`);
                   }}
                 >
+                  <TableCell className="w-full max-w-0 py-2.5 pl-4">
+                    <span className="block truncate font-medium">{task.title}</span>
+                    <span className="block truncate text-muted-foreground">
+                      {taskTarget(task) ?? "—"}
+                    </span>
+                  </TableCell>
                   <TableCell>
                     <StatusBadge status={task.status} />
                   </TableCell>
-                  <TableCell className="max-w-0 w-full">
-                    <span className="block truncate font-medium">{task.title}</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {shortId(task.id)}
-                    </span>
+                  <TableCell className="hidden sm:table-cell">
+                    <Result task={task} />
                   </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    {taskTarget(task) ?? <span className="text-muted-foreground">-</span>}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap capitalize">
-                    {task.phase}
-                    {task.reviewRounds > 0 && (
-                      <span className="text-muted-foreground normal-case">
-                        {" "}
-                        · {task.reviewRounds} rounds
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    <ResultCell task={task} />
-                  </TableCell>
-                  <TableCell className="text-right whitespace-nowrap tabular-nums">
-                    {elapsed === null ? "-" : formatDuration(elapsed)}
-                  </TableCell>
-                  <TableCell className="text-right whitespace-nowrap text-muted-foreground tabular-nums">
+                  <TableCell className="pr-4 text-right whitespace-nowrap text-muted-foreground tabular-nums">
                     {formatAge(task.createdAt, now)}
                   </TableCell>
                 </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </div>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
 
       {query.hasNextPage && (
         <Button
           variant="outline"
-          className="self-center"
+          className="justify-self-center"
           disabled={query.isFetchingNextPage}
           onClick={() => void query.fetchNextPage()}
         >
           {query.isFetchingNextPage && <LoaderIcon className="animate-spin" />}
-          Load older tasks
+          Load more
         </Button>
       )}
-    </div>
+    </Page>
   );
 }

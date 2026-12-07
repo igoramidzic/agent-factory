@@ -18,48 +18,40 @@ export function AgentLabel({
   if (!role) return null;
   const { label, icon: Icon } = AGENTS[role];
   return (
-    <span className={cn("inline-flex items-center gap-1 text-xs font-medium", className)}>
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", className)}>
       <Icon className="size-3.5" />
       {label}
     </span>
   );
 }
 
-/** The three agents of a task, with the one at work lit. */
+/** The three agents of a task, one a row, with the one at work lit. */
 export function AgentRoster({ activity, working }: { activity: Activity; working: boolean }) {
   return (
-    <ul className="grid grid-cols-3 gap-1.5">
+    <ul className="grid gap-2">
       {AGENT_ROLES.map((role) => {
-        const { label, icon: Icon } = AGENTS[role];
+        const { label, does, icon: Icon } = AGENTS[role];
         const active = working && activity.agent === role;
         const calls = activity.callsBy[role];
         return (
-          <li
-            key={role}
-            className={cn(
-              "flex items-center gap-2 rounded-md border px-2 py-1.5",
-              active ? "border-sky-500/60 bg-sky-500/5" : "text-muted-foreground",
-            )}
-          >
-            <span className="relative flex">
-              <Icon className={cn("size-4", active && "text-sky-600 dark:text-sky-400")} />
-              {active && (
-                <span className="absolute -top-0.5 -right-0.5 size-1.5 animate-ping rounded-full bg-sky-500" />
-              )}
+          <li key={role} className="flex items-center gap-2.5 text-xs" title={does}>
+            <Icon
+              className={cn("size-4 shrink-0", active ? "text-info" : "text-muted-foreground")}
+            />
+            <span className={cn("font-medium", !active && calls === 0 && "text-muted-foreground")}>
+              {label}
             </span>
-            <span className="min-w-0">
-              <span
-                className={cn("block truncate text-xs font-medium", active && "text-foreground")}
-              >
-                {label}
-              </span>
-              <span className="block truncate text-[11px] text-muted-foreground">
-                {active
-                  ? "working"
-                  : calls > 0
-                    ? `${calls} tool call${calls === 1 ? "" : "s"}`
-                    : "idle"}
-              </span>
+            <span className="ml-auto flex items-center gap-1.5 text-muted-foreground tabular-nums">
+              {active ? (
+                <>
+                  <span className="size-1.5 animate-pulse bg-info" />
+                  <span className="text-info">Working</span>
+                </>
+              ) : calls > 0 ? (
+                `${calls} ${calls === 1 ? "call" : "calls"}`
+              ) : (
+                "—"
+              )}
             </span>
           </li>
         );

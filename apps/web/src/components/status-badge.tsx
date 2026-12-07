@@ -2,52 +2,86 @@ import type { TaskDto } from "@af/core/api-contract";
 import {
   BanIcon,
   CircleCheckIcon,
-  CircleXIcon,
-  ClockIcon,
-  LoaderIcon,
-  MessageCircleQuestionIcon,
+  CircleDashedIcon,
+  CircleHelpIcon,
+  LoaderCircleIcon,
+  OctagonXIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Status = TaskDto["status"];
 
-/** A state is never told by colour alone: each has its own icon and its name beside it. */
+/**
+ * A state is never told by colour alone: each has its own icon and word.
+ * Status colours mean status only.
+ */
 export const STATUS: Record<
   Status,
-  { label: string; icon: LucideIcon; tone: string; spin?: true }
+  { label: string; icon: LucideIcon; text: string; chip: string; spin?: true }
 > = {
-  queued: { label: "Queued", icon: ClockIcon, tone: "text-muted-foreground" },
+  queued: {
+    label: "Queued",
+    icon: CircleDashedIcon,
+    text: "text-muted-foreground",
+    chip: "bg-muted text-muted-foreground",
+  },
   running: {
     label: "Working",
-    icon: LoaderIcon,
-    tone: "text-sky-600 dark:text-sky-400",
+    icon: LoaderCircleIcon,
+    text: "text-info",
+    chip: "bg-info/10 text-info",
     spin: true,
   },
   awaiting_input: {
     label: "Needs you",
-    icon: MessageCircleQuestionIcon,
-    tone: "text-amber-600 dark:text-amber-400",
+    icon: CircleHelpIcon,
+    text: "text-warning",
+    chip: "bg-warning/10 text-warning",
   },
   completed: {
-    label: "Completed",
+    label: "Done",
     icon: CircleCheckIcon,
-    tone: "text-emerald-600 dark:text-emerald-400",
+    text: "text-positive",
+    chip: "bg-positive/10 text-positive",
   },
-  failed: { label: "Failed", icon: CircleXIcon, tone: "text-red-600 dark:text-red-400" },
-  cancelled: { label: "Cancelled", icon: BanIcon, tone: "text-muted-foreground" },
+  failed: {
+    label: "Failed",
+    icon: OctagonXIcon,
+    text: "text-negative",
+    chip: "bg-negative/10 text-negative",
+  },
+  cancelled: {
+    label: "Cancelled",
+    icon: BanIcon,
+    text: "text-muted-foreground",
+    chip: "bg-muted text-muted-foreground",
+  },
 };
 
+export function StatusIcon({ status, className }: { status: Status; className?: string }) {
+  const { icon: Icon, text, spin } = STATUS[status];
+  return (
+    <Icon
+      aria-hidden="true"
+      className={cn("size-3.5 shrink-0", text, spin && "animate-spin", className)}
+    />
+  );
+}
+
+/** The status as a tinted chip with its icon and word. */
 export function StatusBadge({ status, className }: { status: Status; className?: string }) {
-  const { label, icon: Icon, tone, spin } = STATUS[status];
+  const { label, chip } = STATUS[status];
   return (
     <span
+      data-slot="status-badge"
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border bg-background px-2 py-0.5 text-xs font-medium",
+        "inline-flex h-6 w-fit shrink-0 items-center gap-1.5 px-2 text-xs font-medium whitespace-nowrap",
+        chip,
         className,
       )}
     >
-      <Icon className={cn("size-3.5", tone, spin && "animate-spin [animation-duration:2s]")} />
+      <StatusIcon status={status} className="text-current" />
       {label}
     </span>
   );

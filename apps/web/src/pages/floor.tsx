@@ -2,9 +2,18 @@ import type { TaskDto } from "@af/core/api-contract";
 import { BotIcon } from "lucide-react";
 import { Link } from "react-router";
 import { AgentCard } from "@/components/agent-card";
-import { STATUS, StatusBadge } from "@/components/status-badge";
+import { Page, PageHeader } from "@/components/layout/page";
+import { STATUS, StatusIcon } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
 import { isActive, useRecentTasks } from "@/hooks/use-tasks";
@@ -16,16 +25,29 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Tasks that need the person come first, then the ones being worked on, then the queue. */
 const ORDER: Record<string, number> = { awaiting_input: 0, running: 1, queued: 2 };
 
-function Tile({ status, value, note }: { status: TaskDto["status"]; value: number; note: string }) {
-  const { label, icon: Icon, tone } = STATUS[status];
+function Stat({
+  status,
+  label,
+  value,
+}: {
+  status: TaskDto["status"];
+  label?: string;
+  value: number;
+}) {
   return (
-    <div className="rounded-xl border bg-card px-4 py-3">
-      <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-        <Icon className={cn("size-3.5", tone)} />
-        {label}
-      </p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-      <p className="text-xs text-muted-foreground">{note}</p>
+    <div className="grid min-w-0 content-start gap-1.5">
+      <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <StatusIcon status={status} className={cn(value === 0 && "text-muted-foreground")} />
+        {label ?? STATUS[status].label}
+      </dt>
+      <dd
+        className={cn(
+          "m-0 text-2xl leading-none font-semibold tracking-tight",
+          value === 0 && "text-muted-foreground",
+        )}
+      >
+        {value}
+      </dd>
     </div>
   );
 }
@@ -41,26 +63,20 @@ export function FloorPage() {
         (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.createdAt.localeCompare(b.createdAt),
     );
   const count = (status: TaskDto["status"]) => all.filter((task) => task.status === status).length;
-  const finishedToday = (status: TaskDto["status"]) =>
-    all.filter(
-      (task) =>
-        task.status === status &&
-        task.finishedAt &&
-        now - new Date(task.finishedAt).getTime() < DAY_MS,
-    ).length;
+  const doneToday = all.filter(
+    (task) =>
+      task.status === "completed" &&
+      task.finishedAt &&
+      now - new Date(task.finishedAt).getTime() < DAY_MS,
+  ).length;
   const finished = all
     .filter((task) => !isActive(task))
     .sort((a, b) => (b.finishedAt ?? b.updatedAt).localeCompare(a.finishedAt ?? a.updatedAt))
-    .slice(0, 6);
+    .slice(0, 5);
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-xl font-semibold">Agents</h1>
-        <p className="text-sm text-muted-foreground">
-          Your tasks in progress and what each agent is doing, live.
-        </p>
-      </div>
+    <Page>
+      <PageHeader title="Agents" />
 
       {tasks.error && (
         <Alert variant="destructive">
@@ -68,34 +84,42 @@ export function FloorPage() {
         </Alert>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile status="running" value={count("running")} note="tasks with an agent on them" />
-        <Tile
-          status="awaiting_input"
-          value={count("awaiting_input")}
-          note="waiting for your answer"
-        />
-        <Tile status="queued" value={count("queued")} note="waiting for a worker" />
-        <Tile status="completed" value={finishedToday("completed")} note="in the last 24 hours" />
-      </div>
+      <Card>
+        <CardContent>
+          <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
+            <Stat status="running" value={count("running")} />
+            <Stat status="awaiting_input" value={count("awaiting_input")} />
+            <Stat status="queued" value={count("queued")} />
+            <Stat status="completed" label="Done today" value={doneToday} />
+          </dl>
+        </CardContent>
+      </Card>
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium">In progress</h2>
+      <section className="grid gap-3" aria-labelledby="in-progress">
+        <h2 id="in-progress" className="text-sm font-medium">
+          In progress
+        </h2>
         {tasks.isPending ? (
-          <div className="grid gap-4 md:grid-cols-2">
-            <Skeleton className="h-64" />
-            <Skeleton className="h-64" />
+          <div className="grid gap-3 md:grid-cols-2">
+            <Skeleton className="h-44" />
+            <Skeleton className="h-44" />
           </div>
         ) : active.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed bg-card px-4 py-12 text-center">
-            <BotIcon className="size-8 text-muted-foreground" />
-            <p className="text-sm font-medium">No agents are working</p>
-            <p className="text-sm text-muted-foreground">
-              Start a task with New task and it shows up here.
-            </p>
-          </div>
+          <Card>
+            <CardContent>
+              <Empty className="border py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <BotIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No agents working</EmptyTitle>
+                  <EmptyDescription>Start a new task to put them to work.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            </CardContent>
+          </Card>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-2">
             {active.map((task) => (
               <AgentCard key={task.id} task={task} now={now} />
             ))}
@@ -104,41 +128,37 @@ export function FloorPage() {
       </section>
 
       {finished.length > 0 && (
-        <Card>
+        <Card className="gap-2">
           <CardHeader>
-            <CardTitle className="text-sm">Recently finished</CardTitle>
+            <CardTitle>Recently finished</CardTitle>
             <CardAction>
-              <Link
-                to="/tasks"
-                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-              >
-                All tasks
-              </Link>
+              <Button asChild variant="ghost" size="xs" className="text-muted-foreground">
+                <Link to="/tasks">View all</Link>
+              </Button>
             </CardAction>
           </CardHeader>
-          <CardContent>
-            <ul className="divide-y">
-              {finished.map((task) => (
-                <li key={task.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
-                  <StatusBadge status={task.status} />
-                  <Link
-                    to={`/tasks/${task.id}`}
-                    className="min-w-0 flex-1 truncate text-sm hover:underline"
-                  >
-                    {task.title}
-                  </Link>
-                  <span className="hidden text-xs text-muted-foreground sm:inline">
+          <ul className="divide-y">
+            {finished.map((task) => (
+              <li key={task.id}>
+                <Link
+                  to={`/tasks/${task.id}`}
+                  className="flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs transition-colors hover:bg-muted/50"
+                >
+                  <StatusIcon status={task.status} className="size-4" />
+                  <span className="sr-only">{STATUS[task.status].label}:</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{task.title}</span>
+                  <span className="hidden truncate text-muted-foreground sm:block sm:max-w-48">
                     {taskTarget(task)}
                   </span>
-                  <span className="w-16 text-right text-xs text-muted-foreground tabular-nums">
+                  <span className="w-16 shrink-0 text-right text-muted-foreground tabular-nums">
                     {formatAge(task.finishedAt ?? task.updatedAt, now)}
                   </span>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
+                </Link>
+              </li>
+            ))}
+          </ul>
         </Card>
       )}
-    </div>
+    </Page>
   );
 }

@@ -2,17 +2,19 @@ import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftIcon,
-  ExternalLinkIcon,
+  ArrowUpIcon,
+  CopyIcon,
+  EllipsisIcon,
   GitPullRequestIcon,
   LoaderIcon,
-  SendIcon,
   SquareIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { AgentRoster } from "@/components/agents";
+import { Page } from "@/components/layout/page";
 import { PendingInput } from "@/components/pending-input";
 import { Pipeline } from "@/components/pipeline";
 import { StatusBadge } from "@/components/status-badge";
@@ -28,8 +30,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useNow } from "@/hooks/use-now";
@@ -38,12 +47,42 @@ import { isActive, useTask } from "@/hooks/use-tasks";
 import { buildTimeline } from "@/lib/activity";
 import { errorMessage, formatAge, formatDuration, taskElapsedMs, taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex justify-between gap-4 text-sm">
+    <div className="flex justify-between gap-4">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right">{children}</dd>
+      <dd className="m-0 min-w-0 truncate text-right tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+function SideSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-2.5 px-(--card-spacing)">
+      <h2 className="text-xs font-medium text-muted-foreground">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** The request as asked: a few lines, the rest a click away. */
+function Request({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 280 || text.split("\n").length > 5;
+  return (
+    <div className="grid gap-1.5 text-xs">
+      <p className={cn("whitespace-pre-wrap", !open && "line-clamp-5")}>{text}</p>
+      {long && (
+        <button
+          type="button"
+          className="justify-self-start text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
     </div>
   );
 }
@@ -58,6 +97,7 @@ export function TaskPage() {
   const feed = useTaskEvents(id);
   const items = useMemo(() => buildTimeline(feed.events), [feed.events]);
   const [message, setMessage] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["tasks"] });
   const cancel = useMutation({
@@ -99,51 +139,69 @@ export function TaskPage() {
   if (task.error) {
     const missing = task.error instanceof ApiError && task.error.status === 404;
     return (
-      <div className="flex flex-col items-start gap-3">
+      <Page className="justify-items-start">
         <Alert variant="destructive">
           <AlertDescription>
-            {missing ? "There is no such task among yours." : errorMessage(task.error)}
+            {missing ? "This task doesn't exist." : errorMessage(task.error)}
           </AlertDescription>
         </Alert>
         <Button asChild variant="outline" size="sm">
           <Link to="/tasks">
-            <ArrowLeftIcon /> All tasks
+            <ArrowLeftIcon data-icon="inline-start" /> Tasks
           </Link>
         </Button>
-      </div>
+      </Page>
     );
   }
-  if (!task.data) return <Skeleton className="h-96" />;
+  if (!task.data) {
+    return (
+      <Page>
+        <Skeleton className="h-16 w-2/3" />
+        <Skeleton className="h-96" />
+      </Page>
+    );
+  }
 
   const data = task.data;
   const elapsed = taskElapsedMs(data, now);
   const result = data.result;
   const working = data.status === "running";
   const waiting = data.status === "awaiting_input";
+  const target = taskTarget(data);
+
+  const submit = () => {
+    if (message.trim() && !send.isPending) send.mutate();
+  };
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3">
-        <Link
-          to="/tasks"
-          className="inline-flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground"
+    <Page>
+      <div className="grid gap-3">
+        <Button
+          asChild
+          variant="ghost"
+          size="xs"
+          className="-ml-2 justify-self-start text-muted-foreground"
         >
-          <ArrowLeftIcon className="size-3.5" /> All tasks
-        </Link>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-lg leading-snug font-semibold">{data.title}</h1>
-            <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Link to="/tasks">
+            <ArrowLeftIcon data-icon="inline-start" /> Tasks
+          </Link>
+        </Button>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="grid min-w-0 gap-2">
+            <h1 className="text-xl leading-snug font-semibold tracking-tight">{data.title}</h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <StatusBadge status={data.status} />
-              <span>{taskTarget(data) ?? "repository not chosen yet"}</span>
-              <span className="font-mono">{data.id}</span>
-            </p>
+              {target && <span>{target}</span>}
+              {elapsed !== null && (
+                <span className="font-mono tabular-nums">{formatDuration(elapsed)}</span>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {result?.kind === "pull_request" && (
               <Button asChild size="sm">
                 <a href={result.url} target="_blank" rel="noreferrer">
-                  <GitPullRequestIcon /> PR #{result.number} <ExternalLinkIcon />
+                  <GitPullRequestIcon data-icon="inline-start" /> View PR #{result.number}
                 </a>
               </Button>
             )}
@@ -154,42 +212,60 @@ export function TaskPage() {
                 disabled={cancel.isPending}
                 onClick={() => cancel.mutate()}
               >
-                <SquareIcon /> Cancel
+                <SquareIcon data-icon="inline-start" /> Cancel
               </Button>
             )}
-            {!working && (
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <Trash2Icon /> Delete
-                  </Button>
-                </DialogTrigger>
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>Delete this task?</DialogTitle>
-                    <DialogDescription>
-                      The task and its history are removed for good. A pull request or branch it
-                      opened stays as it is.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <DialogFooter>
-                    <DialogClose asChild>
-                      <Button variant="outline">Keep it</Button>
-                    </DialogClose>
-                    <Button
-                      variant="destructive"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate()}
-                    >
-                      Delete task
-                    </Button>
-                  </DialogFooter>
-                </DialogContent>
-              </Dialog>
-            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon-sm" aria-label="More">
+                  <EllipsisIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    void navigator.clipboard?.writeText(data.id);
+                    toast.success("Task ID copied");
+                  }}
+                >
+                  <CopyIcon /> Copy ID
+                </DropdownMenuItem>
+                {!working && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
+                      <Trash2Icon /> Delete
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
       </div>
+
+      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this task?</DialogTitle>
+            <DialogDescription>
+              Its history goes for good. Any pull request stays.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline">Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Pipeline task={data} className="max-w-xl" />
 
@@ -202,14 +278,14 @@ export function TaskPage() {
         <PendingInput key={data.pendingInput.id} taskId={data.id} input={data.pendingInput} />
       )}
 
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <Card className="gap-0 py-0">
           <CardHeader className="border-b py-3">
-            <CardTitle className="flex items-center gap-2 text-sm">
+            <CardTitle className="flex items-center gap-2">
               Activity
               {live && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-                  <span className="size-1.5 animate-pulse rounded-full bg-sky-500" /> live
+                <span className="inline-flex items-center gap-1.5 text-xs font-normal text-info">
+                  <span className="size-1.5 animate-pulse bg-info" /> Live
                 </span>
               )}
             </CardTitle>
@@ -221,105 +297,92 @@ export function TaskPage() {
               </Alert>
             )}
             {feed.loading ? (
-              <div className="flex flex-col gap-2 p-4">
+              <div className="grid gap-2 p-4">
                 <Skeleton className="h-5 w-2/3" />
                 <Skeleton className="h-5 w-1/2" />
                 <Skeleton className="h-5 w-3/5" />
               </div>
             ) : items.length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">Nothing has happened yet.</p>
+              <p className="p-4 text-xs text-muted-foreground">Nothing yet.</p>
             ) : (
-              <Timeline items={items} />
+              <Timeline items={items} live={live} />
             )}
             <div ref={end} />
           </CardContent>
           <form
-            className="flex items-end gap-2 border-t p-3"
+            className="border-t p-3"
             onSubmit={(event) => {
               event.preventDefault();
-              if (message.trim()) send.mutate();
+              submit();
             }}
           >
-            <div className="flex-1">
+            <div className="flex items-end gap-2 border border-input bg-background p-1.5 focus-within:border-ring dark:bg-input/30">
               <Textarea
-                aria-label="Message to the task"
+                aria-label="Message the agents"
                 rows={1}
-                className="min-h-9"
+                className="min-h-8 resize-none border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
                 disabled={waiting}
                 placeholder={
                   waiting
                     ? "Answer the question above first"
                     : isActive(data)
-                      ? "Steer the agent while it works"
-                      : "Ask for a follow-up on the same branch"
+                      ? "Steer the agents…"
+                      : "Ask for a follow-up…"
                 }
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && message.trim())
-                    send.mutate();
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    submit();
+                  }
                 }}
               />
-              {send.error && (
-                <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-                  {errorMessage(send.error)}
-                </p>
-              )}
+              <Button
+                type="submit"
+                size="icon-sm"
+                aria-label="Send"
+                disabled={waiting || send.isPending || !message.trim()}
+              >
+                {send.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
+              </Button>
             </div>
-            <Button
-              type="submit"
-              size="icon-lg"
-              aria-label="Send"
-              disabled={waiting || send.isPending || !message.trim()}
-            >
-              {send.isPending ? <LoaderIcon className="animate-spin" /> : <SendIcon />}
-            </Button>
+            {send.error && (
+              <p className="mt-1.5 text-xs text-negative">{errorMessage(send.error)}</p>
+            )}
           </form>
         </Card>
 
-        <div className="flex flex-col gap-4 lg:sticky lg:top-18">
-          <Card className="gap-3">
-            <CardHeader>
-              <CardTitle className="text-sm">Agents</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <AgentRoster activity={feed.activity} working={working} />
-            </CardContent>
-          </Card>
-          <Card className="gap-3">
-            <CardHeader>
-              <CardTitle className="text-sm">Details</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="flex flex-col gap-1.5">
-                <Fact label="Created">{formatAge(data.createdAt, now)}</Fact>
-                <Fact label="Worked">{elapsed === null ? "-" : formatDuration(elapsed)}</Fact>
-                <Fact label="Review rounds">{data.reviewRounds}</Fact>
-                <Fact label="Turns">{data.turns}</Fact>
-                <Fact label="Tool calls">{feed.activity.toolCalls}</Fact>
-                {data.repoSlug && <Fact label="Repository">{data.repoSlug}</Fact>}
-                {result?.kind === "pull_request" && <Fact label="Branch">{result.branch}</Fact>}
-                {result && result.kind !== "pull_request" && (
-                  <Fact label="Result">
-                    {result.kind === "patch" ? "Patch only" : "No changes"}
-                  </Fact>
-                )}
-              </dl>
-              {result && result.kind !== "pull_request" && (
-                <p className="mt-2 text-xs text-muted-foreground">{result.reason}</p>
+        <Card className="lg:sticky lg:top-[calc(3rem+1.5rem)]">
+          <SideSection title="Request">
+            <Request text={data.prompt} />
+          </SideSection>
+          <Separator />
+          <SideSection title="Agents">
+            <AgentRoster activity={feed.activity} working={working} />
+          </SideSection>
+          <Separator />
+          <SideSection title="Details">
+            <dl className="m-0 grid gap-1.5 text-xs">
+              <Fact label="Created">{formatAge(data.createdAt, now)}</Fact>
+              {data.reviewRounds > 0 && <Fact label="Review rounds">{data.reviewRounds}</Fact>}
+              {data.turns > 1 && <Fact label="Turns">{data.turns}</Fact>}
+              <Fact label="Tool calls">{feed.activity.toolCalls}</Fact>
+              {result?.kind === "pull_request" && (
+                <Fact label="Branch">
+                  <span className="font-mono">{result.branch}</span>
+                </Fact>
               )}
-            </CardContent>
-          </Card>
-          <Card className="gap-3">
-            <CardHeader>
-              <CardTitle className="text-sm">Request</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="max-h-64 overflow-auto text-sm whitespace-pre-wrap">{data.prompt}</p>
-            </CardContent>
-          </Card>
-        </div>
+              {result && result.kind !== "pull_request" && (
+                <Fact label="Result">{result.kind === "patch" ? "Patch only" : "No changes"}</Fact>
+              )}
+            </dl>
+            {result && result.kind !== "pull_request" && (
+              <p className="text-xs text-muted-foreground">{result.reason}</p>
+            )}
+          </SideSection>
+        </Card>
       </div>
-    </div>
+    </Page>
   );
 }
