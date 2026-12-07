@@ -1,0 +1,430 @@
+/**
+ * What a task's events say its agents are doing. Pure: events in, view state out.
+ * Event payloads are not part of the API contract, so every field is read defensively.
+ */
+import type { EventDto } from "@af/core/api-contract";
+
+type Payload = Record<string, unknown>;
+
+export type AgentRole = "resolver" | "author" | "reviewer";
+export const AGENT_ROLES: readonly AgentRole[] = ["resolver", "author", "reviewer"];
+
+function str(p: Payload, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = p[key];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
+}
+
+function num(p: Payload, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = p[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Payload {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function roleOf(p: Payload): AgentRole | undefined {
+  const role = str(p, "role", "agent");
+  return AGENT_ROLES.find((known) => known === role);
+}
+
+const STEP_AGENT: Record<string, AgentRole | undefined> = {
+  resolve: "resolver",
+  implement: "author",
+  review: "reviewer",
+};
+
+export interface ToolResult {
+  status: string;
+  failed: boolean;
+  durationMs: number | undefined;
+  output: string | undefined;
+}
+
+export interface CheckResult {
+  command: string;
+  passed: boolean;
+  failedOnBase: boolean;
+  durationMs: number | undefined;
+  output: string | undefined;
+}
+
+export interface Finding {
+  id: string | undefined;
+  severity: string;
+  title: string;
+  where: string | undefined;
+}
+
+export interface ReviewRound {
+  round: number | undefined;
+  maxRounds: number | undefined;
+  verdict: string | undefined;
+  advisory: boolean;
+  summary: string | undefined;
+  findings: Finding[];
+}
+
+export interface SandboxStats {
+  cpuPercent: number | undefined;
+  cpus: number | undefined;
+  memUsedMb: number;
+  memTotalMb: number;
+  oomKills: number;
+}
+
+function toolResult(p: Payload): ToolResult {
+  const exitCode = num(p, "exitCode");
+  const timedOut = p["timedOut"] === true;
+  return {
+    status: timedOut
+      ? "timed out"
+      : exitCode !== undefined
+        ? `exit ${exitCode}`
+        : p["isError"] === true
+          ? "error"
+          : "ok",
+    failed: timedOut || p["isError"] === true || (exitCode !== undefined && exitCode !== 0),
+    durationMs: num(p, "durationMs"),
+    output: str(p, "outputTail"),
+  };
+}
+
+function checkResult(p: Payload): CheckResult {
+  return {
+    command: str(p, "command") ?? "check",
+    passed: p["passed"] === true,
+    failedOnBase: p["failedOnBase"] === true,
+    durationMs: num(p, "durationMs"),
+    output: str(p, "output"),
+  };
+}
+
+function reviewRound(p: Payload): ReviewRound {
+  const findings = (Array.isArray(p["findings"]) ? p["findings"] : []).filter(isRecord);
+  return {
+    round: num(p, "round"),
+    maxRounds: num(p, "maxRounds"),
+    verdict: str(p, "verdict"),
+    advisory: p["advisory"] === true,
+    summary: str(p, "summary"),
+    findings: findings.map((finding) => {
+      const file = str(finding, "file");
+      const line = num(finding, "line");
+      return {
+        id: str(finding, "id", "findingId"),
+        severity: str(finding, "severity") ?? "?",
+        title: str(finding, "title") ?? "(untitled)",
+        where: file ? `${file}${line !== undefined ? `:${line}` : ""}` : undefined,
+      };
+    }),
+  };
+}
+
+function sandboxStats(p: Payload): SandboxStats | undefined {
+  const used = num(p, "memUsedMb");
+  const total = num(p, "memTotalMb");
+  if (used === undefined || total === undefined) return undefined;
+  return {
+    cpuPercent: num(p, "cpuPercent"),
+    cpus: num(p, "cpus"),
+    memUsedMb: used,
+    memTotalMb: total,
+    oomKills: num(p, "oomKills") ?? 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Activity: the summary a card on the floor shows
+// ---------------------------------------------------------------------------
+
+export interface Activity {
+  /** The step in progress, as the pipeline names it: resolve, workspace, implement, verify, review, publish. */
+  step: string | undefined;
+  stepStartedAt: string | undefined;
+  /** The agent that last did something, or that the current step belongs to. */
+  agent: AgentRole | undefined;
+  lastMessage: { role: AgentRole | undefined; text: string; at: string } | undefined;
+  /** The tool call in flight or just ended. */
+  tool:
+    { role: AgentRole | undefined; name: string; summary: string; running: boolean } | undefined;
+  toolCalls: number;
+  /** Tool calls per agent, so the floor can show who has done the work. */
+  callsBy: Record<AgentRole, number>;
+  checks: CheckResult[];
+  rounds: ReviewRound[];
+  reviewRound: { round: number | undefined; maxRounds: number | undefined } | undefined;
+  sandbox: SandboxStats | undefined;
+  lastEventAt: string | undefined;
+}
+
+export function emptyActivity(): Activity {
+  return {
+    step: undefined,
+    stepStartedAt: undefined,
+    agent: undefined,
+    lastMessage: undefined,
+    tool: undefined,
+    toolCalls: 0,
+    callsBy: { resolver: 0, author: 0, reviewer: 0 },
+    checks: [],
+    rounds: [],
+    reviewRound: undefined,
+    sandbox: undefined,
+    lastEventAt: undefined,
+  };
+}
+
+/** Returns a new activity; the one passed in is not changed. */
+export function applyEvent(previous: Activity, event: EventDto): Activity {
+  const p = event.payload;
+  const next: Activity = { ...previous, lastEventAt: event.createdAt };
+  switch (event.type) {
+    case "step.started": {
+      const step = str(p, "step", "name") ?? "step";
+      next.step = step;
+      next.stepStartedAt = event.createdAt;
+      next.agent = STEP_AGENT[step];
+      next.tool = undefined;
+      if (step === "verify") next.checks = [];
+      if (step === "review") {
+        next.reviewRound = { round: num(p, "round"), maxRounds: num(p, "maxRounds") };
+      }
+      break;
+    }
+    case "agent.message": {
+      const role = roleOf(p);
+      const text = str(p, "text", "message", "content");
+      if (role) next.agent = role;
+      if (text) next.lastMessage = { role, text, at: event.createdAt };
+      break;
+    }
+    case "agent.tool": {
+      const role = roleOf(p);
+      if (role) next.agent = role;
+      const name = str(p, "tool", "name") ?? "tool";
+      if (p["phase"] === "finished") {
+        if (previous.tool && previous.tool.name === name) {
+          next.tool = { ...previous.tool, running: false };
+        }
+      } else {
+        next.tool = {
+          role,
+          name,
+          summary: str(p, "summary", "command", "path") ?? "",
+          running: true,
+        };
+        next.toolCalls = previous.toolCalls + 1;
+        if (role) next.callsBy = { ...previous.callsBy, [role]: previous.callsBy[role] + 1 };
+      }
+      break;
+    }
+    case "verify.result":
+      next.checks = [...previous.checks, checkResult(p)];
+      break;
+    case "review.round":
+      next.rounds = [...previous.rounds, reviewRound(p)];
+      break;
+    case "task.log": {
+      if (p["kind"] === "sandbox.stats") next.sandbox = sandboxStats(p) ?? previous.sandbox;
+      break;
+    }
+    case "input.requested":
+    case "task.completed":
+    case "task.failed":
+    case "task.cancelled":
+      // Nobody is working any more.
+      next.step = undefined;
+      next.agent = undefined;
+      next.tool = undefined;
+      next.sandbox = undefined;
+      break;
+    default:
+      break;
+  }
+  return next;
+}
+
+export function summarize(events: readonly EventDto[]): Activity {
+  return events.reduce(applyEvent, emptyActivity());
+}
+
+// ---------------------------------------------------------------------------
+// Timeline: one entry per thing worth a row in the task's history
+// ---------------------------------------------------------------------------
+
+interface Base {
+  seq: number;
+  at: string;
+}
+
+export type TimelineItem = Base &
+  (
+    | { kind: "step"; step: string; detail: string | undefined }
+    | { kind: "message"; role: AgentRole | undefined; text: string }
+    | {
+        kind: "tool";
+        role: AgentRole | undefined;
+        name: string;
+        summary: string;
+        result: ToolResult | undefined;
+      }
+    | { kind: "checks"; checks: CheckResult[] }
+    | { kind: "review"; review: ReviewRound }
+    | { kind: "user"; text: string; steer: boolean }
+    | { kind: "question"; question: string }
+    | { kind: "answer"; text: string | undefined }
+    | { kind: "repo"; target: string; reason: string | undefined }
+    | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
+    | { kind: "log"; text: string }
+    | {
+        kind: "outcome";
+        outcome: "completed" | "failed" | "cancelled";
+        text: string | undefined;
+      }
+  );
+
+function stepDetail(p: Payload): string | undefined {
+  const round = num(p, "round");
+  const maxRounds = num(p, "maxRounds");
+  const pass = num(p, "pass");
+  const parts = [
+    round !== undefined
+      ? `round ${round}${maxRounds !== undefined ? ` of ${maxRounds}` : ""}`
+      : undefined,
+    p["advisory"] === true ? "advisory" : undefined,
+    pass !== undefined && pass > 1 ? `pass ${pass}` : undefined,
+    str(p, "repo"),
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}
+
+export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  for (const event of events) {
+    const p = event.payload;
+    const base = { seq: event.seq, at: event.createdAt };
+    switch (event.type) {
+      case "step.started":
+        items.push({
+          ...base,
+          kind: "step",
+          step: str(p, "step", "name") ?? "step",
+          detail: stepDetail(p),
+        });
+        break;
+      case "agent.message": {
+        const text = str(p, "text", "message", "content");
+        if (text) items.push({ ...base, kind: "message", role: roleOf(p), text });
+        break;
+      }
+      case "agent.tool": {
+        const role = roleOf(p);
+        const name = str(p, "tool", "name") ?? "tool";
+        if (p["phase"] === "finished") {
+          // Calls can overlap: a result belongs to the oldest call of that tool still open.
+          const open = items.find(
+            (item) =>
+              item.kind === "tool" && !item.result && item.role === role && item.name === name,
+          );
+          if (open?.kind === "tool") open.result = toolResult(p);
+        } else {
+          items.push({
+            ...base,
+            kind: "tool",
+            role,
+            name,
+            summary: str(p, "summary", "command", "path") ?? "",
+            result: undefined,
+          });
+        }
+        break;
+      }
+      case "verify.result": {
+        const last = items[items.length - 1];
+        if (last?.kind === "checks") last.checks.push(checkResult(p));
+        else items.push({ ...base, kind: "checks", checks: [checkResult(p)] });
+        break;
+      }
+      case "review.round":
+        items.push({ ...base, kind: "review", review: reviewRound(p) });
+        break;
+      case "user.message": {
+        const text = str(p, "text", "message");
+        if (text) items.push({ ...base, kind: "user", text, steer: p["steer"] === true });
+        break;
+      }
+      case "input.requested":
+        items.push({
+          ...base,
+          kind: "question",
+          question: str(p, "question") ?? "Waiting for input",
+        });
+        break;
+      case "input.answered":
+        items.push({ ...base, kind: "answer", text: str(p, "choice", "text", "answer") });
+        break;
+      case "repo.resolved": {
+        const tla = str(p, "tla", "tlaKey");
+        const repo = str(p, "repo", "repoName", "slug");
+        items.push({
+          ...base,
+          kind: "repo",
+          target: tla && repo ? `${tla}/${repo}` : (repo ?? tla ?? "repository"),
+          reason: str(p, "reason"),
+        });
+        break;
+      }
+      case "pr.opened":
+      case "pr.updated":
+        items.push({
+          ...base,
+          kind: "pr",
+          updated: event.type === "pr.updated",
+          url: str(p, "url"),
+          number: num(p, "number"),
+        });
+        break;
+      case "task.log": {
+        if (p["kind"] === "sandbox.stats") break;
+        const text = str(p, "message", "text");
+        if (text) items.push({ ...base, kind: "log", text });
+        break;
+      }
+      case "task.completed":
+        items.push({
+          ...base,
+          kind: "outcome",
+          outcome: "completed",
+          text: str(p, "summary", "message", "reason"),
+        });
+        break;
+      case "task.failed":
+        items.push({
+          ...base,
+          kind: "outcome",
+          outcome: "failed",
+          text: str(p, "error", "message", "reason"),
+        });
+        break;
+      case "task.cancelled":
+        items.push({
+          ...base,
+          kind: "outcome",
+          outcome: "cancelled",
+          text: str(p, "reason", "message"),
+        });
+        break;
+      default:
+        // task.created, task.status and types from a newer server: nothing to show.
+        break;
+    }
+  }
+  return items;
+}

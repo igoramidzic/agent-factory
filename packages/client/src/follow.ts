@@ -1,4 +1,5 @@
-import { TERMINAL_STATUSES, type EventDto, type TaskDetailDto } from "@af/core";
+import type { EventDto, TaskDetailDto } from "@af/core/api-contract";
+import { TERMINAL_STATUSES } from "@af/core/domain";
 import type { AgentFactoryClient } from "./client";
 
 const STOP_EVENTS = new Set<string>([

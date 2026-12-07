@@ -7,6 +7,7 @@ export default tseslint.config(
   {
     ignores: [
       "**/dist/**",
+      "**/.wrangler/**",
       "apps/cli/npm/**",
       "**/node_modules/**",
       "**/.turbo/**",
