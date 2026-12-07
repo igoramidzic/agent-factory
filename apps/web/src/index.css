@@ -177,6 +177,24 @@
       transform: scaleX(0);
     }
   }
+
+  /* A confetti piece falling past the bottom of the viewport; each piece sets
+   * its own duration, delay, --confetti-drift and --confetti-spin. */
+  --animate-confetti-fall: confetti-fall linear forwards;
+
+  @keyframes confetti-fall {
+    0% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) rotate(0);
+    }
+    90% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translate3d(var(--confetti-drift, 0), 105vh, 0) rotate(var(--confetti-spin, 1turn));
+    }
+  }
 }
 
 @layer base {
