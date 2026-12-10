@@ -11,6 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
 import { clientsFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
 import { FloorPage } from "@/pages/floor";
+import { PongPage } from "@/pages/pong";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
@@ -83,6 +84,7 @@ function Signed({
             <Route index element={<FloorPage />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
+            <Route path="pong" element={<PongPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

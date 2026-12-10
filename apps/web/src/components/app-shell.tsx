@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BotIcon,
   ExternalLinkIcon,
+  Gamepad2Icon,
   ListIcon,
   LogOutIcon,
   MonitorIcon,
@@ -30,6 +31,7 @@ import { cn } from "@/lib/utils";
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: "/", label: "Agents", icon: BotIcon },
   { to: "/tasks", label: "Tasks", icon: ListIcon },
+  { to: "/pong", label: "Pong", icon: Gamepad2Icon },
 ];
 
 /** Raised and underlined for the current page; muted for the rest. */

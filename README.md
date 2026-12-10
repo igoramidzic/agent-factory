@@ -46,7 +46,6 @@ To let other people use a deployment without you adding each one by hand (sign i
 | `apps/cli`                | The `af` command line client.                                                                                                   |
 | `apps/mcp-server`         | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                                |
 | `apps/web`                | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by a Cloudflare Worker.                 |
-| `apps/pong`               | Terminal Pong against the computer or a second player: `pnpm pong`, or `pnpm pong --two-player`.                                |
 | `packages/core`           | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline. |
 | `packages/db`             | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                      |
 | `packages/client`         | Typed client for the public API, shared by the CLI and the MCP server.                                                          |
@@ -309,7 +308,7 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
+`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. A **Pong** page is there for the wait: play the computer or a second person at the same keyboard. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
 
 **Signing in.** With sign-in configured ([production.md](docs/production.md)), "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
