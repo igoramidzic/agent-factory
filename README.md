@@ -46,6 +46,7 @@ To let other people use a deployment without you adding each one by hand (sign i
 | `apps/cli`                | The `af` command line client.                                                                                                   |
 | `apps/mcp-server`         | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                                |
 | `apps/web`                | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by a Cloudflare Worker.                 |
+| `apps/pong`               | Terminal Pong against the computer or a second player: `pnpm pong`, or `pnpm pong --two-player`.                                |
 | `packages/core`           | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline. |
 | `packages/db`             | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                      |
 | `packages/client`         | Typed client for the public API, shared by the CLI and the MCP server.                                                          |
