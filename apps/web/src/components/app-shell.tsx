@@ -7,6 +7,7 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
+  MoonStarIcon,
   SunIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useSession } from "@/lib/session";
+import { isDarkTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
@@ -54,7 +56,13 @@ function ThemeMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon-sm" aria-label="Theme" className="text-muted-foreground">
-          {resolvedTheme === "dark" ? <MoonIcon /> : <SunIcon />}
+          {resolvedTheme === "midnight" ? (
+            <MoonStarIcon />
+          ) : isDarkTheme(resolvedTheme) ? (
+            <MoonIcon />
+          ) : (
+            <SunIcon />
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-36">
@@ -64,6 +72,9 @@ function ThemeMenu() {
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="dark">
             <MoonIcon /> Dark
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="midnight">
+            <MoonStarIcon /> Midnight
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="system">
             <MonitorIcon /> System

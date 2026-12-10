@@ -4,7 +4,7 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark *, .midnight *));
 
 /*
  * Agent Factory design tokens, shared with Finnear.
@@ -14,7 +14,8 @@
  * color is reserved for data, money movement (positive / negative), and
  * status.
  *
- * `.light` and `.dark` can also scope a subtree to one mode.
+ * `.light` and `.dark` can also scope a subtree to one mode. `.midnight` is a
+ * dark scheme tinted deep blue; it counts as dark for the `dark:` variant.
  */
 :root,
 .light {
@@ -93,6 +94,41 @@
   /* Sky sits above the dark band; any lower and it reads as teal. */
   --chart-6: oklch(0.64 0.13 345);
   --chart-7: oklch(0.73 0.09 212);
+  --chart-8: oklch(0.68 0.12 122);
+}
+
+.midnight {
+  --background: oklch(0.16 0.03 262);
+  --foreground: oklch(0.94 0.01 255);
+  --card: oklch(0.195 0.035 262);
+  --card-foreground: oklch(0.94 0.01 255);
+  --popover: oklch(0.215 0.04 262);
+  --popover-foreground: oklch(0.94 0.01 255);
+  --primary: oklch(0.92 0.02 255);
+  --primary-foreground: oklch(0.2 0.035 262);
+  --secondary: oklch(0.25 0.04 262);
+  --secondary-foreground: oklch(0.94 0.01 255);
+  --muted: oklch(0.25 0.04 262);
+  --muted-foreground: oklch(0.72 0.03 255);
+  --accent: oklch(0.27 0.045 262);
+  --accent-foreground: oklch(0.94 0.01 255);
+  --destructive: oklch(0.7 0.14 25);
+  --border: oklch(0.29 0.04 262);
+  --input: oklch(0.33 0.045 262);
+  --ring: oklch(0.62 0.06 258);
+
+  --positive: oklch(0.75 0.12 152);
+  --negative: oklch(0.7 0.14 25);
+  --warning: oklch(0.78 0.12 75);
+  --info: oklch(0.72 0.11 245);
+
+  --chart-1: oklch(0.68 0.12 245);
+  --chart-2: oklch(0.66 0.12 78);
+  --chart-3: oklch(0.62 0.1 190);
+  --chart-4: oklch(0.62 0.12 300);
+  --chart-5: oklch(0.62 0.13 35);
+  --chart-6: oklch(0.64 0.13 345);
+  --chart-7: oklch(0.75 0.09 212);
   --chart-8: oklch(0.68 0.12 122);
 }
 
@@ -198,7 +234,8 @@
     margin-right: 0 !important;
   }
 
-  html.dark {
+  html.dark,
+  html.midnight {
     color-scheme: dark;
   }
 

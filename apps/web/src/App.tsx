@@ -10,11 +10,15 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
 import { clientsFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
+import { THEMES } from "@/lib/theme";
 import { FloorPage } from "@/pages/floor";
 import { PongPage } from "@/pages/pong";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
+
+/** next-themes wants a mutable list; keep one stable reference. */
+const THEME_NAMES: string[] = [...THEMES];
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -111,7 +115,13 @@ export function App() {
   }, []);
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+    <ThemeProvider
+      attribute="class"
+      themes={THEME_NAMES}
+      defaultTheme="system"
+      enableSystem
+      disableTransitionOnChange
+    >
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           {token ? (

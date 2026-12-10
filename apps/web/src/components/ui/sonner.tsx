@@ -2,13 +2,14 @@ import { CircleAlertIcon, CircleCheckIcon, InfoIcon, OctagonAlertIcon } from "lu
 import { useTheme } from "next-themes";
 import type { CSSProperties } from "react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
+import { isDarkTheme } from "@/lib/theme";
 
 /** Sonner, themed with the app's tokens: square, quiet, status by icon. */
 function Toaster(props: ToasterProps) {
   const { resolvedTheme } = useTheme();
   return (
     <Sonner
-      theme={resolvedTheme === "dark" ? "dark" : "light"}
+      theme={isDarkTheme(resolvedTheme) ? "dark" : "light"}
       className="toaster group"
       icons={{
         success: <CircleCheckIcon className="size-4 text-positive" />,
