@@ -20,8 +20,7 @@
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:worker": "pnpm --filter @af/worker run dev",
     "af": "pnpm --filter @af/cli run --silent af",
-    "admin": "pnpm --filter @af/api run --silent admin",
-    "pong": "pnpm --filter @af/pong run --silent play"
+    "admin": "pnpm --filter @af/api run --silent admin"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
