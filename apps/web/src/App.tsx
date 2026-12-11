@@ -2,20 +2,19 @@ import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
 import { ThemeProvider } from "next-themes";
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AppShell } from "@/components/app-shell";
-import { BrandMark } from "@/components/layout/brand-mark";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
-import { clientFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
+import { clientsFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
 import { ContainersPage } from "@/pages/containers";
 import { FloorPage } from "@/pages/floor";
 import { PongPage } from "@/pages/pong";
+import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
 
@@ -33,86 +32,52 @@ const queryClient = new QueryClient({
 });
 
 /**
- * Only seen when the API runs with token auth (AF_AUTH_PROVIDER=token). With the
- * default local auth the API knows who is asking and this never renders.
+ * The app for someone the API knows: by their token, or, with no token, because
+ * the API runs with local auth and asks for none. An API that does want one
+ * refuses, and `onSignedOut` leads to the sign-in page.
  */
-function TokenPrompt({ onToken, notice }: { onToken: (token: string) => void; notice: string }) {
-  const [value, setValue] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (value.trim()) onToken(value.trim());
-  };
-  return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-6">
-      <BrandMark />
-      <form onSubmit={submit} className="grid w-full max-w-sm gap-3">
-        <p className="text-sm text-muted-foreground">{notice}</p>
-        <Input
-          type="password"
-          autoFocus
-          autoComplete="off"
-          placeholder="af_..."
-          aria-label="API token"
-          value={value}
-          onChange={(event) => setValue(event.target.value)}
-        />
-        <Button type="submit" disabled={!value.trim()}>
-          Continue
-        </Button>
-        <p className="text-xs text-muted-foreground">
-          Create one with <code className="font-mono">pnpm admin token create &lt;email&gt;</code>.
-        </p>
-      </form>
-    </div>
-  );
-}
-
 function Signed({
   token,
-  onToken,
   onSignedOut,
 }: {
   token: string | null;
-  onToken: (token: string) => void;
-  onSignedOut: () => void;
+  onSignedOut: (notice: string | null) => void;
 }) {
-  const [refused, setRefused] = useState(false);
-  const client = useMemo(() => clientFor(token, () => setRefused(true)), [token]);
+  const clients = useMemo(
+    () =>
+      clientsFor(token, () => onSignedOut(token ? "Your sign-in has ended. Sign in again." : null)),
+    [token, onSignedOut],
+  );
   const me = useQuery({
     queryKey: ["me", token],
-    queryFn: () => client.me(),
+    queryFn: () => clients.client.me(),
     staleTime: Infinity,
-    enabled: !refused,
   });
 
   const session = useMemo<Session | null>(
     () =>
-      me.data ? { user: me.data.user, client, ...(token ? { signOut: onSignedOut } : {}) } : null,
-    [me.data, client, token, onSignedOut],
+      me.data
+        ? {
+            user: me.data.user,
+            ...clients,
+            signOut: token
+              ? () => {
+                  // Revoked at the API too, so the token is worthless once it leaves this browser.
+                  void clients.account.logout().catch(() => undefined);
+                  onSignedOut(null);
+                }
+              : null,
+          }
+        : null,
+    [me.data, clients, token, onSignedOut],
   );
-
-  if (refused) {
-    return (
-      <TokenPrompt
-        onToken={onToken}
-        notice={
-          token
-            ? "The API no longer accepts the stored token. Enter a new one."
-            : "This API asks for a token."
-        }
-      />
-    );
-  }
 
   if (!session) {
     return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+      <div className="flex min-h-svh flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
         {me.error ? (
           <>
-            <p>Could not reach the API: {errorMessage(me.error)}</p>
-            <p className="text-xs">
-              Start everything with <code className="font-mono">pnpm dev</code>.
-            </p>
+            <p>{errorMessage(me.error)}</p>
             <Button variant="outline" size="sm" onClick={() => void me.refetch()}>
               Try again
             </Button>
@@ -144,16 +109,22 @@ function Signed({
 
 export function App() {
   const [token, setToken] = useState(readToken);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Without a token the API is asked once whether it wants one at all.
+  const [mustSignIn, setMustSignIn] = useState(false);
 
   const signedIn = useCallback((value: string) => {
     writeToken(value);
+    setNotice(null);
     setToken(value);
   }, []);
-  const signedOut = useCallback(() => {
+  const signedOut = useCallback((why: string | null) => {
     writeToken(null);
     // Nothing one person loaded may be shown to the next.
     queryClient.clear();
+    setNotice(why);
     setToken(null);
+    setMustSignIn(true);
   }, []);
 
   return (
@@ -166,7 +137,11 @@ export function App() {
     >
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
-          <Signed key={token ?? ""} token={token} onToken={signedIn} onSignedOut={signedOut} />
+          {token || !mustSignIn ? (
+            <Signed key={token ?? ""} token={token} onSignedOut={signedOut} />
+          ) : (
+            <SignIn onToken={signedIn} notice={notice} />
+          )}
           <Toaster position="bottom-right" />
         </TooltipProvider>
       </QueryClientProvider>

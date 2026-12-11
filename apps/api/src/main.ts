@@ -1,17 +1,48 @@
+import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { userInfo } from "node:os";
 import { loadDotEnv, loadEnv, resolveConfigPath } from "@af/core";
 import { PgStore, createPool, migrate } from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { readGitIdentity } from "@af/scm-git";
+import { createGitHubAccountProvider } from "@af/scm-github";
+import { createAccounts, parseAllowList, type Accounts } from "./accounts";
 import { buildApp } from "./app";
 import { createAuthProvider, type LocalIdentity } from "./auth";
 import { syncCatalogFile } from "./bootstrap";
+import { createSecretBox } from "./secrets";
 
 loadDotEnv();
 const env = loadEnv();
 const pool = createPool(env.DATABASE_URL);
 const store = new PgStore(pool);
+
+// Self-service sign-in is on when a GitHub App's client id is configured.
+let accounts: Accounts | undefined;
+if (env.GITHUB_APP_CLIENT_ID) {
+  if (!env.GITHUB_APP_SLUG || !env.AF_SECRET_KEY) {
+    throw new Error("GITHUB_APP_CLIENT_ID also needs GITHUB_APP_SLUG and AF_SECRET_KEY.");
+  }
+  if (env.AF_SCM_GITHUB_AUTH !== "app") {
+    throw new Error(
+      "Sign-in with GitHub needs AF_SCM_GITHUB_AUTH=app: people connect repositories by installing the GitHub App, so the worker has to act as that App.",
+    );
+  }
+  accounts = createAccounts({
+    store,
+    providers: [
+      createGitHubAccountProvider({
+        clientId: env.GITHUB_APP_CLIENT_ID,
+        clientSecret: env.GITHUB_APP_CLIENT_SECRET,
+        appSlug: env.GITHUB_APP_SLUG,
+        apiUrl: env.GITHUB_API_URL,
+      }),
+    ],
+    secrets: createSecretBox(env.AF_SECRET_KEY),
+    signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+    log: (message, detail) => app.log.warn(detail, message),
+  });
+}
 
 /** Who the local user is: configured, or whoever commits on this machine. */
 async function localIdentity(): Promise<LocalIdentity> {
@@ -24,25 +55,33 @@ async function localIdentity(): Promise<LocalIdentity> {
 }
 
 const local = env.AF_AUTH_PROVIDER === "local" ? await localIdentity() : undefined;
-const loopback = ["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST);
-if (local && !loopback) {
+if (local && !["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST)) {
   throw new Error(
     `AF_AUTH_PROVIDER=local trusts every request, so the API must listen on this machine only; AF_API_HOST is ${env.AF_API_HOST}. Use 127.0.0.1, or AF_AUTH_PROVIDER=token.`,
   );
 }
 
+// The container list and its kill button exist where the sandboxes are containers
+// this process can see: the container provider, with its CLI on this machine.
+const containers =
+  env.AF_SANDBOX_PROVIDER === "docker" &&
+  spawnSync(env.AF_SANDBOX_RUNTIME, ["--version"], { stdio: "ignore" }).status === 0;
+
 const app = await buildApp({
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
+  ...(accounts && { accounts }),
   maxActiveTasks: env.AF_USER_MAX_ACTIVE_TASKS,
-  // Only the list and kill routes use this; the worker is what creates sandboxes.
-  sandboxes: {
-    provider: createDockerSandboxProvider({
+  ...(containers && {
+    // Only the list and kill routes use this; the worker is what creates sandboxes.
+    sandboxes: {
+      provider: createDockerSandboxProvider({
+        runtime: env.AF_SANDBOX_RUNTIME,
+        image: env.AF_SANDBOX_IMAGE,
+      }),
       runtime: env.AF_SANDBOX_RUNTIME,
-      image: env.AF_SANDBOX_IMAGE,
-    }),
-    runtime: env.AF_SANDBOX_RUNTIME,
-  },
+    },
+  }),
   logLevel: env.LOG_LEVEL,
 });
 
@@ -63,20 +102,24 @@ if (env.AF_AUTO_MIGRATE) {
 
   // Adding a repository is an edit to the catalog file: pick it up without a restart.
   const path = resolveConfigPath(env.AF_CONFIG_PATH);
-  if (path) {
-    let pending: NodeJS.Timeout | undefined;
-    watcher = watch(path, () => {
-      clearTimeout(pending);
-      // Editors save in several steps; wait for the file to settle.
-      pending = setTimeout(() => {
-        syncCatalog().catch((error: unknown) =>
-          app.log.error(
-            `The catalog file was not loaded: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-        );
-      }, 300);
-    });
-    watcher.on("error", () => undefined);
+  try {
+    if (path) {
+      let pending: NodeJS.Timeout | undefined;
+      watcher = watch(path, () => {
+        clearTimeout(pending);
+        // Editors save in several steps; wait for the file to settle.
+        pending = setTimeout(() => {
+          syncCatalog().catch((error: unknown) =>
+            app.log.error(
+              `The catalog file was not loaded: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          );
+        }, 300);
+      });
+      watcher.on("error", () => undefined);
+    }
+  } catch {
+    // Not every file system can be watched; the catalog is then read at start only.
   }
 }
 if (local) app.log.info({ user: local.email }, "local auth: every request is this user");

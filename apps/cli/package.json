@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "af": "tsx src/main.ts",
-    "build": "tsup"
+    "build": "tsup",
+    "pack": "node scripts/pack.mjs"
   },
   "dependencies": {
     "@af/client": "workspace:*",

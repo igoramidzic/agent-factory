@@ -18,8 +18,9 @@ import { z } from "zod";
 const repoConfigSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "letters, digits, dot, dash, underscore"),
   /**
-   * What the SCM adapter knows the repository by. For `git`: a clone URL, a path on
-   * this machine, or the part that goes into AF_SCM_GIT_URL_TEMPLATE (`group/name`).
+   * What the SCM adapter knows the repository by. For `github`: `owner/name`. For
+   * `git`: a clone URL, a path on this machine, or the part that goes into
+   * AF_SCM_GIT_URL_TEMPLATE (`group/name`).
    */
   slug: z.string().min(1),
   description: z.string().default(""),
@@ -51,7 +52,7 @@ const userConfigSchema = z.object({
   email: z.string().min(3),
   name: z.string().min(1),
   admin: z.boolean().default(false),
-  /** Login per SCM provider, e.g. `{ gitlab: "jdoe" }`, for adapters that request reviewers. */
+  /** Login per SCM provider, e.g. `{ github: "octocat" }`. */
   scm: z.record(z.string(), z.string()).default({}),
 });
 
@@ -60,7 +61,7 @@ export const factoryConfigSchema = z
     version: z.literal(1).default(1),
     defaults: z
       .object({
-        scmProvider: z.string().default("git"),
+        scmProvider: z.string().default("github"),
       })
       .prefault({}),
     tlas: z.array(tlaConfigSchema).default([]),
@@ -115,21 +116,75 @@ const flag = (fallback: boolean) =>
     .default(fallback ? "true" : "false")
     .transform((value) => value === "true" || value === "1");
 
+/**
+ * A profile is a set of defaults, chosen with AF_PROFILE. It changes nothing that
+ * is set explicitly: every variable below still wins over its profile's value.
+ *
+ *   cloud  The deployed factory, and the default: API tokens and GitHub sign-in,
+ *          the model loop in the worker, sandboxes from AF_SANDBOX_PROVIDER.
+ *   local  One machine: no sign-in, an agent CLI inside each sandbox, sandboxes
+ *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
+ *
+ * Which SCM a TLA uses (`github` opens pull requests, `git` pushes branches) is
+ * the catalog's `scmProvider`, so both can be in use at once under either profile.
+ */
+export const PROFILES = {
+  cloud: {},
+  local: {
+    AF_AUTH_PROVIDER: "local",
+    AF_AGENT_ENGINE: "cli",
+    AF_SANDBOX_PROVIDER: "docker",
+    AF_SANDBOX_RUNTIME: "podman",
+    AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
+  },
+} as const satisfies Record<string, Record<string, string>>;
+export type Profile = keyof typeof PROFILES;
+
 export const envSchema = z.object({
+  /** The set of defaults to start from: see PROFILES. */
+  AF_PROFILE: z.enum(["cloud", "local"]).default("cloud"),
+
   DATABASE_URL: z.string().default("postgres://af:af@localhost:5432/agent_factory"),
   AF_CONFIG_PATH: z.string().default("config/factory.yaml"),
 
   AF_API_HOST: z.string().default("127.0.0.1"),
   AF_API_PORT: int(8080),
 
+  /** Which adapter implements each port. */
   /**
-   * `local`: everyone who can reach the API is the one local user (the API listens
-   * on this machine only). `token`: API tokens, as on a shared deployment.
+   * `token`: API tokens, and GitHub sign-in when configured below. `local`: everyone
+   * who can reach the API is the one local user (the API then listens on this
+   * machine only).
    */
-  AF_AUTH_PROVIDER: z.string().default("local"),
+  AF_AUTH_PROVIDER: z.string().default("token"),
   /** Who the local user is. Default: this machine's `git config user.email` / `user.name`. */
   AF_LOCAL_USER_EMAIL: z.string().optional(),
   AF_LOCAL_USER_NAME: z.string().optional(),
+  /** `docker`: containers on this machine, through AF_SANDBOX_RUNTIME. `fly`: Fly Machines. */
+  AF_SANDBOX_PROVIDER: z.string().default("docker"),
+
+  // SCM: GitHub
+  AF_SCM_GITHUB_AUTH: z.enum(["token", "app"]).default("token"),
+  AF_SCM_GITHUB_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
+  GITHUB_API_URL: z.string().default("https://api.github.com"),
+  GITHUB_TOKEN: z.string().optional(),
+  GITHUB_APP_ID: z.string().optional(),
+  GITHUB_APP_PRIVATE_KEY: z.string().optional(),
+  GITHUB_APP_PRIVATE_KEY_PATH: z.string().optional(),
+
+  // Self-service: people sign in with GitHub from the CLI and connect their own
+  // repositories by installing the GitHub App. On when GITHUB_APP_CLIENT_ID is set.
+  GITHUB_APP_CLIENT_ID: z.string().optional(),
+  /** Needed to refresh expiring user tokens; not needed when the App's tokens do not expire. */
+  GITHUB_APP_CLIENT_SECRET: z.string().optional(),
+  /** The App's URL name: github.com/apps/<slug>. */
+  GITHUB_APP_SLUG: z.string().optional(),
+  /** Encrypts people's provider tokens at rest. Any long random string. */
+  AF_SECRET_KEY: z.string().min(16).optional(),
+  /** `allowlist`: only AF_SIGNUP_ALLOW and people already in the catalog. `open`: anyone. */
+  AF_SIGNUP: z.enum(["allowlist", "open"]).default("allowlist"),
+  /** Comma-separated provider logins that may sign up, e.g. `octocat,hubot`. */
+  AF_SIGNUP_ALLOW: z.string().default(""),
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
   /** Where the factory keeps its own files (repository mirrors). Relative: to the repo root. */
@@ -149,11 +204,11 @@ export const envSchema = z.object({
 
   // The agent.
   /**
-   * `cli`: an agent CLI runs inside the sandbox and does the work there. `api`:
-   * the model loop runs in the worker and calls a model API directly, with the
-   * sandbox as its tools; needs AF_AUTHOR_MODEL and a provider key below.
+   * `api`: the model loop runs in the worker and calls a model API directly, with
+   * the sandbox as its tools; needs the models and a provider key below. `cli`: an
+   * agent CLI runs inside the sandbox and does the work there.
    */
-  AF_AGENT_ENGINE: z.enum(["cli", "api"]).default("cli"),
+  AF_AGENT_ENGINE: z.enum(["cli", "api"]).default("api"),
   /** Which CLI: a known one, or `custom` with AF_AGENT_COMMAND. */
   AF_AGENT_CLI: z.enum(["antigravity", "claude", "custom"]).default("antigravity"),
   /**
@@ -190,14 +245,20 @@ export const envSchema = z.object({
   AF_RESOLVER_MODEL: z.string().default("claude-opus-5-5"),
   AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
 
-  // Sandbox: OCI containers on this machine
-  /** The container CLI: `podman` or `docker`. */
-  AF_SANDBOX_RUNTIME: z.string().default("podman"),
-  /** Must contain git, bash and, for the `cli` engine, the agent CLI: see deploy/sandbox. */
-  AF_SANDBOX_IMAGE: z.string().default("agent-factory-sandbox:latest"),
+  // Sandbox: OCI containers
+  /** The container CLI: `docker` or `podman`. */
+  AF_SANDBOX_RUNTIME: z.string().default("docker"),
+  /** For the `cli` engine it must contain the agent CLI: see deploy/sandbox. */
+  AF_SANDBOX_IMAGE: z.string().default("node:24-bookworm"),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
-  AF_SANDBOX_MEMORY: z.string().default("4g"),
+  AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
+  /**
+   * Fly only: how many stopped Machines to keep ready with the default image
+   * already on their host. A task then starts one in seconds instead of waiting
+   * for the image to be pulled. Stopped Machines cost storage only.
+   */
+  AF_SANDBOX_STANDBY: z.coerce.number().int().min(0).max(10).default(0),
   /**
    * Environment for every command in every sandbox, in the form of AF_AGENT_ENV:
    * what this network needs, e.g. `HTTPS_PROXY,NO_PROXY`. Repository code can read
@@ -210,6 +271,16 @@ export const envSchema = z.object({
    * CLI's settings, cloud credentials file or a certificate bundle.
    */
   AF_SANDBOX_FILES: z.string().default(""),
+
+  // Sandbox: Fly Machines (AF_SANDBOX_PROVIDER=fly). Image, memory and CPUs above apply too.
+  /** Token that may manage Machines in the sandbox app, and nothing else. */
+  FLY_API_TOKEN: z.string().optional(),
+  /** The Fly app that holds sandbox Machines, on a private network of its own. */
+  AF_SANDBOX_FLY_APP: z.string().optional(),
+  /** Fly region code, e.g. `iad`. Empty: the region nearest the worker. */
+  AF_SANDBOX_FLY_REGION: z.string().optional(),
+  AF_SANDBOX_FLY_CPU_KIND: z.enum(["shared", "performance"]).default("shared"),
+  AF_SANDBOX_FLY_API_URL: z.string().default("https://api.machines.dev"),
 
   // Worker and pipeline limits
   AF_WORKER_CONCURRENCY: int(2),
@@ -256,7 +327,9 @@ export type Env = z.infer<typeof envSchema>;
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
-  return envSchema.parse(cleaned);
+  const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
+  // The profile fills in only what was not set.
+  return envSchema.parse({ ...PROFILES[profile], ...cleaned });
 }
 
 /** `NAME` (copied from `source`) and `NAME=value` entries, comma-separated, as a record. */

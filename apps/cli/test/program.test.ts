@@ -15,6 +15,7 @@ const fake = {
 vi.mock("@af/client", async (importOriginal) => ({
   ...(await importOriginal<typeof AfClient>()),
   resolveCredentials: () => Promise.resolve({ baseUrl: "http://x", token: "t" }),
+  resolveConnection: () => Promise.resolve({ baseUrl: "http://x", token: "t" }),
   createClient: () => fake as unknown as AgentFactoryClient,
 }));
 

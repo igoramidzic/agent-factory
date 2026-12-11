@@ -3,10 +3,15 @@
  * `pnpm dev`: the whole factory on this machine, in one terminal.
  *
  *   1. settings          .env and config/factory.yaml, created from the examples if missing
- *   2. container runtime podman, or docker when there is no podman
+ *                        (the local ones, unless AF_PROFILE=cloud is in the shell)
+ *   2. container runtime podman or docker, whichever is installed
  *   3. PostgreSQL        in a container (af-postgres), unless DATABASE_URL already answers
- *   4. sandbox image     built from deploy/sandbox/Containerfile the first time
+ *   4. sandbox image     with the agent CLI engine: built from deploy/sandbox/Containerfile
+ *                        the first time
  *   5. API, worker, web  started together; the web app opens in the browser
+ *
+ * What runs follows AF_PROFILE and the rest of .env: `local` (an agent CLI in
+ * Podman, plain git, no sign-in) or `cloud` (GitHub and a model API, as deployed).
  *
  * Ctrl-C stops the three programs; tasks in flight go back in the queue and carry
  * on at the next start. PostgreSQL keeps running: `pnpm dev:stop` stops it and
@@ -49,13 +54,31 @@ function ensureFile(path, example, what) {
   return true;
 }
 
-ensureFile(".env", ".env.example", "edit it to choose the agent and give it its credentials.");
+// A first run with no settings at all is a local one, unless the shell says otherwise.
+if (process.env.AF_PROFILE === "cloud") {
+  ensureFile(".env", ".env.example", "the cloud profile; fill in the model key and GITHUB_TOKEN.");
+} else {
+  ensureFile(
+    ".env",
+    ".env.local.example",
+    "the local profile; edit it to give the agent its credentials. (For GitHub and a model API instead, start from .env.example.)",
+  );
+}
 // Variables already in the environment win over the file.
 process.loadEnvFile(join(root, ".env"));
 const env = process.env;
 
 const setting = (name, fallback) =>
   env[name] === undefined || env[name] === "" ? fallback : env[name];
+
+// What the profile decides when nothing sets it: PROFILES in packages/core/src/config.ts.
+const profile = setting("AF_PROFILE", "cloud");
+if (!["cloud", "local"].includes(profile)) fail(`AF_PROFILE is "${profile}". Known: cloud, local.`);
+const local = profile === "local";
+const DEFAULT_IMAGE = "agent-factory-sandbox:latest";
+const engine = setting("AF_AGENT_ENGINE", local ? "cli" : "api");
+const sandboxImage = setting("AF_SANDBOX_IMAGE", local ? DEFAULT_IMAGE : "node:24-bookworm");
+const sandboxProvider = setting("AF_SANDBOX_PROVIDER", "docker");
 
 // ---------------------------------------------------------------------------
 // Container runtime
@@ -73,9 +96,8 @@ function run(binary, args, options = {}) {
 
 function pickRuntime() {
   const wanted = env.AF_SANDBOX_RUNTIME;
-  const candidates = wanted
-    ? [wanted, ...["podman", "docker"].filter((name) => name !== wanted)]
-    : ["podman", "docker"];
+  const known = local ? ["podman", "docker"] : ["docker", "podman"];
+  const candidates = wanted ? [wanted, ...known.filter((name) => name !== wanted)] : known;
   for (const name of candidates) {
     const version = run(name, ["--version"]);
     if (version.missing || !version.ok) continue;
@@ -186,8 +208,6 @@ async function ensurePostgres(runtime) {
 // Sandbox image
 // ---------------------------------------------------------------------------
 
-const DEFAULT_IMAGE = "agent-factory-sandbox:latest";
-
 function hasImage(runtime, image) {
   return run(runtime, ["image", "inspect", image]).ok;
 }
@@ -221,7 +241,7 @@ function buildImage(runtime, image) {
 }
 
 function ensureImage(runtime) {
-  const image = setting("AF_SANDBOX_IMAGE", DEFAULT_IMAGE);
+  const image = sandboxImage;
   if (hasImage(runtime, image)) return;
   if (image !== DEFAULT_IMAGE) {
     warn(
@@ -380,14 +400,17 @@ const createdCatalog =
   setting("AF_CONFIG_PATH", CATALOG) === CATALOG &&
   ensureFile(
     CATALOG,
-    "config/factory.example.yaml",
+    local ? "config/factory.local.example.yaml" : "config/factory.example.yaml",
     "list your repositories in it. It is read again whenever you save it.",
   );
 
 const runtime = pickRuntime();
-say(`Sandboxes run in ${runtime}.`);
+say(
+  `Profile ${profile}: ${engine === "cli" ? "an agent CLI in each sandbox" : "the model loop in the worker"}, sandboxes in ${sandboxProvider === "docker" ? runtime : sandboxProvider}.`,
+);
 await ensurePostgres(runtime);
-if (setting("AF_AGENT_ENGINE", "cli") === "cli") ensureImage(runtime);
+// The agent CLI lives in the sandbox image, so that image has to be there.
+if (sandboxProvider === "docker" && engine === "cli") ensureImage(runtime);
 
 const apiPort = Number(setting("AF_API_PORT", "8080"));
 const shared = { AF_SANDBOX_RUNTIME: runtime };

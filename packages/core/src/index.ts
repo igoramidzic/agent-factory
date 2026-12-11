@@ -2,6 +2,7 @@ export * from "./domain";
 export * from "./config";
 export * from "./api-contract";
 export * from "./ports/auth";
+export * from "./ports/account";
 export * from "./ports/model";
 export * from "./ports/sandbox";
 export * from "./ports/scm";

@@ -2,7 +2,7 @@
   "name": "agent-factory",
   "version": "0.1.0",
   "private": true,
-  "description": "Background coding agent factory, local edition: tasks run in Podman or Docker containers on this machine, an agent CLI does the work, the result is a pushed branch.",
+  "description": "Multi-TLA background coding agent factory: task intake, sandboxed execution, adversarial review, PR. Runs deployed (GitHub, Fly) or on one machine (Podman, an agent CLI, plain git).",
   "type": "module",
   "packageManager": "pnpm@12.4.1",
   "engines": {

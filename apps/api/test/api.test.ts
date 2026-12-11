@@ -16,9 +16,9 @@ import { createLocalAuth, createTokenAuth, generateToken, hashToken } from "../s
 
 const catalog: FactoryConfig = {
   version: 1,
-  defaults: { scmProvider: "git" },
+  defaults: { scmProvider: "github" },
   users: [
-    { email: "ada@example.com", name: "Ada", admin: false, scm: { gitlab: "ada" } },
+    { email: "ada@example.com", name: "Ada", admin: false, scm: { github: "ada" } },
     { email: "eve@example.com", name: "Eve", admin: false, scm: {} },
     { email: "root@example.com", name: "Root", admin: true, scm: {} },
   ],
@@ -104,7 +104,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "git" });
+    await syncCatalog(db.pool, catalog, { scmProvider: "github" });
     app = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),
@@ -514,7 +514,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
 
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "git" });
+    await syncCatalog(db.pool, catalog, { scmProvider: "github" });
     app = await buildApp({
       store: db.store,
       auth: createLocalAuth(db.store, { email: "me@laptop.test", displayName: "Me" }),
@@ -556,7 +556,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
       isAdmin: true,
     });
     expect((await db.store.findUserByEmail("ada@example.com"))!.scmLogins).toEqual({
-      gitlab: "ada",
+      github: "ada",
     });
   });
 });

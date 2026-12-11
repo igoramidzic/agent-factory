@@ -1,10 +1,8 @@
 # Environments: what a repository's commands run in
 
-A task's commands (dependency installs, the agent's own commands, the checks) run in a sandbox.
+A task's commands (dependency installs, the agent's own commands, the checks) run in a sandbox. The repository decides what is in that sandbox, using files that repositories already have. Nobody edits the factory to add a language.
 
-**With the agent CLI engine (`AF_AGENT_ENGINE=cli`, the default on this branch)** the agent itself is part of the image, so the image is the deployment's to choose: every task runs in `AF_SANDBOX_IMAGE`, or in the `sandboxImage` the catalog gives a repo or TLA (which must also contain the agent). A repository's `.agent-factory.yml` image, Dockerfile, dev container and version files are not used to pick or change the environment; its `setup` and `verify` commands are. To give tasks more toolchains, build the sandbox image on a bigger base: see [The default image](#the-default-image).
-
-**With the model loop engine (`AF_AGENT_ENGINE=api`)** the repository decides what is in the sandbox, using files that repositories already have, as the rest of this page describes. Nobody edits the factory to add a language.
+This page describes the model loop engine (`AF_AGENT_ENGINE=api`, the default). With the agent CLI engine (`AF_AGENT_ENGINE=cli`, the `local` profile) the agent itself is part of the image, so every task runs in `AF_SANDBOX_IMAGE`, or in a `sandboxImage` from the catalog that also contains the agent; a repository's image, Dockerfile, dev container and version files are not used, and its `setup` and `verify` commands are. That image is built by `pnpm sandbox:build` from `deploy/sandbox/Containerfile` on any Debian or Ubuntu base (`AF_SANDBOX_BASE_IMAGE`), including the toolchains image below. See [local.md](local.md).
 
 ## How the environment is chosen
 
@@ -37,24 +35,25 @@ A repository with several toolchains needs nothing special: the default image ha
 
 ## The default image
 
-`pnpm sandbox:build` builds `agent-factory-sandbox:latest` from `deploy/sandbox/Containerfile`: a base image plus the agent CLI. The base is Node on Debian unless `AF_SANDBOX_BASE_IMAGE` names another.
+`deploy/docker/sandbox.Dockerfile`. It has Node, Rust (with rustfmt and clippy), Go, the .NET SDK, Python with uv, a C toolchain, rustup and mise for other versions and tools, and BuildKit. Its build ends with a self-test, so a broken toolchain fails the build and not a task.
 
-`deploy/sandbox/toolchains.Containerfile` is a base with more in it: Node, Rust (with rustfmt and clippy), Go, the .NET SDK, Python with uv, a C toolchain, rustup and mise for other versions and tools, and BuildKit. Its build ends with a self-test, so a broken toolchain fails the build and not a task. To use it, build it once and name it as the base:
+On Fly it is built into the sandbox app's registry and named by `AF_SANDBOX_IMAGE` in `fly.toml`:
 
 ```sh
-podman build -f deploy/sandbox/toolchains.Containerfile -t af-toolchains deploy/sandbox
+fly deploy -c fly.sandbox.toml --build-only --push --image-label toolchain-3
+```
+
+Then change the label in `fly.toml` and run `fly deploy --ha=false`.
+
+For local runs with Docker or Podman, build it and name it in `.env`:
+
+```sh
+docker build -f deploy/docker/sandbox.Dockerfile -t af-sandbox .
 ```
 
 ```sh
-# .env
-AF_SANDBOX_BASE_IMAGE=localhost/af-toolchains
+AF_SANDBOX_IMAGE=localhost/af-sandbox
 ```
-
-```sh
-pnpm sandbox:build
-```
-
-It downloads a great deal from the public internet, so on a restricted network a base image from your own registry that already has your toolchains is the easier route. The combination has not been built on this branch.
 
 ## Repositories with a Dockerfile
 
@@ -65,11 +64,11 @@ When the environment is a Dockerfile, the factory builds it inside a sandbox wit
 
 The sandbox that did the build held push credentials, so it is destroyed and never given to an agent. Build steps run in containers of their own and cannot read those credentials.
 
-No sandbox provider on this branch has an image store, so a `dockerfile:` is reported in the task log and the default image is used.
+Only the Fly provider has an image store today (the sandbox app's repository in Fly's registry). With the container provider a `dockerfile:` is reported in the task log and the default image is used.
 
 ## What an image needs
 
-`bash`, `coreutils` and `base64`. If `git` is missing the factory installs it with the image's package manager. With the agent CLI engine it also needs the agent, and `setsid` and `pgrep` (util-linux, procps) so a steered agent can be stopped with everything it started.
+`bash`, `coreutils` and `base64`. If `git` is missing the factory installs it with the image's package manager. Fly pulls images itself, so they must be public or in Fly's registry.
 
 If a declared image cannot be started, or a build fails, the task log says why and the task continues in the default image.
 

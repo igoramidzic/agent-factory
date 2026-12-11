@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
-import { useSandboxes } from "@/hooks/use-sandboxes";
+import { containersUnavailable, useSandboxes } from "@/hooks/use-sandboxes";
 import { errorMessage } from "@/lib/format";
 
 /** Every container the factory has on this machine: what runs in it, and a way to stop it. */
@@ -33,7 +33,7 @@ export function ContainersPage() {
         }
       />
 
-      {query.error && (
+      {query.error && !containersUnavailable(query.error) && (
         <Alert variant="destructive">
           <AlertDescription>{errorMessage(query.error)}</AlertDescription>
         </Alert>
@@ -44,6 +44,21 @@ export function ContainersPage() {
           <CardContent className="grid gap-2 py-4">
             <Skeleton className="h-9" />
             <Skeleton className="h-9" />
+          </CardContent>
+        ) : containersUnavailable(query.error) ? (
+          <CardContent className="py-4">
+            <Empty className="border py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <ContainerIcon />
+                </EmptyMedia>
+                <EmptyTitle>No containers here</EmptyTitle>
+                <EmptyDescription>
+                  This factory&apos;s sandboxes are not containers on the API&apos;s machine, so
+                  there is nothing to list. Each task&apos;s page shows what its sandbox is doing.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           </CardContent>
         ) : sandboxes.length === 0 ? (
           <CardContent className="py-4">

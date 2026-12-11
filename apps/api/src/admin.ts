@@ -4,7 +4,7 @@
  *
  *   admin migrate
  *   admin sync
- *   admin user add <email> [--name <name>] [--admin]
+ *   admin user add <email> [--name <name>] [--admin] [--github <login>]
  *   admin token create <email> [--name <label>]
  *   admin token revoke <email>
  */
@@ -18,7 +18,7 @@ import { syncCatalogFile } from "./bootstrap";
 const USAGE = `Usage:
   admin migrate                                  apply pending database migrations
   admin sync                                     load the catalog file into the database
-  admin user add <email> [--name N] [--admin]
+  admin user add <email> [--name N] [--admin] [--github LOGIN]
   admin token create <email> [--name LABEL]      print a new API token (shown once)
   admin token revoke <email>                     revoke all of a user's tokens`;
 
@@ -31,6 +31,7 @@ const { positionals, values } = parseArgs({
   options: {
     name: { type: "string" },
     admin: { type: "boolean", default: false },
+    github: { type: "string" },
     help: { type: "boolean", short: "h", default: false },
   },
 });
@@ -74,7 +75,7 @@ async function run(): Promise<void> {
       email,
       displayName: values.name ?? existing?.displayName ?? email.split("@")[0]!,
       isAdmin: values.admin || (existing?.isAdmin ?? false),
-      scmLogins: existing?.scmLogins ?? {},
+      scmLogins: { ...existing?.scmLogins, ...(values.github ? { github: values.github } : {}) },
     });
     console.log(`${existing ? "Updated" : "Created"} user ${user.email} (${user.id}).`);
     return;

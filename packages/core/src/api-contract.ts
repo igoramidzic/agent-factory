@@ -188,6 +188,49 @@ export const sandboxesResponseSchema = z.object({
 });
 export type SandboxesResponse = z.infer<typeof sandboxesResponseSchema>;
 
+// ---------------------------------------------------------------------------
+// Sign-in and connected accounts
+// ---------------------------------------------------------------------------
+
+export const deviceLoginResponseSchema = z.object({
+  provider: z.string(),
+  /** Secret: the client sends it back when polling and shows it to no one. */
+  deviceCode: z.string(),
+  userCode: z.string(),
+  verificationUri: z.string(),
+  expiresIn: z.number(),
+  interval: z.number(),
+});
+export type DeviceLoginResponse = z.infer<typeof deviceLoginResponseSchema>;
+
+export const devicePollRequestSchema = z.object({ deviceCode: z.string().min(1).max(500) });
+
+export const connectionSchema = z.object({
+  provider: z.string(),
+  login: z.string(),
+  /** Where the person chooses which repositories the factory may use. */
+  installUrl: z.string(),
+  /** How many of their repositories the factory can use right now. */
+  repos: z.number(),
+  syncedAt: z.string().nullable(),
+});
+export type ConnectionDto = z.infer<typeof connectionSchema>;
+
+export const devicePollResponseSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending"), interval: z.number().optional() }),
+  z.object({
+    status: z.literal("granted"),
+    /** The Agent Factory API token. Shown once. */
+    token: z.string(),
+    user: z.object({ id: z.string(), email: z.string(), displayName: z.string() }),
+    connection: connectionSchema,
+  }),
+]);
+export type DevicePollResponse = z.infer<typeof devicePollResponseSchema>;
+
+export const connectionsResponseSchema = z.object({ connections: z.array(connectionSchema) });
+export type ConnectionsResponse = z.infer<typeof connectionsResponseSchema>;
+
 export const okResponseSchema = z.object({ ok: z.literal(true) });
 
 export const errorResponseSchema = z.object({
@@ -218,12 +261,22 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
  *                                    while it is running (cancel it first). Pull requests and
  *                                    branches it opened are not touched.
- *   GET  /sandboxes               -> SandboxesResponse    the factory's containers on this machine
+ *   GET  /sandboxes               -> SandboxesResponse    the factory's containers. 404 where its
+ *                                    sandboxes are not containers the API can see
  *   DELETE /sandboxes/:id         -> { ok: true }         kills the container; a task still
  *                                    running in it is cancelled
+ *   GET  /connections             -> ConnectionsResponse  the caller's source-control accounts
+ *   POST /connections/:provider/sync -> ConnectionDto     re-read which repositories the caller
+ *                                    has given the factory. 409 `reauth_required` when the
+ *                                    stored credential no longer works (sign in again).
+ *   POST /auth/logout             -> { ok: true }         revokes the token the request came with
  *
  * Unauthenticated:
  *   GET  /healthz                 -> { ok: true }
+ *   POST /v1/auth/device          -> DeviceLoginResponse  start a sign-in from a terminal. 404
+ *                                    `signin_disabled` when the server has no sign-in configured.
+ *   POST /v1/auth/device/poll     -> DevicePollResponse   body: { deviceCode }. 403
+ *                                    `signup_not_allowed`, 410 `expired`, 403 `denied`.
  * Errors: ErrorResponse with status 400, 401, 404 (also for other users' tasks), 409, 422, and
  * 429 `too_many_tasks` from POST /tasks.
  */
@@ -237,6 +290,11 @@ export const ROUTES = {
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
+  authDevice: "/auth/device",
+  authDevicePoll: "/auth/device/poll",
+  authLogout: "/auth/logout",
+  connections: "/connections",
+  connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,
   sandboxes: "/sandboxes",
   sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;

@@ -8,6 +8,7 @@ import {
   StoreError,
   TASK_STATUSES,
   createTaskRequestSchema,
+  devicePollRequestSchema,
   eventsQuerySchema,
   listTasksQuerySchema,
   replyRequestSchema,
@@ -16,6 +17,7 @@ import {
   type AuthProvider,
   type AccountStore,
   type CatalogResponse,
+  type ConnectionsResponse,
   type DirectoryStore,
   type ErrorResponse,
   type EscalationDetails,
@@ -35,6 +37,8 @@ import {
 } from "@af/core";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
+import type { Accounts } from "./accounts";
+import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
@@ -42,11 +46,13 @@ import { EventHub } from "./events";
 export interface AppOptions {
   store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks">;
   auth: AuthProvider;
+  /** Sign-in and connected repositories. Absent: tokens come from the operator only. */
+  accounts?: Accounts;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
   /**
-   * The sandboxes on this machine, for the routes that list and kill them. Absent:
-   * those routes answer 404.
+   * The sandboxes on this machine, for the routes that list and kill them. Absent
+   * (the sandboxes are not containers here): those routes answer 404.
    */
   sandboxes?: { provider: Pick<SandboxProvider, "list" | "remove">; runtime: string };
   logLevel?: string;
@@ -114,13 +120,46 @@ function validateAnswer(pending: InputRequest, answer: InputAnswer): string | nu
   return null;
 }
 
+const signinDisabled = () =>
+  new HttpError(
+    404,
+    "signin_disabled",
+    "This Agent Factory has no sign-in configured. Ask its operator for an API token.",
+  );
+
+/** At most `limit` takes per key in each window. In memory: one API process, coarse on purpose. */
+class RateLimiter {
+  private readonly hits = new Map<string, { count: number; resetAt: number }>();
+  constructor(
+    private readonly limit: number,
+    private readonly windowMs: number,
+  ) {}
+
+  take(key: string): boolean {
+    const now = Date.now();
+    if (this.hits.size > 10_000) {
+      for (const [entry, hit] of this.hits) if (hit.resetAt <= now) this.hits.delete(entry);
+    }
+    const hit = this.hits.get(key);
+    if (!hit || hit.resetAt <= now) {
+      this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
+      return true;
+    }
+    hit.count += 1;
+    return hit.count <= this.limit;
+  }
+}
+
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
-  const { store, auth } = options;
+  const { store, auth, accounts } = options;
   const pingIntervalMs = options.pingIntervalMs ?? 15_000;
   const app = Fastify({
     logger: options.logLevel ? { level: options.logLevel } : false,
     forceCloseConnections: true,
+    // Behind the platform's proxy, so `request.ip` is the caller and not the proxy.
+    trustProxy: true,
   });
+  const loginStarts = new RateLimiter(20, 10 * 60_000);
   const hub = new EventHub();
   await hub.start(store);
   const openStreams = new Set<() => void>();
@@ -199,6 +238,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.get("/catalog", async (request): Promise<CatalogResponse> => {
+        await accounts?.syncIfStale(principalOf(request).userId);
         const tlas = await store.listCatalogForUser(principalOf(request).userId);
         return {
           tlas: tlas.map((tla) => ({
@@ -228,6 +268,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             );
           }
         }
+        // Access someone lost at their provider must not outlive the next task.
+        await accounts?.syncIfStale(principal.userId);
         const task = await store.createTask({
           requesterId: principal.userId,
           prompt: body.prompt,
@@ -455,6 +497,43 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         await options.sandboxes?.provider.remove?.(id);
         return { ok: true as const };
+      });
+
+      api.get("/connections", async (request): Promise<ConnectionsResponse> => ({
+        connections: (await accounts?.connections(principalOf(request).userId)) ?? [],
+      }));
+
+      api.post("/connections/:provider/sync", async (request) => {
+        const { provider } = parse(z.object({ provider: z.string().min(1) }), request.params);
+        if (!accounts) throw signinDisabled();
+        return accounts.sync(principalOf(request).userId, provider);
+      });
+
+      api.post("/auth/logout", async (request) => {
+        principalOf(request);
+        const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+        if (token) await store.revokeApiToken(hashToken(token));
+        return { ok: true as const };
+      });
+    },
+    { prefix: API_PREFIX },
+  );
+
+  // Signing in: the only routes that take no token, because they hand one out.
+  await app.register(
+    async (open) => {
+      open.post("/auth/device", async (request) => {
+        if (!accounts) throw signinDisabled();
+        if (!loginStarts.take(request.ip)) {
+          throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
+        }
+        return accounts.startLogin();
+      });
+
+      open.post("/auth/device/poll", async (request) => {
+        if (!accounts) throw signinDisabled();
+        const body = parse(devicePollRequestSchema, request.body);
+        return accounts.pollLogin(body.deviceCode);
       });
     },
     { prefix: API_PREFIX },

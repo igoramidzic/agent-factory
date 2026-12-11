@@ -1,4 +1,4 @@
-import { createClient, resolveCredentials } from "@af/client";
+import { createClient, resolveConnection } from "@af/client";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createServer } from "./server";
 
@@ -6,7 +6,7 @@ import { createServer } from "./server";
 const log = (message: string) => process.stderr.write(`agent-factory-mcp: ${message}\n`);
 
 async function main(): Promise<void> {
-  const credentials = await resolveCredentials();
+  const credentials = await resolveConnection();
   const server = createServer(createClient(credentials));
   await server.connect(new StdioServerTransport());
   log(`ready (API ${credentials.baseUrl})`);

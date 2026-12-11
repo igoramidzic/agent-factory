@@ -4,6 +4,7 @@
  * Model providers, for the in-process agent loop, live in ./models.
  */
 
+import { readFileSync } from "node:fs";
 import {
   CLI_AGENT_PRESETS,
   parseEnvList,
@@ -18,11 +19,46 @@ import {
   type ScmRegistry,
 } from "@af/core";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
+import { createFlySandboxProvider, parseMemoryMb } from "@af/sandbox-fly";
 import { createGitScm } from "@af/scm-git";
+import { createGitHubScm } from "@af/scm-github";
 
-/** SCM providers are created on first use. */
+function createGitHub(env: Env): ScmProvider {
+  if (env.AF_SCM_GITHUB_AUTH === "app") {
+    const privateKey =
+      env.GITHUB_APP_PRIVATE_KEY ??
+      (env.GITHUB_APP_PRIVATE_KEY_PATH
+        ? readFileSync(env.GITHUB_APP_PRIVATE_KEY_PATH, "utf8")
+        : undefined);
+    if (!env.GITHUB_APP_ID || !privateKey) {
+      throw new Error(
+        "AF_SCM_GITHUB_AUTH=app needs GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY (or GITHUB_APP_PRIVATE_KEY_PATH).",
+      );
+    }
+    return createGitHubScm({
+      auth: { kind: "app", appId: env.GITHUB_APP_ID, privateKey },
+      mode: env.AF_SCM_GITHUB_MODE,
+      apiUrl: env.GITHUB_API_URL,
+    });
+  }
+  if (!env.GITHUB_TOKEN) throw new Error("AF_SCM_GITHUB_AUTH=token needs GITHUB_TOKEN.");
+  return createGitHubScm({
+    auth: { kind: "token", token: env.GITHUB_TOKEN },
+    mode: env.AF_SCM_GITHUB_MODE,
+    apiUrl: env.GITHUB_API_URL,
+  });
+}
+
+/**
+ * SCM providers are created on first use, so a TLA on plain git does not need
+ * GitHub credentials, and one catalog can have TLAs on both.
+ *
+ *   github  the GitHub API: opens pull requests, requests reviewers
+ *   git     plain git with this machine's own credentials: pushes a branch
+ */
 export function createScmRegistry(env: Env): ScmRegistry {
   const factories: Record<string, () => ScmProvider> = {
+    github: () => createGitHub(env),
     git: () =>
       createGitScm({
         dataDir: resolveDataDir(env),
@@ -55,15 +91,47 @@ export function createSandboxProvider(
   env: Env,
   source: Record<string, string | undefined> = process.env,
 ): SandboxProvider {
-  return createDockerSandboxProvider({
-    runtime: env.AF_SANDBOX_RUNTIME,
-    image: env.AF_SANDBOX_IMAGE,
-    network: env.AF_SANDBOX_NETWORK,
-    memory: env.AF_SANDBOX_MEMORY,
-    cpus: env.AF_SANDBOX_CPUS,
-    env: parseEnvList(env.AF_SANDBOX_ENV, source),
-    files: parseFileList(env.AF_SANDBOX_FILES, projectRoot()),
-  });
+  switch (env.AF_SANDBOX_PROVIDER) {
+    case "docker":
+      return createDockerSandboxProvider({
+        runtime: env.AF_SANDBOX_RUNTIME,
+        image: env.AF_SANDBOX_IMAGE,
+        network: env.AF_SANDBOX_NETWORK,
+        memory: env.AF_SANDBOX_MEMORY,
+        cpus: env.AF_SANDBOX_CPUS,
+        env: parseEnvList(env.AF_SANDBOX_ENV, source),
+        files: parseFileList(env.AF_SANDBOX_FILES, projectRoot()),
+      });
+    case "fly": {
+      if (!env.FLY_API_TOKEN || !env.AF_SANDBOX_FLY_APP) {
+        throw new Error("AF_SANDBOX_PROVIDER=fly needs FLY_API_TOKEN and AF_SANDBOX_FLY_APP.");
+      }
+      if (env.AF_SANDBOX_ENV || env.AF_SANDBOX_FILES) {
+        throw new Error(
+          "AF_SANDBOX_ENV and AF_SANDBOX_FILES are for the container provider; Fly sandboxes take neither.",
+        );
+      }
+      const cpus = Number(env.AF_SANDBOX_CPUS);
+      if (!Number.isInteger(cpus) || cpus < 1) {
+        throw new Error(
+          `AF_SANDBOX_CPUS must be a whole number for Fly, got "${env.AF_SANDBOX_CPUS}".`,
+        );
+      }
+      return createFlySandboxProvider({
+        token: env.FLY_API_TOKEN,
+        app: env.AF_SANDBOX_FLY_APP,
+        image: env.AF_SANDBOX_IMAGE,
+        region: env.AF_SANDBOX_FLY_REGION || undefined,
+        cpuKind: env.AF_SANDBOX_FLY_CPU_KIND,
+        cpus,
+        memoryMb: parseMemoryMb(env.AF_SANDBOX_MEMORY),
+        apiUrl: env.AF_SANDBOX_FLY_API_URL,
+        standby: env.AF_SANDBOX_STANDBY,
+      });
+    }
+    default:
+      throw new Error(`Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, fly.`);
+  }
 }
 
 /**

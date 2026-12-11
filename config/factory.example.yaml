@@ -1,43 +1,80 @@
-# Which repositories the factory may work on. Copy to config/factory.yaml
-# (git-ignored; `pnpm dev` does it the first time) and edit. The API loads it when
-# it starts and again whenever the file is saved. Adding a repository is an edit to
-# this file, never code. Removing an entry deactivates it; history is kept.
+# The organisation, as the factory sees it. Copy to config/factory.yaml (git-ignored)
+# and edit. The API loads it into PostgreSQL at startup; `pnpm admin sync` does the
+# same on demand. Adding a TLA, a repo or a member is an edit to this file, never code.
+#
+# Removing an entry deactivates it; history that refers to it is kept.
 version: 1
 
 defaults:
-  # Plain git: fetch and push with this machine's own git credentials.
-  scmProvider: git
+  # SCM adapter used by TLAs that do not name one.
+  #   github  the GitHub API: opens pull requests (needs GITHUB_TOKEN or a GitHub App)
+  #   git     plain git with this machine's own credentials: pushes a branch, opens nothing
+  scmProvider: github
 
-# No users are needed: with local auth (the default) you are the one user, taken
-# from your git identity, and may use every TLA below.
+users:
+  - email: ada@example.com
+    name: Ada Lovelace
+    # Login per SCM provider: lets the factory request this person as PR reviewer.
+    scm:
+      github: ada-l
+  - email: grace@example.com
+    name: Grace Hopper
+    admin: true # admins may submit against every TLA
 
 tlas:
-  - key: KEY # exactly three upper-case letters; groups repositories by team
-    name: My team
-    description: Repositories I work on
-    # Optional per-TLA overrides:
-    # maxReviewRounds: 4
-    # authorModel: gemini-4-hydrogen-medium   # passed to the agent CLI as its model
-    # reviewerModel: gemini-4-hydrogen-medium
+  - key: PAY # exactly three upper-case letters
+    name: Payments
+    description: Card processing, ledger and payouts
+    members: [ada@example.com]
+    # Optional per-TLA overrides of the factory defaults:
+    maxReviewRounds: 4
+    # authorModel: claude-opus-5-5
+    # reviewerModel: claude-opus-5-5
+    # sandboxImage: ghcr.io/acme/pay-toolchain:latest
     repos:
-      - name: payments-api # how you refer to it in a task: "KEY/payments-api"
+      - name: ledger # how people refer to it: "PAY/ledger"
+        slug: acme/ledger # owner/name on the SCM
+        description: Double-entry ledger service
+        aliases: [books, accounting]
+        # Optional. Without these the factory reads .agent-factory.yml from the repo,
+        # and failing that detects the toolchain (package.json scripts, go, cargo, ...).
+        # The environment is the repository's to declare as well: docs/environments.md.
+        setup: ["pnpm install --frozen-lockfile"]
+        verify: ["pnpm lint", "pnpm test"]
+      - name: payouts
+        slug: acme/payouts
+        description: Scheduled payouts to merchants
+
+  - key: GRO
+    name: Growth
+    description: Onboarding and experiments
+    # any-user: any authenticated user may submit; members: only the people listed.
+    submission: any-user
+    repos:
+      - name: web
+        slug: acme/growth-web
+        description: Marketing site and signup flow
+        defaultBranch: develop
+      - name: vendor-sdk
+        slug: acme/vendor-sdk
+        description: Vendored SDK; changes go upstream as a patch
+        readOnly: true # the factory never pushes here: tasks end with a patch
+
+  # A TLA on plain git, next to the GitHub ones: any remote `git push` works with from
+  # this machine (GitLab, Bitbucket, a bare repository). Tasks end with a pushed branch.
+  - key: KEY
+    name: Internal
+    description: Repositories on the internal GitLab
+    scmProvider: git
+    submission: any-user
+    repos:
+      - name: payments-api
         # What goes into AF_SCM_GIT_URL_TEMPLATE (git@gitlab.example.com:{slug}.git) ...
         slug: my-group/payments-api
         description: REST API for payments
-        aliases: [payments]
-        # Optional. Without these the factory reads .agent-factory.yml from the
-        # repository, and failing that detects the toolchain (package.json scripts,
-        # go, cargo, ...).
         setup: ["npm ci"]
         verify: ["npm run lint", "npm test"]
-
       - name: docs
         # ... or a full clone URL, or a path to a repository on this machine.
         slug: https://gitlab.example.com/my-group/docs.git
         description: Team documentation
-        defaultBranch: develop
-
-      - name: vendor-sdk
-        slug: ~/code/vendor-sdk
-        description: A local checkout; tasks end with a patch
-        readOnly: true # the factory never pushes here

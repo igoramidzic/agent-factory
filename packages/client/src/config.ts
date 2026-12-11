@@ -1,7 +1,8 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { ConfigError } from "./errors";
+import { createClient } from "./client";
+import { ApiError, ConfigError } from "./errors";
 
 declare const __AF_DEFAULT_API_URL__: string | undefined;
 
@@ -62,7 +63,7 @@ export async function readConfigFile(configPath = defaultConfigPath()): Promise<
 
 /** The file holds a bearer token, so it is created 0600 inside a 0700 directory. */
 export async function writeConfigFile(
-  config: StoredConfig,
+  config: Required<StoredConfig>,
   configPath = defaultConfigPath(),
 ): Promise<string> {
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
@@ -91,12 +92,40 @@ export async function resolveConfig(options: ResolveOptions = {}): Promise<Resol
   return { baseUrl: baseUrl.replace(/\/+$/, ""), token };
 }
 
-/**
- * What a client connects with. The token is absent when nothing provides one,
- * which is fine against an API with local auth; one that wants a token answers 401.
- */
+/** Like `resolveConfig`, but fails with an actionable message when there is no token. */
 export async function resolveCredentials(
   options: ResolveOptions = {},
+): Promise<{ baseUrl: string; token: string }> {
+  const { baseUrl, token } = await resolveConfig(options);
+  if (!token) {
+    throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
+  }
+  return { baseUrl, token };
+}
+
+/**
+ * What a client connects with. With a token, that token. Without one it asks the
+ * API whether it wants one at all: a factory on this machine with local auth
+ * answers without, and the connection then has no token.
+ */
+export async function resolveConnection(
+  options: ResolveOptions & { fetch?: typeof fetch } = {},
 ): Promise<{ baseUrl: string; token: string | undefined }> {
-  return resolveConfig(options);
+  const { baseUrl, token } = await resolveConfig(options);
+  if (token) return { baseUrl, token };
+  try {
+    await createClient({ baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) }).me();
+    return { baseUrl, token: undefined };
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 401) {
+      throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
+    }
+    if (error.code === "network_error") {
+      throw new ConfigError(
+        `Not signed in, and nothing answers at ${baseUrl}. Start the factory there, or run \`af login\`.`,
+      );
+    }
+    throw error;
+  }
 }

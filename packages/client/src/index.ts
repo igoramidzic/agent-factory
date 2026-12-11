@@ -1,3 +1,4 @@
+export * from "./account";
 export { createClient } from "./client";
 export type * from "./client";
 export * from "./config";

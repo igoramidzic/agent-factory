@@ -584,6 +584,7 @@ export async function runCliAgent<Result>(
     const resuming = session !== null && cli.resumeCommand !== undefined;
     const command = resuming ? (cli.resumeCommand ?? cli.command) : cli.command;
     const parser = createCliOutputParser(cli.format, role, emit);
+    let streamed = false;
     const controller = new AbortController();
     const onAbort = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -606,10 +607,14 @@ export async function runCliAgent<Result>(
           timeoutMs: cli.timeoutMs,
           signal: controller.signal,
           onOutput: (chunk, stream) => {
-            if (stream === "stdout") parser.feed(chunk);
+            if (stream !== "stdout") return;
+            streamed = true;
+            parser.feed(chunk);
           },
         },
       );
+      // A sandbox provider that cannot stream (Fly Machines) hands the output over at the end.
+      if (!streamed && exec.stdout) parser.feed(exec.stdout);
       const output = parser.end();
       await reporting;
       return {

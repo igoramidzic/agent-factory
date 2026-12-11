@@ -71,15 +71,16 @@ log.info(
     agent: cli
       ? { engine: "cli", cli: cli.name, model: cli.model ?? "the CLI's default" }
       : { engine: "api", author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL },
-    sandbox: { runtime: env.AF_SANDBOX_RUNTIME, image: env.AF_SANDBOX_IMAGE },
+    sandbox: sandboxes.id,
   },
   "worker started",
 );
 
-// On Ctrl-C or a stop signal, running tasks are interrupted (an agent CLI's work so
-// far is saved with its task), their sandboxes destroyed and the tasks put back in
-// the queue for the next start. If something hangs, exit anyway: lease recovery
-// and the sandbox sweep cover what is left.
+// Fly stops a Machine with kill_signal (SIGTERM, fly.toml) and kills it kill_timeout
+// later; locally the same happens on Ctrl-C. Running tasks are interrupted (an
+// agent CLI's work so far is saved with its task), their sandboxes destroyed and
+// the tasks put back in the queue well within that. If something hangs, exit
+// anyway: lease recovery and the sandbox sweep cover what is left.
 const SHUTDOWN_DEADLINE_MS = 40_000;
 let stopping = false;
 const shutdown = async (signal: string) => {

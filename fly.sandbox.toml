@@ -1,0 +1,10 @@
+# Only for building the default sandbox image into the sandbox app's registry.
+# Nothing is deployed from this file: sandboxes are Machines the worker creates.
+#
+#   fly deploy -c fly.sandbox.toml --build-only --push --image-label toolchain-2
+#
+# Then point AF_SANDBOX_IMAGE in fly.toml at the new label and deploy. See docs/fly.md.
+app = "agent-factory-sandboxes"
+
+[build]
+  dockerfile = "deploy/docker/sandbox.Dockerfile"
