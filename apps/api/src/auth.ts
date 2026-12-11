@@ -49,6 +49,17 @@ export interface LocalIdentity {
   displayName: string;
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** True for a Host or Origin header value that names this machine. */
+function isLoopback(value: string): boolean {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(value.includes("://") ? value : `http://${value}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Every request is the one local user, who is created on first use and may use
  * every TLA in the catalog. A user of that email already in the catalog file is
@@ -79,7 +90,12 @@ export function createLocalAuth(
   };
   return {
     id: "local",
-    async authenticate() {
+    async authenticate(headers) {
+      // No credentials are asked for, so the request must have been addressed to
+      // this machine by name, and not sent by a page from somewhere else: a web
+      // page elsewhere can point its own host name at 127.0.0.1.
+      if (headers.host !== undefined && !isLoopback(headers.host)) return null;
+      if (headers.origin !== undefined && !isLoopback(headers.origin)) return null;
       principal ??= resolve();
       try {
         return await principal;

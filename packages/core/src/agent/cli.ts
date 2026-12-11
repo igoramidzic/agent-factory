@@ -579,6 +579,13 @@ export async function runCliAgent<Result>(
     output: CliOutputSummary;
     steered: boolean;
   }> => {
+    // The prompt travels as one command-line argument, which has a size limit. A
+    // longer one (a long brief plus the requester's messages) is read from a file.
+    if (Buffer.byteLength(prompt) > MAX_INLINE_PROMPT_BYTES) {
+      const messageFile = `${dir}/message-${turns + 1}.md`;
+      await sandbox.writeFile(messageFile, prompt);
+      prompt = `Read the file ${messageFile} from start to end (in parts, if your tool shows only part of a long file) and do exactly what it says.`;
+    }
     await sandbox.writeFile(promptFile, prompt);
     await sandbox.exec(`rm -f ${shellQuote(resultFile)}`);
     const resuming = session !== null && cli.resumeCommand !== undefined;

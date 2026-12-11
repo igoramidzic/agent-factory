@@ -387,8 +387,10 @@ export function TaskPage() {
               {data.turns > 1 && <Fact label="Turns">{data.turns}</Fact>}
               <Fact label="Tool calls">{feed.activity.toolCalls}</Fact>
               {(result?.kind === "pull_request" || result?.kind === "branch") && (
-                <Fact label="Branch" wrap>
-                  <span className="font-mono select-all">{result.branch}</span>
+                <Fact label="Branch" wrap={result.kind === "branch"}>
+                  <span className={cn("font-mono", result.kind === "branch" && "select-all")}>
+                    {result.branch}
+                  </span>
                 </Fact>
               )}
               {result?.kind === "branch" && result.commit && (

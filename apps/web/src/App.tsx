@@ -107,11 +107,16 @@ function Signed({
   );
 }
 
+function servedFromThisMachine(): boolean {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+}
+
 export function App() {
   const [token, setToken] = useState(readToken);
   const [notice, setNotice] = useState<string | null>(null);
-  // Without a token the API is asked once whether it wants one at all.
-  const [mustSignIn, setMustSignIn] = useState(false);
+  // A factory on this machine may need no sign-in: without a token it is asked
+  // once whether it wants one. Anywhere else, no token means the sign-in page.
+  const [mustSignIn, setMustSignIn] = useState(() => !servedFromThisMachine());
 
   const signedIn = useCallback((value: string) => {
     writeToken(value);

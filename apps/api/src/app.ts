@@ -220,7 +220,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(
     async (api) => {
       api.addHook("onRequest", async (request) => {
-        const principal = await auth.authenticate({ authorization: request.headers.authorization });
+        const principal = await auth.authenticate({
+          authorization: request.headers.authorization,
+          host: request.headers.host,
+          origin: request.headers.origin,
+        });
         if (!principal) throw new HttpError(401, "unauthorized", "Missing or invalid API token.");
         principals.set(request, principal);
       });

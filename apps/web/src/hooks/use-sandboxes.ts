@@ -19,6 +19,10 @@ export function useSandboxes() {
     queryFn: () => client.listSandboxes(),
     retry: (failures, error) => !containersUnavailable(error) && failures < 1,
     refetchInterval: (query) => (containersUnavailable(query.state.error) ? false : REFRESH_MS),
+    // "Not here" is asked once per page load, not again on every visit and focus.
+    refetchOnMount: (query) => !containersUnavailable(query.state.error),
+    refetchOnWindowFocus: (query) => !containersUnavailable(query.state.error),
+    refetchOnReconnect: (query) => !containersUnavailable(query.state.error),
   });
 }
 

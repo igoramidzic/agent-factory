@@ -71,8 +71,8 @@ import type { Sandbox, SandboxProvider } from "../ports/sandbox";
 import type { CloneAccess, PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
 import type { PipelineStore, UserMessage } from "../ports/store";
 import {
-  AUTHOR_SYSTEM,
-  REVIEWER_SYSTEM,
+  authorSystem,
+  reviewerSystem,
   buildAuthorPrompt,
   buildResumePrompt,
   buildReviewerPrompt,
@@ -763,7 +763,7 @@ class TaskRun {
           model: this.models().languageModel(
             tla.settings.authorModel ?? this.deps.config.authorModel,
           ),
-          system: AUTHOR_SYSTEM,
+          system: authorSystem(this.scm(repo).opensPullRequests),
           prompt: resumed
             ? buildResumePrompt({ directive, steering: unread.map((entry) => entry.text) })
             : buildAuthorPrompt({
@@ -827,7 +827,7 @@ class TaskRun {
           cli,
           sandbox,
           model: tla.settings.authorModel,
-          system: AUTHOR_SYSTEM,
+          system: authorSystem(this.scm(repo).opensPullRequests),
           prompt: buildAuthorPrompt({
             task: this.task.prompt,
             repo,
@@ -872,6 +872,8 @@ class TaskRun {
     let run: AgentOutcome<AuthorSubmission>;
     if (this.deps.cli) {
       run = await attemptCli(this.deps.cli);
+      this.addUsage(run.usage);
+      await this.addAgentTiming("author", run);
     } else {
       // The author keeps one conversation for the whole task: across fix passes,
       // review rounds and the requester's follow-ups, on whichever worker runs it.
@@ -894,12 +896,12 @@ class TaskRun {
         );
         looped = await attempt([]);
       }
+      this.addUsage(looped.usage);
+      await this.addAgentTiming("author", looped);
       await this.deps.store.saveTranscript(this.task.id, "author", looped.messages);
       await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
       run = looped;
     }
-    this.addUsage(run.usage);
-    await this.addAgentTiming("author", run);
     for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
     const submission = run.result;
 
@@ -1173,7 +1175,7 @@ class TaskRun {
           cli: this.deps.cli,
           sandbox,
           model: tla.settings.reviewerModel,
-          system: REVIEWER_SYSTEM,
+          system: reviewerSystem(this.scm(repo).opensPullRequests),
           prompt,
           finish: submitReview,
           normalize: normalizeReviewSubmission,
@@ -1185,7 +1187,7 @@ class TaskRun {
           model: this.models().languageModel(
             tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
           ),
-          system: REVIEWER_SYSTEM,
+          system: reviewerSystem(this.scm(repo).opensPullRequests),
           prompt,
           tools: reviewerTools(sandbox),
           finish: submitReview,
@@ -1771,7 +1773,9 @@ class TaskRun {
       `refs/remotes/origin/${target.branch}`,
     );
     if (!merge) {
-      await this.log(`Branch ${target.branch} no longer exists, so this turn starts a new branch.`);
+      await this.log(
+        `Branch ${target.branch} no longer exists, so this turn starts a new branch${target.number === null ? "" : " and pull request"}.`,
+      );
       this.dropTarget();
       await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
       this.state.checkpointTurn = this.state.turn;

@@ -547,6 +547,18 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     expect(await status(client.listSandboxes())).toBe(404);
   });
 
+  it("answers only requests addressed to this machine, from pages on this machine", async () => {
+    const me = (headers: Record<string, string>) =>
+      app.inject({ method: "GET", url: "/v1/me", headers }).then((response) => response.statusCode);
+    expect(await me({ host: "127.0.0.1:8080" })).toBe(200);
+    expect(await me({ host: "localhost:8080", origin: "http://localhost:5173" })).toBe(200);
+    expect(await me({ host: "[::1]:8080" })).toBe(200);
+    // A page elsewhere that points its own name at 127.0.0.1, or calls across origins.
+    expect(await me({ host: "factory.example.com:8080" })).toBe(401);
+    expect(await me({ host: "127.0.0.1:8080", origin: "https://example.com" })).toBe(401);
+    expect(await me({ host: "127.0.0.1:8080", origin: "null" })).toBe(401);
+  });
+
   it("keeps a catalog user of the same email as written, and makes it an admin", async () => {
     const auth = createLocalAuth(db.store, { email: "ADA@example.com", displayName: "Someone" });
     const principal = await auth.authenticate({});

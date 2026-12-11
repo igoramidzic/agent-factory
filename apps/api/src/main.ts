@@ -100,8 +100,9 @@ if (env.AF_AUTO_MIGRATE) {
   if (applied.length > 0) app.log.info({ applied }, "applied migrations");
   await syncCatalog();
 
-  // Adding a repository is an edit to the catalog file: pick it up without a restart.
-  const path = resolveConfigPath(env.AF_CONFIG_PATH);
+  // On one machine, adding a repository is an edit to the catalog file: pick it up
+  // without a restart. A deployment reads the catalog at start, as it always has.
+  const path = local ? resolveConfigPath(env.AF_CONFIG_PATH) : null;
   try {
     if (path) {
       let pending: NodeJS.Timeout | undefined;

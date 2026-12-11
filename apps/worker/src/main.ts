@@ -68,9 +68,9 @@ log.info(
   {
     workerId,
     concurrency: env.AF_WORKER_CONCURRENCY,
-    agent: cli
-      ? { engine: "cli", cli: cli.name, model: cli.model ?? "the CLI's default" }
-      : { engine: "api", author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL },
+    ...(cli
+      ? { agent: { cli: cli.name, model: cli.model ?? "the CLI's default" } }
+      : { models: { author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL } }),
     sandbox: sandboxes.id,
   },
   "worker started",
