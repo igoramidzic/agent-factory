@@ -31,6 +31,20 @@ A service where engineers hand coding tasks to background agents. A task is a se
             +--------------------------------------------+
 ```
 
+## Two ways to run it
+
+The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of defaults; every setting can still be set on its own.
+
+|                | `AF_PROFILE=cloud` (the default, and what is deployed)   | `AF_PROFILE=local`                                       |
+| -------------- | -------------------------------------------------------- | -------------------------------------------------------- |
+| The agent      | A model loop in the worker, calling a model API          | An agent CLI (Antigravity by default) inside the sandbox |
+| Sandboxes      | Docker containers, or Fly Machines                       | Podman (or Docker) containers on this machine            |
+| Sign-in        | API tokens, GitHub sign-in                               | None: the API listens on this machine only               |
+| Source control | GitHub: opens pull requests                              | Plain git with your own credentials: pushes a branch     |
+| Start it       | [Local setup](#local-setup) below, or [Fly](docs/fly.md) | `pnpm dev`: see [docs/local.md](docs/local.md)           |
+
+With no `AF_PROFILE` set, nothing changes from before profiles existed. Source control is chosen per TLA in the catalog (`scmProvider: github` or `git`), so one factory can do both at once.
+
 Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
 
 Background reading: [research](docs/research.md), [decision log](docs/decisions.md), [GCP migration](docs/gcp-migration.md).
@@ -50,12 +64,17 @@ To let other people use a deployment without you adding each one by hand (sign i
 | `packages/db`             | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                      |
 | `packages/client`         | Typed client for the public API, shared by the CLI and the MCP server.                                                          |
 | `packages/scm-github`     | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                      |
+| `packages/scm-git`        | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                            |
 | `packages/sandbox-docker` | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                            |
 | `packages/sandbox-fly`    | Sandbox port on Fly Machines: one microVM per sandbox, through the Machines API.                                                |
 | `config/`                 | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                |
 | `deploy/docker/`          | One Dockerfile with `api`, `worker` and `worker-docker` targets. `fly.toml` at the root deploys it to Fly.io.                   |
+| `deploy/sandbox/`         | The sandbox image for the agent CLI engine: a base image plus the CLI, and extra root certificates.                             |
+| `scripts/dev.mjs`         | `pnpm dev`: PostgreSQL, the sandbox image, API, worker and web app in one terminal. `pnpm dev:stop`, `pnpm sandbox:build`.      |
 
 ## Local setup
+
+This is the `cloud` profile on your own machine: GitHub and a model API, with Docker for the sandboxes. For the `local` profile (no GitHub, no model API key in the worker) see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
 
 Prerequisites:
 
@@ -249,7 +268,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 
 ### Environment variables: infrastructure, secrets, limits
 
-`.env.example` lists all of them with their defaults. Locally they come from `.env` (the nearest one above the working directory); variables already set in the environment win, so in a deployed environment the file is not needed.
+`.env.example` lists all of them with their defaults (`.env.local.example` for the local profile). `AF_PROFILE` chooses the defaults a few of them start from; see [Two ways to run it](#two-ways-to-run-it). Locally they come from `.env` (the nearest one above the working directory); variables already set in the environment win, so in a deployed environment the file is not needed.
 
 | Variable                                                     | Default                                         | Meaning                                                                                                                                                          |
 | ------------------------------------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -308,9 +327,9 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. A **Pong** page is there for the wait: play the computer or a second person at the same keyboard. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
+`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. A **Pong** page is there for the wait: play the computer or a second person at the same keyboard. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
 
-**Signing in.** With sign-in configured ([production.md](docs/production.md)), "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
+**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with sign-in configured ([production.md](docs/production.md)), "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
 **Locally**, next to a running API:
 
@@ -350,7 +369,7 @@ The order of precedence is: `setup`/`verify` in the catalog, then this file, the
 ## Security model
 
 - The SCM write credential never enters a sandbox. The worker reads the changed files out of the container and publishes the branch through the SCM API.
-- The model key never enters a sandbox. The agent loop runs in the worker; the container only executes the tool calls.
+- The model key never enters a sandbox. The agent loop runs in the worker; the container only executes the tool calls. (With `AF_AGENT_ENGINE=cli` the agent CLI runs in the sandbox and holds its own credentials there: see [docs/local.md](docs/local.md).)
 - The clone credential is passed only in the environment of the single `git clone` command, not written to the container's git config. Git hooks are disabled in the workspace.
 - The verification plan comes from the base commit, and the pipeline runs the checks itself rather than trusting the agent's account of them.
 - Sandboxes are ephemeral: one container per run, destroyed when the run ends or waits on a human.

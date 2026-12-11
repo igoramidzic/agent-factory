@@ -9,6 +9,7 @@ import {
   renderQuestion,
   renderTaskDetail,
   renderTaskList,
+  resolveConnection,
   resolveCredentials,
   writeConfigFile,
   isTerminalStatus,
@@ -96,7 +97,18 @@ export async function deleteStopped(
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
 async function connect(): Promise<AgentFactoryClient> {
-  return createClient(await resolveCredentials());
+  return createClient(await resolveConnection());
+}
+
+/** A factory on this machine with no sign-in answers without a token. */
+async function withoutSignIn(baseUrl: string): Promise<AgentFactoryClient | null> {
+  const client = createClient({ baseUrl });
+  try {
+    await client.me();
+    return client;
+  } catch {
+    return null;
+  }
 }
 
 async function readStdin(): Promise<string> {
@@ -166,6 +178,8 @@ async function connectOrSignIn(term: Terminal): Promise<AgentFactoryClient | nul
       term.out("Your saved login no longer works.");
     }
   } else {
+    const local = await withoutSignIn(baseUrl);
+    if (local) return local;
     term.out(term.ctx.style.bold("Welcome to Agent Factory."));
     term.out("You are not signed in yet.");
   }

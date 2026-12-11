@@ -118,6 +118,14 @@ export type TaskResult =
       draft: boolean;
       reviewerRequested: string | null;
     }
+  /** The change was pushed to a branch; the source-control adapter opens no pull requests. */
+  | {
+      kind: "branch";
+      branch: string;
+      commit: string;
+      /** Where to open a merge or pull request for it, when the remote said. */
+      url: string | null;
+    }
   | { kind: "patch"; reason: string }
   | { kind: "no_changes"; reason: string };
 
@@ -191,6 +199,8 @@ export const EVENT_TYPES = [
   "pr.opened",
   /** A follow-up turn added a commit to the task's existing pull request. */
   "pr.updated",
+  /** The change was pushed to a branch, on a remote where the factory opens no pull request. */
+  "branch.pushed",
   "task.completed",
   "task.failed",
   "task.cancelled",

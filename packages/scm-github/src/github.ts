@@ -444,6 +444,7 @@ export function createGitHubScm(options: GitHubScmOptions): ScmProvider {
   return {
     id: "github",
     canWrite,
+    opensPullRequests: true,
 
     async getRepo(slug): Promise<RepoInfo> {
       const repo = parseSlug(slug);

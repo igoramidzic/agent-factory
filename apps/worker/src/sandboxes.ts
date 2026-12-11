@@ -19,6 +19,8 @@ export function labelledByWorker(provider: SandboxProvider, workerId: string): S
     create: (spec) =>
       provider.create({ ...spec, labels: { ...spec.labels, [WORKER_LABEL]: workerId } }),
     cleanup: (olderThanMs, abandoned) => provider.cleanup(olderThanMs, abandoned),
+    ...(provider.list ? { list: () => provider.list?.() ?? Promise.resolve([]) } : {}),
+    ...(provider.remove ? { remove: (id) => provider.remove?.(id) ?? Promise.resolve(false) } : {}),
   };
 }
 

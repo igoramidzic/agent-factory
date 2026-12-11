@@ -13,6 +13,10 @@ import { shellQuote, tail } from "./shell";
 
 // Inside .git: private to this workspace, never part of the tree, untouched by `git clean`.
 const PATCH_FILE = ".git/agent-factory.patch";
+const PROGRESS_PATCH_FILE = ".git/agent-factory.progress.patch";
+const SCRATCH_INDEX = ".git/agent-factory.index";
+// Outside the (still empty) work directory, which the clone must find empty.
+const BUNDLE_FILE = "/tmp/agent-factory-clone.bundle";
 export const MAX_PATCH_BYTES = 20 * 1024 * 1024;
 
 export class WorkspaceError extends Error {
@@ -49,10 +53,23 @@ export async function cloneRepository(
       env[`GIT_CONFIG_VALUE_${index}`] = `${name}: ${value}`;
     });
   }
-  const clone = await sandbox.exec(`git clone --quiet --no-tags ${shellQuote(access.url)} .`, {
-    env,
-    timeoutMs: 15 * 60_000,
-  });
+  let clone;
+  if (access.bundle) {
+    // The repository arrives as bytes: this sandbox needs neither a route to the
+    // code host nor a credential for it. The remote is renamed to the real URL
+    // afterwards, for anything that reads it; nothing here can fetch from it.
+    const bundle = await access.bundle();
+    await sandbox.writeFile(BUNDLE_FILE, bundle);
+    clone = await sandbox.exec(
+      `git clone --quiet --no-tags ${BUNDLE_FILE} . && git remote set-url origin ${shellQuote(access.url)}; status=$?; rm -f ${BUNDLE_FILE}; exit $status`,
+      { env, timeoutMs: 15 * 60_000 },
+    );
+  } else {
+    clone = await sandbox.exec(`git clone --quiet --no-tags ${shellQuote(access.url)} .`, {
+      env,
+      timeoutMs: 15 * 60_000,
+    });
+  }
   if (clone.exitCode !== 0) {
     throw new WorkspaceError(`Clone failed: ${tail(clone.stderr.trim(), 2000)}`);
   }
@@ -68,14 +85,27 @@ export async function cloneRepository(
   );
 }
 
-/** Stage everything and return the change as a binary patch against `baseSha`. */
-export async function captureDiff(sandbox: Sandbox, baseSha: string): Promise<string> {
+/**
+ * Stage everything and return the change as a binary patch against `baseSha`.
+ *
+ * `scratchIndex`: stage into a copy of the index, for a snapshot taken while an
+ * agent is at work in the tree. Its own git commands then never meet a locked index.
+ */
+export async function captureDiff(
+  sandbox: Sandbox,
+  baseSha: string,
+  options: { scratchIndex?: boolean } = {},
+): Promise<string> {
+  const file = options.scratchIndex ? PROGRESS_PATCH_FILE : PATCH_FILE;
+  const diff = `git add -A . && git diff --cached --binary --full-index --no-color ${shellQuote(baseSha)} > ${file}`;
   await git(
     sandbox,
-    `git add -A . && git diff --cached --binary --full-index --no-color ${shellQuote(baseSha)} > ${PATCH_FILE}`,
+    options.scratchIndex
+      ? `cp .git/index ${SCRATCH_INDEX} 2>/dev/null; export GIT_INDEX_FILE=${SCRATCH_INDEX}; ${diff}; status=$?; rm -f ${SCRATCH_INDEX}; exit $status`
+      : diff,
     "Capturing the change",
   );
-  const bytes = await sandbox.readFile(PATCH_FILE);
+  const bytes = await sandbox.readFile(file);
   if (bytes.byteLength > MAX_PATCH_BYTES) {
     throw new WorkspaceError(
       `The change is ${Math.round(bytes.byteLength / 1024 / 1024)} MB, over the ${MAX_PATCH_BYTES / 1024 / 1024} MB limit.`,

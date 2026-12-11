@@ -52,6 +52,8 @@ export interface RunOptions {
   env?: Record<string, string>;
   stdin?: string | Uint8Array;
   maxOutputBytes?: number;
+  /** Called with each chunk as it arrives, before it is buffered. */
+  onOutput?: (chunk: Buffer, stream: "stdout" | "stderr") => void;
   signal?: AbortSignal;
   /** Called once if the process is being cut short (timeout or abort), before it is killed. */
   onInterrupt?: () => Promise<void>;
@@ -91,8 +93,21 @@ export function run(
     const child = spawn(command, args, { ...process.env, ...options.env });
     const out = new TailBuffer(cap);
     const err = new TailBuffer(cap);
-    child.stdout?.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
+    const watch = (chunk: Buffer, stream: "stdout" | "stderr"): void => {
+      try {
+        options.onOutput?.(chunk, stream);
+      } catch {
+        // A listener's failure must not lose the command's output.
+      }
+    };
+    child.stdout?.on("data", (chunk: Buffer) => {
+      watch(chunk, "stdout");
+      out.push(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      watch(chunk, "stderr");
+      err.push(chunk);
+    });
 
     let timedOut = false;
     let aborted = false;

@@ -7,5 +7,9 @@ import type { Principal } from "../domain";
 export interface AuthProvider {
   readonly id: string;
   /** Returns null when the credentials are missing or invalid. */
-  authenticate(headers: { authorization?: string | undefined }): Promise<Principal | null>;
+  authenticate(headers: {
+    authorization?: string | undefined;
+    host?: string | undefined;
+    origin?: string | undefined;
+  }): Promise<Principal | null>;
 }

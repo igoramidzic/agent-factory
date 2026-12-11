@@ -46,6 +46,12 @@ export const taskResultSchema = z.discriminatedUnion("kind", [
     draft: z.boolean(),
     reviewerRequested: z.string().nullable(),
   }),
+  z.object({
+    kind: z.literal("branch"),
+    branch: z.string(),
+    commit: z.string(),
+    url: z.string().nullable(),
+  }),
   z.object({ kind: z.literal("patch"), reason: z.string() }),
   z.object({ kind: z.literal("no_changes"), reason: z.string() }),
 ]);
@@ -158,6 +164,30 @@ export const catalogResponseSchema = z.object({
 });
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;
 
+/** A sandbox container on the machine the factory runs on. */
+export const sandboxSchema = z.object({
+  /** The container's name. */
+  id: z.string(),
+  image: z.string(),
+  /** The runtime's word for its state: `running`, `exited`, ... */
+  status: z.string(),
+  createdAt: z.string().nullable(),
+  /** The task it serves, when the caller may see that task. */
+  task: z.object({ id: z.string(), title: z.string(), status: taskSchema.shape.status }).nullable(),
+  /** Null when the runtime could not say. */
+  cpuPercent: z.number().nullable(),
+  memUsedMb: z.number().nullable(),
+  memLimitMb: z.number().nullable(),
+});
+export type SandboxDto = z.infer<typeof sandboxSchema>;
+
+export const sandboxesResponseSchema = z.object({
+  /** The container CLI in use: `podman` or `docker`. */
+  runtime: z.string(),
+  sandboxes: z.array(sandboxSchema),
+});
+export type SandboxesResponse = z.infer<typeof sandboxesResponseSchema>;
+
 // ---------------------------------------------------------------------------
 // Sign-in and connected accounts
 // ---------------------------------------------------------------------------
@@ -209,7 +239,7 @@ export const errorResponseSchema = z.object({
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 
 /**
- * Routes (all under /v1, all requiring `Authorization: Bearer <token>`):
+ * Routes (all under /v1; with token auth they require `Authorization: Bearer <token>`):
  *
  *   GET  /me                      -> MeResponse
  *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
@@ -221,16 +251,20 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    Each SSE message: `id: <seq>`, `event: <type>`, `data: <EventDto JSON>`.
  *                                    A `: ping` comment is sent every 15 s.
  *   POST /tasks/:id/reply         -> TaskDetailDto        body: ReplyRequest
- *   POST /tasks/:id/messages      -> TaskDetailDto        body: SendMessageRequest. Continues a
- *                                    task that has stopped (completed, failed, cancelled): the
- *                                    agent picks the conversation up again on the same branch and
- *                                    pull request. 409 while the task is queued, running or
- *                                    waiting for an answer (answer with /reply instead).
+ *   POST /tasks/:id/messages      -> TaskDetailDto        body: SendMessageRequest. On a task
+ *                                    that has stopped (completed, failed, cancelled): a follow-up,
+ *                                    the agent picks the conversation up again on the same
+ *                                    branch. On a queued or running task: steering, the agent is
+ *                                    given the message in the middle of its work. 409 while the
+ *                                    task waits for an answer (answer with /reply instead).
  *   POST /tasks/:id/cancel        -> TaskDetailDto
  *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
  *                                    while it is running (cancel it first). Pull requests and
  *                                    branches it opened are not touched.
- *
+ *   GET  /sandboxes               -> SandboxesResponse    the factory's containers. 404 where its
+ *                                    sandboxes are not containers the API can see
+ *   DELETE /sandboxes/:id         -> { ok: true }         kills the container; a task still
+ *                                    running in it is cancelled
  *   GET  /connections             -> ConnectionsResponse  the caller's source-control accounts
  *   POST /connections/:provider/sync -> ConnectionDto     re-read which repositories the caller
  *                                    has given the factory. 409 `reauth_required` when the
@@ -261,4 +295,6 @@ export const ROUTES = {
   authLogout: "/auth/logout",
   connections: "/connections",
   connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,
+  sandboxes: "/sandboxes",
+  sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;

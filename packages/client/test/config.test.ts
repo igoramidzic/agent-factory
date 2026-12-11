@@ -2,7 +2,13 @@ import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_API_URL, resolveConfig, resolveCredentials, writeConfigFile } from "../src";
+import {
+  DEFAULT_API_URL,
+  resolveConfig,
+  resolveConnection,
+  resolveCredentials,
+  writeConfigFile,
+} from "../src";
 
 async function tempConfig() {
   const dir = await mkdtemp(path.join(tmpdir(), "af-config-"));
@@ -49,5 +55,49 @@ describe("config", () => {
     await expect(
       resolveCredentials({ configPath: "/nonexistent/x.json", env: {} }),
     ).rejects.toThrow(/af login/);
+  });
+
+  describe("resolveConnection", () => {
+    const answering =
+      (status: number, body: unknown): typeof fetch =>
+      () =>
+        Promise.resolve(
+          new Response(JSON.stringify(body), {
+            status,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+    const me = {
+      user: { id: "u1", email: "dev@example.com", displayName: "Dev", isAdmin: true },
+    };
+    const nothingSaved = { configPath: "/nonexistent/x.json", env: {} };
+
+    it("uses a saved token without asking the API anything", async () => {
+      const fetch = (() => Promise.reject(new Error("not called"))) as typeof globalThis.fetch;
+      expect(
+        await resolveConnection({ ...nothingSaved, env: { AF_API_TOKEN: "tok" }, fetch }),
+      ).toEqual({ baseUrl: DEFAULT_API_URL, token: "tok" });
+    });
+
+    it("connects without a token to an API that asks for none", async () => {
+      expect(await resolveConnection({ ...nothingSaved, fetch: answering(200, me) })).toEqual({
+        baseUrl: DEFAULT_API_URL,
+        token: undefined,
+      });
+    });
+
+    it("explains how to log in when the API wants a token", async () => {
+      const refused = answering(401, { error: { code: "unauthorized", message: "no" } });
+      await expect(resolveConnection({ ...nothingSaved, fetch: refused })).rejects.toThrow(
+        /af login/,
+      );
+    });
+
+    it("says so when nothing answers", async () => {
+      const down = (() => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+      await expect(resolveConnection({ ...nothingSaved, fetch: down })).rejects.toThrow(
+        /nothing answers at/,
+      );
+    });
   });
 });

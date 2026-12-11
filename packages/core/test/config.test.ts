@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { PROFILES, loadEnv, parseFactoryConfig } from "../src/config";
+
+describe("profiles", () => {
+  it("defaults to the cloud setup: tokens, the model API, GitHub", () => {
+    const env = loadEnv({});
+    expect(env).toMatchObject({
+      AF_PROFILE: "cloud",
+      AF_AUTH_PROVIDER: "token",
+      AF_AGENT_ENGINE: "api",
+      AF_SANDBOX_PROVIDER: "docker",
+      AF_SANDBOX_RUNTIME: "docker",
+      AF_SANDBOX_IMAGE: "node:24-bookworm",
+    });
+    expect(PROFILES.cloud).toEqual({});
+  });
+
+  it("the local profile runs an agent CLI in Podman with no sign-in", () => {
+    expect(loadEnv({ AF_PROFILE: "local" })).toMatchObject({
+      AF_PROFILE: "local",
+      AF_AUTH_PROVIDER: "local",
+      AF_AGENT_ENGINE: "cli",
+      AF_SANDBOX_PROVIDER: "docker",
+      AF_SANDBOX_RUNTIME: "podman",
+      AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
+    });
+  });
+
+  it("a variable set by hand wins over the profile", () => {
+    const env = loadEnv({
+      AF_PROFILE: "local",
+      AF_SANDBOX_RUNTIME: "docker",
+      AF_AGENT_ENGINE: "api",
+    });
+    expect(env.AF_SANDBOX_RUNTIME).toBe("docker");
+    expect(env.AF_AGENT_ENGINE).toBe("api");
+    expect(env.AF_AUTH_PROVIDER).toBe("local");
+  });
+
+  it("an empty variable counts as unset", () => {
+    expect(loadEnv({ AF_PROFILE: "", AF_AUTH_PROVIDER: "" }).AF_AUTH_PROVIDER).toBe("token");
+    expect(loadEnv({ AF_PROFILE: "local", AF_AUTH_PROVIDER: "" }).AF_AUTH_PROVIDER).toBe("local");
+  });
+
+  it("refuses a profile it does not know", () => {
+    expect(() => loadEnv({ AF_PROFILE: "laptop" })).toThrow();
+  });
+});
+
+describe("catalog", () => {
+  const catalog = (extra = "") =>
+    parseFactoryConfig(
+      `${extra}tlas:\n  - key: APP\n    name: App\n    repos:\n      - name: app\n        slug: acme/app\n  - key: KEY\n    name: Key\n    scmProvider: git\n`,
+    );
+
+  it("puts TLAs on GitHub unless the catalog says otherwise", () => {
+    expect(catalog().defaults.scmProvider).toBe("github");
+    expect(catalog().tlas[0]?.scmProvider).toBeUndefined();
+  });
+
+  it("lets one TLA push plain git branches while the others open pull requests", () => {
+    expect(catalog().tlas[1]?.scmProvider).toBe("git");
+  });
+
+  it("can put every TLA on plain git", () => {
+    expect(catalog("defaults:\n  scmProvider: git\n").defaults.scmProvider).toBe("git");
+  });
+});

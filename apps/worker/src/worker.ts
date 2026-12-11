@@ -5,9 +5,15 @@
  * dies is covered by lease expiry.
  */
 
-import { CANCEL_REASON, errorMessage, type RunOutcome, type TaskStore } from "@af/core";
+import {
+  CANCEL_REASON,
+  SHUTDOWN_REASON,
+  errorMessage,
+  type RunOutcome,
+  type TaskStore,
+} from "@af/core";
 
-export const SHUTDOWN_REASON = "shutdown";
+export { SHUTDOWN_REASON };
 export const LEASE_LOST_REASON = "lease_lost";
 
 export interface WorkerLogger {

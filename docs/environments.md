@@ -2,6 +2,8 @@
 
 A task's commands (dependency installs, the agent's own commands, the checks) run in a sandbox. The repository decides what is in that sandbox, using files that repositories already have. Nobody edits the factory to add a language.
 
+This page describes the model loop engine (`AF_AGENT_ENGINE=api`, the default). With the agent CLI engine (`AF_AGENT_ENGINE=cli`, the `local` profile) the agent itself is part of the image, so every task runs in `AF_SANDBOX_IMAGE`, or in a `sandboxImage` from the catalog that also contains the agent; a repository's image, Dockerfile, dev container and version files are not used, and its `setup` and `verify` commands are. That image is built by `pnpm sandbox:build` from `deploy/sandbox/Containerfile` on any Debian or Ubuntu base (`AF_SANDBOX_BASE_IMAGE`), including the toolchains image below. See [local.md](local.md).
+
 ## How the environment is chosen
 
 The factory reads the base commit, never the change, so a change cannot pick the environment it is judged in. The first of these that applies wins:

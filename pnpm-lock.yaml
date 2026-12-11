@@ -208,6 +208,12 @@ importers:
       '@af/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@af/sandbox-docker':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-docker
+      '@af/scm-git':
+        specifier: workspace:*
+        version: link:../../packages/scm-git
       '@af/scm-github':
         specifier: workspace:*
         version: link:../../packages/scm-github
@@ -342,6 +348,9 @@ importers:
       '@af/sandbox-fly':
         specifier: workspace:*
         version: link:../../packages/sandbox-fly
+      '@af/scm-git':
+        specifier: workspace:*
+        version: link:../../packages/scm-git
       '@af/scm-github':
         specifier: workspace:*
         version: link:../../packages/scm-github
@@ -418,6 +427,12 @@ importers:
         version: link:../core
 
   packages/sandbox-fly:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/scm-git:
     dependencies:
       '@af/core':
         specifier: workspace:*

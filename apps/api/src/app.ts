@@ -27,6 +27,9 @@ import {
   type ListTasksResponse,
   type MeResponse,
   type Principal,
+  type SandboxDto,
+  type SandboxProvider,
+  type SandboxesResponse,
   type Task,
   type TaskDetailDto,
   type TaskStatus,
@@ -47,6 +50,11 @@ export interface AppOptions {
   accounts?: Accounts;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
+  /**
+   * The sandboxes on this machine, for the routes that list and kill them. Absent
+   * (the sandboxes are not containers here): those routes answer 404.
+   */
+  sandboxes?: { provider: Pick<SandboxProvider, "list" | "remove">; runtime: string };
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;
@@ -55,6 +63,10 @@ export interface AppOptions {
 const STREAM_BATCH = 500;
 const TITLE_LENGTH = 80;
 const idParams = z.object({ id: z.uuid() });
+const sandboxParams = z.object({ id: z.string().min(1).max(200) });
+/** Set by the pipeline on every sandbox it creates. */
+const TASK_LABEL = "agent-factory.task";
+const ACTIVE: readonly string[] = ["queued", "running", "awaiting_input"];
 
 function titleOf(prompt: string): string {
   const firstLine = prompt.trim().split("\n", 1)[0]!.trim();
@@ -208,7 +220,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(
     async (api) => {
       api.addHook("onRequest", async (request) => {
-        const principal = await auth.authenticate({ authorization: request.headers.authorization });
+        const principal = await auth.authenticate({
+          authorization: request.headers.authorization,
+          host: request.headers.host,
+          origin: request.headers.origin,
+        });
         if (!principal) throw new HttpError(401, "unauthorized", "Missing or invalid API token.");
         principals.set(request, principal);
       });
@@ -427,6 +443,63 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.delete("/tasks/:id", async (request) => {
         const task = await ownTask(request);
         await store.deleteTask(task.id);
+        return { ok: true as const };
+      });
+
+      // The containers behind the tasks. A person sees the sandboxes of their own
+      // tasks; an admin (the local user always is one) sees every one, including
+      // those no task claims any more.
+      const visibleSandboxes = async (request: FastifyRequest) => {
+        const sandboxes = options.sandboxes;
+        if (!sandboxes?.provider.list) throw new HttpError(404, "not_found", "Not found.");
+        const principal = principalOf(request);
+        const listed = await sandboxes.provider.list().catch((error: unknown) => {
+          throw new HttpError(
+            503,
+            "sandbox_runtime_unavailable",
+            `Could not ask ${sandboxes.runtime} for its containers: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+        const visible: { info: (typeof listed)[number]; task: Task | null }[] = [];
+        for (const info of listed) {
+          const taskId = info.labels[TASK_LABEL];
+          const task =
+            taskId && idParams.safeParse({ id: taskId }).success
+              ? await store.getTaskForUser(taskId, principal.userId)
+              : null;
+          if (task || principal.isAdmin) visible.push({ info, task });
+        }
+        return { runtime: sandboxes.runtime, visible };
+      };
+
+      api.get("/sandboxes", async (request): Promise<SandboxesResponse> => {
+        const { runtime, visible } = await visibleSandboxes(request);
+        return {
+          runtime,
+          sandboxes: visible.map(({ info, task }): SandboxDto => ({
+            id: info.id,
+            image: info.image,
+            status: info.status,
+            createdAt: info.createdAt?.toISOString() ?? null,
+            task: task ? { id: task.id, title: task.title, status: task.status } : null,
+            cpuPercent: info.cpuPercent,
+            memUsedMb: info.memUsedMb,
+            memLimitMb: info.memLimitMb,
+          })),
+        };
+      });
+
+      api.delete("/sandboxes/:id", async (request) => {
+        const { id } = parse(sandboxParams, request.params);
+        const { visible } = await visibleSandboxes(request);
+        const found = visible.find((entry) => entry.info.id === id);
+        if (!found) throw new HttpError(404, "not_found", "No such sandbox.");
+        // Cancel first: the worker then reads the dying container as a cancellation,
+        // not as a failure to retry.
+        if (found.task && ACTIVE.includes(found.task.status) && !found.task.cancelRequested) {
+          await store.requestCancel(found.task.id);
+        }
+        await options.sandboxes?.provider.remove?.(id);
         return { ok: true as const };
       });
 

@@ -8,6 +8,7 @@ export * from "./ports/sandbox";
 export * from "./ports/scm";
 export * from "./ports/store";
 export * from "./agent/loop";
+export * from "./agent/cli";
 export * from "./agent/tools";
 export * from "./review/protocol";
 export * from "./review/prompts";

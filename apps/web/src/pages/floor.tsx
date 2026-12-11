@@ -3,6 +3,7 @@ import { BotIcon } from "lucide-react";
 import { Link } from "react-router";
 import { AgentCard } from "@/components/agent-card";
 import { Page, PageHeader } from "@/components/layout/page";
+import { SandboxList } from "@/components/sandbox-list";
 import { STATUS, StatusIcon } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import {
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
+import { useSandboxes } from "@/hooks/use-sandboxes";
 import { isActive, useRecentTasks } from "@/hooks/use-tasks";
 import { errorMessage, formatAge, taskTarget } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -54,6 +56,8 @@ function Stat({
 
 export function FloorPage() {
   const tasks = useRecentTasks();
+  const containers = useSandboxes();
+  const sandboxes = containers.data?.sandboxes ?? [];
   const now = useNow();
   const all = tasks.data ?? [];
   const active = all
@@ -126,6 +130,29 @@ export function FloorPage() {
           </div>
         )}
       </section>
+
+      {sandboxes.length > 0 && (
+        <Card className="gap-2 pb-0">
+          <CardHeader>
+            <CardTitle>
+              Containers
+              <span className="ml-2 font-normal text-muted-foreground">
+                {sandboxes.length} in {containers.data?.runtime}
+              </span>
+            </CardTitle>
+            <CardAction>
+              <Button asChild variant="ghost" size="xs" className="text-muted-foreground">
+                <Link to="/containers">View all</Link>
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <SandboxList
+            sandboxes={sandboxes}
+            runtime={containers.data?.runtime ?? "the container runtime"}
+            now={now}
+          />
+        </Card>
+      )}
 
       {finished.length > 0 && (
         <Card className="gap-2">

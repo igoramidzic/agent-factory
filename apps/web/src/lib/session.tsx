@@ -33,8 +33,11 @@ export interface Session {
   user: MeResponse["user"];
   client: AgentFactoryClient;
   account: AccountClient;
-  /** Revokes the token and returns to the sign-in page. */
-  signOut: () => void;
+  /**
+   * Revokes the token and returns to the sign-in page. Null where there is nothing
+   * to sign out of: an API with local auth, which asks for no token.
+   */
+  signOut: (() => void) | null;
 }
 
 export interface Clients {
@@ -42,17 +45,18 @@ export interface Clients {
   account: AccountClient;
 }
 
-/** Clients for a token. `onUnauthorized` runs when the API stops accepting it. */
-export function clientsFor(token: string, onUnauthorized: () => void): Clients {
+/**
+ * Clients for a token, or for none (an API with local auth asks for none).
+ * `onUnauthorized` runs when the API does not accept what it was given.
+ */
+export function clientsFor(token: string | null, onUnauthorized: () => void): Clients {
   const watched: typeof fetch = async (input, init) => {
     const response = await fetch(input, init);
     if (response.status === 401) onUnauthorized();
     return response;
   };
-  return {
-    client: createClient({ baseUrl: API_BASE_URL, token, fetch: watched }),
-    account: createAccountClient({ baseUrl: API_BASE_URL, token, fetch: watched }),
-  };
+  const options = { baseUrl: API_BASE_URL, ...(token ? { token } : {}), fetch: watched };
+  return { client: createClient(options), account: createAccountClient(options) };
 }
 
 export const SessionContext = createContext<Session | null>(null);

@@ -1,9 +1,11 @@
 /**
- * Source-control port. GitHub is the first adapter; GitLab's API offers the same
- * operations (Commits API with actions, merge requests, reviewers).
+ * Source-control port. Two adapters: GitHub (packages/scm-github), which opens
+ * pull requests through the provider's API, and plain git (packages/scm-git),
+ * which pushes a branch and stops there. GitLab's API offers what the GitHub
+ * adapter uses (commits with actions, merge requests, reviewers).
  *
  * The write credential never leaves the adapter: branches are published from file
- * contents through the provider's API, so no sandbox ever holds a token that can push.
+ * contents, by the adapter, so no sandbox ever holds a credential that can push.
  */
 
 export interface RepoInfo {
@@ -17,6 +19,12 @@ export interface CloneAccess {
   url: string;
   /** Extra HTTP headers git must send, e.g. `Authorization`. Empty for public repos. */
   headers: Record<string, string>;
+  /**
+   * The repository as a git bundle holding every branch. When given, the sandbox
+   * clones from these bytes and never contacts `url`: for remotes only the
+   * adapter's own machine can reach or authenticate to.
+   */
+  bundle?: () => Promise<Uint8Array>;
 }
 
 export type FileChange =
@@ -86,11 +94,23 @@ export interface ScmProvider {
   readonly id: string;
   /** False when the adapter is configured read-only; publishing then ends in a patch. */
   readonly canWrite: boolean;
+  /**
+   * False for an adapter that can push a branch and nothing more. A task then ends
+   * with the branch, and none of the pull request methods below are called.
+   */
+  readonly opensPullRequests: boolean;
   getRepo(slug: string): Promise<RepoInfo>;
   /** The branch's head commit, or null when the branch does not exist. */
   getBranchHead(slug: string, branch: string): Promise<string | null>;
   getCloneAccess(slug: string): Promise<CloneAccess>;
-  publishBranch(slug: string, input: PublishBranchInput): Promise<{ commitSha: string }>;
+  /**
+   * `reviewUrl`: where a person opens a pull or merge request for the branch, when
+   * the remote offered one in answer to the push.
+   */
+  publishBranch(
+    slug: string,
+    input: PublishBranchInput,
+  ): Promise<{ commitSha: string; reviewUrl?: string }>;
   /** Returns the open pull request for the same head and base if there already is one. */
   openPullRequest(slug: string, input: OpenPullRequestInput): Promise<PullRequest>;
   /** Null when there is no pull request with that number. */

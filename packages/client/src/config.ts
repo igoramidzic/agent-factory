@@ -1,7 +1,8 @@
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { ConfigError } from "./errors";
+import { createClient } from "./client";
+import { ApiError, ConfigError } from "./errors";
 
 declare const __AF_DEFAULT_API_URL__: string | undefined;
 
@@ -100,4 +101,31 @@ export async function resolveCredentials(
     throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
   }
   return { baseUrl, token };
+}
+
+/**
+ * What a client connects with. With a token, that token. Without one it asks the
+ * API whether it wants one at all: a factory on this machine with local auth
+ * answers without, and the connection then has no token.
+ */
+export async function resolveConnection(
+  options: ResolveOptions & { fetch?: typeof fetch } = {},
+): Promise<{ baseUrl: string; token: string | undefined }> {
+  const { baseUrl, token } = await resolveConfig(options);
+  if (token) return { baseUrl, token };
+  try {
+    await createClient({ baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) }).me();
+    return { baseUrl, token: undefined };
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 401) {
+      throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
+    }
+    if (error.code === "network_error") {
+      throw new ConfigError(
+        `Not signed in, and nothing answers at ${baseUrl}. Start the factory there, or run \`af login\`.`,
+      );
+    }
+    throw error;
+  }
 }

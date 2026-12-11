@@ -12,6 +12,11 @@ export interface ExecOptions {
   timeoutMs?: number;
   stdin?: string | Uint8Array;
   signal?: AbortSignal;
+  /**
+   * Called with output as the command produces it, for commands worth watching
+   * live (an agent CLI's event stream). The result still carries all of it.
+   */
+  onOutput?: (chunk: string, stream: "stdout" | "stderr") => void;
 }
 
 export interface ExecResult {
@@ -60,6 +65,21 @@ export type SandboxAbandoned = (
   ageMs: number,
 ) => boolean | Promise<boolean>;
 
+/** A sandbox as the provider sees it from outside: for a person looking at what is running. */
+export interface SandboxInfo {
+  id: string;
+  image: string;
+  /** The labels given at create, e.g. the task it serves. */
+  labels: Record<string, string>;
+  /** The provider's word for its state: `running`, `exited`, ... */
+  status: string;
+  createdAt: Date | null;
+  /** Null when the provider could not say (the sandbox is not running, say). */
+  cpuPercent: number | null;
+  memUsedMb: number | null;
+  memLimitMb: number | null;
+}
+
 export interface SandboxProvider {
   readonly id: string;
   /** Absent when the provider cannot run images built at run time. */
@@ -71,4 +91,8 @@ export interface SandboxProvider {
    * Returns how many were removed.
    */
   cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number>;
+  /** Every sandbox this provider made that still exists, newest first. */
+  list?(): Promise<SandboxInfo[]>;
+  /** Removes one sandbox by id, whatever it is doing. False when there is none. */
+  remove?(id: string): Promise<boolean>;
 }

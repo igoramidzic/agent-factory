@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Repo } from "../src/domain";
-import { buildAuthorPrompt, type CheckReport } from "../src/review/prompts";
+import {
+  AUTHOR_SYSTEM,
+  REVIEWER_SYSTEM,
+  authorSystem,
+  buildAuthorPrompt,
+  reviewerSystem,
+  type CheckReport,
+} from "../src/review/prompts";
 
 const repo: Repo = {
   id: "r1",
@@ -74,5 +81,22 @@ describe("author prompt and the base commit's checks", () => {
     expect(text).toContain("(timed out on the base commit)");
     expect(text).toContain("Tests  3 failed");
     expect(text.length).toBeLessThan(12_000);
+  });
+});
+
+describe("system prompts", () => {
+  it("are unchanged where the code host opens pull requests", () => {
+    expect(authorSystem(true)).toBe(AUTHOR_SYSTEM);
+    expect(reviewerSystem(true)).toBe(REVIEWER_SYSTEM);
+    expect(AUTHOR_SYSTEM).toContain("opened as a pull request");
+  });
+
+  it("speak of a branch where there are no pull requests", () => {
+    for (const prompt of [authorSystem(false), reviewerSystem(false)]) {
+      expect(prompt).not.toMatch(/pull request/i);
+    }
+    expect(authorSystem(false)).toContain("pushed as a branch");
+    expect(authorSystem(false)).toContain("on the same branch,");
+    expect(reviewerSystem(false)).toContain("stop the change from being pushed");
   });
 });

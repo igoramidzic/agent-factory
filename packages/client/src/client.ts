@@ -9,6 +9,7 @@ import {
   eventsResponseSchema,
   listTasksResponseSchema,
   meResponseSchema,
+  sandboxesResponseSchema,
   taskDetailSchema,
   type CatalogResponse,
   type CreateTaskRequest,
@@ -17,6 +18,7 @@ import {
   type ListTasksResponse,
   type MeResponse,
   type ReplyRequest,
+  type SandboxesResponse,
   type SendMessageRequest,
   type TaskDetailDto,
 } from "@af/core/api-contract";
@@ -24,7 +26,8 @@ import { ApiError, isAbortError } from "./errors";
 
 export interface ClientOptions {
   baseUrl: string;
-  token: string;
+  /** Not needed when the API runs with local auth (the default on this branch). */
+  token?: string | undefined;
   /** Injectable for tests and proxies. Defaults to the global `fetch`. */
   fetch?: typeof fetch;
   /** Reconnect backoff for `streamEvents`. */
@@ -70,6 +73,10 @@ export interface AgentFactoryClient {
   cancel(id: string): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
+  /** The factory's sandbox containers on the machine it runs on. */
+  listSandboxes(): Promise<SandboxesResponse>;
+  /** Kills a sandbox container; a task still running in it is cancelled. */
+  removeSandbox(id: string): Promise<void>;
   /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */
   streamEvents(id: string, options?: StreamOptions): AsyncIterable<EventDto>;
 }
@@ -95,7 +102,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   };
 
   const headers = (extra?: Record<string, string>): Record<string, string> => ({
-    authorization: `Bearer ${options.token}`,
+    ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
     ...extra,
   });
 
@@ -247,6 +254,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
     deleteTask: async (taskId) => {
       await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
+    },
+    listSandboxes: () => request("GET", ROUTES.sandboxes, sandboxesResponseSchema),
+    removeSandbox: async (sandboxId) => {
+      await request("DELETE", ROUTES.sandbox(sandboxId), z.object({ ok: z.literal(true) }));
     },
     streamEvents,
   };

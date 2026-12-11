@@ -29,3 +29,60 @@ export const submitReview: FinishTool<ReviewSubmission> = {
     "prior_findings: your ruling on every finding listed as open: `resolved` (fixed), `conceded` (the author's rebuttal is right, you withdraw it), or `still_open` (not fixed, or the rebuttal does not hold; say why). Empty on a first review.",
   ].join("\n"),
 };
+
+// ---------------------------------------------------------------------------
+// Submissions written as a file by an agent CLI. A model that fills in a tool call
+// is held to the schema by the provider; one that writes JSON by hand leaves out
+// what it has nothing to say for. These put back the fields that have an obvious
+// empty value, so that only a real mistake fails validation.
+// ---------------------------------------------------------------------------
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function normalizeAuthorSubmission(raw: unknown): unknown {
+  const submission = record(raw);
+  if (!submission) return raw;
+  return {
+    ...submission,
+    title: submission["title"] ?? "",
+    testing: submission["testing"] ?? "Not reported.",
+    responses: list(submission["responses"]),
+  };
+}
+
+export function normalizeReviewSubmission(raw: unknown): unknown {
+  const submission = record(raw);
+  if (!submission) return raw;
+  return {
+    ...submission,
+    findings: list(submission["findings"]).map((entry) => {
+      const finding = record(entry);
+      if (!finding) return entry;
+      return {
+        ...finding,
+        file: finding["file"] ?? null,
+        line: Number.isInteger(finding["line"]) ? finding["line"] : null,
+        suggestion: finding["suggestion"] ?? null,
+      };
+    }),
+    prior_findings: list(submission["prior_findings"]),
+  };
+}
+
+/** What stands in for a submission when the author did the work and never wrote one. */
+export function authorSubmissionFromText(text: string): AuthorSubmission {
+  return {
+    title: "",
+    summary: text.trim() || "The author finished without saying what it did.",
+    testing: "Not reported.",
+    responses: [],
+  };
+}

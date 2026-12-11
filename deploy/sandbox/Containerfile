@@ -1,0 +1,47 @@
+# The sandbox image for the CLI engine: a base with the tools your repositories
+# need, plus the agent CLI that does the work inside each container.
+#
+#   pnpm sandbox:build                  (podman or docker, whichever `pnpm dev` uses)
+#
+# Build arguments, all optional (set them as AF_SANDBOX_BASE_IMAGE / AF_AGENT_INSTALL
+# in .env and `pnpm sandbox:build` passes them on):
+#
+#   BASE_IMAGE     Any Debian or Ubuntu based image. For Rust, Go, .NET, Python and
+#                  mise in one image, build deploy/docker/sandbox.Dockerfile first
+#                  and name it here. Default: Node on Debian.
+#   AGENT_INSTALL  The shell command that installs the agent CLI. Default: the
+#                  Antigravity CLI's installer. For another agent, give its install
+#                  command here and its command line as AF_AGENT_COMMAND.
+#
+# Behind a TLS-inspecting proxy, put the organisation's root certificates (*.crt,
+# PEM) in deploy/sandbox/certs/ before building: they are trusted by the system,
+# by Node and by git, in the build and in every sandbox.
+ARG BASE_IMAGE=docker.io/library/node:22-bookworm
+FROM ${BASE_IMAGE}
+
+# git and bash: the pipeline's own needs. procps and util-linux: stopping a command
+# with everything it started (pgrep, setsid), and `script` for AF_AGENT_PTY.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    bash ca-certificates curl git jq procps ripgrep util-linux \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY certs/ /usr/local/share/ca-certificates/extra/
+RUN update-ca-certificates
+ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+# Sandbox commands run in a login shell, which resets the environment: repeat it there.
+RUN printf '%s\n' \
+    'export NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt' \
+    'export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt' \
+    'export PATH="$HOME/.local/bin:$PATH"' \
+    > /etc/profile.d/af-sandbox.sh
+
+ARG AGENT_INSTALL="curl -fsSL https://antigravity.google/cli/install.sh | bash"
+# The installer puts the binary in ~/.local/bin; link whatever it left there onto
+# the PATH every shell has.
+RUN bash -c "set -o pipefail; ${AGENT_INSTALL}" \
+  && for bin in "$HOME"/.local/bin/*; do [ -x "$bin" ] && ln -sf "$bin" /usr/local/bin/; done; true
+
+# Fail the build, not a task, if the pipeline's own tools are missing.
+RUN bash -lc 'set -e; git --version; setsid --version >/dev/null; pgrep -V >/dev/null'

@@ -11,6 +11,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
 import { clientsFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
+import { ContainersPage } from "@/pages/containers";
 import { FloorPage } from "@/pages/floor";
 import { PongPage } from "@/pages/pong";
 import { SignIn } from "@/pages/sign-in";
@@ -30,15 +31,21 @@ const queryClient = new QueryClient({
   },
 });
 
+/**
+ * The app for someone the API knows: by their token, or, with no token, because
+ * the API runs with local auth and asks for none. An API that does want one
+ * refuses, and `onSignedOut` leads to the sign-in page.
+ */
 function Signed({
   token,
   onSignedOut,
 }: {
-  token: string;
+  token: string | null;
   onSignedOut: (notice: string | null) => void;
 }) {
   const clients = useMemo(
-    () => clientsFor(token, () => onSignedOut("Your sign-in has ended. Sign in again.")),
+    () =>
+      clientsFor(token, () => onSignedOut(token ? "Your sign-in has ended. Sign in again." : null)),
     [token, onSignedOut],
   );
   const me = useQuery({
@@ -53,14 +60,16 @@ function Signed({
         ? {
             user: me.data.user,
             ...clients,
-            signOut: () => {
-              // Revoked at the API too, so the token is worthless once it leaves this browser.
-              void clients.account.logout().catch(() => undefined);
-              onSignedOut(null);
-            },
+            signOut: token
+              ? () => {
+                  // Revoked at the API too, so the token is worthless once it leaves this browser.
+                  void clients.account.logout().catch(() => undefined);
+                  onSignedOut(null);
+                }
+              : null,
           }
         : null,
-    [me.data, clients, onSignedOut],
+    [me.data, clients, token, onSignedOut],
   );
 
   if (!session) {
@@ -88,6 +97,7 @@ function Signed({
             <Route index element={<FloorPage />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
+            <Route path="containers" element={<ContainersPage />} />
             <Route path="pong" element={<PongPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
@@ -97,9 +107,16 @@ function Signed({
   );
 }
 
+function servedFromThisMachine(): boolean {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+}
+
 export function App() {
   const [token, setToken] = useState(readToken);
   const [notice, setNotice] = useState<string | null>(null);
+  // A factory on this machine may need no sign-in: without a token it is asked
+  // once whether it wants one. Anywhere else, no token means the sign-in page.
+  const [mustSignIn, setMustSignIn] = useState(() => !servedFromThisMachine());
 
   const signedIn = useCallback((value: string) => {
     writeToken(value);
@@ -112,6 +129,7 @@ export function App() {
     queryClient.clear();
     setNotice(why);
     setToken(null);
+    setMustSignIn(true);
   }, []);
 
   return (
@@ -124,8 +142,8 @@ export function App() {
     >
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
-          {token ? (
-            <Signed key={token} token={token} onSignedOut={signedOut} />
+          {token || !mustSignIn ? (
+            <Signed key={token ?? ""} token={token} onSignedOut={signedOut} />
           ) : (
             <SignIn onToken={signedIn} notice={notice} />
           )}

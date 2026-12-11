@@ -7,6 +7,8 @@ version: 1
 
 defaults:
   # SCM adapter used by TLAs that do not name one.
+  #   github  the GitHub API: opens pull requests (needs GITHUB_TOKEN or a GitHub App)
+  #   git     plain git with this machine's own credentials: pushes a branch, opens nothing
   scmProvider: github
 
 users:
@@ -57,3 +59,22 @@ tlas:
         slug: acme/vendor-sdk
         description: Vendored SDK; changes go upstream as a patch
         readOnly: true # the factory never pushes here: tasks end with a patch
+
+  # A TLA on plain git, next to the GitHub ones: any remote `git push` works with from
+  # this machine (GitLab, Bitbucket, a bare repository). Tasks end with a pushed branch.
+  - key: KEY
+    name: Internal
+    description: Repositories on the internal GitLab
+    scmProvider: git
+    submission: any-user
+    repos:
+      - name: payments-api
+        # What goes into AF_SCM_GIT_URL_TEMPLATE (git@gitlab.example.com:{slug}.git) ...
+        slug: my-group/payments-api
+        description: REST API for payments
+        setup: ["npm ci"]
+        verify: ["npm run lint", "npm test"]
+      - name: docs
+        # ... or a full clone URL, or a path to a repository on this machine.
+        slug: https://gitlab.example.com/my-group/docs.git
+        description: Team documentation

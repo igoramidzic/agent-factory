@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   BotIcon,
+  ContainerIcon,
   ExternalLinkIcon,
   FlowerIcon,
   Gamepad2Icon,
@@ -27,15 +28,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useContainersAvailable } from "@/hooks/use-sandboxes";
 import { useSession } from "@/lib/session";
 import { isDarkTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-const NAV: { to: string; label: string; icon: LucideIcon }[] = [
+interface NavItem {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+const NAV: NavItem[] = [
   { to: "/", label: "Agents", icon: BotIcon },
   { to: "/tasks", label: "Tasks", icon: ListIcon },
   { to: "/pong", label: "Pong", icon: Gamepad2Icon },
 ];
+/** Shown where the factory's sandboxes are containers the API can see: a local factory. */
+const CONTAINERS: NavItem = { to: "/containers", label: "Containers", icon: ContainerIcon };
 
 /** Raised and underlined for the current page; muted for the rest. */
 const navLinkClass = (active: boolean) =>
@@ -113,7 +123,7 @@ function UserMenu() {
           <span className="truncate font-medium text-foreground">{user.displayName}</span>
           <span className="truncate font-normal">{user.email}</span>
         </DropdownMenuLabel>
-        <DropdownMenuSeparator />
+        {(signOut ?? connections.data?.length) ? <DropdownMenuSeparator /> : null}
         {connections.data?.map((connection) => (
           <DropdownMenuItem key={connection.provider} asChild>
             <a href={connection.installUrl} target="_blank" rel="noreferrer">
@@ -123,15 +133,19 @@ function UserMenu() {
             </a>
           </DropdownMenuItem>
         ))}
-        <DropdownMenuItem onSelect={signOut}>
-          <LogOutIcon /> Sign out
-        </DropdownMenuItem>
+        {signOut && (
+          <DropdownMenuItem onSelect={signOut}>
+            <LogOutIcon /> Sign out
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 export function AppShell() {
+  const containers = useContainersAvailable();
+  const nav = containers ? [...NAV.slice(0, 2), CONTAINERS, ...NAV.slice(2)] : NAV;
   return (
     <div className="flex min-h-svh w-full min-w-0 flex-col bg-background">
       <header className="sticky top-0 z-20 h-[calc(3rem+env(safe-area-inset-top))] shrink-0 border-b bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75">
@@ -140,13 +154,13 @@ export function AppShell() {
             <BrandMark />
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
-            {NAV.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} end={to === "/"}>
+            {nav.map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} end={to === "/"} aria-label={label}>
                 {({ isActive }) => (
                   <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
                     <span>
                       <Icon data-icon="inline-start" />
-                      {label}
+                      <span className={cn(containers && "hidden sm:inline")}>{label}</span>
                     </span>
                   </Button>
                 )}
