@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BotIcon,
   ExternalLinkIcon,
+  FlowerIcon,
   Gamepad2Icon,
   ListIcon,
   LogOutIcon,
@@ -58,6 +59,8 @@ function ThemeMenu() {
         <Button variant="ghost" size="icon-sm" aria-label="Theme" className="text-muted-foreground">
           {resolvedTheme === "midnight" ? (
             <MoonStarIcon />
+          ) : resolvedTheme === "pink" ? (
+            <FlowerIcon />
           ) : isDarkTheme(resolvedTheme) ? (
             <MoonIcon />
           ) : (
@@ -75,6 +78,9 @@ function ThemeMenu() {
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="midnight">
             <MoonStarIcon /> Midnight
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="pink">
+            <FlowerIcon /> Pink
           </DropdownMenuRadioItem>
           <DropdownMenuRadioItem value="system">
             <MonitorIcon /> System

@@ -1,5 +1,5 @@
 /** Color schemes offered in the theme picker, besides "system". */
-export const THEMES = ["light", "dark", "midnight"] as const;
+export const THEMES = ["light", "dark", "midnight", "pink"] as const;
 
 export type ThemeName = (typeof THEMES)[number];
 

@@ -16,6 +16,7 @@
  *
  * `.light` and `.dark` can also scope a subtree to one mode. `.midnight` is a
  * dark scheme tinted deep blue; it counts as dark for the `dark:` variant.
+ * `.pink` is a light scheme tinted rose, with a pink primary.
  */
 :root,
 .light {
@@ -130,6 +131,41 @@
   --chart-6: oklch(0.64 0.13 345);
   --chart-7: oklch(0.75 0.09 212);
   --chart-8: oklch(0.68 0.12 122);
+}
+
+.pink {
+  --background: oklch(0.975 0.012 350);
+  --foreground: oklch(0.24 0.04 350);
+  --card: oklch(0.993 0.005 350);
+  --card-foreground: oklch(0.24 0.04 350);
+  --popover: oklch(0.993 0.005 350);
+  --popover-foreground: oklch(0.24 0.04 350);
+  --primary: oklch(0.52 0.17 352);
+  --primary-foreground: oklch(0.985 0.01 350);
+  --secondary: oklch(0.945 0.025 350);
+  --secondary-foreground: oklch(0.24 0.04 350);
+  --muted: oklch(0.945 0.025 350);
+  --muted-foreground: oklch(0.5 0.05 350);
+  --accent: oklch(0.925 0.035 350);
+  --accent-foreground: oklch(0.24 0.04 350);
+  --destructive: oklch(0.52 0.16 27);
+  --border: oklch(0.9 0.03 350);
+  --input: oklch(0.86 0.04 350);
+  --ring: oklch(0.6 0.12 352);
+
+  --positive: oklch(0.5 0.11 152);
+  --negative: oklch(0.52 0.16 27);
+  --warning: oklch(0.55 0.12 70);
+  --info: oklch(0.52 0.12 255);
+
+  --chart-1: oklch(0.52 0.12 255);
+  --chart-2: oklch(0.64 0.13 72);
+  --chart-3: oklch(0.58 0.1 190);
+  --chart-4: oklch(0.53 0.12 300);
+  --chart-5: oklch(0.6 0.13 35);
+  --chart-6: oklch(0.55 0.14 345);
+  --chart-7: oklch(0.66 0.11 228);
+  --chart-8: oklch(0.6 0.12 115);
 }
 
 @theme inline {
