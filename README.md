@@ -97,7 +97,7 @@ Then press **New task** in the web app.
 - **Containers**: every sandbox container the factory has running, with its task, image, CPU and memory. **Kill** removes the container; a task still running in it is cancelled. Only containers the factory made are listed or can be removed.
 - **Talking to a task.** The box at the bottom of a task's page sends it a message:
   - While it is working, the message **steers** it. The agent is stopped in the middle of its step, given your message, and carries on in the same conversation and the same container.
-  - Once it has finished (or failed, or was cancelled), the message is a **follow-up**. A new container starts from the branch already pushed, the agent continues its earlier conversation, and the result is one more commit on the same branch.
+  - Once it has finished (or failed, or was cancelled), the message is a **follow-up**. A new container starts from the branch already pushed, the agent is told what was asked and what it did in the earlier turns, and the result is one more commit on the same branch. (The agent CLI's own memory of the earlier turn is gone with its container; with `AF_AGENT_ENGINE=api` the full conversation is kept.)
 
 The same is available from a terminal (`pnpm af`, see [CLI](#cli)) and over MCP.
 
