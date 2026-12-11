@@ -11,9 +11,14 @@ describe("isDarkTheme", () => {
     expect(isDarkTheme("light")).toBe(false);
     expect(isDarkTheme(undefined)).toBe(false);
     expect(isDarkTheme("system")).toBe(false);
+    expect(isDarkTheme("pink")).toBe(false);
   });
 
   it("offers midnight in the picker", () => {
     expect(THEMES).toContain("midnight");
+  });
+
+  it("offers pink in the picker", () => {
+    expect(THEMES).toContain("pink");
   });
 });
