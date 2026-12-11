@@ -264,6 +264,14 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
         `${style.green("PR updated")}${number !== undefined ? ` #${number}` : ""}${url ? `: ${url}` : ""}`,
       ];
     }
+    case "branch.pushed": {
+      const branch = str(p, "branch") ?? "branch";
+      const url = str(p, "url");
+      return [
+        `${style.green(p["updated"] === true ? "Branch updated" : "Branch pushed")}: ${branch}`,
+        ...(url ? [`   open a merge request: ${url}`] : []),
+      ];
+    }
     case "task.completed": {
       const summary = str(p, "summary");
       if (summary) {
@@ -445,6 +453,11 @@ function renderResult(result: NonNullable<TaskDto["result"]>, style: Style): str
     case "pull_request":
       return [
         `${style.green("PR:")}       ${result.url}${result.draft ? " (draft)" : ""} [${result.branch}]`,
+      ];
+    case "branch":
+      return [
+        `${style.green("branch:")}   ${result.branch}${result.commit ? ` @ ${result.commit.slice(0, 12)}` : ""}`,
+        ...(result.url ? [`          open a merge request: ${result.url}`] : []),
       ];
     case "patch":
       return [`result:   patch only (${result.reason})`];

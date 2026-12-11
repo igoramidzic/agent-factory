@@ -282,6 +282,7 @@ export type TimelineItem = Base &
     | { kind: "answer"; text: string | undefined }
     | { kind: "repo"; target: string; reason: string | undefined }
     | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
+    | { kind: "branch"; updated: boolean; branch: string; url: string | undefined }
     | { kind: "log"; text: string }
     | {
         kind: "outcome";
@@ -389,6 +390,15 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           updated: event.type === "pr.updated",
           url: str(p, "url"),
           number: num(p, "number"),
+        });
+        break;
+      case "branch.pushed":
+        items.push({
+          ...base,
+          kind: "branch",
+          updated: p["updated"] === true,
+          branch: str(p, "branch") ?? "branch",
+          url: str(p, "url"),
         });
         break;
       case "task.log": {

@@ -8,7 +8,6 @@ import {
   StoreError,
   TASK_STATUSES,
   createTaskRequestSchema,
-  devicePollRequestSchema,
   eventsQuerySchema,
   listTasksQuerySchema,
   replyRequestSchema,
@@ -17,7 +16,6 @@ import {
   type AuthProvider,
   type AccountStore,
   type CatalogResponse,
-  type ConnectionsResponse,
   type DirectoryStore,
   type ErrorResponse,
   type EscalationDetails,
@@ -27,6 +25,9 @@ import {
   type ListTasksResponse,
   type MeResponse,
   type Principal,
+  type SandboxDto,
+  type SandboxProvider,
+  type SandboxesResponse,
   type Task,
   type TaskDetailDto,
   type TaskStatus,
@@ -34,8 +35,6 @@ import {
 } from "@af/core";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { Accounts } from "./accounts";
-import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
@@ -43,10 +42,13 @@ import { EventHub } from "./events";
 export interface AppOptions {
   store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks">;
   auth: AuthProvider;
-  /** Sign-in and connected repositories. Absent: tokens come from the operator only. */
-  accounts?: Accounts;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
+  /**
+   * The sandboxes on this machine, for the routes that list and kill them. Absent:
+   * those routes answer 404.
+   */
+  sandboxes?: { provider: Pick<SandboxProvider, "list" | "remove">; runtime: string };
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;
@@ -55,6 +57,10 @@ export interface AppOptions {
 const STREAM_BATCH = 500;
 const TITLE_LENGTH = 80;
 const idParams = z.object({ id: z.uuid() });
+const sandboxParams = z.object({ id: z.string().min(1).max(200) });
+/** Set by the pipeline on every sandbox it creates. */
+const TASK_LABEL = "agent-factory.task";
+const ACTIVE: readonly string[] = ["queued", "running", "awaiting_input"];
 
 function titleOf(prompt: string): string {
   const firstLine = prompt.trim().split("\n", 1)[0]!.trim();
@@ -108,46 +114,13 @@ function validateAnswer(pending: InputRequest, answer: InputAnswer): string | nu
   return null;
 }
 
-const signinDisabled = () =>
-  new HttpError(
-    404,
-    "signin_disabled",
-    "This Agent Factory has no sign-in configured. Ask its operator for an API token.",
-  );
-
-/** At most `limit` takes per key in each window. In memory: one API process, coarse on purpose. */
-class RateLimiter {
-  private readonly hits = new Map<string, { count: number; resetAt: number }>();
-  constructor(
-    private readonly limit: number,
-    private readonly windowMs: number,
-  ) {}
-
-  take(key: string): boolean {
-    const now = Date.now();
-    if (this.hits.size > 10_000) {
-      for (const [entry, hit] of this.hits) if (hit.resetAt <= now) this.hits.delete(entry);
-    }
-    const hit = this.hits.get(key);
-    if (!hit || hit.resetAt <= now) {
-      this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
-      return true;
-    }
-    hit.count += 1;
-    return hit.count <= this.limit;
-  }
-}
-
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
-  const { store, auth, accounts } = options;
+  const { store, auth } = options;
   const pingIntervalMs = options.pingIntervalMs ?? 15_000;
   const app = Fastify({
     logger: options.logLevel ? { level: options.logLevel } : false,
     forceCloseConnections: true,
-    // Behind the platform's proxy, so `request.ip` is the caller and not the proxy.
-    trustProxy: true,
   });
-  const loginStarts = new RateLimiter(20, 10 * 60_000);
   const hub = new EventHub();
   await hub.start(store);
   const openStreams = new Set<() => void>();
@@ -226,7 +199,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.get("/catalog", async (request): Promise<CatalogResponse> => {
-        await accounts?.syncIfStale(principalOf(request).userId);
         const tlas = await store.listCatalogForUser(principalOf(request).userId);
         return {
           tlas: tlas.map((tla) => ({
@@ -256,8 +228,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             );
           }
         }
-        // Access someone lost at their provider must not outlive the next task.
-        await accounts?.syncIfStale(principal.userId);
         const task = await store.createTask({
           requesterId: principal.userId,
           prompt: body.prompt,
@@ -430,41 +400,61 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { ok: true as const };
       });
 
-      api.get("/connections", async (request): Promise<ConnectionsResponse> => ({
-        connections: (await accounts?.connections(principalOf(request).userId)) ?? [],
-      }));
-
-      api.post("/connections/:provider/sync", async (request) => {
-        const { provider } = parse(z.object({ provider: z.string().min(1) }), request.params);
-        if (!accounts) throw signinDisabled();
-        return accounts.sync(principalOf(request).userId, provider);
-      });
-
-      api.post("/auth/logout", async (request) => {
-        principalOf(request);
-        const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
-        if (token) await store.revokeApiToken(hashToken(token));
-        return { ok: true as const };
-      });
-    },
-    { prefix: API_PREFIX },
-  );
-
-  // Signing in: the only routes that take no token, because they hand one out.
-  await app.register(
-    async (open) => {
-      open.post("/auth/device", async (request) => {
-        if (!accounts) throw signinDisabled();
-        if (!loginStarts.take(request.ip)) {
-          throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
+      // The containers behind the tasks. A person sees the sandboxes of their own
+      // tasks; an admin (the local user always is one) sees every one, including
+      // those no task claims any more.
+      const visibleSandboxes = async (request: FastifyRequest) => {
+        const sandboxes = options.sandboxes;
+        if (!sandboxes?.provider.list) throw new HttpError(404, "not_found", "Not found.");
+        const principal = principalOf(request);
+        const listed = await sandboxes.provider.list().catch((error: unknown) => {
+          throw new HttpError(
+            503,
+            "sandbox_runtime_unavailable",
+            `Could not ask ${sandboxes.runtime} for its containers: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+        const visible: { info: (typeof listed)[number]; task: Task | null }[] = [];
+        for (const info of listed) {
+          const taskId = info.labels[TASK_LABEL];
+          const task =
+            taskId && idParams.safeParse({ id: taskId }).success
+              ? await store.getTaskForUser(taskId, principal.userId)
+              : null;
+          if (task || principal.isAdmin) visible.push({ info, task });
         }
-        return accounts.startLogin();
+        return { runtime: sandboxes.runtime, visible };
+      };
+
+      api.get("/sandboxes", async (request): Promise<SandboxesResponse> => {
+        const { runtime, visible } = await visibleSandboxes(request);
+        return {
+          runtime,
+          sandboxes: visible.map(({ info, task }): SandboxDto => ({
+            id: info.id,
+            image: info.image,
+            status: info.status,
+            createdAt: info.createdAt?.toISOString() ?? null,
+            task: task ? { id: task.id, title: task.title, status: task.status } : null,
+            cpuPercent: info.cpuPercent,
+            memUsedMb: info.memUsedMb,
+            memLimitMb: info.memLimitMb,
+          })),
+        };
       });
 
-      open.post("/auth/device/poll", async (request) => {
-        if (!accounts) throw signinDisabled();
-        const body = parse(devicePollRequestSchema, request.body);
-        return accounts.pollLogin(body.deviceCode);
+      api.delete("/sandboxes/:id", async (request) => {
+        const { id } = parse(sandboxParams, request.params);
+        const { visible } = await visibleSandboxes(request);
+        const found = visible.find((entry) => entry.info.id === id);
+        if (!found) throw new HttpError(404, "not_found", "No such sandbox.");
+        // Cancel first: the worker then reads the dying container as a cancellation,
+        // not as a failure to retry.
+        if (found.task && ACTIVE.includes(found.task.status) && !found.task.cancelRequested) {
+          await store.requestCancel(found.task.id);
+        }
+        await options.sandboxes?.provider.remove?.(id);
+        return { ok: true as const };
       });
     },
     { prefix: API_PREFIX },

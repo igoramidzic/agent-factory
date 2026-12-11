@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { cleanupOrphans, createDockerSandboxProvider } from "../src";
+import { cleanupOrphans, createDockerSandboxProvider, listSandboxes, parseSizeMb } from "../src";
 import type { ChildLike, SpawnFn } from "../src";
 import { TailBuffer } from "../src/process";
 
@@ -337,5 +337,216 @@ describe("TailBuffer", () => {
     const buffer = new TailBuffer(5);
     for (const part of ["ab", "cdef", "g"]) buffer.push(Buffer.from(part));
     expect(buffer.toBuffer().toString()).toBe("cdefg");
+  });
+});
+
+describe("container environment and files", () => {
+  it("sets the container environment by name and copies the configured files in", async () => {
+    const { spawn, calls } = harness();
+    const provider = createDockerSandboxProvider({
+      ...baseOptions,
+      spawn,
+      env: { HTTPS_PROXY: "http://proxy.internal:3128" },
+      files: [{ source: "/host/settings.json", target: "/root/.agent/settings.json" }],
+    });
+    await provider.create({ labels: {} });
+
+    const run = calls[0];
+    const at = run?.args.indexOf("HTTPS_PROXY") ?? -1;
+    expect(run?.args[at - 1]).toBe("--env");
+    expect(run?.args.join("\0")).not.toContain("proxy.internal");
+    expect(run?.env.HTTPS_PROXY).toBe("http://proxy.internal:3128");
+
+    const name = run?.args[(run?.args.indexOf("--name") ?? -1) + 1];
+    expect(calls.map((call) => call.args.slice(0, 2).join(" "))).toEqual([
+      "run -d",
+      `exec ${name}`,
+      `exec ${name}`,
+      "cp /host/settings.json",
+    ]);
+    expect(calls[2]?.args).toEqual(["exec", name, "mkdir", "-p", "--", "/root/.agent"]);
+    expect(calls[3]?.args).toEqual([
+      "cp",
+      "/host/settings.json",
+      `${name}:/root/.agent/settings.json`,
+    ]);
+  });
+
+  it("removes the container when a file cannot be copied", async () => {
+    const { spawn, calls } = harness((call, child) => {
+      if (call.args[0] === "cp") child.finish(1, "", "no such file");
+      else child.finish(0);
+    });
+    const provider = createDockerSandboxProvider({
+      ...baseOptions,
+      spawn,
+      files: [{ source: "/missing", target: "/etc/thing" }],
+    });
+    await expect(provider.create({ labels: {} })).rejects.toThrow(/Could not copy \/missing/);
+    expect(calls.at(-1)?.args.slice(0, 2)).toEqual(["rm", "-f"]);
+  });
+
+  it("rejects an invalid environment name", async () => {
+    const { spawn, calls } = harness();
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn, env: { "A B": "1" } });
+    await expect(provider.create({ labels: {} })).rejects.toThrow(/Invalid environment variable/);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("exec output streaming", () => {
+  it("hands output to onOutput as it arrives, split by stream", async () => {
+    const { sandbox } = await newSandbox((call, child) => {
+      if (!call.args.includes("af-exec")) return child.finish(0);
+      child.stdout.write("one\n");
+      child.stderr.write("warn\n");
+      // A multi-byte character split across two chunks arrives whole.
+      const euro = Buffer.from("€\n");
+      child.stdout.write(euro.subarray(0, 1));
+      child.stdout.write(euro.subarray(1));
+      child.finish(0);
+    });
+    const seen: [string, string][] = [];
+    const result = await sandbox.exec("run", {
+      onOutput: (chunk, stream) => seen.push([stream, chunk]),
+    });
+    expect(result.stdout).toBe("one\n€\n");
+    expect(
+      seen
+        .filter(([stream]) => stream === "stdout")
+        .map(([, chunk]) => chunk)
+        .join(""),
+    ).toBe("one\n€\n");
+    expect(seen).toContainEqual(["stderr", "warn\n"]);
+    expect(seen.every(([, chunk]) => !chunk.includes("\uFFFD"))).toBe(true);
+  });
+});
+
+function inspectEntry(name: string, labels: Record<string, string>, status: string) {
+  return {
+    Name: `/${name}`,
+    Created: "2026-01-01T00:00:00Z",
+    Config: { Image: "img:1", Labels: { "agent-factory": "1", ...labels } },
+    State: { Status: status },
+  };
+}
+
+describe("listSandboxes", () => {
+  it("lists factory containers newest first with usage for the running ones", async () => {
+    const { spawn, calls } = harness((call, child) => {
+      switch (call.args[0]) {
+        case "ps":
+          return child.finish(0, "aaa\nbbb\n");
+        case "inspect":
+          return child.finish(
+            0,
+            JSON.stringify([
+              inspectEntry(
+                "af-old",
+                { "agent-factory.created-at": "1000", "agent-factory.task": "t1" },
+                "exited",
+              ),
+              inspectEntry(
+                "af-new",
+                { "agent-factory.created-at": "2000", "agent-factory.task": "t2" },
+                "running",
+              ),
+            ]),
+          );
+        case "stats":
+          return child.finish(0, "af-new|12.50%|256MiB / 4GiB\n");
+        default:
+          return child.finish(0);
+      }
+    });
+    const sandboxes = await listSandboxes({ runtime: "podman", spawn });
+    expect(calls[0]?.args).toEqual([
+      "ps",
+      "-a",
+      "-q",
+      "--no-trunc",
+      "--filter",
+      "label=agent-factory=1",
+    ]);
+    expect(calls[1]?.args).toEqual(["inspect", "aaa", "bbb"]);
+    expect(calls[2]?.args.at(-1)).toBe("af-new");
+    expect(sandboxes).toEqual([
+      {
+        id: "af-new",
+        image: "img:1",
+        labels: { "agent-factory.task": "t2" },
+        status: "running",
+        createdAt: new Date(2000),
+        cpuPercent: 12.5,
+        memUsedMb: 256,
+        memLimitMb: 4096,
+      },
+      {
+        id: "af-old",
+        image: "img:1",
+        labels: { "agent-factory.task": "t1" },
+        status: "exited",
+        createdAt: new Date(1000),
+        cpuPercent: null,
+        memUsedMb: null,
+        memLimitMb: null,
+      },
+    ]);
+  });
+
+  it("is empty without containers, and still lists when usage cannot be read", async () => {
+    const none = harness((_call, child) => child.finish(0, ""));
+    expect(await listSandboxes({ spawn: none.spawn })).toEqual([]);
+    expect(none.calls).toHaveLength(1);
+
+    const noStats = harness((call, child) => {
+      if (call.args[0] === "ps") return child.finish(0, "aaa\n");
+      if (call.args[0] === "inspect")
+        return child.finish(0, JSON.stringify([inspectEntry("af-one", {}, "running")]));
+      return child.finish(125, "", "cgroups unavailable");
+    });
+    const [only] = await listSandboxes({ spawn: noStats.spawn });
+    expect(only).toMatchObject({ id: "af-one", status: "running", cpuPercent: null });
+    expect(only?.createdAt).toEqual(new Date("2026-01-01T00:00:00Z"));
+  });
+
+  it("throws when the runtime cannot list", async () => {
+    const { spawn } = harness((_call, child) => child.finish(125, "", "cannot connect"));
+    await expect(listSandboxes({ runtime: "podman", spawn })).rejects.toThrow(/podman ps failed/);
+  });
+});
+
+describe("remove", () => {
+  const script = (call: Call, child: FakeChild) => {
+    if (call.args[0] === "ps") return child.finish(0, "aaa\n");
+    if (call.args[0] === "inspect")
+      return child.finish(0, JSON.stringify([inspectEntry("af-one", {}, "running")]));
+    return child.finish(0);
+  };
+
+  it("removes a container the factory made", async () => {
+    const { spawn, calls } = harness(script);
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
+    expect(await provider.remove?.("af-one")).toBe(true);
+    expect(calls.at(-1)?.args).toEqual(["rm", "-f", "af-one"]);
+    expect(calls.some((call) => call.args[0] === "stats")).toBe(false);
+  });
+
+  it("never removes a container that is not the factory's", async () => {
+    const { spawn, calls } = harness(script);
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
+    expect(await provider.remove?.("someone-elses-database")).toBe(false);
+    expect(calls.some((call) => call.args[0] === "rm")).toBe(false);
+  });
+});
+
+describe("parseSizeMb", () => {
+  it("reads the sizes container runtimes print", () => {
+    expect(parseSizeMb("256MiB")).toBe(256);
+    expect(parseSizeMb("1.5GiB")).toBe(1536);
+    expect(parseSizeMb(" 512kB ")).toBe(0.5);
+    expect(parseSizeMb("2GB")).toBe(2000);
+    expect(parseSizeMb("--")).toBeNull();
+    expect(parseSizeMb("")).toBeNull();
   });
 });

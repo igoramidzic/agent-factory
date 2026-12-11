@@ -66,25 +66,56 @@ class LocalSandbox implements Sandbox {
 
   exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
     return new Promise((resolve, reject) => {
+      if (options.signal?.aborted) {
+        resolve({ exitCode: 130, stdout: "", stderr: "", timedOut: false });
+        return;
+      }
+      // Its own process group, so that stopping it stops what it started too.
       const child = spawn("bash", ["-c", command], {
         cwd: options.cwd ? path.resolve(this.workdir, options.cwd) : this.workdir,
         env: { ...process.env, ...options.env },
+        detached: true,
       });
+      const kill = () => {
+        try {
+          if (child.pid) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      };
       let stdout = "";
       let stderr = "";
       let timedOut = false;
+      let aborted = false;
       const timer = options.timeoutMs
         ? setTimeout(() => {
             timedOut = true;
-            child.kill("SIGKILL");
+            kill();
           }, options.timeoutMs)
         : null;
-      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
-      child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+      const onAbort = () => {
+        aborted = true;
+        kill();
+      };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString();
+        options.onOutput?.(chunk.toString(), "stdout");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString();
+        options.onOutput?.(chunk.toString(), "stderr");
+      });
       child.on("error", reject);
       child.on("close", (code) => {
         if (timer) clearTimeout(timer);
-        resolve({ exitCode: timedOut ? 124 : (code ?? 1), stdout, stderr, timedOut });
+        options.signal?.removeEventListener("abort", onAbort);
+        resolve({
+          exitCode: timedOut ? 124 : aborted ? 130 : (code ?? 1),
+          stdout,
+          stderr,
+          timedOut,
+        });
       });
       if (options.stdin !== undefined) child.stdin.write(options.stdin);
       child.stdin.end();
@@ -218,6 +249,10 @@ type PullRequestState = PullRequestInfo["state"];
 export class FakeScm implements ScmProvider, ScmRegistry {
   readonly id = "fake";
   canWrite = true;
+  /** Set to false to stand in for a remote with branches and nothing else. */
+  opensPullRequests = true;
+  /** What the remote answers a push with, when it offers a page for opening a request. */
+  reviewUrl: string | undefined = undefined;
   botLogin = "factory-bot";
   readonly published: { slug: string; input: PublishBranchInput; commitSha: string }[] = [];
   readonly pullRequests: {
@@ -274,7 +309,18 @@ export class FakeScm implements ScmProvider, ScmRegistry {
     return { url: this.fixture(slug).path, headers: {} };
   }
 
-  async publishBranch(slug: string, input: PublishBranchInput): Promise<{ commitSha: string }> {
+  async publishBranch(
+    slug: string,
+    input: PublishBranchInput,
+  ): Promise<{ commitSha: string; reviewUrl?: string }> {
+    const published = await this.pushBranch(slug, input);
+    return this.reviewUrl ? { ...published, reviewUrl: this.reviewUrl } : published;
+  }
+
+  private async pushBranch(
+    slug: string,
+    input: PublishBranchInput,
+  ): Promise<{ commitSha: string }> {
     const dir = this.fixture(slug).path;
     // Build the tree in a scratch index, like the provider's API does: nothing
     // touches the fixture's own checkout.

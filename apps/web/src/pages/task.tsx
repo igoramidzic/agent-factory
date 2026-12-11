@@ -49,18 +49,29 @@ import { errorMessage, formatAge, formatDuration, taskElapsedMs, taskTarget } fr
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({
+  label,
+  wrap = false,
+  children,
+}: {
+  label: string;
+  /** For a value to be read whole, like a branch name: break it rather than cut it. */
+  wrap?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="flex justify-between gap-4">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="m-0 min-w-0 truncate text-right tabular-nums">{children}</dd>
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className={cn("m-0 min-w-0 text-right tabular-nums", wrap ? "break-all" : "truncate")}>
+        {children}
+      </dd>
     </div>
   );
 }
 
 function SideSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="grid gap-2.5 px-(--card-spacing)">
+    <section className="grid grid-cols-1 gap-2.5 px-(--card-spacing)">
       <h2 className="text-xs font-medium text-muted-foreground">{title}</h2>
       {children}
     </section>
@@ -202,6 +213,13 @@ export function TaskPage() {
               <Button asChild size="sm">
                 <a href={result.url} target="_blank" rel="noreferrer">
                   <GitPullRequestIcon data-icon="inline-start" /> View PR #{result.number}
+                </a>
+              </Button>
+            )}
+            {result?.kind === "branch" && result.url && (
+              <Button asChild size="sm">
+                <a href={result.url} target="_blank" rel="noreferrer">
+                  <GitPullRequestIcon data-icon="inline-start" /> Open merge request
                 </a>
               </Button>
             )}
@@ -363,22 +381,32 @@ export function TaskPage() {
           </SideSection>
           <Separator />
           <SideSection title="Details">
-            <dl className="m-0 grid gap-1.5 text-xs">
+            <dl className="m-0 grid grid-cols-1 gap-1.5 text-xs">
               <Fact label="Created">{formatAge(data.createdAt, now)}</Fact>
               {data.reviewRounds > 0 && <Fact label="Review rounds">{data.reviewRounds}</Fact>}
               {data.turns > 1 && <Fact label="Turns">{data.turns}</Fact>}
               <Fact label="Tool calls">{feed.activity.toolCalls}</Fact>
-              {result?.kind === "pull_request" && (
-                <Fact label="Branch">
-                  <span className="font-mono">{result.branch}</span>
+              {(result?.kind === "pull_request" || result?.kind === "branch") && (
+                <Fact label="Branch" wrap>
+                  <span className="font-mono select-all">{result.branch}</span>
                 </Fact>
               )}
-              {result && result.kind !== "pull_request" && (
+              {result?.kind === "branch" && result.commit && (
+                <Fact label="Commit">
+                  <span className="font-mono">{result.commit.slice(0, 12)}</span>
+                </Fact>
+              )}
+              {(result?.kind === "patch" || result?.kind === "no_changes") && (
                 <Fact label="Result">{result.kind === "patch" ? "Patch only" : "No changes"}</Fact>
               )}
             </dl>
-            {result && result.kind !== "pull_request" && (
+            {(result?.kind === "patch" || result?.kind === "no_changes") && (
               <p className="text-xs text-muted-foreground">{result.reason}</p>
+            )}
+            {result?.kind === "branch" && !result.url && (
+              <p className="text-xs text-muted-foreground">
+                Pushed to the remote. Open a merge request for it there when you are ready.
+              </p>
             )}
           </SideSection>
         </Card>

@@ -124,7 +124,7 @@ export function mapTla(row: TlaRow): Tla {
     description: row.description,
     settings: {
       ...row.settings,
-      scmProvider: row.settings.scmProvider ?? "github",
+      scmProvider: row.settings.scmProvider ?? "git",
       submission: row.settings.submission ?? "members",
     },
   };

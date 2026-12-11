@@ -25,6 +25,7 @@ const TASK_CHANGED = new Set<string>([
   "review.round",
   "pr.opened",
   "pr.updated",
+  "branch.pushed",
   "task.completed",
   "task.failed",
   "task.cancelled",

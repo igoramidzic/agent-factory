@@ -18,10 +18,11 @@
   "dependencies": {
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
+    "@af/sandbox-docker": "workspace:*",
+    "@af/scm-git": "workspace:*",
     "fastify": "^5.12.8",
-    "zod": "^4.6.7",
     "pg": "^8.23.1",
-    "@af/scm-github": "workspace:*"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",

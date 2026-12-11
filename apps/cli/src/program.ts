@@ -2,7 +2,6 @@ import {
   ApiError,
   ConfigError,
   clearToken,
-  createAccountClient,
   createClient,
   resolveConfig,
   renderCatalog,
@@ -17,7 +16,6 @@ import {
 } from "@af/client";
 import type { CreateTaskRequest } from "@af/core";
 import { Command, InvalidArgumentError } from "commander";
-import { connectRepos, defaultAccountIo, deviceLogin, repoCount } from "./account";
 import { UsageError } from "./errors";
 import { followUpHint, replyHint } from "./hints";
 import { resolveTaskId } from "./ids";
@@ -25,7 +23,7 @@ import { parseReply } from "./reply";
 import { createPromptIo } from "./prompt";
 import { runSession, type StartWith } from "./session";
 import { createTerminal } from "./terminal";
-import { promptForReply, watchTask, type Terminal } from "./watch";
+import { promptForReply, watchTask } from "./watch";
 
 function parseInteger(min: number, max: number) {
   return (value: string): number => {
@@ -45,17 +43,6 @@ async function chat(client: AgentFactoryClient, start: StartWith): Promise<void>
       client,
       ctx: term.ctx,
       io: createPromptIo(term.ctx.style),
-      connectRepos: async (out, signal) =>
-        connectRepos(
-          createAccountClient(await resolveCredentials()),
-          { ...defaultAccountIo, out },
-          {
-            browser: true,
-            wait: true,
-            signal,
-            waitingLine: "Waiting for your choice; carry on meanwhile.",
-          },
-        ),
     },
     start,
   );
@@ -117,74 +104,6 @@ async function withSigint<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T
   }
 }
 
-/**
- * The browser sign-in, saved to the config file. A first sign-in with nothing to work
- * on carries straight on to choosing repositories unless `connect` is off.
- * Null when the person stopped it.
- */
-async function signIn(
-  baseUrl: string,
-  opts: { browser: boolean; connect: boolean },
-): Promise<{ token: string; repos: number; firstChoice: boolean } | null> {
-  const granted = await withSigint((signal) =>
-    deviceLogin(createAccountClient({ baseUrl }), defaultAccountIo, {
-      browser: opts.browser,
-      signal,
-    }),
-  );
-  if (!granted) return null;
-  await writeConfigFile({ apiUrl: baseUrl, token: granted.token });
-  const { user, connection, token } = granted;
-  console.log(`Signed in as ${user.displayName} (${connection.login}) at ${baseUrl}`);
-  if (connection.repos > 0 || !opts.connect) {
-    return { token, repos: connection.repos, firstChoice: false };
-  }
-  // A first sign-in is not finished until there is something to work on.
-  console.log("");
-  const account = createAccountClient({ baseUrl, token });
-  const chosen = await withSigint((signal) =>
-    connectRepos(account, defaultAccountIo, { browser: opts.browser, wait: true, signal }),
-  );
-  return { token, repos: chosen.repos, firstChoice: true };
-}
-
-/**
- * Bare `af` in a terminal: a client that is signed in, signing in first (after the
- * person presses Enter) when there is no saved login or it no longer works.
- * Null when they chose not to.
- */
-async function connectOrSignIn(term: Terminal): Promise<AgentFactoryClient | null> {
-  const { baseUrl, token } = await resolveConfig();
-  if (token) {
-    const client = createClient({ baseUrl, token });
-    try {
-      await client.me();
-      return client;
-    } catch (error) {
-      // Anything but a refused login (the server is down, say) is the chat's to report.
-      if (!(error instanceof ApiError && error.status === 401)) return client;
-      term.out("Your saved login no longer works.");
-    }
-  } else {
-    term.out(term.ctx.style.bold("Welcome to Agent Factory."));
-    term.out("You are not signed in yet.");
-  }
-  const answer = await term.ask(
-    "Press Enter to sign in with GitHub in your browser (Ctrl-C to quit) ",
-  );
-  if (answer === null) return null;
-  term.out("");
-  const signedIn = await signIn(baseUrl, { browser: true, connect: true });
-  if (!signedIn) return null;
-  if (signedIn.repos === 0) {
-    term.out("No repositories connected yet. Run `af connect` when you are ready to choose some.");
-    return null;
-  }
-  term.out(`${repoCount(signedIn.repos)} connected.`);
-  term.out("");
-  return createClient({ baseUrl, token: signedIn.token });
-}
-
 export function buildProgram(): Command {
   const program = new Command("af")
     .description(
@@ -202,71 +121,31 @@ export function buildProgram(): Command {
         program.outputHelp();
         return;
       }
-      const client = await connectOrSignIn(term);
-      if (client) await chat(client, { kind: "none" });
+      await chat(await connect(), { kind: "none" });
     });
 
   program
     .command("login")
-    .description("Sign in through your browser and save the login to ~/.config/agent-factory")
+    .description(
+      "Save the API address (and a token, when the API asks for one) to ~/.config/agent-factory",
+    )
     .option("--url <url>", "API base URL")
-    .option("--token <token>", "use an API token from the operator instead (or pipe it on stdin)")
-    .option("--no-browser", "do not open the browser; just print the address")
-    .option("--no-connect", "sign in only; do not go on to choosing repositories")
-    .action(async (opts: { url?: string; token?: string; browser: boolean; connect: boolean }) => {
+    .option("--token <token>", "an API token from `pnpm admin token create` (or pipe it on stdin)")
+    .action(async (opts: { url?: string; token?: string }) => {
       let token = opts.token;
       if (!token && !process.stdin.isTTY) token = await readStdin();
       const { baseUrl } = await resolveConfig({ apiUrl: opts.url });
-      if (token) {
-        const { user } = await createClient({ baseUrl, token }).me();
-        const file = await writeConfigFile({ apiUrl: baseUrl, token });
-        console.log(`Logged in as ${user.displayName} <${user.email}> at ${baseUrl}`);
-        console.log(`Saved to ${file}`);
-        return;
-      }
-      const signedIn = await signIn(baseUrl, opts);
-      if (!signedIn) return;
-      if (signedIn.repos > 0) {
-        console.log(
-          signedIn.firstChoice
-            ? `${repoCount(signedIn.repos)} connected. Run \`af\` to start.`
-            : `${repoCount(signedIn.repos)} connected. Run \`af\` to start, or \`af connect\` to change them.`,
-        );
-      } else {
-        console.log(
-          opts.connect
-            ? "No repositories connected yet. Run `af connect` when you are ready to choose some."
-            : "No repositories connected yet. Run `af connect` to choose which ones Agent Factory may work on.",
-        );
-      }
-    });
-
-  program
-    .command("connect")
-    .description("Choose which of your repositories Agent Factory may work on")
-    .option("--no-browser", "do not open the browser; just print the address")
-    .option("--no-wait", "re-read your current choice and return")
-    .action(async (opts: { browser: boolean; wait: boolean }) => {
-      const account = createAccountClient(await resolveCredentials());
-      const connection = await withSigint((signal) =>
-        connectRepos(account, defaultAccountIo, { browser: opts.browser, wait: opts.wait, signal }),
-      );
-      console.log(
-        `${repoCount(connection.repos)} connected as ${connection.login}. List them with \`af repos\`.`,
-      );
+      // Checks the address, and the token if there is one, before anything is saved.
+      const { user } = await createClient({ baseUrl, token }).me();
+      const file = await writeConfigFile({ apiUrl: baseUrl, ...(token ? { token } : {}) });
+      console.log(`Logged in as ${user.displayName} <${user.email}> at ${baseUrl}`);
+      console.log(`Saved to ${file}`);
     });
 
   program
     .command("logout")
-    .description("Revoke this login and forget it")
+    .description("Forget the saved token")
     .action(async () => {
-      const { baseUrl, token } = await resolveConfig();
-      if (token) {
-        // Forgetting the login locally must work even when the server cannot be told.
-        await createAccountClient({ baseUrl, token })
-          .logout()
-          .catch(() => undefined);
-      }
       console.log((await clearToken()) ? "Logged out." : "There was no saved login.");
     });
 
@@ -601,14 +480,7 @@ export function buildProgram(): Command {
 export function exitCodeFor(error: unknown): { code: number; message: string } {
   if (error instanceof UsageError) return { code: 2, message: error.message };
   if (error instanceof ApiError) {
-    const hint = error.status === 401 ? " (run `af login`)" : "";
-    if (error.code === "signin_disabled") {
-      return {
-        code: 1,
-        message:
-          "This Agent Factory has no browser sign-in. Ask its operator for a token and run `af login --token <token>`.",
-      };
-    }
+    const hint = error.status === 401 ? " (run `af login --token <token>`)" : "";
     return { code: 1, message: `${error.message}${hint}` };
   }
   if (error instanceof ConfigError) return { code: 1, message: error.message };

@@ -62,7 +62,7 @@ export async function readConfigFile(configPath = defaultConfigPath()): Promise<
 
 /** The file holds a bearer token, so it is created 0600 inside a 0700 directory. */
 export async function writeConfigFile(
-  config: Required<StoredConfig>,
+  config: StoredConfig,
   configPath = defaultConfigPath(),
 ): Promise<string> {
   await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
@@ -91,13 +91,12 @@ export async function resolveConfig(options: ResolveOptions = {}): Promise<Resol
   return { baseUrl: baseUrl.replace(/\/+$/, ""), token };
 }
 
-/** Like `resolveConfig`, but fails with an actionable message when there is no token. */
+/**
+ * What a client connects with. The token is absent when nothing provides one,
+ * which is fine against an API with local auth; one that wants a token answers 401.
+ */
 export async function resolveCredentials(
   options: ResolveOptions = {},
-): Promise<{ baseUrl: string; token: string }> {
-  const { baseUrl, token } = await resolveConfig(options);
-  if (!token) {
-    throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
-  }
-  return { baseUrl, token };
+): Promise<{ baseUrl: string; token: string | undefined }> {
+  return resolveConfig(options);
 }

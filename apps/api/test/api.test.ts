@@ -1,18 +1,24 @@
 import type { AddressInfo } from "node:net";
 import { ApiError, createClient, type AgentFactoryClient } from "@af/client";
-import { buildEscalation, type EventDto, type FactoryConfig, type Finding } from "@af/core";
+import {
+  buildEscalation,
+  type EventDto,
+  type FactoryConfig,
+  type Finding,
+  type SandboxInfo,
+} from "@af/core";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
-import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { createLocalAuth, createTokenAuth, generateToken, hashToken } from "../src/auth";
 
 const catalog: FactoryConfig = {
   version: 1,
-  defaults: { scmProvider: "github" },
+  defaults: { scmProvider: "git" },
   users: [
-    { email: "ada@example.com", name: "Ada", admin: false, scm: { github: "ada" } },
+    { email: "ada@example.com", name: "Ada", admin: false, scm: { gitlab: "ada" } },
     { email: "eve@example.com", name: "Eve", admin: false, scm: {} },
     { email: "root@example.com", name: "Root", admin: true, scm: {} },
   ],
@@ -75,6 +81,19 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   let eve: AgentFactoryClient;
   let root: AgentFactoryClient;
   let adaToken: string;
+  /** What the container runtime would report. */
+  const containers: SandboxInfo[] = [];
+  const removed: string[] = [];
+  const container = (id: string, taskId: string | null): SandboxInfo => ({
+    id,
+    image: "agent-factory-sandbox:latest",
+    labels: taskId ? { "agent-factory.task": taskId, "agent-factory.worker": "w1" } : {},
+    status: "running",
+    createdAt: new Date("2026-01-02T03:04:05Z"),
+    cpuPercent: 12.5,
+    memUsedMb: 256,
+    memLimitMb: 4096,
+  });
 
   async function clientFor(email: string): Promise<{ client: AgentFactoryClient; token: string }> {
     const user = await db.store.findUserByEmail(email);
@@ -85,8 +104,25 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "github" });
-    app = await buildApp({ store: db.store, auth: createTokenAuth(db.store), pingIntervalMs: 200 });
+    await syncCatalog(db.pool, catalog, { scmProvider: "git" });
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      pingIntervalMs: 200,
+      sandboxes: {
+        runtime: "podman",
+        provider: {
+          list: async () => containers.map((container) => ({ ...container })),
+          remove: async (id) => {
+            const index = containers.findIndex((container) => container.id === id);
+            if (index < 0) return false;
+            containers.splice(index, 1);
+            removed.push(id);
+            return true;
+          },
+        },
+      },
+    });
     await app.listen({ host: "127.0.0.1", port: 0 });
     baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     ({ client: ada, token: adaToken } = await clientFor("ada@example.com"));
@@ -405,5 +441,122 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     const text = await readUntil(response, ": ping");
     abort.abort();
     expect(text).toContain(": ping\n\n");
+  });
+
+  it("lists the sandboxes behind a person's tasks, and every one for an admin", async () => {
+    const task = await ada.createTask({ prompt: "Sandboxed" });
+    containers.splice(
+      0,
+      containers.length,
+      container("af-sbx-mine", task.id),
+      container("af-sbx-stray", null),
+    );
+
+    const mine = await ada.listSandboxes();
+    expect(mine.runtime).toBe("podman");
+    expect(mine.sandboxes).toEqual([
+      {
+        id: "af-sbx-mine",
+        image: "agent-factory-sandbox:latest",
+        status: "running",
+        createdAt: "2026-01-02T03:04:05.000Z",
+        task: { id: task.id, title: "Sandboxed", status: "queued" },
+        cpuPercent: 12.5,
+        memUsedMb: 256,
+        memLimitMb: 4096,
+      },
+    ]);
+    expect((await eve.listSandboxes()).sandboxes).toEqual([]);
+    // An admin sees them all; a task that is not theirs stays unnamed.
+    expect(
+      (await root.listSandboxes()).sandboxes.map((sandbox) => [sandbox.id, sandbox.task]),
+    ).toEqual([
+      ["af-sbx-mine", null],
+      ["af-sbx-stray", null],
+    ]);
+  });
+
+  it("kills a sandbox and cancels the task running in it", async () => {
+    const task = await ada.createTask({ prompt: "To be killed" });
+    // A worker picks it up (and, being first in the queue, whatever older tests left).
+    for (;;) {
+      const claimed = await db.store.claimNextTask("w1", 60_000);
+      if (!claimed || claimed.id === task.id) break;
+    }
+    const other = await ada.createTask({ prompt: "Untouched" });
+    containers.splice(
+      0,
+      containers.length,
+      container("af-sbx-kill", task.id),
+      container("af-sbx-keep", other.id),
+    );
+    removed.length = 0;
+
+    expect(await status(eve.removeSandbox("af-sbx-kill"))).toBe(404);
+    expect(await status(ada.removeSandbox("af-sbx-nope"))).toBe(404);
+    expect(removed).toEqual([]);
+
+    await ada.removeSandbox("af-sbx-kill");
+    expect(removed).toEqual(["af-sbx-kill"]);
+    // The worker that holds the task sees the request on its next heartbeat.
+    expect((await db.store.getTask(task.id))!.cancelRequested).toBe(true);
+    expect((await ada.getTask(other.id)).status).toBe("queued");
+    expect((await ada.listSandboxes()).sandboxes.map((sandbox) => sandbox.id)).toEqual([
+      "af-sbx-keep",
+    ]);
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("local auth", () => {
+  let db: TestDatabase;
+  let app: FastifyInstance;
+  let client: AgentFactoryClient;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    await syncCatalog(db.pool, catalog, { scmProvider: "git" });
+    app = await buildApp({
+      store: db.store,
+      auth: createLocalAuth(db.store, { email: "me@laptop.test", displayName: "Me" }),
+    });
+    await app.listen({ host: "127.0.0.1", port: 0 });
+    // No token at all.
+    client = createClient({
+      baseUrl: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
+    });
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await db.cleanup();
+  });
+
+  it("treats every request as the one local user, who may use every TLA", async () => {
+    expect((await client.me()).user).toMatchObject({
+      email: "me@laptop.test",
+      displayName: "Me",
+      isAdmin: true,
+    });
+    expect((await client.catalog()).tlas.map((tla) => tla.key).sort()).toEqual(["OPS", "PAY"]);
+    const task = await client.createTask({ prompt: "Local task" });
+    expect((await client.listTasks()).tasks.map((entry) => entry.id)).toEqual([task.id]);
+    // Created once, not once per request.
+    const { rows } = await db.pool.query("SELECT 1 FROM users WHERE email = 'me@laptop.test'");
+    expect(rows).toHaveLength(1);
+    // Without a sandbox provider the routes are simply not there.
+    expect(await status(client.listSandboxes())).toBe(404);
+  });
+
+  it("keeps a catalog user of the same email as written, and makes it an admin", async () => {
+    const auth = createLocalAuth(db.store, { email: "ADA@example.com", displayName: "Someone" });
+    const principal = await auth.authenticate({});
+    expect(principal).toMatchObject({
+      email: "ada@example.com",
+      displayName: "Ada",
+      isAdmin: true,
+    });
+    expect((await db.store.findUserByEmail("ada@example.com"))!.scmLogins).toEqual({
+      gitlab: "ada",
+    });
   });
 });

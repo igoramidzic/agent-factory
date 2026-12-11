@@ -6,6 +6,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -16,7 +17,10 @@ import { z } from "zod";
 
 const repoConfigSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "letters, digits, dot, dash, underscore"),
-  /** Provider-side identifier, e.g. `owner/name`. */
+  /**
+   * What the SCM adapter knows the repository by. For `git`: a clone URL, a path on
+   * this machine, or the part that goes into AF_SCM_GIT_URL_TEMPLATE (`group/name`).
+   */
   slug: z.string().min(1),
   description: z.string().default(""),
   aliases: z.array(z.string()).default([]),
@@ -47,7 +51,7 @@ const userConfigSchema = z.object({
   email: z.string().min(3),
   name: z.string().min(1),
   admin: z.boolean().default(false),
-  /** Login per SCM provider, e.g. `{ github: "octocat" }`. */
+  /** Login per SCM provider, e.g. `{ gitlab: "jdoe" }`, for adapters that request reviewers. */
   scm: z.record(z.string(), z.string()).default({}),
 });
 
@@ -56,7 +60,7 @@ export const factoryConfigSchema = z
     version: z.literal(1).default(1),
     defaults: z
       .object({
-        scmProvider: z.string().default("github"),
+        scmProvider: z.string().default("git"),
       })
       .prefault({}),
     tlas: z.array(tlaConfigSchema).default([]),
@@ -118,39 +122,66 @@ export const envSchema = z.object({
   AF_API_HOST: z.string().default("127.0.0.1"),
   AF_API_PORT: int(8080),
 
-  /** Which adapter implements each port. */
-  AF_AUTH_PROVIDER: z.string().default("token"),
-  /** The model provider for model names without a `provider:` prefix. */
-  AF_MODEL_PROVIDER: z.string().default("anthropic"),
-  AF_SANDBOX_PROVIDER: z.string().default("docker"),
-
-  // SCM: GitHub
-  AF_SCM_GITHUB_AUTH: z.enum(["token", "app"]).default("token"),
-  AF_SCM_GITHUB_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
-  GITHUB_API_URL: z.string().default("https://api.github.com"),
-  GITHUB_TOKEN: z.string().optional(),
-  GITHUB_APP_ID: z.string().optional(),
-  GITHUB_APP_PRIVATE_KEY: z.string().optional(),
-  GITHUB_APP_PRIVATE_KEY_PATH: z.string().optional(),
-
-  // Self-service: people sign in with GitHub from the CLI and connect their own
-  // repositories by installing the GitHub App. On when GITHUB_APP_CLIENT_ID is set.
-  GITHUB_APP_CLIENT_ID: z.string().optional(),
-  /** Needed to refresh expiring user tokens; not needed when the App's tokens do not expire. */
-  GITHUB_APP_CLIENT_SECRET: z.string().optional(),
-  /** The App's URL name: github.com/apps/<slug>. */
-  GITHUB_APP_SLUG: z.string().optional(),
-  /** Encrypts people's provider tokens at rest. Any long random string. */
-  AF_SECRET_KEY: z.string().min(16).optional(),
-  /** `allowlist`: only AF_SIGNUP_ALLOW and people already in the catalog. `open`: anyone. */
-  AF_SIGNUP: z.enum(["allowlist", "open"]).default("allowlist"),
-  /** Comma-separated provider logins that may sign up, e.g. `octocat,hubot`. */
-  AF_SIGNUP_ALLOW: z.string().default(""),
+  /**
+   * `local`: everyone who can reach the API is the one local user (the API listens
+   * on this machine only). `token`: API tokens, as on a shared deployment.
+   */
+  AF_AUTH_PROVIDER: z.string().default("local"),
+  /** Who the local user is. Default: this machine's `git config user.email` / `user.name`. */
+  AF_LOCAL_USER_EMAIL: z.string().optional(),
+  AF_LOCAL_USER_NAME: z.string().optional(),
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
+  /** Where the factory keeps its own files (repository mirrors). Relative: to the repo root. */
+  AF_DATA_DIR: z.string().default(".agent-factory"),
 
-  // Models. A model name is `provider:model`; a bare name belongs to
-  // AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
+  // SCM: plain git. The worker pushes branches with this machine's own git
+  // credentials (SSH key, credential helper); it opens no merge requests.
+  /**
+   * Turns a catalog slug into a clone URL, e.g. `git@gitlab.example.com:{slug}.git`.
+   * Not needed when slugs are URLs or local paths already.
+   */
+  AF_SCM_GIT_URL_TEMPLATE: z.string().optional(),
+  AF_SCM_GIT_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
+  /** The author of the commits the factory pushes. Default: this machine's git identity. */
+  AF_SCM_GIT_AUTHOR_NAME: z.string().optional(),
+  AF_SCM_GIT_AUTHOR_EMAIL: z.string().optional(),
+
+  // The agent.
+  /**
+   * `cli`: an agent CLI runs inside the sandbox and does the work there. `api`:
+   * the model loop runs in the worker and calls a model API directly, with the
+   * sandbox as its tools; needs AF_AUTHOR_MODEL and a provider key below.
+   */
+  AF_AGENT_ENGINE: z.enum(["cli", "api"]).default("cli"),
+  /** Which CLI: a known one, or `custom` with AF_AGENT_COMMAND. */
+  AF_AGENT_CLI: z.enum(["antigravity", "claude", "custom"]).default("antigravity"),
+  /**
+   * Overrides the preset's command line. It runs in the repository, with the
+   * prompt in the file `$AF_PROMPT_FILE` and the model, if any, in `$AF_MODEL`.
+   */
+  AF_AGENT_COMMAND: z.string().optional(),
+  /** The command that continues conversation `$AF_SESSION`. Unset for `custom`: none. */
+  AF_AGENT_RESUME_COMMAND: z.string().optional(),
+  /** What the command prints: a known event stream, or plain `text`. Default: the preset's. */
+  AF_AGENT_OUTPUT: z.enum(["antigravity", "claude", "text"]).optional(),
+  /** Passed to the CLI as its model. Empty: the CLI's own default. */
+  AF_AGENT_MODEL: z.string().optional(),
+  AF_AGENT_REVIEWER_MODEL: z.string().optional(),
+  /**
+   * Environment for the agent's command only, comma-separated: `NAME` copies the
+   * worker's value, `NAME=value` sets one. This is where the CLI's model
+   * credential goes, e.g. `GEMINI_API_KEY`.
+   */
+  AF_AGENT_ENV: z.string().default(""),
+  /** One invocation of the agent is stopped after this long. */
+  AF_AGENT_TIMEOUT_MINUTES: int(60),
+  /** Run the agent under a pseudo-terminal, for a CLI that prints nothing without one. */
+  AF_AGENT_PTY: flag(false),
+
+  // Models, for AF_AGENT_ENGINE=api. A model name is `provider:model`; a bare name
+  // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
+  AF_MODEL_PROVIDER: z.string().default("anthropic"),
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
@@ -159,29 +190,26 @@ export const envSchema = z.object({
   AF_RESOLVER_MODEL: z.string().default("claude-opus-5-5"),
   AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
 
-  // Sandbox: OCI containers
-  /** The container CLI: `docker` or `podman`. */
-  AF_SANDBOX_RUNTIME: z.string().default("docker"),
-  AF_SANDBOX_IMAGE: z.string().default("node:24-bookworm"),
+  // Sandbox: OCI containers on this machine
+  /** The container CLI: `podman` or `docker`. */
+  AF_SANDBOX_RUNTIME: z.string().default("podman"),
+  /** Must contain git, bash and, for the `cli` engine, the agent CLI: see deploy/sandbox. */
+  AF_SANDBOX_IMAGE: z.string().default("agent-factory-sandbox:latest"),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
-  AF_SANDBOX_MEMORY: z.string().default("3g"),
+  AF_SANDBOX_MEMORY: z.string().default("4g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
   /**
-   * Fly only: how many stopped Machines to keep ready with the default image
-   * already on their host. A task then starts one in seconds instead of waiting
-   * for the image to be pulled. Stopped Machines cost storage only.
+   * Environment for every command in every sandbox, in the form of AF_AGENT_ENV:
+   * what this network needs, e.g. `HTTPS_PROXY,NO_PROXY`. Repository code can read
+   * it, so no secrets.
    */
-  AF_SANDBOX_STANDBY: z.coerce.number().int().min(0).max(10).default(0),
-
-  // Sandbox: Fly Machines (AF_SANDBOX_PROVIDER=fly). Image, memory and CPUs above apply too.
-  /** Token that may manage Machines in the sandbox app, and nothing else. */
-  FLY_API_TOKEN: z.string().optional(),
-  /** The Fly app that holds sandbox Machines, on a private network of its own. */
-  AF_SANDBOX_FLY_APP: z.string().optional(),
-  /** Fly region code, e.g. `iad`. Empty: the region nearest the worker. */
-  AF_SANDBOX_FLY_REGION: z.string().optional(),
-  AF_SANDBOX_FLY_CPU_KIND: z.enum(["shared", "performance"]).default("shared"),
-  AF_SANDBOX_FLY_API_URL: z.string().default("https://api.machines.dev"),
+  AF_SANDBOX_ENV: z.string().default(""),
+  /**
+   * Host files or directories copied into each new sandbox, comma-separated
+   * `host-path:/container/path` pairs; `~` is the home directory. For the agent
+   * CLI's settings, cloud credentials file or a certificate bundle.
+   */
+  AF_SANDBOX_FILES: z.string().default(""),
 
   // Worker and pipeline limits
   AF_WORKER_CONCURRENCY: int(2),
@@ -229,6 +257,64 @@ export type Env = z.infer<typeof envSchema>;
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
   return envSchema.parse(cleaned);
+}
+
+/** `NAME` (copied from `source`) and `NAME=value` entries, comma-separated, as a record. */
+export function parseEnvList(
+  spec: string,
+  source: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const entry of spec.split(/[,\n]/)) {
+    const item = entry.trim();
+    if (!item) continue;
+    const equals = item.indexOf("=");
+    const name = equals < 0 ? item : item.slice(0, equals).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new Error(`"${name}" is not a valid environment variable name.`);
+    }
+    const value = equals < 0 ? source[name] : item.slice(equals + 1);
+    // A name with nothing behind it is left out, not passed along empty.
+    if (value !== undefined && value !== "") result[name] = value;
+  }
+  return result;
+}
+
+/** `host-path:/container/path` pairs, comma-separated. `~` is the home directory. */
+export function parseFileList(spec: string, base: string = process.cwd()): CopiedFile[] {
+  const files: CopiedFile[] = [];
+  for (const entry of spec.split(/[,\n]/)) {
+    const item = entry.trim();
+    if (!item) continue;
+    // The container path is absolute and comes last, so a drive letter's colon is no trouble.
+    const match = /^(.+):(\/[^:]*)$/.exec(item);
+    if (!match?.[1] || !match[2]) {
+      throw new Error(
+        `"${item}" is not a host-path:/container/path pair (the container path must be absolute).`,
+      );
+    }
+    const host = match[1].replace(/^~(?=$|[\\/])/, homedir());
+    files.push({ source: isAbsolute(host) ? host : resolve(base, host), target: match[2] });
+  }
+  return files;
+}
+
+export interface CopiedFile {
+  source: string;
+  target: string;
+}
+
+/** The repository root (where pnpm-workspace.yaml is), or the working directory. */
+export function projectRoot(start: string = process.cwd()): string {
+  const marker = findUp("pnpm-workspace.yaml", start);
+  return marker ? dirname(marker) : resolve(start);
+}
+
+/** AF_DATA_DIR as an absolute path. */
+export function resolveDataDir(env: Pick<Env, "AF_DATA_DIR">, start?: string): string {
+  return isAbsolute(env.AF_DATA_DIR)
+    ? env.AF_DATA_DIR
+    : resolve(projectRoot(start), env.AF_DATA_DIR);
 }
 
 /** The nearest ancestor of `start` (inclusive) that contains `relativePath`, or null. */

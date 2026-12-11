@@ -20,6 +20,8 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
     cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
     deleteTask: vi.fn(() => Promise.resolve()),
+    listSandboxes: vi.fn(() => Promise.resolve({ runtime: "podman", sandboxes: [] })),
+    removeSandbox: vi.fn(() => Promise.resolve()),
     streamEvents: vi.fn(async function* () {}),
   };
   Object.assign(fake, overrides);

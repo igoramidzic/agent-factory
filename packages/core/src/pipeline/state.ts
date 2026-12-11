@@ -139,10 +139,14 @@ export const pipelineStateSchema = z.object({
   turnStartRound: z.number().int().default(0),
   /** The turn whose work the stored checkpoint holds. */
   checkpointTurn: z.number().int().default(1),
-  /** The pull request this conversation works on, once there is one. */
+  /**
+   * The branch this conversation works on, once it is published, and its pull
+   * request. `number` is null where the factory pushes branches and opens no pull
+   * request; `url` is then where a person can open one, or empty.
+   */
   pullRequest: z
     .object({
-      number: z.number().int(),
+      number: z.number().int().nullable(),
       url: z.string(),
       branch: z.string(),
       baseBranch: z.string(),

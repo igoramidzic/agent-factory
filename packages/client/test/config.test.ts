@@ -45,9 +45,10 @@ describe("config", () => {
     });
   });
 
-  it("explains how to log in when there is no token", async () => {
-    await expect(
-      resolveCredentials({ configPath: "/nonexistent/x.json", env: {} }),
-    ).rejects.toThrow(/af login/);
+  it("connects without a token when nothing provides one", async () => {
+    expect(await resolveCredentials({ configPath: "/nonexistent/x.json", env: {} })).toEqual({
+      baseUrl: DEFAULT_API_URL,
+      token: undefined,
+    });
   });
 });

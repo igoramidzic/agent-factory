@@ -341,6 +341,26 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
           </p>
         </Row>
       );
+    case "branch":
+      return (
+        <Row at={item.at}>
+          <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+            <GitBranchIcon className="size-3.5 text-positive" />
+            Branch {item.updated ? "updated" : "pushed"}
+            <span className="font-mono font-normal">{item.branch}</span>
+            {item.url && (
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noreferrer"
+                className="font-normal underline underline-offset-4"
+              >
+                open a merge request
+              </a>
+            )}
+          </p>
+        </Row>
+      );
     case "log":
       return (
         <Row at={item.at}>

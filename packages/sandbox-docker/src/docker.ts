@@ -5,6 +5,7 @@ import type {
   ExecResult,
   Sandbox,
   SandboxAbandoned,
+  SandboxInfo,
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
@@ -21,6 +22,18 @@ export type DockerSandboxOptions = {
   cpus?: string;
   pidsLimit?: number;
   workdir?: string;
+  /**
+   * Environment for every command in every sandbox: what the machine's network
+   * needs (a proxy, a certificate bundle's path). Not for secrets: repository
+   * code run by a task can read it.
+   */
+  env?: Record<string, string>;
+  /**
+   * Host files or directories copied into each sandbox when it is created, e.g. a
+   * certificate bundle or an agent CLI's settings. Copies, not mounts: a sandbox
+   * cannot change the original.
+   */
+  files?: readonly { source: string; target: string }[];
   /** Per-stream cap kept in memory; the tail is kept. */
   maxOutputBytes?: number;
   /** Test seam: replaces child_process.spawn. */
@@ -111,10 +124,21 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         const pidFile = `/tmp/af-exec-${randomUUID()}.pid`;
         args.push(name, "bash", "-c", EXEC_WRAPPER, "af-exec", pidFile, command);
 
+        const onOutput = execOptions.onOutput;
+        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
         const result = await cli(args, {
           env,
           stdin: execOptions.stdin,
           maxOutputBytes,
+          ...(onOutput
+            ? {
+                onOutput: (chunk: Buffer, stream: "stdout" | "stderr") => {
+                  // Streaming decode: a character split across chunks arrives whole.
+                  const piece = decoders[stream].decode(chunk, { stream: true });
+                  if (piece) onOutput(piece, stream);
+                },
+              }
+            : {}),
           signal: execOptions.signal,
           timeoutMs: execOptions.timeoutMs,
           onInterrupt: async () => {
@@ -191,19 +215,26 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         options.network ?? "bridge",
         "--pids-limit",
         String(options.pidsLimit ?? 1024),
-        // No capabilities, no privilege escalation, and deliberately no mounts or env.
+        // No capabilities, no privilege escalation, and deliberately no mounts.
         "--cap-drop",
         "ALL",
         "--security-opt",
         "no-new-privileges",
       );
+      const containerEnv = options.env ?? {};
+      for (const key of Object.keys(containerEnv)) {
+        if (!ENV_NAME.test(key))
+          throw new SandboxRuntimeError(`Invalid environment variable name "${key}".`);
+        // Name only, as for exec: the value never appears in a process listing.
+        args.push("--env", key);
+      }
       if (options.memory) args.push("--memory", options.memory);
       if (options.cpus) args.push("--cpus", options.cpus);
       // No --workdir here: podman refuses to start when it does not exist yet, unlike docker.
       // Every exec passes its own --workdir, and the directory is created right after start.
       args.push(spec.image ?? options.image, "sleep", "infinity");
 
-      const started = await cli(args);
+      const started = await cli(args, { env: containerEnv });
       if (started.exitCode !== 0) {
         throw new SandboxRuntimeError(`${runtime} run failed: ${describe(started)}`);
       }
@@ -224,13 +255,156 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           `Could not prepare ${workdir} in ${name}: ${describe(prepared)}`,
         );
       }
+      for (const file of options.files ?? []) {
+        const target = posix.resolve("/", file.target);
+        const made = await cli(["exec", name, "mkdir", "-p", "--", posix.dirname(target)]);
+        const copied =
+          made.exitCode === 0 ? await cli(["cp", file.source, `${name}:${target}`]) : made;
+        if (copied.exitCode !== 0) {
+          await sandbox.destroy().catch(() => undefined);
+          throw new SandboxRuntimeError(
+            `Could not copy ${file.source} to ${target} in the sandbox: ${describe(copied)}`,
+          );
+        }
+      }
       return sandbox;
+    },
+
+    async list(): Promise<SandboxInfo[]> {
+      return listSandboxes({ runtime, spawn });
+    },
+
+    async remove(id: string): Promise<boolean> {
+      // Only what this provider made: never an arbitrary container by name.
+      const known = await listSandboxes({ runtime, spawn, stats: false });
+      const found = known.find((sandbox) => sandbox.id === id);
+      if (!found) return false;
+      await removeContainer(found.id);
+      return true;
     },
 
     cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
       return cleanupOrphans({ runtime, olderThanMs, abandoned, spawn });
     },
   };
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+const UNITS: Record<string, number> = {
+  b: 1 / (1024 * 1024),
+  kb: 1 / 1000,
+  kib: 1 / 1024,
+  mb: 1,
+  mib: 1,
+  gb: 1000,
+  gib: 1024,
+  tb: 1_000_000,
+  tib: 1024 * 1024,
+};
+
+/** `12.5MiB`, `1.2GB`, `512kB`: megabytes, or null when it is not a size. */
+export function parseSizeMb(text: string): number | null {
+  const match = /^([\d.]+)\s*([a-z]+)$/i.exec(text.trim());
+  const unit = match?.[2] ? UNITS[match[2].toLowerCase()] : undefined;
+  const value = Number(match?.[1]);
+  if (unit === undefined || !Number.isFinite(value)) return null;
+  return Math.round(value * unit * 10) / 10;
+}
+
+/**
+ * Every container the factory made that still exists, newest first, with live CPU
+ * and memory for the running ones when the runtime can report them.
+ */
+export async function listSandboxes(options: {
+  runtime?: string;
+  spawn?: SpawnFn;
+  stats?: boolean;
+}): Promise<SandboxInfo[]> {
+  const runtime = options.runtime ?? "docker";
+  const spawn = options.spawn ?? defaultSpawn;
+  const listed = await run(spawn, runtime, [
+    "ps",
+    "-a",
+    "-q",
+    "--no-trunc",
+    "--filter",
+    `label=${FACTORY_LABEL}=1`,
+  ]);
+  if (listed.exitCode !== 0) {
+    throw new SandboxRuntimeError(`${runtime} ps failed: ${describe(listed)}`);
+  }
+  const ids = text(listed.stdout)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (ids.length === 0) return [];
+
+  // Without --format both runtimes print a JSON array with the same fields used here.
+  const inspected = await run(spawn, runtime, ["inspect", ...ids]);
+  let containers: unknown[] = [];
+  try {
+    const parsed: unknown = JSON.parse(text(inspected.stdout) || "[]");
+    if (Array.isArray(parsed)) containers = parsed;
+  } catch {
+    // A container vanished mid-listing and the runtime printed no JSON: nothing to show.
+  }
+
+  const sandboxes: SandboxInfo[] = [];
+  for (const entry of containers) {
+    const container = asRecord(entry);
+    const config = asRecord(container["Config"]);
+    const labels = parseLabels(JSON.stringify(config["Labels"] ?? {}));
+    const stamp = Number(labels[CREATED_LABEL]);
+    const created =
+      Number.isFinite(stamp) && stamp > 0
+        ? new Date(stamp)
+        : typeof container["Created"] === "string"
+          ? new Date(container["Created"])
+          : null;
+    delete labels[FACTORY_LABEL];
+    delete labels[CREATED_LABEL];
+    const name = typeof container["Name"] === "string" ? container["Name"].replace(/^\//, "") : "";
+    if (!name) continue;
+    const image = config["Image"] ?? container["ImageName"];
+    const status = asRecord(container["State"])["Status"];
+    sandboxes.push({
+      id: name,
+      image: typeof image === "string" ? image : "",
+      labels,
+      status: typeof status === "string" ? status : "unknown",
+      createdAt: created && !Number.isNaN(created.getTime()) ? created : null,
+      cpuPercent: null,
+      memUsedMb: null,
+      memLimitMb: null,
+    });
+  }
+  sandboxes.sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+
+  const running = sandboxes.filter((sandbox) => sandbox.status === "running");
+  if (options.stats !== false && running.length > 0) {
+    const stats = await run(spawn, runtime, [
+      "stats",
+      "--no-stream",
+      "--format",
+      "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}",
+      ...running.map((sandbox) => sandbox.id),
+    ]).catch(() => null);
+    // Best effort: rootless runtimes without cgroup access cannot report usage.
+    for (const line of stats?.exitCode === 0 ? text(stats.stdout).split("\n") : []) {
+      const [name, cpu, memory] = line.trim().split("|");
+      const sandbox = running.find((candidate) => candidate.id === name);
+      if (!sandbox) continue;
+      const percent = Number.parseFloat(cpu ?? "");
+      sandbox.cpuPercent = Number.isFinite(percent) ? percent : null;
+      const [used, limit] = (memory ?? "").split("/");
+      sandbox.memUsedMb = parseSizeMb(used ?? "");
+      sandbox.memLimitMb = parseSizeMb(limit ?? "");
+    }
+  }
+  return sandboxes;
 }
 
 export type CleanupOrphansOptions = {

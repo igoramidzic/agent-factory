@@ -1,5 +1,5 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { GitPullRequestIcon, ListIcon, LoaderIcon, SearchIcon } from "lucide-react";
+import { GitBranchIcon, GitPullRequestIcon, ListIcon, LoaderIcon, SearchIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
@@ -45,6 +45,28 @@ function Result({ task }: { task: TaskDto }) {
         <GitPullRequestIcon className="size-3.5" />#{result.number}
         {result.draft && <span className="font-normal text-muted-foreground">draft</span>}
       </a>
+    );
+  }
+  if (result?.kind === "branch") {
+    const label = (
+      <>
+        <GitBranchIcon className="size-3.5 shrink-0" />
+        <span className="max-w-48 truncate font-mono text-xs">{result.branch}</span>
+      </>
+    );
+    return result.url ? (
+      <a
+        href={result.url}
+        target="_blank"
+        rel="noreferrer"
+        title="Open a merge request for this branch"
+        onClick={(event) => event.stopPropagation()}
+        className="inline-flex items-center gap-1 hover:underline"
+      >
+        {label}
+      </a>
+    ) : (
+      <span className="inline-flex items-center gap-1">{label}</span>
     );
   }
   if (result?.kind === "patch") return <span className="text-muted-foreground">Patch</span>;

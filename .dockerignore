@@ -1,8 +1,0 @@
-**/node_modules
-**/dist
-**/.turbo
-.git
-.env
-.env.*
-config/factory.yaml
-docs

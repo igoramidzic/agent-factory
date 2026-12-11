@@ -1,5 +1,6 @@
-# The default sandbox image: what a task's commands run in when the repository does
-# not name an environment of its own (docs/environments.md).
+# A base for the sandbox image with the common toolchains in it. Build it, then
+# name it as AF_SANDBOX_BASE_IMAGE so that deploy/sandbox/Containerfile adds the
+# agent CLI on top (docs/environments.md).
 #
 # It carries the common toolchains at their current versions, and two things that
 # make the rest work without editing this file:

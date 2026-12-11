@@ -2,7 +2,7 @@
   "name": "agent-factory",
   "version": "0.1.0",
   "private": true,
-  "description": "Multi-TLA background coding agent factory: task intake, sandboxed execution, adversarial review, PR.",
+  "description": "Background coding agent factory, local edition: tasks run in Podman or Docker containers on this machine, an agent CLI does the work, the result is a pushed branch.",
   "type": "module",
   "packageManager": "pnpm@12.4.1",
   "engines": {
@@ -16,9 +16,13 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm format:check && turbo run lint typecheck test",
+    "dev": "node scripts/dev.mjs",
+    "dev:stop": "node scripts/dev.mjs stop",
+    "sandbox:build": "node scripts/dev.mjs build-image",
     "db:migrate": "pnpm --filter @af/db run migrate",
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:worker": "pnpm --filter @af/worker run dev",
+    "dev:web": "pnpm --filter @af/web run dev",
     "af": "pnpm --filter @af/cli run --silent af",
     "admin": "pnpm --filter @af/api run --silent admin"
   },

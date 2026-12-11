@@ -15,6 +15,13 @@
  * from the branch already published (with the base merged in if it has moved),
  * and the result is a new commit on that branch and pull request.
  *
+ * The two agent steps run on one of two engines. With `deps.cli` set, each is an
+ * agent CLI started inside the sandbox (see ../agent/cli.ts); otherwise it is the
+ * model loop in this process, with the sandbox as its tools (../agent/loop.ts).
+ *
+ * Where the source-control adapter has no pull requests, publishing means pushing
+ * the branch: follow-ups add commits to it, and a person opens the merge request.
+ *
  * A message sent while the task is still working steers the turn in progress
  * instead. During the author's pass it reaches the author at its next step. At
  * any other time the author reads it in its next pass; if the change was on its
@@ -37,6 +44,7 @@ import {
   type ModelUsage,
 } from "../agent/loop";
 import { authorTools, reviewerTools } from "../agent/tools";
+import { CliInbox, runCliAgent, type CliAgentConfig } from "../agent/cli";
 import {
   applyRepoConfirmation,
   buildRepoConfirmation,
@@ -85,7 +93,13 @@ import {
   type Finding,
   type ReviewSubmission,
 } from "../review/protocol";
-import { submitReview, submitWork } from "../review/tools";
+import {
+  authorSubmissionFromText,
+  normalizeAuthorSubmission,
+  normalizeReviewSubmission,
+  submitReview,
+  submitWork,
+} from "../review/tools";
 import { z } from "zod";
 import { renderPullRequestBody, renderTurnComment } from "./pr-body";
 import { emptyTiming, parseState, type PipelineState } from "./state";
@@ -139,7 +153,10 @@ export interface PipelineConfig {
 export interface PipelineDeps {
   store: PipelineStore;
   scm: ScmRegistry;
-  models: ModelRegistry;
+  /** Model access for the in-process agent loop. Not needed when `cli` is set. */
+  models?: ModelRegistry | undefined;
+  /** Run the author and the reviewer as this agent CLI, inside the sandbox. */
+  cli?: CliAgentConfig | undefined;
   sandboxes: SandboxProvider;
   config: PipelineConfig;
 }
@@ -153,6 +170,8 @@ export type RunOutcome = "completed" | "failed" | "cancelled" | "awaiting_input"
 
 /** Abort reason that means the requester cancelled the task. */
 export const CANCEL_REASON = "cancel";
+/** Abort reason that means the worker is stopping: the task resumes on the next one. */
+export const SHUTDOWN_REASON = "shutdown";
 
 /** A failure with a message meant for the requester. */
 export class PipelineFailure extends Error {
@@ -165,6 +184,15 @@ export class PipelineFailure extends Error {
 type Step = "continue" | "wait" | "cancelled";
 
 type PullRequestTarget = NonNullable<PipelineState["pullRequest"]>;
+
+/** What an agent run reports, whichever engine ran it. */
+interface AgentOutcome<Result> {
+  result: Result;
+  turns: number;
+  usage: ModelUsage;
+  model: string;
+  timing: AgentTiming;
+}
 
 /**
  * An author conversation longer than this (as JSON) is not continued: the next
@@ -224,6 +252,8 @@ class TaskRun {
   private seedTree: string | null = null;
   /** True once this run's sandbox holds the work saved earlier in this turn. */
   private checkpointRestored = false;
+  /** The author CLI's conversation, which lives in one sandbox and ends with it. */
+  private authorSession: { sandbox: Sandbox; id: string } | null = null;
 
   constructor(
     private readonly deps: PipelineDeps,
@@ -267,6 +297,13 @@ class TaskRun {
     } catch (error) {
       if (this.signal?.aborted) {
         if (this.signal.reason !== CANCEL_REASON) return "interrupted";
+        await this.finishCancelled("Cancelled by the requester.");
+        return "cancelled";
+      }
+      // Stopped from outside (its container was removed) for a cancellation that
+      // has not reached this run's signal yet: that is a cancellation, not a failure.
+      const current = await this.deps.store.getTask(this.task.id).catch(() => null);
+      if (current?.cancelRequested) {
         await this.finishCancelled("Cancelled by the requester.");
         return "cancelled";
       }
@@ -431,7 +468,10 @@ class TaskRun {
    * While the author works, look for new messages and hand them over. Returns a
    * function that stops looking and gives the seqs of the messages the author got.
    */
-  private relayMessages(inbox: AgentInbox): () => Promise<number[]> {
+  private relayMessages(inbox: {
+    send(text: string): Promise<boolean>;
+    close(): void;
+  }): () => Promise<number[]> {
     const delivered: number[] = [];
     const handovers: Promise<void>[] = [];
     let looking = Promise.resolve();
@@ -498,7 +538,7 @@ class TaskRun {
         repoHint: this.task.options.repoHint,
       },
       catalog,
-      this.ranker(catalog),
+      this.deps.models ? this.ranker(catalog, this.deps.models) : undefined,
     );
     if (resolution.kind === "none") throw new PipelineFailure(resolution.note);
     if (resolution.kind === "resolved") return this.adoptRepo(resolution.repo, resolution.reason);
@@ -536,6 +576,16 @@ class TaskRun {
     }
     const repo = await this.repo();
     const scm = this.scm(repo);
+    if (!scm.opensPullRequests) {
+      // Branches only: there is no pull request to look up or to choose between.
+      if (this.task.options.pullRequest !== undefined) {
+        throw new PipelineFailure(
+          `${repo.slug} is published by pushing branches, so a task cannot target pull request #${this.task.options.pullRequest}. Submit it without a pull request number; name the branch to start from as the base branch instead.`,
+        );
+      }
+      await this.save({ phase: "implement" });
+      return "continue";
+    }
     const text = this.requestText();
     let number = this.task.options.pullRequest ?? findPullRequestNumber(text);
     let startNew = false;
@@ -601,7 +651,7 @@ class TaskRun {
   }
 
   /** Ask the model to rank candidate repos. Only used when the text is not explicit. */
-  private ranker(catalog: Catalog): Ranker {
+  private ranker(catalog: Catalog, models: ModelRegistry): Ranker {
     const schema = z.object({
       candidates: z.array(z.object({ tla: z.string(), repo: z.string(), reason: z.string() })),
       confident: z
@@ -622,7 +672,7 @@ class TaskRun {
         .join("\n");
       const run = await runAgent({
         role: "resolver",
-        model: this.deps.models.languageModel(this.deps.config.resolverModel),
+        model: models.languageModel(this.deps.config.resolverModel),
         system:
           "You route engineering tasks to the repository they belong in. You are given a task and a catalog of repositories grouped by team (TLA). Pick the repositories most likely meant, best first, and say in a few words why. List at most four; list fewer if the others are implausible. Set confident to true when you are reasonably sure of the first pick: the task names it, even loosely, abbreviated or misspelled, or the work can only belong there, and no other listed repository is a plausible fit. Set it to false when two or more are plausible or the task gives too little to go on; the requester is then asked to choose. Finish by calling rank_repositories.",
         prompt: `Task:\n<task>\n${prompt}\n</task>\n\nRepositories:\n${listing}`,
@@ -710,7 +760,7 @@ class TaskRun {
       try {
         const run = await runAgent<AuthorSubmission>({
           role: "author",
-          model: this.deps.models.languageModel(
+          model: this.models().languageModel(
             tla.settings.authorModel ?? this.deps.config.authorModel,
           ),
           system: AUTHOR_SYSTEM,
@@ -748,29 +798,108 @@ class TaskRun {
       }
     };
 
-    // The author keeps one conversation for the whole task: across fix passes,
-    // review rounds and the requester's follow-ups, on whichever worker runs it.
-    const partial = this.checkpointRestored ? await this.authorProgress(progressKey) : null;
-    const earlier = partial ? partial.messages : await this.authorTranscript();
-    if (partial) {
-      await this.log(
-        `Continuing the author's pass from its progress saved at ${partial.savedAt.slice(11, 19)} UTC, instead of starting it over.`,
-      );
-    }
-    let run: Awaited<ReturnType<typeof attempt>>;
-    try {
-      run = await attempt(earlier, partial !== null);
-    } catch (error) {
-      if (earlier.length === 0 || this.signal?.aborted || error instanceof AgentError) throw error;
-      await this.log(
-        `The author's earlier conversation could not be continued (${errorMessage(error)}); starting it afresh.`,
-      );
-      run = await attempt([]);
+    // The same pass with the agent as a CLI in the sandbox. Its conversation is
+    // the CLI's own, kept in the sandbox: a later pass in the same sandbox resumes
+    // it, and a pass in a new sandbox starts from the brief and the working tree.
+    const attemptCli = async (cli: CliAgentConfig): Promise<AgentOutcome<AuthorSubmission>> => {
+      const unread = this.unreadSteering();
+      const inbox = new CliInbox();
+      const stopRelay = this.relayMessages(inbox);
+      // The work so far is saved as the agent goes: a worker that dies mid-pass
+      // costs the next one the conversation, never the files.
+      let saving: Promise<void> = Promise.resolve();
+      const saveWork = async () => {
+        try {
+          const patch = await captureDiff(sandbox, baseSha, { scratchIndex: true });
+          await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+        } catch (error) {
+          if (progressFailed) return;
+          progressFailed = true;
+          await this.log(`Could not save the author's progress: ${errorMessage(error)}`);
+        }
+      };
+      const timer = setInterval(() => {
+        saving = saving.then(saveWork);
+      }, progressEvery);
+      try {
+        const run = await runCliAgent<AuthorSubmission>({
+          role: "author",
+          cli,
+          sandbox,
+          model: tla.settings.authorModel,
+          system: AUTHOR_SYSTEM,
+          prompt: buildAuthorPrompt({
+            task: this.task.prompt,
+            repo,
+            baseBranch: this.state.baseBranch ?? "",
+            baseSha,
+            directive,
+            verifyCommands: plan.verify,
+            baseline: this.state.baseline ?? [],
+            lastChecks: this.state.checks,
+            open,
+            conversation: this.conversation(),
+            branch: this.branchContext(),
+            restored: this.checkpointRestored,
+            steering: unread.map((entry) => entry.text),
+          }),
+          finish: submitWork,
+          normalize: normalizeAuthorSubmission,
+          fallback: authorSubmissionFromText,
+          session: this.authorSession?.sandbox === sandbox ? this.authorSession.id : null,
+          onEvent: (event) => this.onAgentEvent(event),
+          inbox,
+          ...(this.signal ? { signal: this.signal } : {}),
+        });
+        this.authorSession = run.session ? { sandbox, id: run.session } : null;
+        for (const entry of unread) read.add(entry.seq);
+        return run;
+      } catch (error) {
+        // The worker is stopping: what the agent has written so far goes with the task.
+        if (this.signal?.aborted && this.signal.reason === SHUTDOWN_REASON) {
+          clearInterval(timer);
+          await saving;
+          await saveWork();
+        }
+        throw error;
+      } finally {
+        clearInterval(timer);
+        await saving;
+        for (const seq of await stopRelay()) read.add(seq);
+      }
+    };
+
+    let run: AgentOutcome<AuthorSubmission>;
+    if (this.deps.cli) {
+      run = await attemptCli(this.deps.cli);
+    } else {
+      // The author keeps one conversation for the whole task: across fix passes,
+      // review rounds and the requester's follow-ups, on whichever worker runs it.
+      const partial = this.checkpointRestored ? await this.authorProgress(progressKey) : null;
+      const earlier = partial ? partial.messages : await this.authorTranscript();
+      if (partial) {
+        await this.log(
+          `Continuing the author's pass from its progress saved at ${partial.savedAt.slice(11, 19)} UTC, instead of starting it over.`,
+        );
+      }
+      let looped: Awaited<ReturnType<typeof attempt>>;
+      try {
+        looped = await attempt(earlier, partial !== null);
+      } catch (error) {
+        if (earlier.length === 0 || this.signal?.aborted || error instanceof AgentError) {
+          throw error;
+        }
+        await this.log(
+          `The author's earlier conversation could not be continued (${errorMessage(error)}); starting it afresh.`,
+        );
+        looped = await attempt([]);
+      }
+      await this.deps.store.saveTranscript(this.task.id, "author", looped.messages);
+      await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
+      run = looped;
     }
     this.addUsage(run.usage);
     await this.addAgentTiming("author", run);
-    await this.deps.store.saveTranscript(this.task.id, "author", run.messages);
-    await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
     for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
     const submission = run.result;
 
@@ -1020,37 +1149,51 @@ class TaskRun {
 
     // The reviewer starts from nothing but the task, the diff and the evidence:
     // it never sees the author's conversation.
-    const run = await runAgent<ReviewSubmission>({
-      role: "reviewer",
-      model: this.deps.models.languageModel(
-        tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
-      ),
-      system: REVIEWER_SYSTEM,
-      prompt: buildReviewerPrompt({
-        task: this.task.prompt,
-        repo,
-        baseBranch: this.state.baseBranch ?? "",
-        baseSha,
-        round,
-        advisory,
-        authorTitle: this.state.author?.title ?? this.task.title,
-        authorSummary: this.state.author?.summary ?? "",
-        authorTesting: this.state.author?.testing ?? "",
-        diff: patch,
-        diffStat: await diffStat(sandbox, baseSha),
-        checks: this.state.checks,
-        open: this.findingsInPlay().filter((f) => f.raisedBy === "reviewer"),
-        decisions: this.state.escalation?.decisions ?? [],
-        conversation: this.conversation(),
-        turnDiff: this.seedTree ? await diffAgainst(sandbox, this.seedTree) : null,
-      }),
-      tools: reviewerTools(sandbox),
-      finish: submitReview,
-      maxTurns: this.deps.config.reviewerMaxTurns,
-      effort: this.deps.config.effort,
-      onEvent: (event) => this.onAgentEvent(event),
-      ...(this.signal ? { signal: this.signal } : {}),
+    const prompt = buildReviewerPrompt({
+      task: this.task.prompt,
+      repo,
+      baseBranch: this.state.baseBranch ?? "",
+      baseSha,
+      round,
+      advisory,
+      authorTitle: this.state.author?.title ?? this.task.title,
+      authorSummary: this.state.author?.summary ?? "",
+      authorTesting: this.state.author?.testing ?? "",
+      diff: patch,
+      diffStat: await diffStat(sandbox, baseSha),
+      checks: this.state.checks,
+      open: this.findingsInPlay().filter((f) => f.raisedBy === "reviewer"),
+      decisions: this.state.escalation?.decisions ?? [],
+      conversation: this.conversation(),
+      turnDiff: this.seedTree ? await diffAgainst(sandbox, this.seedTree) : null,
     });
+    const run: AgentOutcome<ReviewSubmission> = this.deps.cli
+      ? await runCliAgent<ReviewSubmission>({
+          role: "reviewer",
+          cli: this.deps.cli,
+          sandbox,
+          model: tla.settings.reviewerModel,
+          system: REVIEWER_SYSTEM,
+          prompt,
+          finish: submitReview,
+          normalize: normalizeReviewSubmission,
+          onEvent: (event) => this.onAgentEvent(event),
+          ...(this.signal ? { signal: this.signal } : {}),
+        })
+      : await runAgent<ReviewSubmission>({
+          role: "reviewer",
+          model: this.models().languageModel(
+            tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
+          ),
+          system: REVIEWER_SYSTEM,
+          prompt,
+          tools: reviewerTools(sandbox),
+          finish: submitReview,
+          maxTurns: this.deps.config.reviewerMaxTurns,
+          effort: this.deps.config.effort,
+          onEvent: (event) => this.onAgentEvent(event),
+          ...(this.signal ? { signal: this.signal } : {}),
+        });
     this.addUsage(run.usage);
     await this.addAgentTiming("reviewer", run);
     // Whatever the reviewer did to the tree while experimenting is discarded.
@@ -1150,7 +1293,7 @@ class TaskRun {
       // A turn that changed nothing leaves the pull request it works on as it is.
       const existing = this.state.pullRequest;
       if (existing) {
-        await this.complete(this.pullRequestResult(existing), "answered without changing files");
+        await this.complete(this.targetResult(existing), "answered without changing files");
       } else {
         await this.complete({
           kind: "no_changes",
@@ -1195,8 +1338,9 @@ class TaskRun {
       // the branch head the work was built on; the base follows when it was
       // merged in, which is what makes the pull request mergeable again.
       let commitSha: string;
+      let reviewUrl: string | undefined;
       try {
-        ({ commitSha } = await scm.publishBranch(repo.slug, {
+        ({ commitSha, reviewUrl } = await scm.publishBranch(repo.slug, {
           baseSha,
           branch: existing.branch,
           message,
@@ -1208,9 +1352,25 @@ class TaskRun {
           `Could not update branch ${existing.branch}: ${errorMessage(error)} Send another message to try again on the branch as it is now.`,
         );
       }
+      const number = existing.number;
+      if (number === null) {
+        existing.url = reviewUrl ?? existing.url;
+        await this.noteFailingChecks(existing.branch);
+        await this.emit("branch.pushed", {
+          branch: existing.branch,
+          commit: commitSha,
+          url: existing.url || null,
+          updated: true,
+        });
+        await this.complete(
+          { kind: "branch", branch: existing.branch, commit: commitSha, url: existing.url || null },
+          `added a commit to branch ${existing.branch}`,
+        );
+        return;
+      }
       if (existing.owned) {
         await this.bestEffort("update the pull request description", () =>
-          scm.updatePullRequest(repo.slug, existing.number, {
+          scm.updatePullRequest(repo.slug, number, {
             body: renderPullRequestBody({
               taskId: this.task.id,
               prompt: this.task.prompt,
@@ -1225,7 +1385,7 @@ class TaskRun {
       await this.bestEffort("comment on the pull request", () =>
         scm.commentOnPullRequest(
           repo.slug,
-          existing.number,
+          number,
           renderTurnComment({
             taskId: this.task.id,
             requester,
@@ -1237,14 +1397,11 @@ class TaskRun {
       );
       await this.emit("pr.updated", {
         url: existing.url,
-        number: existing.number,
+        number,
         branch: existing.branch,
         commit: commitSha,
       });
-      await this.complete(
-        this.pullRequestResult(existing),
-        `updated pull request #${existing.number}`,
-      );
+      await this.complete(this.targetResult(existing), `updated pull request #${number}`);
       return;
     }
 
@@ -1256,7 +1413,24 @@ class TaskRun {
       await this.save({});
     }
     const branch = this.state.branch;
-    await scm.publishBranch(repo.slug, { baseSha, branch, message, changes });
+    const pushed = await scm.publishBranch(repo.slug, { baseSha, branch, message, changes });
+
+    if (!scm.opensPullRequests) {
+      // The branch is the result. The requester's follow-ups add commits to it;
+      // opening a merge request for it is a person's step.
+      const url = pushed.reviewUrl ?? null;
+      this.state.pullRequest = {
+        number: null,
+        url: url ?? "",
+        branch,
+        baseBranch: this.state.baseBranch ?? "",
+        owned: true,
+      };
+      await this.noteFailingChecks(branch);
+      await this.emit("branch.pushed", { branch, commit: pushed.commitSha, url, updated: false });
+      await this.complete({ kind: "branch", branch, commit: pushed.commitSha, url });
+      return;
+    }
 
     // A change whose checks fail is still worth a human's eyes, but as a draft.
     const draft = this.state.checks.some((check) => !check.passed && !check.failedOnBase);
@@ -1323,6 +1497,15 @@ class TaskRun {
   // workspace
   // -------------------------------------------------------------------------
 
+  /** Where there is no draft pull request to say it: the branch has failing checks. */
+  private async noteFailingChecks(branch: string): Promise<void> {
+    const failing = this.state.checks.filter((check) => !check.passed && !check.failedOnBase);
+    if (failing.length === 0) return;
+    await this.log(
+      `Branch ${branch} was pushed although these checks still fail on it: ${failing.map((check) => check.command).join(", ")}.`,
+    );
+  }
+
   /**
    * A sandbox with the repository checked out at `baseSha`, in the environment the
    * repository asks for (see environment.ts). The catalog's image, when set, wins.
@@ -1344,6 +1527,7 @@ class TaskRun {
           throw new WorkspaceError(`The image ${image} has no git, and it could not be installed.`);
         }
         await cloneRepository(sandbox, access, baseSha);
+        await this.checkAgentCli(sandbox, image);
       } catch (error) {
         this.sandbox = null;
         await sandbox.destroy().catch(() => undefined);
@@ -1355,6 +1539,13 @@ class TaskRun {
     if (catalogImage) {
       this.state.environment ??= { source: "catalog", image: catalogImage, notes: [] };
       return open(catalogImage);
+    }
+
+    if (this.deps.cli) {
+      // The agent CLI is part of the image, so the image is this deployment's to
+      // choose: an environment the repository declares would not have the agent.
+      this.state.environment ??= { source: "default", notes: [] };
+      return open(this.deps.config.sandboxImage);
     }
 
     // Start in the default image: the repository's own files say whether to stay.
@@ -1404,6 +1595,17 @@ class TaskRun {
       `Environment: ${problem ?? "no image"}. Falling back to the default image, where the checks may not have the tools they need.`,
     );
     return open(this.deps.config.sandboxImage);
+  }
+
+  /** With the CLI engine: fail now, and clearly, in an image that lacks the agent. */
+  private async checkAgentCli(sandbox: Sandbox, image: string): Promise<void> {
+    const cli = this.deps.cli;
+    if (!cli?.check) return;
+    const check = await sandbox.exec(cli.check, { env: cli.env, timeoutMs: 60_000 });
+    if (check.exitCode === 0) return;
+    throw new PipelineFailure(
+      `The sandbox image ${image} cannot run ${cli.name}: \`${cli.check}\` exited with ${check.exitCode}${check.stderr.trim() ? ` (${check.stderr.trim().slice(-300)})` : ""}. Build the agent image with \`pnpm sandbox:build\`, or point AF_SANDBOX_IMAGE at an image that has the agent installed.`,
+    );
   }
 
   /** Create the sandbox on first use and bring it to the latest checkpoint. */
@@ -1521,6 +1723,15 @@ class TaskRun {
   private async refreshTarget(repo: Repo, scm: ScmProvider): Promise<void> {
     const target = this.state.pullRequest;
     if (!target) return;
+    if (target.number === null) {
+      // A branch without a pull request: it is there to continue on, or it is not.
+      if (await scm.getBranchHead(repo.slug, target.branch)) return;
+      await this.log(
+        `Branch ${target.branch} no longer exists on the remote, so this turn starts a new branch.`,
+      );
+      this.dropTarget();
+      return;
+    }
     const info = await scm.getPullRequest(repo.slug, target.number);
     if (info?.state === "open" && info.sameRepo) {
       target.branch = info.headBranch;
@@ -1560,9 +1771,7 @@ class TaskRun {
       `refs/remotes/origin/${target.branch}`,
     );
     if (!merge) {
-      await this.log(
-        `Branch ${target.branch} no longer exists, so this turn starts a new branch and pull request.`,
-      );
+      await this.log(`Branch ${target.branch} no longer exists, so this turn starts a new branch.`);
       this.dropTarget();
       await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
       this.state.checkpointTurn = this.state.turn;
@@ -1586,7 +1795,7 @@ class TaskRun {
         ? `${base} has moved and was merged in without conflicts.`
         : `${base} has moved; merging it in left conflicts for the author to resolve in: ${merge.conflicts.join(", ")}.`;
     await this.log(
-      `Continuing on branch ${target.branch} (pull request #${target.number}). ${merged}`,
+      `Continuing on branch ${target.branch}${target.number === null ? "" : ` (pull request #${target.number})`}. ${merged}`,
     );
     return patch;
   }
@@ -1630,6 +1839,11 @@ class TaskRun {
 
   private scm(repo: Repo): ScmProvider {
     return this.deps.scm.get(repo.scmProvider);
+  }
+
+  private models(): ModelRegistry {
+    if (this.deps.models) return this.deps.models;
+    throw new Error("No model provider is configured for the in-process agent loop.");
   }
 
   private addUsage(usage: ModelUsage): void {
@@ -1694,8 +1908,17 @@ class TaskRun {
   }
 
   /** The task's result while it works on `target`, keeping what is known about it. */
-  private pullRequestResult(target: PullRequestTarget): TaskResult {
+  private targetResult(target: PullRequestTarget): TaskResult {
     const previous = this.task.result;
+    if (target.number === null) {
+      if (previous?.kind === "branch" && previous.branch === target.branch) return previous;
+      return {
+        kind: "branch",
+        branch: target.branch,
+        commit: this.state.continuation?.headSha ?? "",
+        url: target.url || null,
+      };
+    }
     if (previous?.kind === "pull_request" && previous.number === target.number) return previous;
     return {
       kind: "pull_request",
@@ -1802,6 +2025,8 @@ function describeResult(result: TaskResult | null): string {
   switch (result?.kind) {
     case "pull_request":
       return `opened pull request #${result.number}`;
+    case "branch":
+      return `pushed branch ${result.branch}`;
     case "patch":
       return "produced a patch, no pull request";
     case "no_changes":

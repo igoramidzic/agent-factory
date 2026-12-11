@@ -1,7 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   BotIcon,
-  ExternalLinkIcon,
+  ContainerIcon,
   FlowerIcon,
   Gamepad2Icon,
   ListIcon,
@@ -34,6 +33,7 @@ import { cn } from "@/lib/utils";
 const NAV: { to: string; label: string; icon: LucideIcon }[] = [
   { to: "/", label: "Agents", icon: BotIcon },
   { to: "/tasks", label: "Tasks", icon: ListIcon },
+  { to: "/containers", label: "Containers", icon: ContainerIcon },
   { to: "/pong", label: "Pong", icon: Gamepad2Icon },
 ];
 
@@ -92,13 +92,7 @@ function ThemeMenu() {
 }
 
 function UserMenu() {
-  const { user, account, signOut } = useSession();
-  const connections = useQuery({
-    queryKey: ["connections"],
-    queryFn: () => account.connections(),
-    staleTime: 60_000,
-    select: (data) => data.connections,
-  });
+  const { user, signOut } = useSession();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -113,19 +107,14 @@ function UserMenu() {
           <span className="truncate font-medium text-foreground">{user.displayName}</span>
           <span className="truncate font-normal">{user.email}</span>
         </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {connections.data?.map((connection) => (
-          <DropdownMenuItem key={connection.provider} asChild>
-            <a href={connection.installUrl} target="_blank" rel="noreferrer">
-              <ExternalLinkIcon />
-              <span className="flex-1">Repositories</span>
-              <span className="text-muted-foreground tabular-nums">{connection.repos}</span>
-            </a>
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuItem onSelect={signOut}>
-          <LogOutIcon /> Sign out
-        </DropdownMenuItem>
+        {signOut && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={signOut}>
+              <LogOutIcon /> Forget token
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -141,12 +130,12 @@ export function AppShell() {
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
             {NAV.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} end={to === "/"}>
+              <NavLink key={to} to={to} end={to === "/"} aria-label={label}>
                 {({ isActive }) => (
                   <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
                     <span>
                       <Icon data-icon="inline-start" />
-                      {label}
+                      <span className="hidden sm:inline">{label}</span>
                     </span>
                   </Button>
                 )}

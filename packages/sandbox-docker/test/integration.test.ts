@@ -8,7 +8,7 @@ describeSandboxContract("container runtime", {
   provider: () =>
     createDockerSandboxProvider({
       runtime,
-      image: "docker.io/library/node:24-bookworm",
+      image: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
       memory: "1g",
     }),
 });

@@ -10,5 +10,8 @@ coverage/
 config/factory.yaml
 *.pem
 .DS_Store
-apps/cli/npm/
-.wrangler/
+# The factory's own files on this machine: repository mirrors.
+.agent-factory/
+# Organisation root certificates for the sandbox image.
+deploy/sandbox/certs/*
+!deploy/sandbox/certs/README.md
