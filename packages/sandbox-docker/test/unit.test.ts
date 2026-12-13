@@ -332,6 +332,28 @@ describe("cleanupOrphans with an owner check", () => {
   });
 });
 
+describe("volumes", () => {
+  it("mounts the configured named volumes into every sandbox", async () => {
+    const { spawn, calls } = harness();
+    await createDockerSandboxProvider({
+      ...baseOptions,
+      volumes: ["agent-home:/root/.gemini", "cache_1:/var/cache"],
+      spawn,
+    }).create({});
+    const args = calls[0]?.args ?? [];
+    const mounts = args.flatMap((arg, i) => (arg === "--volume" ? [args[i + 1]] : []));
+    expect(mounts).toEqual(["agent-home:/root/.gemini", "cache_1:/var/cache"]);
+  });
+
+  it("refuses a host path, a relative target and mount options", () => {
+    for (const volume of ["/Users/me/code:/code", "./here:/code", "home:relative", "home:/x:rw"]) {
+      expect(() => createDockerSandboxProvider({ ...baseOptions, volumes: [volume] })).toThrow(
+        /Invalid sandbox volume/,
+      );
+    }
+  });
+});
+
 describe("TailBuffer", () => {
   it("keeps the last bytes across chunk boundaries", () => {
     const buffer = new TailBuffer(5);

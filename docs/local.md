@@ -98,6 +98,8 @@ Credentials, one of:
 | Gemini API key           | `AF_AGENT_ENV=GEMINI_API_KEY`, `GEMINI_API_KEY=...`, and `AF_SANDBOX_FILES=config/agy-settings.gemini.json:/root/.gemini/antigravity-cli/settings.json` (the CLI uses the key only with `"modelProvider": "gemini"` in its settings)                                                               |
 | Google Cloud credentials | Run `gcloud auth application-default login` once, then `AF_AGENT_ENV=AGY_ADC_AUTH=true,GOOGLE_CLOUD_QUOTA_PROJECT=<project>,GOOGLE_CLOUD_LOCATION=<region>` and `AF_SANDBOX_FILES=~/.config/gcloud/application_default_credentials.json:/root/.config/gcloud/application_default_credentials.json` |
 
+Or sign in yourself, with no key at all: set `AF_SANDBOX_VOLUMES=agent-factory-agent-home:/root/.gemini` and run `pnpm agent:login` once. It starts `agy` in a container with that volume; sign in when it asks, then quit. The sign-in stays in the volume on this machine and every task's container mounts it. Repository code a task runs can read it there, as it can with the other two.
+
 `AF_AGENT_ENV` is a comma-separated list: `NAME` copies the value from `.env` or your shell, `NAME=value` sets one. These variables go to the agent's own command and to nothing else in the container. `AF_SANDBOX_FILES` copies files from this machine into each new container (`host-path:/container/path`, comma-separated).
 
 `AF_AGENT_MODEL` and `AF_AGENT_REVIEWER_MODEL` choose the model (`agy models` lists them); a TLA's `authorModel` and `reviewerModel` in the catalog override them. Empty means the CLI's own default.

@@ -271,6 +271,12 @@ export const envSchema = z.object({
    * CLI's settings, cloud credentials file or a certificate bundle.
    */
   AF_SANDBOX_FILES: z.string().default(""),
+  /**
+   * Named volumes mounted into every container sandbox, comma-separated
+   * `name:/path/in/container` pairs. For an agent CLI that signs in interactively:
+   * `pnpm agent:login` signs in once into the volume and every task finds it there.
+   */
+  AF_SANDBOX_VOLUMES: z.string().default(""),
 
   // Sandbox: Fly Machines (AF_SANDBOX_PROVIDER=fly). Image, memory and CPUs above apply too.
   /** Token that may manage Machines in the sandbox app, and nothing else. */

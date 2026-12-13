@@ -101,14 +101,17 @@ export function createSandboxProvider(
         cpus: env.AF_SANDBOX_CPUS,
         env: parseEnvList(env.AF_SANDBOX_ENV, source),
         files: parseFileList(env.AF_SANDBOX_FILES, projectRoot()),
+        volumes: env.AF_SANDBOX_VOLUMES.split(",")
+          .map((volume) => volume.trim())
+          .filter(Boolean),
       });
     case "fly": {
       if (!env.FLY_API_TOKEN || !env.AF_SANDBOX_FLY_APP) {
         throw new Error("AF_SANDBOX_PROVIDER=fly needs FLY_API_TOKEN and AF_SANDBOX_FLY_APP.");
       }
-      if (env.AF_SANDBOX_ENV || env.AF_SANDBOX_FILES) {
+      if (env.AF_SANDBOX_ENV || env.AF_SANDBOX_FILES || env.AF_SANDBOX_VOLUMES) {
         throw new Error(
-          "AF_SANDBOX_ENV and AF_SANDBOX_FILES are for the container provider; Fly sandboxes take neither.",
+          "AF_SANDBOX_ENV, AF_SANDBOX_FILES and AF_SANDBOX_VOLUMES are for the container provider; Fly sandboxes take none of them.",
         );
       }
       const cpus = Number(env.AF_SANDBOX_CPUS);

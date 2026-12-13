@@ -18,7 +18,8 @@
  * removes any sandbox container left behind.
  *
  * Other commands: `node scripts/dev.mjs build-image` (also `pnpm sandbox:build`),
- * `node scripts/dev.mjs stop`.
+ * `node scripts/dev.mjs login` (also `pnpm agent:login`: sign an agent CLI in once,
+ * into the volume AF_SANDBOX_VOLUMES names), `node scripts/dev.mjs stop`.
  *
  * Plain Node, no dependencies, so that it also runs where a shell script would not.
  */
@@ -390,7 +391,36 @@ if (command === "stop") {
   process.exit(0);
 }
 
-if (command !== "start") fail(`Unknown command "${command}". Known: start, stop, build-image.`);
+if (command === "login") {
+  // Signs an agent CLI in once, into the named volume every sandbox mounts.
+  const volumes = setting("AF_SANDBOX_VOLUMES", "")
+    .split(",")
+    .map((volume) => volume.trim())
+    .filter(Boolean);
+  if (volumes.length === 0) {
+    fail(
+      "Nowhere to keep the sign-in: set AF_SANDBOX_VOLUMES in .env first, for Antigravity\n        AF_SANDBOX_VOLUMES=agent-factory-agent-home:/root/.gemini",
+    );
+  }
+  const cli = setting("AF_AGENT_CLI", "antigravity");
+  const binary = process.argv[3] ?? { antigravity: "agy", claude: "claude" }[cli];
+  if (!binary) fail("Say which command signs in: `pnpm agent:login <command>`.");
+  const runtime = pickRuntime();
+  const image = setting("AF_SANDBOX_IMAGE", DEFAULT_IMAGE);
+  if (!run(runtime, ["image", "inspect", image]).ok && !buildImage(runtime, image)) process.exit(1);
+  say(`Starting ${binary} in a container. Sign in when it asks, then quit it.`);
+  const args = ["run", "--rm", "-it", "--network", setting("AF_SANDBOX_NETWORK", "bridge")];
+  for (const volume of volumes) args.push("--volume", volume);
+  // A login shell, as tasks use: the image puts the agent on its PATH there.
+  args.push(image, "bash", "-lc", `exec ${binary}`);
+  const session = spawnSync(runtime, args, { stdio: "inherit" });
+  if (session.status === 0)
+    say("Kept in the volume: every task's container finds the sign-in there.");
+  process.exit(session.status ?? 1);
+}
+
+if (command !== "start")
+  fail(`Unknown command "${command}". Known: start, stop, build-image, login.`);
 
 if (!existsSync(join(root, "node_modules", "tsx")))
   fail("Dependencies are not installed. Run `pnpm install` first.");

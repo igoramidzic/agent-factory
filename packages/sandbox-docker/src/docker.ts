@@ -34,6 +34,12 @@ export type DockerSandboxOptions = {
    * cannot change the original.
    */
   files?: readonly { source: string; target: string }[];
+  /**
+   * Named volumes mounted into every sandbox, as `name:/path/in/container`: where
+   * an agent CLI keeps a sign-in made once with `pnpm agent:login`. Never a host
+   * path. Whatever is in a volume can be read by repository code a task runs.
+   */
+  volumes?: readonly string[];
   /** Per-stream cap kept in memory; the tail is kept. */
   maxOutputBytes?: number;
   /** Test seam: replaces child_process.spawn. */
@@ -74,6 +80,9 @@ kill -KILL -- "-$pid" 2>/dev/null
 exit 0
 `;
 
+/** A named volume and an absolute path inside the container; never a host path. */
+const VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]*:\/[^:]*$/;
+
 function text(buffer: Buffer): string {
   return buffer.toString("utf8");
 }
@@ -87,6 +96,14 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
   const spawn = options.spawn ?? defaultSpawn;
   const workdir = posix.resolve("/", options.workdir ?? "/workspace");
   const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
+  const volumes = options.volumes ?? [];
+  for (const volume of volumes) {
+    if (!VOLUME.test(volume)) {
+      throw new SandboxRuntimeError(
+        `Invalid sandbox volume "${volume}": expected name:/path/in/container, with a named volume.`,
+      );
+    }
+  }
 
   async function cli(
     args: string[],
@@ -215,12 +232,14 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         options.network ?? "bridge",
         "--pids-limit",
         String(options.pidsLimit ?? 1024),
-        // No capabilities, no privilege escalation, and deliberately no mounts.
+        // No capabilities, no privilege escalation, and no mount of anything on the
+        // host: only the named volumes the operator configured, if any.
         "--cap-drop",
         "ALL",
         "--security-opt",
         "no-new-privileges",
       );
+      for (const volume of volumes) args.push("--volume", volume);
       const containerEnv = options.env ?? {};
       for (const key of Object.keys(containerEnv)) {
         if (!ENV_NAME.test(key))

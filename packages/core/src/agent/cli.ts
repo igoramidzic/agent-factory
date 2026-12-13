@@ -709,7 +709,7 @@ export async function runCliAgent<Result>(
         const why =
           output.error ?? (tail(exec.stderr, 1500) || tail(output.text, 1500) || "no output");
         const hint = CREDENTIALS.test(why)
-          ? " The agent has no working credentials in the sandbox: give them to it with AF_AGENT_ENV (and AF_SANDBOX_FILES) in .env, then restart."
+          ? " The agent has no working credentials in the sandbox: give them to it with AF_AGENT_ENV (and AF_SANDBOX_FILES) in .env and restart, or sign in once with `pnpm agent:login` (AF_SANDBOX_VOLUMES)."
           : "";
         throw new AgentError(
           "no_result",

@@ -19,6 +19,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:stop": "node scripts/dev.mjs stop",
     "sandbox:build": "node scripts/dev.mjs build-image",
+    "agent:login": "node scripts/dev.mjs login",
     "db:migrate": "pnpm --filter @af/db run migrate",
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:worker": "pnpm --filter @af/worker run dev",
