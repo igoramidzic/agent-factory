@@ -113,7 +113,9 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
   }
 
   async function removeContainer(name: string): Promise<void> {
-    const result = await cli(["rm", "-f", name]);
+    // --volumes: the workdir's volume goes with the container on every path. --rm
+    // alone leaves it behind when the container is removed while it still runs.
+    const result = await cli(["rm", "-f", "--volumes", name]);
     if (result.exitCode === 0) return;
     const message = describe(result);
     // --rm containers can vanish between the check and the removal.
@@ -517,7 +519,7 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
       delete labels[CREATED_LABEL];
       if (!(await options.abandoned(labels, age))) continue;
     }
-    const rm = await run(spawn, runtime, ["rm", "-f", id]);
+    const rm = await run(spawn, runtime, ["rm", "-f", "--volumes", id]);
     if (rm.exitCode === 0) removed++;
   }
   return removed;

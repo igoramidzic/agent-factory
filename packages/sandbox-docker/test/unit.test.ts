@@ -581,7 +581,7 @@ describe("remove", () => {
     const { spawn, calls } = harness(script);
     const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
     expect(await provider.remove?.("af-one")).toBe(true);
-    expect(calls.at(-1)?.args).toEqual(["rm", "-f", "af-one"]);
+    expect(calls.at(-1)?.args).toEqual(["rm", "-f", "--volumes", "af-one"]);
     expect(calls.some((call) => call.args[0] === "stats")).toBe(false);
   });
 
