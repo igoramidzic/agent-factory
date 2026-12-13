@@ -132,12 +132,32 @@ export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirector
         // Match the group part of the path too, not only the project's own name.
         query.set("search_namespaces", "true");
       }
-      const projects = await api.request<ProjectPayload[]>(
-        "could not list projects",
-        "GET",
-        `/projects?${query.toString()}`,
-      );
-      return projects.map(toProject);
+      // The `permissions` on a project say what the account was granted directly, on
+      // the project or its group. Access that comes another way (a group invited to
+      // the project, an ancestor group) is not in them, so GitLab is also asked
+      // which of these projects the account has Developer access to, all told.
+      const pushable = new URLSearchParams(query);
+      pushable.set("min_access_level", String(DEVELOPER));
+      const [projects, developer] = await Promise.all([
+        api.request<ProjectPayload[]>(
+          "could not list projects",
+          "GET",
+          `/projects?${query.toString()}`,
+        ),
+        api
+          .request<ProjectPayload[]>(
+            "could not list projects",
+            "GET",
+            `/projects?${pushable.toString()}`,
+          )
+          .catch(() => [] as ProjectPayload[]),
+      ]);
+      const effective = new Set(developer.map((project) => project.path_with_namespace));
+      return projects.map((payload) => {
+        const project = toProject(payload);
+        if (project.canPush || project.archived || !effective.has(project.path)) return project;
+        return { ...project, role: "developer", canPush: true };
+      });
     },
 
     async getProject(path) {

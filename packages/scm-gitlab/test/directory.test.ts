@@ -3,7 +3,7 @@ import { createGitLabDirectory, ScmError } from "../src";
 
 type Reply = { status?: number; json?: unknown };
 
-function directory(routes: Record<string, Reply>, seen: string[] = []) {
+function directory(routes: Record<string, Reply | ((url: URL) => Reply)>, seen: string[] = []) {
   return createGitLabDirectory({
     url: "https://gitlab.example.test/",
     token: "glpat-secret",
@@ -12,7 +12,11 @@ function directory(routes: Record<string, Reply>, seen: string[] = []) {
         typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
       );
       seen.push(`${url.pathname}${url.search}`);
-      const reply = routes[url.pathname] ?? { status: 404, json: { message: "404 Not found" } };
+      const route = routes[url.pathname];
+      const reply = (typeof route === "function" ? route(url) : route) ?? {
+        status: 404,
+        json: { message: "404 Not found" },
+      };
       return Promise.resolve(
         new Response(JSON.stringify(reply.json ?? {}), { status: reply.status ?? 200 }),
       );
@@ -60,13 +64,17 @@ describe("the GitLab directory", () => {
     const seen: string[] = [];
     const gitlab = directory(
       {
-        "/api/v4/projects": {
-          json: [
-            payload("team/api", 20, 40),
-            payload("team/docs", 20, null),
-            payload("team/old", 50, null, { archived: true, default_branch: null }),
-          ],
-        },
+        "/api/v4/projects": (url) => ({
+          json: url.searchParams.has("min_access_level")
+            ? // Developer on team/shared comes through an invited group.
+              [payload("team/api", 20, 40), payload("team/shared", 10, null)]
+            : [
+                payload("team/api", 20, 40),
+                payload("team/docs", 20, null),
+                payload("team/shared", 10, null),
+                payload("team/old", 50, null, { archived: true, default_branch: null }),
+              ],
+        }),
       },
       seen,
     );
@@ -74,9 +82,11 @@ describe("the GitLab directory", () => {
     expect(projects.map((entry) => [entry.path, entry.role, entry.canPush])).toEqual([
       ["team/api", "maintainer", true],
       ["team/docs", "reporter", false],
+      ["team/shared", "developer", true],
       ["team/old", "owner", false],
     ]);
-    expect(projects[2]?.defaultBranch).toBeNull();
+    expect(projects[3]?.defaultBranch).toBeNull();
+    expect(seen.some((path) => path.includes("min_access_level=30"))).toBe(true);
     expect(seen[0]).toContain("membership=true");
     expect(seen[0]).toContain("search=api");
     expect(seen[0]).toContain("search_namespaces=true");

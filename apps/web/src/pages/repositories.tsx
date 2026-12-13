@@ -108,9 +108,18 @@ function Connection({ status }: { status: GitLabStatusResponse }) {
 /** Why a project cannot be added, or null when it can. */
 function blocked(project: GitLabProjectDto): string | null {
   if (project.archived) return "Archived";
-  if (!project.canPush) return `Your role is ${project.role}: pushing needs developer`;
   if (!project.defaultBranch) return "Empty: no branch yet";
   return null;
+}
+
+/**
+ * What to know before adding it. The role is what GitLab reports, and GitLab is the
+ * one that decides at the push, so a low role is said and not enforced here.
+ */
+function caution(project: GitLabProjectDto): string | null {
+  return project.canPush || project.archived
+    ? null
+    : `GitLab reports your role as ${project.role}: it will refuse the push unless you have developer access`;
 }
 
 function Projects({ status, searching }: { status: GitLabStatusResponse; searching: boolean }) {
@@ -157,6 +166,7 @@ function Projects({ status, searching }: { status: GitLabStatusResponse; searchi
       <TableBody>
         {status.projects.map((project) => {
           const reason = blocked(project);
+          const note = reason ?? caution(project);
           const busy = set.isPending && set.variables.slug === project.slug;
           return (
             <TableRow key={project.slug}>
@@ -170,14 +180,15 @@ function Projects({ status, searching }: { status: GitLabStatusResponse; searchi
                   >
                     {project.slug}
                   </a>
-                  {(reason ?? project.description) && (
+                  {(note ?? project.description) && (
                     <span
                       className={cn(
                         "truncate text-[0.6875rem]",
-                        reason ? "text-warning" : "text-muted-foreground",
+                        note ? "text-warning" : "text-muted-foreground",
                       )}
+                      title={note ?? undefined}
                     >
-                      {reason ?? project.description}
+                      {note ?? project.description}
                     </span>
                   )}
                 </div>
