@@ -5,7 +5,10 @@
 version: 1
 
 defaults:
-  # Plain git: fetch and push with this machine's own git credentials.
+  # git: fetch and push with this machine's own git credentials; tasks end with a branch.
+  # gitlab: the same, plus merge requests, with GITLAB_TOKEN from .env. Slugs are
+  #         then project paths (my-group/payments-api) or clone URLs.
+  # Also settable per TLA.
   scmProvider: git
 
 # No users are needed: with local auth (the default) you are the one user, taken

@@ -19,6 +19,7 @@ const repoConfigSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "letters, digits, dot, dash, underscore"),
   /**
    * What the SCM adapter knows the repository by. For `github`: `owner/name`. For
+   * `gitlab`: the project path, `group/subgroup/name`, or its clone URL. For
    * `git`: a clone URL, a path on this machine, or the part that goes into
    * AF_SCM_GIT_URL_TEMPLATE (`group/name`).
    */
@@ -125,8 +126,9 @@ const flag = (fallback: boolean) =>
  *   local  One machine: no sign-in, an agent CLI inside each sandbox, sandboxes
  *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
  *
- * Which SCM a TLA uses (`github` opens pull requests, `git` pushes branches) is
- * the catalog's `scmProvider`, so both can be in use at once under either profile.
+ * Which SCM a TLA uses (`github` opens pull requests, `gitlab` merge requests,
+ * `git` pushes branches) is the catalog's `scmProvider`, so all can be in use at
+ * once under either profile.
  */
 export const PROFILES = {
   cloud: {},
@@ -201,6 +203,24 @@ export const envSchema = z.object({
   /** The author of the commits the factory pushes. Default: this machine's git identity. */
   AF_SCM_GIT_AUTHOR_NAME: z.string().optional(),
   AF_SCM_GIT_AUTHOR_EMAIL: z.string().optional(),
+  /**
+   * Comma-separated `git push` options, e.g. `merge_request.create`: GitLab then
+   * opens a merge request for each pushed branch, with no token.
+   */
+  AF_SCM_GIT_PUSH_OPTIONS: z.string().default(""),
+
+  // SCM: GitLab. git for the code (over HTTPS with the token, or over SSH with
+  // this machine's key), the API for merge requests.
+  /** The instance: gitlab.com or a self-managed one. */
+  AF_SCM_GITLAB_URL: z.string().default("https://gitlab.com"),
+  AF_SCM_GITLAB_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
+  /** A personal, project or group access token with the `api` scope. */
+  GITLAB_TOKEN: z.string().optional(),
+  /**
+   * How a project path becomes a git remote. Default: `<AF_SCM_GITLAB_URL>/{slug}.git`
+   * with the token. `git@gitlab.example.com:{slug}.git` uses this machine's SSH key.
+   */
+  AF_SCM_GITLAB_GIT_URL_TEMPLATE: z.string().optional(),
 
   // The agent.
   /**

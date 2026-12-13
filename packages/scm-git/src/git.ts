@@ -55,6 +55,19 @@ export interface GitScmOptions {
   git?: string;
   /** A fetch is reused for this long instead of repeated. Default 30 s. */
   fetchTtlMs?: number;
+  /**
+   * Extra environment for every git command that talks to the remote: how a
+   * hosting adapter passes a token (as `GIT_CONFIG_*`), so it is never written to
+   * the mirror's configuration or shown in a command line.
+   */
+  env?: Record<string, string>;
+  /**
+   * Sent with every push as `--push-option`. GitLab opens a merge request for the
+   * pushed branch on `merge_request.create`, with no API and no token.
+   */
+  pushOptions?: readonly string[];
+  /** The adapter's id. Default `git`. */
+  id?: string;
 }
 
 const NOT_SUPPORTED =
@@ -212,7 +225,11 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     args: readonly string[],
     extra: { env?: Record<string, string>; stdin?: string | Uint8Array } = {},
   ): Promise<GitResult> {
-    return runGit(binary, args, { cwd: entry.dir, ...extra });
+    return runGit(binary, args, {
+      cwd: entry.dir,
+      ...extra,
+      env: { ...options.env, ...extra.env },
+    });
   }
 
   /** Like `git`, but a non-zero exit is an error saying what was being done. */
@@ -318,7 +335,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
   };
 
   return {
-    id: "git",
+    id: options.id ?? "git",
     canWrite,
     opensPullRequests: false,
 
@@ -422,6 +439,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
         const push = await git(entry, [
           "push",
           ...(input.parents ? [] : ["--force"]),
+          ...(options.pushOptions ?? []).flatMap((option) => ["--push-option", option]),
           "origin",
           `${commitSha}:${ref}`,
         ]);

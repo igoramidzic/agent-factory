@@ -1,0 +1,287 @@
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createGitLabScm, gitAuthEnv, projectPath, ScmError } from "../src";
+
+const run = promisify(execFile);
+const token = "glpat-secret-token";
+
+interface Call {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown> | undefined;
+}
+type Reply = { status?: number; json?: unknown; text?: string };
+
+let root: string;
+let origin: string;
+let calls: Call[];
+let routes: Record<string, Reply | ((call: Call) => Reply)>;
+
+async function git(dir: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run("git", args, { cwd: dir });
+  return stdout.trim();
+}
+
+const fakeFetch: typeof fetch = (input, init) => {
+  const url = new URL(
+    typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+  );
+  const call: Call = {
+    method: init?.method ?? "GET",
+    path: `${url.pathname}${url.search}`,
+    headers: (init?.headers ?? {}) as Record<string, string>,
+    body:
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined,
+  };
+  calls.push(call);
+  const route = routes[`${call.method} ${url.pathname}`];
+  const reply =
+    typeof route === "function"
+      ? route(call)
+      : (route ?? { status: 404, json: { message: "404 Not found" } });
+  return Promise.resolve(
+    new Response(reply.text ?? JSON.stringify(reply.json ?? {}), { status: reply.status ?? 200 }),
+  );
+};
+
+function scm(extra: Partial<Parameters<typeof createGitLabScm>[0]> = {}) {
+  return createGitLabScm({
+    url: "https://gitlab.example.com/",
+    token,
+    mode: "read-write",
+    dataDir: path.join(root, "data"),
+    gitUrlTemplate: `${root}/{slug}`,
+    author: { name: "Factory", email: "factory@example.test" },
+    fetchTtlMs: 0,
+    fetch: fakeFetch,
+    ...extra,
+  });
+}
+
+const PROJECT = "/api/v4/projects/group%2Fsub%2Fapp";
+const mr = (extra: Record<string, unknown> = {}) => ({
+  iid: 7,
+  web_url: "https://gitlab.example.com/group/sub/app/-/merge_requests/7",
+  title: "Add a thing",
+  state: "opened",
+  draft: false,
+  source_branch: "agent-factory/one",
+  target_branch: "trunk",
+  sha: "abc123",
+  source_project_id: 3,
+  target_project_id: 3,
+  author: { username: "igor" },
+  reviewers: [],
+  ...extra,
+});
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "af-scm-gitlab-"));
+  origin = path.join(root, "group", "sub", "app");
+  await mkdir(origin, { recursive: true });
+  await git(origin, "init", "--quiet", "--initial-branch=trunk");
+  await git(origin, "config", "user.name", "fixture");
+  await git(origin, "config", "user.email", "fixture@example.test");
+  await writeFile(path.join(origin, "README.md"), "hello\n");
+  await git(origin, "add", "-A");
+  await git(origin, "commit", "--quiet", "-m", "first");
+  calls = [];
+  routes = {};
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("projectPath", () => {
+  it("takes a project path or any clone URL of the project", () => {
+    expect(projectPath("group/sub/app")).toBe("group/sub/app");
+    expect(projectPath("https://gitlab.example.com/group/app.git")).toBe("group/app");
+    expect(projectPath("git@gitlab.example.com:group/sub/app.git")).toBe("group/sub/app");
+    expect(projectPath("ssh://git@gitlab.example.com:2222/group/app.git")).toBe("group/app");
+    expect(
+      projectPath(
+        "https://host.example.com/gitlab/group/app.git",
+        "https://host.example.com/gitlab",
+      ),
+    ).toBe("group/app");
+  });
+
+  it("refuses what is not a project", () => {
+    expect(() => projectPath("app")).toThrow(/group\/name/);
+    expect(() => projectPath("~/code/app")).toThrow(/scmProvider: git/);
+  });
+});
+
+describe("gitAuthEnv", () => {
+  it("scopes the token to the instance", () => {
+    const env = gitAuthEnv("https://gitlab.example.com/", token);
+    expect(env.GIT_CONFIG_KEY_0).toBe("http.https://gitlab.example.com/.extraheader");
+    expect(env.GIT_CONFIG_VALUE_0).toBe(
+      `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString("base64")}`,
+    );
+  });
+});
+
+describe("the GitLab adapter", () => {
+  it("reads the project through the API, with the token", async () => {
+    routes[`GET ${PROJECT}`] = {
+      json: { default_branch: "trunk", visibility: "internal", description: null },
+    };
+    const provider = scm();
+    expect(provider.id).toBe("gitlab");
+    expect(provider.opensPullRequests).toBe(true);
+    expect(await provider.getRepo("group/sub/app")).toEqual({
+      defaultBranch: "trunk",
+      isPrivate: true,
+      description: "",
+    });
+    expect(calls[0]?.headers["PRIVATE-TOKEN"]).toBe(token);
+  });
+
+  it("pushes a branch with git", async () => {
+    const provider = scm();
+    const baseSha = (await provider.getBranchHead("group/sub/app", "trunk"))!;
+    expect(baseSha).toBe(await git(origin, "rev-parse", "HEAD"));
+    const { commitSha } = await provider.publishBranch("group/sub/app", {
+      baseSha,
+      branch: "agent-factory/one",
+      message: "Add a file",
+      changes: [
+        { path: "a.txt", kind: "upsert", mode: "100644", content: new TextEncoder().encode("a\n") },
+      ],
+    });
+    expect(await git(origin, "rev-parse", "agent-factory/one")).toBe(commitSha);
+    expect(calls).toEqual([]);
+  });
+
+  it("opens a merge request, as a draft when asked", async () => {
+    routes[`GET ${PROJECT}/merge_requests`] = { json: [] };
+    routes[`POST ${PROJECT}/merge_requests`] = { status: 201, json: mr({ draft: true }) };
+    const opened = await scm().openPullRequest("group/sub/app", {
+      head: "agent-factory/one",
+      base: "trunk",
+      title: "Add a thing",
+      body: "Why.",
+      draft: true,
+    });
+    expect(opened).toEqual({ number: 7, url: mr().web_url, authorLogin: "igor" });
+    expect(calls[0]?.path).toContain("source_branch=agent-factory%2Fone");
+    expect(calls[1]?.body).toEqual({
+      source_branch: "agent-factory/one",
+      target_branch: "trunk",
+      title: "Draft: Add a thing",
+      description: "Why.",
+    });
+  });
+
+  it("returns the merge request that is already open for the branch", async () => {
+    routes[`GET ${PROJECT}/merge_requests`] = { json: [mr()] };
+    const opened = await scm().openPullRequest("group/sub/app", {
+      head: "agent-factory/one",
+      base: "trunk",
+      title: "Add a thing",
+      body: "",
+      draft: false,
+    });
+    expect(opened.number).toBe(7);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("reads a merge request, and says null when there is none", async () => {
+    routes[`GET ${PROJECT}/merge_requests/7`] = {
+      json: mr({ state: "merged", source_project_id: 9 }),
+    };
+    const provider = scm();
+    expect(await provider.getPullRequest("group/sub/app", 7)).toEqual({
+      number: 7,
+      url: mr().web_url,
+      title: "Add a thing",
+      state: "merged",
+      draft: false,
+      headBranch: "agent-factory/one",
+      headSha: "abc123",
+      baseBranch: "trunk",
+      sameRepo: false,
+      authorLogin: "igor",
+    });
+    expect(await provider.getPullRequest("group/sub/app", 8)).toBeNull();
+  });
+
+  it("keeps a draft a draft when its title changes", async () => {
+    routes[`GET ${PROJECT}/merge_requests/7`] = { json: mr({ draft: true }) };
+    routes[`PUT ${PROJECT}/merge_requests/7`] = { json: mr() };
+    await scm().updatePullRequest("group/sub/app", 7, { title: "Better", body: "New" });
+    expect(calls.at(-1)?.body).toEqual({ title: "Draft: Better", description: "New" });
+  });
+
+  it("comments as a note", async () => {
+    routes[`POST ${PROJECT}/merge_requests/7/notes`] = { status: 201, json: { id: 1 } };
+    await scm().commentOnPullRequest("group/sub/app", 7, "Moved.");
+    expect(calls[0]?.body).toEqual({ body: "Moved." });
+  });
+
+  it("requests reviewers and reports the ones it could not", async () => {
+    routes[`GET ${PROJECT}/merge_requests/7`] = {
+      json: mr({ reviewers: [{ id: 1, username: "al" }] }),
+    };
+    routes["GET /api/v4/users"] = (call) => ({
+      json: call.path.includes("username=bea")
+        ? [{ id: 2, username: "bea" }]
+        : call.path.includes("username=cy")
+          ? [{ id: 3, username: "cy" }]
+          : [],
+    });
+    routes[`PUT ${PROJECT}/merge_requests/7`] = (call) => ({
+      // The instance accepts bea and silently drops cy.
+      json: mr({
+        reviewers: (call.body?.reviewer_ids as number[])
+          .filter((id) => id !== 3)
+          .map((id) => ({ id, username: "" })),
+      }),
+    });
+    const result = await scm().requestReviewers("group/sub/app", 7, [
+      "Igor",
+      "bea",
+      "cy",
+      "nobody",
+    ]);
+    expect(result.requested).toEqual(["bea"]);
+    expect(result.skipped.map((entry) => entry.login)).toEqual(["Igor", "cy", "nobody"]);
+    const puts = calls.filter((call) => call.method === "PUT");
+    expect(puts[0]?.body).toEqual({ reviewer_ids: [1, 2] });
+    expect(puts[1]?.body).toEqual({ reviewer_ids: [1, 2, 3] });
+  });
+
+  it("explains a refused token without repeating it", async () => {
+    routes[`GET ${PROJECT}`] = { status: 401, json: { message: "401 Unauthorized" } };
+    const error = (await scm()
+      .getRepo("group/sub/app")
+      .catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(401);
+    expect(error.message).toContain("api scope");
+    expect(error.message).not.toContain(token);
+  });
+
+  it("says so when the URL is not a GitLab API", async () => {
+    routes[`GET ${PROJECT}`] = { text: "<html>Sign in</html>" };
+    await expect(scm().getRepo("group/sub/app")).rejects.toThrow(/AF_SCM_GITLAB_URL/);
+  });
+
+  it("writes nothing in read-only mode", async () => {
+    const provider = scm({ mode: "read-only" });
+    expect(provider.canWrite).toBe(false);
+    await expect(provider.commentOnPullRequest("group/sub/app", 7, "x")).rejects.toThrow(
+      /read-only/,
+    );
+    expect(calls).toEqual([]);
+  });
+});

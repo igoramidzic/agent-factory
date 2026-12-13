@@ -107,6 +107,36 @@ describe("the git adapter", () => {
     expect(await provider.getBranchHead(origin, "trunk")).toBe(next);
   });
 
+  it("sends the configured push options, and its environment, with a push", async () => {
+    await git(origin, "config", "receive.advertisePushOptions", "true");
+    const seen = path.join(root, "seen");
+    const hook = path.join(origin, ".git", "hooks", "pre-receive");
+    await writeFile(hook, `#!/bin/sh\necho "$GIT_PUSH_OPTION_0" > "${seen}"\n`);
+    await chmod(hook, 0o755);
+    const publish = async (extra: Parameters<typeof scm>[0], branch: string) => {
+      const provider = scm(extra);
+      const baseSha = (await provider.getBranchHead(origin, "trunk"))!;
+      await provider.publishBranch(origin, {
+        baseSha,
+        branch,
+        message: "Options",
+        changes: [{ path: "a.txt", kind: "upsert", mode: "100644", content: encode("a") }],
+      });
+      return (await readFile(seen, "utf8")).trim();
+    };
+
+    expect(await publish({ pushOptions: ["merge_request.create"] }, "agent-factory/a")).toBe(
+      "merge_request.create",
+    );
+    // The environment reaches the git that pushes: here as configuration it reads.
+    const env = {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "push.pushOption",
+      GIT_CONFIG_VALUE_0: "from-env",
+    };
+    expect(await publish({ env }, "agent-factory/b")).toBe("from-env");
+  });
+
   it("hands the repository over as a bundle with every branch", async () => {
     await git(origin, "branch", "feature/x");
     const provider = scm();

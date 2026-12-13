@@ -22,6 +22,7 @@ import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createFlySandboxProvider, parseMemoryMb } from "@af/sandbox-fly";
 import { createGitScm } from "@af/scm-git";
 import { createGitHubScm } from "@af/scm-github";
+import { createGitLabScm } from "@af/scm-gitlab";
 
 function createGitHub(env: Env): ScmProvider {
   if (env.AF_SCM_GITHUB_AUTH === "app") {
@@ -54,6 +55,7 @@ function createGitHub(env: Env): ScmProvider {
  * GitHub credentials, and one catalog can have TLAs on both.
  *
  *   github  the GitHub API: opens pull requests, requests reviewers
+ *   gitlab  git for the code and the GitLab API for merge requests, one token
  *   git     plain git with this machine's own credentials: pushes a branch
  */
 export function createScmRegistry(env: Env): ScmRegistry {
@@ -66,7 +68,25 @@ export function createScmRegistry(env: Env): ScmRegistry {
         mode: env.AF_SCM_GIT_MODE,
         author: { name: env.AF_SCM_GIT_AUTHOR_NAME, email: env.AF_SCM_GIT_AUTHOR_EMAIL },
         baseDir: projectRoot(),
+        pushOptions: env.AF_SCM_GIT_PUSH_OPTIONS.split(",")
+          .map((option) => option.trim())
+          .filter(Boolean),
       }),
+    gitlab: () => {
+      if (!env.GITLAB_TOKEN) {
+        throw new Error(
+          "scmProvider gitlab needs GITLAB_TOKEN: an access token with the api scope. Without one, use scmProvider git, which pushes branches with this machine's own git credentials.",
+        );
+      }
+      return createGitLabScm({
+        url: env.AF_SCM_GITLAB_URL,
+        token: env.GITLAB_TOKEN,
+        mode: env.AF_SCM_GITLAB_MODE,
+        dataDir: resolveDataDir(env),
+        gitUrlTemplate: env.AF_SCM_GITLAB_GIT_URL_TEMPLATE,
+        author: { name: env.AF_SCM_GIT_AUTHOR_NAME, email: env.AF_SCM_GIT_AUTHOR_EMAIL },
+      });
+    },
   };
   const created = new Map<string, ScmProvider>();
   return {

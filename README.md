@@ -65,6 +65,7 @@ To let other people use a deployment without you adding each one by hand (sign i
 | `packages/client`         | Typed client for the public API, shared by the CLI and the MCP server.                                                          |
 | `packages/scm-github`     | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                      |
 | `packages/scm-git`        | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                            |
+| `packages/scm-gitlab`     | SCM port on GitLab: git for the code, the API for merge requests, one access token.                                             |
 | `packages/sandbox-docker` | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                            |
 | `packages/sandbox-fly`    | Sandbox port on Fly Machines: one microVM per sandbox, through the Machines API.                                                |
 | `config/`                 | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                |
@@ -382,11 +383,13 @@ Container isolation is weaker than a microVM. See the known limitations in [docs
 
 The core depends on four ports and knows no vendor. Each adapter is its own package, and the wiring lives in two files: `apps/worker/src/providers.ts` and `apps/api/src/auth.ts`.
 
-### Add an SCM adapter (for example GitLab)
+### Add an SCM adapter
 
-1. Create `packages/scm-gitlab` and implement `ScmProvider` from `packages/core/src/ports/scm.ts`: `getRepo`, `getBranchHead`, `getCloneAccess`, `publishBranch` (create a commit on a new branch from a list of file changes), `openPullRequest`, `requestReviewers`, and the `canWrite` flag.
-2. Register it in `createScmRegistry` in `apps/worker/src/providers.ts` by adding a `gitlab` entry to the factories map. Add its settings to the env schema in `packages/core/src/config.ts`.
-3. In the catalog, set `scmProvider: gitlab` on a TLA, or as `defaults.scmProvider`, and add each user's login under `scm.gitlab`.
+GitHub, GitLab and plain git are there; `packages/scm-gitlab` is the smallest to read. For another host:
+
+1. Create a package, as `packages/scm-gitlab` is, and implement `ScmProvider` from `packages/core/src/ports/scm.ts`: `getRepo`, `getBranchHead`, `getCloneAccess`, `publishBranch` (create a commit on a new branch from a list of file changes), `openPullRequest`, `requestReviewers`, and the `canWrite` flag.
+2. Register it in `createScmRegistry` in `apps/worker/src/providers.ts` by adding an entry to the factories map. Add its settings to the env schema in `packages/core/src/config.ts`.
+3. In the catalog, set `scmProvider` to its id on a TLA, or as `defaults.scmProvider`, and add each user's login under `scm.<id>`.
 
 Providers are created on first use, so a deployment with one GitLab TLA does not need GitHub credentials for it.
 

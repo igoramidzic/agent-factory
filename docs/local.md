@@ -4,13 +4,13 @@
 
 It is the same code as the deployed factory. A profile is only a set of defaults (`PROFILES` in `packages/core/src/config.ts`), and every setting can still be set on its own:
 
-| Setting                        | `cloud` (default, what is deployed) | `local`                                             |
-| ------------------------------ | ----------------------------------- | --------------------------------------------------- |
-| `AF_AUTH_PROVIDER`             | `token`: API tokens, GitHub sign-in | `local`: no sign-in, you are the one user           |
-| `AF_AGENT_ENGINE`              | `api`: the model loop in the worker | `cli`: an agent CLI inside each sandbox             |
-| `AF_SANDBOX_RUNTIME`           | `docker`                            | `podman`                                            |
-| `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest` (has the CLI)        |
-| `scmProvider` (in the catalog) | `github`: opens pull requests       | `git` in the local catalog example: pushes a branch |
+| Setting                        | `cloud` (default, what is deployed) | `local`                                                                             |
+| ------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------- |
+| `AF_AUTH_PROVIDER`             | `token`: API tokens, GitHub sign-in | `local`: no sign-in, you are the one user                                           |
+| `AF_AGENT_ENGINE`              | `api`: the model loop in the worker | `cli`: an agent CLI inside each sandbox                                             |
+| `AF_SANDBOX_RUNTIME`           | `docker`                            | `podman`                                                                            |
+| `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest` (has the CLI)                                        |
+| `scmProvider` (in the catalog) | `github`: opens pull requests       | `git` in the local catalog example: pushes a branch. `gitlab`: opens merge requests |
 
 Switching is one line in `.env`, `AF_PROFILE=local` or `AF_PROFILE=cloud`, plus the credentials that profile needs. The pieces also mix: an agent CLI with GitHub pull requests is `AF_PROFILE=local` with `scmProvider: github` in the catalog and a `GITHUB_TOKEN`; one catalog can have TLAs on `github` and TLAs on `git` at the same time.
 
@@ -133,7 +133,30 @@ The worker uses the `git` on this machine with your own credentials: whatever le
 - The commit's author is your git identity (`AF_SCM_GIT_AUTHOR_NAME` and `AF_SCM_GIT_AUTHOR_EMAIL` change it); the message names the task and who asked.
 - `AF_SCM_GIT_URL_TEMPLATE=git@gitlab.example.com:{slug}.git` lets catalog slugs be short (`my-group/payments-api`). `AF_SCM_GIT_MODE=read-only`, or `readOnly: true` on a repo, never pushes: the task ends with a patch you can read in the web app.
 
-**GitLab later.** Merge requests, review requests and comments belong in an SCM adapter of their own. The pipeline already has that path (it is what the GitHub adapter uses): implement `ScmProvider` from `packages/core/src/ports/scm.ts` with `opensPullRequests = true` in a `packages/scm-gitlab`, register it in `apps/worker/src/providers.ts`, and set `scmProvider: gitlab` in the catalog. `packages/scm-github` is the adapter to model it on. Giving the agent a GitLab MCP server instead is a matter of `AF_SANDBOX_FILES` (its MCP configuration) and `AF_AGENT_ENV` (its token).
+- `AF_SCM_GIT_PUSH_OPTIONS=merge_request.create` makes GitLab open a merge request for each pushed branch by itself. No token is involved; the factory does not know the merge request, so the task still ends as a pushed branch, with the link GitLab printed.
+
+## Source control: GitLab, with merge requests
+
+`scmProvider: gitlab` in the catalog (for everything under `defaults`, or on one TLA) adds merge requests to the above. It works with gitlab.com and with a self-managed GitLab.
+
+1. Create an access token: in GitLab, your avatar > Preferences > Access tokens, with the `api` scope. Your role on each project has to be Developer or higher. A project or group access token works too; merge requests are then opened as its bot user.
+2. In `.env`:
+
+   ```sh
+   GITLAB_TOKEN=glpat-...
+   AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
+   ```
+
+3. In `config/factory.yaml`, set `scmProvider: gitlab` and give each repository its project path as the slug, subgroups included (`my-group/payments/api`). A clone URL of the project works as well.
+
+What the token does:
+
+- **Code.** Fetching and pushing are still git, through the same mirror and bundle as plain git, so a container never holds the token. Git authenticates over HTTPS with the token, passed to each git command in its environment: it is not written to the mirror's configuration. If HTTPS git is closed on your network, `AF_SCM_GITLAB_GIT_URL_TEMPLATE=git@gitlab.example.com:{slug}.git` sends git over SSH with your own key, and the token is used for merge requests only.
+- **Merge requests.** A finished task opens one from its branch to the base branch, as a draft when checks fail. Follow-ups add a commit and a comment to it. `af submit --pr 12`, or "work on !12" in the prompt, continues an existing merge request.
+
+The worker calls the GitLab API with Node's `fetch`, on the host. Behind a TLS-inspecting proxy, give Node the organisation's root certificate with `NODE_EXTRA_CA_CERTS=/path/to/root.pem` in the shell that runs `pnpm dev`; if the API is only reachable through a proxy, also `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` set (Node 22.21 or 24 and newer).
+
+No token allowed? Stay on `scmProvider: git` and set `AF_SCM_GIT_PUSH_OPTIONS=merge_request.create`.
 
 ## Behind a corporate network
 
@@ -160,7 +183,7 @@ This was developed and run on Linux with Docker; the code paths for Podman are t
 - **Follow-ups get a summary, not the transcript.** The agent CLI's own conversation is gone with its container, so a follow-up is told what was asked and what was done in the earlier turns. Steering a running task keeps the conversation.
 - **The repository does not choose its environment.** The agent is part of the image, so every task runs in `AF_SANDBOX_IMAGE` (or a `sandboxImage` from the catalog that also has the agent). A repository's `.agent-factory.yml` image, Dockerfile, dev container and version files are not used; its `setup` and `verify` commands are. See [environments.md](environments.md).
 - **Unranked repository questions.** When a request does not name its repository, you pick from the candidates; no model ranks them.
-- **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull requests (`scmProvider: github`).
+- **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: github` or `gitlab`).
 
 ## What has been run
 
