@@ -157,6 +157,19 @@ describe("the GitLab connection", () => {
     expect(untrusted.problem).toContain("NODE_EXTRA_CA_CERTS");
   });
 
+  it("carries on with a fine-grained token that may not read its own user", async () => {
+    const status = await connect(
+      fakeDirectory([project("team/api")], {
+        whoami: () => Promise.reject(new ScmError("GitLab: Access denied: needs User: Read.", 403)),
+        tokenInfo: () => Promise.resolve(null),
+      }),
+    ).status("me");
+    expect(status.problem).toBeNull();
+    expect(status.account).toBeNull();
+    expect(status.warnings[0]).toContain("would not say whose it is");
+    expect(status.projects.map((entry) => entry.slug)).toEqual(["team/api"]);
+  });
+
   it("warns about a token that cannot open merge requests", async () => {
     const status = await connect(
       fakeDirectory([], {

@@ -14,7 +14,7 @@ import type {
   GitLabStatusResponse,
   WorkspaceRepo,
 } from "@af/core";
-import type { GitLabDirectory, GitLabProject } from "@af/scm-gitlab";
+import { ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
 import { HttpError } from "./errors";
 
 export interface GitLabConnectOptions {
@@ -118,6 +118,18 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
 
       try {
         result.account = await directory.whoami();
+      } catch (error) {
+        // A fine-grained token is given permissions one by one, and reading its own
+        // user is one of them. Nothing the factory does needs it: carry on.
+        if (!(error instanceof ScmError) || error.status !== 403) {
+          result.problem = explain(error);
+          return result;
+        }
+        result.warnings.push(
+          `GitLab accepted the token but would not say whose it is (${error.message}) Tasks do not need this; add User: Read to the token to see the name here.`,
+        );
+      }
+      try {
         result.token = await directory.tokenInfo();
       } catch (error) {
         result.problem = explain(error);

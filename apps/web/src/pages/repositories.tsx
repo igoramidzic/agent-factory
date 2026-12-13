@@ -38,6 +38,8 @@ import { cn } from "@/lib/utils";
 
 /** What the factory found when it tried the token: each step, and whether it held. */
 function Connection({ status }: { status: GitLabStatusResponse }) {
+  // A fine-grained token can work without being allowed to say whose it is.
+  const accepted = status.account !== null || (status.hasToken && status.problem === null);
   const steps: { ok: boolean; label: string; detail: string }[] = [
     {
       ok: status.hasToken,
@@ -45,23 +47,25 @@ function Connection({ status }: { status: GitLabStatusResponse }) {
       detail: status.hasToken ? "GITLAB_TOKEN is set in .env" : "GITLAB_TOKEN is not set in .env",
     },
     {
-      ok: status.account !== null,
+      ok: accepted,
       label: "Sign-in",
       detail: status.account
         ? `${status.url} accepts it as ${status.account.name} (@${status.account.login})`
-        : status.hasToken
-          ? status.problem?.includes("could not reach")
-            ? `Could not reach ${status.url}`
-            : `${status.url} did not accept it`
-          : `Not tried: ${status.url}`,
+        : accepted
+          ? `${status.url} accepts it`
+          : status.hasToken
+            ? status.problem?.includes("could not reach")
+              ? `Could not reach ${status.url}`
+              : `${status.url} did not accept it`
+            : `Not tried: ${status.url}`,
     },
     {
-      ok: status.token ? status.token.scopes.includes("api") : status.account !== null,
+      ok: status.token ? status.token.scopes.includes("api") : accepted,
       label: "Scopes",
       detail: status.token
         ? `${status.token.scopes.join(", ") || "none"}${status.token.expiresAt ? `, expires ${status.token.expiresAt}` : ", no expiry"}`
-        : status.account
-          ? "This GitLab does not say which scopes the token has"
+        : accepted
+          ? "Not listed for this token; a missing permission shows as an error when it is needed"
           : "Not known",
     },
   ];
@@ -318,7 +322,7 @@ export function RepositoriesPage() {
         <>
           <Connection status={status} />
           <InUse status={status} />
-          {status.account && (
+          {(status.account ?? status.problem === null) && (
             <Card className="gap-0 py-0">
               <CardHeader className="gap-3 border-b py-4">
                 <CardTitle>Projects on GitLab you are a member of</CardTitle>

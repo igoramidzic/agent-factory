@@ -90,14 +90,16 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
         parsed = undefined;
       }
       if (!response.ok) {
-        const hint =
-          response.status === 401
+        const detail = describeBody(parsed);
+        const hint = /fine-grained/i.test(detail)
+          ? " Edit the token in GitLab and add that permission."
+          : response.status === 401
             ? " Check GITLAB_TOKEN: it must be valid and have the api scope."
             : response.status === 403
               ? " The token's user needs the Developer role on the project, and the token the api scope."
               : "";
         throw new ScmError(
-          `GitLab ${what}: ${describeBody(parsed) || `HTTP ${response.status}`}.${hint}`,
+          `GitLab ${what}: ${detail.replace(/\.+$/, "") || `HTTP ${response.status}`}.${hint}`,
           response.status,
         );
       }
