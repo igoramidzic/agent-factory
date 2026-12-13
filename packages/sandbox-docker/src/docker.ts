@@ -240,6 +240,12 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         "no-new-privileges",
       );
       for (const volume of volumes) args.push("--volume", volume);
+      // The workdir is a volume of the container's own, made by the runtime and
+      // removed with the container. An image that runs as someone other than root
+      // could not create a directory at the top of its filesystem itself.
+      if (!volumes.some((volume) => posix.resolve("/", volume.split(":")[1] ?? "") === workdir)) {
+        args.push("--volume", workdir);
+      }
       const containerEnv = options.env ?? {};
       for (const key of Object.keys(containerEnv)) {
         if (!ENV_NAME.test(key))
@@ -259,19 +265,38 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       }
 
       const sandbox = makeSandbox(name);
-      const prepared = await cli([
-        "exec",
-        name,
-        "sh",
-        "-c",
-        'mkdir -p -- "$1" && find "$1" -mindepth 1 -delete',
-        "af-prepare",
-        workdir,
-      ]);
+      // Writing a file is the test: the image's user has to be able to work there.
+      const prepare = () =>
+        cli([
+          "exec",
+          name,
+          "sh",
+          "-c",
+          'mkdir -p -- "$1" && find "$1" -mindepth 1 -delete && touch -- "$1/.af-probe" && rm -f -- "$1/.af-probe"',
+          "af-prepare",
+          workdir,
+        ]);
+      let prepared = await prepare();
+      if (prepared.exitCode !== 0) {
+        // The image's user may not write there (docker hands a new volume to root).
+        // Root owns the directory, so it can open it up without any capability.
+        await cli([
+          "exec",
+          "--user",
+          "0",
+          name,
+          "sh",
+          "-c",
+          'mkdir -p -- "$1" && chmod 1777 -- "$1"',
+          "af-prepare-root",
+          workdir,
+        ]);
+        prepared = await prepare();
+      }
       if (prepared.exitCode !== 0) {
         await sandbox.destroy().catch(() => undefined);
         throw new SandboxRuntimeError(
-          `Could not prepare ${workdir} in ${name}: ${describe(prepared)}`,
+          `Could not prepare ${workdir} in ${name}: ${describe(prepared)}. The image's user cannot write there; check which user the sandbox image (AF_SANDBOX_IMAGE) runs as.`,
         );
       }
       for (const file of options.files ?? []) {

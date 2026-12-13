@@ -89,12 +89,42 @@ describe("create", () => {
     expect(args).toContain("agent-factory=1");
     expect(args).not.toContain("agent-factory=0");
     expect(args).toContain("task=t1");
-    expect(args.join(" ")).not.toMatch(/(^| )(-v|--volume|--mount|-e|--env|--privileged)( |$)/);
+    // The one volume is the workdir, made by the runtime: nothing of the host's.
+    pair("--volume", "/workspace");
+    expect(args.filter((arg) => arg === "--volume")).toHaveLength(1);
+    expect(args.join(" ")).not.toMatch(/(^| )(-v|--mount|-e|--env|--privileged)( |$)/);
     expect(args[args.indexOf("--name") + 1]).toMatch(/^af-sbx-[0-9a-f]{16}$/);
     expect(sandbox.id).toBe(args[args.indexOf("--name") + 1]);
     expect(sandbox.workdir).toBe("/workspace");
     // Second call prepares an empty workdir.
     expect(calls[1]?.args.join(" ")).toContain("find");
+  });
+
+  it("opens the workdir up as root when the image's user cannot write there", async () => {
+    let attempts = 0;
+    const { spawn, calls } = harness((call, child) =>
+      call.args.includes("af-prepare") && attempts++ === 0
+        ? child.finish(1, "", "mkdir: cannot create directory '/workspace': Permission denied")
+        : child.finish(0),
+    );
+    await createDockerSandboxProvider({ ...baseOptions, spawn }).create({});
+    const asRoot = calls.find((call) => call.args.includes("af-prepare-root"));
+    expect(asRoot?.args.slice(0, 3)).toEqual(["exec", "--user", "0"]);
+    expect(asRoot?.args.join(" ")).toContain("chmod 1777");
+    expect(calls.filter((call) => call.args.includes("af-prepare"))).toHaveLength(2);
+    expect(calls.some((call) => call.args[0] === "rm")).toBe(false);
+  });
+
+  it("adds no volume of its own where the operator mounts one at the workdir", async () => {
+    const { spawn, calls } = harness();
+    await createDockerSandboxProvider({
+      ...baseOptions,
+      volumes: ["work:/workspace/", "home:/root/.gemini"],
+      spawn,
+    }).create({});
+    const args = calls[0]?.args ?? [];
+    expect(args.filter((arg) => arg === "--volume")).toHaveLength(2);
+    expect(args).not.toContain("/workspace");
   });
 
   it("uses spec.image over the default and applies defaults", async () => {
@@ -342,7 +372,8 @@ describe("volumes", () => {
     }).create({});
     const args = calls[0]?.args ?? [];
     const mounts = args.flatMap((arg, i) => (arg === "--volume" ? [args[i + 1]] : []));
-    expect(mounts).toEqual(["agent-home:/root/.gemini", "cache_1:/var/cache"]);
+    // The operator's, then the workdir's own.
+    expect(mounts).toEqual(["agent-home:/root/.gemini", "cache_1:/var/cache", "/workspace"]);
   });
 
   it("refuses a host path, a relative target and mount options", () => {
