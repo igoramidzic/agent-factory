@@ -50,7 +50,9 @@ function Connection({ status }: { status: GitLabStatusResponse }) {
       detail: status.account
         ? `${status.url} accepts it as ${status.account.name} (@${status.account.login})`
         : status.hasToken
-          ? `${status.url} did not accept it`
+          ? status.problem?.includes("could not reach")
+            ? `Could not reach ${status.url}`
+            : `${status.url} did not accept it`
           : `Not tried: ${status.url}`,
     },
     {
