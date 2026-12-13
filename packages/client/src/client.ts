@@ -9,6 +9,7 @@ import {
   eventsResponseSchema,
   listTasksResponseSchema,
   meResponseSchema,
+  gitlabStatusSchema,
   sandboxesResponseSchema,
   taskDetailSchema,
   type CatalogResponse,
@@ -18,6 +19,7 @@ import {
   type ListTasksResponse,
   type MeResponse,
   type ReplyRequest,
+  type GitLabStatusResponse,
   type SandboxesResponse,
   type SendMessageRequest,
   type TaskDetailDto,
@@ -73,6 +75,10 @@ export interface AgentFactoryClient {
   cancel(id: string): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
+  /** A local factory's GitLab connection: whether the token works and what it can reach. */
+  gitlabStatus(opts?: { search?: string }): Promise<GitLabStatusResponse>;
+  /** Adds a GitLab project to the repositories tasks can use, or takes it out. */
+  setGitLabRepo(slug: string, added: boolean): Promise<void>;
   /** The factory's sandbox containers on the machine it runs on. */
   listSandboxes(): Promise<SandboxesResponse>;
   /** Kills a sandbox container; a task still running in it is cancelled. */
@@ -125,7 +131,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   };
 
   async function request<S extends z.ZodType>(
-    method: "GET" | "POST" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "DELETE",
     route: string,
     schema: S,
     extra: { query?: Record<string, string | number | undefined>; body?: unknown } = {},
@@ -254,6 +260,13 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
     deleteTask: async (taskId) => {
       await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
+    },
+    gitlabStatus: (opts = {}) =>
+      request("GET", ROUTES.gitlab, gitlabStatusSchema, { query: { search: opts.search } }),
+    setGitLabRepo: async (slug, added) => {
+      await request("PUT", ROUTES.gitlabRepos, z.object({ ok: z.literal(true) }), {
+        body: { slug, added },
+      });
     },
     listSandboxes: () => request("GET", ROUTES.sandboxes, sandboxesResponseSchema),
     removeSandbox: async (sandboxId) => {

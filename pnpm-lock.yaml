@@ -217,6 +217,9 @@ importers:
       '@af/scm-github':
         specifier: workspace:*
         version: link:../../packages/scm-github
+      '@af/scm-gitlab':
+        specifier: workspace:*
+        version: link:../../packages/scm-gitlab
       fastify:
         specifier: ^5.12.8
         version: 5.12.8

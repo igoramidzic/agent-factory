@@ -1,0 +1,114 @@
+/** GitLab's REST API, version 4, with one access token. */
+
+export class ScmError extends Error {
+  readonly status: number | undefined;
+  constructor(message: string, status?: number, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "ScmError";
+    this.status = status;
+  }
+}
+
+export interface GitLabApiOptions {
+  /** The instance: `https://gitlab.com`, or a self-managed one, with its path if it has one. */
+  url: string;
+  token: string;
+  fetch?: typeof fetch;
+}
+
+export interface GitLabApi {
+  /** The instance, without a trailing slash. */
+  readonly instance: string;
+  readonly apiBase: string;
+  /**
+   * One call. `what` goes into the error: "getRepo failed for group/app". Throws
+   * ScmError, with the HTTP status when GitLab answered.
+   */
+  request<T>(
+    what: string,
+    method: string,
+    path: string,
+    body?: Record<string, unknown>,
+  ): Promise<T>;
+}
+
+function describeBody(body: unknown): string {
+  if (typeof body !== "object" || body === null) return "";
+  const record = body as Record<string, unknown>;
+  const detail = record.message ?? record.error_description ?? record.error;
+  if (detail === undefined) return "";
+  return typeof detail === "string" ? detail : JSON.stringify(detail);
+}
+
+/** Why a request never got an answer, with the system's own error code when there is one. */
+function describeFailure(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+  if (!(cause instanceof Error)) return String(cause);
+  const code = (cause as { code?: unknown }).code;
+  return typeof code === "string" && !cause.message.includes(code)
+    ? `${code}: ${cause.message}`
+    : cause.message;
+}
+
+export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
+  const instance = options.url.replace(/\/+$/, "");
+  const apiBase = `${instance}/api/v4`;
+  const doFetch = options.fetch ?? fetch;
+
+  return {
+    instance,
+    apiBase,
+    async request<T>(
+      what: string,
+      method: string,
+      path: string,
+      body?: Record<string, unknown>,
+    ): Promise<T> {
+      let response: Response;
+      try {
+        response = await doFetch(`${apiBase}${path}`, {
+          method,
+          headers: {
+            Accept: "application/json",
+            "PRIVATE-TOKEN": options.token,
+            ...(body ? { "Content-Type": "application/json" } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+      } catch (error) {
+        throw new ScmError(
+          `GitLab ${what}: could not reach ${apiBase} (${describeFailure(error)}).`,
+          undefined,
+          { cause: error },
+        );
+      }
+      const text = await response.text();
+      let parsed: unknown;
+      try {
+        parsed = text ? JSON.parse(text) : undefined;
+      } catch {
+        parsed = undefined;
+      }
+      if (!response.ok) {
+        const hint =
+          response.status === 401
+            ? " Check GITLAB_TOKEN: it must be valid and have the api scope."
+            : response.status === 403
+              ? " The token's user needs the Developer role on the project, and the token the api scope."
+              : "";
+        throw new ScmError(
+          `GitLab ${what}: ${describeBody(parsed) || `HTTP ${response.status}`}.${hint}`,
+          response.status,
+        );
+      }
+      if (parsed === undefined) {
+        // A sign-in page or a proxy's answer, not the API.
+        throw new ScmError(
+          `GitLab ${what}: ${apiBase} did not answer with JSON. Check AF_SCM_GITLAB_URL.`,
+          response.status,
+        );
+      }
+      return parsed as T;
+    },
+  };
+}

@@ -1,0 +1,158 @@
+/**
+ * What an access token is and what it can reach: the account behind it, its
+ * scopes, and the projects it is a member of. This is for showing a person why
+ * their GitLab connection does or does not work; the SCM adapter does not use it.
+ */
+
+import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
+
+export interface GitLabAccount {
+  login: string;
+  name: string;
+}
+
+export interface GitLabTokenInfo {
+  name: string;
+  scopes: string[];
+  /** ISO date, or null for a token that does not expire. */
+  expiresAt: string | null;
+}
+
+export type GitLabRole =
+  "none" | "minimal" | "guest" | "planner" | "reporter" | "developer" | "maintainer" | "owner";
+
+export interface GitLabProject {
+  /** `group/subgroup/name`: what goes into the catalog as the slug. */
+  path: string;
+  description: string;
+  /** Null for an empty project. */
+  defaultBranch: string | null;
+  url: string;
+  role: GitLabRole;
+  /** Developer or higher: may push branches and open merge requests. */
+  canPush: boolean;
+  archived: boolean;
+}
+
+export interface GitLabDirectory {
+  readonly url: string;
+  whoami(): Promise<GitLabAccount>;
+  /** Null where the instance does not say (an old GitLab, or not a personal token). */
+  tokenInfo(): Promise<GitLabTokenInfo | null>;
+  /** Null when there is no such project, or the token cannot see it. */
+  getProject(path: string): Promise<GitLabProject | null>;
+  /** Projects the token's account is a member of, most recently active first. */
+  listProjects(options?: { search?: string; limit?: number }): Promise<GitLabProject[]>;
+}
+
+const DEVELOPER = 30;
+
+function roleOf(level: number): GitLabRole {
+  if (level >= 50) return "owner";
+  if (level >= 40) return "maintainer";
+  if (level >= DEVELOPER) return "developer";
+  if (level >= 20) return "reporter";
+  if (level >= 15) return "planner";
+  if (level >= 10) return "guest";
+  if (level >= 5) return "minimal";
+  return "none";
+}
+
+interface ProjectPayload {
+  path_with_namespace: string;
+  description?: string | null;
+  default_branch?: string | null;
+  web_url: string;
+  archived?: boolean;
+  permissions?: {
+    project_access?: { access_level: number } | null;
+    group_access?: { access_level: number } | null;
+  };
+}
+
+function toProject(project: ProjectPayload): GitLabProject {
+  const level = Math.max(
+    project.permissions?.project_access?.access_level ?? 0,
+    project.permissions?.group_access?.access_level ?? 0,
+  );
+  return {
+    path: project.path_with_namespace,
+    description: project.description ?? "",
+    defaultBranch: project.default_branch ?? null,
+    url: project.web_url,
+    role: roleOf(level),
+    canPush: level >= DEVELOPER && project.archived !== true,
+    archived: project.archived === true,
+  };
+}
+
+export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirectory {
+  const api = createGitLabApi(options);
+  return {
+    url: api.instance,
+
+    async whoami() {
+      const user = await api.request<{ username: string; name?: string }>(
+        "could not say whose token this is",
+        "GET",
+        "/user",
+      );
+      return { login: user.username, name: user.name ?? user.username };
+    },
+
+    async tokenInfo() {
+      try {
+        const token = await api.request<{
+          name?: string;
+          scopes?: string[];
+          expires_at?: string | null;
+        }>("could not read the token", "GET", "/personal_access_tokens/self");
+        return {
+          name: token.name ?? "",
+          scopes: token.scopes ?? [],
+          expiresAt: token.expires_at ?? null,
+        };
+      } catch (error) {
+        if (error instanceof ScmError && error.status !== undefined && error.status !== 401) {
+          return null;
+        }
+        throw error;
+      }
+    },
+
+    async listProjects({ search, limit = 50 } = {}) {
+      const query = new URLSearchParams({
+        membership: "true",
+        order_by: "last_activity_at",
+        sort: "desc",
+        per_page: String(Math.max(1, Math.min(limit, 100))),
+      });
+      if (search?.trim()) {
+        query.set("search", search.trim());
+        // Match the group part of the path too, not only the project's own name.
+        query.set("search_namespaces", "true");
+      }
+      const projects = await api.request<ProjectPayload[]>(
+        "could not list projects",
+        "GET",
+        `/projects?${query.toString()}`,
+      );
+      return projects.map(toProject);
+    },
+
+    async getProject(path) {
+      try {
+        return toProject(
+          await api.request<ProjectPayload>(
+            `could not read ${path}`,
+            "GET",
+            `/projects/${encodeURIComponent(path)}`,
+          ),
+        );
+      } catch (error) {
+        if (error instanceof ScmError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  };
+}

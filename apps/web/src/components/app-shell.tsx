@@ -4,6 +4,7 @@ import {
   ContainerIcon,
   ExternalLinkIcon,
   FlowerIcon,
+  FolderGit2Icon,
   Gamepad2Icon,
   ListIcon,
   LogOutIcon,
@@ -28,6 +29,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useGitLabAvailable } from "@/hooks/use-gitlab";
 import { useContainersAvailable } from "@/hooks/use-sandboxes";
 import { useSession } from "@/lib/session";
 import { isDarkTheme } from "@/lib/theme";
@@ -46,6 +48,9 @@ const NAV: NavItem[] = [
 ];
 /** Shown where the factory's sandboxes are containers the API can see: a local factory. */
 const CONTAINERS: NavItem = { to: "/containers", label: "Containers", icon: ContainerIcon };
+
+/** Shown on a local factory: its GitLab connection and the repositories picked from it. */
+const REPOSITORIES: NavItem = { to: "/repositories", label: "Repositories", icon: FolderGit2Icon };
 
 /** Raised and underlined for the current page; muted for the rest. */
 const navLinkClass = (active: boolean) =>
@@ -145,7 +150,13 @@ function UserMenu() {
 
 export function AppShell() {
   const containers = useContainersAvailable();
-  const nav = containers ? [...NAV.slice(0, 2), CONTAINERS, ...NAV.slice(2)] : NAV;
+  const repositories = useGitLabAvailable();
+  const nav = [
+    ...NAV.slice(0, 2),
+    ...(repositories ? [REPOSITORIES] : []),
+    ...(containers ? [CONTAINERS] : []),
+    ...NAV.slice(2),
+  ];
   return (
     <div className="flex min-h-svh w-full min-w-0 flex-col bg-background">
       <header className="sticky top-0 z-20 h-[calc(3rem+env(safe-area-inset-top))] shrink-0 border-b bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75">
@@ -160,7 +171,9 @@ export function AppShell() {
                   <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
                     <span>
                       <Icon data-icon="inline-start" />
-                      <span className={cn(containers && "hidden sm:inline")}>{label}</span>
+                      <span className={cn((containers || repositories) && "hidden sm:inline")}>
+                        {label}
+                      </span>
                     </span>
                   </Button>
                 )}

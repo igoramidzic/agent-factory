@@ -6,10 +6,12 @@ import { PgStore, createPool, migrate } from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitHubAccountProvider } from "@af/scm-github";
+import { createGitLabDirectory } from "@af/scm-gitlab";
 import { createAccounts, parseAllowList, type Accounts } from "./accounts";
 import { buildApp } from "./app";
 import { createAuthProvider, type LocalIdentity } from "./auth";
 import { syncCatalogFile } from "./bootstrap";
+import { createGitLabConnect } from "./gitlab";
 import { createSecretBox } from "./secrets";
 
 loadDotEnv();
@@ -81,6 +83,18 @@ const app = await buildApp({
       }),
       runtime: env.AF_SANDBOX_RUNTIME,
     },
+  }),
+  // One user, one token: with sign-in, whoever asked would see what the
+  // operator's token can reach, so this is for the local factory only.
+  ...(local && {
+    gitlab: createGitLabConnect({
+      url: env.AF_SCM_GITLAB_URL,
+      directory: env.GITLAB_TOKEN
+        ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
+        : null,
+      store,
+      catalogPath: env.AF_CONFIG_PATH,
+    }),
   }),
   logLevel: env.LOG_LEVEL,
 });

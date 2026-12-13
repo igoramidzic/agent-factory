@@ -189,6 +189,66 @@ export const sandboxesResponseSchema = z.object({
 export type SandboxesResponse = z.infer<typeof sandboxesResponseSchema>;
 
 // ---------------------------------------------------------------------------
+// GitLab on a local factory: what the token can reach, and which of it is in use
+// ---------------------------------------------------------------------------
+
+export const gitlabProjectSchema = z.object({
+  /** The project path, `group/subgroup/name`. */
+  slug: z.string(),
+  description: z.string(),
+  /** Null for an empty project. */
+  defaultBranch: z.string().nullable(),
+  url: z.string(),
+  /** The token's role on it: `developer`, `reporter`, ... */
+  role: z.string(),
+  /** False: the factory could read it but not push a branch (role too low, or archived). */
+  canPush: z.boolean(),
+  archived: z.boolean(),
+  /** `added`: added from this list. `catalog`: listed in the catalog file. */
+  state: z.enum(["available", "added", "catalog"]),
+});
+export type GitLabProjectDto = z.infer<typeof gitlabProjectSchema>;
+
+export const gitlabStatusSchema = z.object({
+  /** The instance the factory talks to. */
+  url: z.string(),
+  hasToken: z.boolean(),
+  /** Whose token it is. Null when there is none or GitLab refused it. */
+  account: z.object({ login: z.string(), name: z.string() }).nullable(),
+  /** Null where GitLab does not say. */
+  token: z
+    .object({ name: z.string(), scopes: z.array(z.string()), expiresAt: z.string().nullable() })
+    .nullable(),
+  /** Why the connection does not work, in words. Null when it does. */
+  problem: z.string().nullable(),
+  /** Things that work for now but need a look. */
+  warnings: z.array(z.string()),
+  /** Projects the token's account is a member of, most recently active first. */
+  projects: z.array(gitlabProjectSchema),
+  /** Every repository a task can be given now, and where it comes from. */
+  repos: z.array(
+    z.object({
+      /** How to name it: `KEY/name`. */
+      ref: z.string(),
+      slug: z.string(),
+      provider: z.string(),
+      /** `file`: the catalog file. `added`: added from the project list. */
+      source: z.enum(["file", "added"]),
+    }),
+  ),
+  /** The catalog file, for saying where `file` repositories are edited. Null: none. */
+  catalogPath: z.string().nullable(),
+});
+export type GitLabStatusResponse = z.infer<typeof gitlabStatusSchema>;
+
+export const gitlabRepoRequestSchema = z.object({
+  slug: z.string().trim().min(1).max(500),
+  /** True: tasks may use the project. False: take it out again. */
+  added: z.boolean(),
+});
+export type GitLabRepoRequest = z.infer<typeof gitlabRepoRequestSchema>;
+
+// ---------------------------------------------------------------------------
 // Sign-in and connected accounts
 // ---------------------------------------------------------------------------
 
@@ -265,6 +325,11 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    sandboxes are not containers the API can see
  *   DELETE /sandboxes/:id         -> { ok: true }         kills the container; a task still
  *                                    running in it is cancelled
+ *   GET  /gitlab                  -> GitLabStatusResponse query: search. Whether the GitLab
+ *                                    token works, whose it is, and the projects it can reach.
+ *                                    404 where the factory is not a local one.
+ *   PUT  /gitlab/repos            -> { ok: true }         body: GitLabRepoRequest. Adds a project
+ *                                    to the caller's repositories, or takes it out.
  *   GET  /connections             -> ConnectionsResponse  the caller's source-control accounts
  *   POST /connections/:provider/sync -> ConnectionDto     re-read which repositories the caller
  *                                    has given the factory. 409 `reauth_required` when the
@@ -295,6 +360,8 @@ export const ROUTES = {
   authLogout: "/auth/logout",
   connections: "/connections",
   connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,
+  gitlab: "/gitlab",
+  gitlabRepos: "/gitlab/repos",
   sandboxes: "/sandboxes",
   sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;

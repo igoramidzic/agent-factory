@@ -1,0 +1,194 @@
+import type { CatalogTla, Repo, WorkspaceRepo } from "@af/core";
+import { ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
+import { describe, expect, it } from "vitest";
+import { HttpError } from "../src/errors";
+import { createGitLabConnect, nameProjects } from "../src/gitlab";
+
+const project = (path: string, extra: Partial<GitLabProject> = {}): GitLabProject => ({
+  path,
+  description: "",
+  defaultBranch: "main",
+  url: `https://gitlab.example.test/${path}`,
+  role: "developer",
+  canPush: true,
+  archived: false,
+  ...extra,
+});
+
+function repo(tlaKey: string, name: string, slug: string, scmProvider: string): Repo {
+  return {
+    id: `${tlaKey}/${name}`,
+    tlaId: tlaKey,
+    tlaKey,
+    name,
+    slug,
+    scmProvider,
+    description: "",
+    aliases: [],
+    defaultBranch: "main",
+    readOnly: false,
+  };
+}
+
+/** A store holding a catalog file's TLAs and, once something is added, a workspace. */
+function fakeStore(file: CatalogTla[] = []) {
+  let workspace: CatalogTla | null = null;
+  return {
+    synced: [] as WorkspaceRepo[][],
+    listCatalogForUser: () => Promise.resolve([...file, ...(workspace ? [workspace] : [])]),
+    syncWorkspace(input: { provider: string; key: string; name: string; repos: WorkspaceRepo[] }) {
+      this.synced.push(input.repos);
+      workspace = {
+        id: "ws",
+        key: input.key,
+        name: input.name,
+        description: "",
+        settings: { scmProvider: input.provider, submission: "members" },
+        repos: input.repos.map((entry) => repo(input.key, entry.name, entry.slug, input.provider)),
+      };
+      return Promise.resolve();
+    },
+  };
+}
+
+function fakeDirectory(
+  projects: GitLabProject[],
+  extra: Partial<GitLabDirectory> = {},
+): GitLabDirectory {
+  return {
+    url: "https://gitlab.example.test",
+    whoami: () => Promise.resolve({ login: "igor", name: "Igor" }),
+    tokenInfo: () => Promise.resolve({ name: "factory", scopes: ["api"], expiresAt: null }),
+    listProjects: () => Promise.resolve(projects),
+    getProject: (path) => Promise.resolve(projects.find((entry) => entry.path === path) ?? null),
+    ...extra,
+  };
+}
+
+const fileTla: CatalogTla = {
+  id: "KEY",
+  key: "KEY",
+  name: "My team",
+  description: "",
+  settings: { scmProvider: "git", submission: "members" },
+  repos: [
+    repo("KEY", "payments-api", "my-group/payments-api", "git"),
+    repo("KEY", "docs", "https://gitlab.example.com/my-group/docs.git", "git"),
+    repo("KEY", "real", "git@gitlab.corp.test:team/real.git", "git"),
+  ],
+};
+
+const connect = (
+  directory: GitLabDirectory | null,
+  store: ReturnType<typeof fakeStore> = fakeStore(),
+) =>
+  createGitLabConnect({
+    url: "https://gitlab.example.test/",
+    directory,
+    store,
+    catalogPath: "config/factory.yaml",
+  });
+
+describe("nameProjects", () => {
+  it("uses short names, and whole paths where two projects share one", () => {
+    const named = nameProjects([
+      { slug: "a/b/api", description: "", defaultBranch: "main" },
+      { slug: "c/api", description: "", defaultBranch: "main" },
+      { slug: "c/web", description: "", defaultBranch: "main" },
+    ]);
+    expect(named.map((entry) => entry.name)).toEqual(["a-b-api", "c-api", "web"]);
+  });
+});
+
+describe("the GitLab connection", () => {
+  it("says the token is missing, and still shows where the listed repositories come from", async () => {
+    const status = await connect(null, fakeStore([fileTla])).status("me");
+    expect(status.hasToken).toBe(false);
+    expect(status.problem).toContain("GITLAB_TOKEN is not set");
+    expect(status.repos.map((entry) => [entry.ref, entry.source])).toEqual([
+      ["KEY/payments-api", "file"],
+      ["KEY/docs", "file"],
+      ["KEY/real", "file"],
+    ]);
+    // The example catalog's entries are called what they are; a real one is not.
+    expect(status.warnings).toHaveLength(1);
+    expect(status.warnings[0]).toContain("KEY/payments-api, KEY/docs are placeholders");
+    expect(status.warnings[0]).toContain("config/factory.yaml");
+  });
+
+  it("reports whose token it is and what it can reach", async () => {
+    const store = fakeStore();
+    const service = connect(
+      fakeDirectory([
+        project("team/api"),
+        project("team/readonly", { role: "reporter", canPush: false }),
+      ]),
+      store,
+    );
+    await service.setRepo("me", "team/api", true);
+    const status = await service.status("me");
+    expect(status.problem).toBeNull();
+    expect(status.warnings).toEqual([]);
+    expect(status.account).toEqual({ login: "igor", name: "Igor" });
+    expect(status.projects.map((entry) => [entry.slug, entry.state, entry.canPush])).toEqual([
+      ["team/api", "added", true],
+      ["team/readonly", "available", false],
+    ]);
+    expect(status.repos).toEqual([
+      { ref: "gitlab/api", slug: "team/api", provider: "gitlab", source: "added" },
+    ]);
+  });
+
+  it("explains a refused token and a certificate it does not trust", async () => {
+    const refused = await connect(
+      fakeDirectory([], {
+        whoami: () => Promise.reject(new ScmError("GitLab: 401 Unauthorized.", 401)),
+      }),
+    ).status("me");
+    expect(refused.account).toBeNull();
+    expect(refused.problem).toContain("401 Unauthorized");
+
+    const untrusted = await connect(
+      fakeDirectory([], {
+        whoami: () =>
+          Promise.reject(new ScmError("could not reach it (SELF_SIGNED_CERT_IN_CHAIN: x).")),
+      }),
+    ).status("me");
+    expect(untrusted.problem).toContain("NODE_EXTRA_CA_CERTS");
+  });
+
+  it("warns about a token that cannot open merge requests", async () => {
+    const status = await connect(
+      fakeDirectory([], {
+        tokenInfo: () =>
+          Promise.resolve({ name: "t", scopes: ["read_api"], expiresAt: "2020-01-01" }),
+      }),
+    ).status("me");
+    expect(status.problem).toBeNull();
+    expect(status.warnings.join(" ")).toContain("needs api");
+    expect(status.warnings.join(" ")).toContain("expires on 2020-01-01");
+  });
+
+  it("adds and removes projects, keeping the others", async () => {
+    const store = fakeStore();
+    const service = connect(fakeDirectory([project("team/api"), project("team/web")]), store);
+    await service.setRepo("me", "team/api", true);
+    await service.setRepo("me", "team/web", true);
+    await service.setRepo("me", "team/api", true);
+    expect(store.synced.at(-1)?.map((entry) => entry.slug)).toEqual(["team/web", "team/api"]);
+    await service.setRepo("me", "TEAM/API", false);
+    expect(store.synced.at(-1)).toEqual([
+      { name: "web", slug: "team/web", description: "", defaultBranch: "main" },
+    ]);
+  });
+
+  it("refuses a project that is not there or has no branch", async () => {
+    const service = connect(fakeDirectory([project("team/empty", { defaultBranch: null })]));
+    const missing = (await service
+      .setRepo("me", "team/nope", true)
+      .catch((e: unknown) => e)) as HttpError;
+    expect(missing).toBeInstanceOf(HttpError);
+    expect(missing.status).toBe(404);
+    await expect(service.setRepo("me", "team/empty", true)).rejects.toThrow(/no branch yet/);
+  });
+});

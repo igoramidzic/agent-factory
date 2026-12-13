@@ -24,6 +24,7 @@ import type {
   ScmProvider,
 } from "@af/core";
 import { createGitScm } from "@af/scm-git";
+import { createGitLabApi, ScmError } from "./api";
 
 export interface GitLabScmOptions {
   /** The instance: `https://gitlab.com`, or a self-managed one, with its path if it has one. */
@@ -46,15 +47,6 @@ export interface GitLabScmOptions {
   git?: string;
   fetchTtlMs?: number;
   fetch?: typeof fetch;
-}
-
-export class ScmError extends Error {
-  readonly status: number | undefined;
-  constructor(message: string, status?: number, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "ScmError";
-    this.status = status;
-  }
 }
 
 interface MergeRequestPayload {
@@ -143,19 +135,10 @@ export function gitAuthEnv(origin: string, token: string): Record<string, string
   };
 }
 
-function describeBody(body: unknown): string {
-  if (typeof body !== "object" || body === null) return "";
-  const record = body as Record<string, unknown>;
-  const detail = record.message ?? record.error_description ?? record.error;
-  if (detail === undefined) return "";
-  return typeof detail === "string" ? detail : JSON.stringify(detail);
-}
-
 export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
-  const instance = options.url.replace(/\/+$/, "");
-  const apiBase = `${instance}/api/v4`;
+  const gitlab = createGitLabApi(options);
+  const instance = gitlab.instance;
   const canWrite = options.mode === "read-write";
-  const doFetch = options.fetch ?? fetch;
 
   const gitUrlTemplate = options.gitUrlTemplate ?? `${instance}/{slug}.git`;
   const overHttp = /^https?:\/\//i.test(gitUrlTemplate);
@@ -175,60 +158,13 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
   /** The git remote for a slug: the project path goes into the template. */
   const remote = (slug: string): string => projectPath(slug, instance);
 
-  async function api<T>(
+  const api = <T>(
     operation: string,
     project: string,
     method: string,
     path: string,
     body?: Record<string, unknown>,
-  ): Promise<T> {
-    let response: Response;
-    try {
-      response = await doFetch(`${apiBase}${path}`, {
-        method,
-        headers: {
-          Accept: "application/json",
-          "PRIVATE-TOKEN": options.token,
-          ...(body ? { "Content-Type": "application/json" } : {}),
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
-    } catch (error) {
-      const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-      throw new ScmError(
-        `GitLab ${operation} failed for ${project}: could not reach ${apiBase} (${cause instanceof Error ? cause.message : String(cause)}).`,
-        undefined,
-        { cause: error },
-      );
-    }
-    const text = await response.text();
-    let parsed: unknown;
-    try {
-      parsed = text ? JSON.parse(text) : undefined;
-    } catch {
-      parsed = undefined;
-    }
-    if (!response.ok) {
-      const hint =
-        response.status === 401
-          ? " Check GITLAB_TOKEN: it must be valid and have the api scope."
-          : response.status === 403
-            ? " The token's user needs the Developer role on the project, and the token the api scope."
-            : "";
-      throw new ScmError(
-        `GitLab ${operation} failed for ${project}: ${describeBody(parsed) || `HTTP ${response.status}`}.${hint}`,
-        response.status,
-      );
-    }
-    if (parsed === undefined) {
-      // A sign-in page or a proxy's answer, not the API.
-      throw new ScmError(
-        `GitLab ${operation} failed for ${project}: ${apiBase} did not answer with JSON. Check AF_SCM_GITLAB_URL.`,
-        response.status,
-      );
-    }
-    return parsed as T;
-  }
+  ): Promise<T> => gitlab.request<T>(`${operation} failed for ${project}`, method, path, body);
 
   function requireWrite(operation: string): void {
     if (!canWrite) {

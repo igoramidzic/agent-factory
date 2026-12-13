@@ -11,6 +11,7 @@ import {
   devicePollRequestSchema,
   eventsQuerySchema,
   listTasksQuerySchema,
+  gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
   validateEscalationAnswer,
@@ -22,6 +23,7 @@ import {
   type ErrorResponse,
   type EscalationDetails,
   type EventsResponse,
+  type GitLabStatusResponse,
   type InputAnswer,
   type InputRequest,
   type ListTasksResponse,
@@ -38,6 +40,7 @@ import {
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Accounts } from "./accounts";
+import type { GitLabConnect } from "./gitlab";
 import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
@@ -55,6 +58,11 @@ export interface AppOptions {
    * (the sandboxes are not containers here): those routes answer 404.
    */
   sandboxes?: { provider: Pick<SandboxProvider, "list" | "remove">; runtime: string };
+  /**
+   * The GitLab connection of a factory with one user: what its token can reach, and
+   * picking projects from that. Absent: those routes answer 404.
+   */
+  gitlab?: GitLabConnect;
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;
@@ -500,6 +508,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           await store.requestCancel(found.task.id);
         }
         await options.sandboxes?.provider.remove?.(id);
+        return { ok: true as const };
+      });
+
+      api.get("/gitlab", async (request): Promise<GitLabStatusResponse> => {
+        if (!options.gitlab) throw new HttpError(404, "not_found", "Not found.");
+        const query = parse(z.object({ search: z.string().max(200).optional() }), request.query);
+        return options.gitlab.status(principalOf(request).userId, query.search);
+      });
+
+      api.put("/gitlab/repos", async (request) => {
+        if (!options.gitlab) throw new HttpError(404, "not_found", "Not found.");
+        const body = parse(gitlabRepoRequestSchema, request.body);
+        await options.gitlab.setRepo(principalOf(request).userId, body.slug, body.added);
         return { ok: true as const };
       });
 

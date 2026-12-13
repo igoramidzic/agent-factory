@@ -62,6 +62,8 @@ tlas:
 
 The slug is anything `git clone` accepts: an SSH or HTTPS URL, or a path on this machine. The file is read again whenever you save it. Restart `pnpm dev` after changing `.env`.
 
+The repository list in the New task dialog is this file and nothing else: the factory does not go looking for repositories you have access to. With a GitLab token there is a second way to fill it, the **Repositories** page: see [GitLab](#source-control-gitlab-with-merge-requests).
+
 Then press **New task** in the web app.
 
 ## The web app
@@ -147,7 +149,11 @@ The worker uses the `git` on this machine with your own credentials: whatever le
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
 
-3. In `config/factory.yaml`, set `scmProvider: gitlab` and give each repository its project path as the slug, subgroups included (`my-group/payments/api`). A clone URL of the project works as well.
+3. Restart `pnpm dev` and open **Repositories** in the web app. It shows whether the token is set, who GitLab says it belongs to, its scopes, and the projects you are a member of with your role on each. **Add** puts a project in the New task list (as `gitlab/<name>`); **Remove** takes it out. When the connection fails, the page says at which step and why: no token, a refused token, a wrong `AF_SCM_GITLAB_URL`, a certificate Node does not trust.
+
+   The same page lists every repository in the New task list and where it comes from, so an entry you did not expect can be traced to `config/factory.yaml`.
+
+   Listing repositories in `config/factory.yaml` works as well, and is where `setup`, `verify` and `readOnly` are set: `scmProvider: gitlab`, with the project path as the slug, subgroups included (`my-group/payments/api`), or a clone URL of the project.
 
 What the token does:
 

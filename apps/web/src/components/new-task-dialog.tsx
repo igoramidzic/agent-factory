@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderIcon, PlusIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useGitLabAvailable } from "@/hooks/use-gitlab";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
@@ -38,6 +39,7 @@ export function NewTaskDialog() {
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [repo, setRepo] = useState(ANY_REPO);
+  const manageable = useGitLabAvailable();
 
   const catalog = useQuery({
     queryKey: ["catalog"],
@@ -102,18 +104,32 @@ export function NewTaskDialog() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ANY_REPO}>Auto-detect</SelectItem>
-                {catalog.data?.tlas.map((tla) => (
-                  <SelectGroup key={tla.key}>
-                    <SelectLabel>{tla.name}</SelectLabel>
-                    {tla.repos.map((entry) => (
-                      <SelectItem key={entry.slug} value={`${tla.key}/${entry.name}`}>
-                        {entry.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
+                {catalog.data?.tlas
+                  .filter((tla) => tla.repos.length > 0)
+                  .map((tla) => (
+                    <SelectGroup key={tla.key}>
+                      <SelectLabel>{tla.name}</SelectLabel>
+                      {tla.repos.map((entry) => (
+                        <SelectItem key={entry.slug} value={`${tla.key}/${entry.name}`}>
+                          {entry.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
               </SelectContent>
             </Select>
+            {manageable && (
+              <p className="text-xs text-muted-foreground">
+                Not in the list?{" "}
+                <Link
+                  to="/repositories"
+                  className="underline underline-offset-2"
+                  onClick={() => setOpen(false)}
+                >
+                  Add it from GitLab
+                </Link>
+              </p>
+            )}
           </div>
           {create.error && (
             <Alert variant="destructive">

@@ -22,25 +22,29 @@ tlas:
     # maxReviewRounds: 4
     # authorModel: gemini-4-hydrogen-medium   # passed to the agent CLI as its model
     # reviewerModel: gemini-4-hydrogen-medium
-    repos:
-      - name: payments-api # how you refer to it in a task: "KEY/payments-api"
-        # What goes into AF_SCM_GIT_URL_TEMPLATE (git@gitlab.example.com:{slug}.git) ...
-        slug: my-group/payments-api
-        description: REST API for payments
-        aliases: [payments]
-        # Optional. Without these the factory reads .agent-factory.yml from the
-        # repository, and failing that detects the toolchain (package.json scripts,
-        # go, cargo, ...).
-        setup: ["npm ci"]
-        verify: ["npm run lint", "npm test"]
-
-      - name: docs
-        # ... or a full clone URL, or a path to a repository on this machine.
-        slug: https://gitlab.example.com/my-group/docs.git
-        description: Team documentation
-        defaultBranch: develop
-
-      - name: vendor-sdk
-        slug: ~/code/vendor-sdk
-        description: A local checkout; tasks end with a patch
-        readOnly: true # the factory never pushes here
+    # With GITLAB_TOKEN in .env you do not have to list repositories here: pick them
+    # on the web app's Repositories page. What you do list here shows up in every
+    # New task dialog, so delete these examples or make them yours.
+    repos: []
+    # repos:
+    #   - name: payments-api # how you refer to it in a task: "KEY/payments-api"
+    #     # What goes into AF_SCM_GIT_URL_TEMPLATE (git@gitlab.example.com:{slug}.git) ...
+    #     slug: my-group/payments-api
+    #     description: REST API for payments
+    #     aliases: [payments]
+    #     # Optional. Without these the factory reads .agent-factory.yml from the
+    #     # repository, and failing that detects the toolchain (package.json scripts,
+    #     # go, cargo, ...).
+    #     setup: ["npm ci"]
+    #     verify: ["npm run lint", "npm test"]
+    #
+    #   - name: docs
+    #     # ... or a full clone URL, or a path to a repository on this machine.
+    #     slug: https://gitlab.example.com/my-group/docs.git
+    #     description: Team documentation
+    #     defaultBranch: develop
+    #
+    #   - name: vendor-sdk
+    #     slug: ~/code/vendor-sdk
+    #     description: A local checkout; tasks end with a patch
+    #     readOnly: true # the factory never pushes here
