@@ -4,7 +4,8 @@
  *
  *   1. settings          .env and config/factory.yaml, created from the examples if missing
  *                        (the local ones, unless AF_PROFILE=cloud is in the shell)
- *   2. container runtime podman or docker, whichever is installed
+ *   2. container runtime podman for a local factory (docker only when asked for);
+ *                        for the cloud profile, whichever of the two is installed
  *   3. PostgreSQL        in a container (af-postgres), unless DATABASE_URL already answers
  *   4. sandbox image     with the agent CLI engine: built from deploy/sandbox/Containerfile
  *                        the first time
@@ -97,8 +98,15 @@ function run(binary, args, options = {}) {
 
 function pickRuntime() {
   const wanted = env.AF_SANDBOX_RUNTIME;
-  const known = local ? ["podman", "docker"] : ["docker", "podman"];
-  const candidates = wanted ? [wanted, ...known.filter((name) => name !== wanted)] : known;
+  // A local factory runs on Podman and never falls back to Docker by itself: Docker
+  // Desktop needs a licence many workplaces do not have. Docker is used only when
+  // AF_SANDBOX_RUNTIME=docker asks for it.
+  const known = local ? [] : ["docker", "podman"];
+  const candidates = wanted
+    ? [wanted, ...known.filter((name) => name !== wanted)]
+    : local
+      ? ["podman"]
+      : known;
   for (const name of candidates) {
     const version = run(name, ["--version"]);
     if (version.missing || !version.ok) continue;
@@ -114,7 +122,9 @@ function pickRuntime() {
     return name;
   }
   return fail(
-    "Neither podman nor docker was found. Install Podman (https://podman.io) or Docker, then run `pnpm dev` again.",
+    local
+      ? `${candidates[0]} was not found. Install Podman (https://podman.io), then run \`pnpm dev\` again.`
+      : "Neither podman nor docker was found. Install Podman (https://podman.io) or Docker, then run `pnpm dev` again.",
   );
 }
 

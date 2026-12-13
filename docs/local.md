@@ -16,7 +16,7 @@ Switching is one line in `.env`, `AF_PROFILE=local` or `AF_PROFILE=cloud`, plus 
 
 ## Quick start
 
-You need Node.js 22.12 or newer, pnpm (`corepack enable`), git, and Podman or Docker.
+You need Node.js 22.12 or newer, pnpm (`corepack enable`), git, and Podman. Docker is not needed and is never used unless `AF_SANDBOX_RUNTIME=docker` asks for it.
 
 ```sh
 pnpm install
@@ -26,7 +26,7 @@ pnpm dev
 `pnpm dev` does the rest and tells you what it is doing:
 
 1. Creates `.env` and `config/factory.yaml` from the local examples (`.env.local.example`, `config/factory.local.example.yaml`), if they are not there.
-2. Picks the container runtime: Podman, or Docker when there is no Podman.
+2. Checks the container runtime: Podman. (It does not fall back to Docker; only `AF_SANDBOX_RUNTIME=docker` selects it.)
 3. Starts PostgreSQL in a container (`af-postgres`), unless `DATABASE_URL` already answers.
 4. Builds the sandbox image (`agent-factory-sandbox:latest`) with the Antigravity CLI in it, the first time.
 5. Starts the API, the worker and the web app, and opens the web app in your browser.
