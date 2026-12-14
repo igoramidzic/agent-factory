@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderIcon, PlusIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,21 +15,12 @@ import {
 } from "@/components/ui/dialog";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useGitLabAvailable } from "@/hooks/use-gitlab";
+import { groupRepos, RepoPicker, type RepoChoice } from "@/components/repo-picker";
+import { useGitLab } from "@/hooks/use-gitlab";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
-const ANY_REPO = "any";
 const MOD_KEY = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl";
 
 export function NewTaskDialog() {
@@ -38,8 +29,13 @@ export function NewTaskDialog() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
-  const [repo, setRepo] = useState(ANY_REPO);
-  const manageable = useGitLabAvailable();
+  const [repo, setRepo] = useState<RepoChoice | null>(null);
+  const [typed, setTyped] = useState("");
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(typed.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
 
   const catalog = useQuery({
     queryKey: ["catalog"],
@@ -47,17 +43,48 @@ export function NewTaskDialog() {
     enabled: open,
     staleTime: 60_000,
   });
+  const recent = useQuery({
+    queryKey: ["tasks", "recent-repos"],
+    queryFn: () => client.listTasks({ limit: 50 }),
+    enabled: open,
+    staleTime: 60_000,
+  });
+  const gitlab = useGitLab(search, open);
+
+  const groups = useMemo(
+    () =>
+      groupRepos({
+        tasks: recent.data?.tasks ?? [],
+        catalog: catalog.data,
+        gitlab: gitlab.data,
+        search: typed,
+      }),
+    [recent.data, catalog.data, gitlab.data, typed],
+  );
 
   const create = useMutation({
-    mutationFn: () => {
-      const [tla, name] = repo === ANY_REPO ? [] : repo.split("/", 2);
-      return client.createTask({ prompt, ...(tla && name ? { tla, repo: name } : {}) });
+    mutationFn: async () => {
+      let ref = repo?.ref;
+      if (repo && !ref && repo.slug) {
+        // A GitLab project the factory has not been given yet: give it, then find
+        // the name the catalog gave it.
+        await client.setGitLabRepo(repo.slug, true);
+        const updated = await client.catalog();
+        const slug = repo.slug.toLowerCase();
+        for (const tla of updated.tlas) {
+          const found = tla.repos.find((entry) => entry.slug.toLowerCase() === slug);
+          if (found) ref = { tla: tla.key, repo: found.name };
+        }
+        if (!ref) throw new Error(`${repo.slug} could not be added.`);
+      }
+      return client.createTask({ prompt, ...(ref ?? {}) });
     },
     onSuccess: async (task) => {
       setOpen(false);
       setPrompt("");
-      setRepo(ANY_REPO);
+      setRepo(null);
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
       await navigate(`/tasks/${task.id}`);
     },
   });
@@ -82,7 +109,7 @@ export function NewTaskDialog() {
           <DialogHeader>
             <DialogTitle>New task</DialogTitle>
             <DialogDescription>
-              Describe the change. The agents open a pull request.
+              Describe the change. The agents open a merge request.
             </DialogDescription>
           </DialogHeader>
           <Textarea
@@ -98,38 +125,16 @@ export function NewTaskDialog() {
           />
           <div className="grid gap-2">
             <Label htmlFor="repo">Repository</Label>
-            <Select value={repo} onValueChange={setRepo}>
-              <SelectTrigger id="repo" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ANY_REPO}>Auto-detect</SelectItem>
-                {catalog.data?.tlas
-                  .filter((tla) => tla.repos.length > 0)
-                  .map((tla) => (
-                    <SelectGroup key={tla.key}>
-                      <SelectLabel>{tla.name}</SelectLabel>
-                      {tla.repos.map((entry) => (
-                        <SelectItem key={entry.slug} value={`${tla.key}/${entry.name}`}>
-                          {entry.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-              </SelectContent>
-            </Select>
-            {manageable && (
-              <p className="text-xs text-muted-foreground">
-                Not in the list?{" "}
-                <Link
-                  to="/repositories"
-                  className="underline underline-offset-2"
-                  onClick={() => setOpen(false)}
-                >
-                  Add it from GitLab
-                </Link>
-              </p>
-            )}
+            <RepoPicker
+              id="repo"
+              value={repo}
+              onChange={setRepo}
+              groups={groups}
+              search={typed}
+              onSearch={setTyped}
+              loading={gitlab.isFetching || catalog.isPending}
+              problem={gitlab.data?.problem ?? null}
+            />
           </div>
           {create.error && (
             <Alert variant="destructive">
