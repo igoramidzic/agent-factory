@@ -10,6 +10,10 @@ For task 01, add one more line to that message, with the real address in place o
 
 > The GitLab project this code goes into is [the address of the company GitLab project]. That is `<GITLAB_REPO_URL>`. Push it there as the branch `igor-dev`, not to the address the folder has now.
 
+**From task 08 on**, the agent-factory folder no longer has these files' newest version: it is connected to GitLab, not GitHub. The agent first reads them from a fresh copy of GitHub. Start it with this message instead, with the GitHub address in place of the words in brackets and the task's file name:
+
+> The public GitHub repository is [the GitHub address]. That is `<GITHUB_REPO_URL>`. In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank <GITHUB_REPO_URL> agent-factory-upstream`. Read `agent-factory-upstream/docs/cloud-run/README.md` completely. Then do `agent-factory-upstream/docs/cloud-run/09-database-in-the-container.md` and nothing else. Never edit, commit or push in `agent-factory-upstream`. Follow the task's steps exactly, in order. Stop at the end and give me the report it asks for.
+
 ## Rules for the agent
 
 Read these before every task. They are more important than finishing the task.
@@ -54,3 +58,4 @@ Read these before every task. They are more important than finishing the task.
 | [06-cloud-resources.md](06-cloud-resources.md)                       | Adds the Cloud Run service to the Terraform repository, as a merge request                                                          | A model file to copy; who may sign in                                           |
 | [07-first-deploy.md](07-first-deploy.md)                             | Pushes, watches the pipeline, checks the running service                                                                            | Task 06 merged and applied                                                      |
 | [08-updating.md](08-updating.md)                                     | Brings in later changes from GitHub, as a new snapshot                                                                              | Nothing new                                                                     |
+| [09-database-in-the-container.md](09-database-in-the-container.md)   | Brings in the database inside the container and the `/health` check, until Cloud SQL lets the service create its schema             | Nothing new                                                                     |

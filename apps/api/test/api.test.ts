@@ -136,7 +136,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("answers health checks without credentials and nothing else", async () => {
-    const health = await fetch(`${baseUrl}/healthz`);
+    const health = await fetch(`${baseUrl}/health`);
     expect(await health.json()).toEqual({ ok: true });
 
     const anonymous = await fetch(`${baseUrl}/v1/me`);

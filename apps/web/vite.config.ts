@@ -15,7 +15,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/v1": { target: api, changeOrigin: true },
-      "/healthz": { target: api, changeOrigin: true },
+      "/health": { target: api, changeOrigin: true },
     },
   },
 });

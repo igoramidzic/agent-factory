@@ -76,7 +76,7 @@ After a fix: commit it with a message that says what you changed, push, and go b
 Ask Igor for `<SERVICE_URL>`. It is the load balancer's address followed by `/agent-factory`, with no `/` at the end. The service is reachable only from inside the company network.
 
 ```sh
-curl -sS -m 20 <SERVICE_URL>/healthz
+curl -sS -m 20 <SERVICE_URL>/health
 ```
 
 Expected: `{"ok":true}`
@@ -94,20 +94,22 @@ curl -sS -m 20 -o /dev/null -w "%{http_code} %{content_type}\n" <SERVICE_URL>/
 Expected: `200 text/html; charset=utf-8`
 
 - If `curl` cannot connect, or you get a sign-in page or `403` from something that is not agent-factory: the service is not open to this laptop. Report exactly what you got. STOP.
-- If `/healthz` gives `503` or times out: ask Igor for the service's logs and look for the first line with `"level":50` or the word `Error`. Report that line.
+- If `/health` gives `503` or times out: ask Igor for the service's logs and look for the first line with `"level":50` or the word `Error`. Report that line.
 
 What common log errors mean:
 
-| Log line contains                                   | Meaning                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `ENOENT` with a path that starts with `/cloudsql/`  | The database is not attached to the service (task 06: the model block's `cloud_sql_instances` line was lost) |
-| `Cloud SQL IAM` or `password authentication failed` | The service account is not a database user (task 06 step 6)                                                  |
-| `permission denied for database` or `for schema`    | The service account may not create its schema. Igor has to get that granted                                  |
-| `metadata server`                                   | The service is not running as a service account, or cannot reach the platform's metadata server              |
-| `cannot send fetch through`                         | The base image's Node is too old to use the proxy. It needs Node 22.21 or newer                              |
-| `GOOGLE_VERTEX_PROJECT`                             | The model settings are missing (task 06 step 5)                                                              |
-| `The API did not answer on /healthz`                | The API did not start; the real error is above this line                                                     |
-| `worker started`                                    | Good: the worker is running                                                                                  |
+| Log line contains                                       | Meaning                                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ENOENT` with a path that starts with `/cloudsql/`      | The database is not attached to the service (task 06: the model block's `cloud_sql_instances` line was lost) |
+| `Cloud SQL IAM` or `password authentication failed`     | The service account is not a database user (task 06 step 6)                                                  |
+| `permission denied for database` or `for schema`        | The service account may not create its schema. Igor has to get that granted                                  |
+| `AF_DB_EMBEDDED is on, but PostgreSQL is not installed` | The image has no PostgreSQL: the `apt-get install ... postgresql` step of the `Dockerfile` is missing        |
+| `initdb failed` or `The database stopped`               | The database inside the container could not start. Report the lines around it                                |
+| `metadata server`                                       | The service is not running as a service account, or cannot reach the platform's metadata server              |
+| `cannot send fetch through`                             | The base image's Node is too old to use the proxy. It needs Node 22.21 or newer                              |
+| `GOOGLE_VERTEX_PROJECT`                                 | The model settings are missing (task 06 step 5)                                                              |
+| `The API did not answer on /health`                     | The API did not start; the real error is above this line                                                     |
+| `worker started`                                        | Good: the worker is running                                                                                  |
 
 Then check that the page knows its address:
 

@@ -346,7 +346,7 @@ async function shutdown(code) {
 async function waitForApi(port) {
   for (let attempt = 0; attempt < 120; attempt++) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/healthz`);
+      const response = await fetch(`http://127.0.0.1:${port}/health`);
       if (response.ok) return true;
     } catch {
       // Not up yet.

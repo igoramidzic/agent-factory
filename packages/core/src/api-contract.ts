@@ -348,7 +348,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   POST /auth/logout             -> { ok: true }         revokes the token the request came with
  *
  * Unauthenticated:
- *   GET  /healthz                 -> { ok: true }
+ *   GET  /health                 -> { ok: true }
  *   POST /v1/auth/device          -> DeviceLoginResponse  start a sign-in from a terminal. 404
  *                                    `signin_disabled` when the server has no sign-in configured.
  *   POST /v1/auth/device/poll     -> DevicePollResponse   body: { deviceCode }. 403

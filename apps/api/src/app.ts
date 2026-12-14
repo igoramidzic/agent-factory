@@ -224,7 +224,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       .send({ error: { code: "not_found", message: "Not found." } } satisfies ErrorResponse);
   });
 
-  app.get("/healthz", () => ({ ok: true }));
+  app.get("/health", () => ({ ok: true }));
 
   /** A task the caller owns. Someone else's task is indistinguishable from a missing one. */
   const ownTask = async (request: FastifyRequest): Promise<Task> => {

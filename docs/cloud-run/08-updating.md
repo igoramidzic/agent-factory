@@ -129,6 +129,6 @@ Tell Igor:
 
 1. The output of `git log --oneline -5`.
 2. The outputs of steps 6 and 7.
-3. The pipeline result and the `/healthz` answer.
+3. The pipeline result and the `/health` answer.
 
 Then stop.

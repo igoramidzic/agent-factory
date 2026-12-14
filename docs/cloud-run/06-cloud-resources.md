@@ -110,7 +110,7 @@ Then change these arguments. Leave every argument that is not in this table exac
 | `memory`                              | `"4Gi"`           |
 | `autoscaling` → `min_instances`       | `1`               |
 | `autoscaling` → `max_instances`       | `1`               |
-| `startup_probe` → `path`              | `"/healthz"`      |
+| `startup_probe` → `path`              | `"/health"`       |
 | `startup_probe` → `port`              | `8080`            |
 | `startup_probe` → `failure_threshold` | `30`              |
 
@@ -248,5 +248,5 @@ Then stop.
 ## For Igor: before merging
 
 - The merge request's plan should show one new service and its service account, a changed load balancer URL map, and a changed database access list. No existing Cloud Run service should show a change. If one does, the `cpu_idle` edit is the cause: do not merge.
-- The service's database user must be allowed to create a schema in the shared database. If the first start fails with `permission denied for database`, that grant is missing.
+- The service's database user must be allowed to create a schema in the shared database. Until it is, the image uses a database inside the container instead (`AF_DB_EMBEDDED`, task 09), and the `AF_DB_*` settings above wait unused. Once the grant exists, task 09 says how to switch.
 - Company single sign-on is deferred. Until then the service is reachable by anyone on the internal network, and only the GitLab usernames in `AF_SIGNUP_ALLOW` can sign in.
