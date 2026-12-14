@@ -76,11 +76,13 @@ describe("model registry", () => {
 
   it("needs a key only for the providers it is asked for", () => {
     const models = createModelRegistry(loadEnv({ ANTHROPIC_API_KEY: "test-key" }));
-    expect(models.languageModel("claude-opus-5-5")).toBeDefined();
+    expect(models.languageModel("anthropic:claude-opus-5-5")).toBeDefined();
     expect(() => models.languageModel("google:gemini-3-pro")).toThrow(
       /GOOGLE_GENERATIVE_AI_API_KEY/,
     );
     expect(() => models.languageModel("vertex:gemini-3-pro")).toThrow(/GOOGLE_VERTEX_PROJECT/);
+    // A bare name belongs to the default provider, which is Vertex AI.
+    expect(() => models.languageModel("gemini-3-pro")).toThrow(/GOOGLE_VERTEX_PROJECT/);
     expect(
       createModelRegistry(loadEnv({ GOOGLE_VERTEX_PROJECT: "my-project" })).languageModel(
         "vertex:gemini-3-pro",
@@ -108,7 +110,7 @@ describe("model registry", () => {
 
     const run = await runAgent({
       role: "author",
-      model: models.languageModel("claude-opus-5-5"),
+      model: models.languageModel("anthropic:claude-opus-5-5"),
       system: "You are the author.",
       prompt: "Do the task.",
       tools: authorTools(sandbox),

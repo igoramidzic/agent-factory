@@ -22,10 +22,13 @@ All commands run inside `<GITLAB_FOLDER>`.
 ```sh
 git status --short --branch
 git remote -v
+git remote get-url origin
 git log --oneline origin/main..HEAD | head -20
 ```
 
-Expected: no changed files, the only remote is `origin` at the GitLab address, and the log lists the commits of tasks 01 to 05.
+Expected: no changed files, the only remote is `origin`, and `git remote get-url origin` prints exactly `<GITLAB_REPO_URL>` (the address Igor gave in task 01). If it prints anything else, and above all a GitHub address: STOP. Do not push.
+
+Also expected: the log lists the commits of tasks 01 to 05.
 
 Check that no secret is in the files you changed:
 

@@ -7,7 +7,7 @@
 @custom-variant dark (&:is(.dark *, .midnight *));
 
 /*
- * Agent Factory design tokens, shared with Finnear.
+ * Agent Factory design tokens.
  *
  * Hard edges: every radius token resolves to 0, so shadcn components and
  * custom UI stay square. Neutrals are true grays with a near-black primary;

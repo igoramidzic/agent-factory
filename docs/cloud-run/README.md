@@ -6,6 +6,10 @@ These files are instructions for a coding agent working on the company laptop. T
 
 > Read `docs/cloud-run/README.md` completely. Then do `docs/cloud-run/01-bring-the-code-into-gitlab.md` and nothing else. Follow its steps exactly, in order. Stop at the end and give me the report it asks for.
 
+For task 01, add one more line to that message, with the real address in place of the words in brackets:
+
+> The GitLab project this code goes into is [the address of the company GitLab project]. That is `<GITLAB_REPO_URL>`.
+
 ## Rules for the agent
 
 Read these before every task. They are more important than finishing the task.
@@ -20,6 +24,8 @@ Read these before every task. They are more important than finishing the task.
 
    Before every `git` command, check which folder you are in with `pwd`. A commit in the wrong folder is the easiest mistake to make here.
 
+   **The code goes to one place only: `<GITLAB_REPO_URL>`.** The GitHub folder has a remote of its own, named `origin`, that points at GitHub. Never push there, and never use it as the destination. The destination is not "whatever remote the folder you are in already has": it is the address Igor gave you. Before every `git push`, run `git remote get-url origin` and check that it prints `<GITLAB_REPO_URL>`.
+
 5. **Company values stay in the company folders.** Registry addresses, proxy addresses, certificates, project paths, tokens and people's names are private. They may be written only in files inside the GitLab folder or the resources folder. Never put them in the GitHub folder, in a commit message, or in a web search.
 6. **Secrets are never written in any file.** Passwords, tokens and database URLs go into GitLab CI/CD variables or the cloud secret store, and Igor does that by hand. When a task needs a secret, STOP and ask Igor to create it.
 7. **When a command fails, stop.** Copy the full error into your report. Do not try a different command unless the task tells you what to try.
@@ -27,17 +33,17 @@ Read these before every task. They are more important than finishing the task.
 
 ## Values used in these tasks
 
-| Name                        | Value                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------- |
-| `<TLA>`                     | `odi00` (three letters and two digits; some places write only `odi` or `ODI`)             |
-| `<APP>`                     | `agent-factory`                                                                           |
-| `<GITHUB_FOLDER>`           | The folder of the GitHub clone on this laptop. Ask Igor for the path                      |
-| `<GITLAB_FOLDER>`           | The folder of the GitLab clone on this laptop. Task 01 creates it                         |
-| `<GITLAB_REPO_URL>`         | The clone address of the GitLab project named `agent-factory`. Ask Igor                   |
-| `<RESOURCES_FOLDER>`        | The folder of the `gcp-resources` clone on this laptop (Terraform). Ask Igor for the path |
-| `<REFERENCE_FOLDER>`        | The folder of another project that already deploys to Cloud Run. Ask Igor for the path    |
-| Branch in the GitHub folder | `keybank`                                                                                 |
-| Branch in the GitLab folder | `main`                                                                                    |
+| Name                        | Value                                                                                                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<TLA>`                     | `odi00` (three letters and two digits; some places write only `odi` or `ODI`)                                                                         |
+| `<APP>`                     | `agent-factory`                                                                                                                                       |
+| `<GITHUB_FOLDER>`           | The folder of the GitHub clone on this laptop. Ask Igor for the path                                                                                  |
+| `<GITLAB_FOLDER>`           | The folder of the GitLab clone on this laptop. Task 01 creates it                                                                                     |
+| `<GITLAB_REPO_URL>`         | The address of the company GitLab project named `agent-factory`. Igor gives it in his first message. It is the ONLY place this code is ever pushed to |
+| `<RESOURCES_FOLDER>`        | The folder of the `gcp-resources` clone on this laptop (Terraform). Ask Igor for the path                                                             |
+| `<REFERENCE_FOLDER>`        | The folder of another project that already deploys to Cloud Run. Ask Igor for the path                                                                |
+| Branch in the GitHub folder | `keybank`                                                                                                                                             |
+| Branch in the GitLab folder | `main`                                                                                                                                                |
 
 ## The tasks
 

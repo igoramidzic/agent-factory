@@ -12,7 +12,7 @@
  *   - a repo name or alias appearing as a whole word when it belongs to exactly
  *     one repo the user can use (and no other repo is named), since then the TLA
  *     adds nothing. Very short names are left out: they are too easily ordinary words.
- * Names are matched loosely ("kualia oss" and "KualiaOSS" both name kualia-oss).
+ * Names are matched loosely ("payments api" and "PaymentsAPI" both name payments-api).
  *
  * When the text is not explicit, a model ranks the candidates and says whether it
  * is confident in its first pick (the task can only mean that repo). A confident
@@ -66,7 +66,7 @@ function mentions(text: string, token: string, caseSensitive = false): boolean {
 
 /**
  * Like `mentions`, but separators in a name are optional or interchangeable:
- * `kualia-oss` matches "kualia oss", "kualia_oss" and "KualiaOSS".
+ * `payments-api` matches "payments api", "payments_api" and "PaymentsAPI".
  */
 function mentionsLoosely(text: string, name: string): boolean {
   const parts = name.split(/[\s._-]+/).filter(Boolean);

@@ -292,7 +292,7 @@ export const envSchema = z.object({
 
   // Models, for AF_AGENT_ENGINE=api. A model name is `provider:model`; a bare name
   // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
-  AF_MODEL_PROVIDER: z.string().default("anthropic"),
+  AF_MODEL_PROVIDER: z.string().default("vertex"),
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
@@ -303,9 +303,9 @@ export const envSchema = z.object({
    */
   GOOGLE_VERTEX_PROJECT: z.string().optional(),
   GOOGLE_VERTEX_LOCATION: z.string().default("global"),
-  AF_AUTHOR_MODEL: z.string().default("claude-opus-5-5"),
-  AF_REVIEWER_MODEL: z.string().default("claude-opus-5-5"),
-  AF_RESOLVER_MODEL: z.string().default("claude-opus-5-5"),
+  AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
+  AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
+  AF_RESOLVER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
 
   // Sandbox: OCI containers
@@ -316,12 +316,6 @@ export const envSchema = z.object({
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
-  /**
-   * Fly only: how many stopped Machines to keep ready with the default image
-   * already on their host. A task then starts one in seconds instead of waiting
-   * for the image to be pulled. Stopped Machines cost storage only.
-   */
-  AF_SANDBOX_STANDBY: z.coerce.number().int().min(0).max(10).default(0),
   /**
    * Environment for every command in every sandbox, in the form of AF_AGENT_ENV:
    * what this network needs, e.g. `HTTPS_PROXY,NO_PROXY`. Repository code can read
@@ -340,16 +334,6 @@ export const envSchema = z.object({
    * `pnpm agent:login` signs in once into the volume and every task finds it there.
    */
   AF_SANDBOX_VOLUMES: z.string().default(""),
-
-  // Sandbox: Fly Machines (AF_SANDBOX_PROVIDER=fly). Image, memory and CPUs above apply too.
-  /** Token that may manage Machines in the sandbox app, and nothing else. */
-  FLY_API_TOKEN: z.string().optional(),
-  /** The Fly app that holds sandbox Machines, on a private network of its own. */
-  AF_SANDBOX_FLY_APP: z.string().optional(),
-  /** Fly region code, e.g. `iad`. Empty: the region nearest the worker. */
-  AF_SANDBOX_FLY_REGION: z.string().optional(),
-  AF_SANDBOX_FLY_CPU_KIND: z.enum(["shared", "performance"]).default("shared"),
-  AF_SANDBOX_FLY_API_URL: z.string().default("https://api.machines.dev"),
 
   // Worker and pipeline limits
   AF_WORKER_CONCURRENCY: int(2),

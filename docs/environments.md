@@ -37,14 +37,6 @@ A repository with several toolchains needs nothing special: the default image ha
 
 `deploy/docker/sandbox.Dockerfile`. It has Node, Rust (with rustfmt and clippy), Go, the .NET SDK, Python with uv, a C toolchain, rustup and mise for other versions and tools, and BuildKit. Its build ends with a self-test, so a broken toolchain fails the build and not a task.
 
-On Fly it is built into the sandbox app's registry and named by `AF_SANDBOX_IMAGE` in `fly.toml`:
-
-```sh
-fly deploy -c fly.sandbox.toml --build-only --push --image-label toolchain-3
-```
-
-Then change the label in `fly.toml` and run `fly deploy --ha=false`.
-
 For local runs with Docker or Podman, build it and name it in `.env`:
 
 ```sh

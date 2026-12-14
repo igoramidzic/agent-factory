@@ -8,8 +8,8 @@ import type { MeResponse } from "@af/core/api-contract";
 import { createContext, useContext } from "react";
 
 /**
- * The API is on this page's own origin: the Worker (or the dev server) passes /v1
- * on. Under a path of that origin when the page's <base> names one, which is how
+ * The API is on this page's own origin: it serves this page (in development the
+ * dev server passes /v1 on). Under a path of that origin when the page's <base> names one, which is how
  * the app is served behind a load balancer that gives it a path prefix.
  */
 export const API_BASE_URL = new URL(document.baseURI).pathname.replace(/\/+$/, "");

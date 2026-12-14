@@ -1,17 +1,10 @@
 # @af/mcp-server
 
-A stdio [MCP](https://modelcontextprotocol.io) server that lets an agent such as Claude Code submit and follow Agent Factory tasks. It is a thin adapter over the public API (`@af/client`); all task state lives on the server.
+A stdio [MCP](https://modelcontextprotocol.io) server that lets another agent submit and follow Agent Factory tasks. It is a thin adapter over the public API (`@af/client`); all task state lives on the server.
 
-## Use from Claude Code
+## Use from an MCP host
 
-```sh
-claude mcp add agent-factory \
-  --env AF_API_URL=https://factory.example.com \
-  --env AF_API_TOKEN=<your token> \
-  -- pnpm --dir /path/to/agent-factory --filter @af/mcp-server start
-```
-
-Or put the equivalent entry in a project `.mcp.json`:
+Put an entry like this in the host's MCP configuration:
 
 ```json
 {

@@ -9,7 +9,7 @@ The GitLab project `agent-factory` currently holds a small Python template. When
 ## Before you start, ask Igor for
 
 - `<GITHUB_FOLDER>`: the path of the GitHub clone on this laptop.
-- `<GITLAB_REPO_URL>`: the clone address of the GitLab project.
+- `<GITLAB_REPO_URL>`: the address of the company GitLab project the code goes into. Igor gives it in his message. Do not take it from the GitHub folder: that folder's own remote points at GitHub, which is the wrong place.
 - `<PARENT>`: the folder where the new GitLab clone should be made. It must NOT be inside `<GITHUB_FOLDER>`.
 
 Do not continue until you have all three.
@@ -85,15 +85,44 @@ Expected: five lines that start with `D`. The file `.gitlab-ci.yml` must NOT be 
 git commit -m "Remove the Python template files"
 ```
 
-### 5. Bring in the agent-factory code
+### 5. Bring in the agent-factory code, as one commit
+
+Only the files are brought over. The GitHub repository's commit history is not: it stays out of the company's GitLab.
+
+First check who the commit will be by:
 
 ```sh
-git pull --no-rebase --allow-unrelated-histories <GITHUB_FOLDER> keybank
+git config user.name
+git config user.email
 ```
 
-If git opens an editor for a merge message, save and close it without changing anything.
+Expected: Igor's name and his **company** email address. If either is empty or is not a company address: STOP and tell Igor.
 
-- If the output says `CONFLICT`: STOP. Run `git status` and put its output in your report. Do not try to fix the conflict.
+Write down the GitHub commit the files come from:
+
+```sh
+git -C <GITHUB_FOLDER> rev-parse --short keybank
+```
+
+This prints a short code such as `1a2b3c4`. It is `<SOURCE_COMMIT>`.
+
+Copy the files:
+
+```sh
+git -C <GITHUB_FOLDER> archive keybank | tar -x -C .
+git status --short | head -20
+```
+
+Expected: many lines that start with `??`. No line names `.gitlab-ci.yml`.
+
+Commit them. The message must start with the words `Upstream snapshot`, exactly: task 08 looks for them.
+
+```sh
+git add -A
+git commit -m "Upstream snapshot: agent-factory <SOURCE_COMMIT>"
+```
+
+Do NOT use `git pull`, `git merge` or `git fetch` with the GitHub folder, in this task or any other. That would bring its history in.
 
 ### 6. Check the result
 
@@ -110,6 +139,12 @@ Expected:
 - `git remote -v` shows only `origin`, and its address is the GitLab address. If any line shows a GitHub address: STOP and tell Igor.
 
 ```sh
+git log --format='%an <%ae> %s'
+```
+
+Expected: three lines or fewer, every one by Igor with his company address or by the template's author. If there are more lines, the history came in: STOP and tell Igor.
+
+```sh
 diff .gitlab-ci.yml ../agent-factory-template-backup/.gitlab-ci.yml && echo SAME
 ```
 
@@ -117,7 +152,7 @@ Expected: `SAME`.
 
 ### 7. Do not push yet
 
-The pipeline file still describes the Python template, and a push would start it. Pushing happens in task 06.
+The pipeline file still describes the Python template, and a push would start it. Pushing happens in task 07.
 
 ## Report
 

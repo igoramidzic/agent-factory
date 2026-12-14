@@ -17,7 +17,6 @@
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
     "@af/sandbox-docker": "workspace:*",
-    "@af/sandbox-fly": "workspace:*",
     "@af/sandbox-process": "workspace:*",
     "@af/scm-git": "workspace:*",
     "@af/scm-github": "workspace:*",

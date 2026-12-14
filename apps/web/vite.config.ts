@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 // In development the API is reached through this server, as it is through the
-// Worker once deployed: the browser only ever talks to its own origin.
+// API itself once deployed: the browser only ever talks to its own origin.
 const api = process.env.AF_API_URL ?? "http://127.0.0.1:8080";
 
 export default defineConfig({

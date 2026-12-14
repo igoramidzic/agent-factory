@@ -20,7 +20,6 @@ import {
 import { THEMES } from "@/lib/theme";
 import { ContainersPage } from "@/pages/containers";
 import { FloorPage } from "@/pages/floor";
-import { PongPage } from "@/pages/pong";
 import { RepositoriesPage } from "@/pages/repositories";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
@@ -107,7 +106,6 @@ function Signed({
             <Route path="tasks/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
             <Route path="repositories" element={<RepositoriesPage />} />
-            <Route path="pong" element={<PongPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

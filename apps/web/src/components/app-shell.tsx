@@ -5,7 +5,6 @@ import {
   ExternalLinkIcon,
   FlowerIcon,
   FolderGit2Icon,
-  Gamepad2Icon,
   ListIcon,
   LogOutIcon,
   MonitorIcon,
@@ -44,7 +43,6 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: "/", label: "Agents", icon: BotIcon },
   { to: "/tasks", label: "Tasks", icon: ListIcon },
-  { to: "/pong", label: "Pong", icon: Gamepad2Icon },
 ];
 /** Shown where the factory's sandboxes are containers the API can see: a local factory. */
 const CONTAINERS: NavItem = { to: "/containers", label: "Containers", icon: ContainerIcon };

@@ -24,7 +24,7 @@ A service where engineers hand coding tasks to background agents. A task is a se
             +--------------------------------------------+
             | Ports                                      |
             |  SCM      -> GitHub (token or GitHub App)  |
-            |  Model    -> AI SDK (Anthropic, Google, ...)|
+            |  Model    -> AI SDK (Google, ...)        |
             |  Sandbox  -> OCI containers (Docker/Podman)|
             |  Auth     -> per-user API tokens           |
             |  Account  -> GitHub sign-in, own repos     |
@@ -35,13 +35,13 @@ A service where engineers hand coding tasks to background agents. A task is a se
 
 The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of defaults; every setting can still be set on its own.
 
-|                | `AF_PROFILE=cloud` (the default, and what is deployed)   | `AF_PROFILE=local`                                       |
-| -------------- | -------------------------------------------------------- | -------------------------------------------------------- |
-| The agent      | A model loop in the worker, calling a model API          | An agent CLI (Antigravity by default) inside the sandbox |
-| Sandboxes      | Docker containers, or Fly Machines                       | Podman (or Docker) containers on this machine            |
-| Sign-in        | API tokens, GitHub sign-in                               | None: the API listens on this machine only               |
-| Source control | GitHub: opens pull requests                              | Plain git with your own credentials: pushes a branch     |
-| Start it       | [Local setup](#local-setup) below, or [Fly](docs/fly.md) | `pnpm dev`: see [docs/local.md](docs/local.md)           |
+|                | `AF_PROFILE=cloud` (the default, and what is deployed)               | `AF_PROFILE=local`                                       |
+| -------------- | -------------------------------------------------------------------- | -------------------------------------------------------- |
+| The agent      | A model loop in the worker, calling a model API                      | An agent CLI (Antigravity by default) inside the sandbox |
+| Sandboxes      | Docker containers                                                    | Podman (or Docker) containers on this machine            |
+| Sign-in        | API tokens, GitHub sign-in                                           | None: the API listens on this machine only               |
+| Source control | GitHub: opens pull requests                                          | Plain git with your own credentials: pushes a branch     |
+| Start it       | [Local setup](#local-setup) below, or [Cloud Run](docs/cloud-run.md) | `pnpm dev`: see [docs/local.md](docs/local.md)           |
 
 With no `AF_PROFILE` set, nothing changes from before profiles existed. Source control is chosen per TLA in the catalog (`scmProvider: github` or `git`), so one factory can do both at once.
 
@@ -58,8 +58,8 @@ To let other people use a deployment without you adding each one by hand (sign i
 | `apps/api`                 | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                                     |
 | `apps/worker`              | Claims tasks from PostgreSQL and runs the pipeline. The only place that wires adapters to ports, including model providers.                       |
 | `apps/cli`                 | The `af` command line client.                                                                                                                     |
-| `apps/mcp-server`          | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                                                  |
-| `apps/web`                 | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by a Cloudflare Worker.                                   |
+| `apps/mcp-server`          | A stdio MCP server, usable from any MCP host.                                                                                                     |
+| `apps/web`                 | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by the API itself (`AF_WEB_DIR`).                         |
 | `packages/core`            | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline.                   |
 | `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                                        |
 | `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                                            |
@@ -67,10 +67,9 @@ To let other people use a deployment without you adding each one by hand (sign i
 | `packages/scm-git`         | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                                              |
 | `packages/scm-gitlab`      | SCM port on GitLab: git for the code, the API for merge requests, one access token. Also what the token can reach.                                |
 | `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                                              |
-| `packages/sandbox-fly`     | Sandbox port on Fly Machines: one microVM per sandbox, through the Machines API.                                                                  |
 | `packages/sandbox-process` | Sandbox port without a container runtime: directories and child processes in the worker's own container ([docs/cloud-run.md](docs/cloud-run.md)). |
 | `config/`                  | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                                  |
-| `deploy/docker/`           | One Dockerfile with `api`, `worker` and `worker-docker` targets. `fly.toml` at the root deploys it to Fly.io.                                     |
+| `deploy/docker/`           | One Dockerfile with `api`, `worker` and `worker-docker` targets.                                                                                  |
 | `deploy/sandbox/`          | The sandbox image for the agent CLI engine: a base image plus the CLI, and extra root certificates.                                               |
 | `scripts/dev.mjs`          | `pnpm dev`: PostgreSQL, the sandbox image, API, worker and web app in one terminal. `pnpm dev:stop`, `pnpm sandbox:build`.                        |
 
@@ -83,7 +82,7 @@ Prerequisites:
 - Node.js 24 and pnpm (`corepack enable` picks up the version pinned in `package.json`)
 - Docker or Podman
 - A GitHub token that can read the target repositories and open pull requests (`gh auth token` works)
-- An Anthropic API key
+- A Google Cloud project with Vertex AI, and credentials for it on this machine (`gcloud auth application-default login`)
 
 1. Install dependencies.
 
@@ -103,7 +102,7 @@ Prerequisites:
    podman run -d --name af-postgres -e POSTGRES_USER=af -e POSTGRES_PASSWORD=af -e POSTGRES_DB=agent_factory -p 5432:5432 docker.io/library/postgres:17
    ```
 
-3. Create the environment file and fill in the two secrets, `ANTHROPIC_API_KEY` and `GITHUB_TOKEN`.
+3. Create the environment file and fill in `GOOGLE_VERTEX_PROJECT` and the one secret, `GITHUB_TOKEN`.
 
    ```sh
    cp .env.example .env
@@ -253,16 +252,23 @@ pnpm admin token revoke <email>
 
 **Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist.
 
-## Using it from Claude Code (MCP)
+## Using it from another agent (MCP)
 
-```sh
-claude mcp add agent-factory \
-  --env AF_API_URL=http://127.0.0.1:8080 \
-  --env AF_API_TOKEN=<your token> \
-  -- pnpm --dir /path/to/agent-factory --filter @af/mcp-server start
+`apps/mcp-server` is a stdio MCP server. Add it to your MCP host's configuration; most take this form:
+
+```json
+{
+  "mcpServers": {
+    "agent-factory": {
+      "command": "pnpm",
+      "args": ["--dir", "/path/to/agent-factory", "--filter", "@af/mcp-server", "start"],
+      "env": { "AF_API_URL": "http://127.0.0.1:8080", "AF_API_TOKEN": "<your token>" }
+    }
+  }
+}
 ```
 
-After `af login` the `--env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `send_message`, `cancel_task`, `delete_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
+After `af login` the `env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `send_message`, `cancel_task`, `delete_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
 
 ## Configuration
 
@@ -272,35 +278,33 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 
 `.env.example` lists all of them with their defaults (`.env.local.example` for the local profile). `AF_PROFILE` chooses the defaults a few of them start from; see [Two ways to run it](#two-ways-to-run-it). Locally they come from `.env` (the nearest one above the working directory); variables already set in the environment win, so in a deployed environment the file is not needed.
 
-| Variable                                                     | Default                                         | Meaning                                                                                                                                                          |
-| ------------------------------------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`                                          | none                                            | Model key. Stays in the worker process.                                                                                                                          |
-| `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`             | none                                            | Keys for `google:` and `openai:` model names. Needed only if one is used.                                                                                        |
-| `GITHUB_TOKEN`                                               | none                                            | GitHub credential when `AF_SCM_GITHUB_AUTH=token`. Stays in the worker.                                                                                          |
-| `DATABASE_URL`                                               | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                                                                                                           |
-| `AF_API_HOST`, `AF_API_PORT`                                 | `127.0.0.1`, `8080`                             | Where the API listens.                                                                                                                                           |
-| `AF_CONFIG_PATH`                                             | `config/factory.yaml`                           | The catalog file.                                                                                                                                                |
-| `AF_AUTO_MIGRATE`                                            | `true`                                          | Apply migrations and sync the catalog when the API starts.                                                                                                       |
-| `AF_AUTH_PROVIDER`                                           | `token`                                         | Which auth adapter the API uses.                                                                                                                                 |
-| `AF_MODEL_PROVIDER`                                          | `anthropic`                                     | Provider for model names without a `provider:` prefix.                                                                                                           |
-| `AF_SANDBOX_PROVIDER`                                        | `docker`                                        | Which sandbox adapter the worker uses: `docker` or `fly`.                                                                                                        |
-| `AF_SCM_GITHUB_AUTH`                                         | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`.                                                                                      |
-| `AF_SCM_GITHUB_MODE`                                         | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.                                                                                                |
-| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`  | `claude-opus-5-5`                               | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                                                                        |
-| `AF_MODEL_EFFORT`                                            | `medium`                                        | `low`, `medium` or `high`.                                                                                                                                       |
-| `AF_SANDBOX_RUNTIME`                                         | `docker`                                        | The container CLI: `docker` or `podman`.                                                                                                                         |
-| `AF_SANDBOX_IMAGE`                                           | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                                                                         |
-| `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS` | `bridge`, `3g`, `2`                             | Sandbox limits. The network setting is for containers only.                                                                                                      |
-| `FLY_API_TOKEN`, `AF_SANDBOX_FLY_APP`                        | none                                            | For `AF_SANDBOX_PROVIDER=fly`: a token scoped to the sandbox app, and that app. See [docs/fly.md](docs/fly.md).                                                  |
-| `AF_SANDBOX_FLY_REGION`, `AF_SANDBOX_FLY_CPU_KIND`           | nearest, `shared`                               | Where sandbox Machines run and on which CPU class.                                                                                                               |
-| `AF_WORKER_CONCURRENCY`                                      | `2`                                             | Tasks one worker runs at once.                                                                                                                                   |
-| `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`          | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                                                                    |
-| `AF_MAX_REVIEW_ROUNDS`                                       | `3`                                             | Review rounds before disagreements go to the requester.                                                                                                          |
-| `AF_MAX_CHECK_FIX_ATTEMPTS`                                  | `2`                                             | Author passes spent on failing checks before the reviewer sees the change.                                                                                       |
-| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`            | `900`, `lazy`                                   | Check timeout; when checks run on the base commit: `lazy` (only one that fails on the change), `eager`, `off`.                                                   |
-| `AF_VERIFY_PARALLEL`                                         | `false`                                         | Run a change's checks at the same time. A check that fails this way is run again alone before the failure counts, so it pays off only where checks usually pass. |
-| `AF_SANDBOX_STANDBY`                                         | `0`                                             | Fly only: stopped sandboxes kept ready with the default image, so a task starts one in seconds instead of waiting for an image pull.                             |
-| `AF_BRANCH_PREFIX`                                           | `agent-factory/`                                | Prefix of the branches the factory creates.                                                                                                                      |
+| Variable                                                              | Default                                         | Meaning                                                                                                                                                          |
+| --------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`                     | none, `global`                                  | For `vertex:` models: the Google Cloud project and location. No key; the worker uses the credentials it runs with.                                               |
+| `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY` | none                                            | Keys for the other registered providers, needed only when a model name points at one. They stay in the worker process.                                           |
+| `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`                      | none                                            | Keys for `google:` and `openai:` model names. Needed only if one is used.                                                                                        |
+| `GITHUB_TOKEN`                                                        | none                                            | GitHub credential when `AF_SCM_GITHUB_AUTH=token`. Stays in the worker.                                                                                          |
+| `DATABASE_URL`                                                        | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                                                                                                           |
+| `AF_API_HOST`, `AF_API_PORT`                                          | `127.0.0.1`, `8080`                             | Where the API listens.                                                                                                                                           |
+| `AF_CONFIG_PATH`                                                      | `config/factory.yaml`                           | The catalog file.                                                                                                                                                |
+| `AF_AUTO_MIGRATE`                                                     | `true`                                          | Apply migrations and sync the catalog when the API starts.                                                                                                       |
+| `AF_AUTH_PROVIDER`                                                    | `token`                                         | Which auth adapter the API uses.                                                                                                                                 |
+| `AF_MODEL_PROVIDER`                                                   | `vertex`                                        | Provider for model names without a `provider:` prefix.                                                                                                           |
+| `AF_SANDBOX_PROVIDER`                                                 | `docker`                                        | Which sandbox adapter the worker uses: `docker` or `process`.                                                                                                    |
+| `AF_SCM_GITHUB_AUTH`                                                  | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`.                                                                                      |
+| `AF_SCM_GITHUB_MODE`                                                  | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.                                                                                                |
+| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`           | `gemini-3-pro`                                  | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                                                                        |
+| `AF_MODEL_EFFORT`                                                     | `medium`                                        | `low`, `medium` or `high`.                                                                                                                                       |
+| `AF_SANDBOX_RUNTIME`                                                  | `docker`                                        | The container CLI: `docker` or `podman`.                                                                                                                         |
+| `AF_SANDBOX_IMAGE`                                                    | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                                                                         |
+| `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS`          | `bridge`, `3g`, `2`                             | Sandbox limits. The network setting is for containers only.                                                                                                      |
+| `AF_WORKER_CONCURRENCY`                                               | `2`                                             | Tasks one worker runs at once.                                                                                                                                   |
+| `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`                   | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                                                                    |
+| `AF_MAX_REVIEW_ROUNDS`                                                | `3`                                             | Review rounds before disagreements go to the requester.                                                                                                          |
+| `AF_MAX_CHECK_FIX_ATTEMPTS`                                           | `2`                                             | Author passes spent on failing checks before the reviewer sees the change.                                                                                       |
+| `AF_VERIFY_TIMEOUT_SECONDS`, `AF_VERIFY_BASELINE`                     | `900`, `lazy`                                   | Check timeout; when checks run on the base commit: `lazy` (only one that fails on the change), `eager`, `off`.                                                   |
+| `AF_VERIFY_PARALLEL`                                                  | `false`                                         | Run a change's checks at the same time. A check that fails this way is run again alone before the failure counts, so it pays off only where checks usually pass. |
+| `AF_BRANCH_PREFIX`                                                    | `agent-factory/`                                | Prefix of the branches the factory creates.                                                                                                                      |
 
 ### The catalog: TLAs, repos, members
 
@@ -329,7 +333,7 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. A **Pong** page is there for the wait: play the computer or a second person at the same keyboard. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
+`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
 
 **Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with sign-in configured ([production.md](docs/production.md)), "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
@@ -341,18 +345,7 @@ pnpm --filter @af/web dev
 
 The dev server passes `/v1` on to `http://127.0.0.1:8080`, or to `AF_API_URL` when set.
 
-**On Cloudflare.** A Worker ([apps/web/worker/index.ts](apps/web/worker/index.ts)) serves the built files and passes `/v1` on to the API, so the browser talks to one origin and the API needs no CORS. Set `AF_API_URL` in [apps/web/wrangler.jsonc](apps/web/wrangler.jsonc) to your API, then:
-
-It deploys itself with [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/): Cloudflare watches the repository and deploys every merge to `main`, with no API token kept anywhere. Connect it once, in the Cloudflare dashboard under Workers & Pages, by importing this repository with:
-
-| Setting        | Value                                                |
-| -------------- | ---------------------------------------------------- |
-| Project name   | `agent-factory-web` (the `name` in `wrangler.jsonc`) |
-| Root directory | empty (the repository root)                          |
-| Build command  | empty                                                |
-| Deploy command | `pnpm --filter @af/web run deploy`                   |
-
-The same command deploys by hand, after `wrangler login`. `pnpm --filter @af/web preview` runs the Worker on your machine.
+**Deployed**, the API serves the built app itself when `AF_WEB_DIR` names the build output, so the browser talks to one origin: see [docs/cloud-run.md](docs/cloud-run.md).
 
 ### Per-repository checks: `.agent-factory.yml`
 
@@ -396,13 +389,13 @@ Providers are created on first use, so a deployment with one GitLab TLA does not
 
 ### Use another model provider
 
-The agent loop runs on the [Vercel AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. `anthropic`, `google` and `openai` are registered; a bare name such as `claude-opus-5-5` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+The agent loop runs on the [Vercel AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. `vertex`, `google`, `anthropic` and `openai` are registered; a bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
 
-To add a provider the SDK supports (Vertex, Bedrock, Mistral, an OpenAI-compatible endpoint, ...), install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get (the Anthropic entry turns on prompt caching and the refusal fallback there). Add its settings to the env schema in `packages/core/src/config.ts`.
+To add a provider the SDK supports (Bedrock, Mistral, an OpenAI-compatible endpoint, ...), install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get (the Anthropic entry turns on prompt caching and the refusal fallback there). Add its settings to the env schema in `packages/core/src/config.ts`.
 
 ### Add a sandbox provider
 
-Implement `SandboxProvider` from `packages/core/src/ports/sandbox.ts` (`create` returns a `Sandbox` with `exec`, `readFile`, `writeFile`, `destroy`) and `cleanup` removes sandboxes left behind by crashed workers) and register it in `createSandboxProvider` in `apps/worker/src/providers.ts`. Run the shared contract suite, `describeSandboxContract` from `@af/core/testing/sandbox-contract`, against it from the adapter's tests. Select it with `AF_SANDBOX_PROVIDER`. `packages/sandbox-fly` is an example of a remote provider.
+Implement `SandboxProvider` from `packages/core/src/ports/sandbox.ts` (`create` returns a `Sandbox` with `exec`, `readFile`, `writeFile`, `destroy`) and `cleanup` removes sandboxes left behind by crashed workers) and register it in `createSandboxProvider` in `apps/worker/src/providers.ts`. Run the shared contract suite, `describeSandboxContract` from `@af/core/testing/sandbox-contract`, against it from the adapter's tests. Select it with `AF_SANDBOX_PROVIDER`. `packages/sandbox-process` is the smallest one to read.
 
 ### Add an auth provider (for example Okta)
 
@@ -449,4 +442,4 @@ AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
 
 CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck, tests (with PostgreSQL and Docker) and build on every push to `main` and on every pull request.
 
-Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/fly.md](docs/fly.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).
+Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).

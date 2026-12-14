@@ -20,7 +20,6 @@ import {
   type ScmRegistry,
 } from "@af/core";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
-import { createFlySandboxProvider, parseMemoryMb } from "@af/sandbox-fly";
 import { createProcessSandboxProvider } from "@af/sandbox-process";
 import { createGitScm } from "@af/scm-git";
 import { createGitHubScm } from "@af/scm-github";
@@ -136,33 +135,6 @@ export function createSandboxProvider(
           .map((volume) => volume.trim())
           .filter(Boolean),
       });
-    case "fly": {
-      if (!env.FLY_API_TOKEN || !env.AF_SANDBOX_FLY_APP) {
-        throw new Error("AF_SANDBOX_PROVIDER=fly needs FLY_API_TOKEN and AF_SANDBOX_FLY_APP.");
-      }
-      if (env.AF_SANDBOX_ENV || env.AF_SANDBOX_FILES || env.AF_SANDBOX_VOLUMES) {
-        throw new Error(
-          "AF_SANDBOX_ENV, AF_SANDBOX_FILES and AF_SANDBOX_VOLUMES are for the container provider; Fly sandboxes take none of them.",
-        );
-      }
-      const cpus = Number(env.AF_SANDBOX_CPUS);
-      if (!Number.isInteger(cpus) || cpus < 1) {
-        throw new Error(
-          `AF_SANDBOX_CPUS must be a whole number for Fly, got "${env.AF_SANDBOX_CPUS}".`,
-        );
-      }
-      return createFlySandboxProvider({
-        token: env.FLY_API_TOKEN,
-        app: env.AF_SANDBOX_FLY_APP,
-        image: env.AF_SANDBOX_IMAGE,
-        region: env.AF_SANDBOX_FLY_REGION || undefined,
-        cpuKind: env.AF_SANDBOX_FLY_CPU_KIND,
-        cpus,
-        memoryMb: parseMemoryMb(env.AF_SANDBOX_MEMORY),
-        apiUrl: env.AF_SANDBOX_FLY_API_URL,
-        standby: env.AF_SANDBOX_STANDBY,
-      });
-    }
     case "process": {
       if (env.AF_SANDBOX_VOLUMES) {
         throw new Error(
@@ -177,7 +149,7 @@ export function createSandboxProvider(
     }
     default:
       throw new Error(
-        `Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, fly, process.`,
+        `Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, process.`,
       );
   }
 }

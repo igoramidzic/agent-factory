@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import type * as React from "react";
 
-// Finnear's inputs are amounts, rates and names, never credentials, so
+// Most inputs here are names and search text, never credentials, so
 // password managers stay out of them unless a field names what it holds
 // with a real autoComplete token.
 const passwordManagerIgnore = {

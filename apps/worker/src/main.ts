@@ -119,8 +119,8 @@ log.info(
   "worker started",
 );
 
-// Fly stops a Machine with kill_signal (SIGTERM, fly.toml) and kills it kill_timeout
-// later; locally the same happens on Ctrl-C. Running tasks are interrupted (an
+// The platform stops the worker with SIGTERM and kills it some seconds later;
+// locally the same happens on Ctrl-C. Running tasks are interrupted (an
 // agent CLI's work so far is saved with its task), their sandboxes destroyed and
 // the tasks put back in the queue well within that. If something hangs, exit
 // anyway: lease recovery and the sandbox sweep cover what is left.
