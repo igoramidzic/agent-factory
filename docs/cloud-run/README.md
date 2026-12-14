@@ -13,10 +13,14 @@ Read these before every task. They are more important than finishing the task.
 1. **One task file per session.** Do the steps in the order written. Do not skip a step. Do not start the next task file.
 2. **Do not guess.** A value written like `<THIS>` is a placeholder. Each task says where its real value comes from. If you cannot find the real value there, STOP and ask Igor. Never invent a URL, a host name, a project name, a token or a version.
 3. **Do not improve things.** Change only the lines the task tells you to change. Do not reformat files, rename things, upgrade packages, or fix code you think is wrong. If you think something is wrong, say so in your report.
-4. **Two folders, two rules.**
+4. **Three folders, three rules.** All three are open in your workspace. You may read any file in any of them at any time.
    - The **GitHub folder** is the clone of the public GitHub repository. It is read-only for you: never edit, commit or push there.
-   - The **GitLab folder** is the clone of the company GitLab repository. All your edits, commits and pushes happen there.
-5. **Company values stay in the GitLab folder.** Registry addresses, proxy addresses, certificates, project paths, tokens and people's names are private. They may be written only in files inside the GitLab folder. Never put them in the GitHub folder, in a commit message, or in a web search.
+   - The **GitLab folder** is the clone of the company GitLab repository named `agent-factory`. Your edits, commits and pushes for every task except 06 happen there.
+   - The **resources folder** is the clone of the company `gcp-resources` repository (Terraform). You edit it only in task 06, only on the branch that task creates, and you never merge there.
+
+   Before every `git` command, check which folder you are in with `pwd`. A commit in the wrong folder is the easiest mistake to make here.
+
+5. **Company values stay in the company folders.** Registry addresses, proxy addresses, certificates, project paths, tokens and people's names are private. They may be written only in files inside the GitLab folder or the resources folder. Never put them in the GitHub folder, in a commit message, or in a web search.
 6. **Secrets are never written in any file.** Passwords, tokens and database URLs go into GitLab CI/CD variables or the cloud secret store, and Igor does that by hand. When a task needs a secret, STOP and ask Igor to create it.
 7. **When a command fails, stop.** Copy the full error into your report. Do not try a different command unless the task tells you what to try.
 8. **End every task with the report the task asks for**, then stop.
