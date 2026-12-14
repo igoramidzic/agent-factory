@@ -13,6 +13,7 @@ import {
   listTasksQuerySchema,
   gitlabLoginRequestSchema,
   gitlabOAuthLoginRequestSchema,
+  oidcLoginRequestSchema,
   gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
@@ -27,6 +28,8 @@ import {
   type EventsResponse,
   type GitLabLoginResponse,
   type GitLabOAuthConfig,
+  type OidcConfig,
+  type OidcLoginResponse,
   type GitLabStatusResponse,
   type InputAnswer,
   type InputRequest,
@@ -46,6 +49,7 @@ import { z } from "zod";
 import type { Accounts } from "./accounts";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
+import type { OidcSignIn } from "./oidc-signin";
 import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
@@ -71,6 +75,8 @@ export interface AppOptions {
   gitlab?: GitLabConnect;
   /** Signing in with a GitLab access token of one's own. */
   gitlabSignIn?: GitLabSignIn;
+  /** Sign-in with a company identity provider: see AF_OIDC_ISSUER. */
+  oidcSignIn?: OidcSignIn;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
   logLevel?: string;
@@ -584,6 +590,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const body = parse(gitlabLoginRequestSchema, request.body);
         return options.gitlabSignIn.signIn(body.token.trim());
+      });
+
+      open.get("/auth/oidc", async (): Promise<OidcConfig> => {
+        if (!options.oidcSignIn) throw signinDisabled();
+        return options.oidcSignIn.config();
+      });
+
+      open.post("/auth/oidc", async (request): Promise<OidcLoginResponse> => {
+        if (!options.oidcSignIn) throw signinDisabled();
+        if (!loginStarts.take(request.ip)) {
+          throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
+        }
+        const body = parse(oidcLoginRequestSchema, request.body);
+        return options.oidcSignIn.signInWithCode(body);
       });
 
       open.get("/auth/gitlab/oauth", async (): Promise<GitLabOAuthConfig> => {

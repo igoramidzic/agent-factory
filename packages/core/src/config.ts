@@ -222,6 +222,21 @@ export const envSchema = z.object({
    */
   AF_GITLAB_OAUTH_CLIENT_ID: z.string().min(1).optional(),
   /**
+   * Sign-in with a company identity provider (OpenID Connect, e.g. Okta): its
+   * issuer, exactly as its tokens name it. With AF_OIDC_CLIENT_ID, the web app
+   * sends anyone not signed in to the provider and back, with no button. The
+   * provider only says who someone is: the factory reaches the repositories with
+   * its own GITLAB_TOKEN. The application is a single-page app (PKCE, no secret);
+   * its sign-in redirect URI is the web app's address, ending in a slash.
+   */
+  AF_OIDC_ISSUER: z.string().url().optional(),
+  AF_OIDC_CLIENT_ID: z.string().min(1).optional(),
+  /**
+   * Comma-separated groups (the provider's `groups` claim) whose members may sign
+   * in. Empty: AF_SIGNUP and AF_SIGNUP_ALLOW decide, by email address.
+   */
+  AF_OIDC_ALLOWED_GROUPS: z.string().default(""),
+  /**
    * Encrypts people's provider tokens at rest. Any long random string. Without
    * one, GitLab sign-in makes a key and keeps it in the database: the tokens are
    * then only as private as the database is.

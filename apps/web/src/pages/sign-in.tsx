@@ -1,5 +1,5 @@
 import { ApiError, createAccountClient, createClient } from "@af/client/browser";
-import type { DeviceLoginResponse, GitLabOAuthConfig } from "@af/core/api-contract";
+import type { DeviceLoginResponse } from "@af/core/api-contract";
 import { CopyIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
@@ -7,7 +7,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/format";
-import { gitlabCallback, startGitLabSignIn } from "@/lib/gitlab-oauth";
+import {
+  redirectCallback,
+  startRedirectSignIn,
+  type RedirectProvider,
+} from "@/lib/redirect-sign-in";
 import { API_BASE_URL } from "@/lib/session";
 
 /** GitHub's mark; lucide no longer ships brand icons. */
@@ -30,8 +34,38 @@ function GitlabIcon() {
 
 const account = createAccountClient({ baseUrl: API_BASE_URL });
 
-/** The return from GitLab is handled once, however often the page renders. */
-let gitlabCallbackTaken = false;
+/** The return from the provider is handled once, however often the page renders. */
+let callbackTaken = false;
+
+interface RedirectTarget {
+  provider: RedirectProvider;
+  authorizationEndpoint: string;
+  clientId: string;
+  scope: string;
+}
+
+/**
+ * Where this factory sends people to sign in: the company identity provider,
+ * else GitLab's own sign-in, else nowhere (the API says signin_disabled to both).
+ */
+async function findRedirectTarget(): Promise<RedirectTarget | null> {
+  try {
+    return { provider: "oidc", ...(await account.oidcConfig()) };
+  } catch {
+    // Not configured: try GitLab.
+  }
+  try {
+    const gitlab = await account.gitlabOAuthConfig();
+    return {
+      provider: "gitlab",
+      authorizationEndpoint: `${gitlab.url}/oauth/authorize`,
+      clientId: gitlab.clientId,
+      scope: gitlab.scope,
+    };
+  } catch {
+    return null;
+  }
+}
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -61,47 +95,49 @@ export function SignIn({
   const [token, setToken] = useState("");
   const [checking, setChecking] = useState(false);
   const [showToken, setShowToken] = useState(() => window.location.hash === "#token");
-  const [gitlab, setGitlab] = useState<GitLabOAuthConfig | null>(null);
+  const [target, setTarget] = useState<RedirectTarget | null>(null);
   const [redirecting, setRedirecting] = useState(false);
 
-  // Whether this factory signs in through GitLab's OAuth. Most do not: then the
-  // API says signin_disabled and the page stays as it was. Those that do send the
-  // person straight to GitLab (and so to any SSO in front of it), as company apps
-  // do, unless they are just back from it or asked for the token box with #token.
+  const goToProvider = (to: RedirectTarget) => {
+    setRedirecting(true);
+    setError(null);
+    startRedirectSignIn(to.provider, to).catch((cause: unknown) => {
+      setRedirecting(false);
+      setError(errorMessage(cause));
+    });
+  };
+
+  // A factory with a sign-in provider sends the person straight there, as company
+  // apps do, unless they are just back from it or asked for the token box with
+  // #token. Others keep this page as it was.
   useEffect(() => {
     let cancelled = false;
-    account.gitlabOAuthConfig().then(
-      (config) => {
-        if (cancelled) return;
-        setGitlab(config);
-        if (!gitlabCallback && window.location.hash !== "#token") {
-          setRedirecting(true);
-          startGitLabSignIn(config).catch((cause: unknown) => {
-            setRedirecting(false);
-            setError(errorMessage(cause));
-          });
-        }
-      },
-      () => undefined,
-    );
+    void findRedirectTarget().then((found) => {
+      if (cancelled || !found) return;
+      setTarget(found);
+      if (!redirectCallback && window.location.hash !== "#token") goToProvider(found);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Back from GitLab: trade the code for a token of this factory's.
+  // Back from the provider: trade the code for a token of this factory's.
   useEffect(() => {
-    if (!gitlabCallback || gitlabCallbackTaken) return;
-    gitlabCallbackTaken = true;
-    if ("error" in gitlabCallback) {
-      setError(gitlabCallback.error);
+    if (!redirectCallback || callbackTaken) return;
+    callbackTaken = true;
+    if ("error" in redirectCallback) {
+      setError(redirectCallback.error);
       return;
     }
-    const callback = gitlabCallback;
+    const { provider, ...callback } = redirectCallback;
     setChecking(true);
     void (async () => {
       try {
-        const { token: apiToken } = await account.gitlabOAuthLogin(callback);
+        const { token: apiToken } =
+          provider === "oidc"
+            ? await account.oidcLogin(callback)
+            : await account.gitlabOAuthLogin(callback);
         await createClient({ baseUrl: API_BASE_URL, token: apiToken }).me();
         onToken(apiToken);
       } catch (cause) {
@@ -111,18 +147,6 @@ export function SignIn({
       }
     })();
   }, [onToken]);
-
-  const signInWithGitlab = async () => {
-    if (!gitlab) return;
-    setRedirecting(true);
-    setError(null);
-    try {
-      await startGitLabSignIn(gitlab);
-    } catch (cause) {
-      setRedirecting(false);
-      setError(errorMessage(cause));
-    }
-  };
 
   const start = async () => {
     setStarting(true);
@@ -261,15 +285,23 @@ export function SignIn({
               Cancel
             </Button>
           </div>
-        ) : gitlab ? (
+        ) : target ? (
           <div className="grid gap-3">
             <Button
               size="lg"
-              onClick={() => void signInWithGitlab()}
+              onClick={() => goToProvider(target)}
               disabled={redirecting || checking}
             >
-              {redirecting || checking ? <LoaderIcon className="animate-spin" /> : <GitlabIcon />}
-              {checking ? "Signing in…" : redirecting ? "Going to GitLab…" : "Sign in with GitLab"}
+              {redirecting || checking ? (
+                <LoaderIcon className="animate-spin" />
+              ) : (
+                target.provider === "gitlab" && <GitlabIcon />
+              )}
+              {checking || redirecting
+                ? "Signing in…"
+                : target.provider === "gitlab"
+                  ? "Sign in with GitLab"
+                  : "Sign in"}
             </Button>
             {showToken ? (
               tokenForm

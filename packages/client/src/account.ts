@@ -13,6 +13,8 @@ import {
   devicePollResponseSchema,
   gitlabLoginResponseSchema,
   gitlabOAuthConfigSchema,
+  oidcConfigSchema,
+  oidcLoginResponseSchema,
   okResponseSchema,
   type ConnectionDto,
   type ConnectionsResponse,
@@ -21,6 +23,9 @@ import {
   type GitLabLoginResponse,
   type GitLabOAuthConfig,
   type GitLabOAuthLoginRequest,
+  type OidcConfig,
+  type OidcLoginRequest,
+  type OidcLoginResponse,
 } from "@af/core/api-contract";
 import { toApiError } from "./client";
 import { ApiError, isAbortError } from "./errors";
@@ -44,6 +49,10 @@ export interface AccountClient {
   gitlabOAuthConfig(): Promise<GitLabOAuthConfig>;
   /** Trades the code GitLab sent the browser back with for a token of the factory's own. */
   gitlabOAuthLogin(input: GitLabOAuthLoginRequest): Promise<GitLabLoginResponse>;
+  /** The company identity provider to sign in with; ApiError `signin_disabled` when there is none. */
+  oidcConfig(): Promise<OidcConfig>;
+  /** Trades the code the identity provider sent the browser back with for a token of the factory's own. */
+  oidcLogin(input: OidcLoginRequest): Promise<OidcLoginResponse>;
   /** Re-reads which repositories the person has given the factory. */
   syncConnection(provider: string): Promise<ConnectionDto>;
   /** Revokes the token this client was created with. */
@@ -97,6 +106,8 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
     gitlabOAuthConfig: () => call("GET", ROUTES.authGitlabOAuth, gitlabOAuthConfigSchema),
     gitlabOAuthLogin: (input) =>
       call("POST", ROUTES.authGitlabOAuth, gitlabLoginResponseSchema, input),
+    oidcConfig: () => call("GET", ROUTES.authOidc, oidcConfigSchema),
+    oidcLogin: (input) => call("POST", ROUTES.authOidc, oidcLoginResponseSchema, input),
     connections: () => call("GET", ROUTES.connections, connectionsResponseSchema),
     syncConnection: (provider) => call("POST", ROUTES.connectionSync(provider), connectionSchema),
     logout: async () => {

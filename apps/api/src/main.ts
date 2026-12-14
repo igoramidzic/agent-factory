@@ -14,6 +14,7 @@ import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from 
 import { syncCatalogFile } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
+import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
 import { createSecretBox } from "./secrets";
 import { createWebApp } from "./web";
 
@@ -89,6 +90,24 @@ if (env.AF_GITLAB_SIGNIN) {
     ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
   });
 }
+// A company identity provider says who people are; the factory's own GitLab token
+// does the rest, so everyone picks from what that token reaches.
+let oidcSignIn: OidcSignIn | undefined;
+if (env.AF_OIDC_ISSUER || env.AF_OIDC_CLIENT_ID) {
+  if (!env.AF_OIDC_ISSUER || !env.AF_OIDC_CLIENT_ID) {
+    throw new Error("AF_OIDC_ISSUER and AF_OIDC_CLIENT_ID go together: set both, or neither.");
+  }
+  if (local) throw new Error("AF_OIDC_ISSUER is for AF_AUTH_PROVIDER=token, not local.");
+  oidcSignIn = createOidcSignIn({
+    issuer: env.AF_OIDC_ISSUER,
+    clientId: env.AF_OIDC_CLIENT_ID,
+    allowedGroups: env.AF_OIDC_ALLOWED_GROUPS.split(",")
+      .map((group) => group.trim())
+      .filter(Boolean),
+    signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+    store,
+  });
+}
 if (env.AF_GITLAB_OAUTH_CLIENT_ID && !env.AF_GITLAB_SIGNIN) {
   throw new Error("AF_GITLAB_OAUTH_CLIENT_ID needs AF_GITLAB_SIGNIN=true.");
 }
@@ -118,6 +137,17 @@ const app = await buildApp({
         : null,
       store,
       catalogPath: env.AF_CONFIG_PATH,
+    }),
+  }),
+  ...(oidcSignIn && {
+    oidcSignIn,
+    gitlab: createGitLabConnect({
+      url: env.AF_SCM_GITLAB_URL,
+      directory: env.GITLAB_TOKEN
+        ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
+        : null,
+      store,
+      catalogPath: null,
     }),
   }),
   ...(gitlabSignIn && {

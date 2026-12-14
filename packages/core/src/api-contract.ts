@@ -293,6 +293,24 @@ export const gitlabOAuthLoginRequestSchema = z.object({
 });
 export type GitLabOAuthLoginRequest = z.infer<typeof gitlabOAuthLoginRequestSchema>;
 
+/** Signing in with a company identity provider (OpenID Connect): see AF_OIDC_ISSUER. */
+export const oidcConfigSchema = z.object({
+  authorizationEndpoint: z.string(),
+  clientId: z.string(),
+  scope: z.string(),
+});
+export type OidcConfig = z.infer<typeof oidcConfigSchema>;
+
+export const oidcLoginRequestSchema = gitlabOAuthLoginRequestSchema.extend({
+  /** Sent to the provider with the sign-in; its ID token must carry it back. */
+  nonce: z.string().min(16).max(200),
+});
+export type OidcLoginRequest = z.infer<typeof oidcLoginRequestSchema>;
+
+/** The factory's token for someone the provider signed in; `login` is their email. */
+export const oidcLoginResponseSchema = gitlabLoginResponseSchema;
+export type OidcLoginResponse = GitLabLoginResponse;
+
 export const connectionSchema = z.object({
   provider: z.string(),
   login: z.string(),
@@ -373,6 +391,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   POST /v1/auth/gitlab          -> GitLabLoginResponse  body: { token }, a GitLab access token.
  *   GET  /v1/auth/gitlab/oauth    -> GitLabOAuthConfig    404 `signin_disabled` without an OAuth app.
  *   POST /v1/auth/gitlab/oauth    -> GitLabLoginResponse  body: GitLabOAuthLoginRequest.
+ *   GET  /v1/auth/oidc            -> OidcConfig           404 `signin_disabled` without AF_OIDC_ISSUER.
+ *   POST /v1/auth/oidc            -> OidcLoginResponse    body: OidcLoginRequest.
  * Errors: ErrorResponse with status 400, 401, 404 (also for other users' tasks), 409, 422, and
  * 429 `too_many_tasks` from POST /tasks.
  */
@@ -390,6 +410,7 @@ export const ROUTES = {
   authDevicePoll: "/auth/device/poll",
   authGitlab: "/auth/gitlab",
   authGitlabOAuth: "/auth/gitlab/oauth",
+  authOidc: "/auth/oidc",
   authLogout: "/auth/logout",
   connections: "/connections",
   connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,
