@@ -1,0 +1,94 @@
+# One container on one port: Cloud Run and the like
+
+Some platforms run one container per service, route one port to it, and give it no way to start another container. The root `Dockerfile` is the factory in that shape:
+
+- the **API** listens on `PORT` (8080) and also serves the **web app** (`AF_WEB_DIR`);
+- the **worker** runs beside it in the same container (`scripts/start.mjs` starts both and stops both);
+- a task's **sandbox is a directory** in that container and its commands are child processes of the worker (`AF_SANDBOX_PROVIDER=process`, `packages/sandbox-process`);
+- the **agent** is a CLI installed in the image (`AF_AGENT_ENGINE=cli`);
+- state is in **PostgreSQL**, outside the container, as always.
+
+Step-by-step instructions for putting this on a company's GitLab pipeline and Cloud Run, written for an agent to follow one task at a time, are in [cloud-run/](cloud-run/README.md).
+
+## What you give up
+
+With the container and Fly adapters every task gets a machine of its own, and nothing that can push or read the database is ever inside it. Here there is one machine:
+
+- **The service's container is the only boundary.** Commands get a clean environment, not the worker's, so no secret reaches them by inheritance. But the agent and the repository's own scripts run as the same user as the worker, in the same container. Code that goes looking (the worker's `/proc/<pid>/environ`, the platform's metadata server) can find the GitLab token, the database URL and the service account's credentials. Give the service a token and a service account that can do no more than the factory itself should.
+- **Tasks share the container**: its CPU and memory, `/tmp`, the home directory, the agent CLI's settings. The image sets `AF_WORKER_CONCURRENCY=1`. Raise it only with the memory to match.
+- **A restart loses what is in flight.** The filesystem is memory and goes with the instance. Tasks that were running go back in the queue and start again; repository mirrors are fetched again.
+- **The repository does not choose its environment**, as with every CLI-engine setup: whatever toolchains a repository needs have to be in the image. The default has Node.js and git.
+
+If the platform can run containers or pods for you (a VM with Podman, GKE), use those adapters instead.
+
+## What the platform has to provide
+
+| Setting               | Value                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind                  | A **service**, not a job: it listens on a port and never finishes                                                                                                                   |
+| Container port        | `8080`                                                                                                                                                                              |
+| CPU allocation        | **Always allocated** (Cloud Run: "instance-based billing", annotation `run.googleapis.com/cpu-throttling: "false"`). The worker works when no request is open; throttled, it stalls |
+| Instances             | Minimum **1**, maximum **1**. Each instance has its own worker and its own files; more than one is untested here                                                                    |
+| CPU and memory        | 2 CPUs and 4 GiB to start. The repository checkout, its dependencies and `/tmp` all count as memory                                                                                 |
+| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                                |
+| Execution environment | Second generation on Cloud Run: full Linux, which agent CLIs and toolchains expect                                                                                                  |
+| Health check          | `GET /healthz` answers `{"ok":true}`                                                                                                                                                |
+| Stop                  | `SIGTERM`, then at least 60 s: the worker hands its tasks back before it exits                                                                                                      |
+| Database              | PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY)                                                                   |
+| Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                             |
+
+## Environment
+
+The image sets the ones in the first table. The platform sets the rest; the ones marked secret belong in its secret store.
+
+Set by the image (change only with a reason):
+
+| Variable                | Value                           |
+| ----------------------- | ------------------------------- |
+| `AF_API_HOST`           | `0.0.0.0`                       |
+| `AF_AUTH_PROVIDER`      | `token`                         |
+| `AF_AGENT_ENGINE`       | `cli`                           |
+| `AF_AGENT_CLI`          | `antigravity`                   |
+| `AF_SANDBOX_PROVIDER`   | `process`                       |
+| `AF_WEB_DIR`            | `apps/web/dist`                 |
+| `AF_DATA_DIR`           | `/tmp/agent-factory`            |
+| `AF_CONFIG_PATH`        | `deploy/cloud-run/factory.yaml` |
+| `AF_WORKER_CONCURRENCY` | `1`                             |
+
+Set by the platform:
+
+| Variable                                            | Secret | Value                                                                                                                                                               |
+| --------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                      | yes    | `postgres://user:password@host:5432/database`                                                                                                                       |
+| `GITLAB_TOKEN`                                      | yes    | An access token with the `api` scope and the Developer role on the projects in the catalog. A project or group token keeps it apart from any person                 |
+| `AF_SCM_GITLAB_URL`                                 | no     | The GitLab instance, e.g. `https://gitlab.example.com`                                                                                                              |
+| `AF_BOOTSTRAP_TOKEN`                                | yes    | `<email>:<token>`. Registers that API token when the API starts, because nobody can run `pnpm admin token create` in a managed service. See below                   |
+| `AF_AGENT_ENV`                                      | no     | What the agent CLI needs to reach its model. With Google Cloud credentials: `AGY_ADC_AUTH=true,GOOGLE_CLOUD_QUOTA_PROJECT=<project>,GOOGLE_CLOUD_LOCATION=<region>` |
+| `AF_AGENT_MODEL`                                    | no     | The model the CLI is asked for. Empty: its own default                                                                                                              |
+| `AF_SCM_GIT_AUTHOR_NAME`, `AF_SCM_GIT_AUTHOR_EMAIL` | no     | Who the factory's commits are by. The container has no git identity of its own                                                                                      |
+
+Everything else in `.env.local.example` applies as it does on a laptop.
+
+## Signing in
+
+There is no sign-in provider in this shape: people paste an API token into the web app's sign-in page ("Use an API token").
+
+The first token comes from `AF_BOOTSTRAP_TOKEN`. Make one up as `af_` followed by at least 21 random letters and digits:
+
+```sh
+node -e 'console.log("af_" + require("node:crypto").randomBytes(32).toString("base64url"))'
+```
+
+Store `you@example.com:af_...` as the secret. When the API starts it registers the token for that person, creating them as an admin if the catalog does not list them. The token is stored hashed; the secret is the only copy. To replace it, change the secret and restart (the old one keeps working until it is revoked with `pnpm admin token revoke`, where the database can be reached).
+
+More people: list them under `users:` in the catalog. Each of them still needs a token, and for now the only way to make one without database access is this variable, which holds one. Per-person sign-in (OIDC) is the missing piece: see "Auth" in [gcp-migration.md](gcp-migration.md).
+
+## The catalog
+
+`deploy/cloud-run/factory.yaml`, in the deployment's own copy of the repository (start from `deploy/cloud-run/factory.example.yaml`). It is copied into the image, and the API loads it at every start. Changing who or what is in it is a commit and a deploy.
+
+## What has been run
+
+- The sandbox adapter passes the same contract suite as the container and Fly adapters (`AF_TEST_SANDBOX_PROCESS=1 pnpm --filter @af/sandbox-process test`), on macOS.
+- `scripts/start.mjs` was run against a local PostgreSQL with token auth: migrations, the bootstrap token, the web app and the API on one port, a clean stop on `SIGTERM`.
+- Not yet run: the image on Cloud Run, a task through this adapter with a real agent CLI, and the agent CLI authenticating with a service account from the metadata server.

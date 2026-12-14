@@ -1,0 +1,27 @@
+# The catalog for the single-container deployment: who may use the factory and
+# which repositories it may work on. Copy to deploy/cloud-run/factory.yaml in the
+# deployment's own copy of this repository (it is read from there: AF_CONFIG_PATH).
+# The format is the same as config/factory.example.yaml.
+version: 1
+defaults:
+  scmProvider: gitlab
+
+users:
+  # The email in AF_BOOTSTRAP_TOKEN, so the first token belongs to an admin.
+  - email: you@example.com
+    name: Your Name
+    admin: true
+
+tlas:
+  - key: ABC
+    name: My team
+    # any-user: anyone with a token may submit. members: only the emails listed.
+    submission: any-user
+    repos:
+      - name: payments-api
+        # The GitLab project path, subgroups included.
+        slug: my-group/payments-api
+        description: REST API for payments
+        # Commands run before the agent starts, and the checks a change must pass.
+        # setup: [npm ci]
+        # verify: [npm test]

@@ -45,6 +45,7 @@ import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
+import type { WebApp } from "./web";
 
 export interface AppOptions {
   store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks">;
@@ -63,6 +64,8 @@ export interface AppOptions {
    * picking projects from that. Absent: those routes answer 404.
    */
   gitlab?: GitLabConnect;
+  /** The built web app, served on this port for everything that is not the API. */
+  web?: WebApp;
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;
@@ -198,11 +201,23 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     request.log.error(error);
     return send(500, "internal", "Internal error.");
   });
-  app.setNotFoundHandler((_request, reply) =>
-    reply
+  app.setNotFoundHandler(async (request, reply) => {
+    const { web } = options;
+    const path = request.url.split("?")[0] ?? "/";
+    const isApi = path === "/v1" || path.startsWith("/v1/");
+    if (web && !isApi && (request.method === "GET" || request.method === "HEAD")) {
+      const file = await web.find(path);
+      if (file) {
+        return reply
+          .header("content-type", file.type)
+          .header("cache-control", file.cacheControl)
+          .send(file.body);
+      }
+    }
+    return reply
       .status(404)
-      .send({ error: { code: "not_found", message: "Not found." } } satisfies ErrorResponse),
-  );
+      .send({ error: { code: "not_found", message: "Not found." } } satisfies ErrorResponse);
+  });
 
   app.get("/healthz", () => ({ ok: true }));
 

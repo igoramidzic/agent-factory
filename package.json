@@ -16,6 +16,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm format:check && turbo run lint typecheck test",
+    "start": "node scripts/start.mjs",
     "dev": "node scripts/dev.mjs",
     "dev:stop": "node scripts/dev.mjs stop",
     "sandbox:build": "node scripts/dev.mjs build-image",

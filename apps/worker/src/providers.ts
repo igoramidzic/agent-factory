@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   CLI_AGENT_PRESETS,
   parseEnvList,
@@ -20,6 +21,7 @@ import {
 } from "@af/core";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createFlySandboxProvider, parseMemoryMb } from "@af/sandbox-fly";
+import { createProcessSandboxProvider } from "@af/sandbox-process";
 import { createGitScm } from "@af/scm-git";
 import { createGitHubScm } from "@af/scm-github";
 import { createGitLabScm } from "@af/scm-gitlab";
@@ -152,8 +154,22 @@ export function createSandboxProvider(
         standby: env.AF_SANDBOX_STANDBY,
       });
     }
+    case "process": {
+      if (env.AF_SANDBOX_VOLUMES) {
+        throw new Error(
+          "AF_SANDBOX_VOLUMES is for the container provider; with AF_SANDBOX_PROVIDER=process every sandbox already shares this machine's files.",
+        );
+      }
+      return createProcessSandboxProvider({
+        root: join(resolveDataDir(env), "sandboxes"),
+        env: parseEnvList(env.AF_SANDBOX_ENV, source),
+        files: parseFileList(env.AF_SANDBOX_FILES, projectRoot()),
+      });
+    }
     default:
-      throw new Error(`Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, fly.`);
+      throw new Error(
+        `Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, fly, process.`,
+      );
   }
 }
 

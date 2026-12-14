@@ -1,0 +1,47 @@
+# Deploying to Cloud Run through a company GitLab: tasks for an agent
+
+These files are instructions for a coding agent working on the company laptop. The agent does one task file at a time, in order. Background on what is being deployed is in [../cloud-run.md](../cloud-run.md); you do not need to read it to do the tasks.
+
+**Igor: start the agent with this message, changing only the task number each time:**
+
+> Read `docs/cloud-run/README.md` completely. Then do `docs/cloud-run/01-bring-the-code-into-gitlab.md` and nothing else. Follow its steps exactly, in order. Stop at the end and give me the report it asks for.
+
+## Rules for the agent
+
+Read these before every task. They are more important than finishing the task.
+
+1. **One task file per session.** Do the steps in the order written. Do not skip a step. Do not start the next task file.
+2. **Do not guess.** A value written like `<THIS>` is a placeholder. Each task says where its real value comes from. If you cannot find the real value there, STOP and ask Igor. Never invent a URL, a host name, a project name, a token or a version.
+3. **Do not improve things.** Change only the lines the task tells you to change. Do not reformat files, rename things, upgrade packages, or fix code you think is wrong. If you think something is wrong, say so in your report.
+4. **Two folders, two rules.**
+   - The **GitHub folder** is the clone of the public GitHub repository. It is read-only for you: never edit, commit or push there.
+   - The **GitLab folder** is the clone of the company GitLab repository. All your edits, commits and pushes happen there.
+5. **Company values stay in the GitLab folder.** Registry addresses, proxy addresses, certificates, project paths, tokens and people's names are private. They may be written only in files inside the GitLab folder. Never put them in the GitHub folder, in a commit message, or in a web search.
+6. **Secrets are never written in any file.** Passwords, tokens and database URLs go into GitLab CI/CD variables or the cloud secret store, and Igor does that by hand. When a task needs a secret, STOP and ask Igor to create it.
+7. **When a command fails, stop.** Copy the full error into your report. Do not try a different command unless the task tells you what to try.
+8. **End every task with the report the task asks for**, then stop.
+
+## Values used in these tasks
+
+| Name                        | Value                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `<TLA>`                     | `odi00` (three letters and two digits; some places write only `odi` or `ODI`)          |
+| `<APP>`                     | `agent-factory`                                                                        |
+| `<GITHUB_FOLDER>`           | The folder of the GitHub clone on this laptop. Ask Igor for the path                   |
+| `<GITLAB_FOLDER>`           | The folder of the GitLab clone on this laptop. Task 01 creates it                      |
+| `<GITLAB_REPO_URL>`         | The clone address of the GitLab project named `agent-factory`. Ask Igor                |
+| `<REFERENCE_FOLDER>`        | The folder of another project that already deploys to Cloud Run. Ask Igor for the path |
+| Branch in the GitHub folder | `keybank`                                                                              |
+| Branch in the GitLab folder | `main`                                                                                 |
+
+## The tasks
+
+| File                                                                 | What it does                                                         | Needs from Igor first                     |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| [01-bring-the-code-into-gitlab.md](01-bring-the-code-into-gitlab.md) | Puts this code into the GitLab project, keeping its pipeline file    | The three folder and address values above |
+| [02-dockerfile-site-values.md](02-dockerfile-site-values.md)         | Fills in the base image, certificates and proxy in the `Dockerfile`  | Nothing new                               |
+| [03-catalog.md](03-catalog.md)                                       | Writes the list of people and repositories                           | The people and the repositories           |
+| [04-collect-pipeline-facts.md](04-collect-pipeline-facts.md)         | Reads how the company pipeline deploys, and reports. Changes nothing | Nothing new                               |
+| [05-pipeline-and-service.md](05-pipeline-and-service.md)             | Writes `.gitlab-ci.yml` and the service definition                   | Igor's answers to the report from task 04 |
+| [06-first-deploy.md](06-first-deploy.md)                             | Pushes, watches the pipeline, checks the running service             | The database and the secrets must exist   |
+| [07-updating.md](07-updating.md)                                     | Brings in later changes from GitHub                                  | Nothing new                               |

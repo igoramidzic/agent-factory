@@ -22,6 +22,7 @@ COPY --chown=node:node packages/scm-git/package.json packages/scm-git/
 COPY --chown=node:node packages/scm-gitlab/package.json packages/scm-gitlab/
 COPY --chown=node:node packages/sandbox-docker/package.json packages/sandbox-docker/
 COPY --chown=node:node packages/sandbox-fly/package.json packages/sandbox-fly/
+COPY --chown=node:node packages/sandbox-process/package.json packages/sandbox-process/
 # tsx is a dev dependency, and it is what runs the services.
 RUN pnpm install --frozen-lockfile --prod=false
 

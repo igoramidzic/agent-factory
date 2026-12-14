@@ -1,0 +1,98 @@
+#!/usr/bin/env node
+// Runs the API and the worker as one program, for a deployment that is a single
+// container on a single port (docs/cloud-run.md). Elsewhere they are two services.
+//
+//   node scripts/start.mjs            both
+//   node scripts/start.mjs api        one of them
+//
+// The API starts first and applies migrations; the worker starts once it answers.
+// When either stops, the other is stopped and this exits, so the platform restarts
+// the container whole.
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const wanted = process.argv.slice(2);
+const roles = wanted.length > 0 ? wanted : ["api", "worker"];
+for (const role of roles) {
+  if (role !== "api" && role !== "worker") {
+    console.error(`Unknown program "${role}". Known: api, worker.`);
+    process.exit(2);
+  }
+}
+
+// A platform that picks the port says so in PORT.
+const env = { ...process.env };
+if (!env.AF_API_PORT && env.PORT) env.AF_API_PORT = env.PORT;
+const port = env.AF_API_PORT ?? "8080";
+
+const children = new Map();
+let stopping = false;
+
+function stop(code) {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children.values()) child.kill("SIGTERM");
+  // The worker hands its tasks back before it exits; give it the time, then leave.
+  const timer = setTimeout(() => {
+    for (const child of children.values()) child.kill("SIGKILL");
+    process.exit(code);
+  }, 50_000);
+  timer.unref();
+  const check = setInterval(() => {
+    if (children.size === 0) {
+      clearInterval(check);
+      process.exit(code);
+    }
+  }, 100);
+}
+
+function start(role) {
+  const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
+    cwd: join(root, "apps", role),
+    env,
+    stdio: "inherit",
+  });
+  children.set(role, child);
+  child.on("exit", (code, signal) => {
+    children.delete(role);
+    if (!stopping) {
+      console.error(`The ${role} stopped (${signal ?? `exit code ${code}`}); stopping.`);
+      stop(code === 0 || code === null ? 1 : code);
+    }
+  });
+  child.on("error", (error) => {
+    console.error(`Could not start the ${role}: ${error.message}`);
+    children.delete(role);
+    stop(1);
+  });
+}
+
+async function apiAnswers() {
+  for (let attempt = 0; attempt < 300 && !stopping; attempt++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/healthz`);
+      if (response.ok) return true;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return false;
+}
+
+process.on("SIGTERM", () => stop(0));
+process.on("SIGINT", () => stop(0));
+
+if (roles.includes("api")) start("api");
+if (roles.includes("worker")) {
+  if (roles.includes("api") && !(await apiAnswers())) {
+    if (!stopping) {
+      console.error("The API did not answer on /healthz within five minutes; stopping.");
+      stop(1);
+    }
+  } else if (!stopping) {
+    start("worker");
+  }
+}

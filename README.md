@@ -53,25 +53,26 @@ To let other people use a deployment without you adding each one by hand (sign i
 
 ## Repository layout
 
-| Path                      | What it is                                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/api`                | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                   |
-| `apps/worker`             | Claims tasks from PostgreSQL and runs the pipeline. The only place that wires adapters to ports, including model providers.     |
-| `apps/cli`                | The `af` command line client.                                                                                                   |
-| `apps/mcp-server`         | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                                |
-| `apps/web`                | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by a Cloudflare Worker.                 |
-| `packages/core`           | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline. |
-| `packages/db`             | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                      |
-| `packages/client`         | Typed client for the public API, shared by the CLI and the MCP server.                                                          |
-| `packages/scm-github`     | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                      |
-| `packages/scm-git`        | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                            |
-| `packages/scm-gitlab`     | SCM port on GitLab: git for the code, the API for merge requests, one access token. Also what the token can reach.              |
-| `packages/sandbox-docker` | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                            |
-| `packages/sandbox-fly`    | Sandbox port on Fly Machines: one microVM per sandbox, through the Machines API.                                                |
-| `config/`                 | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                |
-| `deploy/docker/`          | One Dockerfile with `api`, `worker` and `worker-docker` targets. `fly.toml` at the root deploys it to Fly.io.                   |
-| `deploy/sandbox/`         | The sandbox image for the agent CLI engine: a base image plus the CLI, and extra root certificates.                             |
-| `scripts/dev.mjs`         | `pnpm dev`: PostgreSQL, the sandbox image, API, worker and web app in one terminal. `pnpm dev:stop`, `pnpm sandbox:build`.      |
+| Path                       | What it is                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`                 | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                                     |
+| `apps/worker`              | Claims tasks from PostgreSQL and runs the pipeline. The only place that wires adapters to ports, including model providers.                       |
+| `apps/cli`                 | The `af` command line client.                                                                                                                     |
+| `apps/mcp-server`          | A stdio MCP server, usable from Claude Code and other MCP hosts.                                                                                  |
+| `apps/web`                 | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by a Cloudflare Worker.                                   |
+| `packages/core`            | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline.                   |
+| `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                                        |
+| `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                                            |
+| `packages/scm-github`      | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                                        |
+| `packages/scm-git`         | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                                              |
+| `packages/scm-gitlab`      | SCM port on GitLab: git for the code, the API for merge requests, one access token. Also what the token can reach.                                |
+| `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                                              |
+| `packages/sandbox-fly`     | Sandbox port on Fly Machines: one microVM per sandbox, through the Machines API.                                                                  |
+| `packages/sandbox-process` | Sandbox port without a container runtime: directories and child processes in the worker's own container ([docs/cloud-run.md](docs/cloud-run.md)). |
+| `config/`                  | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                                  |
+| `deploy/docker/`           | One Dockerfile with `api`, `worker` and `worker-docker` targets. `fly.toml` at the root deploys it to Fly.io.                                     |
+| `deploy/sandbox/`          | The sandbox image for the agent CLI engine: a base image plus the CLI, and extra root certificates.                                               |
+| `scripts/dev.mjs`          | `pnpm dev`: PostgreSQL, the sandbox image, API, worker and web app in one terminal. `pnpm dev:stop`, `pnpm sandbox:build`.                        |
 
 ## Local setup
 

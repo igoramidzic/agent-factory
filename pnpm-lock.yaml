@@ -351,6 +351,9 @@ importers:
       '@af/sandbox-fly':
         specifier: workspace:*
         version: link:../../packages/sandbox-fly
+      '@af/sandbox-process':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-process
       '@af/scm-git':
         specifier: workspace:*
         version: link:../../packages/scm-git
@@ -437,6 +440,15 @@ importers:
       '@af/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/sandbox-process:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
+      '@af/sandbox-docker':
+        specifier: workspace:*
+        version: link:../sandbox-docker
 
   packages/scm-git:
     dependencies:

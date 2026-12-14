@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { userInfo } from "node:os";
-import { loadDotEnv, loadEnv, resolveConfigPath } from "@af/core";
+import { resolve } from "node:path";
+import { loadDotEnv, loadEnv, projectRoot, resolveConfigPath } from "@af/core";
 import { PgStore, createPool, migrate } from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { readGitIdentity } from "@af/scm-git";
@@ -9,10 +10,11 @@ import { createGitHubAccountProvider } from "@af/scm-github";
 import { createGitLabDirectory } from "@af/scm-gitlab";
 import { createAccounts, parseAllowList, type Accounts } from "./accounts";
 import { buildApp } from "./app";
-import { createAuthProvider, type LocalIdentity } from "./auth";
+import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
 import { syncCatalogFile } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createSecretBox } from "./secrets";
+import { createWebApp } from "./web";
 
 loadDotEnv();
 const env = loadEnv();
@@ -96,6 +98,7 @@ const app = await buildApp({
       catalogPath: env.AF_CONFIG_PATH,
     }),
   }),
+  ...(env.AF_WEB_DIR && { web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR)) }),
   logLevel: env.LOG_LEVEL,
 });
 
@@ -135,6 +138,37 @@ if (env.AF_AUTO_MIGRATE) {
     }
   } catch {
     // Not every file system can be watched; the catalog is then read at start only.
+  }
+}
+
+// Where nobody can run `admin token create` (a managed service with no shell), the
+// first token comes from the platform's secret store: `email:af_...`. The person is
+// made an admin if the catalog does not know them; the token is registered once.
+if (env.AF_BOOTSTRAP_TOKEN) {
+  const separator = env.AF_BOOTSTRAP_TOKEN.indexOf(":");
+  const email = env.AF_BOOTSTRAP_TOKEN.slice(0, separator).trim();
+  const token = env.AF_BOOTSTRAP_TOKEN.slice(separator + 1).trim();
+  if (
+    separator < 1 ||
+    !email.includes("@") ||
+    !token.startsWith(TOKEN_PREFIX) ||
+    token.length < 24
+  ) {
+    throw new Error(
+      `AF_BOOTSTRAP_TOKEN must be <email>:<token>, the token starting with "${TOKEN_PREFIX}" and at least 24 characters long.`,
+    );
+  }
+  if (!(await store.findUserByTokenHash(hashToken(token)))) {
+    const user =
+      (await store.findUserByEmail(email)) ??
+      (await store.upsertUser({
+        email,
+        displayName: email.split("@")[0] ?? email,
+        isAdmin: true,
+        scmLogins: {},
+      }));
+    await store.createApiToken({ userId: user.id, name: "bootstrap", tokenHash: hashToken(token) });
+    app.log.info({ user: user.email }, "registered the bootstrap token");
   }
 }
 if (local) app.log.info({ user: local.email }, "local auth: every request is this user");

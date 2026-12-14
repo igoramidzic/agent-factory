@@ -6,3 +6,5 @@
 .env.*
 config/factory.yaml
 docs
+.agent-factory
+deploy/sandbox/certs

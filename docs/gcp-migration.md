@@ -2,6 +2,8 @@
 
 Production will run on GCP with Gemini as the model. Infrastructure, secrets and environment variables will be defined in a separate `gcp-resources` repository. This document lists what changes, what that repository has to provide, and what stays as it is. Nothing here is built yet.
 
+A smaller shape that needs none of the new adapters below, the whole factory as one Cloud Run service with tasks running inside its own container, is in [cloud-run.md](cloud-run.md). It trades away the per-task isolation this document is about.
+
 ## Principles already followed
 
 - **All configuration goes through one layer.** `packages/core/src/config.ts` parses the environment and loads the catalog file. No other application code reads `process.env`.

@@ -159,10 +159,21 @@ export const envSchema = z.object({
    * machine only).
    */
   AF_AUTH_PROVIDER: z.string().default("token"),
+  /**
+   * `<email>:<token>`: registers that API token for that person when the API
+   * starts, for a deployment where nobody can run `admin token create`. The token
+   * is `af_` and at least 21 more characters; keep it in the platform's secrets.
+   */
+  AF_BOOTSTRAP_TOKEN: z.string().optional(),
   /** Who the local user is. Default: this machine's `git config user.email` / `user.name`. */
   AF_LOCAL_USER_EMAIL: z.string().optional(),
   AF_LOCAL_USER_NAME: z.string().optional(),
-  /** `docker`: containers on this machine, through AF_SANDBOX_RUNTIME. `fly`: Fly Machines. */
+  /**
+   * `docker`: containers on this machine, through AF_SANDBOX_RUNTIME. `fly`: Fly
+   * Machines. `process`: directories and child processes on the worker's own
+   * machine, for a worker that is itself in a disposable container and cannot
+   * start another (docs/cloud-run.md); that container is then the only boundary.
+   */
   AF_SANDBOX_PROVIDER: z.string().default("docker"),
 
   // SCM: GitHub
@@ -340,6 +351,12 @@ export const envSchema = z.object({
    */
   AF_VERIFY_PARALLEL: flag(false),
   AF_BRANCH_PREFIX: z.string().default("agent-factory/"),
+
+  /**
+   * A directory with the built web app (`pnpm --filter @af/web build`). When set,
+   * the API serves it on its own port, so one service is the whole factory.
+   */
+  AF_WEB_DIR: z.string().optional(),
 
   /** Apply pending migrations and sync the catalog file when the API starts. */
   AF_AUTO_MIGRATE: flag(true),

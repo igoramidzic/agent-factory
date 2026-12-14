@@ -15,8 +15,10 @@ import { shellQuote, tail } from "./shell";
 const PATCH_FILE = ".git/agent-factory.patch";
 const PROGRESS_PATCH_FILE = ".git/agent-factory.progress.patch";
 const SCRATCH_INDEX = ".git/agent-factory.index";
-// Outside the (still empty) work directory, which the clone must find empty.
-const BUNDLE_FILE = "/tmp/agent-factory-clone.bundle";
+// Outside the (still empty) work directory, which the clone must find empty. Named
+// after the sandbox: sandboxes that are directories on one machine share /tmp.
+const bundleFile = (sandbox: Sandbox): string =>
+  `/tmp/agent-factory-clone-${sandbox.id.replace(/[^A-Za-z0-9_.-]/g, "_")}.bundle`;
 export const MAX_PATCH_BYTES = 20 * 1024 * 1024;
 
 export class WorkspaceError extends Error {
@@ -59,9 +61,10 @@ export async function cloneRepository(
     // code host nor a credential for it. The remote is renamed to the real URL
     // afterwards, for anything that reads it; nothing here can fetch from it.
     const bundle = await access.bundle();
-    await sandbox.writeFile(BUNDLE_FILE, bundle);
+    const file = bundleFile(sandbox);
+    await sandbox.writeFile(file, bundle);
     clone = await sandbox.exec(
-      `git clone --quiet --no-tags ${BUNDLE_FILE} . && git remote set-url origin ${shellQuote(access.url)}; status=$?; rm -f ${BUNDLE_FILE}; exit $status`,
+      `git clone --quiet --no-tags ${file} . && git remote set-url origin ${shellQuote(access.url)}; status=$?; rm -f ${file}; exit $status`,
       { env, timeoutMs: 15 * 60_000 },
     );
   } else {
