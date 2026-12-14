@@ -40,7 +40,7 @@ Under `## 3. Terraform`, paste the output of:
 ls <RESOURCES_FOLDER>/terraform <RESOURCES_FOLDER>/terraform/environments <RESOURCES_FOLDER>/terraform/modules
 ```
 
-Then paste the whole content of each of these files from `<RESOURCES_FOLDER>/terraform`, with its name above it: `services.tf`, `db.tf`, `secrets.tf`, `locals.tf`, `orchestrator.tf`, `orchestrator_variables.tf`, `artifact_registry.tf`.
+Then paste the whole content of each of these files from `<RESOURCES_FOLDER>/terraform`, with its name above it: `services.tf`, `db.tf`, `secrets.tf`, `locals.tf`, the `.tf` file of one existing service that uses the database (ask Igor which) and its `_variables.tf` file, `artifact_registry.tf`.
 
 - If a value looks like a password or a token (a long random string that is not a name), replace it with `<REDACTED>` in your notes.
 

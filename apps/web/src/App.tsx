@@ -9,7 +9,14 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
-import { clientsFor, readToken, SessionContext, writeToken, type Session } from "@/lib/session";
+import {
+  API_BASE_URL,
+  clientsFor,
+  readToken,
+  SessionContext,
+  writeToken,
+  type Session,
+} from "@/lib/session";
 import { THEMES } from "@/lib/theme";
 import { ContainersPage } from "@/pages/containers";
 import { FloorPage } from "@/pages/floor";
@@ -92,7 +99,7 @@ function Signed({
 
   return (
     <SessionContext.Provider value={session}>
-      <BrowserRouter>
+      <BrowserRouter basename={API_BASE_URL || "/"}>
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<FloorPage />} />

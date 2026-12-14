@@ -8,6 +8,8 @@ import { defineConfig } from "vite";
 const api = process.env.AF_API_URL ?? "http://127.0.0.1:8080";
 
 export default defineConfig({
+  // Relative, so one build works under any path: the page's <base> says which.
+  base: "./",
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   server: {

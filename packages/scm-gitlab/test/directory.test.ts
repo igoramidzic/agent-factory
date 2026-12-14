@@ -39,12 +39,19 @@ const payload = (path: string, project: number | null, group: number | null, ext
 describe("the GitLab directory", () => {
   it("says whose token it is and what scopes it has", async () => {
     const gitlab = directory({
-      "/api/v4/user": { json: { username: "igor", name: "Igor A" } },
+      "/api/v4/user": {
+        json: { id: 7, username: "igor", name: "Igor A", email: "igor@example.test" },
+      },
       "/api/v4/personal_access_tokens/self": {
         json: { name: "factory", scopes: ["api"], expires_at: "2027-01-01" },
       },
     });
-    expect(await gitlab.whoami()).toEqual({ login: "igor", name: "Igor A" });
+    expect(await gitlab.whoami()).toEqual({
+      id: "7",
+      login: "igor",
+      name: "Igor A",
+      email: "igor@example.test",
+    });
     expect(await gitlab.tokenInfo()).toEqual({
       name: "factory",
       scopes: ["api"],

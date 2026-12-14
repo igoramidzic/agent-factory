@@ -2,6 +2,8 @@
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
+> **Optional.** With GitLab sign-in (task 06 turns it on) people sign in and pick their own projects, and the service starts without this file. Do this task only if Igor asks for a fixed list of people and repositories.
+
 ## Goal
 
 Create the file `deploy/cloud-run/factory.yaml` in `<GITLAB_FOLDER>`. It lists who may use the factory and which GitLab repositories it may work on. The service reads it when it starts.

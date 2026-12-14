@@ -11,7 +11,7 @@
 
 import { parseArgs } from "node:util";
 import { loadDotEnv, loadEnv } from "@af/core";
-import { PgStore, createPool, migrate } from "@af/db";
+import { PgStore, createPool, poolOptions, migrate } from "@af/db";
 import { generateToken, hashToken } from "./auth";
 import { syncCatalogFile } from "./bootstrap";
 
@@ -36,7 +36,7 @@ const { positionals, values } = parseArgs({
   },
 });
 
-const pool = createPool(env.DATABASE_URL, { auth: env.AF_DB_AUTH, schema: env.AF_DB_SCHEMA });
+const pool = createPool(env.DATABASE_URL, poolOptions(env));
 const store = new PgStore(pool);
 
 async function userByEmail(email: string | undefined) {

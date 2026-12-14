@@ -7,8 +7,12 @@
 import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
 
 export interface GitLabAccount {
+  /** GitLab's own id for the account: it stays when the username changes. */
+  id: string;
   login: string;
   name: string;
+  /** Null when GitLab does not share it with this token. */
+  email: string | null;
 }
 
 export interface GitLabTokenInfo {
@@ -92,12 +96,18 @@ export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirector
     url: api.instance,
 
     async whoami() {
-      const user = await api.request<{ username: string; name?: string }>(
-        "could not say whose token this is",
-        "GET",
-        "/user",
-      );
-      return { login: user.username, name: user.name ?? user.username };
+      const user = await api.request<{
+        id?: number;
+        username: string;
+        name?: string;
+        email?: string | null;
+      }>("could not say whose token this is", "GET", "/user");
+      return {
+        id: String(user.id ?? user.username),
+        login: user.username,
+        name: user.name ?? user.username,
+        email: user.email || null,
+      };
     },
 
     async tokenInfo() {

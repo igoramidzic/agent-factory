@@ -11,6 +11,7 @@ import {
   devicePollRequestSchema,
   eventsQuerySchema,
   listTasksQuerySchema,
+  gitlabLoginRequestSchema,
   gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
@@ -23,6 +24,7 @@ import {
   type ErrorResponse,
   type EscalationDetails,
   type EventsResponse,
+  type GitLabLoginResponse,
   type GitLabStatusResponse,
   type InputAnswer,
   type InputRequest,
@@ -41,6 +43,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Accounts } from "./accounts";
 import type { GitLabConnect } from "./gitlab";
+import type { GitLabSignIn } from "./gitlab-signin";
 import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
@@ -64,6 +67,8 @@ export interface AppOptions {
    * picking projects from that. Absent: those routes answer 404.
    */
   gitlab?: GitLabConnect;
+  /** Signing in with a GitLab access token of one's own. */
+  gitlabSignIn?: GitLabSignIn;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
   logLevel?: string;
@@ -568,6 +573,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
         }
         return accounts.startLogin();
+      });
+
+      open.post("/auth/gitlab", async (request): Promise<GitLabLoginResponse> => {
+        if (!options.gitlabSignIn) throw signinDisabled();
+        if (!loginStarts.take(request.ip)) {
+          throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
+        }
+        const body = parse(gitlabLoginRequestSchema, request.body);
+        return options.gitlabSignIn.signIn(body.token.trim());
       });
 
       open.post("/auth/device/poll", async (request) => {

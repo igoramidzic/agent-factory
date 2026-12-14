@@ -20,8 +20,13 @@ import { HttpError } from "./errors";
 export interface GitLabConnectOptions {
   /** The instance, for saying where the factory looks even when it has no token. */
   url: string;
-  /** Null: GITLAB_TOKEN is not set. */
-  directory: GitLabDirectory | null;
+  /**
+   * GitLab as the factory's one token sees it (null: GITLAB_TOKEN is not set), or,
+   * where each person signs in with their own token, as that person's does.
+   */
+  directory: GitLabDirectory | null | ((userId: string) => Promise<GitLabDirectory | null>);
+  /** What to tell someone for whom there is no token. Default: how to set GITLAB_TOKEN. */
+  missingToken?: string;
   store: Pick<DirectoryStore, "listCatalogForUser"> & Pick<AccountStore, "syncWorkspace">;
   /** The catalog file in use, if any. */
   catalogPath: string | null;
@@ -76,10 +81,13 @@ function explain(error: unknown): string {
 }
 
 export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnect {
-  const { directory, store } = options;
+  const { store } = options;
+  const directoryFor = async (userId: string): Promise<GitLabDirectory | null> =>
+    typeof options.directory === "function" ? options.directory(userId) : options.directory;
 
   return {
     async status(userId, search) {
+      const directory = await directoryFor(userId);
       const catalog = await store.listCatalogForUser(userId);
       const repos = catalog.flatMap((tla) =>
         tla.repos.map((repo) => ({
@@ -112,12 +120,14 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
 
       if (!directory) {
         result.problem =
+          options.missingToken ??
           "GITLAB_TOKEN is not set. Put an access token with the api scope in .env as GITLAB_TOKEN, then restart `pnpm dev`.";
         return result;
       }
 
       try {
-        result.account = await directory.whoami();
+        const { login, name } = await directory.whoami();
+        result.account = { login, name };
       } catch (error) {
         // A fine-grained token is given permissions one by one, and reading its own
         // user is one of them. Nothing the factory does needs it: carry on.
@@ -169,6 +179,7 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
     },
 
     async setRepo(userId, slug, added) {
+      const directory = await directoryFor(userId);
       const catalog = await store.listCatalogForUser(userId);
       const current = (catalog.find(isWorkspace)?.repos ?? []).map((repo) => ({
         slug: repo.slug,

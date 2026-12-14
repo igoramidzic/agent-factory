@@ -1,4 +1,11 @@
 export { PgStore, type PgStoreOptions } from "./store";
 export { syncCatalog, type SyncResult } from "./catalog-sync";
+export { resolveSecretKey } from "./secret-key";
 export { migrate, defaultMigrationsDir } from "./migrate";
-export { createPool, gcpAccessToken, parseDatabaseUrl, type PoolOptions } from "./pool";
+export {
+  createPool,
+  poolOptions,
+  gcpAccessToken,
+  parseDatabaseUrl,
+  type PoolOptions,
+} from "./pool";

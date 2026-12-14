@@ -36,8 +36,24 @@ export interface WebApp {
   find(urlPath: string): Promise<WebFile | null>;
 }
 
-export function createWebApp(dir: string): WebApp {
+/** `agent-factory`, `/agent-factory` or `/agent-factory/` -> `/agent-factory/`. */
+export function normalizeBasePath(path: string | undefined): string {
+  const parts = (path ?? "").split("/").filter(Boolean);
+  if (parts.some((part) => !/^[A-Za-z0-9._~-]+$/.test(part))) {
+    throw new Error(`"${path}" is not a usable base path: letters, digits, "-", "_", "." and "/".`);
+  }
+  return parts.length > 0 ? `/${parts.join("/")}/` : "/";
+}
+
+/**
+ * `basePath`: the path the app is reached under when something in front of the
+ * API gives it a prefix and strips it again (a load balancer path rule). The
+ * requests arriving here have no prefix; the page is told about it, so that its
+ * links, its files and its API calls carry it.
+ */
+export function createWebApp(dir: string, basePath?: string): WebApp {
   const root = resolve(dir);
+  const base = normalizeBasePath(basePath);
   let realRoot: Promise<string> | undefined;
 
   const read = async (relative: string): Promise<WebFile | null> => {
@@ -77,7 +93,16 @@ export function createWebApp(dir: string): WebApp {
       // A missing file with an extension is a missing file; anything else is a
       // route of the single-page app, which the page itself resolves.
       if (extname(decoded)) return null;
-      return read("index.html");
+      const page = await read("index.html");
+      if (!page || base === "/") return page;
+      return {
+        ...page,
+        body: Buffer.from(
+          page.body
+            .toString("utf8")
+            .replace(/<base href="[^"]*"\s*\/?>/, `<base href="${base}" />`),
+        ),
+      };
     },
   };
 }

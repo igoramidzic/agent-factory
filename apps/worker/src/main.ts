@@ -1,7 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
-import { errorMessage, loadDotEnv, loadEnv, runTask, type PipelineDeps } from "@af/core";
-import { PgStore, createPool } from "@af/db";
+import { createHash } from "node:crypto";
+import {
+  createSecretBox,
+  errorMessage,
+  loadDotEnv,
+  loadEnv,
+  runTask,
+  type PipelineDeps,
+  type ScmRegistry,
+} from "@af/core";
+import { PgStore, createPool, poolOptions, resolveSecretKey } from "@af/db";
 import pino from "pino";
 import { createModelRegistry } from "./models";
 import {
@@ -16,7 +25,7 @@ import { Worker } from "./worker";
 loadDotEnv();
 const env = loadEnv();
 const log = pino({ level: env.LOG_LEVEL });
-const pool = createPool(env.DATABASE_URL, { auth: env.AF_DB_AUTH, schema: env.AF_DB_SCHEMA });
+const pool = createPool(env.DATABASE_URL, poolOptions(env));
 const store = new PgStore(pool);
 const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
 const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);
@@ -39,9 +48,43 @@ const deps: PipelineDeps = {
   config: pipelineConfig(env),
 };
 
+/**
+ * With GitLab sign-in, a task runs with its requester's own GitLab token: the
+ * factory has none. One registry per token, so repository mirrors and API clients
+ * are reused from task to task.
+ */
+const personal = new Map<string, ScmRegistry>();
+async function depsFor(taskId: string): Promise<PipelineDeps> {
+  if (!env.AF_GITLAB_SIGNIN || env.GITLAB_TOKEN) return deps;
+  const task = await store.getTask(taskId);
+  const account = task ? await store.getScmAccountForUser(task.requesterId, "gitlab") : null;
+  let token: string | undefined;
+  if (account?.credentials) {
+    const { key } = await resolveSecretKey(pool, env.AF_SECRET_KEY);
+    const opened = createSecretBox(key).open(account.credentials);
+    try {
+      const parsed = opened ? (JSON.parse(opened) as { accessToken?: unknown }) : {};
+      if (typeof parsed.accessToken === "string") token = parsed.accessToken;
+    } catch {
+      // Not something this factory stored; the task says so below.
+    }
+  }
+  const cacheKey = token ? createHash("sha256").update(token).digest("hex") : "none";
+  let scm = personal.get(cacheKey);
+  if (!scm) {
+    scm = createScmRegistry(env, {
+      ...(token && { gitlabToken: token }),
+      gitlabMissing:
+        "The person who asked for this task has no GitLab token stored here. They sign in again with a GitLab access token (api scope), then retry the task.",
+    });
+    personal.set(cacheKey, scm);
+  }
+  return { ...deps, scm };
+}
+
 const worker = new Worker({
   store,
-  run: (taskId, signal) => runTask(deps, taskId, { signal }),
+  run: async (taskId, signal) => runTask(await depsFor(taskId), taskId, { signal }),
   workerId,
   concurrency: env.AF_WORKER_CONCURRENCY,
   leaseMs: env.AF_WORKER_LEASE_SECONDS * 1000,

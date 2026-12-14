@@ -3,7 +3,7 @@ import { watch } from "node:fs";
 import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import { loadDotEnv, loadEnv, projectRoot, resolveConfigPath } from "@af/core";
-import { PgStore, createPool, migrate } from "@af/db";
+import { PgStore, createPool, poolOptions, migrate, resolveSecretKey } from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitHubAccountProvider } from "@af/scm-github";
@@ -13,12 +13,13 @@ import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
 import { syncCatalogFile } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
+import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createSecretBox } from "./secrets";
 import { createWebApp } from "./web";
 
 loadDotEnv();
 const env = loadEnv();
-const pool = createPool(env.DATABASE_URL, { auth: env.AF_DB_AUTH, schema: env.AF_DB_SCHEMA });
+const pool = createPool(env.DATABASE_URL, poolOptions(env));
 const store = new PgStore(pool);
 
 // Self-service sign-in is on when a GitHub App's client id is configured.
@@ -71,6 +72,23 @@ const containers =
   env.AF_SANDBOX_PROVIDER === "docker" &&
   spawnSync(env.AF_SANDBOX_RUNTIME, ["--version"], { stdio: "ignore" }).status === 0;
 
+// Each person's own GitLab token instead of one for the factory. The key their
+// tokens are sealed under may live in the database, so the schema comes first.
+let gitlabSignIn: GitLabSignIn | undefined;
+let secretKeySource: "configured" | "database" | undefined;
+if (env.AF_GITLAB_SIGNIN) {
+  if (local) throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
+  if (env.AF_AUTO_MIGRATE) await migrate(pool);
+  const secret = await resolveSecretKey(pool, env.AF_SECRET_KEY);
+  secretKeySource = secret.source;
+  gitlabSignIn = createGitLabSignIn({
+    url: env.AF_SCM_GITLAB_URL,
+    store,
+    secrets: createSecretBox(secret.key),
+    signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+  });
+}
+
 const app = await buildApp({
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
@@ -98,7 +116,20 @@ const app = await buildApp({
       catalogPath: env.AF_CONFIG_PATH,
     }),
   }),
-  ...(env.AF_WEB_DIR && { web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR)) }),
+  ...(gitlabSignIn && {
+    gitlabSignIn,
+    gitlab: createGitLabConnect({
+      url: env.AF_SCM_GITLAB_URL,
+      directory: (userId) => gitlabSignIn.directoryForUser(userId),
+      missingToken:
+        "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.",
+      store,
+      catalogPath: null,
+    }),
+  }),
+  ...(env.AF_WEB_DIR && {
+    web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
+  }),
   logLevel: env.LOG_LEVEL,
 });
 
@@ -170,6 +201,11 @@ if (env.AF_BOOTSTRAP_TOKEN) {
     await store.createApiToken({ userId: user.id, name: "bootstrap", tokenHash: hashToken(token) });
     app.log.info({ user: user.email }, "registered the bootstrap token");
   }
+}
+if (secretKeySource === "database") {
+  app.log.warn(
+    "AF_SECRET_KEY is not set: people's GitLab tokens are encrypted under a key kept in this database, so they are only as private as the database is.",
+  );
 }
 if (local) app.log.info({ user: local.email }, "local auth: every request is this user");
 

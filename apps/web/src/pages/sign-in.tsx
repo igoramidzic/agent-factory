@@ -102,8 +102,11 @@ export function SignIn({
     setChecking(true);
     setError(null);
     try {
-      await createClient({ baseUrl: API_BASE_URL, token: value }).me();
-      onToken(value);
+      // Anything that is not one of the factory's own tokens is a GitLab access
+      // token, which a factory with GitLab sign-in exchanges for one.
+      const apiToken = value.startsWith("af_") ? value : (await account.gitlabLogin(value)).token;
+      await createClient({ baseUrl: API_BASE_URL, token: apiToken }).me();
+      onToken(apiToken);
     } catch (cause) {
       setError(
         cause instanceof ApiError && cause.status === 401
@@ -123,7 +126,7 @@ export function SignIn({
         aria-label="API token"
         autoComplete="off"
         autoFocus={showToken}
-        placeholder="API token"
+        placeholder="API token or GitLab access token"
         value={token}
         onChange={(event) => setToken(event.target.value)}
       />
@@ -200,7 +203,7 @@ export function SignIn({
                 className="text-muted-foreground"
                 onClick={() => setShowToken(true)}
               >
-                Use an API token
+                Use an API or GitLab token
               </Button>
             )}
           </div>

@@ -71,6 +71,24 @@ describe("database connections", () => {
     expect(() => createPool("postgres://af@localhost/db", { schema: "Public" })).toThrow();
   });
 
+  it("takes the parts one by one only where there is no password to carry", () => {
+    expect(() => createPool("postgres://af:af@localhost/db", { host: "/cloudsql/p:r:i" })).toThrow(
+      /AF_DB_AUTH=gcp-iam/,
+    );
+    const pool = createPool("postgres://af:af@localhost:5432/agent_factory", {
+      auth: "gcp-iam",
+      host: "/cloudsql/p:r:i",
+      user: "factory@p.iam",
+      database: "shared",
+      fetch: () => Promise.reject(new Error("not asked")),
+    });
+    expect(pool.options).toMatchObject({
+      host: "/cloudsql/p:r:i",
+      user: "factory@p.iam",
+      database: "shared",
+    });
+  });
+
   it.skipIf(!testDatabaseUrl)(
     "keeps its tables in a schema of its own, creating it on first migration",
     async () => {

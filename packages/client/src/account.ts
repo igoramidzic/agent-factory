@@ -11,11 +11,13 @@ import {
   connectionsResponseSchema,
   deviceLoginResponseSchema,
   devicePollResponseSchema,
+  gitlabLoginResponseSchema,
   okResponseSchema,
   type ConnectionDto,
   type ConnectionsResponse,
   type DeviceLoginResponse,
   type DevicePollResponse,
+  type GitLabLoginResponse,
 } from "@af/core/api-contract";
 import { toApiError } from "./client";
 import { ApiError, isAbortError } from "./errors";
@@ -33,6 +35,8 @@ export interface AccountClient {
   /** `pending` until they have; then the API token, once. */
   pollLogin(deviceCode: string): Promise<DevicePollResponse>;
   connections(): Promise<ConnectionsResponse>;
+  /** Exchanges a GitLab access token for an Agent Factory one: see AF_GITLAB_SIGNIN. */
+  gitlabLogin(gitlabToken: string): Promise<GitLabLoginResponse>;
   /** Re-reads which repositories the person has given the factory. */
   syncConnection(provider: string): Promise<ConnectionDto>;
   /** Revokes the token this client was created with. */
@@ -81,6 +85,8 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
     startLogin: () => call("POST", ROUTES.authDevice, deviceLoginResponseSchema),
     pollLogin: (deviceCode) =>
       call("POST", ROUTES.authDevicePoll, devicePollResponseSchema, { deviceCode }),
+    gitlabLogin: (gitlabToken) =>
+      call("POST", ROUTES.authGitlab, gitlabLoginResponseSchema, { token: gitlabToken }),
     connections: () => call("GET", ROUTES.connections, connectionsResponseSchema),
     syncConnection: (provider) => call("POST", ROUTES.connectionSync(provider), connectionSchema),
     logout: async () => {

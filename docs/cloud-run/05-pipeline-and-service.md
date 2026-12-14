@@ -2,103 +2,92 @@
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
-> **Not final.** The Cloud Run service itself (its CPU, memory, environment variables, secrets, database) is not defined in this repository: it is created with Terraform in the company's `gcp-resources` repository. That is [task 06](06-cloud-resources.md). This task only writes the pipeline file.
->
-> The reference project for this task must be one that deploys with the same shared pipeline this GitLab group uses. A project from another group may use a different one. Ask Igor which project to use as `<REFERENCE_FOLDER>` for this task.
->
-> Do not start until Igor says: "Task 05 is confirmed." If he gives you different steps for Part B, his steps win.
+> **One value in this task is a best guess:** the word `service` in step 2. Step 3 checks it. If step 3 shows a different word, use the word step 3 shows and say so in your report.
 
 ## Goal
 
-After this task the GitLab project's pipeline builds the image from the root `Dockerfile` and deploys it to the Cloud Run **service** that Terraform created. Part A lists what that service must have; it is here so that you can check it, not so that you set it.
-
-## Part A: what the deployed service must have
-
-These are set in the `gcp-resources` repository, not here. Do not try to set them in this task.
-
-| #   | Setting               | Required value                                                                                    |
-| --- | --------------------- | ------------------------------------------------------------------------------------------------- |
-| A1  | Kind                  | A Cloud Run **service**. Not a job                                                                |
-| A2  | Dockerfile            | The file `Dockerfile` at the top of the repository                                                |
-| A3  | Container port        | `8080`                                                                                            |
-| A4  | CPU allocation        | Always allocated. In a service YAML: annotation `run.googleapis.com/cpu-throttling: "false"`      |
-| A5  | Minimum instances     | `1`. In a service YAML: annotation `autoscaling.knative.dev/minScale: "1"`                        |
-| A6  | Maximum instances     | `1`. In a service YAML: annotation `autoscaling.knative.dev/maxScale: "1"`                        |
-| A7  | CPU                   | `2`                                                                                               |
-| A8  | Memory                | `4Gi`                                                                                             |
-| A9  | Request timeout       | `3600` seconds                                                                                    |
-| A10 | Execution environment | Second generation. In a service YAML: annotation `run.googleapis.com/execution-environment: gen2` |
-| A11 | Startup check         | HTTP `GET /healthz` on port `8080`                                                                |
-
-Environment variables and secrets are set in task 06, not here.
-
-## Part B: procedure when the reference project's pipeline is used
+After this task the GitLab project's pipeline builds the image from the root `Dockerfile` and deploys it to the Cloud Run **service** named `agent-factory`. That service is created by Terraform in another repository ([task 06](06-cloud-resources.md)); this task only edits the pipeline file that the new GitLab project came with.
 
 All commands run inside `<GITLAB_FOLDER>`.
 
-### 1. Copy the reference pipeline file
+## Steps
+
+### 1. Look at the file
 
 ```sh
-cp <REFERENCE_FOLDER>/.gitlab-ci.yml .gitlab-ci.yml
+cat .gitlab-ci.yml
 ```
 
-(The template's pipeline file is still in `../agent-factory-template-backup/`.)
+Expected: a short file with two parts.
 
-### 2. Remove the reference project's own check jobs
+- An `include:` block that names one shared pipeline file. The file name contains `cloud_run`.
+- A `variables:` block with these four names: `APP_NAME`, `VERSION`, `CS_IMAGE`, `CLOUD_RUN_TYPE`.
 
-In `.gitlab-ci.yml`, delete every job whose `script:` runs the reference project's own checks: lint, format check, type check, tests. Delete the whole job: its name line and every indented line under it.
+If the file does not look like this, STOP and show Igor the file. (Task 01 kept this file from the new project. A copy is also in `../agent-factory-template-backup/`.)
 
-Also delete a hidden job (its name starts with a dot, like `.node_base`) if, after that, no remaining job has `extends:` with its name.
+### 2. Change two values
 
-Do NOT delete: the `include:` block, `stages:`, the job named `kaniko`, any job whose name starts with `deploy_`, or the `variables:` block.
+In the `variables:` block, change only the values of these two lines. Keep the quoting style each line already has.
 
-### 3. Change the variables
+| Variable         | New value       |
+| ---------------- | --------------- |
+| `APP_NAME`       | `agent-factory` |
+| `CLOUD_RUN_TYPE` | `service`       |
 
-In the `variables:` block, change only these. In each value, the reference project's own name and TLA are replaced; everything else on the line stays.
+Do not change `VERSION`. Do not change `CS_IMAGE`. Do not change the `include:` block. Do not add jobs.
 
-| Variable     | New value                |
-| ------------ | ------------------------ |
-| `TLA`        | `odi00`                  |
-| `APPNAME`    | `odi00_agent-factory`    |
-| `IMAGE`      | `odi00_agent-factory`    |
-| `DOCKERFILE` | `Dockerfile` (unchanged) |
+`APP_NAME` must be exactly `agent-factory`: it is the name of the Cloud Run service that task 06 creates.
 
-Delete the variable `BUILD_IMAGE` only if you deleted every job that used it in step 2.
+### 3. Check the word `service`
 
-Then search the whole file for the reference project's name and for its TLA. `<REFERENCE_PROJECT_NAME>` is the name of the folder `<REFERENCE_FOLDER>`. `<REFERENCE_TLA>` is the value `TLA:` had in the file before you changed it.
+The shared pipeline file decides which words `CLOUD_RUN_TYPE` accepts. Ask Igor for `<TEMPLATES_FOLDER>`: a clone of the project that the `include:` block names. If he has none, skip to step 4 and say in your report that this check was not done.
 
 ```sh
-grep -n -i "<REFERENCE_PROJECT_NAME>\|<REFERENCE_TLA>" .gitlab-ci.yml
+grep -rn "CLOUD_RUN_TYPE" <TEMPLATES_FOLDER> | head -40
 ```
 
-Expected: no output. If there is output, list those lines in your report and do not change them yourself.
+Read the output. You are looking for the comparisons, for example `$CLOUD_RUN_TYPE == "job"`. Write down every word it is compared with. If one of them means a service and is not spelled `service`, change the value from step 2 to that spelling.
 
-### 4. The `include:` block
+### 4. Compare with a project that already deploys a service
 
-Leave the `include:` block exactly as it came from the reference project. In your report, list every `project:` line in it, so Igor can confirm this project may use each one.
-
-### 5. Check and commit
+Ask Igor for `<SERVICE_REPO_FOLDER>`: a clone of a project in the **same GitLab group** that deploys a Cloud Run service. Then:
 
 ```sh
-git status --short
+cat <SERVICE_REPO_FOLDER>/.gitlab-ci.yml
+```
+
+Do not copy anything from it. Write down, for your report:
+
+- Does its `include:` block name the same shared file as ours?
+- Which variables does it set that ours does not?
+- Does it have jobs of its own? Their names only.
+
+### 5. Check the Dockerfile is where the pipeline looks
+
+```sh
+ls Dockerfile
+grep -n "^EXPOSE\|PORT=" Dockerfile
+```
+
+Expected: `Dockerfile` exists at the top of the repository, and the output shows port `8080`.
+
+### 6. Commit. Do not push
+
+```sh
 git diff --stat
-```
-
-Expected: `.gitlab-ci.yml`, nothing else.
-
-```sh
 git add .gitlab-ci.yml
-git commit -m "Pipeline for agent-factory"
+git commit -m "Pipeline: deploy the agent-factory Cloud Run service"
 ```
 
-Do not push.
+Expected from `git diff --stat`: one file, two lines changed.
 
 ## Report
 
 Tell Igor:
 
-1. The full `.gitlab-ci.yml`.
-2. Every `project:` line of the `include:` block.
-3. Every job you deleted in step 2.
+1. The output of `git show --stat HEAD`.
+2. The full `variables:` block as it is now.
+3. What step 3 showed, or that it was skipped.
+4. The three answers from step 4.
 
-Then stop.
+Then stop. Do not push: the first push is task 07.

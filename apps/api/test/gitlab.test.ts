@@ -57,7 +57,7 @@ function fakeDirectory(
 ): GitLabDirectory {
   return {
     url: "https://gitlab.example.test",
-    whoami: () => Promise.resolve({ login: "igor", name: "Igor" }),
+    whoami: () => Promise.resolve({ id: "7", login: "igor", name: "Igor", email: null }),
     tokenInfo: () => Promise.resolve({ name: "factory", scopes: ["api"], expiresAt: null }),
     listProjects: () => Promise.resolve(projects),
     getProject: (path) => Promise.resolve(projects.find((entry) => entry.path === path) ?? null),

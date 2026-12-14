@@ -224,7 +224,10 @@ export function buildProgram(): Command {
     .command("login")
     .description("Sign in through your browser and save the login to ~/.config/agent-factory")
     .option("--url <url>", "API base URL")
-    .option("--token <token>", "use an API token from the operator instead (or pipe it on stdin)")
+    .option(
+      "--token <token>",
+      "an API token from the operator, or your GitLab access token where the factory signs in with those (or pipe it on stdin)",
+    )
     .option("--no-browser", "do not open the browser; just print the address")
     .option("--no-connect", "sign in only; do not go on to choosing repositories")
     .action(async (opts: { url?: string; token?: string; browser: boolean; connect: boolean }) => {
@@ -232,6 +235,14 @@ export function buildProgram(): Command {
       if (!token && !process.stdin.isTTY) token = await readStdin();
       const { baseUrl } = await resolveConfig({ apiUrl: opts.url });
       if (token) {
+        token = token.trim();
+        // Not one of the factory's own tokens: a GitLab access token, which a
+        // factory with GitLab sign-in exchanges for one.
+        if (!token.startsWith("af_")) {
+          const exchanged = await createAccountClient({ baseUrl }).gitlabLogin(token);
+          token = exchanged.token;
+          console.log(`GitLab says you are ${exchanged.login}.`);
+        }
         const { user } = await createClient({ baseUrl, token }).me();
         const file = await writeConfigFile({ apiUrl: baseUrl, token });
         console.log(`Logged in as ${user.displayName} <${user.email}> at ${baseUrl}`);

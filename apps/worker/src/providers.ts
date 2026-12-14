@@ -60,7 +60,15 @@ function createGitHub(env: Env): ScmProvider {
  *   gitlab  git for the code and the GitLab API for merge requests, one token
  *   git     plain git with this machine's own credentials: pushes a branch
  */
-export function createScmRegistry(env: Env): ScmRegistry {
+export interface ScmOverrides {
+  /** Used instead of GITLAB_TOKEN: the token of the person a task is for. */
+  gitlabToken?: string;
+  /** Said instead of "needs GITLAB_TOKEN" when there is neither. */
+  gitlabMissing?: string;
+}
+
+export function createScmRegistry(env: Env, overrides: ScmOverrides = {}): ScmRegistry {
+  const gitlabToken = overrides.gitlabToken ?? env.GITLAB_TOKEN;
   const factories: Record<string, () => ScmProvider> = {
     github: () => createGitHub(env),
     git: () =>
@@ -75,14 +83,15 @@ export function createScmRegistry(env: Env): ScmRegistry {
           .filter(Boolean),
       }),
     gitlab: () => {
-      if (!env.GITLAB_TOKEN) {
+      if (!gitlabToken) {
         throw new Error(
-          "scmProvider gitlab needs GITLAB_TOKEN: an access token with the api scope. Without one, use scmProvider git, which pushes branches with this machine's own git credentials.",
+          overrides.gitlabMissing ??
+            "scmProvider gitlab needs GITLAB_TOKEN: an access token with the api scope. Without one, use scmProvider git, which pushes branches with this machine's own git credentials.",
         );
       }
       return createGitLabScm({
         url: env.AF_SCM_GITLAB_URL,
-        token: env.GITLAB_TOKEN,
+        token: gitlabToken,
         mode: env.AF_SCM_GITLAB_MODE,
         dataDir: resolveDataDir(env),
         gitUrlTemplate: env.AF_SCM_GITLAB_GIT_URL_TEMPLATE,

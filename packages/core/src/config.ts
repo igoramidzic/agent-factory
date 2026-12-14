@@ -152,8 +152,13 @@ export const envSchema = z.object({
    * in as the Google Cloud service account this runs as (Cloud SQL IAM database
    * authentication), and DATABASE_URL names that IAM user and the socket:
    * `postgres://<user>@localhost/<database>?host=/cloudsql/<connection name>`.
+   * Or leave DATABASE_URL alone and give the three parts in AF_DB_HOST (the socket
+   * directory), AF_DB_USER and AF_DB_NAME.
    */
   AF_DB_AUTH: z.enum(["password", "gcp-iam"]).default("password"),
+  AF_DB_HOST: z.string().optional(),
+  AF_DB_USER: z.string().optional(),
+  AF_DB_NAME: z.string().optional(),
   /** A schema to keep the factory's tables in, for a database shared with other applications. */
   AF_DB_SCHEMA: z.string().optional(),
   AF_CONFIG_PATH: z.string().default("config/factory.yaml"),
@@ -201,7 +206,18 @@ export const envSchema = z.object({
   GITHUB_APP_CLIENT_SECRET: z.string().optional(),
   /** The App's URL name: github.com/apps/<slug>. */
   GITHUB_APP_SLUG: z.string().optional(),
-  /** Encrypts people's provider tokens at rest. Any long random string. */
+  /**
+   * People sign in by giving the API a GitLab access token of their own (api
+   * scope): `af login --token <it>`, or the sign-in page. It says who they are,
+   * and the worker uses it for their tasks, so the factory needs no GITLAB_TOKEN.
+   * Who may sign up: AF_SIGNUP and AF_SIGNUP_ALLOW, by GitLab username.
+   */
+  AF_GITLAB_SIGNIN: flag(false),
+  /**
+   * Encrypts people's provider tokens at rest. Any long random string. Without
+   * one, GitLab sign-in makes a key and keeps it in the database: the tokens are
+   * then only as private as the database is.
+   */
   AF_SECRET_KEY: z.string().min(16).optional(),
   /** `allowlist`: only AF_SIGNUP_ALLOW and people already in the catalog. `open`: anyone. */
   AF_SIGNUP: z.enum(["allowlist", "open"]).default("allowlist"),
@@ -373,6 +389,11 @@ export const envSchema = z.object({
    * the API serves it on its own port, so one service is the whole factory.
    */
   AF_WEB_DIR: z.string().optional(),
+  /**
+   * The path the web app is reached under, e.g. `/agent-factory`, when a load
+   * balancer in front gives this service a path prefix and strips it again.
+   */
+  AF_WEB_BASE_PATH: z.string().optional(),
 
   /** Apply pending migrations and sync the catalog file when the API starts. */
   AF_AUTO_MIGRATE: flag(true),

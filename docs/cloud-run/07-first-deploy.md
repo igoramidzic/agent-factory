@@ -11,8 +11,7 @@ Push the GitLab folder, get a green pipeline, and check that the service answers
 Ask him each question. Continue only when every answer is yes.
 
 1. Is the merge request from task 06 merged, and has its pipeline created the Cloud Run service `agent-factory`?
-2. Do the two secrets from task 06 exist?
-3. Is task 05 finished and its report accepted?
+2. Is task 05 finished and its report accepted?
 
 ## Steps
 
@@ -56,7 +55,7 @@ If a job failed, find its error in this table. Do only what the row says.
 | `apt-get update` or `apt-get install` fails                             | STOP and report. Do not remove the step                                                                                                          |
 | `npm install -g` fails                                                  | Look at how the reference Dockerfile installs pnpm. Report the difference. STOP                                                                  |
 | `pnpm install --frozen-lockfile` fails with a network or registry error | Check whether `<REFERENCE_FOLDER>` has a file named `.npmrc`. Report yes or no, and the error. STOP                                              |
-| The step with `AGENT_INSTALL` fails (`curl`, `antigravity.google`)      | STOP. Ask Igor how the Antigravity CLI (`agy`) is installed on company machines. He gives you the new command for `ARG AGENT_INSTALL=`           |
+| The step with `AGENT_INSTALL` fails                                     | Check that the line reads `ARG AGENT_INSTALL="true"` (task 02 step 4). If it does, STOP and report                                               |
 | `pnpm --filter @af/web build` fails                                     | STOP and report the full error                                                                                                                   |
 | A security or image scan job fails                                      | STOP and report the findings exactly                                                                                                             |
 | A `deploy_` job fails                                                   | STOP and report the full error                                                                                                                   |
@@ -66,7 +65,7 @@ After a fix: commit it with a message that says what you changed, push, and go b
 
 ### 4. Check the running service
 
-Ask Igor for `<SERVICE_URL>` (the address of the deployed service).
+Ask Igor for `<SERVICE_URL>`. It is the load balancer's address followed by `/agent-factory`, with no `/` at the end. The service is reachable only from inside the company network.
 
 ```sh
 curl -sS -m 20 <SERVICE_URL>/healthz
@@ -91,23 +90,44 @@ Expected: `200 text/html; charset=utf-8`
 
 What common log errors mean:
 
-| Log line contains                              | Meaning                                                  |
-| ---------------------------------------------- | -------------------------------------------------------- |
-| `ECONNREFUSED` or `ETIMEDOUT` with port `5432` | The service cannot reach the database                    |
-| `password authentication failed`               | The database secret is wrong                             |
-| `AF_BOOTSTRAP_TOKEN must be`                   | That secret is not in the form `<email>:<token>`         |
-| `The API did not answer on /healthz`           | The API did not start; the real error is above this line |
-| `worker started`                               | Good: the worker is running                              |
-| `registered the bootstrap token`               | Good: first start with a new token                       |
+| Log line contains                                   | Meaning                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ENOENT` with a path that starts with `/cloudsql/`  | The database is not attached to the service (task 06: the model block's `cloud_sql_instances` line was lost) |
+| `Cloud SQL IAM` or `password authentication failed` | The service account is not a database user (task 06 step 6)                                                  |
+| `permission denied for database` or `for schema`    | The service account may not create its schema. Igor has to get that granted                                  |
+| `metadata server`                                   | The service is not running as a service account, or cannot reach the platform's metadata server              |
+| `cannot send fetch through`                         | The base image's Node is too old to use the proxy. It needs Node 22.21 or newer                              |
+| `GOOGLE_VERTEX_PROJECT`                             | The model settings are missing (task 06 step 5)                                                              |
+| `The API did not answer on /healthz`                | The API did not start; the real error is above this line                                                     |
+| `worker started`                                    | Good: the worker is running                                                                                  |
+
+Then check that the page knows its address:
+
+```sh
+curl -sS -m 20 <SERVICE_URL>/ | grep -o '<base[^>]*>'
+```
+
+Expected: `<base href="/agent-factory/" />`. If it shows `<base href="/" />`, the `AF_WEB_BASE_PATH` line of task 06 is missing.
 
 ### 5. Igor signs in and runs one task
 
 This step is Igor's. Tell him:
 
-1. Open `<SERVICE_URL>` in the browser.
-2. Choose "Use an API token" and paste the token part of the bootstrap secret (the part after the colon).
-3. Press "New task", pick a repository, and ask for a very small change (for example: "Add a sentence to the README saying this repository is connected to the agent factory").
-4. Watch the task's page until it ends, and tell you how it ended.
+1. In GitLab, create a personal access token with the `api` scope. Your GitLab username must be in the list given in task 06.
+2. Open `<SERVICE_URL>/` in the browser, choose "Use an API or GitLab token", and paste the GitLab token.
+3. Open "Repositories" and add one project you can push to.
+4. Press "New task", pick that project, and ask for a very small change (for example: "Add a sentence to the README saying this repository is connected to the agent factory").
+5. Watch the task's page until it ends, and tell you how it ended.
+
+From a terminal instead of the browser, the same sign-in is:
+
+```sh
+af login --url <SERVICE_URL> --token <the GitLab token>
+```
+
+Never paste the GitLab token into this conversation or into a file.
+
+If the task fails with `ETIMEDOUT`, `ECONNRESET` or `fetch failed` while talking to GitLab or to the model: the proxy lines of task 06 are the first thing to check. Report the task's last error exactly.
 
 ## Report
 

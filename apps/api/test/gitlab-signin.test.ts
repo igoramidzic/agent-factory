@@ -1,0 +1,153 @@
+import { createSecretBox } from "@af/core";
+import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
+import { resolveSecretKey } from "@af/db";
+import { ScmError, type GitLabDirectory } from "@af/scm-gitlab";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth } from "../src/auth";
+import { createGitLabConnect } from "../src/gitlab";
+import { createGitLabSignIn, openGitLabToken } from "../src/gitlab-signin";
+
+/** GitLab as three tokens see it: a good one, one without the api scope, and anything else. */
+function directoryFor(token: string): GitLabDirectory {
+  const known: Record<string, { id: string; login: string; scopes: string[] }> = {
+    "glpat-igor": { id: "7", login: "igor", scopes: ["api"] },
+    "glpat-igor-new": { id: "7", login: "igor", scopes: ["api"] },
+    "glpat-readonly": { id: "7", login: "igor", scopes: ["read_api"] },
+    "glpat-stranger": { id: "9", login: "stranger", scopes: ["api"] },
+  };
+  const account = known[token];
+  const refuse = () => Promise.reject(new ScmError("401 Unauthorized", 401));
+  return {
+    url: "https://gitlab.example.test",
+    whoami: () =>
+      account
+        ? Promise.resolve({ id: account.id, login: account.login, name: "Igor A", email: null })
+        : refuse(),
+    tokenInfo: () =>
+      account ? Promise.resolve({ name: "t", scopes: account.scopes, expiresAt: null }) : refuse(),
+    listProjects: () =>
+      Promise.resolve([
+        {
+          path: `group/${token}`,
+          description: "",
+          defaultBranch: "main",
+          url: "",
+          role: "developer",
+          canPush: true,
+          archived: false,
+        },
+      ]),
+    getProject: () => Promise.resolve(null),
+  };
+}
+
+describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () => {
+  let db: TestDatabase;
+  let app: FastifyInstance;
+  let secretKey: string;
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    const secret = await resolveSecretKey(db.pool, undefined);
+    expect(secret.source).toBe("database");
+    // The key is made once and found again.
+    expect((await resolveSecretKey(db.pool, undefined)).key).toBe(secret.key);
+    expect(await resolveSecretKey(db.pool, "a-configured-secret-key")).toEqual({
+      key: "a-configured-secret-key",
+      source: "configured",
+    });
+    secretKey = secret.key;
+    const gitlabSignIn = createGitLabSignIn({
+      url: "https://gitlab.example.test",
+      store: db.store,
+      secrets: createSecretBox(secretKey),
+      signup: { mode: "allowlist", allow: new Set(["igor"]) },
+      directoryFor,
+    });
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      gitlabSignIn,
+      gitlab: createGitLabConnect({
+        url: "https://gitlab.example.test",
+        directory: (userId) => gitlabSignIn.directoryForUser(userId),
+        store: db.store,
+        catalogPath: null,
+      }),
+    });
+  });
+  afterAll(async () => {
+    await app.close();
+    await db.cleanup();
+  });
+
+  const signIn = (token: string) =>
+    app.inject({ method: "POST", url: "/v1/auth/gitlab", payload: { token } });
+
+  it("gives a factory token for a GitLab token, and keeps the GitLab one sealed", async () => {
+    const response = await signIn("glpat-igor");
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ token: string; login: string; user: { id: string } }>();
+    expect(body.login).toBe("igor");
+    expect(body.token.startsWith("af_")).toBe(true);
+
+    const me = await app.inject({
+      method: "GET",
+      url: "/v1/me",
+      headers: { authorization: `Bearer ${body.token}` },
+    });
+    expect(me.statusCode).toBe(200);
+
+    const account = await db.store.getScmAccountForUser(body.user.id, "gitlab");
+    expect(account?.credentials).not.toContain("glpat-igor");
+    expect(openGitLabToken(createSecretBox(secretKey), account?.credentials ?? null)).toBe(
+      "glpat-igor",
+    );
+    expect(
+      openGitLabToken(createSecretBox("another-key-entirely"), account!.credentials),
+    ).toBeNull();
+
+    // What they can pick from is what their own token reaches.
+    const status = await app.inject({
+      method: "GET",
+      url: "/v1/gitlab",
+      headers: { authorization: `Bearer ${body.token}` },
+    });
+    expect(status.json<{ projects: { slug: string }[] }>().projects[0]?.slug).toBe(
+      "group/glpat-igor",
+    );
+  });
+
+  it("is the same person on the next sign-in, with the newer token stored", async () => {
+    const first = (await signIn("glpat-igor")).json<{ user: { id: string } }>();
+    const second = (await signIn("glpat-igor-new")).json<{ user: { id: string } }>();
+    expect(second.user.id).toBe(first.user.id);
+    const account = await db.store.getScmAccountForUser(first.user.id, "gitlab");
+    expect(openGitLabToken(createSecretBox(secretKey), account?.credentials ?? null)).toBe(
+      "glpat-igor-new",
+    );
+  });
+
+  it("refuses a token GitLab refuses, one without api, and people not on the list", async () => {
+    const unknown = await signIn("glpat-nonsense");
+    expect(unknown.statusCode).toBe(401);
+    const readonly = await signIn("glpat-readonly");
+    expect(readonly.statusCode).toBe(400);
+    expect(readonly.json<{ error: { message: string } }>().error.message).toContain("read_api");
+    const stranger = await signIn("glpat-stranger");
+    expect(stranger.statusCode).toBe(403);
+  });
+
+  it("is not there unless it is switched on", async () => {
+    const plain = await buildApp({ store: db.store, auth: createTokenAuth(db.store) });
+    const response = await plain.inject({
+      method: "POST",
+      url: "/v1/auth/gitlab",
+      payload: { token: "glpat-igor" },
+    });
+    expect(response.statusCode).toBe(404);
+    await plain.close();
+  });
+});

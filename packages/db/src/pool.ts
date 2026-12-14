@@ -1,3 +1,4 @@
+import http from "node:http";
 import pg from "pg";
 
 export interface PoolOptions {
@@ -14,6 +15,14 @@ export interface PoolOptions {
    * shared with other applications. `migrate` creates it when it is missing.
    */
   schema?: string | undefined;
+  /**
+   * With `gcp-iam`: these replace the same parts of the URL, for a platform that
+   * hands them over one by one. `host` is an address or a socket directory such
+   * as `/cloudsql/<connection name>`.
+   */
+  host?: string | undefined;
+  user?: string | undefined;
+  database?: string | undefined;
   /** Replaces the HTTP client that asks for the token; for tests. */
   fetch?: typeof globalThis.fetch;
 }
@@ -22,9 +31,34 @@ const SCHEMA_NAME = /^[a-z_][a-z0-9_]*$/;
 const TOKEN_URL =
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 
+/**
+ * The metadata server is on the machine's own link, never behind a proxy. An
+ * agent of its own keeps the request off one, whatever the proxy variables or
+ * NODE_USE_ENV_PROXY say about `fetch` and the default agents.
+ */
+const direct = new http.Agent();
+const metadataFetch: typeof globalThis.fetch = (input) =>
+  new Promise((resolve, reject) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const request = http.get(
+      url,
+      { agent: direct, headers: { "Metadata-Flavor": "Google" }, timeout: 10_000 },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () =>
+          resolve(new Response(Buffer.concat(chunks), { status: response.statusCode ?? 500 })),
+        );
+        response.on("error", reject);
+      },
+    );
+    request.on("timeout", () => request.destroy(new Error("timed out after 10 s")));
+    request.on("error", reject);
+  });
+
 /** The service account's access token, asked for again shortly before it expires. */
 export function gcpAccessToken(
-  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+  fetchImpl: typeof globalThis.fetch = metadataFetch,
 ): () => Promise<string> {
   let cached: { token: string; expiresAt: number } | undefined;
   return async () => {
@@ -34,7 +68,7 @@ export function gcpAccessToken(
       response = await fetchImpl(TOKEN_URL, { headers: { "Metadata-Flavor": "Google" } });
     } catch (error) {
       throw new Error(
-        `Could not reach the Google Cloud metadata server for a database token: ${(error as Error).message}. AF_DB_AUTH=gcp-iam works only on Google Cloud, and the metadata server must not go through a proxy (NO_PROXY).`,
+        `Could not reach the Google Cloud metadata server for a database token: ${(error as Error).message}. AF_DB_AUTH=gcp-iam works only on Google Cloud.`,
         { cause: error },
       );
     }
@@ -89,11 +123,19 @@ export function createPool(databaseUrl: string, options: PoolOptions = {}): pg.P
   }
   // A startup parameter, so it holds for every connection without a query of its own.
   const session = options.schema ? { options: `-c search_path=${options.schema}` } : {};
+  const parts = { host: options.host, user: options.user, database: options.database };
+  const given = Object.fromEntries(Object.entries(parts).filter(([, value]) => value));
+  if (options.auth !== "gcp-iam" && Object.keys(given).length > 0) {
+    throw new Error(
+      "AF_DB_HOST, AF_DB_USER and AF_DB_NAME are for AF_DB_AUTH=gcp-iam. With a password, put them in DATABASE_URL.",
+    );
+  }
   const pool =
     options.auth === "gcp-iam"
       ? // Field by field: given a URL as well, the driver would take the (absent) password from it.
         new pg.Pool({
           ...parseDatabaseUrl(databaseUrl),
+          ...given,
           password: gcpAccessToken(options.fetch),
           ...session,
         })
@@ -101,4 +143,21 @@ export function createPool(databaseUrl: string, options: PoolOptions = {}): pg.P
   // An idle client dying (server restart) must not crash the process; the pool replaces it.
   pool.on("error", () => undefined);
   return pool;
+}
+
+/** The pool options a factory's environment asks for. */
+export function poolOptions(env: {
+  AF_DB_AUTH: "password" | "gcp-iam";
+  AF_DB_SCHEMA?: string | undefined;
+  AF_DB_HOST?: string | undefined;
+  AF_DB_USER?: string | undefined;
+  AF_DB_NAME?: string | undefined;
+}): PoolOptions {
+  return {
+    auth: env.AF_DB_AUTH,
+    schema: env.AF_DB_SCHEMA,
+    host: env.AF_DB_HOST,
+    user: env.AF_DB_USER,
+    database: env.AF_DB_NAME,
+  };
 }

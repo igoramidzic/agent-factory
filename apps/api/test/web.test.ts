@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createWebApp, type WebApp } from "../src/web";
+import { createWebApp, normalizeBasePath, type WebApp } from "../src/web";
 
 describe("the web app served by the API", () => {
   let dir: string;
@@ -33,6 +33,20 @@ describe("the web app served by the API", () => {
       expect(page?.body.toString()).toBe("<html>app</html>");
       expect(page?.cacheControl).toBe("no-cache");
     }
+  });
+
+  it("tells the page which path it is served under", async () => {
+    const dist = join(dir, "based");
+    mkdirSync(dist);
+    writeFileSync(join(dist, "index.html"), '<head><base href="/" /></head>');
+    const page = await createWebApp(dist, "agent-factory").find("/tasks/1");
+    expect(page?.body.toString()).toBe('<head><base href="/agent-factory/" /></head>');
+    const plain = await createWebApp(dist).find("/");
+    expect(plain?.body.toString()).toBe('<head><base href="/" /></head>');
+
+    expect(normalizeBasePath(undefined)).toBe("/");
+    expect(normalizeBasePath("/a/b/")).toBe("/a/b/");
+    expect(() => normalizeBasePath('/x"><script>')).toThrow(/not a usable base path/);
   });
 
   it("has nothing for a missing file", async () => {

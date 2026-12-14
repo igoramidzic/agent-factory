@@ -265,6 +265,17 @@ export type DeviceLoginResponse = z.infer<typeof deviceLoginResponseSchema>;
 
 export const devicePollRequestSchema = z.object({ deviceCode: z.string().min(1).max(500) });
 
+/** Signing in with a GitLab access token: see AF_GITLAB_SIGNIN. */
+export const gitlabLoginRequestSchema = z.object({ token: z.string().min(8).max(500) });
+export const gitlabLoginResponseSchema = z.object({
+  /** The Agent Factory API token. Shown once. */
+  token: z.string(),
+  user: z.object({ id: z.string(), email: z.string(), displayName: z.string() }),
+  /** The GitLab username the token belongs to. */
+  login: z.string(),
+});
+export type GitLabLoginResponse = z.infer<typeof gitlabLoginResponseSchema>;
+
 export const connectionSchema = z.object({
   provider: z.string(),
   login: z.string(),
@@ -357,6 +368,7 @@ export const ROUTES = {
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
   authDevice: "/auth/device",
   authDevicePoll: "/auth/device/poll",
+  authGitlab: "/auth/gitlab",
   authLogout: "/auth/logout",
   connections: "/connections",
   connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,
