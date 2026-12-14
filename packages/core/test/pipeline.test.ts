@@ -612,7 +612,7 @@ describe("pipeline", () => {
       .map((e) => e.payload.message);
     expect(logs).toEqual([
       expect.stringMatching(/^Sandbox ready, repository cloned \(\d+\.\ds\)\.$/),
-      "Running checks on the base commit: ! grep -q broken greet.txt",
+      "Running checks on the base commit: `! grep -q broken greet.txt`",
       expect.stringMatching(
         /^Base-commit checks: ! grep -q broken greet\.txt passed in \d+\.\ds\.$/,
       ),

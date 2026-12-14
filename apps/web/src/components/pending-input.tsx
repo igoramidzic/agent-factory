@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { Markdown } from "@/components/markdown";
 
 interface Disagreement {
   findingId: string;
@@ -71,9 +72,11 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4 text-xs/relaxed">
-        <p className="whitespace-pre-wrap">
-          {disagreements.length > 0 ? input.question.split("\n", 1)[0] : input.question}
-        </p>
+        <Markdown
+          text={
+            disagreements.length > 0 ? (input.question.split("\n", 1)[0] ?? "") : input.question
+          }
+        />
 
         {disagreements.length > 0 && (
           <>
@@ -86,11 +89,15 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
                   <dl className="m-0 grid gap-3 sm:grid-cols-2">
                     <div className="grid gap-1">
                       <dt className="text-muted-foreground">Reviewer</dt>
-                      <dd className="m-0 whitespace-pre-wrap">{d.reviewerPosition}</dd>
+                      <dd className="m-0">
+                        <Markdown text={d.reviewerPosition} />
+                      </dd>
                     </div>
                     <div className="grid gap-1">
                       <dt className="text-muted-foreground">Author</dt>
-                      <dd className="m-0 whitespace-pre-wrap">{d.authorPosition}</dd>
+                      <dd className="m-0">
+                        <Markdown text={d.authorPosition} />
+                      </dd>
                     </div>
                   </dl>
                   <div className="flex gap-2">

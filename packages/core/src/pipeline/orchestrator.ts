@@ -1041,7 +1041,7 @@ class TaskRun {
     commands: readonly string[],
   ): Promise<Awaited<ReturnType<typeof runChecks>>> {
     if (commands.length === 0) return [];
-    await this.log(`Running checks on the base commit: ${commands.join(", ")}`);
+    await this.log(`Running checks on the base commit: ${commands.map(inlineCode).join(", ")}`);
     const started = Date.now();
     const reports = await runChecks(sandbox, commands, null, this.deps.config.verifyTimeoutMs);
     this.state.timing.baseline += Date.now() - started;
@@ -1654,7 +1654,8 @@ class TaskRun {
     this.state.plan ??= await planVerification(sandbox, repo);
     const plan = this.state.plan;
 
-    if (plan.setup.length > 0) await this.log(`Running setup: ${plan.setup.join(" && ")}`);
+    if (plan.setup.length > 0)
+      await this.log(`Running setup: ${inlineCode(plan.setup.join(" && "))}`);
     const setup = await runSetup(sandbox, plan.setup, this.deps.config.verifyTimeoutMs);
     if (setup.length > 0) {
       const setupMs = setup.reduce((sum, result) => sum + result.durationMs, 0);
@@ -2045,6 +2046,14 @@ function describeResult(result: TaskResult | null): string {
 // ---------------------------------------------------------------------------
 
 /** A pull request named outright: its URL, "PR #12", "pull request 12". */
+/** A command as markdown inline code: the activity shows log lines as markdown. */
+function inlineCode(command: string): string {
+  const longest = Math.max(0, ...(command.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = command.startsWith("`") || command.endsWith("`") ? " " : "";
+  return `${fence}${pad}${command}${pad}${fence}`;
+}
+
 export function findPullRequestNumber(text: string): number | undefined {
   const match =
     /\/(?:merge_requests|pull)\/(\d+)\b/.exec(text) ??

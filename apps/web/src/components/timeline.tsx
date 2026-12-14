@@ -13,6 +13,7 @@ import type { CheckResult, ReviewRound, TimelineItem } from "@/lib/activity";
 import { formatClock, formatDuration } from "@/lib/format";
 import { STEP_LABEL } from "@/lib/steps";
 import { cn } from "@/lib/utils";
+import { Markdown } from "@/components/markdown";
 
 type ToolItem = Extract<TimelineItem, { kind: "tool" }>;
 type Entry = TimelineItem | { kind: "tools"; seq: number; at: string; tools: ToolItem[] };
@@ -205,7 +206,7 @@ function Review({ review }: { review: ReviewRound }) {
         {review.advisory && <span className="font-normal text-muted-foreground">advisory</span>}
       </p>
       {review.summary && (
-        <p className="line-clamp-4 whitespace-pre-wrap text-muted-foreground">{review.summary}</p>
+        <Markdown text={review.summary} className="line-clamp-4 text-muted-foreground" />
       )}
       {review.findings.length > 0 && (
         <ul className="grid gap-1">
@@ -250,7 +251,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
       return (
         <Row at={item.at}>
           <AgentLabel role={item.role} className="text-muted-foreground" />
-          <p className="text-xs/relaxed whitespace-pre-wrap">{item.text}</p>
+          <Markdown text={item.text} className="text-xs/relaxed" />
         </Row>
       );
     case "tool":
@@ -283,9 +284,10 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
           <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <UserIcon className="size-3.5" /> You
           </p>
-          <p className="justify-self-start bg-primary/5 px-3 py-2 text-xs/relaxed whitespace-pre-wrap dark:bg-primary/10">
-            {item.text}
-          </p>
+          <Markdown
+            text={item.text}
+            className="justify-self-start bg-primary/5 px-3 py-2 text-xs/relaxed dark:bg-primary/10"
+          />
         </Row>
       );
     case "question":
@@ -295,9 +297,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
             <CircleHelpIcon className="size-3.5 text-warning" />
             Asked you
           </p>
-          <p className="line-clamp-2 text-xs whitespace-pre-wrap text-muted-foreground">
-            {item.question}
-          </p>
+          <Markdown text={item.question} className="line-clamp-2 text-xs text-muted-foreground" />
         </Row>
       );
     case "answer":
@@ -364,9 +364,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
     case "log":
       return (
         <Row at={item.at}>
-          <p className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground">
-            {item.text}
-          </p>
+          <Markdown text={item.text} className="line-clamp-3 text-xs text-muted-foreground" />
         </Row>
       );
     case "outcome": {
@@ -386,7 +384,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
             )}
             {item.outcome}
           </p>
-          {item.text && <p className="text-xs/relaxed whitespace-pre-wrap">{item.text}</p>}
+          {item.text && <Markdown text={item.text} className="text-xs/relaxed" />}
         </Row>
       );
     }

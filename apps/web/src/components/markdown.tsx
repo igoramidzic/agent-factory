@@ -1,0 +1,57 @@
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { cn } from "@/lib/utils";
+
+/** Sized for the activity: small text, tight spacing, code in the mono face. */
+const components: Components = {
+  p: ({ node: _node, ...props }) => <p className="whitespace-pre-wrap" {...props} />,
+  a: ({ node: _node, ...props }) => (
+    <a {...props} target="_blank" rel="noreferrer" className="underline underline-offset-4" />
+  ),
+  h1: ({ node: _node, ...props }) => <h3 className="font-semibold" {...props} />,
+  h2: ({ node: _node, ...props }) => <h3 className="font-semibold" {...props} />,
+  h3: ({ node: _node, ...props }) => <h3 className="font-semibold" {...props} />,
+  h4: ({ node: _node, ...props }) => <h4 className="font-medium" {...props} />,
+  ul: ({ node: _node, ...props }) => <ul className="grid list-disc gap-0.5 pl-4" {...props} />,
+  ol: ({ node: _node, ...props }) => <ol className="grid list-decimal gap-0.5 pl-4" {...props} />,
+  li: ({ node: _node, ...props }) => <li className="pl-0.5" {...props} />,
+  blockquote: ({ node: _node, ...props }) => (
+    <blockquote className="border-l-2 pl-3 text-muted-foreground" {...props} />
+  ),
+  hr: () => <hr className="border-border" />,
+  pre: ({ node: _node, ...props }) => (
+    <pre
+      className="max-h-72 overflow-auto bg-muted p-2.5 font-mono text-[0.6875rem] leading-relaxed [&>code]:bg-transparent [&>code]:p-0"
+      {...props}
+    />
+  ),
+  code: ({ node: _node, className, ...props }) => (
+    <code
+      className={cn("bg-muted px-1 py-px font-mono text-[0.9em] break-words", className)}
+      {...props}
+    />
+  ),
+  table: ({ node: _node, ...props }) => (
+    <div className="overflow-x-auto">
+      <table className="border-collapse" {...props} />
+    </div>
+  ),
+  th: ({ node: _node, ...props }) => (
+    <th className="border px-2 py-1 text-left font-medium" {...props} />
+  ),
+  td: ({ node: _node, ...props }) => <td className="border px-2 py-1 align-top" {...props} />,
+};
+
+/**
+ * Text from the agents and the worker, shown as the markdown it usually is. Plain
+ * text comes out as it was, line breaks included. Raw HTML in it is shown as text.
+ */
+export function Markdown({ text, className }: { text: string; className?: string }) {
+  return (
+    <div className={cn("grid min-w-0 gap-2 break-words", className)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
