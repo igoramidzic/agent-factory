@@ -59,10 +59,9 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
   && mkdir -p /usr/local/share/mise/shims /var/cache/mise
 
-# BuildKit, to build a repository's Dockerfile inside a sandbox.
-RUN BUILDKIT_VERSION="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/moby/buildkit/releases/latest | sed 's#.*/##')" \
-  && curl -fsSL "https://github.com/moby/buildkit/releases/download/${BUILDKIT_VERSION}/buildkit-${BUILDKIT_VERSION}.linux-${TARGETARCH}.tar.gz" \
-    | tar -xz -C /usr/local
+# BuildKit, to build a repository's Dockerfile inside a sandbox. The binaries in
+# its official image are static, so they run here as they are.
+COPY --from=docker.io/moby/buildkit:latest /usr/bin/buildctl /usr/bin/buildkitd /usr/bin/buildkit-* /usr/local/bin/
 
 # Fail the build, not a task, if a toolchain is broken or a pinned version is not honoured.
 RUN bash -lc 'set -e; node --version; cargo --version; cargo clippy --version; rustfmt --version; \

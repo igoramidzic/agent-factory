@@ -15,7 +15,7 @@ function repo(tlaKey: string, name: string, extra: Partial<Repo> = {}): Repo {
     tlaKey,
     name,
     slug: `acme-${tlaKey.toLowerCase()}/${name}`,
-    scmProvider: "github",
+    scmProvider: "gitlab",
     description: "",
     aliases: [],
     readOnly: false,
@@ -73,7 +73,7 @@ describe("resolveRepo", () => {
 
   it("resolves a provider slug or URL in the text", async () => {
     const result = await resolveRepo(
-      { prompt: "see https://github.com/acme-ops/runbooks and add a paging section" },
+      { prompt: "see https://gitlab.example.com/acme-ops/runbooks and add a paging section" },
       catalog,
     );
     expect(result).toMatchObject({ kind: "resolved", repo: { id: "OPS-runbooks" } });

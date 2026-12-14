@@ -249,21 +249,8 @@ export const gitlabRepoRequestSchema = z.object({
 export type GitLabRepoRequest = z.infer<typeof gitlabRepoRequestSchema>;
 
 // ---------------------------------------------------------------------------
-// Sign-in and connected accounts
+// Sign-in
 // ---------------------------------------------------------------------------
-
-export const deviceLoginResponseSchema = z.object({
-  provider: z.string(),
-  /** Secret: the client sends it back when polling and shows it to no one. */
-  deviceCode: z.string(),
-  userCode: z.string(),
-  verificationUri: z.string(),
-  expiresIn: z.number(),
-  interval: z.number(),
-});
-export type DeviceLoginResponse = z.infer<typeof deviceLoginResponseSchema>;
-
-export const devicePollRequestSchema = z.object({ deviceCode: z.string().min(1).max(500) });
 
 /** Signing in with a GitLab access token: see AF_GITLAB_SIGNIN. */
 export const gitlabLoginRequestSchema = z.object({ token: z.string().min(8).max(500) });
@@ -311,32 +298,6 @@ export type OidcLoginRequest = z.infer<typeof oidcLoginRequestSchema>;
 export const oidcLoginResponseSchema = gitlabLoginResponseSchema;
 export type OidcLoginResponse = GitLabLoginResponse;
 
-export const connectionSchema = z.object({
-  provider: z.string(),
-  login: z.string(),
-  /** Where the person chooses which repositories the factory may use. */
-  installUrl: z.string(),
-  /** How many of their repositories the factory can use right now. */
-  repos: z.number(),
-  syncedAt: z.string().nullable(),
-});
-export type ConnectionDto = z.infer<typeof connectionSchema>;
-
-export const devicePollResponseSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("pending"), interval: z.number().optional() }),
-  z.object({
-    status: z.literal("granted"),
-    /** The Agent Factory API token. Shown once. */
-    token: z.string(),
-    user: z.object({ id: z.string(), email: z.string(), displayName: z.string() }),
-    connection: connectionSchema,
-  }),
-]);
-export type DevicePollResponse = z.infer<typeof devicePollResponseSchema>;
-
-export const connectionsResponseSchema = z.object({ connections: z.array(connectionSchema) });
-export type ConnectionsResponse = z.infer<typeof connectionsResponseSchema>;
-
 export const okResponseSchema = z.object({ ok: z.literal(true) });
 
 export const errorResponseSchema = z.object({
@@ -376,18 +337,10 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    404 where the factory is not a local one.
  *   PUT  /gitlab/repos            -> { ok: true }         body: GitLabRepoRequest. Adds a project
  *                                    to the caller's repositories, or takes it out.
- *   GET  /connections             -> ConnectionsResponse  the caller's source-control accounts
- *   POST /connections/:provider/sync -> ConnectionDto     re-read which repositories the caller
- *                                    has given the factory. 409 `reauth_required` when the
- *                                    stored credential no longer works (sign in again).
  *   POST /auth/logout             -> { ok: true }         revokes the token the request came with
  *
  * Unauthenticated:
  *   GET  /health                 -> { ok: true }
- *   POST /v1/auth/device          -> DeviceLoginResponse  start a sign-in from a terminal. 404
- *                                    `signin_disabled` when the server has no sign-in configured.
- *   POST /v1/auth/device/poll     -> DevicePollResponse   body: { deviceCode }. 403
- *                                    `signup_not_allowed`, 410 `expired`, 403 `denied`.
  *   POST /v1/auth/gitlab          -> GitLabLoginResponse  body: { token }, a GitLab access token.
  *   GET  /v1/auth/gitlab/oauth    -> GitLabOAuthConfig    404 `signin_disabled` without an OAuth app.
  *   POST /v1/auth/gitlab/oauth    -> GitLabLoginResponse  body: GitLabOAuthLoginRequest.
@@ -406,14 +359,10 @@ export const ROUTES = {
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
-  authDevice: "/auth/device",
-  authDevicePoll: "/auth/device/poll",
   authGitlab: "/auth/gitlab",
   authGitlabOAuth: "/auth/gitlab/oauth",
   authOidc: "/auth/oidc",
   authLogout: "/auth/logout",
-  connections: "/connections",
-  connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,
   gitlab: "/gitlab",
   gitlabRepos: "/gitlab/repos",
   sandboxes: "/sandboxes",

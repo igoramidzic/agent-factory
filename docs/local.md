@@ -4,15 +4,15 @@
 
 It is the same code as the deployed factory. A profile is only a set of defaults (`PROFILES` in `packages/core/src/config.ts`), and every setting can still be set on its own:
 
-| Setting                        | `cloud` (default, what is deployed) | `local`                                                                             |
-| ------------------------------ | ----------------------------------- | ----------------------------------------------------------------------------------- |
-| `AF_AUTH_PROVIDER`             | `token`: API tokens, GitHub sign-in | `local`: no sign-in, you are the one user                                           |
-| `AF_AGENT_ENGINE`              | `api`: the model loop in the worker | `cli`: an agent CLI inside each sandbox                                             |
-| `AF_SANDBOX_RUNTIME`           | `docker`                            | `podman`                                                                            |
-| `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest` (has the CLI)                                        |
-| `scmProvider` (in the catalog) | `github`: opens pull requests       | `git` in the local catalog example: pushes a branch. `gitlab`: opens merge requests |
+| Setting                        | `cloud` (default, what is deployed) | `local`                                             |
+| ------------------------------ | ----------------------------------- | --------------------------------------------------- |
+| `AF_AUTH_PROVIDER`             | `token`: API tokens, GitLab sign-in | `local`: no sign-in, you are the one user           |
+| `AF_AGENT_ENGINE`              | `api`: the model loop in the worker | `cli`: an agent CLI inside each sandbox             |
+| `AF_SANDBOX_RUNTIME`           | `docker`                            | `podman`                                            |
+| `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest` (has the CLI)        |
+| `scmProvider` (in the catalog) | `gitlab`: opens merge requests      | `git` in the local catalog example: pushes a branch |
 
-Switching is one line in `.env`, `AF_PROFILE=local` or `AF_PROFILE=cloud`, plus the credentials that profile needs. The pieces also mix: an agent CLI with GitHub pull requests is `AF_PROFILE=local` with `scmProvider: github` in the catalog and a `GITHUB_TOKEN`; one catalog can have TLAs on `github` and TLAs on `git` at the same time.
+Switching is one line in `.env`, `AF_PROFILE=local` or `AF_PROFILE=cloud`, plus the credentials that profile needs. The pieces also mix: an agent CLI with GitLab merge requests is `AF_PROFILE=local` with `scmProvider: gitlab` in the catalog and a `GITLAB_TOKEN`; one catalog can have TLAs on `gitlab` and TLAs on `git` at the same time.
 
 ## Quick start
 
@@ -189,7 +189,7 @@ This was developed and run on Linux with Docker; the code paths for Podman are t
 - **Follow-ups get a summary, not the transcript.** The agent CLI's own conversation is gone with its container, so a follow-up is told what was asked and what was done in the earlier turns. Steering a running task keeps the conversation.
 - **The repository does not choose its environment.** The agent is part of the image, so every task runs in `AF_SANDBOX_IMAGE` (or a `sandboxImage` from the catalog that also has the agent). A repository's `.agent-factory.yml` image, Dockerfile, dev container and version files are not used; its `setup` and `verify` commands are. See [environments.md](environments.md).
 - **Unranked repository questions.** When a request does not name its repository, you pick from the candidates; no model ranks them.
-- **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: github` or `gitlab`).
+- **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: gitlab`).
 
 ## What has been run
 

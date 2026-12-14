@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PROFILES, loadEnv, parseFactoryConfig } from "../src/config";
 
 describe("profiles", () => {
-  it("defaults to the cloud setup: tokens, the model API, GitHub", () => {
+  it("defaults to the cloud setup: tokens, the model API, GitLab", () => {
     const env = loadEnv({});
     expect(env).toMatchObject({
       AF_PROFILE: "cloud",
@@ -53,8 +53,8 @@ describe("catalog", () => {
       `${extra}tlas:\n  - key: APP\n    name: App\n    repos:\n      - name: app\n        slug: acme/app\n  - key: KEY\n    name: Key\n    scmProvider: git\n`,
     );
 
-  it("puts TLAs on GitHub unless the catalog says otherwise", () => {
-    expect(catalog().defaults.scmProvider).toBe("github");
+  it("puts TLAs on GitLab unless the catalog says otherwise", () => {
+    expect(catalog().defaults.scmProvider).toBe("gitlab");
     expect(catalog().tlas[0]?.scmProvider).toBeUndefined();
   });
 

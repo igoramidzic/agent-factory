@@ -26,9 +26,9 @@ import { Worker } from "../src/worker";
 
 const catalog: FactoryConfig = {
   version: 1,
-  defaults: { scmProvider: "github" },
+  defaults: { scmProvider: "gitlab" },
   users: [
-    { email: "dev@example.com", name: "Dev", admin: false, scm: { github: "dev-login" } },
+    { email: "dev@example.com", name: "Dev", admin: false, scm: { gitlab: "dev-login" } },
     { email: "other@example.com", name: "Other", admin: false, scm: {} },
   ],
   tlas: [
@@ -135,7 +135,7 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
 
   beforeAll(async () => {
     db = await createTestDatabase();
-    await syncCatalog(db.pool, catalog, { scmProvider: "github" });
+    await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
     fixture = await createGitFixture({
       "greet.txt": "hello\n",
       ".agent-factory.yml": 'verify:\n  - "! grep -q broken greet.txt"\n',

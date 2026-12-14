@@ -23,11 +23,11 @@ A service where engineers hand coding tasks to background agents. A task is a se
                 v          v           v          v
             +--------------------------------------------+
             | Ports                                      |
-            |  SCM      -> GitHub (token or GitHub App)  |
+            |  SCM      -> GitLab, or plain git          |
             |  Model    -> AI SDK (Google, ...)        |
             |  Sandbox  -> OCI containers (Docker/Podman)|
             |  Auth     -> per-user API tokens           |
-            |  Account  -> GitHub sign-in, own repos     |
+            |  Sign-in  -> GitLab, or OIDC (Okta, ...)   |
             +--------------------------------------------+
 ```
 
@@ -39,11 +39,11 @@ The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of def
 | -------------- | -------------------------------------------------------------------- | -------------------------------------------------------- |
 | The agent      | A model loop in the worker, calling a model API                      | An agent CLI (Antigravity by default) inside the sandbox |
 | Sandboxes      | Docker containers                                                    | Podman (or Docker) containers on this machine            |
-| Sign-in        | API tokens, GitHub sign-in                                           | None: the API listens on this machine only               |
-| Source control | GitHub: opens pull requests                                          | Plain git with your own credentials: pushes a branch     |
+| Sign-in        | API tokens, GitLab or OIDC sign-in                                   | None: the API listens on this machine only               |
+| Source control | GitLab: opens merge requests                                         | Plain git with your own credentials: pushes a branch     |
 | Start it       | [Local setup](#local-setup) below, or [Cloud Run](docs/cloud-run.md) | `pnpm dev`: see [docs/local.md](docs/local.md)           |
 
-With no `AF_PROFILE` set, nothing changes from before profiles existed. Source control is chosen per TLA in the catalog (`scmProvider: github` or `git`), so one factory can do both at once.
+With no `AF_PROFILE` set, nothing changes from before profiles existed. Source control is chosen per TLA in the catalog (`scmProvider: gitlab` or `git`), so one factory can do both at once.
 
 Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
 
@@ -61,7 +61,6 @@ On GitLab, people can sign in with GitLab itself and need no access token: see [
 | `packages/core`            | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline.                   |
 | `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                                        |
 | `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                                            |
-| `packages/scm-github`      | SCM port on GitHub: personal token or GitHub App, read-write or read-only.                                                                        |
 | `packages/scm-git`         | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                                              |
 | `packages/scm-gitlab`      | SCM port on GitLab: git for the code, the API for merge requests, one access token. Also what the token can reach.                                |
 | `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                                              |
@@ -73,13 +72,13 @@ On GitLab, people can sign in with GitLab itself and need no access token: see [
 
 ## Local setup
 
-This is the `cloud` profile on your own machine: GitHub and a model API, with Docker for the sandboxes. For the `local` profile (no GitHub, no model API key in the worker) see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
+This is the `cloud` profile on your own machine: GitLab and a model API, with Docker for the sandboxes. For the `local` profile (no model API key in the worker) see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
 
 Prerequisites:
 
 - Node.js 24 and pnpm (`corepack enable` picks up the version pinned in `package.json`)
 - Docker or Podman
-- A GitHub token that can read the target repositories and open pull requests (`gh auth token` works)
+- A GitLab access token (scope `api`) that can read the target projects and open merge requests
 - A Google Cloud project with Vertex AI, and credentials for it on this machine (`gcloud auth application-default login`)
 
 1. Install dependencies.
@@ -100,7 +99,7 @@ Prerequisites:
    podman run -d --name af-postgres -e POSTGRES_USER=af -e POSTGRES_PASSWORD=af -e POSTGRES_DB=agent_factory -p 5432:5432 docker.io/library/postgres:17
    ```
 
-3. Create the environment file and fill in `GOOGLE_VERTEX_PROJECT` and the one secret, `GITHUB_TOKEN`.
+3. Create the environment file and fill in `GOOGLE_VERTEX_PROJECT`, `AF_SCM_GITLAB_URL` and the one secret, `GITLAB_TOKEN`.
 
    ```sh
    cp .env.example .env
@@ -135,7 +134,7 @@ Prerequisites:
    The token is printed once and only its SHA-256 is stored. For a person who is not in the catalog file, create the user first:
 
    ```sh
-   pnpm admin user add grace@example.com --name "Grace Hopper" --github grace-h
+   pnpm admin user add grace@example.com --name "Grace Hopper" --gitlab grace-h
    ```
 
 8. Log in with the CLI. This checks the token against the API and saves it to `~/.config/agent-factory/config.json`.
@@ -206,7 +205,7 @@ These talk to the database directly and run where the database credentials are.
 ```sh
 pnpm admin migrate                          # apply pending migrations
 pnpm admin sync                             # load the catalog file into the database
-pnpm admin user add <email> [--name N] [--admin] [--github LOGIN]
+pnpm admin user add <email> [--name N] [--admin] [--gitlab USERNAME]
 pnpm admin token create <email> [--name LABEL]
 pnpm admin token revoke <email>
 ```
@@ -232,7 +231,7 @@ pnpm admin token revoke <email>
 
    Ordered fixes go back to the author, followed by one advisory review round that is recorded but cannot block.
 
-6. **Pull request.** The worker publishes the branch through the SCM API and opens a pull request whose body contains the summary, the verification results, the review discussion round by round, the requester's decisions, and any points left open for the human reviewer. If a check that passed on the base commit still fails, the PR is opened as a draft. The requester is requested as reviewer when the SCM allows it. GitHub does not allow requesting a review from the PR's author, so with a personal token (where the requester is the author) the PR stays unassigned; with a GitHub App the author is the app and the request succeeds.
+6. **Pull request.** The worker publishes the branch through the SCM API and opens a pull request whose body contains the summary, the verification results, the review discussion round by round, the requester's decisions, and any points left open for the human reviewer. If a check that passed on the base commit still fails, the PR is opened as a draft. The requester is requested as reviewer when the SCM allows it.
 
 7. **Follow-ups.** A finished task is not closed. Send it another message (`af send <id> "..."`, the prompt in `af resume`, `send_message` over MCP, or `POST /v1/tasks/:id/messages`) and it starts another turn:
    - The author continues its own earlier conversation, so it still knows what it did and why. The conversation is stored in PostgreSQL, not in a client or a worker.
@@ -281,7 +280,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`                     | none, `global`                                  | For `vertex:` models: the Google Cloud project and location. No key; the worker uses the credentials it runs with.                                               |
 | `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY` | none                                            | Keys for the other registered providers, needed only when a model name points at one. They stay in the worker process.                                           |
 | `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`                      | none                                            | Keys for `google:` and `openai:` model names. Needed only if one is used.                                                                                        |
-| `GITHUB_TOKEN`                                                        | none                                            | GitHub credential when `AF_SCM_GITHUB_AUTH=token`. Stays in the worker.                                                                                          |
+| `GITLAB_TOKEN`                                                        | none                                            | GitLab access token (scope `api`) for `scmProvider: gitlab`. Stays in the worker.                                                                                |
 | `DATABASE_URL`                                                        | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                                                                                                           |
 | `AF_API_HOST`, `AF_API_PORT`                                          | `127.0.0.1`, `8080`                             | Where the API listens.                                                                                                                                           |
 | `AF_CONFIG_PATH`                                                      | `config/factory.yaml`                           | The catalog file.                                                                                                                                                |
@@ -289,8 +288,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_AUTH_PROVIDER`                                                    | `token`                                         | Which auth adapter the API uses.                                                                                                                                 |
 | `AF_MODEL_PROVIDER`                                                   | `vertex`                                        | Provider for model names without a `provider:` prefix.                                                                                                           |
 | `AF_SANDBOX_PROVIDER`                                                 | `docker`                                        | Which sandbox adapter the worker uses: `docker` or `process`.                                                                                                    |
-| `AF_SCM_GITHUB_AUTH`                                                  | `token`                                         | `token`, or `app` with `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY(_PATH)`.                                                                                      |
-| `AF_SCM_GITHUB_MODE`                                                  | `read-write`                                    | `read-only` never pushes: tasks end with a patch instead of a PR.                                                                                                |
+| `AF_SCM_GITLAB_URL`, `AF_SCM_GITLAB_MODE`                             | `https://gitlab.com`, `read-write`              | The GitLab instance. `read-only` never pushes: tasks end with a patch instead of a PR.                                                                           |
 | `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`           | `gemini-3-pro`                                  | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                                                                        |
 | `AF_MODEL_EFFORT`                                                     | `medium`                                        | `low`, `medium` or `high`.                                                                                                                                       |
 | `AF_SANDBOX_RUNTIME`                                                  | `docker`                                        | The container CLI: `docker` or `podman`.                                                                                                                         |
@@ -313,7 +311,7 @@ users:
   - email: ada@example.com
     name: Ada Lovelace
     scm:
-      github: ada-l # used to request her as PR reviewer
+      gitlab: ada-l # used to ask her to review
 
 tlas:
   - key: PAY # exactly three upper-case letters
@@ -333,7 +331,7 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 `apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
 
-**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured ([sign-in](docs/sign-in/README.md)), the app goes to GitLab on its own and comes back signed in. With GitHub sign-in configured, "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
+**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured ([sign-in](docs/sign-in/README.md)), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
 **Locally**, next to a running API:
 
@@ -377,13 +375,13 @@ The core depends on four ports and knows no vendor. Each adapter is its own pack
 
 ### Add an SCM adapter
 
-GitHub, GitLab and plain git are there; `packages/scm-gitlab` is the smallest to read. For another host:
+GitLab and plain git are there; `packages/scm-gitlab` is the smallest to read. For another host:
 
 1. Create a package, as `packages/scm-gitlab` is, and implement `ScmProvider` from `packages/core/src/ports/scm.ts`: `getRepo`, `getBranchHead`, `getCloneAccess`, `publishBranch` (create a commit on a new branch from a list of file changes), `openPullRequest`, `requestReviewers`, and the `canWrite` flag.
 2. Register it in `createScmRegistry` in `apps/worker/src/providers.ts` by adding an entry to the factories map. Add its settings to the env schema in `packages/core/src/config.ts`.
 3. In the catalog, set `scmProvider` to its id on a TLA, or as `defaults.scmProvider`, and add each user's login under `scm.<id>`.
 
-Providers are created on first use, so a deployment with one GitLab TLA does not need GitHub credentials for it.
+Providers are created on first use, so a deployment with only plain-git TLAs does not need GitLab credentials.
 
 ### Use another model provider
 
@@ -437,7 +435,5 @@ The container sandbox adapter has integration tests that run against a real runt
 ```sh
 AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
 ```
-
-CI (`.github/workflows/ci.yml`) runs format check, lint, typecheck, tests (with PostgreSQL and Docker) and build on every push to `main` and on every pull request.
 
 Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).

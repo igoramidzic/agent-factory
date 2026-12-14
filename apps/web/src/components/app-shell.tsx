@@ -1,8 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
 import {
   BotIcon,
   ContainerIcon,
-  ExternalLinkIcon,
   FlowerIcon,
   FolderGit2Icon,
   ListIcon,
@@ -105,13 +103,7 @@ function ThemeMenu() {
 }
 
 function UserMenu() {
-  const { user, account, signOut } = useSession();
-  const connections = useQuery({
-    queryKey: ["connections"],
-    queryFn: () => account.connections(),
-    staleTime: 60_000,
-    select: (data) => data.connections,
-  });
+  const { user, signOut } = useSession();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -126,16 +118,7 @@ function UserMenu() {
           <span className="truncate font-medium text-foreground">{user.displayName}</span>
           <span className="truncate font-normal">{user.email}</span>
         </DropdownMenuLabel>
-        {(signOut ?? connections.data?.length) ? <DropdownMenuSeparator /> : null}
-        {connections.data?.map((connection) => (
-          <DropdownMenuItem key={connection.provider} asChild>
-            <a href={connection.installUrl} target="_blank" rel="noreferrer">
-              <ExternalLinkIcon />
-              <span className="flex-1">Repositories</span>
-              <span className="text-muted-foreground tabular-nums">{connection.repos}</span>
-            </a>
-          </DropdownMenuItem>
-        ))}
+        {signOut ? <DropdownMenuSeparator /> : null}
         {signOut && (
           <DropdownMenuItem onSelect={signOut}>
             <LogOutIcon /> Sign out

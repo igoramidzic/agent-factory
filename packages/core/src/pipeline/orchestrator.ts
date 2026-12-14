@@ -2047,7 +2047,7 @@ function describeResult(result: TaskResult | null): string {
 /** A pull request named outright: its URL, "PR #12", "pull request 12". */
 export function findPullRequestNumber(text: string): number | undefined {
   const match =
-    /\/pull\/(\d+)\b/.exec(text) ??
+    /\/(?:merge_requests|pull)\/(\d+)\b/.exec(text) ??
     /\b(?:pr|pull[ -]request|merge[ -]request)\s*#?\s*(\d+)\b/i.exec(text);
   const number = match?.[1] ? Number(match[1]) : undefined;
   return number && Number.isSafeInteger(number) && number > 0 ? number : undefined;

@@ -1,22 +1,22 @@
-# Task 08: bring in later changes from GitHub
+# Task 08: bring in later changes from the upstream repository
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
 ## Goal
 
-The newest files of the GitHub branch `keybank` are brought into the agent-factory folder, on its branch `igor-dev`, and deployed. The company's own edits (the `SITE` values in the `Dockerfile`, the certificates, the pipeline file) stay as they are. As in task 01, only files are brought over, never the GitHub history.
+The newest files of the upstream branch `keybank` are brought into the agent-factory folder, on its branch `igor-dev`, and deployed. The company's own edits (the `SITE` values in the `Dockerfile`, the certificates, the pipeline file) stay as they are. As in task 01, only files are brought over, never the upstream history.
 
-How it works: the GitLab history has a commit whose message starts with `Upstream snapshot`. It holds the GitHub files exactly as they were last time. You make a new snapshot on top of that one, then merge it into `igor-dev`. Git then keeps the company's edits and adds what is new.
+How it works: the GitLab history has a commit whose message starts with `Upstream snapshot`. It holds the upstream files exactly as they were last time. You make a new snapshot on top of that one, then merge it into `igor-dev`. Git then keeps the company's edits and adds what is new.
 
 ## Steps
 
-### 1. Get the newest GitHub files
+### 1. Get the newest upstream files
 
-The agent-factory folder has no link to GitHub any more (task 01 removed it), so the newest files come from a fresh, separate copy. Ask Igor for `<GITHUB_REPO_URL>`: the address of the public GitHub repository.
+The agent-factory folder has no link to the upstream repository any more (task 01 removed it), so the newest files come from a fresh, separate copy. Ask Igor for `<UPSTREAM_REPO_URL>`: the address of the upstream repository.
 
 ```sh
 rm -rf ../agent-factory-upstream
-git clone --depth 1 --branch keybank <GITHUB_REPO_URL> ../agent-factory-upstream
+git clone --depth 1 --branch keybank <UPSTREAM_REPO_URL> ../agent-factory-upstream
 git -C ../agent-factory-upstream rev-parse --short HEAD
 ```
 

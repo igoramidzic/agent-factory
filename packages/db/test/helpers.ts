@@ -22,9 +22,9 @@ export async function waitFor(check: () => boolean, timeoutMs = 3000): Promise<v
 export function config(overrides: Partial<FactoryConfig> = {}): FactoryConfig {
   return {
     version: 1,
-    defaults: { scmProvider: "github" },
+    defaults: { scmProvider: "gitlab" },
     users: [
-      { email: "ada@example.com", name: "Ada", admin: false, scm: { github: "ada" } },
+      { email: "ada@example.com", name: "Ada", admin: false, scm: { gitlab: "ada" } },
       { email: "root@example.com", name: "Root", admin: true, scm: {} },
       { email: "eve@example.com", name: "Eve", admin: false, scm: {} },
     ],

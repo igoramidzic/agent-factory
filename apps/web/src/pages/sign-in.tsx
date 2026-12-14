@@ -1,6 +1,5 @@
 import { ApiError, createAccountClient, createClient } from "@af/client/browser";
-import type { DeviceLoginResponse } from "@af/core/api-contract";
-import { CopyIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
+import { LoaderIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -14,16 +13,7 @@ import {
 } from "@/lib/redirect-sign-in";
 import { API_BASE_URL } from "@/lib/session";
 
-/** GitHub's mark; lucide no longer ships brand icons. */
-function GithubIcon() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
-    </svg>
-  );
-}
-
-/** GitLab's tanuki, in one colour like the GitHub mark. */
+/** GitLab's tanuki, in one colour; lucide no longer ships brand icons. */
 function GitlabIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
@@ -67,19 +57,9 @@ async function findRedirectTarget(): Promise<RedirectTarget | null> {
   }
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-}
-
 /**
- * Signing in is GitHub's device flow, the same one `af login` uses: the person
- * confirms a code at github.com and the API hands this browser a token of their own.
+ * Signing in: straight to the company identity provider or GitLab when the factory
+ * has one, else a token (the factory's own, or a GitLab access token).
  */
 export function SignIn({
   onToken,
@@ -88,15 +68,13 @@ export function SignIn({
   onToken: (token: string) => void;
   notice?: string | null;
 }) {
-  const [login, setLogin] = useState<DeviceLoginResponse | null>(null);
-  const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [signinOff, setSigninOff] = useState(false);
   const [token, setToken] = useState("");
   const [checking, setChecking] = useState(false);
   const [showToken, setShowToken] = useState(() => window.location.hash === "#token");
   const [target, setTarget] = useState<RedirectTarget | null>(null);
   const [redirecting, setRedirecting] = useState(false);
+  const [looked, setLooked] = useState(false);
 
   const goToProvider = (to: RedirectTarget) => {
     setRedirecting(true);
@@ -113,7 +91,9 @@ export function SignIn({
   useEffect(() => {
     let cancelled = false;
     void findRedirectTarget().then((found) => {
-      if (cancelled || !found) return;
+      if (cancelled) return;
+      setLooked(true);
+      if (!found) return;
       setTarget(found);
       if (!redirectCallback && window.location.hash !== "#token") goToProvider(found);
     });
@@ -147,52 +127,6 @@ export function SignIn({
       }
     })();
   }, [onToken]);
-
-  const start = async () => {
-    setStarting(true);
-    setError(null);
-    try {
-      setLogin(await account.startLogin());
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.code === "signin_disabled") setSigninOff(true);
-      setError(errorMessage(cause));
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  // Ask the API whether the person has confirmed the code yet, at the pace it sets.
-  useEffect(() => {
-    if (!login) return;
-    const abort = new AbortController();
-    void (async () => {
-      let interval = Math.max(1, login.interval);
-      const deadline = Date.now() + login.expiresIn * 1000;
-      while (!abort.signal.aborted) {
-        await sleep(interval * 1000, abort.signal);
-        if (abort.signal.aborted) return;
-        if (Date.now() > deadline) {
-          setLogin(null);
-          setError("That code has expired. Start again.");
-          return;
-        }
-        try {
-          const result = await account.pollLogin(login.deviceCode);
-          if (abort.signal.aborted) return;
-          if (result.status === "granted") return onToken(result.token);
-          if (result.interval !== undefined) interval = Math.max(interval, result.interval);
-        } catch (cause) {
-          if (abort.signal.aborted) return;
-          // The network dropping is not an answer; a refusal is.
-          if (cause instanceof ApiError && cause.status === 0) continue;
-          setLogin(null);
-          setError(errorMessage(cause));
-          return;
-        }
-      }
-    })();
-    return () => abort.abort();
-  }, [login, onToken]);
 
   const submitToken = async (event: FormEvent) => {
     event.preventDefault();
@@ -255,37 +189,7 @@ export function SignIn({
           </Alert>
         )}
 
-        {login ? (
-          <div className="grid gap-3">
-            <p className="text-center text-xs text-muted-foreground">Enter this code on GitHub</p>
-            <div className="flex items-stretch gap-2">
-              <code className="flex-1 border bg-muted px-3 py-2 text-center font-mono text-xl font-semibold tracking-widest">
-                {login.userCode}
-              </code>
-              <Button
-                variant="outline"
-                size="icon-lg"
-                className="h-auto"
-                aria-label="Copy the code"
-                onClick={() => void navigator.clipboard?.writeText(login.userCode)}
-              >
-                <CopyIcon />
-              </Button>
-            </div>
-            <Button asChild size="lg">
-              <a href={login.verificationUri} target="_blank" rel="noreferrer">
-                Open GitHub <ExternalLinkIcon data-icon="inline-end" />
-              </a>
-            </Button>
-            <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-              <LoaderIcon className="size-3.5 animate-spin" />
-              Waiting for GitHub…
-            </p>
-            <Button variant="ghost" size="sm" onClick={() => setLogin(null)}>
-              Cancel
-            </Button>
-          </div>
-        ) : target ? (
+        {target ? (
           <div className="grid gap-3">
             <Button
               size="lg"
@@ -316,27 +220,10 @@ export function SignIn({
               </Button>
             )}
           </div>
-        ) : signinOff ? (
+        ) : looked ? (
           tokenForm
         ) : (
-          <div className="grid gap-3">
-            <Button size="lg" onClick={() => void start()} disabled={starting}>
-              {starting ? <LoaderIcon className="animate-spin" /> : <GithubIcon />}
-              Continue with GitHub
-            </Button>
-            {showToken ? (
-              tokenForm
-            ) : (
-              <Button
-                variant="link"
-                size="sm"
-                className="text-muted-foreground"
-                onClick={() => setShowToken(true)}
-              >
-                Use an API or GitLab token
-              </Button>
-            )}
-          </div>
+          <LoaderIcon className="mx-auto animate-spin text-muted-foreground" />
         )}
       </div>
     </div>

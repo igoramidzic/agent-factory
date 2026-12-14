@@ -20,7 +20,6 @@
     "@af/db": "workspace:*",
     "@af/sandbox-docker": "workspace:*",
     "@af/scm-git": "workspace:*",
-    "@af/scm-github": "workspace:*",
     "@af/scm-gitlab": "workspace:*",
     "fastify": "^5.12.8",
     "pg": "^8.23.1",

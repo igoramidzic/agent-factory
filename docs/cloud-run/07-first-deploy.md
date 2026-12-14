@@ -26,7 +26,7 @@ git remote get-url origin
 git log --oneline origin/igor-dev..HEAD | head -20
 ```
 
-Expected: no changed files, the only remote is `origin`, and `git remote get-url origin` prints exactly `<GITLAB_REPO_URL>` (the address Igor gave in task 01). If it prints anything else, and above all a GitHub address: STOP. Do not push.
+Expected: no changed files, the only remote is `origin`, and `git remote get-url origin` prints exactly `<GITLAB_REPO_URL>` (the address Igor gave in task 01). If it prints anything else, and above all the upstream address: STOP. Do not push.
 
 Also expected: the branch is `igor-dev`, and the log lists the commits of tasks 02 and 05 (task 01 was already pushed).
 

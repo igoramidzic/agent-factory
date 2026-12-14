@@ -4,7 +4,7 @@ Read [README.md](README.md) first. Its rules apply to this task.
 
 ## Goal
 
-The service starts. Its database is not the shared Cloud SQL database yet: the service account may not create its schema there (`permission denied for database`), and that grant will take some days. Until then the container runs its own PostgreSQL server, empty at every start. The newest GitHub files already do this: the `Dockerfile` installs PostgreSQL and sets `AF_DB_EMBEDDED=true`. This task brings them in and deploys them.
+The service starts. Its database is not the shared Cloud SQL database yet: the service account may not create its schema there (`permission denied for database`), and that grant will take some days. Until then the container runs its own PostgreSQL server, empty at every start. The newest upstream files already do this: the `Dockerfile` installs PostgreSQL and sets `AF_DB_EMBEDDED=true`. This task brings them in and deploys them.
 
 What Igor has to know, and you do not have to do anything about:
 
@@ -13,7 +13,7 @@ What Igor has to know, and you do not have to do anything about:
 
 The newest files also change the health check from `/healthz` to `/health`, which is what the Terraform's `startup_probe` already uses.
 
-You are reading this file in `../agent-factory-upstream`, a fresh copy of GitHub (README.md says how Igor starts this task). The agent-factory folder does not have it yet: step 2 brings it in.
+You are reading this file in `../agent-factory-upstream`, a fresh copy of the upstream repository (README.md says how Igor starts this task). The agent-factory folder does not have it yet: step 2 brings it in.
 
 ## Steps
 
@@ -56,7 +56,7 @@ Expected: no output. If any file is listed (for example `.gitlab-ci.yml`): STOP.
 
 Do [08-updating.md](08-updating.md), all its steps, including its step 8 (push, watch the pipeline, check the service), with two changes:
 
-- Its step 1 deletes `../agent-factory-upstream` and clones it again. That is expected: this file is the same in the new copy. Ask Igor for nothing; `<GITHUB_REPO_URL>` is the address his first message gave.
+- Its step 1 deletes `../agent-factory-upstream` and clones it again. That is expected: this file is the same in the new copy. Ask Igor for nothing; `<UPSTREAM_REPO_URL>` is the address his first message gave.
 - In its step 8, do not run `rm -rf ../agent-factory-upstream`: you still need this file. Remove that folder at the very end of this task instead.
 
 Two things to expect there:

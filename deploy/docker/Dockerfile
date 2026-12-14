@@ -17,7 +17,6 @@ COPY --chown=node:node apps/web/package.json apps/web/
 COPY --chown=node:node packages/core/package.json packages/core/
 COPY --chown=node:node packages/db/package.json packages/db/
 COPY --chown=node:node packages/client/package.json packages/client/
-COPY --chown=node:node packages/scm-github/package.json packages/scm-github/
 COPY --chown=node:node packages/scm-git/package.json packages/scm-git/
 COPY --chown=node:node packages/scm-gitlab/package.json packages/scm-gitlab/
 COPY --chown=node:node packages/sandbox-docker/package.json packages/sandbox-docker/

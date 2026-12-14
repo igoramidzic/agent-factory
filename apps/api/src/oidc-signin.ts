@@ -1,7 +1,7 @@
 /**
  * Signing in with a company identity provider (OpenID Connect: Okta, Entra ID,
  * Google...), for a factory that reaches its repositories with one token of its
- * own (GITLAB_TOKEN, GITHUB_TOKEN). The person never sees the source host: the
+ * own (GITLAB_TOKEN). The person never sees the source host: the
  * provider says who they are, and the factory opens merge requests as itself,
  * naming them as the requester.
  *

@@ -1174,7 +1174,11 @@ describe("pipeline", () => {
   });
 
   it("recognises a pull request named in the request", () => {
-    expect(findPullRequestNumber("fix https://github.com/acme/greeter/pull/12 please")).toBe(12);
+    expect(
+      findPullRequestNumber(
+        "fix https://gitlab.example.com/acme/greeter/-/merge_requests/12 please",
+      ),
+    ).toBe(12);
     expect(findPullRequestNumber("resolve the conflicts in PR #3")).toBe(3);
     expect(findPullRequestNumber("update pull request 7")).toBe(7);
     expect(findPullRequestNumber("fix issue #9 and open a PR")).toBeUndefined();

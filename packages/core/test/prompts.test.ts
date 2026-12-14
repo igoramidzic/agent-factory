@@ -15,7 +15,7 @@ const repo: Repo = {
   tlaKey: "PLT",
   name: "app",
   slug: "acme/app",
-  scmProvider: "github",
+  scmProvider: "gitlab",
   description: "",
   aliases: [],
   readOnly: false,

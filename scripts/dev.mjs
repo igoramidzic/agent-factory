@@ -12,7 +12,7 @@
  *   5. API, worker, web  started together; the web app opens in the browser
  *
  * What runs follows AF_PROFILE and the rest of .env: `local` (an agent CLI in
- * Podman, plain git, no sign-in) or `cloud` (GitHub and a model API, as deployed).
+ * Podman, plain git, no sign-in) or `cloud` (GitLab and a model API, as deployed).
  *
  * Ctrl-C stops the three programs; tasks in flight go back in the queue and carry
  * on at the next start. PostgreSQL keeps running: `pnpm dev:stop` stops it and
@@ -58,12 +58,12 @@ function ensureFile(path, example, what) {
 
 // A first run with no settings at all is a local one, unless the shell says otherwise.
 if (process.env.AF_PROFILE === "cloud") {
-  ensureFile(".env", ".env.example", "the cloud profile; fill in the model key and GITHUB_TOKEN.");
+  ensureFile(".env", ".env.example", "the cloud profile; fill in the model key and GITLAB_TOKEN.");
 } else {
   ensureFile(
     ".env",
     ".env.local.example",
-    "the local profile; edit it to give the agent its credentials. (For GitHub and a model API instead, start from .env.example.)",
+    "the local profile; edit it to give the agent its credentials. (For GitLab and a model API instead, start from .env.example.)",
   );
 }
 // Variables already in the environment win over the file.

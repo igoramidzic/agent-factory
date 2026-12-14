@@ -553,17 +553,17 @@ describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
   const names = (repos: { name: string }[]) => repos.map((r) => r.name);
 
   it("is idempotent and reports unknown members", async () => {
-    const first = await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    const first = await syncCatalog(db.pool, config(), { scmProvider: "gitlab" });
     expect(first).toMatchObject({ tlas: 2, repos: 3, users: 3 });
     expect(first.warnings).toHaveLength(1);
     expect(first.warnings[0]).toContain("nobody@example.com");
-    await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    await syncCatalog(db.pool, config(), { scmProvider: "gitlab" });
     for (const table of ["users", "tlas", "repos", "tla_members"]) {
       const { rows } = await db.pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${table}`);
       expect(Number(rows[0]!.n)).toBe({ users: 3, tlas: 2, repos: 3, tla_members: 1 }[table]);
     }
     const ada = await db.store.findUserByEmail("ADA@example.com");
-    expect(ada).toMatchObject({ displayName: "Ada", scmLogins: { github: "ada" } });
+    expect(ada).toMatchObject({ displayName: "Ada", scmLogins: { gitlab: "ada" } });
   });
 
   it("applies visibility rules", async () => {
@@ -597,7 +597,7 @@ describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
   });
 
   it("replaces membership and deactivates what left the config", async () => {
-    await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    await syncCatalog(db.pool, config(), { scmProvider: "gitlab" });
     const ada = (await db.store.findUserByEmail("ada@example.com"))!;
     const eve = (await db.store.findUserByEmail("eve@example.com"))!;
     const base = config();
@@ -606,7 +606,7 @@ describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
       ...base,
       tlas: [{ ...pay, members: ["eve@example.com"], repos: [pay.repos[0]!] }],
     };
-    await syncCatalog(db.pool, smaller, { scmProvider: "github" });
+    await syncCatalog(db.pool, smaller, { scmProvider: "gitlab" });
 
     expect((await db.store.listCatalogForUser(ada.id)).map((t) => t.key)).toEqual([]);
     const eveCatalog = await db.store.listCatalogForUser(eve.id);
@@ -623,7 +623,7 @@ describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
     const repoCount = await db.pool.query<{ n: string }>("SELECT count(*) AS n FROM repos");
     expect(Number(repoCount.rows[0]!.n)).toBe(3);
 
-    await syncCatalog(db.pool, config(), { scmProvider: "github" });
+    await syncCatalog(db.pool, config(), { scmProvider: "gitlab" });
     expect((await db.store.listCatalogForUser(ada.id)).map((t) => t.key)).toEqual(["OPN", "PAY"]);
     expect(names((await db.store.listCatalogForUser(ada.id))[1]!.repos)).toEqual(["api", "ledger"]);
   });

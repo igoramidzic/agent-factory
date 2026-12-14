@@ -19,7 +19,6 @@
     "@af/sandbox-docker": "workspace:*",
     "@af/sandbox-process": "workspace:*",
     "@af/scm-git": "workspace:*",
-    "@af/scm-github": "workspace:*",
     "@af/scm-gitlab": "workspace:*",
     "@ai-sdk/anthropic": "^4.0.114",
     "@ai-sdk/google": "^4.0.132",

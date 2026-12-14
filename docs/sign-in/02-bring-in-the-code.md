@@ -1,14 +1,14 @@
-# Task 02: bring in the newest code from GitHub
+# Task 02: bring in the newest upstream code
 
 Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules apply to this task.
 
 ## Goal
 
-The newest GitHub files are in `<GITLAB_FOLDER>` on `igor-dev`, the company's own edits are kept (the `<PRODUCT_NAME>` name, the `Dockerfile` values, the certificates, `.gitlab-ci.yml`), and the result is deployed. Signing in works exactly as before: the new sign-in code stays off until task 04.
+The newest upstream files are in `<GITLAB_FOLDER>` on `igor-dev`, the company's own edits are kept (the `<PRODUCT_NAME>` name, the `Dockerfile` values, the certificates, `.gitlab-ci.yml`), and the result is deployed. Signing in works exactly as before: the new sign-in code stays off until task 04.
 
 This is [cloud-run task 08](../cloud-run/08-updating.md) with one difference: where task 08 stops at any merge conflict, this task resolves the conflicts that come only from the rename, and stops at any other.
 
-You are reading this file in `<UPSTREAM_FOLDER>`, the fresh GitHub copy Igor's message had you clone. Do not clone it again.
+You are reading this file in `<UPSTREAM_FOLDER>`, the fresh upstream copy Igor's message had you clone. Do not clone it again.
 
 ## Steps
 
@@ -86,7 +86,7 @@ git diff <LAST_SNAPSHOT> igor-dev -- <FILE>
 
 Then decide which case it is. Read the output line by line: every `-` line must have a matching `+` line.
 
-**Case 1: the company only renamed.** Every changed line differs only in the product name: `Agent Factory` became `<PRODUCT_NAME>`, or the same in another spelling (lower case, or with `-` between the words). Nothing else on those lines changed. Then take GitHub's version and redo the same renames in it:
+**Case 1: the company only renamed.** Every changed line differs only in the product name: `Agent Factory` became `<PRODUCT_NAME>`, or the same in another spelling (lower case, or with `-` between the words). Nothing else on those lines changed. Then take the upstream version and redo the same renames in it:
 
 ```sh
 git checkout --theirs -- <FILE>
@@ -100,9 +100,9 @@ git diff igor-dev -- <FILE>
 git add <FILE>
 ```
 
-Look at that diff before `git add`: it must show GitHub's new lines, and no line where the company name went back to "Agent Factory".
+Look at that diff before `git add`: it must show the upstream repository's new lines, and no line where the company name went back to "Agent Factory".
 
-**Case 2: GitHub deleted the file.** The `git status` line for it says `deleted by them`. The company's change to it is Case 1 or only spacing. Then:
+**Case 2: the upstream repository deleted the file.** The `git status` line for it says `deleted by them`. The company's change to it is Case 1 or only spacing. Then:
 
 ```sh
 git rm -q <FILE>

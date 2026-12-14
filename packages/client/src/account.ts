@@ -1,5 +1,5 @@
 /**
- * Signing in and connected accounts. Separate from the task client because
+ * Signing in. Separate from the task client because
  * signing in is the one thing done without a token.
  */
 
@@ -7,19 +7,11 @@ import type { z } from "zod";
 import {
   API_PREFIX,
   ROUTES,
-  connectionSchema,
-  connectionsResponseSchema,
-  deviceLoginResponseSchema,
-  devicePollResponseSchema,
   gitlabLoginResponseSchema,
   gitlabOAuthConfigSchema,
   oidcConfigSchema,
   oidcLoginResponseSchema,
   okResponseSchema,
-  type ConnectionDto,
-  type ConnectionsResponse,
-  type DeviceLoginResponse,
-  type DevicePollResponse,
   type GitLabLoginResponse,
   type GitLabOAuthConfig,
   type GitLabOAuthLoginRequest,
@@ -32,17 +24,12 @@ import { ApiError, isAbortError } from "./errors";
 
 export interface AccountClientOptions {
   baseUrl: string;
-  /** Not needed for `startLogin` and `pollLogin`. */
+  /** Not needed for signing in. */
   token?: string | undefined;
   fetch?: typeof fetch;
 }
 
 export interface AccountClient {
-  /** Starts a sign-in: the person enters `userCode` at `verificationUri`. */
-  startLogin(): Promise<DeviceLoginResponse>;
-  /** `pending` until they have; then the API token, once. */
-  pollLogin(deviceCode: string): Promise<DevicePollResponse>;
-  connections(): Promise<ConnectionsResponse>;
   /** Exchanges a GitLab access token for an Agent Factory one: see AF_GITLAB_SIGNIN. */
   gitlabLogin(gitlabToken: string): Promise<GitLabLoginResponse>;
   /** The OAuth application to sign in with; ApiError `signin_disabled` when there is none. */
@@ -53,8 +40,6 @@ export interface AccountClient {
   oidcConfig(): Promise<OidcConfig>;
   /** Trades the code the identity provider sent the browser back with for a token of the factory's own. */
   oidcLogin(input: OidcLoginRequest): Promise<OidcLoginResponse>;
-  /** Re-reads which repositories the person has given the factory. */
-  syncConnection(provider: string): Promise<ConnectionDto>;
   /** Revokes the token this client was created with. */
   logout(): Promise<void>;
 }
@@ -98,9 +83,6 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
   }
 
   return {
-    startLogin: () => call("POST", ROUTES.authDevice, deviceLoginResponseSchema),
-    pollLogin: (deviceCode) =>
-      call("POST", ROUTES.authDevicePoll, devicePollResponseSchema, { deviceCode }),
     gitlabLogin: (gitlabToken) =>
       call("POST", ROUTES.authGitlab, gitlabLoginResponseSchema, { token: gitlabToken }),
     gitlabOAuthConfig: () => call("GET", ROUTES.authGitlabOAuth, gitlabOAuthConfigSchema),
@@ -108,8 +90,6 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
       call("POST", ROUTES.authGitlabOAuth, gitlabLoginResponseSchema, input),
     oidcConfig: () => call("GET", ROUTES.authOidc, oidcConfigSchema),
     oidcLogin: (input) => call("POST", ROUTES.authOidc, oidcLoginResponseSchema, input),
-    connections: () => call("GET", ROUTES.connections, connectionsResponseSchema),
-    syncConnection: (provider) => call("POST", ROUTES.connectionSync(provider), connectionSchema),
     logout: async () => {
       await call("POST", ROUTES.authLogout, okResponseSchema);
     },

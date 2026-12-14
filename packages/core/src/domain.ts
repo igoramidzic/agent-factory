@@ -1,6 +1,6 @@
 /**
  * Domain model shared by every package. Nothing here knows about HTTP, Postgres,
- * GitHub, Anthropic or Docker: those live behind the ports in ./ports.
+ * GitLab, Anthropic or Docker: those live behind the ports in ./ports.
  */
 
 /** Coarse lifecycle. Drives queueing: only `queued` tasks are claimable by a worker. */
@@ -46,7 +46,7 @@ export interface Repo {
   tlaKey: string;
   /** Short name used in conversation, unique within a TLA. */
   name: string;
-  /** Provider-side identifier, e.g. `owner/name` on GitHub. */
+  /** Provider-side identifier, e.g. `group/name` on GitLab. */
   slug: string;
   scmProvider: string;
   description: string;

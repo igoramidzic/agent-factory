@@ -8,7 +8,6 @@ import {
   StoreError,
   TASK_STATUSES,
   createTaskRequestSchema,
-  devicePollRequestSchema,
   eventsQuerySchema,
   listTasksQuerySchema,
   gitlabLoginRequestSchema,
@@ -21,7 +20,6 @@ import {
   type AuthProvider,
   type AccountStore,
   type CatalogResponse,
-  type ConnectionsResponse,
   type DirectoryStore,
   type ErrorResponse,
   type EscalationDetails,
@@ -46,7 +44,6 @@ import {
 } from "@af/core";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { Accounts } from "./accounts";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
 import type { OidcSignIn } from "./oidc-signin";
@@ -59,8 +56,6 @@ import type { WebApp } from "./web";
 export interface AppOptions {
   store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks">;
   auth: AuthProvider;
-  /** Sign-in and connected repositories. Absent: tokens come from the operator only. */
-  accounts?: Accounts;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
   /**
@@ -175,7 +170,7 @@ class RateLimiter {
 }
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
-  const { store, auth, accounts } = options;
+  const { store, auth } = options;
   const pingIntervalMs = options.pingIntervalMs ?? 15_000;
   const app = Fastify({
     logger: options.logLevel ? { level: options.logLevel } : false,
@@ -278,7 +273,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.get("/catalog", async (request): Promise<CatalogResponse> => {
-        await accounts?.syncIfStale(principalOf(request).userId);
         const tlas = await store.listCatalogForUser(principalOf(request).userId);
         return {
           tlas: tlas.map((tla) => ({
@@ -308,8 +302,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             );
           }
         }
-        // Access someone lost at their provider must not outlive the next task.
-        await accounts?.syncIfStale(principal.userId);
         const task = await store.createTask({
           requesterId: principal.userId,
           prompt: body.prompt,
@@ -552,16 +544,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { ok: true as const };
       });
 
-      api.get("/connections", async (request): Promise<ConnectionsResponse> => ({
-        connections: (await accounts?.connections(principalOf(request).userId)) ?? [],
-      }));
-
-      api.post("/connections/:provider/sync", async (request) => {
-        const { provider } = parse(z.object({ provider: z.string().min(1) }), request.params);
-        if (!accounts) throw signinDisabled();
-        return accounts.sync(principalOf(request).userId, provider);
-      });
-
       api.post("/auth/logout", async (request) => {
         principalOf(request);
         const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
@@ -575,14 +557,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Signing in: the only routes that take no token, because they hand one out.
   await app.register(
     async (open) => {
-      open.post("/auth/device", async (request) => {
-        if (!accounts) throw signinDisabled();
-        if (!loginStarts.take(request.ip)) {
-          throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
-        }
-        return accounts.startLogin();
-      });
-
       open.post("/auth/gitlab", async (request): Promise<GitLabLoginResponse> => {
         if (!options.gitlabSignIn) throw signinDisabled();
         if (!loginStarts.take(request.ip)) {
@@ -619,12 +593,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const body = parse(gitlabOAuthLoginRequestSchema, request.body);
         return options.gitlabSignIn.signInWithCode(body);
-      });
-
-      open.post("/auth/device/poll", async (request) => {
-        if (!accounts) throw signinDisabled();
-        const body = parse(devicePollRequestSchema, request.body);
-        return accounts.pollLogin(body.deviceCode);
       });
     },
     { prefix: API_PREFIX },

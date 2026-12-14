@@ -18,8 +18,7 @@ import { z } from "zod";
 const repoConfigSchema = z.object({
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "letters, digits, dot, dash, underscore"),
   /**
-   * What the SCM adapter knows the repository by. For `github`: `owner/name`. For
-   * `gitlab`: the project path, `group/subgroup/name`, or its clone URL. For
+   * What the SCM adapter knows the repository by. For `gitlab`: the project path, `group/subgroup/name`, or its clone URL. For
    * `git`: a clone URL, a path on this machine, or the part that goes into
    * AF_SCM_GIT_URL_TEMPLATE (`group/name`).
    */
@@ -53,7 +52,7 @@ const userConfigSchema = z.object({
   email: z.string().min(3),
   name: z.string().min(1),
   admin: z.boolean().default(false),
-  /** Login per SCM provider, e.g. `{ github: "octocat" }`. */
+  /** Login per SCM provider, e.g. `{ gitlab: "jdoe" }`. */
   scm: z.record(z.string(), z.string()).default({}),
 });
 
@@ -62,7 +61,7 @@ export const factoryConfigSchema = z
     version: z.literal(1).default(1),
     defaults: z
       .object({
-        scmProvider: z.string().default("github"),
+        scmProvider: z.string().default("gitlab"),
       })
       .prefault({}),
     tlas: z.array(tlaConfigSchema).default([]),
@@ -121,13 +120,12 @@ const flag = (fallback: boolean) =>
  * A profile is a set of defaults, chosen with AF_PROFILE. It changes nothing that
  * is set explicitly: every variable below still wins over its profile's value.
  *
- *   cloud  The deployed factory, and the default: API tokens and GitHub sign-in,
+ *   cloud  The deployed factory, and the default: API tokens and GitLab or OIDC sign-in,
  *          the model loop in the worker, sandboxes from AF_SANDBOX_PROVIDER.
  *   local  One machine: no sign-in, an agent CLI inside each sandbox, sandboxes
  *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
  *
- * Which SCM a TLA uses (`github` opens pull requests, `gitlab` merge requests,
- * `git` pushes branches) is the catalog's `scmProvider`, so all can be in use at
+ * Which SCM a TLA uses (`gitlab` opens merge requests, `git` pushes branches) is the catalog's `scmProvider`, so all can be in use at
  * once under either profile.
  */
 export const PROFILES = {
@@ -168,7 +166,7 @@ export const envSchema = z.object({
 
   /** Which adapter implements each port. */
   /**
-   * `token`: API tokens, and GitHub sign-in when configured below. `local`: everyone
+   * `token`: API tokens, and GitLab or OIDC sign-in when configured below. `local`: everyone
    * who can reach the API is the one local user (the API then listens on this
    * machine only).
    */
@@ -190,22 +188,6 @@ export const envSchema = z.object({
    */
   AF_SANDBOX_PROVIDER: z.string().default("docker"),
 
-  // SCM: GitHub
-  AF_SCM_GITHUB_AUTH: z.enum(["token", "app"]).default("token"),
-  AF_SCM_GITHUB_MODE: z.enum(["read-write", "read-only"]).default("read-write"),
-  GITHUB_API_URL: z.string().default("https://api.github.com"),
-  GITHUB_TOKEN: z.string().optional(),
-  GITHUB_APP_ID: z.string().optional(),
-  GITHUB_APP_PRIVATE_KEY: z.string().optional(),
-  GITHUB_APP_PRIVATE_KEY_PATH: z.string().optional(),
-
-  // Self-service: people sign in with GitHub from the CLI and connect their own
-  // repositories by installing the GitHub App. On when GITHUB_APP_CLIENT_ID is set.
-  GITHUB_APP_CLIENT_ID: z.string().optional(),
-  /** Needed to refresh expiring user tokens; not needed when the App's tokens do not expire. */
-  GITHUB_APP_CLIENT_SECRET: z.string().optional(),
-  /** The App's URL name: github.com/apps/<slug>. */
-  GITHUB_APP_SLUG: z.string().optional(),
   /**
    * People sign in by giving the API a GitLab access token of their own (api
    * scope): `af login --token <it>`, or the sign-in page. It says who they are,
@@ -244,7 +226,7 @@ export const envSchema = z.object({
   AF_SECRET_KEY: z.string().min(16).optional(),
   /** `allowlist`: only AF_SIGNUP_ALLOW and people already in the catalog. `open`: anyone. */
   AF_SIGNUP: z.enum(["allowlist", "open"]).default("allowlist"),
-  /** Comma-separated provider logins that may sign up, e.g. `octocat,hubot`. */
+  /** Comma-separated GitLab usernames, or email addresses with OIDC sign-in, that may sign up. */
   AF_SIGNUP_ALLOW: z.string().default(""),
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),

@@ -4,7 +4,6 @@
  * Model providers, for the in-process agent loop, live in ./models.
  */
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CLI_AGENT_PRESETS,
@@ -22,40 +21,12 @@ import {
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createProcessSandboxProvider } from "@af/sandbox-process";
 import { createGitScm } from "@af/scm-git";
-import { createGitHubScm } from "@af/scm-github";
 import { createGitLabScm } from "@af/scm-gitlab";
-
-function createGitHub(env: Env): ScmProvider {
-  if (env.AF_SCM_GITHUB_AUTH === "app") {
-    const privateKey =
-      env.GITHUB_APP_PRIVATE_KEY ??
-      (env.GITHUB_APP_PRIVATE_KEY_PATH
-        ? readFileSync(env.GITHUB_APP_PRIVATE_KEY_PATH, "utf8")
-        : undefined);
-    if (!env.GITHUB_APP_ID || !privateKey) {
-      throw new Error(
-        "AF_SCM_GITHUB_AUTH=app needs GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY (or GITHUB_APP_PRIVATE_KEY_PATH).",
-      );
-    }
-    return createGitHubScm({
-      auth: { kind: "app", appId: env.GITHUB_APP_ID, privateKey },
-      mode: env.AF_SCM_GITHUB_MODE,
-      apiUrl: env.GITHUB_API_URL,
-    });
-  }
-  if (!env.GITHUB_TOKEN) throw new Error("AF_SCM_GITHUB_AUTH=token needs GITHUB_TOKEN.");
-  return createGitHubScm({
-    auth: { kind: "token", token: env.GITHUB_TOKEN },
-    mode: env.AF_SCM_GITHUB_MODE,
-    apiUrl: env.GITHUB_API_URL,
-  });
-}
 
 /**
  * SCM providers are created on first use, so a TLA on plain git does not need
- * GitHub credentials, and one catalog can have TLAs on both.
+ * GitLab credentials, and one catalog can have TLAs on both.
  *
- *   github  the GitHub API: opens pull requests, requests reviewers
  *   gitlab  git for the code and the GitLab API for merge requests, one token
  *   git     plain git with this machine's own credentials: pushes a branch
  */
@@ -69,7 +40,6 @@ export interface ScmOverrides {
 export function createScmRegistry(env: Env, overrides: ScmOverrides = {}): ScmRegistry {
   const gitlabToken = overrides.gitlabToken ?? env.GITLAB_TOKEN;
   const factories: Record<string, () => ScmProvider> = {
-    github: () => createGitHub(env),
     git: () =>
       createGitScm({
         dataDir: resolveDataDir(env),

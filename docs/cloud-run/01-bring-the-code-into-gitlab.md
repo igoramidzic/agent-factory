@@ -4,9 +4,9 @@ Read [README.md](README.md) first. Its rules apply to this task.
 
 ## Goal
 
-The folder `agent-factory` in your workspace is a clone from GitHub. When this task is done:
+The folder `agent-factory` in your workspace is a clone of the upstream repository. When this task is done:
 
-- the folder no longer has the GitHub history or any link to GitHub;
+- the folder no longer has the upstream history or any link to the upstream repository;
 - it is connected to the company GitLab project instead;
 - its files are one new commit, on a branch named `igor-dev`, on top of what the GitLab project already has;
 - that branch is pushed to GitLab, without starting a pipeline.
@@ -35,7 +35,7 @@ Expected:
 
 - `pwd` ends in `agent-factory`. It must NOT be the `gcp-resources` folder.
 - The status has one line, and it starts with `## keybank`. No other lines, and no words `ahead` or `behind`.
-- The remote address contains `github.com`.
+- The remote address is the upstream repository, not the company GitLab.
 - The three paths are printed with no error.
 
 If anything is different: STOP and tell Igor. In particular:
@@ -51,7 +51,7 @@ git rev-parse --short HEAD
 
 This prints a short code such as `1a2b3c4`. It is `<SOURCE_COMMIT>`. Write it down now: after the next step it cannot be looked up.
 
-### 3. Remove the GitHub history
+### 3. Remove the upstream history
 
 Check once more that `pwd` ends in `agent-factory`. Then:
 

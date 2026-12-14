@@ -57,9 +57,9 @@ The \`af\` command for Agent Factory at ${apiUrl}.
 npx ${name}
 \`\`\`
 
-The first time, it asks you to press Enter, signs you in with GitHub in your browser,
-and has you choose which repositories it may work on. Then describe a change and it
-opens a pull request.
+The first time, sign in with \`af login --token <token>\`: an API token from the
+operator, or your GitLab access token. Then describe a change and it opens a merge
+request.
 
 Or install it once and use \`af\`:
 

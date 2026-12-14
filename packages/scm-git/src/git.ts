@@ -167,7 +167,7 @@ export function resolveRemoteUrl(
 
 /**
  * The page a remote offers for opening (or viewing) a merge or pull request, from
- * what it printed in answer to a push. GitLab, GitHub, Bitbucket and Gitea all
+ * what it printed in answer to a push. GitLab, Bitbucket and Gitea all
  * print one on a `remote:` line.
  */
 export function findReviewUrl(pushOutput: string): string | undefined {

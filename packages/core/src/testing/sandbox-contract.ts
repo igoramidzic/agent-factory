@@ -127,7 +127,7 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
 
     it("clones a small public repo", async () => {
       const result = await sandbox.exec(
-        "git clone --quiet --depth 1 https://github.com/octocat/Hello-World.git clone-target && ls clone-target",
+        "git clone --quiet --depth 1 https://gitlab.com/gitlab-examples/docker.git clone-target && ls clone-target",
         { timeoutMs: 120_000, env: { GIT_TERMINAL_PROMPT: "0" } },
       );
       expect(result.stderr).toBe("");
