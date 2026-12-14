@@ -23,12 +23,12 @@ All commands run inside `<GITLAB_FOLDER>`.
 git status --short --branch
 git remote -v
 git remote get-url origin
-git log --oneline origin/main..HEAD | head -20
+git log --oneline origin/igor-dev..HEAD | head -20
 ```
 
 Expected: no changed files, the only remote is `origin`, and `git remote get-url origin` prints exactly `<GITLAB_REPO_URL>` (the address Igor gave in task 01). If it prints anything else, and above all a GitHub address: STOP. Do not push.
 
-Also expected: the log lists the commits of tasks 01 to 05.
+Also expected: the branch is `igor-dev`, and the log lists the commits of tasks 02 and 05 (task 01 was already pushed).
 
 Check that no secret is in the files you changed:
 
@@ -41,14 +41,19 @@ Expected: no output. If there is output: STOP and show Igor the lines.
 ### 2. Push
 
 ```sh
-git push origin main
+git push origin igor-dev
 ```
 
-- If the push is rejected because `main` is protected: STOP and tell Igor. Do not force. Do not push to another branch unless Igor says which one.
+This push starts a pipeline: there is no `-o ci.skip` this time.
+
+- Push only `igor-dev`. Never push to `main`.
+- If the push is rejected: STOP and tell Igor. Do not force.
 
 ### 3. Watch the pipeline
 
-You may not be able to see GitLab. Ask Igor to tell you when the pipeline has finished, and to paste the log of any job that failed.
+You may not be able to see GitLab. Ask Igor to tell you when the pipeline for the branch `igor-dev` has finished, and to paste the log of any job that failed.
+
+- If Igor says no pipeline started, or that it built the image but did not deploy: the shared pipeline may deploy only from `main`. Report that and STOP. Merging `igor-dev` into `main` is Igor's decision, made in GitLab with a merge request.
 
 If a job failed, find its error in this table. Do only what the row says.
 

@@ -4,26 +4,25 @@ Read [README.md](README.md) first. Its rules apply to this task.
 
 ## Goal
 
-The newest files of the GitHub branch `keybank` are brought into the GitLab folder and deployed. The company's own edits (the `SITE` values in the `Dockerfile`, the certificates, the pipeline file) stay as they are. As in task 01, only files are brought over, never the GitHub history.
+The newest files of the GitHub branch `keybank` are brought into the agent-factory folder, on its branch `igor-dev`, and deployed. The company's own edits (the `SITE` values in the `Dockerfile`, the certificates, the pipeline file) stay as they are. As in task 01, only files are brought over, never the GitHub history.
 
-How it works: the GitLab history has a commit whose message starts with `Upstream snapshot`. It holds the GitHub files exactly as they were last time. You make a new snapshot on top of that one, then merge it into `main`. Git then keeps the company's edits and adds what is new.
+How it works: the GitLab history has a commit whose message starts with `Upstream snapshot`. It holds the GitHub files exactly as they were last time. You make a new snapshot on top of that one, then merge it into `igor-dev`. Git then keeps the company's edits and adds what is new.
 
 ## Steps
 
-### 1. Update the GitHub folder
+### 1. Get the newest GitHub files
+
+The agent-factory folder has no link to GitHub any more (task 01 removed it), so the newest files come from a fresh, separate copy. Ask Igor for `<GITHUB_REPO_URL>`: the address of the public GitHub repository.
 
 ```sh
-git -C <GITHUB_FOLDER> status --short --branch
-```
-
-Expected: first line starts with `## keybank`, and no other lines. If not: STOP and tell Igor.
-
-```sh
-git -C <GITHUB_FOLDER> pull --ff-only
-git -C <GITHUB_FOLDER> rev-parse --short keybank
+rm -rf ../agent-factory-upstream
+git clone --depth 1 --branch keybank <GITHUB_REPO_URL> ../agent-factory-upstream
+git -C ../agent-factory-upstream rev-parse --short HEAD
 ```
 
 The short code the last command prints is `<SOURCE_COMMIT>`.
+
+This copy is only read. Never edit, commit or push in `../agent-factory-upstream`.
 
 ### 2. Update the GitLab folder
 
@@ -31,11 +30,11 @@ All remaining commands run inside `<GITLAB_FOLDER>`.
 
 ```sh
 git status --short --branch
-git pull --ff-only origin main
+git pull --ff-only origin igor-dev
 git config user.email
 ```
 
-Expected: branch `main`, no changed files, and Igor's company email address.
+Expected: branch `igor-dev`, no changed files, and Igor's company email address.
 
 ### 3. Find the last snapshot
 
@@ -56,7 +55,7 @@ The long code is `<LAST_SNAPSHOT>`.
 git checkout -b upstream-update <LAST_SNAPSHOT>
 git rm -r -q .
 git checkout HEAD -- .gitlab-ci.yml
-git -C <GITHUB_FOLDER> archive keybank | tar -x -C .
+git -C ../agent-factory-upstream archive HEAD | tar -x -C .
 git add -A
 git status --short | head -40
 ```
@@ -67,10 +66,10 @@ Expected: a list of changed files. `.gitlab-ci.yml` is not in it.
 git commit -m "Upstream snapshot: agent-factory <SOURCE_COMMIT>"
 ```
 
-### 5. Merge it into main
+### 5. Merge it into igor-dev
 
 ```sh
-git checkout main
+git checkout igor-dev
 git merge --no-edit upstream-update
 ```
 
@@ -112,7 +111,14 @@ and put that output in your report, so Igor can see whether a new `SITE` value i
 ### 8. Push
 
 ```sh
-git push origin main
+git remote get-url origin
+```
+
+Expected: exactly `<GITLAB_REPO_URL>`. If not: STOP.
+
+```sh
+git push origin igor-dev
+rm -rf ../agent-factory-upstream
 ```
 
 Then follow steps 3 and 4 of [07-first-deploy.md](07-first-deploy.md) to watch the pipeline and check the service.

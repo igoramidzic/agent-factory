@@ -23,7 +23,7 @@ Expected: a short file with two parts.
 - An `include:` block that names one shared pipeline file. The file name contains `cloud_run`.
 - A `variables:` block with these four names: `APP_NAME`, `VERSION`, `CS_IMAGE`, `CLOUD_RUN_TYPE`.
 
-If the file does not look like this, STOP and show Igor the file. (Task 01 kept this file from the new project. A copy is also in `../agent-factory-template-backup/`.)
+If the file does not look like this, STOP and show Igor the file. (Task 01 kept this file from the GitLab project. A copy is also in `../agent-factory-template-backup/`.)
 
 ### 2. Change two values
 
