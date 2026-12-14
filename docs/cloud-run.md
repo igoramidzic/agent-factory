@@ -106,7 +106,7 @@ node -e 'console.log("af_" + require("node:crypto").randomBytes(32).toString("ba
 
 Store `you@example.com:af_...` as the secret. When the API starts it registers the token for that person, creating them as an admin if the catalog does not list them. The token is stored hashed; the secret is the only copy. To replace it, change the secret and restart (the old one keeps working until it is revoked with `pnpm admin token revoke`, where the database can be reached).
 
-More people: list them under `users:` in the catalog. Each of them still needs a token, and for now the only way to make one without database access is this variable, which holds one. Per-person sign-in (OIDC) is the missing piece: see "Auth" in [gcp-migration.md](gcp-migration.md).
+More people: list them under `users:` in the catalog. Each of them still needs a token, and for now the only way to make one without database access is this variable, which holds one. With `AF_GITLAB_SIGNIN` people sign in with GitLab instead: see [sign-in/](sign-in/README.md).
 
 ## The catalog
 

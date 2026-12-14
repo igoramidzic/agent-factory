@@ -276,6 +276,23 @@ export const gitlabLoginResponseSchema = z.object({
 });
 export type GitLabLoginResponse = z.infer<typeof gitlabLoginResponseSchema>;
 
+/** Signing in through GitLab's OAuth: see AF_GITLAB_OAUTH_CLIENT_ID. */
+export const gitlabOAuthConfigSchema = z.object({
+  /** The GitLab instance, without a trailing slash. */
+  url: z.string(),
+  clientId: z.string(),
+  scope: z.string(),
+});
+export type GitLabOAuthConfig = z.infer<typeof gitlabOAuthConfigSchema>;
+
+/** What GitLab sent the browser back with, and the PKCE verifier the browser kept. */
+export const gitlabOAuthLoginRequestSchema = z.object({
+  code: z.string().min(1).max(2000),
+  codeVerifier: z.string().min(43).max(128),
+  redirectUri: z.string().url().max(2000),
+});
+export type GitLabOAuthLoginRequest = z.infer<typeof gitlabOAuthLoginRequestSchema>;
+
 export const connectionSchema = z.object({
   provider: z.string(),
   login: z.string(),
@@ -353,6 +370,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    `signin_disabled` when the server has no sign-in configured.
  *   POST /v1/auth/device/poll     -> DevicePollResponse   body: { deviceCode }. 403
  *                                    `signup_not_allowed`, 410 `expired`, 403 `denied`.
+ *   POST /v1/auth/gitlab          -> GitLabLoginResponse  body: { token }, a GitLab access token.
+ *   GET  /v1/auth/gitlab/oauth    -> GitLabOAuthConfig    404 `signin_disabled` without an OAuth app.
+ *   POST /v1/auth/gitlab/oauth    -> GitLabLoginResponse  body: GitLabOAuthLoginRequest.
  * Errors: ErrorResponse with status 400, 401, 404 (also for other users' tasks), 409, 422, and
  * 429 `too_many_tasks` from POST /tasks.
  */
@@ -369,6 +389,7 @@ export const ROUTES = {
   authDevice: "/auth/device",
   authDevicePoll: "/auth/device/poll",
   authGitlab: "/auth/gitlab",
+  authGitlabOAuth: "/auth/gitlab/oauth",
   authLogout: "/auth/logout",
   connections: "/connections",
   connectionSync: (provider: string) => `/connections/${encodeURIComponent(provider)}/sync`,

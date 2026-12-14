@@ -47,9 +47,7 @@ With no `AF_PROFILE` set, nothing changes from before profiles existed. Source c
 
 Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
 
-Background reading: [research](docs/research.md), [decision log](docs/decisions.md), [GCP migration](docs/gcp-migration.md).
-
-To let other people use a deployment without you adding each one by hand (sign in with GitHub, connect their own repositories, run the CLI with `npx`), see [opening it to other people](docs/production.md).
+On GitLab, people can sign in with GitLab itself and need no access token: see [docs/sign-in](docs/sign-in/README.md).
 
 ## Repository layout
 
@@ -335,7 +333,7 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 `apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
 
-**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with sign-in configured ([production.md](docs/production.md)), "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
+**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured ([sign-in](docs/sign-in/README.md)), the app goes to GitLab on its own and comes back signed in. With GitHub sign-in configured, "Sign in with GitHub" runs the same device flow as `af login`: you confirm a code at github.com and the API gives the browser a token of your own. Without it, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
 **Locally**, next to a running API:
 
@@ -371,7 +369,7 @@ The order of precedence is: `setup`/`verify` in the catalog, then this file, the
 - Users see and control only their own tasks. TLA membership decides which repositories a user can target.
 - API tokens are shown once and stored as SHA-256 hashes.
 
-Container isolation is weaker than a microVM. See the known limitations in [docs/decisions.md](docs/decisions.md).
+Container isolation is weaker than a microVM.
 
 ## Extending
 

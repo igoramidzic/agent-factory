@@ -1,5 +1,5 @@
 import { ApiError, createAccountClient, createClient } from "@af/client/browser";
-import type { DeviceLoginResponse } from "@af/core/api-contract";
+import type { DeviceLoginResponse, GitLabOAuthConfig } from "@af/core/api-contract";
 import { CopyIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/format";
+import { gitlabCallback, startGitLabSignIn } from "@/lib/gitlab-oauth";
 import { API_BASE_URL } from "@/lib/session";
 
 /** GitHub's mark; lucide no longer ships brand icons. */
@@ -18,7 +19,19 @@ function GithubIcon() {
   );
 }
 
+/** GitLab's tanuki, in one colour like the GitHub mark. */
+function GitlabIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <path d="m23.6 9.6-.03-.09-3.27-8.53a.85.85 0 0 0-1.62.1l-2.2 6.76H7.53L5.32 1.08a.85.85 0 0 0-1.62-.1L.43 9.51l-.03.09a6.07 6.07 0 0 0 2.01 7.01l.01.01.03.02 4.98 3.73 2.46 1.86 1.5 1.13a1.01 1.01 0 0 0 1.22 0l1.5-1.13 2.46-1.86 5.01-3.75.01-.01a6.07 6.07 0 0 0 2.01-7.01Z" />
+    </svg>
+  );
+}
+
 const account = createAccountClient({ baseUrl: API_BASE_URL });
+
+/** The return from GitLab is handled once, however often the page renders. */
+let gitlabCallbackTaken = false;
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -47,7 +60,69 @@ export function SignIn({
   const [signinOff, setSigninOff] = useState(false);
   const [token, setToken] = useState("");
   const [checking, setChecking] = useState(false);
-  const [showToken, setShowToken] = useState(false);
+  const [showToken, setShowToken] = useState(() => window.location.hash === "#token");
+  const [gitlab, setGitlab] = useState<GitLabOAuthConfig | null>(null);
+  const [redirecting, setRedirecting] = useState(false);
+
+  // Whether this factory signs in through GitLab's OAuth. Most do not: then the
+  // API says signin_disabled and the page stays as it was. Those that do send the
+  // person straight to GitLab (and so to any SSO in front of it), as company apps
+  // do, unless they are just back from it or asked for the token box with #token.
+  useEffect(() => {
+    let cancelled = false;
+    account.gitlabOAuthConfig().then(
+      (config) => {
+        if (cancelled) return;
+        setGitlab(config);
+        if (!gitlabCallback && window.location.hash !== "#token") {
+          setRedirecting(true);
+          startGitLabSignIn(config).catch((cause: unknown) => {
+            setRedirecting(false);
+            setError(errorMessage(cause));
+          });
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Back from GitLab: trade the code for a token of this factory's.
+  useEffect(() => {
+    if (!gitlabCallback || gitlabCallbackTaken) return;
+    gitlabCallbackTaken = true;
+    if ("error" in gitlabCallback) {
+      setError(gitlabCallback.error);
+      return;
+    }
+    const callback = gitlabCallback;
+    setChecking(true);
+    void (async () => {
+      try {
+        const { token: apiToken } = await account.gitlabOAuthLogin(callback);
+        await createClient({ baseUrl: API_BASE_URL, token: apiToken }).me();
+        onToken(apiToken);
+      } catch (cause) {
+        setError(errorMessage(cause));
+      } finally {
+        setChecking(false);
+      }
+    })();
+  }, [onToken]);
+
+  const signInWithGitlab = async () => {
+    if (!gitlab) return;
+    setRedirecting(true);
+    setError(null);
+    try {
+      await startGitLabSignIn(gitlab);
+    } catch (cause) {
+      setRedirecting(false);
+      setError(errorMessage(cause));
+    }
+  };
 
   const start = async () => {
     setStarting(true);
@@ -185,6 +260,29 @@ export function SignIn({
             <Button variant="ghost" size="sm" onClick={() => setLogin(null)}>
               Cancel
             </Button>
+          </div>
+        ) : gitlab ? (
+          <div className="grid gap-3">
+            <Button
+              size="lg"
+              onClick={() => void signInWithGitlab()}
+              disabled={redirecting || checking}
+            >
+              {redirecting || checking ? <LoaderIcon className="animate-spin" /> : <GitlabIcon />}
+              {checking ? "Signing in…" : redirecting ? "Going to GitLab…" : "Sign in with GitLab"}
+            </Button>
+            {showToken ? (
+              tokenForm
+            ) : (
+              <Button
+                variant="link"
+                size="sm"
+                className="text-muted-foreground"
+                onClick={() => setShowToken(true)}
+              >
+                Use an API or GitLab token
+              </Button>
+            )}
           </div>
         ) : signinOff ? (
           tokenForm

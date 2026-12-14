@@ -12,6 +12,7 @@ import {
   eventsQuerySchema,
   listTasksQuerySchema,
   gitlabLoginRequestSchema,
+  gitlabOAuthLoginRequestSchema,
   gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
@@ -25,6 +26,7 @@ import {
   type EscalationDetails,
   type EventsResponse,
   type GitLabLoginResponse,
+  type GitLabOAuthConfig,
   type GitLabStatusResponse,
   type InputAnswer,
   type InputRequest,
@@ -582,6 +584,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const body = parse(gitlabLoginRequestSchema, request.body);
         return options.gitlabSignIn.signIn(body.token.trim());
+      });
+
+      open.get("/auth/gitlab/oauth", async (): Promise<GitLabOAuthConfig> => {
+        const config = options.gitlabSignIn?.oauthConfig();
+        if (!config) throw signinDisabled();
+        return config;
+      });
+
+      open.post("/auth/gitlab/oauth", async (request): Promise<GitLabLoginResponse> => {
+        if (!options.gitlabSignIn?.oauthConfig()) throw signinDisabled();
+        if (!loginStarts.take(request.ip)) {
+          throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
+        }
+        const body = parse(gitlabOAuthLoginRequestSchema, request.body);
+        return options.gitlabSignIn.signInWithCode(body);
       });
 
       open.post("/auth/device/poll", async (request) => {

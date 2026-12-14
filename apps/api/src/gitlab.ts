@@ -142,8 +142,13 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
       try {
         result.token = await directory.tokenInfo();
       } catch (error) {
-        result.problem = explain(error);
-        return result;
+        // GitLab describes access tokens only. One it just accepted for the user
+        // is from its OAuth sign-in, which asked for the api scope.
+        if (!result.account) {
+          result.problem = explain(error);
+          return result;
+        }
+        result.token = null;
       }
 
       if (result.token && !result.token.scopes.includes("api")) {

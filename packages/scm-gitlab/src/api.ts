@@ -70,7 +70,8 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
           method,
           headers: {
             Accept: "application/json",
-            "PRIVATE-TOKEN": options.token,
+            // Bearer works for every kind of GitLab token; PRIVATE-TOKEN not for OAuth ones.
+            Authorization: `Bearer ${options.token}`,
             ...(body ? { "Content-Type": "application/json" } : {}),
           },
           ...(body ? { body: JSON.stringify(body) } : {}),

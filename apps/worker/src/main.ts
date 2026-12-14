@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
-import { createHash } from "node:crypto";
 import {
   createSecretBox,
   errorMessage,
@@ -11,6 +10,7 @@ import {
   type ScmRegistry,
 } from "@af/core";
 import { PgStore, createPool, poolOptions, resolveSecretKey } from "@af/db";
+import { currentGitLabToken } from "@af/scm-gitlab";
 import pino from "pino";
 import { createModelRegistry } from "./models";
 import {
@@ -50,36 +50,46 @@ const deps: PipelineDeps = {
 
 /**
  * With GitLab sign-in, a task runs with its requester's own GitLab token: the
- * factory has none. One registry per token, so repository mirrors and API clients
- * are reused from task to task.
+ * factory has none. A token from GitLab's OAuth sign-in lasts two hours, so it is
+ * refreshed when a task starts unless it has most of that left. One registry per
+ * person, so repository mirrors and API clients are reused from task to task, and
+ * replaced when their token changes.
  */
-const personal = new Map<string, ScmRegistry>();
+const personal = new Map<string, { token: string | null; scm: ScmRegistry }>();
+const gitlabOAuth = env.AF_GITLAB_OAUTH_CLIENT_ID
+  ? { url: env.AF_SCM_GITLAB_URL, clientId: env.AF_GITLAB_OAUTH_CLIENT_ID }
+  : undefined;
 async function depsFor(taskId: string): Promise<PipelineDeps> {
   if (!env.AF_GITLAB_SIGNIN || env.GITLAB_TOKEN) return deps;
   const task = await store.getTask(taskId);
-  const account = task ? await store.getScmAccountForUser(task.requesterId, "gitlab") : null;
-  let token: string | undefined;
-  if (account?.credentials) {
+  let token: string | null = null;
+  if (task) {
     const { key } = await resolveSecretKey(pool, env.AF_SECRET_KEY);
-    const opened = createSecretBox(key).open(account.credentials);
-    try {
-      const parsed = opened ? (JSON.parse(opened) as { accessToken?: unknown }) : {};
-      if (typeof parsed.accessToken === "string") token = parsed.accessToken;
-    } catch {
-      // Not something this factory stored; the task says so below.
-    }
-  }
-  const cacheKey = token ? createHash("sha256").update(token).digest("hex") : "none";
-  let scm = personal.get(cacheKey);
-  if (!scm) {
-    scm = createScmRegistry(env, {
-      ...(token && { gitlabToken: token }),
-      gitlabMissing:
-        "The person who asked for this task has no GitLab token stored here. They sign in again with a GitLab access token (api scope), then retry the task.",
+    token = await currentGitLabToken({
+      store,
+      secrets: createSecretBox(key),
+      userId: task.requesterId,
+      oauth: gitlabOAuth,
+      minValidMs: 100 * 60_000,
+      onRefreshError: (error) =>
+        log.warn({ taskId, err: error }, "could not refresh the requester's GitLab token"),
     });
-    personal.set(cacheKey, scm);
   }
-  return { ...deps, scm };
+  const cacheKey = task?.requesterId ?? "none";
+  let entry = personal.get(cacheKey);
+  if (!entry || entry.token !== token) {
+    entry = {
+      token,
+      scm: createScmRegistry(env, {
+        ...(token && { gitlabToken: token }),
+        gitlabMissing: gitlabOAuth
+          ? "The person who asked for this task is no longer signed in to GitLab here. They sign in with GitLab again, then retry the task."
+          : "The person who asked for this task has no GitLab token stored here. They sign in again with a GitLab access token (api scope), then retry the task.",
+      }),
+    };
+    personal.set(cacheKey, entry);
+  }
+  return { ...deps, scm: entry.scm };
 }
 
 const worker = new Worker({

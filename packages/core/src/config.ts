@@ -214,6 +214,14 @@ export const envSchema = z.object({
    */
   AF_GITLAB_SIGNIN: flag(false),
   /**
+   * With AF_GITLAB_SIGNIN: the application ID of an OAuth application registered
+   * in GitLab (scope api, not confidential, so it has no secret). The sign-in page
+   * then offers "Sign in with GitLab", which goes through GitLab's own sign-in
+   * (and so through any SSO in front of it), and nobody makes an access token.
+   * Its redirect URI is the web app's address, ending in a slash.
+   */
+  AF_GITLAB_OAUTH_CLIENT_ID: z.string().min(1).optional(),
+  /**
    * Encrypts people's provider tokens at rest. Any long random string. Without
    * one, GitLab sign-in makes a key and keeps it in the database: the tokens are
    * then only as private as the database is.

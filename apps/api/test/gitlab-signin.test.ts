@@ -16,6 +16,8 @@ function directoryFor(token: string): GitLabDirectory {
     "glpat-igor-new": { id: "7", login: "igor", scopes: ["api"] },
     "glpat-readonly": { id: "7", login: "igor", scopes: ["read_api"] },
     "glpat-stranger": { id: "9", login: "stranger", scopes: ["api"] },
+    "oauth-igor-1": { id: "7", login: "igor", scopes: [] },
+    "oauth-igor-2": { id: "7", login: "igor", scopes: [] },
   };
   const account = known[token];
   const refuse = () => Promise.reject(new ScmError("401 Unauthorized", 401));
@@ -25,8 +27,11 @@ function directoryFor(token: string): GitLabDirectory {
       account
         ? Promise.resolve({ id: account.id, login: account.login, name: "Igor A", email: null })
         : refuse(),
+    // GitLab reads a token's own scopes for access tokens only.
     tokenInfo: () =>
-      account ? Promise.resolve({ name: "t", scopes: account.scopes, expiresAt: null }) : refuse(),
+      account && !token.startsWith("oauth-")
+        ? Promise.resolve({ name: "t", scopes: account.scopes, expiresAt: null })
+        : refuse(),
     listProjects: () =>
       Promise.resolve([
         {
@@ -147,6 +152,118 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
       url: "/v1/auth/gitlab",
       payload: { token: "glpat-igor" },
     });
+    expect(response.statusCode).toBe(404);
+    await plain.close();
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("signing in through GitLab's OAuth", () => {
+  let db: TestDatabase;
+  let app: FastifyInstance;
+  let now = 1_700_000_000_000;
+  const tokenRequests: URLSearchParams[] = [];
+  let issued = 0;
+  const gitlabFetch: typeof fetch = async (_url, init) => {
+    const body = new URLSearchParams(init?.body as string);
+    tokenRequests.push(body);
+    if (body.get("code") === "bad-code") {
+      return new Response(
+        JSON.stringify({ error: "invalid_grant", error_description: "The code is invalid" }),
+        { status: 400 },
+      );
+    }
+    issued += 1;
+    return new Response(
+      JSON.stringify({
+        access_token: `oauth-igor-${issued}`,
+        refresh_token: `refresh-${issued}`,
+        expires_in: 7200,
+      }),
+      { status: 200 },
+    );
+  };
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    const secret = await resolveSecretKey(db.pool, undefined);
+    const gitlabSignIn = createGitLabSignIn({
+      url: "https://gitlab.example.test",
+      store: db.store,
+      secrets: createSecretBox(secret.key),
+      signup: { mode: "allowlist", allow: new Set(["igor"]) },
+      oauth: { clientId: "app-id", fetch: gitlabFetch },
+      directoryFor,
+      now: () => now,
+    });
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      gitlabSignIn,
+      gitlab: createGitLabConnect({
+        url: "https://gitlab.example.test",
+        directory: (userId) => gitlabSignIn.directoryForUser(userId),
+        store: db.store,
+        catalogPath: null,
+      }),
+    });
+  });
+  afterAll(async () => {
+    await app.close();
+    await db.cleanup();
+  });
+
+  const verifier = "v".repeat(43);
+
+  it("tells the page which application to sign in with", async () => {
+    const response = await app.inject({ method: "GET", url: "/v1/auth/gitlab/oauth" });
+    expect(response.json()).toEqual({
+      url: "https://gitlab.example.test",
+      clientId: "app-id",
+      scope: "api",
+    });
+  });
+
+  it("trades the code for a factory token, and refreshes GitLab's token when it runs out", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/auth/gitlab/oauth",
+      payload: { code: "good-code", codeVerifier: verifier, redirectUri: "https://af.test/x/" },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ token: string; login: string }>();
+    expect(body.login).toBe("igor");
+    const headers = { authorization: `Bearer ${body.token}` };
+
+    const first = await app.inject({ method: "GET", url: "/v1/gitlab", headers });
+    expect(first.json<{ projects: { slug: string }[] }>().projects[0]?.slug).toBe(
+      "group/oauth-igor-1",
+    );
+    expect(tokenRequests).toHaveLength(1);
+
+    // Two hours on, the stored token has expired: the next read refreshes it.
+    now += 2 * 60 * 60_000;
+    const later = await app.inject({ method: "GET", url: "/v1/gitlab", headers });
+    expect(later.json<{ projects: { slug: string }[] }>().projects[0]?.slug).toBe(
+      "group/oauth-igor-2",
+    );
+    expect(tokenRequests.at(-1)?.get("refresh_token")).toBe("refresh-1");
+  });
+
+  it("says so when GitLab refuses the code", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/v1/auth/gitlab/oauth",
+      payload: { code: "bad-code", codeVerifier: verifier, redirectUri: "https://af.test/x/" },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json<{ error: { message: string } }>().error.message).toContain(
+      "The code is invalid",
+    );
+  });
+
+  it("is not there without an OAuth application", async () => {
+    const plain = await buildApp({ store: db.store, auth: createTokenAuth(db.store) });
+    const response = await plain.inject({ method: "GET", url: "/v1/auth/gitlab/oauth" });
     expect(response.statusCode).toBe(404);
     await plain.close();
   });

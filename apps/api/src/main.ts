@@ -86,7 +86,11 @@ if (env.AF_GITLAB_SIGNIN) {
     store,
     secrets: createSecretBox(secret.key),
     signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
+    ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
   });
+}
+if (env.AF_GITLAB_OAUTH_CLIENT_ID && !env.AF_GITLAB_SIGNIN) {
+  throw new Error("AF_GITLAB_OAUTH_CLIENT_ID needs AF_GITLAB_SIGNIN=true.");
 }
 
 const app = await buildApp({
@@ -121,8 +125,9 @@ const app = await buildApp({
     gitlab: createGitLabConnect({
       url: env.AF_SCM_GITLAB_URL,
       directory: (userId) => gitlabSignIn.directoryForUser(userId),
-      missingToken:
-        "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.",
+      missingToken: env.AF_GITLAB_OAUTH_CLIENT_ID
+        ? "Your GitLab sign-in has ended. Sign out and sign in with GitLab again."
+        : "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.",
       store,
       catalogPath: null,
     }),

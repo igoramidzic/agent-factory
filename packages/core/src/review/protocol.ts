@@ -9,7 +9,7 @@
  *             command that passed on the base commit fails on the change.
  *   user      the requester, who settles whatever the two agents cannot.
  *
- * Rules (see docs/decisions.md for the reasoning)
+ * Rules
  *   - Only `blocker` and `major` findings block. `minor` and `nit` are recorded in the PR.
  *   - Agreement means no open blocking finding. The reviewer's verdict word is advisory;
  *     the ledger decides, so "approve, but here is a blocker" does not pass and

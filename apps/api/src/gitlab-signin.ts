@@ -1,6 +1,10 @@
 /**
- * Signing in with a GitLab access token, for a factory whose repositories are on
- * GitLab and which has no token of its own.
+ * Signing in with GitLab, for a factory whose repositories are on GitLab and
+ * which has no token of its own. Two ways in, with the same result:
+ *
+ * - an access token the person made in GitLab and pastes here;
+ * - GitLab's OAuth sign-in (AF_GITLAB_OAUTH_CLIENT_ID): the browser goes to
+ *   GitLab and comes back with a code, which the API trades for tokens.
  *
  * The token says who the person is (GitLab is asked), and it is what the factory
  * then uses on their behalf: to list the projects they can pick, and in the
@@ -8,8 +12,25 @@
  * encrypted with their account; signing in again replaces it.
  */
 
-import type { AccountStore, DirectoryStore, GitLabLoginResponse, SecretBox, User } from "@af/core";
-import { createGitLabDirectory, ScmError, type GitLabDirectory } from "@af/scm-gitlab";
+import type {
+  AccountStore,
+  DirectoryStore,
+  GitLabLoginResponse,
+  GitLabOAuthConfig,
+  GitLabOAuthLoginRequest,
+  SecretBox,
+  User,
+} from "@af/core";
+import {
+  createGitLabDirectory,
+  currentGitLabToken,
+  exchangeGitLabCode,
+  openGitLabCredentials,
+  ScmError,
+  sealGitLabCredentials,
+  type GitLabCredentials,
+  type GitLabDirectory,
+} from "@af/scm-gitlab";
 import { generateToken, hashToken } from "./auth";
 import { HttpError } from "./errors";
 
@@ -20,37 +41,39 @@ export interface GitLabSignInOptions {
   store: AccountStore & DirectoryStore;
   secrets: SecretBox;
   signup: { mode: "allowlist" | "open"; allow: ReadonlySet<string> };
+  /** An OAuth application registered in GitLab: turns on "Sign in with GitLab". */
+  oauth?: { clientId: string; fetch?: typeof fetch };
   /** For tests: the directory a token gives. */
   directoryFor?: (token: string) => GitLabDirectory;
+  now?: () => number;
 }
+
+/** The OAuth scope asked for: the API, which also covers reading the person's own user. */
+export const GITLAB_OAUTH_SCOPE = "api";
 
 export interface GitLabSignIn {
   signIn(gitlabToken: string): Promise<GitLabLoginResponse>;
+  /** Null when no OAuth application is configured. */
+  oauthConfig(): GitLabOAuthConfig | null;
+  signInWithCode(input: GitLabOAuthLoginRequest): Promise<GitLabLoginResponse>;
   /** GitLab as this person's stored token sees it. Null when they have none that opens. */
   directoryForUser(userId: string): Promise<GitLabDirectory | null>;
 }
 
-export function sealGitLabToken(secrets: SecretBox, token: string): string {
-  return secrets.seal(JSON.stringify({ accessToken: token }));
-}
-
-/** The token from stored credentials; null when they are missing or do not open. */
+/** The access token from stored credentials; null when they are missing or do not open. */
 export function openGitLabToken(secrets: SecretBox, credentials: string | null): string | null {
-  if (!credentials) return null;
-  const opened = secrets.open(credentials);
-  if (!opened) return null;
-  try {
-    const parsed = JSON.parse(opened) as { accessToken?: unknown };
-    return typeof parsed.accessToken === "string" && parsed.accessToken ? parsed.accessToken : null;
-  } catch {
-    return null;
-  }
+  return openGitLabCredentials(secrets, credentials)?.accessToken ?? null;
 }
 
 export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
   const { store, secrets } = options;
-  const directoryFor =
-    options.directoryFor ?? ((token) => createGitLabDirectory({ url: options.url, token }));
+  const url = options.url.replace(/\/+$/, "");
+  const directoryFor = options.directoryFor ?? ((token) => createGitLabDirectory({ url, token }));
+  const oauthClient = options.oauth && {
+    url,
+    clientId: options.oauth.clientId,
+    ...(options.oauth.fetch && { fetch: options.oauth.fetch }),
+  };
 
   async function userFor(account: {
     id: string;
@@ -91,59 +114,95 @@ export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
     });
   }
 
+  /**
+   * Who the token belongs to, then their account and a factory token. A token
+   * from OAuth has the scope that was asked for, and GitLab's endpoint for
+   * reading a token's own scopes is for access tokens only.
+   */
+  async function signInWith(
+    credentials: GitLabCredentials,
+    checkScopes: boolean,
+  ): Promise<GitLabLoginResponse> {
+    const gitlabToken = credentials.accessToken;
+    const directory = directoryFor(gitlabToken);
+    let account;
+    let scopes: string[] | null = null;
+    try {
+      account = await directory.whoami();
+      if (checkScopes) scopes = (await directory.tokenInfo())?.scopes ?? null;
+    } catch (error) {
+      if (error instanceof ScmError && (error.status === 401 || error.status === 403)) {
+        throw new HttpError(
+          401,
+          "unauthorized",
+          `GitLab at ${directory.url} does not accept that token. It needs the api scope.`,
+        );
+      }
+      throw new HttpError(
+        502,
+        "gitlab_unreachable",
+        `Could not ask GitLab at ${directory.url} whose token that is: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (scopes && !scopes.includes("api")) {
+      throw new HttpError(
+        400,
+        "token_scope",
+        `That token's scopes are ${scopes.join(", ") || "none"}. Opening merge requests needs api: create a token with that scope.`,
+      );
+    }
+    const user = await userFor(account);
+    await store.saveScmAccount({
+      userId: user.id,
+      provider: GITLAB_PROVIDER,
+      subject: account.id,
+      login: account.login,
+      credentials: sealGitLabCredentials(secrets, credentials),
+    });
+    const token = generateToken();
+    await store.createApiToken({
+      userId: user.id,
+      name: "gitlab sign-in",
+      tokenHash: hashToken(token),
+    });
+    return {
+      token,
+      user: { id: user.id, email: user.email, displayName: user.displayName },
+      login: account.login,
+    };
+  }
+
   return {
-    async signIn(gitlabToken) {
-      const directory = directoryFor(gitlabToken);
-      let account;
-      let scopes: string[] | null;
+    signIn: (gitlabToken) => signInWith({ accessToken: gitlabToken }, true),
+
+    oauthConfig: () =>
+      oauthClient ? { url, clientId: oauthClient.clientId, scope: GITLAB_OAUTH_SCOPE } : null,
+
+    async signInWithCode(input) {
+      if (!oauthClient) {
+        throw new HttpError(404, "signin_disabled", "Sign-in with GitLab is not configured here.");
+      }
+      let credentials: GitLabCredentials;
       try {
-        account = await directory.whoami();
-        scopes = (await directory.tokenInfo())?.scopes ?? null;
+        credentials = await exchangeGitLabCode(oauthClient, input, (options.now ?? Date.now)());
       } catch (error) {
-        if (error instanceof ScmError && (error.status === 401 || error.status === 403)) {
-          throw new HttpError(
-            401,
-            "unauthorized",
-            `GitLab at ${directory.url} does not accept that token. It needs the api scope.`,
-          );
+        const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof ScmError && error.status !== undefined && error.status < 500) {
+          throw new HttpError(401, "unauthorized", `${message}. Start the sign-in again.`);
         }
-        throw new HttpError(
-          502,
-          "gitlab_unreachable",
-          `Could not ask GitLab at ${directory.url} whose token that is: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        throw new HttpError(502, "gitlab_unreachable", message);
       }
-      if (scopes && !scopes.includes("api")) {
-        throw new HttpError(
-          400,
-          "token_scope",
-          `That token's scopes are ${scopes.join(", ") || "none"}. Opening merge requests needs api: create a token with that scope.`,
-        );
-      }
-      const user = await userFor(account);
-      await store.saveScmAccount({
-        userId: user.id,
-        provider: GITLAB_PROVIDER,
-        subject: account.id,
-        login: account.login,
-        credentials: sealGitLabToken(secrets, gitlabToken),
-      });
-      const token = generateToken();
-      await store.createApiToken({
-        userId: user.id,
-        name: "gitlab sign-in",
-        tokenHash: hashToken(token),
-      });
-      return {
-        token,
-        user: { id: user.id, email: user.email, displayName: user.displayName },
-        login: account.login,
-      };
+      return signInWith(credentials, false);
     },
 
     async directoryForUser(userId) {
-      const account = await store.getScmAccountForUser(userId, GITLAB_PROVIDER);
-      const token = openGitLabToken(secrets, account?.credentials ?? null);
+      const token = await currentGitLabToken({
+        store,
+        secrets,
+        userId,
+        oauth: oauthClient,
+        ...(options.now && { now: options.now }),
+      });
       return token ? directoryFor(token) : null;
     },
   };

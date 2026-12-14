@@ -1,7 +1,7 @@
 /**
  * Sandbox port: an isolated, ephemeral machine where untrusted, model-directed
- * commands run. Five operations are enough for every provider surveyed in
- * docs/research.md (OCI containers, E2B, GKE Agent Sandbox, Cloud Run sandboxes).
+ * commands run. Five operations are enough for OCI containers, E2B, GKE Agent
+ * Sandbox and Cloud Run sandboxes alike.
  * Every adapter runs the shared contract tests in `@af/core/testing/sandbox-contract`.
  */
 

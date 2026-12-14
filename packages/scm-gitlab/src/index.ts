@@ -10,3 +10,11 @@ export type {
 } from "./directory";
 export { createGitLabScm, gitAuthEnv, projectPath } from "./gitlab";
 export type { GitLabScmOptions } from "./gitlab";
+export {
+  currentGitLabToken,
+  exchangeGitLabCode,
+  openGitLabCredentials,
+  refreshGitLabCredentials,
+  sealGitLabCredentials,
+} from "./oauth";
+export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } from "./oauth";

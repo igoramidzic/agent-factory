@@ -143,7 +143,7 @@ describe("the GitLab adapter", () => {
       isPrivate: true,
       description: "",
     });
-    expect(calls[0]?.headers["PRIVATE-TOKEN"]).toBe(token);
+    expect(calls[0]?.headers.Authorization).toBe(`Bearer ${token}`);
   });
 
   it("pushes a branch with git", async () => {
