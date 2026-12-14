@@ -2,7 +2,7 @@
  * Model names to AI SDK language models.
  *
  * A configured name is `provider:model`, for example `anthropic:claude-opus-5-5`,
- * `google:gemini-3-pro` or `openai:gpt-5.2`. A name without a prefix belongs to
+ * `google:gemini-3-pro`, `vertex:gemini-3-pro` or `openai:gpt-5.2`. A name without a prefix belongs to
  * `AF_MODEL_PROVIDER`, so existing settings such as `claude-opus-5-5` keep working.
  *
  * Providers are created on first use, so a key is needed only for a provider some
@@ -12,6 +12,7 @@
 
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
+import { createVertex } from "@ai-sdk/google-vertex";
 import { createOpenAI } from "@ai-sdk/openai";
 import type { Env, LanguageModel, ModelRegistry } from "@af/core";
 import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
@@ -64,6 +65,14 @@ function factories(env: Env, options: ModelRegistryOptions): Record<string, () =
           "google",
           "GOOGLE_GENERATIVE_AI_API_KEY",
         ),
+        ...http,
+      });
+      return (modelId) => provider(modelId);
+    },
+    vertex: () => {
+      const provider = createVertex({
+        project: requireKey(env.GOOGLE_VERTEX_PROJECT, "vertex", "GOOGLE_VERTEX_PROJECT"),
+        location: env.GOOGLE_VERTEX_LOCATION,
         ...http,
       });
       return (modelId) => provider(modelId);

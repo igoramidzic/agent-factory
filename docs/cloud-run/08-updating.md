@@ -1,4 +1,4 @@
-# Task 07: bring in later changes from GitHub
+# Task 08: bring in later changes from GitHub
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
@@ -74,7 +74,7 @@ and put that output in your report, so Igor can see whether a new `SITE` value i
 git push origin main
 ```
 
-Then follow steps 3 and 4 of [06-first-deploy.md](06-first-deploy.md) to watch the pipeline and check the service.
+Then follow steps 3 and 4 of [07-first-deploy.md](07-first-deploy.md) to watch the pipeline and check the service.
 
 ## Report
 

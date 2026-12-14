@@ -1,4 +1,4 @@
-# Task 06: the first deploy
+# Task 07: the first deploy
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
@@ -10,11 +10,9 @@ Push the GitLab folder, get a green pipeline, and check that the service answers
 
 Ask him each question. Continue only when every answer is yes.
 
-1. Does a PostgreSQL database for agent-factory exist, and is its connection string stored as a secret the service can read?
-2. Is the GitLab access token stored as a secret?
-3. Is the `AF_BOOTSTRAP_TOKEN` secret stored?
-4. May the service's service account call the model API (Vertex AI)?
-5. Is task 05 finished, and does the Cloud Run service exist (created from the `gcp-resources` repository)?
+1. Is the merge request from task 06 merged, and has its pipeline created the Cloud Run service `agent-factory`?
+2. Do the two secrets from task 06 exist?
+3. Is task 05 finished and its report accepted?
 
 ## Steps
 

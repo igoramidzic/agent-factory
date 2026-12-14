@@ -37,12 +37,13 @@ Read these before every task. They are more important than finishing the task.
 
 ## The tasks
 
-| File                                                                 | What it does                                                                                              | Needs from Igor first                     |
-| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| [01-bring-the-code-into-gitlab.md](01-bring-the-code-into-gitlab.md) | Puts this code into the GitLab project, keeping its pipeline file                                         | The three folder and address values above |
-| [02-dockerfile-site-values.md](02-dockerfile-site-values.md)         | Fills in the base image, certificates and proxy in the `Dockerfile`                                       | Nothing new                               |
-| [03-catalog.md](03-catalog.md)                                       | Writes the list of people and repositories                                                                | The people and the repositories           |
-| [04-collect-pipeline-facts.md](04-collect-pipeline-facts.md)         | Reads how the company pipeline deploys, and reports. Changes nothing                                      | Nothing new                               |
-| [05-pipeline-and-service.md](05-pipeline-and-service.md)             | Writes `.gitlab-ci.yml`. The service itself is Terraform in `gcp-resources`: that task is not written yet | Igor's answers to the report from task 04 |
-| [06-first-deploy.md](06-first-deploy.md)                             | Pushes, watches the pipeline, checks the running service                                                  | The database and the secrets must exist   |
-| [07-updating.md](07-updating.md)                                     | Brings in later changes from GitHub                                                                       | Nothing new                               |
+| File                                                                 | What it does                                                                                              | Needs from Igor first                        |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| [01-bring-the-code-into-gitlab.md](01-bring-the-code-into-gitlab.md) | Puts this code into the GitLab project, keeping its pipeline file                                         | The three folder and address values above    |
+| [02-dockerfile-site-values.md](02-dockerfile-site-values.md)         | Fills in the base image, certificates and proxy in the `Dockerfile`                                       | Nothing new                                  |
+| [03-catalog.md](03-catalog.md)                                       | Writes the list of people and repositories                                                                | The people and the repositories              |
+| [04-collect-pipeline-facts.md](04-collect-pipeline-facts.md)         | Reads how the company pipeline deploys, and reports. Changes nothing                                      | Nothing new                                  |
+| [05-pipeline-and-service.md](05-pipeline-and-service.md)             | Writes `.gitlab-ci.yml`. The service itself is Terraform in `gcp-resources`: that task is not written yet | Igor's answers to the report from task 04    |
+| [06-cloud-resources.md](06-cloud-resources.md)                       | Adds the Cloud Run service to the Terraform repository, as a merge request                                | The secrets must exist; a model file to copy |
+| [07-first-deploy.md](07-first-deploy.md)                             | Pushes, watches the pipeline, checks the running service                                                  | Task 06 merged and applied                   |
+| [08-updating.md](08-updating.md)                                     | Brings in later changes from GitHub                                                                       | Nothing new                                  |

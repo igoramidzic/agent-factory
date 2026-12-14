@@ -80,6 +80,12 @@ describe("model registry", () => {
     expect(() => models.languageModel("google:gemini-3-pro")).toThrow(
       /GOOGLE_GENERATIVE_AI_API_KEY/,
     );
+    expect(() => models.languageModel("vertex:gemini-3-pro")).toThrow(/GOOGLE_VERTEX_PROJECT/);
+    expect(
+      createModelRegistry(loadEnv({ GOOGLE_VERTEX_PROJECT: "my-project" })).languageModel(
+        "vertex:gemini-3-pro",
+      ),
+    ).toBeDefined();
     expect(() => models.languageModel("mystery:model")).toThrow(/Unknown model provider "mystery"/);
     expect(
       createModelRegistry(loadEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "g" })).languageModel(

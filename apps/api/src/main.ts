@@ -18,7 +18,7 @@ import { createWebApp } from "./web";
 
 loadDotEnv();
 const env = loadEnv();
-const pool = createPool(env.DATABASE_URL);
+const pool = createPool(env.DATABASE_URL, { auth: env.AF_DB_AUTH, schema: env.AF_DB_SCHEMA });
 const store = new PgStore(pool);
 
 // Self-service sign-in is on when a GitHub App's client id is configured.

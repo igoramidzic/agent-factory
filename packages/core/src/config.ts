@@ -147,6 +147,15 @@ export const envSchema = z.object({
   AF_PROFILE: z.enum(["cloud", "local"]).default("cloud"),
 
   DATABASE_URL: z.string().default("postgres://af:af@localhost:5432/agent_factory"),
+  /**
+   * `password`: the password is in DATABASE_URL. `gcp-iam`: none; connections sign
+   * in as the Google Cloud service account this runs as (Cloud SQL IAM database
+   * authentication), and DATABASE_URL names that IAM user and the socket:
+   * `postgres://<user>@localhost/<database>?host=/cloudsql/<connection name>`.
+   */
+  AF_DB_AUTH: z.enum(["password", "gcp-iam"]).default("password"),
+  /** A schema to keep the factory's tables in, for a database shared with other applications. */
+  AF_DB_SCHEMA: z.string().optional(),
   AF_CONFIG_PATH: z.string().default("config/factory.yaml"),
 
   AF_API_HOST: z.string().default("127.0.0.1"),
@@ -271,6 +280,13 @@ export const envSchema = z.object({
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
+  /**
+   * For `vertex:` models (Gemini on Vertex AI): the Google Cloud project and the
+   * location, e.g. `global` or `us-central1`. No key: the worker authenticates as
+   * the service account it runs as (Application Default Credentials).
+   */
+  GOOGLE_VERTEX_PROJECT: z.string().optional(),
+  GOOGLE_VERTEX_LOCATION: z.string().default("global"),
   AF_AUTHOR_MODEL: z.string().default("claude-opus-5-5"),
   AF_REVIEWER_MODEL: z.string().default("claude-opus-5-5"),
   AF_RESOLVER_MODEL: z.string().default("claude-opus-5-5"),

@@ -23,6 +23,15 @@ export async function migrate(
     // Session-level lock: concurrent starters queue here and then see the work as done.
     await client.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
     try {
+      // A connection told to work in a schema of its own (AF_DB_SCHEMA) that does
+      // not exist yet has no current schema: make the one its search path names.
+      const where = await client.query<{ current: string | null; path: string }>(
+        "SELECT current_schema() AS current, current_setting('search_path') AS path",
+      );
+      const wanted = where.rows[0]?.path.split(",")[0]?.trim().replace(/^"|"$/g, "");
+      if (where.rows[0]?.current === null && wanted && /^[a-z_][a-z0-9_]*$/.test(wanted)) {
+        await client.query(`CREATE SCHEMA IF NOT EXISTS ${wanted}`);
+      }
       await client.query(
         `CREATE TABLE IF NOT EXISTS schema_migrations (
            version text PRIMARY KEY,

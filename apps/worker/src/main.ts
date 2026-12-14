@@ -16,7 +16,7 @@ import { Worker } from "./worker";
 loadDotEnv();
 const env = loadEnv();
 const log = pino({ level: env.LOG_LEVEL });
-const pool = createPool(env.DATABASE_URL);
+const pool = createPool(env.DATABASE_URL, { auth: env.AF_DB_AUTH, schema: env.AF_DB_SCHEMA });
 const store = new PgStore(pool);
 const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
 const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);

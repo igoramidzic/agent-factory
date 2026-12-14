@@ -36,7 +36,7 @@ const { positionals, values } = parseArgs({
   },
 });
 
-const pool = createPool(env.DATABASE_URL);
+const pool = createPool(env.DATABASE_URL, { auth: env.AF_DB_AUTH, schema: env.AF_DB_SCHEMA });
 const store = new PgStore(pool);
 
 async function userByEmail(email: string | undefined) {

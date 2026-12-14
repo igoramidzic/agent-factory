@@ -2,7 +2,9 @@
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
-> **Not final.** The Cloud Run service itself (its CPU, memory, environment variables, secrets, database) is not defined in this repository: it is created with Terraform in the company's `gcp-resources` repository. That work is a separate task that is not written yet. This task only writes the pipeline file.
+> **Not final.** The Cloud Run service itself (its CPU, memory, environment variables, secrets, database) is not defined in this repository: it is created with Terraform in the company's `gcp-resources` repository. That is [task 06](06-cloud-resources.md). This task only writes the pipeline file.
+>
+> The reference project for this task must be one that deploys with the same shared pipeline this GitLab group uses. A project from another group may use a different one. Ask Igor which project to use as `<REFERENCE_FOLDER>` for this task.
 >
 > Do not start until Igor says: "Task 05 is confirmed." If he gives you different steps for Part B, his steps win.
 
@@ -28,25 +30,7 @@ These are set in the `gcp-resources` repository, not here. Do not try to set the
 | A10 | Execution environment | Second generation. In a service YAML: annotation `run.googleapis.com/execution-environment: gen2` |
 | A11 | Startup check         | HTTP `GET /healthz` on port `8080`                                                                |
 
-Environment variables that are NOT secret. Igor gives you each value:
-
-| Variable                  | Value                                                                                           |
-| ------------------------- | ----------------------------------------------------------------------------------------------- |
-| `AF_SCM_GITLAB_URL`       | The address of the company GitLab, with `https://` and nothing after the host name              |
-| `AF_AGENT_ENV`            | `AGY_ADC_AUTH=true,GOOGLE_CLOUD_QUOTA_PROJECT=<GCP_PROJECT>,GOOGLE_CLOUD_LOCATION=<GCP_REGION>` |
-| `AF_SCM_GIT_AUTHOR_NAME`  | `Agent Factory`                                                                                 |
-| `AF_SCM_GIT_AUTHOR_EMAIL` | An email address Igor gives you                                                                 |
-| `LOG_LEVEL`               | `info`                                                                                          |
-
-Environment variables that ARE secret. You never see or write their values. You only write the reference to the secret, copying the way the reference project refers to its secrets. Igor gives you each secret's name:
-
-| Variable             | What it holds                       |
-| -------------------- | ----------------------------------- |
-| `DATABASE_URL`       | The PostgreSQL connection string    |
-| `GITLAB_TOKEN`       | A GitLab access token               |
-| `AF_BOOTSTRAP_TOKEN` | `<email>:<token>` for first sign-in |
-
-Do not add any other environment variable. The image already sets the rest.
+Environment variables and secrets are set in task 06, not here.
 
 ## Part B: procedure when the reference project's pipeline is used
 
