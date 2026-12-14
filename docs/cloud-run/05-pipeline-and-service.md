@@ -1,18 +1,18 @@
-# Task 05: the pipeline file and the service definition
+# Task 05: the pipeline file
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
-> **This task was written before anyone outside the company had seen the company's pipeline.** Part A is fixed. Part B is the most likely procedure and may be replaced after task 04.
+> **Not final.** The Cloud Run service itself (its CPU, memory, environment variables, secrets, database) is not defined in this repository: it is created with Terraform in the company's `gcp-resources` repository. That work is a separate task that is not written yet. This task only writes the pipeline file.
 >
 > Do not start until Igor says: "Task 05 is confirmed." If he gives you different steps for Part B, his steps win.
 
 ## Goal
 
-After this task the GitLab project builds the image from the root `Dockerfile` and deploys it to Cloud Run as a **service** with the settings in Part A.
+After this task the GitLab project's pipeline builds the image from the root `Dockerfile` and deploys it to the Cloud Run **service** that Terraform created. Part A lists what that service must have; it is here so that you can check it, not so that you set it.
 
 ## Part A: what the deployed service must have
 
-Whatever the pipeline looks like, the result must match every row. When you write the report, give the file and line that makes each row true.
+These are set in the `gcp-resources` repository, not here. Do not try to set them in this task.
 
 | #   | Setting               | Required value                                                                                    |
 | --- | --------------------- | ------------------------------------------------------------------------------------------------- |
@@ -89,31 +89,9 @@ grep -n -i "<REFERENCE_PROJECT_NAME>\|<REFERENCE_TLA>" .gitlab-ci.yml
 
 Expected: no output. If there is output, list those lines in your report and do not change them yourself.
 
-### 4. Copy and edit the service definition
+### 4. The `include:` block
 
-Task 04 found the reference project's service file (a YAML file with `serving.knative.dev`). Copy it to the same relative path in `<GITLAB_FOLDER>`.
-
-Edit the copy:
-
-1. `metadata.name`: replace the reference project's name with `agent-factory`, keeping any prefix or suffix pattern around it.
-2. Under `spec.template.metadata.annotations`: add or change the annotations of rows A4, A5, A6 and A10. Keep every other annotation.
-3. Under `spec.template.spec`: set `timeoutSeconds: 3600` (row A9). Keep `serviceAccountName` as it is and list it in your report: Igor has to confirm it.
-4. Under the container: `ports` has `containerPort: 8080`; `resources.limits` has `cpu: "2"` and `memory: 4Gi`.
-5. Replace the container's whole `env:` list with the variables of Part A. Write non-secret ones as `name` and `value`. Write secret ones in exactly the form the reference file uses for a secret, with the secret names Igor gave you.
-6. Add or change the startup check (row A11):
-
-   ```yaml
-   startupProbe:
-     httpGet:
-       path: /healthz
-       port: 8080
-     periodSeconds: 10
-     failureThreshold: 30
-   ```
-
-7. Do not change the `image:` line.
-
-- If the reference project has no such file: STOP. The pipeline passes settings another way, and Igor has to give you new steps.
+Leave the `include:` block exactly as it came from the reference project. In your report, list every `project:` line in it, so Igor can confirm this project may use each one.
 
 ### 5. Check and commit
 
@@ -122,11 +100,11 @@ git status --short
 git diff --stat
 ```
 
-Expected: `.gitlab-ci.yml` and the service file, nothing else.
+Expected: `.gitlab-ci.yml`, nothing else.
 
 ```sh
-git add .gitlab-ci.yml <SERVICE_FILE>
-git commit -m "Pipeline and Cloud Run service definition"
+git add .gitlab-ci.yml
+git commit -m "Pipeline for agent-factory"
 ```
 
 Do not push.
@@ -136,9 +114,7 @@ Do not push.
 Tell Igor:
 
 1. The full `.gitlab-ci.yml`.
-2. The full service file.
-3. For each row A1 to A11: the file and line that makes it true, or `NOT SET` if you could not set it.
-4. The service account name in the service file.
-5. Every job you deleted in step 2.
+2. Every `project:` line of the `include:` block.
+3. Every job you deleted in step 2.
 
 Then stop.

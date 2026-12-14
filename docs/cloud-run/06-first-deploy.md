@@ -14,7 +14,7 @@ Ask him each question. Continue only when every answer is yes.
 2. Is the GitLab access token stored as a secret?
 3. Is the `AF_BOOTSTRAP_TOKEN` secret stored?
 4. May the service's service account call the model API (Vertex AI)?
-5. Is task 05 finished and its report accepted?
+5. Is task 05 finished, and does the Cloud Run service exist (created from the `gcp-resources` repository)?
 
 ## Steps
 

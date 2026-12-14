@@ -28,29 +28,32 @@ Read `<REFERENCE_FOLDER>/.gitlab-ci.yml` (ask Igor for `<REFERENCE_FOLDER>` if y
 
 Under `## 2. Reference .gitlab-ci.yml`, paste the whole file.
 
-### 3. The reference project's service definition
+### 3. Where the Cloud Run service is defined
 
-Run:
+The service is not defined in the application's repository. It is created with Terraform in the company's `gcp-resources` repository. Ask Igor for the path of its clone on this laptop: `<RESOURCES_FOLDER>`. Do not edit anything in it.
+
+First read `<RESOURCES_FOLDER>/GEMINI.md` and `<RESOURCES_FOLDER>/TERRAFORM_CODE_STANDARDS.md`.
+
+Under `## 3. Terraform`, paste the output of:
 
 ```sh
-grep -rlE "serving.knative.dev|kind: Service|kind: Job" <REFERENCE_FOLDER> --include="*.yaml" --include="*.yml" --exclude-dir=node_modules --exclude-dir=.git
+ls <RESOURCES_FOLDER>/terraform <RESOURCES_FOLDER>/terraform/environments <RESOURCES_FOLDER>/terraform/modules
 ```
 
-Under `## 3. Reference service files`, write the list of files it printed. Then paste the whole content of each one, with its path above it.
+Then paste the whole content of each of these files from `<RESOURCES_FOLDER>/terraform`, with its name above it: `services.tf`, `db.tf`, `secrets.tf`, `locals.tf`, `orchestrator.tf`, `orchestrator_variables.tf`, `artifact_registry.tf`.
 
-- If a value in such a file looks like a password or a token (a long random string that is not a name), replace it with `<REDACTED>` in your notes.
-- If the command prints nothing, write `none found` and also paste the output of `ls -a <REFERENCE_FOLDER>`.
+- If a value looks like a password or a token (a long random string that is not a name), replace it with `<REDACTED>` in your notes.
 
-### 4. How the reference project gets its settings and secrets
+### 4. Settings in Terraform
 
-Run each command and paste its output under `## 4. Settings and secrets`:
+Run each command and paste its output under `## 4. Settings`:
 
 ```sh
-grep -rnE "secretKeyRef|secretName|cloudsql|DATABASE|POSTGRES" <REFERENCE_FOLDER> --include="*.yaml" --include="*.yml" --include="*.md" --exclude-dir=node_modules --exclude-dir=.git
+grep -rnE "cpu_idle|cpu-throttling|min_instance|max_instance|timeout|container_port|service_account|execution_environment|vpc_access|cloud_sql|secret_key_ref" <RESOURCES_FOLDER>/terraform --include="*.tf"
 ```
 
 ```sh
-grep -rnE "cpu-throttling|minScale|maxScale|timeoutSeconds|containerPort|serviceAccountName|execution-environment|vpc-access" <REFERENCE_FOLDER> --include="*.yaml" --include="*.yml" --exclude-dir=node_modules --exclude-dir=.git
+grep -rnE "^(module|resource) " <RESOURCES_FOLDER>/terraform --include="*.tf"
 ```
 
 If a command prints nothing, write `nothing`.

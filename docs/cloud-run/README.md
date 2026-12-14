@@ -23,25 +23,26 @@ Read these before every task. They are more important than finishing the task.
 
 ## Values used in these tasks
 
-| Name                        | Value                                                                                  |
-| --------------------------- | -------------------------------------------------------------------------------------- |
-| `<TLA>`                     | `odi00` (three letters and two digits; some places write only `odi` or `ODI`)          |
-| `<APP>`                     | `agent-factory`                                                                        |
-| `<GITHUB_FOLDER>`           | The folder of the GitHub clone on this laptop. Ask Igor for the path                   |
-| `<GITLAB_FOLDER>`           | The folder of the GitLab clone on this laptop. Task 01 creates it                      |
-| `<GITLAB_REPO_URL>`         | The clone address of the GitLab project named `agent-factory`. Ask Igor                |
-| `<REFERENCE_FOLDER>`        | The folder of another project that already deploys to Cloud Run. Ask Igor for the path |
-| Branch in the GitHub folder | `keybank`                                                                              |
-| Branch in the GitLab folder | `main`                                                                                 |
+| Name                        | Value                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `<TLA>`                     | `odi00` (three letters and two digits; some places write only `odi` or `ODI`)             |
+| `<APP>`                     | `agent-factory`                                                                           |
+| `<GITHUB_FOLDER>`           | The folder of the GitHub clone on this laptop. Ask Igor for the path                      |
+| `<GITLAB_FOLDER>`           | The folder of the GitLab clone on this laptop. Task 01 creates it                         |
+| `<GITLAB_REPO_URL>`         | The clone address of the GitLab project named `agent-factory`. Ask Igor                   |
+| `<RESOURCES_FOLDER>`        | The folder of the `gcp-resources` clone on this laptop (Terraform). Ask Igor for the path |
+| `<REFERENCE_FOLDER>`        | The folder of another project that already deploys to Cloud Run. Ask Igor for the path    |
+| Branch in the GitHub folder | `keybank`                                                                                 |
+| Branch in the GitLab folder | `main`                                                                                    |
 
 ## The tasks
 
-| File                                                                 | What it does                                                         | Needs from Igor first                     |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
-| [01-bring-the-code-into-gitlab.md](01-bring-the-code-into-gitlab.md) | Puts this code into the GitLab project, keeping its pipeline file    | The three folder and address values above |
-| [02-dockerfile-site-values.md](02-dockerfile-site-values.md)         | Fills in the base image, certificates and proxy in the `Dockerfile`  | Nothing new                               |
-| [03-catalog.md](03-catalog.md)                                       | Writes the list of people and repositories                           | The people and the repositories           |
-| [04-collect-pipeline-facts.md](04-collect-pipeline-facts.md)         | Reads how the company pipeline deploys, and reports. Changes nothing | Nothing new                               |
-| [05-pipeline-and-service.md](05-pipeline-and-service.md)             | Writes `.gitlab-ci.yml` and the service definition                   | Igor's answers to the report from task 04 |
-| [06-first-deploy.md](06-first-deploy.md)                             | Pushes, watches the pipeline, checks the running service             | The database and the secrets must exist   |
-| [07-updating.md](07-updating.md)                                     | Brings in later changes from GitHub                                  | Nothing new                               |
+| File                                                                 | What it does                                                                                              | Needs from Igor first                     |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| [01-bring-the-code-into-gitlab.md](01-bring-the-code-into-gitlab.md) | Puts this code into the GitLab project, keeping its pipeline file                                         | The three folder and address values above |
+| [02-dockerfile-site-values.md](02-dockerfile-site-values.md)         | Fills in the base image, certificates and proxy in the `Dockerfile`                                       | Nothing new                               |
+| [03-catalog.md](03-catalog.md)                                       | Writes the list of people and repositories                                                                | The people and the repositories           |
+| [04-collect-pipeline-facts.md](04-collect-pipeline-facts.md)         | Reads how the company pipeline deploys, and reports. Changes nothing                                      | Nothing new                               |
+| [05-pipeline-and-service.md](05-pipeline-and-service.md)             | Writes `.gitlab-ci.yml`. The service itself is Terraform in `gcp-resources`: that task is not written yet | Igor's answers to the report from task 04 |
+| [06-first-deploy.md](06-first-deploy.md)                             | Pushes, watches the pipeline, checks the running service                                                  | The database and the secrets must exist   |
+| [07-updating.md](07-updating.md)                                     | Brings in later changes from GitHub                                                                       | Nothing new                               |
