@@ -12,6 +12,7 @@ import {
   type InputRequest,
   type NewInputRequest,
   type NewTask,
+  type QueueSnapshot,
   type Repo,
   type ScmAccount,
   type Task,
@@ -598,6 +599,24 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
        WHERE id = $1 AND locked_by = $2`,
       [taskId, workerId],
     );
+  }
+
+  async queueSnapshot(limit: number): Promise<QueueSnapshot> {
+    const [queued, running] = await Promise.all([
+      this.pool.query<{ id: string; updated_at: Date }>(
+        `SELECT id, updated_at FROM tasks
+         WHERE status = 'queued' AND NOT cancel_requested
+         ORDER BY created_at, id LIMIT $1`,
+        [limit],
+      ),
+      this.pool.query<{ count: string }>(
+        "SELECT count(*) AS count FROM tasks WHERE status = 'running'",
+      ),
+    ]);
+    return {
+      queued: queued.rows.map((row) => ({ id: row.id, queuedAt: row.updated_at })),
+      running: Number(running.rows[0]?.count ?? 0),
+    };
   }
 
   async recoverExpired(maxAttempts: number): Promise<number> {

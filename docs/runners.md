@@ -1,0 +1,99 @@
+# A machine per task: runners
+
+In [the one-container deployment](cloud-run.md) the service that shows the web app is also the machine every task runs on. It is sized for a task (2 CPUs, 4 GiB) and it is on all day, whether or not anyone has asked for anything.
+
+With runners, the two are apart:
+
+- the **service** keeps the API, the web app and a **dispatcher**: a worker that runs no task. It can be small;
+- every task runs on a **runner**: the same image, started as a job with its own CPUs and memory, which takes work from the queue, does it and exits. Nothing is paid for a runner that is not running.
+
+```
+ browser ──► service (small, always on)            runner (2 CPUs, 4 GiB, one per task)
+             ├─ API + web app                      └─ node scripts/start.mjs runner
+             └─ worker, AF_WORKER_MODE=dispatch         claims the oldest queued task,
+                   │  sees a queued task                runs the pipeline, exits
+                   └─ starts a job execution ─────────►
+                              both use the same PostgreSQL database
+```
+
+## How it works
+
+The queue is the `tasks` table, as before. Three things are new, and all of them are in `apps/worker`:
+
+| Setting                   | What the worker does                                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AF_WORKER_MODE=run`      | The default, and what there was before: it runs tasks itself for as long as it lives                                                        |
+| `AF_WORKER_MODE=dispatch` | It runs none. For each queued task it starts one runner (`AF_RUNNER`), and it recovers tasks whose runner died                              |
+| `AF_WORKER_MODE=once`     | It is a runner: one task at a time until the queue is empty on two looks in a row, then it exits. `node scripts/start.mjs runner` sets this |
+
+A runner is not told which task is its own. It claims the oldest queued task, like any worker, so nothing has to be passed to it and the dispatcher needs no more than the right to run the job. One runner is started per queued task; one that finds the queue empty exits within a second.
+
+What the dispatcher takes care of:
+
+- **A limit.** At most `AF_RUNNER_MAX` runners at once (tasks running, plus runners started that have not claimed yet). The rest of the queue waits.
+- **A runner that never arrives.** A task still queued `AF_RUNNER_START_SECONDS` after its runner was started gets another.
+- **A task that comes back.** A task that waited for a person and was answered is queued again, and gets a new runner. The pipeline continues from its checkpoint, as it does after any restart.
+- **A runner that dies.** Its lease on the task runs out, the dispatcher puts the task back in the queue (up to `AF_WORKER_MAX_ATTEMPTS`), and a new runner takes it.
+- **A runner that cannot be started.** The error is written on the task, once ("Could not start a runner for this task"), with what to fix, and it is tried again every 30 s.
+
+Cancelling works as before: the runner sees the request at its next heartbeat.
+
+## Settings
+
+| Variable                  | Default                      | Meaning                                                                                                      |
+| ------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `AF_WORKER_MODE`          | `run`                        | `run`, `dispatch` or `once`, as above                                                                        |
+| `AF_RUNNER`               | `cloud-run-job`              | What a dispatcher starts. `process`: a `once` worker as a child process on the same machine, to try this out |
+| `AF_RUNNER_CLOUD_RUN_JOB` |                              | The job: `projects/<project>/locations/<region>/jobs/<name>`                                                 |
+| `AF_RUNNER_CLOUD_RUN_API` | `https://run.googleapis.com` | The Cloud Run Admin API, where the network reaches it at another address                                     |
+| `AF_RUNNER_MAX`           | `4`                          | Runners at once                                                                                              |
+| `AF_RUNNER_START_SECONDS` | `180`                        | How long a started runner is waited for                                                                      |
+
+## On Cloud Run
+
+**The job.** The same image as the service, with:
+
+| Setting            | Value                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Command            | `node scripts/start.mjs runner`                                                                                           |
+| CPU and memory     | 2 CPUs, 4 GiB. This is now the size of one task, not of all of them                                                       |
+| Tasks, parallelism | 1 and 1. Each execution is one runner                                                                                     |
+| Retries            | 0. The factory requeues a task itself; a retried execution would only find the queue empty                                |
+| Task timeout       | Long: 4 hours. The platform's default (10 minutes) would kill every task                                                  |
+| Service account    | The service's own, so the database, the model and the code host know it already                                           |
+| Environment        | Everything the service has, plus `AF_DB_EMBEDDED=false`. The same database connection and network settings as the service |
+
+**The service** gets `AF_WORKER_MODE=dispatch` and `AF_RUNNER_CLOUD_RUN_JOB`, and its service account gets `roles/run.invoker` on the job (the permission is `run.jobs.run`; nothing is overridden per execution, so no more is needed). Then it can shrink: 1 CPU and 1 GiB hold the API and the dispatcher. It still needs its CPU always allocated and one instance: the dispatcher watches the queue between requests.
+
+**One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so `AF_DB_EMBEDDED` has to be off first; `scripts/start.mjs` refuses to start a dispatcher with it on.
+
+**The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so the pipeline must update both.
+
+**What a task still shares.** Inside its runner a task is as in [cloud-run.md](cloud-run.md): a directory and child processes (`AF_SANDBOX_PROVIDER=process`), with the runner's service account within reach of the code it runs. What changes is that tasks no longer share a machine with each other or with the API, and that a task that runs out of memory takes only itself down.
+
+Step-by-step instructions for a company GitLab pipeline and Terraform, written for an agent, are in [runners/](runners/README.md).
+
+## What it costs, roughly
+
+At Cloud Run's list prices for an always-allocated instance (about $0.000018 per CPU-second and $0.000002 per GiB-second; a company's own rates differ):
+
+| What                                        | Per month   |
+| ------------------------------------------- | ----------- |
+| Today: 2 CPUs, 4 GiB, always on             | about $115  |
+| The service at 1 CPU, 1 GiB, always on      | about $52   |
+| One runner, 2 CPUs and 4 GiB, per task-hour | about $0.16 |
+
+So the fixed cost about halves, and tasks stop competing for one machine. Getting the fixed cost near zero is the next step below.
+
+## What has been run
+
+- The dispatcher against PostgreSQL with stand-in runners (`apps/worker/test/dispatcher.test.ts`): one runner per task, the limit, a lost runner, a task queued again, a start that fails, a runner that died.
+- The Cloud Run call against a stand-in for the API: the request it sends and the errors it explains.
+- `node scripts/start.mjs runner` and a dispatcher with `AF_RUNNER=process` on macOS, with an empty queue: both start, the runner exits with 0, the dispatcher stops on `SIGTERM`.
+- Not yet run: a whole task through a dispatcher and a runner, and anything on Cloud Run.
+
+## Not built yet
+
+- **A service that costs nothing when idle.** With the dispatcher moved into the API and run on each request that queues a task, the service could be billed per request and scale to zero. Lease recovery then needs a trigger of its own (a scheduler calling an endpoint).
+- **The job following the service's image by itself**, for a pipeline that cannot deploy two things.
+- **A size per repository.** Every runner is the job's size.

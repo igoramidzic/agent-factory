@@ -1,0 +1,162 @@
+/**
+ * The dispatcher: a worker that runs no task itself. For every task in the queue
+ * it starts a runner, a `once` worker on a machine of its own, which claims work
+ * from the same queue, does it and exits. So the machine a task needs is paid for
+ * only while the task runs, and what stays on is small.
+ *
+ * A runner is not told which task is its own: it takes the oldest one, like any
+ * worker. One runner per queued task keeps the numbers equal, and a runner that
+ * finds the queue empty simply exits.
+ */
+
+import { errorMessage, type TaskStore } from "@af/core";
+import type { WorkerLogger } from "./worker";
+
+/** Starts one runner. Resolves with a name for it, for the log, once it is on its way. */
+export type RunnerLauncher = () => Promise<string>;
+
+export interface DispatcherOptions {
+  store: Pick<TaskStore, "queueSnapshot" | "recoverExpired" | "onTaskQueued" | "appendEvent">;
+  launch: RunnerLauncher;
+  /** Runners at once: tasks running, plus runners started that have not taken a task yet. */
+  maxRunners: number;
+  maxAttempts: number;
+  /**
+   * A task still queued this long after a runner was started for it gets another:
+   * the first one never arrived, or took a different task and no more.
+   */
+  startGraceMs: number;
+  log: WorkerLogger;
+  pollMs?: number;
+  recoverMs?: number;
+  /** After a failed start, the task is left alone this long. */
+  retryMs?: number;
+}
+
+interface Launched {
+  /** The task's `queuedAt` when its runner was started: queued again later, it differs. */
+  queuedAt: number;
+  /** When to stop waiting for that runner. */
+  until: number;
+}
+
+export class Dispatcher {
+  private readonly launched = new Map<string, Launched>();
+  private timers: NodeJS.Timeout[] = [];
+  private unsubscribe: (() => Promise<void>) | null = null;
+  private stopping = false;
+  private looking = false;
+  private lookAgain = false;
+  private idle: Promise<void> = Promise.resolve();
+  /** The last start error told to people, so a standing fault is one line per task, not one per look. */
+  private readonly told = new Map<string, string>();
+
+  constructor(private readonly options: DispatcherOptions) {}
+
+  /** Runners started and still awaited. */
+  get pendingCount(): number {
+    return this.launched.size;
+  }
+
+  async start(): Promise<void> {
+    const { store } = this.options;
+    this.unsubscribe = await store.onTaskQueued(() => this.look());
+    this.timers.push(
+      setInterval(() => this.look(), this.options.pollMs ?? 5000),
+      setInterval(() => void this.recover(), this.options.recoverMs ?? 30_000),
+    );
+    await this.recover();
+    this.look();
+  }
+
+  /** Stops starting runners. The ones already started go on: their tasks are theirs. */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    for (const timer of this.timers) clearInterval(timer);
+    this.timers = [];
+    await this.unsubscribe?.();
+    this.unsubscribe = null;
+    await this.idle;
+  }
+
+  /** A runner that died leaves its task running with a lease that runs out; nobody else is here to notice. */
+  private async recover(): Promise<void> {
+    try {
+      const recovered = await this.options.store.recoverExpired(this.options.maxAttempts);
+      if (recovered > 0) {
+        this.options.log.warn({ recovered }, "recovered tasks whose runner stopped responding");
+        this.look();
+      }
+    } catch (error) {
+      this.options.log.error({ error: errorMessage(error) }, "lease recovery failed");
+    }
+  }
+
+  /** Start a runner for every queued task that has none on its way. Safe to call at any time. */
+  private look(): void {
+    if (this.looking) {
+      this.lookAgain = true;
+      return;
+    }
+    this.looking = true;
+    this.idle = (async () => {
+      try {
+        do {
+          this.lookAgain = false;
+          if (!this.stopping) await this.dispatch();
+        } while (this.lookAgain && !this.stopping);
+      } catch (error) {
+        this.options.log.error({ error: errorMessage(error) }, "looking at the queue failed");
+      } finally {
+        this.looking = false;
+      }
+    })();
+  }
+
+  private async dispatch(): Promise<void> {
+    const { store, log, maxRunners, startGraceMs } = this.options;
+    const { queued, running } = await store.queueSnapshot(200);
+    const now = Date.now();
+
+    // Forget runners whose task was taken (by them or by another), or queued anew since.
+    const waiting = new Map(queued.map((task) => [task.id, task.queuedAt.getTime()]));
+    for (const [taskId, entry] of this.launched) {
+      if (waiting.get(taskId) !== entry.queuedAt) this.launched.delete(taskId);
+    }
+    for (const taskId of this.told.keys()) {
+      if (!waiting.has(taskId)) this.told.delete(taskId);
+    }
+
+    for (const task of queued) {
+      if (this.stopping) return;
+      const entry = this.launched.get(task.id);
+      if (entry && now < entry.until) continue;
+      // Runners still awaited count as running: each is about to take a task.
+      const awaited = [...this.launched.values()].filter((other) => now < other.until).length;
+      if (running + awaited >= maxRunners) return;
+
+      const queuedAt = task.queuedAt.getTime();
+      try {
+        const runner = await this.options.launch();
+        this.launched.set(task.id, { queuedAt, until: Date.now() + startGraceMs });
+        log.info({ taskId: task.id, runner, again: entry !== undefined }, "runner started");
+        this.told.delete(task.id);
+      } catch (error) {
+        const message = errorMessage(error);
+        this.launched.set(task.id, {
+          queuedAt,
+          until: Date.now() + (this.options.retryMs ?? 30_000),
+        });
+        log.error({ taskId: task.id, error: message }, "could not start a runner");
+        if (this.told.get(task.id) !== message) {
+          this.told.set(task.id, message);
+          await store
+            .appendEvent(task.id, "task.log", {
+              message: `Could not start a runner for this task; trying again shortly. ${message}`,
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+  }
+}

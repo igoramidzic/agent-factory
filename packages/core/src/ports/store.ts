@@ -122,6 +122,17 @@ export interface Heartbeat {
   cancelRequested: boolean;
 }
 
+/** The queue as something that starts workers needs to see it. */
+export interface QueueSnapshot {
+  /**
+   * Tasks waiting for a worker, oldest first. `queuedAt` changes every time a task
+   * goes back in the queue, so the same task queued twice can be told apart.
+   */
+  queued: { id: string; queuedAt: Date }[];
+  /** How many tasks a worker holds right now. */
+  running: number;
+}
+
 export class StoreError extends Error {
   constructor(
     readonly code: "not_found" | "conflict" | "invalid",
@@ -185,6 +196,8 @@ export interface TaskStore extends PipelineStore {
    * `failed` once attempts exceed `maxAttempts`. Returns how many were touched.
    */
   recoverExpired(maxAttempts: number): Promise<number>;
+  /** At most `limit` queued tasks, and the number running. Claims nothing. */
+  queueSnapshot(limit: number): Promise<QueueSnapshot>;
 
   // Notifications (LISTEN/NOTIFY on PostgreSQL). Both return an unsubscribe function.
   onEvent(

@@ -1,0 +1,256 @@
+import type { RunOutcome } from "@af/core";
+import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { Dispatcher, type DispatcherOptions } from "../src/dispatcher";
+import { cloudRunJobLauncher } from "../src/runners";
+import { Worker } from "../src/worker";
+
+const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+describe.skipIf(!hasTestDatabase)("dispatcher", () => {
+  let db: TestDatabase;
+  let userId: string;
+  const dispatchers: Dispatcher[] = [];
+  const runners: Worker[] = [];
+
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    const user = await db.store.upsertUser({
+      email: "dev@example.com",
+      displayName: "Dev",
+      isAdmin: false,
+      scmLogins: {},
+    });
+    userId = user.id;
+  });
+
+  afterEach(async () => {
+    await Promise.all(dispatchers.splice(0).map((dispatcher) => dispatcher.stop()));
+    await Promise.all(runners.splice(0).map((runner) => runner.stop()));
+    await db.pool.query(
+      "UPDATE tasks SET status = 'cancelled' WHERE status IN ('queued', 'running')",
+    );
+  });
+
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  const submit = (title: string) =>
+    db.store.createTask({ requesterId: userId, prompt: title, title, options: {} });
+  const statusOf = async (id: string) => (await db.store.getTask(id))!.status;
+
+  async function dispatch(
+    launch: DispatcherOptions["launch"],
+    overrides: Partial<DispatcherOptions> = {},
+  ): Promise<Dispatcher> {
+    const dispatcher = new Dispatcher({
+      store: db.store,
+      launch,
+      maxRunners: 4,
+      maxAttempts: 3,
+      startGraceMs: 60_000,
+      log: quiet,
+      pollMs: 50,
+      recoverMs: 100,
+      retryMs: 100,
+      ...overrides,
+    });
+    dispatchers.push(dispatcher);
+    await dispatcher.start();
+    return dispatcher;
+  }
+
+  /** A runner as a job would be: a worker that does what is queued and stops when idle. */
+  function runner(run: (taskId: string) => Promise<RunOutcome>): Promise<void> {
+    return new Promise((idle) => {
+      const worker = new Worker({
+        store: db.store,
+        run,
+        workerId: `runner-${Math.random().toString(36).slice(2, 8)}`,
+        concurrency: 1,
+        leaseMs: 5000,
+        maxAttempts: 3,
+        log: quiet,
+        pollMs: 60_000,
+        heartbeatMs: 50,
+        settleMs: 20,
+        onIdle: () => void worker.stop().then(idle),
+      });
+      runners.push(worker);
+      void worker.start();
+    });
+  }
+
+  const complete = async (taskId: string): Promise<RunOutcome> => {
+    await db.store.updateTask(taskId, { status: "completed", phase: "done" });
+    return "completed";
+  };
+
+  it("starts one runner per queued task, and the runners do the work and leave", async () => {
+    let launched = 0;
+    const ended: Promise<void>[] = [];
+    await dispatch(async () => {
+      ended.push(runner(complete));
+      return `r${++launched}`;
+    });
+    const tasks = await Promise.all(["a", "b", "c"].map(submit));
+    await expect
+      .poll(async () => (await Promise.all(tasks.map((t) => statusOf(t.id)))).join())
+      .toBe("completed,completed,completed");
+    await Promise.all(ended);
+    // Several looks at the queue went by; no task got a second runner.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(launched).toBe(3);
+  });
+
+  it("never has more runners than its limit, and catches up as they finish", async () => {
+    const gates: (() => void)[] = [];
+    let launched = 0;
+    await dispatch(
+      async () => {
+        launched++;
+        void runner(async (taskId) => {
+          await new Promise<void>((resolve) => gates.push(resolve));
+          return complete(taskId);
+        });
+        return "r";
+      },
+      { maxRunners: 2 },
+    );
+    const tasks = await Promise.all(["a", "b", "c", "d"].map(submit));
+    await expect.poll(() => gates.length).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(launched).toBe(2);
+    for (let released = 0; released < tasks.length; released++) {
+      await expect.poll(() => gates.length).toBeGreaterThan(0);
+      gates.shift()!();
+    }
+    await expect
+      .poll(async () => (await Promise.all(tasks.map((t) => statusOf(t.id)))).join())
+      .toBe("completed,completed,completed,completed");
+  });
+
+  it("starts another runner when the first never takes the task", async () => {
+    let launched = 0;
+    await dispatch(
+      async () => {
+        // The first runner is lost on the way.
+        if (++launched > 1) void runner(complete);
+        return "r";
+      },
+      { startGraceMs: 150 },
+    );
+    const task = await submit("lost runner");
+    await expect.poll(() => statusOf(task.id)).toBe("completed");
+    expect(launched).toBe(2);
+  });
+
+  it("starts a runner again for a task that went back in the queue", async () => {
+    let launched = 0;
+    await dispatch(async () => {
+      launched++;
+      void runner(async (taskId) => {
+        if (launched === 1) {
+          // What the pipeline does when it needs a person: the task waits, the runner leaves.
+          await db.store.requestInput(taskId, {
+            kind: "repo_confirmation",
+            question: "Which one?",
+            options: [],
+            details: {},
+          });
+          return "awaiting_input";
+        }
+        return complete(taskId);
+      });
+      return "r";
+    });
+    const task = await submit("ask first");
+    await expect.poll(() => statusOf(task.id)).toBe("awaiting_input");
+    const pending = (await db.store.getPendingInput(task.id))!;
+    await db.store.answerInput(task.id, pending.id, { text: "That one" });
+    await expect.poll(() => statusOf(task.id)).toBe("completed");
+    expect(launched).toBe(2);
+  });
+
+  it("says so on the task when a runner cannot be started, once, and keeps trying", async () => {
+    let attempts = 0;
+    await dispatch(async () => {
+      if (++attempts < 3) throw new Error("HTTP 403 permission denied");
+      void runner(complete);
+      return "r";
+    });
+    const task = await submit("no permission yet");
+    await expect.poll(() => statusOf(task.id)).toBe("completed");
+    const events = await db.store.listEvents(task.id, 0, 100);
+    const told = events.filter(
+      (event) =>
+        event.type === "task.log" &&
+        String(event.payload["message"]).includes("Could not start a runner"),
+    );
+    expect(told).toHaveLength(1);
+    expect(String(told[0]!.payload["message"])).toContain("HTTP 403");
+  });
+
+  it("recovers a task whose runner died, and starts a new runner for it", async () => {
+    const task = await submit("runner dies");
+    await db.store.claimNextTask("dead-runner", 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    let launched = 0;
+    await dispatch(async () => {
+      launched++;
+      void runner(complete);
+      return "r";
+    });
+    await expect.poll(() => statusOf(task.id)).toBe("completed");
+    expect(launched).toBe(1);
+    expect((await db.store.getTask(task.id))!.attempts).toBe(1);
+  });
+});
+
+describe("cloud run job launcher", () => {
+  const job = "projects/p/locations/us-east4/jobs/runner";
+
+  it("runs the job as the service account and names the execution", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const launch = cloudRunJobLauncher({
+      job,
+      apiUrl: "https://run.example/",
+      token: async () => "tok",
+      fetch: async (url, init) => {
+        calls.push({ url: url instanceof Request ? url.url : url.toString(), init: init! });
+        return Response.json({
+          name: "projects/p/locations/us-east4/operations/op1",
+          metadata: { name: `${job}/executions/runner-abc12` },
+        });
+      },
+    });
+    expect(await launch()).toBe("runner-abc12");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(`https://run.example/v2/${job}:run`);
+    expect(calls[0]!.init.method).toBe("POST");
+    expect(new Headers(calls[0]!.init.headers).get("authorization")).toBe("Bearer tok");
+  });
+
+  it("says what to fix when Cloud Run refuses or cannot be reached", async () => {
+    const refused = (status: number) =>
+      cloudRunJobLauncher({
+        job,
+        apiUrl: "https://run.example",
+        token: async () => "tok",
+        fetch: async () => new Response('{"error":{"message":"nope"}}', { status }),
+      })();
+    await expect(refused(403)).rejects.toThrow(/HTTP 403.*roles\/run\.invoker/s);
+    await expect(refused(404)).rejects.toThrow(/HTTP 404.*AF_RUNNER_CLOUD_RUN_JOB/s);
+    await expect(
+      cloudRunJobLauncher({
+        job,
+        apiUrl: "https://run.example",
+        token: async () => "tok",
+        fetch: async () => {
+          throw new Error("connect ETIMEDOUT");
+        },
+      })(),
+    ).rejects.toThrow(/Could not reach the Cloud Run API.*ETIMEDOUT/);
+  });
+});

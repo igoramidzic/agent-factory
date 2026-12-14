@@ -21,6 +21,8 @@ With the container and Fly adapters every task gets a machine of its own, and no
 
 If the platform can run containers or pods for you (a VM with Podman, GKE), use those adapters instead.
 
+The service does not have to be the machine tasks run on. With [runners](runners.md), it only starts a job for each task, with CPUs and memory of its own, and can be small.
+
 ## What the platform has to provide
 
 | Setting               | Value                                                                                                                                                                                           |
@@ -29,7 +31,7 @@ If the platform can run containers or pods for you (a VM with Podman, GKE), use 
 | Container port        | `8080`                                                                                                                                                                                          |
 | CPU allocation        | **Always allocated** (Cloud Run: "instance-based billing", annotation `run.googleapis.com/cpu-throttling: "false"`). The worker works when no request is open; throttled, it stalls             |
 | Instances             | Minimum **1**, maximum **1**. Each instance has its own worker and its own files; more than one is untested here                                                                                |
-| CPU and memory        | 2 CPUs and 4 GiB to start. The repository checkout, its dependencies and `/tmp` all count as memory                                                                                             |
+| CPU and memory        | 2 CPUs and 4 GiB to start (1 CPU and 1 GiB with [runners](runners.md)). The repository checkout, its dependencies and `/tmp` all count as memory                                                |
 | Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                                            |
 | Execution environment | Second generation on Cloud Run: full Linux, which agent CLIs and toolchains expect                                                                                                              |
 | Health check          | `GET /health` answers `{"ok":true}`                                                                                                                                                             |

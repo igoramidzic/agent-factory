@@ -340,6 +340,35 @@ export const envSchema = z.object({
    */
   AF_SANDBOX_VOLUMES: z.string().default(""),
 
+  // Where tasks run.
+  /**
+   * `run`: this worker runs tasks itself, for as long as it lives. `dispatch`: it
+   * runs none; for every queued task it starts a runner (AF_RUNNER), so the machine
+   * a task needs exists only while the task runs. `once`: it is such a runner: it
+   * works until the queue is empty, then exits.
+   */
+  AF_WORKER_MODE: z.enum(["run", "dispatch", "once"]).default("run"),
+  /**
+   * What a dispatching worker starts. `cloud-run-job`: an execution of the Cloud
+   * Run job AF_RUNNER_CLOUD_RUN_JOB. `process`: a `once` worker as a child process
+   * on this machine, for trying the arrangement out.
+   */
+  AF_RUNNER: z.enum(["cloud-run-job", "process"]).default("cloud-run-job"),
+  /** The job, as `projects/<project>/locations/<region>/jobs/<name>`. */
+  AF_RUNNER_CLOUD_RUN_JOB: z
+    .string()
+    .regex(
+      /^projects\/[^/]+\/locations\/[^/]+\/jobs\/[^/]+$/,
+      "projects/<project>/locations/<region>/jobs/<name>",
+    )
+    .optional(),
+  /** The Cloud Run Admin API, for a network that reaches it at another address. */
+  AF_RUNNER_CLOUD_RUN_API: z.string().url().default("https://run.googleapis.com"),
+  /** Runners at once. Queued tasks beyond that wait for one to finish. */
+  AF_RUNNER_MAX: int(4),
+  /** A runner that has not taken a task this long after it was started is started again. */
+  AF_RUNNER_START_SECONDS: int(180),
+
   // Worker and pipeline limits
   AF_WORKER_CONCURRENCY: int(2),
   AF_WORKER_LEASE_SECONDS: int(120),

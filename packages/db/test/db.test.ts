@@ -144,6 +144,27 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     expect((await db.store.claimNextTask("w", 1000))?.id).toBe(first.id);
   });
 
+  it("shows the queue without claiming: who waits, since when, and how many run", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "snapshot@example.com");
+    const first = await seedTask(db, user.id, "first");
+    const second = await seedTask(db, user.id, "second");
+    const before = await db.store.queueSnapshot(10);
+    expect(before.queued.map((task) => task.id)).toEqual([first.id, second.id]);
+    expect((await db.store.queueSnapshot(1)).queued).toHaveLength(1);
+
+    await db.store.claimNextTask("w", 60_000);
+    const during = await db.store.queueSnapshot(10);
+    expect(during.queued.map((task) => task.id)).toEqual([second.id]);
+    expect(during.running).toBe(before.running + 1);
+
+    // Back in the queue, the same task carries a new time.
+    await sleep(5);
+    await db.store.updateTask(first.id, { status: "queued" });
+    const again = (await db.store.queueSnapshot(10)).queued.find((task) => task.id === first.id)!;
+    expect(again.queuedAt.getTime()).toBeGreaterThan(before.queued[0]!.queuedAt.getTime());
+  });
+
   it("recovers expired leases and gives up after maxAttempts", async () => {
     await drainQueue();
     const user = await seedUser(db, "recover@example.com");

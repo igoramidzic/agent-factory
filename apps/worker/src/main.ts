@@ -12,6 +12,7 @@ import {
 import { PgStore, createPool, poolOptions, resolveSecretKey } from "@af/db";
 import { currentGitLabToken } from "@af/scm-gitlab";
 import pino from "pino";
+import { Dispatcher } from "./dispatcher";
 import { createModelRegistry } from "./models";
 import {
   cliAgentConfig,
@@ -19,6 +20,7 @@ import {
   createScmRegistry,
   pipelineConfig,
 } from "./providers";
+import { createRunnerLauncher } from "./runners";
 import { abandonedWhenUnleased, labelledByWorker } from "./sandboxes";
 import { Worker } from "./worker";
 
@@ -28,6 +30,55 @@ const log = pino({ level: env.LOG_LEVEL });
 const pool = createPool(env.DATABASE_URL, poolOptions(env));
 const store = new PgStore(pool);
 const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
+
+// A dispatcher runs no task: it starts a runner for each one and needs none of
+// what a task needs (sandboxes, models, the code host).
+if (env.AF_WORKER_MODE === "dispatch") {
+  const dispatcher = new Dispatcher({
+    store,
+    launch: createRunnerLauncher(env, (line) => log.info({}, line)),
+    maxRunners: env.AF_RUNNER_MAX,
+    maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
+    startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
+    log,
+  });
+  await dispatcher.start();
+  log.info(
+    {
+      workerId,
+      mode: "dispatch",
+      runner: env.AF_RUNNER,
+      ...(env.AF_RUNNER === "cloud-run-job" && { job: env.AF_RUNNER_CLOUD_RUN_JOB }),
+      maxRunners: env.AF_RUNNER_MAX,
+    },
+    "worker started",
+  );
+  let ending = false;
+  const end = async (signal: string) => {
+    if (ending) return;
+    ending = true;
+    log.info({ signal }, "shutting down");
+    setTimeout(() => process.exit(1), 20_000).unref();
+    try {
+      await dispatcher.stop();
+      await store.close();
+      await pool.end();
+    } catch (error) {
+      log.error({ error: errorMessage(error) }, "shutdown failed");
+    }
+    log.info({}, "worker stopped");
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void end("SIGINT"));
+  process.on("SIGTERM", () => void end("SIGTERM"));
+  // Nothing below this line runs in a dispatcher.
+  await new Promise<never>(() => undefined);
+}
+
+// A runner is one machine for one task at a time, whatever the service it was
+// started by is set to.
+const once = env.AF_WORKER_MODE === "once";
+const concurrency = once ? 1 : env.AF_WORKER_CONCURRENCY;
 const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);
 // The agent is either a CLI inside each sandbox, or the model loop in this process.
 const cli = cliAgentConfig(env);
@@ -96,10 +147,12 @@ const worker = new Worker({
   store,
   run: async (taskId, signal) => runTask(await depsFor(taskId), taskId, { signal }),
   workerId,
-  concurrency: env.AF_WORKER_CONCURRENCY,
+  concurrency,
   leaseMs: env.AF_WORKER_LEASE_SECONDS * 1000,
   maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
   log,
+  // A runner leaves when there is nothing left to do; its machine goes with it.
+  ...(once && { onIdle: () => void shutdown("queue empty") }),
 });
 
 // Sandboxes of workers that are gone (any worker, this one's predecessors
@@ -120,7 +173,8 @@ await worker.start();
 log.info(
   {
     workerId,
-    concurrency: env.AF_WORKER_CONCURRENCY,
+    mode: env.AF_WORKER_MODE,
+    concurrency,
     ...(cli
       ? { agent: { cli: cli.name, model: cli.model ?? "the CLI's default" } }
       : { models: { author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL } }),

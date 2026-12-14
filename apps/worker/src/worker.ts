@@ -38,6 +38,11 @@ export interface WorkerOptions {
   recoverMs?: number;
   /** Delay before the one extra look at the queue after it seemed empty. */
   settleMs?: number;
+  /**
+   * Called when the queue was empty on two looks in a row and nothing is running:
+   * for a worker that is started to do the work there is and then leave.
+   */
+  onIdle?: () => void;
 }
 
 export class Worker {
@@ -128,6 +133,9 @@ export class Worker {
           this.settle = null;
           this.pump(true);
         }, this.options.settleMs ?? 250);
+      }
+      if (sawEmpty && settling && !this.stopping && this.active.size === 0) {
+        this.options.onIdle?.();
       }
     })();
   }

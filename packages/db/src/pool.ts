@@ -68,12 +68,12 @@ export function gcpAccessToken(
       response = await fetchImpl(TOKEN_URL, { headers: { "Metadata-Flavor": "Google" } });
     } catch (error) {
       throw new Error(
-        `Could not reach the Google Cloud metadata server for a database token: ${(error as Error).message}. AF_DB_AUTH=gcp-iam works only on Google Cloud.`,
+        `Could not reach the Google Cloud metadata server for an access token: ${(error as Error).message}. Signing in as the service account works only on Google Cloud.`,
         { cause: error },
       );
     }
     if (!response.ok) {
-      throw new Error(`The metadata server refused a database token: HTTP ${response.status}.`);
+      throw new Error(`The metadata server refused an access token: HTTP ${response.status}.`);
     }
     const body = (await response.json()) as { access_token?: unknown; expires_in?: unknown };
     if (typeof body.access_token !== "string" || body.access_token === "") {

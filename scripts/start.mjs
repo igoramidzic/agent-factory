@@ -4,6 +4,8 @@
 //
 //   node scripts/start.mjs            both
 //   node scripts/start.mjs api        one of them
+//   node scripts/start.mjs runner     a worker that does the queued work and exits
+//                                     (AF_WORKER_MODE=once): what a job per task runs
 //
 // The API starts first and applies migrations; the worker starts once it answers.
 // When either stops, the other is stopped and this exits, so the platform restarts
@@ -25,14 +27,20 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const wanted = process.argv.slice(2);
 const roles = wanted.length > 0 ? wanted : ["api", "worker"];
 for (const role of roles) {
-  if (role !== "api" && role !== "worker") {
-    console.error(`Unknown program "${role}". Known: api, worker.`);
+  if (role !== "api" && role !== "worker" && role !== "runner") {
+    console.error(`Unknown program "${role}". Known: api, worker, runner.`);
     process.exit(2);
   }
+}
+const runner = roles.includes("runner");
+if (runner && roles.length > 1) {
+  console.error("[start] A runner is started alone: `node scripts/start.mjs runner`.");
+  process.exit(2);
 }
 
 // A platform that picks the port says so in PORT.
 const env = { ...process.env };
+if (runner) env.AF_WORKER_MODE = "once";
 if (!env.AF_API_PORT && env.PORT) env.AF_API_PORT = env.PORT;
 const port = env.AF_API_PORT ?? "8080";
 
@@ -84,13 +92,18 @@ function stop(code) {
 
 function start(role) {
   const child = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
-    cwd: join(root, "apps", role),
+    cwd: join(root, "apps", role === "runner" ? "worker" : role),
     env,
     stdio: "inherit",
   });
   children.set(role, child);
   child.on("exit", (code, signal) => {
     children.delete(role);
+    // A runner ends when its work is done: that is its success, not a fault.
+    if (role === "runner" && !stopping) {
+      stopping = true;
+      process.exit(code ?? 1);
+    }
     if (!stopping) {
       console.error(`The ${role} stopped (${signal ?? `exit code ${code}`}); stopping.`);
       stop(code === 0 || code === null ? 1 : code);
@@ -260,7 +273,21 @@ async function startDatabase() {
 process.on("SIGTERM", () => stop(0));
 process.on("SIGINT", () => stop(0));
 
-if (isOn(env.AF_DB_EMBEDDED)) {
+const mode = env.AF_WORKER_MODE ?? "run";
+if (runner) {
+  // The image may turn the embedded database on for the service. A runner is
+  // another machine: it can only use the database the settings name.
+  if (isOn(env.AF_DB_EMBEDDED)) {
+    console.log(
+      "[start] AF_DB_EMBEDDED is ignored by a runner: it uses DATABASE_URL or the AF_DB_* settings, which must name the database the service uses.",
+    );
+  }
+} else if (isOn(env.AF_DB_EMBEDDED) && mode !== "run") {
+  console.error(
+    `[start] AF_WORKER_MODE=${mode} cannot be used with AF_DB_EMBEDDED: runners are other machines and cannot reach a database inside this container. Set AF_DB_EMBEDDED=false and give the service and the runners the same database.`,
+  );
+  process.exit(2);
+} else if (isOn(env.AF_DB_EMBEDDED)) {
   if (!(roles.includes("api") && roles.includes("worker"))) {
     console.error(
       "[start] AF_DB_EMBEDDED needs the API and the worker in this one container: start both, or turn it off.",
@@ -275,6 +302,7 @@ if (isOn(env.AF_DB_EMBEDDED)) {
   }
 }
 
+if (runner) start("runner");
 if (!stopping && roles.includes("api")) start("api");
 if (!stopping && roles.includes("worker")) {
   if (roles.includes("api") && !(await apiAnswers())) {
