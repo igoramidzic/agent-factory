@@ -52,6 +52,8 @@ export class Worker {
   private stopping = false;
   private pumping = false;
   private pumpAgain = false;
+  /** The pump in progress, if any: a claim it has on its way may still bring a task. */
+  private pumped: Promise<void> = Promise.resolve();
   private settle: NodeJS.Timeout | null = null;
 
   constructor(private readonly options: WorkerOptions) {}
@@ -86,6 +88,9 @@ export class Worker {
     await this.unsubscribe?.();
     this.unsubscribe = null;
     for (const { controller } of this.active.values()) controller.abort(SHUTDOWN_REASON);
+    // A claim already sent can still bring a task; it is launched, and stopped with the rest.
+    await this.pumped;
+    for (const { controller } of this.active.values()) controller.abort(SHUTDOWN_REASON);
     await Promise.all([...this.active.values()].map((entry) => entry.done));
   }
 
@@ -108,7 +113,7 @@ export class Worker {
       return;
     }
     this.pumping = true;
-    void (async () => {
+    this.pumped = (async () => {
       let sawEmpty = false;
       try {
         do {

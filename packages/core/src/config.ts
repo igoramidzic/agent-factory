@@ -164,7 +164,7 @@ export const envSchema = z.object({
   AF_API_HOST: z.string().default("127.0.0.1"),
   AF_API_PORT: int(8080),
 
-  /** Which adapter implements each port. */
+  // Which adapter implements each port.
   /**
    * `token`: API tokens, and GitLab or OIDC sign-in when configured below. `local`: everyone
    * who can reach the API is the one local user (the API then listens on this
@@ -181,9 +181,10 @@ export const envSchema = z.object({
   AF_LOCAL_USER_EMAIL: z.string().optional(),
   AF_LOCAL_USER_NAME: z.string().optional(),
   /**
-   * `docker`: containers on this machine, through AF_SANDBOX_RUNTIME.
-   * `process`: directories and child processes on the worker's own machine, for a worker that is itself in a disposable container and cannot
-   * start another (docs/cloud-run.md); that container is then the only boundary.
+   * `docker`: containers on this machine, through AF_SANDBOX_RUNTIME. `process`:
+   * directories and child processes on the worker's own machine, for a worker that
+   * is itself in a disposable container and cannot start another
+   * (docs/cloud-run.md); that container is then the only boundary.
    */
   AF_SANDBOX_PROVIDER: z.string().default("docker"),
 

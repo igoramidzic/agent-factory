@@ -147,6 +147,36 @@ describe.skipIf(!hasTestDatabase)("worker loop", () => {
     ).toBe(true);
   });
 
+  it("hands back a task it claimed while it was being stopped", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let claiming!: () => void;
+    const claimed = new Promise<void>((resolve) => (claiming = resolve));
+    // A claim still on its way to the database when the stop comes.
+    const store = Object.create(db.store) as typeof db.store;
+    store.claimNextTask = async (...args) => {
+      claiming();
+      await gate;
+      return db.store.claimNextTask(...args);
+    };
+    const reasons: unknown[] = [];
+    const task = await submit("claimed during shutdown");
+    const worker = await start(
+      async (_taskId, signal) => {
+        reasons.push(await aborted(signal));
+        return "interrupted";
+      },
+      { store },
+    );
+    await claimed;
+
+    const stopped = worker.stop();
+    release();
+    await stopped;
+    expect(reasons).toEqual([SHUTDOWN_REASON]);
+    expect(await statusOf(task.id)).toBe("queued");
+  });
+
   it("stops working on a task whose lease another worker took", async () => {
     const reasons: unknown[] = [];
     await start(async (_taskId, signal) => {

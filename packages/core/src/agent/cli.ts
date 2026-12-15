@@ -23,7 +23,7 @@
 import { z } from "zod";
 import type { AgentRole } from "../domain";
 import type { ExecResult, Sandbox } from "../ports/sandbox";
-import { shellQuote } from "../pipeline/shell";
+import { shellQuote, tail } from "../pipeline/shell";
 import {
   AgentError,
   type AgentEvent,
@@ -466,11 +466,6 @@ const MAX_NUDGES = 2;
 const MAX_INLINE_PROMPT_BYTES = 96_000;
 const STEER = "steer";
 
-function tail(text: string, max: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= max ? trimmed : `[...] ${trimmed.slice(-max)}`;
-}
-
 function quoteMessages(messages: readonly string[]): string {
   return messages.map((message) => `<message>\n${message}\n</message>`).join("\n");
 }
@@ -485,7 +480,7 @@ export async function runCliAgent<Result>(
   const made = await sandbox.exec("mktemp -d /tmp/af-agent.XXXXXXXX");
   const dir = made.stdout.trim();
   if (made.exitCode !== 0 || !dir) {
-    throw new Error(`Could not prepare the agent's files: ${tail(made.stderr, 500)}`);
+    throw new Error(`Could not prepare the agent's files: ${tail(made.stderr.trim(), 500)}`);
   }
   const briefFile = `${dir}/brief.md`;
   const promptFile = `${dir}/prompt.txt`;
@@ -649,7 +644,8 @@ export async function runCliAgent<Result>(
           continue;
         }
         const why =
-          output.error ?? (tail(exec.stderr, 1500) || tail(output.text, 1500) || "no output");
+          output.error ??
+          (tail(exec.stderr.trim(), 1500) || tail(output.text.trim(), 1500) || "no output");
         const hint = CREDENTIALS.test(why)
           ? " The agent has no working credentials in the sandbox: give them to it with AF_AGENT_ENV (and AF_SANDBOX_FILES) in .env and restart, or sign in once with `pnpm agent:login` (AF_SANDBOX_VOLUMES)."
           : "";

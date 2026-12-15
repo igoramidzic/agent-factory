@@ -156,8 +156,9 @@ export function isNudge(text: string): boolean {
 }
 
 /**
- * JSON Schema keywords that providers' strict tool modes reject. They are left out of what the model sees; the full zod
- * schema still validates every input, so the bounds are enforced all the same.
+ * JSON Schema keywords that providers' strict tool modes reject. They are left out
+ * of what the model sees; the full zod schema still validates every input, so the
+ * bounds are enforced all the same.
  */
 const STRICT_UNSUPPORTED = new Set([
   "$schema",

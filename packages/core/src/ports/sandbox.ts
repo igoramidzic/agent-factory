@@ -39,6 +39,9 @@ export interface Sandbox {
   destroy(): Promise<void>;
 }
 
+/** The label that names the task a sandbox serves. The pipeline sets it on every one. */
+export const TASK_LABEL = "agent-factory.task";
+
 export interface SandboxSpec {
   image?: string;
   /** Free-form labels for tracing a sandbox back to its task. */
@@ -49,11 +52,12 @@ export interface SandboxSpec {
  * Told a sandbox's labels (as given at create) and age, says whether whoever
  * created it is gone. Asked only after the sandbox was listed, so an owner that
  * still holds its task when asked was holding it when the sandbox was made.
+ * Undefined when the labels do not tell; the sandbox's age then decides.
  */
 export type SandboxAbandoned = (
   labels: Readonly<Record<string, string>>,
   ageMs: number,
-) => boolean | Promise<boolean>;
+) => boolean | undefined | Promise<boolean | undefined>;
 
 /** A sandbox as the provider sees it from outside: for a person looking at what is running. */
 export interface SandboxInfo {
@@ -72,10 +76,13 @@ export interface SandboxInfo {
 
 export interface SandboxProvider {
   readonly id: string;
+  /** True when `image` in a spec means nothing here: every sandbox is the worker's own machine. */
+  readonly ignoresImages?: boolean;
   create(spec: SandboxSpec): Promise<Sandbox>;
   /**
-   * Removes sandboxes created at least `olderThanMs` ago, which a crashed worker
-   * left behind, and younger ones that `abandoned` says nobody is using any more.
+   * Removes sandboxes that `abandoned` says nobody is using any more, and those
+   * it knows nothing about once they were created at least `olderThanMs` ago. One
+   * still in use stays, however old: a long task is not a crashed one.
    * Returns how many were removed.
    */
   cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number>;

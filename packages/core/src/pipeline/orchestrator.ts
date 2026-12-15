@@ -67,7 +67,7 @@ import type {
   User,
 } from "../domain";
 import type { Effort, ModelRegistry } from "../ports/model";
-import type { Sandbox, SandboxProvider } from "../ports/sandbox";
+import { TASK_LABEL, type Sandbox, type SandboxProvider } from "../ports/sandbox";
 import type { CloneAccess, PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
 import type { PipelineStore, UserMessage } from "../ports/store";
 import {
@@ -206,11 +206,7 @@ function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
-/**
- * A stored conversation, if it is one the loop can continue: AI SDK messages that
- * end with the results of the run's last tool calls. Anything else, including a
- * transcript saved in an older format, means starting afresh.
- */
+/** The author's pass in progress, as `implement` saves it under `author.partial`. */
 const progressSchema = z.object({
   turn: z.number(),
   pass: z.number(),
@@ -219,6 +215,11 @@ const progressSchema = z.object({
   messages: z.unknown(),
 });
 
+/**
+ * A stored conversation, if it is one the loop can continue: AI SDK messages that
+ * end with the results of the run's last tool calls. Anything else, including a
+ * transcript saved in an older format, means starting afresh.
+ */
 function parseTranscript(stored: unknown): ModelMessage[] {
   if (!Array.isArray(stored) || stored.length === 0) return [];
   const parsed = z.array(modelMessageSchema).safeParse(stored);
@@ -484,7 +485,8 @@ class TaskRun {
           inbox.send(message.text).then(async (received) => {
             if (!received) return;
             delivered.push(message.seq);
-            await this.log("The author has read your message.");
+            // Nobody awaits this until the pass ends: a failure here must not reject.
+            await this.log("The author has read your message.").catch(() => undefined);
           }),
         );
       }
@@ -540,6 +542,9 @@ class TaskRun {
       catalog,
       this.deps.models ? this.ranker(catalog, this.deps.models) : undefined,
     );
+    // The resolver carries on without its model when that call fails, also when it
+    // failed because the task was cancelled: do not ask about a task nobody wants.
+    this.throwIfStopped();
     if (resolution.kind === "none") throw new PipelineFailure(resolution.note);
     if (resolution.kind === "resolved") return this.adoptRepo(resolution.repo, resolution.reason);
 
@@ -753,6 +758,26 @@ class TaskRun {
       }
     };
 
+    // The brief, the same for both engines. `restored`: the work of a pass a
+    // restart cut off is back in the tree, which a fresh conversation must be told.
+    const authorPrompt = (unread: PipelineState["steering"], continued: boolean) =>
+      buildAuthorPrompt({
+        task: this.task.prompt,
+        repo,
+        baseBranch: this.state.baseBranch ?? "",
+        baseSha,
+        directive,
+        verifyCommands: plan.verify,
+        baseline: this.state.baseline ?? [],
+        lastChecks: this.state.checks,
+        open,
+        conversation: this.conversation(),
+        branch: this.branchContext(),
+        continued,
+        restored: this.checkpointRestored,
+        steering: unread.map((entry) => entry.text),
+      });
+
     const attempt = async (history: ModelMessage[], resumed = false) => {
       const unread = this.unreadSteering();
       const inbox = new AgentInbox();
@@ -766,21 +791,7 @@ class TaskRun {
           system: authorSystem(this.scm(repo).opensPullRequests),
           prompt: resumed
             ? buildResumePrompt({ directive, steering: unread.map((entry) => entry.text) })
-            : buildAuthorPrompt({
-                task: this.task.prompt,
-                repo,
-                baseBranch: this.state.baseBranch ?? "",
-                baseSha,
-                directive,
-                verifyCommands: plan.verify,
-                baseline: this.state.baseline ?? [],
-                lastChecks: this.state.checks,
-                open,
-                conversation: this.conversation(),
-                branch: this.branchContext(),
-                continued: history.length > 0,
-                steering: unread.map((entry) => entry.text),
-              }),
+            : authorPrompt(unread, history.length > 0),
           history,
           tools: authorTools(sandbox),
           finish: submitWork,
@@ -815,7 +826,10 @@ class TaskRun {
         } catch (error) {
           if (progressFailed) return;
           progressFailed = true;
-          await this.log(`Could not save the author's progress: ${errorMessage(error)}`);
+          // Runs on a timer, with nobody awaiting it: it must not reject.
+          await this.log(`Could not save the author's progress: ${errorMessage(error)}`).catch(
+            () => undefined,
+          );
         }
       };
       const timer = setInterval(() => {
@@ -828,21 +842,7 @@ class TaskRun {
           sandbox,
           model: tla.settings.authorModel,
           system: authorSystem(this.scm(repo).opensPullRequests),
-          prompt: buildAuthorPrompt({
-            task: this.task.prompt,
-            repo,
-            baseBranch: this.state.baseBranch ?? "",
-            baseSha,
-            directive,
-            verifyCommands: plan.verify,
-            baseline: this.state.baseline ?? [],
-            lastChecks: this.state.checks,
-            open,
-            conversation: this.conversation(),
-            branch: this.branchContext(),
-            restored: this.checkpointRestored,
-            steering: unread.map((entry) => entry.text),
-          }),
+          prompt: authorPrompt(unread, false),
           finish: submitWork,
           normalize: normalizeAuthorSubmission,
           fallback: authorSubmissionFromText,
@@ -1517,7 +1517,7 @@ class TaskRun {
     access: CloneAccess,
     baseSha: string,
   ): Promise<Sandbox> {
-    const labels = { "agent-factory.task": this.task.id };
+    const labels = { [TASK_LABEL]: this.task.id };
     const open = async (image: string): Promise<Sandbox> => {
       const sandbox = monitorSandbox(await this.deps.sandboxes.create({ image, labels }), {
         // Live CPU and memory while a long command runs, so a slow task says why.
@@ -1543,9 +1543,10 @@ class TaskRun {
       return open(catalogImage);
     }
 
-    if (this.deps.cli) {
+    if (this.deps.cli || this.deps.sandboxes.ignoresImages) {
       // The agent CLI is part of the image, so the image is this deployment's to
       // choose: an environment the repository declares would not have the agent.
+      // And where there are no images, a declared one would only cost a second clone.
       this.state.environment ??= { source: "default", notes: [] };
       return open(this.deps.config.sandboxImage);
     }
@@ -2011,11 +2012,6 @@ function describeResult(result: TaskResult | null): string {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Pull request targets
-// ---------------------------------------------------------------------------
-
-/** A pull request named outright: its URL, "PR #12", "pull request 12". */
 /** A command as markdown inline code: the activity shows log lines as markdown. */
 function inlineCode(command: string): string {
   const longest = Math.max(0, ...(command.match(/`+/g) ?? []).map((run) => run.length));
@@ -2024,6 +2020,11 @@ function inlineCode(command: string): string {
   return `${fence}${pad}${command}${pad}${fence}`;
 }
 
+// ---------------------------------------------------------------------------
+// Pull request targets
+// ---------------------------------------------------------------------------
+
+/** A pull request named outright: its URL, "PR #12", "pull request 12". */
 export function findPullRequestNumber(text: string): number | undefined {
   const match =
     /\/(?:merge_requests|pull)\/(\d+)\b/.exec(text) ??

@@ -31,7 +31,10 @@ export function createSecretBox(secretKey: string): SecretBox {
       const [version, iv, tag, body] = sealed.split(".");
       if (version !== VERSION || !iv || !tag || body === undefined) return null;
       try {
-        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"));
+        // The length is given so that a shortened tag is refused, not checked as far as it goes.
+        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64url"), {
+          authTagLength: 16,
+        });
         decipher.setAuthTag(Buffer.from(tag, "base64url"));
         return Buffer.concat([
           decipher.update(Buffer.from(body, "base64url")),

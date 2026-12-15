@@ -5,16 +5,15 @@
  * gets a new sandbox under the same task id: only the worker tells them apart.
  */
 
-import type { SandboxAbandoned, SandboxProvider, TaskStore } from "@af/core";
+import { TASK_LABEL, type SandboxAbandoned, type SandboxProvider, type TaskStore } from "@af/core";
 
-/** Set by the pipeline on every sandbox it creates. */
-export const TASK_LABEL = "agent-factory.task";
 export const WORKER_LABEL = "agent-factory.worker";
 
 /** `provider`, with every sandbox it creates labelled as made by `workerId`. */
 export function labelledByWorker(provider: SandboxProvider, workerId: string): SandboxProvider {
   return {
     id: provider.id,
+    ...(provider.ignoresImages ? { ignoresImages: true } : {}),
     create: (spec) =>
       provider.create({ ...spec, labels: { ...spec.labels, [WORKER_LABEL]: workerId } }),
     cleanup: (olderThanMs, abandoned) => provider.cleanup(olderThanMs, abandoned),
@@ -26,8 +25,8 @@ export function labelledByWorker(provider: SandboxProvider, workerId: string): S
 /**
  * A sandbox is abandoned once the worker that made it no longer holds its task:
  * the task finished, failed, waits on a person, or went to another worker after
- * this one stopped answering. Sandboxes without both labels predate them and are
- * left to the age limit. `graceMs` covers a pipeline that has just let go of its
+ * this one stopped answering. While it holds the task the sandbox stays, however
+ * long that takes. Sandboxes without both labels are left to the age limit. `graceMs` covers a pipeline that has just let go of its
  * task and is still destroying the sandbox itself.
  */
 export function abandonedWhenUnleased(
@@ -37,7 +36,8 @@ export function abandonedWhenUnleased(
   return async (labels, ageMs) => {
     const task = labels[TASK_LABEL];
     const worker = labels[WORKER_LABEL];
-    if (!task || !worker || ageMs < graceMs) return false;
+    if (!task || !worker) return undefined;
+    if (ageMs < graceMs) return false;
     return !(await store.holdsLease(task, worker));
   };
 }

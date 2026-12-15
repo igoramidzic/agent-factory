@@ -674,6 +674,37 @@ describe("pipeline with an agent CLI", () => {
     expect(state.steering).toMatchObject([{ text: "Actually, say hey", seen: true }]);
   });
 
+  it("finishes the pass when the activity log cannot be written while the author works", async () => {
+    // The store refuses the progress saves and the log lines about them and about
+    // the message, as a store that is briefly unreachable would.
+    const appendEvent = store.appendEvent.bind(store);
+    store.appendEvent = async (taskId, type, payload) => {
+      const message = typeof payload.message === "string" ? payload.message : "";
+      if (message.startsWith("Could not save") || message.startsWith("The author has read")) {
+        throw new Error("store unreachable");
+      }
+      return appendEvent(taskId, type, payload);
+    };
+    const saveCheckpoint = store.saveCheckpoint.bind(store);
+    store.saveCheckpoint = async (taskId, checkpoint) => {
+      if (checkpoint.patch === "") throw new Error("store unreachable");
+      return saveCheckpoint(taskId, checkpoint);
+    };
+    await script("author-1", [
+      step({ step_index: 0, state: "DONE", step_type: "agent_response", text_delta: "Starting." }),
+      "sleep 30",
+    ]);
+    await script("author-2", author("Say hey", "echo hey > greet.txt"));
+    await script("reviewer", reviewer());
+    const task = submit("In PAY/greeter, change the greeting to say hi");
+
+    const running = runTask(deps(), task.id);
+    await expect.poll(() => store.eventsOf(task.id, "agent.message").length).toBe(1);
+    await store.postMessage(task.id, "Actually, say hey");
+    expect(await running).toBe("completed");
+    expect(await readFromFixture(fixture, scm.published[0]!.input.branch, "greet.txt")).toBe("hey");
+  });
+
   it("fails clearly in an image without the agent", async () => {
     const task = submit("In PAY/greeter, change the greeting to say hi");
     expect(await runTask(deps({ check: "command -v no-such-agent-cli" }), task.id)).toBe("failed");

@@ -236,6 +236,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
 
   return {
     id: "process",
+    ignoresImages: true,
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const id = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -268,10 +269,8 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         const meta = await readMeta(dir);
         // A directory without a usable timestamp cannot be proven young, so it is treated as old.
         const age = meta && meta.createdAt > 0 ? Date.now() - meta.createdAt : Infinity;
-        if (age < olderThanMs) {
-          if (!abandoned || !meta) continue;
-          if (!(await abandoned(meta.labels, age))) continue;
-        }
+        const gone = meta ? await abandoned?.(meta.labels, age) : undefined;
+        if (!(gone ?? age >= olderThanMs)) continue;
         // Commands this process started there are stopped; those of a worker that
         // died went with its machine, or are beyond reach here.
         for (const pid of running.get(entry.name) ?? []) killGroup(pid);

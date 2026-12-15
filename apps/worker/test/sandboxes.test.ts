@@ -1,12 +1,7 @@
 import { LocalSandboxProvider } from "@af/core/testing";
-import type { SandboxSpec } from "@af/core";
+import { TASK_LABEL, type SandboxSpec } from "@af/core";
 import { describe, expect, it } from "vitest";
-import {
-  TASK_LABEL,
-  WORKER_LABEL,
-  abandonedWhenUnleased,
-  labelledByWorker,
-} from "../src/sandboxes";
+import { WORKER_LABEL, abandonedWhenUnleased, labelledByWorker } from "../src/sandboxes";
 
 describe("labelledByWorker", () => {
   it("adds the worker to every sandbox's labels and keeps the rest", async () => {
@@ -49,11 +44,11 @@ describe("abandonedWhenUnleased", () => {
     );
   });
 
-  it("leaves young and unlabelled sandboxes alone", async () => {
+  it("leaves young sandboxes alone, and unlabelled ones to the age limit", async () => {
     expect(await abandoned({ [TASK_LABEL]: "t-done", [WORKER_LABEL]: "w-dead" }, 30_000)).toBe(
       false,
     );
-    expect(await abandoned({ [TASK_LABEL]: "t-done" }, 120_000)).toBe(false);
-    expect(await abandoned({}, 120_000)).toBe(false);
+    expect(await abandoned({ [TASK_LABEL]: "t-done" }, 120_000)).toBeUndefined();
+    expect(await abandoned({}, 120_000)).toBeUndefined();
   });
 });

@@ -94,6 +94,8 @@ describe.skipIf(!posix)("process sandbox", () => {
     const kept = await provider.create({ labels: { owner: "alive" } });
     const orphan = await provider.create({ labels: { owner: "dead" } });
     expect(await provider.cleanup(60 * 60_000)).toBe(0);
+    // In use: it stays, however old.
+    expect(await provider.cleanup(0, () => false)).toBe(0);
     expect(await provider.cleanup(60 * 60_000, (labels) => labels["owner"] === "dead")).toBe(1);
     expect(existsSync(orphan.workdir)).toBe(false);
     expect((await kept.exec("echo alive")).stdout).toBe("alive\n");

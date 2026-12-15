@@ -513,12 +513,10 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     // A container without a usable timestamp cannot be proven young, so it is treated as old.
     const age =
       Number.isFinite(createdAt) && createdAt > 0 ? now() - createdAt : Number.POSITIVE_INFINITY;
-    if (age < options.olderThanMs) {
-      if (!options.abandoned) continue;
-      delete labels[FACTORY_LABEL];
-      delete labels[CREATED_LABEL];
-      if (!(await options.abandoned(labels, age))) continue;
-    }
+    delete labels[FACTORY_LABEL];
+    delete labels[CREATED_LABEL];
+    const gone = await options.abandoned?.(labels, age);
+    if (!(gone ?? age >= options.olderThanMs)) continue;
     const rm = await run(spawn, runtime, ["rm", "-f", "--volumes", id]);
     if (rm.exitCode === 0) removed++;
   }

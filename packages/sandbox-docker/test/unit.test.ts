@@ -329,14 +329,15 @@ describe("cleanupOrphans", () => {
 });
 
 describe("cleanupOrphans with an owner check", () => {
-  it("removes a young container only when its owner is gone", async () => {
+  it("goes by the owner, and by age only when the owner is unknown", async () => {
     const labels: Record<string, Record<string, string>> = {
-      old: { "agent-factory": "1", "agent-factory.created-at": "1000", owner: "gone" },
+      old: { "agent-factory": "1", "agent-factory.created-at": "1000" },
+      long: { "agent-factory": "1", "agent-factory.created-at": "1000", owner: "alive" },
       mine: { "agent-factory": "1", "agent-factory.created-at": "99000", owner: "alive" },
       theirs: { "agent-factory": "1", "agent-factory.created-at": "99000", owner: "gone" },
     };
     const { spawn, calls } = harness((call, child) => {
-      if (call.args[0] === "ps") child.finish(0, "old\nmine\ntheirs\n");
+      if (call.args[0] === "ps") child.finish(0, "old\nlong\nmine\ntheirs\n");
       else if (call.args[0] === "inspect")
         child.finish(0, `${JSON.stringify(labels[call.args.at(-1) ?? ""])}\n`);
       else child.finish(0);
@@ -348,14 +349,16 @@ describe("cleanupOrphans with an owner check", () => {
       spawn,
       abandoned: (seen, age) => {
         asked.push([{ ...seen }, age]);
-        return seen.owner === "gone";
+        return seen.owner === undefined ? undefined : seen.owner === "gone";
       },
     });
     expect(removed).toBe(2);
     const rms = calls.filter((c) => c.args[0] === "rm").map((c) => c.args.at(-1));
     expect(rms).toEqual(["old", "theirs"]);
-    // Only young containers are asked about, and without the factory's own labels.
+    // Asked without the factory's own labels.
     expect(asked).toEqual([
+      [{}, 99_000],
+      [{ owner: "alive" }, 99_000],
       [{ owner: "alive" }, 1000],
       [{ owner: "gone" }, 1000],
     ]);

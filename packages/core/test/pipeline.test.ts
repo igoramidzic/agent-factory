@@ -586,7 +586,8 @@ describe("pipeline", () => {
     expect(agents.map((e) => e.payload.role)).toEqual(["author", "reviewer"]);
     expect(agents[0]!.payload).toMatchObject({ toolCalls: 1, turns: 2 });
     const summary = logs.find((e) => e.payload.kind === "task.timing")!;
-    expect(String(summary.payload.message)).toMatch(/^Time this turn: .*model /);
+    // Not the model's time: a scripted one can answer within the millisecond, and zeros are left out.
+    expect(String(summary.payload.message)).toMatch(/^Time this turn: .*sandbox and clone /);
     expect(summary.payload.baseline).toBe(0);
   });
 
@@ -655,6 +656,28 @@ describe("pipeline", () => {
     });
     expect(await runTask(d, task.id, { signal: controller.signal })).toBe("cancelled");
     expect(store.tasks.get(task.id)!.status).toBe("cancelled");
+  });
+
+  it("asks nothing when the task is cancelled while the resolver looks for its repository", async () => {
+    const task = submit("Say hi somewhere");
+    const controller = new AbortController();
+    const d = deps(() => {
+      controller.abort(CANCEL_REASON);
+      return [[{ text: "..." }]];
+    });
+    expect(await runTask(d, task.id, { signal: controller.signal })).toBe("cancelled");
+    expect(store.tasks.get(task.id)!.status).toBe("cancelled");
+  });
+
+  it("makes one sandbox for a repository that names an image, where images mean nothing", async () => {
+    await commitToFixture(fixture, { ".agent-factory.yml": "image: rust:1\nverify: []\n" });
+    const task = submit("In PAY/greeter, say hi");
+    const d = deps((agent) =>
+      agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("Say hi")]] : [[approve()]],
+    );
+    Object.assign(sandboxes, { ignoresImages: true });
+    expect(await runTask(d, task.id)).toBe("completed");
+    expect(sandboxes.created).toHaveLength(1);
   });
 
   it("leaves the task untouched when interrupted for another reason, and resumes from the checkpoint", async () => {
@@ -737,6 +760,35 @@ describe("pipeline", () => {
     ).toBe("hi\n");
     // A finished pass leaves no progress behind for a later pass to mistake for its own.
     expect(await store.loadTranscript(task.id, "author.partial")).toBeNull();
+  });
+
+  it("tells the author about restored work when its saved conversation cannot be continued", async () => {
+    const task = submit("In PAY/greeter, say hi");
+    const controller = new AbortController();
+    const saveTranscript = store.saveTranscript.bind(store);
+    store.saveTranscript = async (taskId, role, messages) => {
+      await saveTranscript(taskId, role, messages);
+      if (role === "author.partial" && messages) controller.abort("shutdown");
+    };
+    const first = {
+      ...deps((agent) =>
+        agent === "author"
+          ? [[write("greet.txt", "hi\n")], [bash("echo never runs")], [submitWork("Say hi")]]
+          : [[approve()]],
+      ),
+      config: { ...config, authorProgressMs: 0 },
+    };
+    expect(await runTask(first, task.id, { signal: controller.signal })).toBe("interrupted");
+    store.saveTranscript = saveTranscript;
+    // The work is in the checkpoint, but the conversation is lost (too long to
+    // continue, say): the pass starts over from the brief.
+    await store.saveTranscript(task.id, "author.partial", null);
+
+    const second = deps((agent) => (agent === "author" ? [[submitWork("Say hi")]] : [[approve()]]));
+    expect(await runTask(second, task.id)).toBe("completed");
+    const prompt = second.models.promptsOf("author")[0]!;
+    expect(prompt).toContain("Task from the requester");
+    expect(prompt).toContain("You have already worked on this task");
   });
 
   describe("messages while the task works", () => {

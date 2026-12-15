@@ -6,6 +6,7 @@
 import {
   API_PREFIX,
   StoreError,
+  TASK_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
   eventsQuerySchema,
@@ -98,8 +99,6 @@ const STREAM_BATCH = 500;
 const TITLE_LENGTH = 80;
 const idParams = z.object({ id: z.uuid() });
 const sandboxParams = z.object({ id: z.string().min(1).max(200) });
-/** Set by the pipeline on every sandbox it creates. */
-const TASK_LABEL = "agent-factory.task";
 /** A runner reports every 5 s; this long without one, something happened to it. */
 const RUNNER_LOST_MS = 45_000;
 
