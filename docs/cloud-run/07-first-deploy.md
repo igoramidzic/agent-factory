@@ -125,9 +125,8 @@ This step is Igor's. Tell him:
 
 1. In GitLab, create a personal access token with the `api` scope. Your GitLab username must be in the list given in task 06.
 2. Open `<SERVICE_URL>/` in the browser, choose "Use an API or GitLab token", and paste the GitLab token.
-3. Open "Repositories" and add one project you can push to.
-4. Press "New task", pick that project, and ask for a very small change (for example: "Add a sentence to the README saying this repository is connected to the agent factory").
-5. Watch the task's page until it ends, and tell you how it ended.
+3. Press "New task", pick a project you can push to, and ask for a very small change (for example: "Add a sentence to the README saying this repository is connected to the agent factory").
+4. Watch the task's page until it ends, and tell you how it ended.
 
 From a terminal instead of the browser, the same sign-in is:
 

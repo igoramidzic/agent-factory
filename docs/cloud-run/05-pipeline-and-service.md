@@ -76,7 +76,7 @@ Expected: `Dockerfile` exists at the top of the repository, and the output shows
 ```sh
 git diff --stat
 git add .gitlab-ci.yml
-git commit -m "Pipeline: deploy the agent-factory Cloud Run service"
+git commit -m "ci: deploy the agent-factory Cloud Run service"
 ```
 
 Expected from `git diff --stat`: one file, two lines changed.

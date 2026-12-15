@@ -419,7 +419,7 @@ pnpm build          # bundles the CLI and the MCP server
 pnpm format
 ```
 
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): subject`, such as `fix(worker): stop a hung runner`. `pnpm install` sets up a git hook that checks each one; in a pipeline, `pnpm commitlint --from <target branch>` checks all of a branch's.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `feat: AIC-1234 - message`, with the ticket number when there is one and without it otherwise (`fix(worker): stop a hung runner`). `pnpm install` sets up a git hook that checks each one; in a pipeline, `pnpm commitlint --from <target branch>` checks all of a branch's.
 
 The coverage report is written as HTML, and as Cobertura and LCOV for a pipeline to pick up. Its minimums (`vitest.config.ts`) apply only when the database tests run.
 

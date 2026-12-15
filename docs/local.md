@@ -62,7 +62,7 @@ tlas:
 
 The slug is anything `git clone` accepts: an SSH or HTTPS URL, or a path on this machine. The file is read again whenever you save it. Restart `pnpm dev` after changing `.env`.
 
-The repository list in the New task dialog is this file and nothing else: the factory does not go looking for repositories you have access to. With a GitLab token there is a second way to fill it, the **Repositories** page: see [GitLab](#source-control-gitlab-with-merge-requests).
+The repository list in the New task dialog is this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
 
 Then press **New task** in the web app.
 
@@ -147,9 +147,7 @@ The worker uses the `git` on this machine with your own credentials: whatever le
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
 
-3. Restart `pnpm dev` and open **Repositories** in the web app. It shows whether the token is set, who GitLab says it belongs to, its scopes, and the projects you are a member of with your role on each. **Add** puts a project in the New task list (as `gitlab/<name>`); **Remove** takes it out. When the connection fails, the page says at which step and why: no token, a refused token, a wrong `AF_SCM_GITLAB_URL`, a certificate Node does not trust.
-
-   The same page lists every repository in the New task list and where it comes from, so an entry you did not expect can be traced to `config/factory.yaml`.
+3. Restart `pnpm dev` and press **New task**. The repository field searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A project picked for the first time is given to the factory when the task starts (as `gitlab/<name>`).
 
    Listing repositories in `config/factory.yaml` works as well, and is where `setup`, `verify` and `readOnly` are set: `scmProvider: gitlab`, with the project path as the slug, subgroups included (`my-group/payments/api`), or a clone URL of the project.
 
@@ -158,7 +156,7 @@ What the token does:
 - **Code.** Fetching and pushing are still git, through the same mirror and bundle as plain git, so a container never holds the token. Git authenticates over HTTPS with the token, passed to each git command in its environment: it is not written to the mirror's configuration. If HTTPS git is closed on your network, `AF_SCM_GITLAB_GIT_URL_TEMPLATE=git@gitlab.example.com:{slug}.git` sends git over SSH with your own key, and the token is used for merge requests only.
 - **Merge requests.** A finished task opens one from its branch to the base branch, as a draft when checks fail. Follow-ups add a commit and a comment to it. `af submit --pr 12`, or "work on !12" in the prompt, continues an existing merge request.
 
-The worker calls the GitLab API with Node's `fetch`, on the host. Behind a TLS-inspecting proxy, give Node the organisation's root certificate with `NODE_EXTRA_CA_CERTS=/path/to/root.pem` in the shell that runs `pnpm dev`; if the API is only reachable through a proxy, also `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` set (Node 22.21 or 24 and newer).
+The worker calls the GitLab API with Node's `fetch`, on the host. Behind a TLS-inspecting proxy, give Node the organisation's root certificate with `NODE_EXTRA_CA_CERTS=/path/to/root.pem` in the shell that runs `pnpm dev`; if the API is only reachable through a proxy, also `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` set.
 
 No token allowed? Stay on `scmProvider: git` and set `AF_SCM_GIT_PUSH_OPTIONS=merge_request.create`.
 

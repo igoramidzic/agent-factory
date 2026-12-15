@@ -16,7 +16,7 @@ Do [sign-in task 02](../sign-in/02-bring-in-the-code.md), all its steps, with th
 - Skip its step 9 (signing in with a token). Do step 2 of this file instead.
 - Skip its step 10 until the end of this file.
 
-Files you can expect to be new or changed in that merge: many under `apps/api`, `apps/web/src`, `apps/worker`, `packages/client`, `packages/core` and `packages/db` (with a new `packages/db/migrations/0006_runners.sql`), `scripts/start.mjs`, `README.md`, `.env.example`, tests and `docs/`. Not `Dockerfile`, `.gitlab-ci.yml` or `pnpm-lock.yaml`: if one of those three is in conflict, STOP. A conflict in `README.md` or under `apps/web/src` can come from the company's name for the product: follow that task's step 5 as written.
+Files you can expect to be new or changed in that merge: many under `apps/`, `packages/`, `scripts/` and `docs/`, `README.md`, `.env.example`, `Dockerfile`, `package.json` and `pnpm-lock.yaml`; `docker-compose.yml`, `turbo.json` and `deploy/docker/Dockerfile` are gone. `Dockerfile` is in conflict at its base image line: that task's Case 3 says what to do. `.gitlab-ci.yml` and `pnpm-lock.yaml` must not be in conflict: if one is, STOP. A conflict in `README.md` or under `apps/web/src` can come from the company's name for the product: follow that task's step 5 as written.
 
 This task can be done again whenever there is newer upstream code. If task 04 is done, also check in its step 8 that `start_runner_pipeline` is green: it puts the same image on the job.
 

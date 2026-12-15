@@ -90,7 +90,7 @@ Expected: `{"authorizationEndpoint":"...","clientId":"...","scope":"openid profi
 Ask Igor to do these, in a private browser window, and to tell you what he saw at each:
 
 1. Open `<APP_ADDRESS>`. It goes to Okta with no click, and comes back signed in (or straight back, if Okta already knows him).
-2. The Repositories page lists the projects the factory's token reaches. He adds one.
+2. The repository list in **New task** shows the projects the factory's token reaches.
 3. A small task runs and opens a merge request that says "Requested by" and his name.
 
 | What Igor sees                                                             | Usual cause                                                                                    |
@@ -101,7 +101,7 @@ Ask Igor to do these, in a private browser window, and to tell you what he saw a
 | Back in the factory: "... is not on the list" or "not in a group"          | The sign-in rule of step 3                                                                     |
 | Back in the factory: "did not say what your email address is"              | The Okta application does not give the `email` scope                                           |
 | Back in the factory: "The sign-in provider refused the sign-in code: ..."  | Report the whole message. Often the application is not a single-page app with PKCE             |
-| Repositories page: GitLab not reached, or no projects                      | The token secret did not reach the service, or it reaches no projects                          |
+| Repository list in New task: GitLab not reached, or no projects            | The token secret did not reach the service, or it reaches no projects                          |
 
 ## Report
 

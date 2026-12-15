@@ -12,7 +12,7 @@ Step-by-step instructions for putting this on a company's GitLab pipeline and Cl
 
 ## What you give up
 
-With the container and Fly adapters every task gets a machine of its own, and nothing that can push or read the database is ever inside it. Here there is one machine:
+With the container adapter every task gets a machine of its own, and nothing that can push or read the database is ever inside it. Here there is one machine:
 
 - **The service's container is the only boundary.** Commands get a clean environment, not the worker's, so no secret reaches them by inheritance. But the agent and the repository's own scripts run as the same user as the worker, in the same container. Code that goes looking (the worker's `/proc/<pid>/environ`, the platform's metadata server) can find the GitLab token, the database URL and the service account's credentials. Give the service a token and a service account that can do no more than the factory itself should.
 - **Tasks share the container**: its CPU and memory, `/tmp`, the home directory, the agent CLI's settings. The image sets `AF_WORKER_CONCURRENCY=1`. Raise it only with the memory to match.
@@ -94,7 +94,7 @@ Everything else in `.env.local.example` applies as it does on a laptop.
 
 Two ways, and a deployment can use both.
 
-**With a GitLab access token** (`AF_GITLAB_SIGNIN=true`). A person pastes a GitLab token of their own (`api` scope) into the sign-in page, or runs `af login --url <address> --token <it>`. The API asks GitLab whose token it is, and gives back a factory token for that person. The GitLab token is kept, encrypted, with their account, and is what the factory uses for them: to list the projects they can add under "Repositories", and in the worker to clone, push and open merge requests for their tasks, which are therefore theirs on GitLab. Signing in again replaces it. Who may sign up is `AF_SIGNUP` and `AF_SIGNUP_ALLOW`, by GitLab username.
+**With a GitLab access token** (`AF_GITLAB_SIGNIN=true`). A person pastes a GitLab token of their own (`api` scope) into the sign-in page, or runs `af login --url <address> --token <it>`. The API asks GitLab whose token it is, and gives back a factory token for that person. The GitLab token is kept, encrypted, with their account, and is what the factory uses for them: to list the projects they can pick for a task, and in the worker to clone, push and open merge requests for their tasks, which are therefore theirs on GitLab. Signing in again replaces it. Who may sign up is `AF_SIGNUP` and `AF_SIGNUP_ALLOW`, by GitLab username.
 
 This needs no secret at all. The encryption key is `AF_SECRET_KEY`; without one the API makes a key and keeps it in its own database, and says so in its log at every start. People's tokens are then only as private as that database: fine where the database is the factory's own and nobody else can read its schema, not fine otherwise.
 
@@ -116,7 +116,7 @@ More people: list them under `users:` in the catalog. Each of them still needs a
 
 ## What has been run
 
-- The sandbox adapter passes the same contract suite as the container and Fly adapters (`AF_TEST_SANDBOX_PROCESS=1 pnpm --filter @af/sandbox-process test`), on macOS.
+- The sandbox adapter passes the same contract suite as the container adapter (`AF_TEST_SANDBOX_PROCESS=1 pnpm --filter @af/sandbox-process test`), on macOS.
 - `scripts/start.mjs` was run against a local PostgreSQL with token auth: migrations, the bootstrap token, the web app and the API on one port, a clean stop on `SIGTERM`.
 - `AF_DB_SCHEMA` was run against a local PostgreSQL. `AF_DB_AUTH=gcp-iam` and the `vertex` provider have only been run against stand-ins for Google's services.
 - GitLab sign-in was run against a stand-in for GitLab (and refused, as it should be, by gitlab.com for a made-up token). The web app was run under a path prefix. A task with a person's own GitLab token has not been run.

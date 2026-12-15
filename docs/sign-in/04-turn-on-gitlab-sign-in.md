@@ -79,7 +79,7 @@ Ask Igor to do these, in a private browser window, and to tell you what he saw a
 1. Open `<APP_ADDRESS>`. It should go to GitLab (and from there, perhaps, Okta) with no click.
 2. The first time, GitLab asks whether to authorize `<PRODUCT_NAME>`. Authorize.
 3. He is back in the factory, signed in.
-4. The Repositories page lists his projects.
+4. The repository list in **New task** shows his projects.
 5. A small task runs and opens a merge request.
 
 If something goes wrong, the table below says what it usually means. Report what Igor saw; do not change anything.

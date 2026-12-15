@@ -21,22 +21,22 @@ Read all of `Dockerfile`, all of the template Dockerfile, and all of the referen
 
 ### 2. SITE 1: the base image
 
-In the reference Dockerfile, find the line that starts with `FROM`. It looks like `FROM <REGISTRY>/node:22-slim`, where `<REGISTRY>` is a host name and a path.
+In the reference Dockerfile, find the line that starts with `FROM`. It looks like `FROM <REGISTRY>/node:24-slim`, where `<REGISTRY>` is a host name and a path.
 
 In `Dockerfile`, find this line:
 
 ```dockerfile
-ARG BASE_IMAGE=node:22-slim
+ARG BASE_IMAGE=node:24-slim
 ```
 
 Change only the part after `=`, to exactly the text that follows `FROM ` in the reference Dockerfile. Example of the shape (the registry here is made up):
 
 ```dockerfile
-ARG BASE_IMAGE=registry.example.com/docker/node:22-slim
+ARG BASE_IMAGE=registry.example.com/docker/node:24-slim
 ```
 
 - Do not change the line `FROM ${BASE_IMAGE}`.
-- If the reference `FROM` line does not end in `node:22-slim`, keep the reference's registry part and still use `node:22-slim` as the image name and tag. Say this in your report.
+- If the reference `FROM` line does not end in `node:24-slim`, keep the reference's registry part and still use `node:24-slim` as the image name and tag. Say this in your report.
 
 ### 3. SITE 2: the certificates
 
@@ -95,7 +95,7 @@ Expected: `Dockerfile` changed by 2 lines, and the new `.crt` files listed with 
 
 ```sh
 git add Dockerfile deploy/cloud-run/certs
-git commit -m "Dockerfile: company base image and certificates"
+git commit -m "build: company base image and certificates"
 ```
 
 Do not push.

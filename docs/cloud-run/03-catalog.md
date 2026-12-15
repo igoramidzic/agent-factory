@@ -98,7 +98,7 @@ Expected: a line that starts with `OK` and shows the right counts.
 
 ```sh
 git add deploy/cloud-run/factory.yaml
-git commit -m "Add the catalog"
+git commit -m "chore: add the catalog"
 ```
 
 Do not push.

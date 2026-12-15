@@ -56,7 +56,7 @@ Expected: only removed lines, and no output from `grep`.
 
 ```sh
 git add .gitlab-ci.yml
-git commit -m "Pipeline: the runner is deployed from its own project"
+git commit -m "ci: the runner is deployed from its own project"
 ```
 
 Do not push yet.
@@ -107,7 +107,7 @@ Expected: only added lines, all at the end of `.gitlab-ci.yml`, and `variables: 
 
 ```sh
 git add .gitlab-ci.yml
-git commit -m "Pipeline: start the runner's pipeline with the service's version"
+git commit -m "ci: start the runner's pipeline with the service's version"
 git remote get-url origin
 git push origin igor-dev
 ```

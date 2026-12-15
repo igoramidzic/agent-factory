@@ -2,6 +2,8 @@
 
 Read [README.md](README.md) first. Its rules apply to this task.
 
+**If the product has been renamed in the GitLab folder, or the upstream code moved to another Node.js version, do [sign-in task 02](../sign-in/02-bring-in-the-code.md) instead.** It is this task with rules for the conflicts those cause.
+
 ## Goal
 
 The newest files of the upstream branch `keybank` are brought into the agent-factory folder, on its branch `igor-dev`, and deployed. The company's own edits (the `SITE` values in the `Dockerfile`, the certificates, the pipeline file) stay as they are. As in task 01, only files are brought over, never the upstream history.

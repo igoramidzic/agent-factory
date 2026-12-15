@@ -32,7 +32,8 @@ Read these before every task. They are more important than finishing the task.
 5. **Company values stay in the company folders.** Registry addresses, proxy addresses, certificates, project paths, tokens and people's names are private. They may be written only in files inside the two folders, after task 01. Never put them in a web search or send them anywhere else. Never put them in the upstream folder, in a commit message, or in a web search.
 6. **Secrets are never written in any file.** Passwords, tokens and database URLs go into GitLab CI/CD variables or the cloud secret store, and Igor does that by hand. When a task needs a secret, STOP and ask Igor to create it.
 7. **When a command fails, stop.** Copy the full error into your report. Do not try a different command unless the task tells you what to try.
-8. **End every task with the report the task asks for**, then stop.
+8. **Commit messages** look like `feat: AIC-1234 - message`. If Igor gave you a ticket number, put it into the message the task gives, after the type. If he did not, write the message as it is. Never invent a number.
+9. **End every task with the report the task asks for**, then stop.
 
 ## Values used in these tasks
 

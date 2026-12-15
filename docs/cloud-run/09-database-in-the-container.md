@@ -39,7 +39,7 @@ git status --short
 
   ```sh
   git add apps/api/src/app.ts apps/api/test/api.test.ts
-  git commit -m "Health check back as the upstream snapshot has it; the next snapshot moves it to /health"
+  git commit -m "fix: health check back as the upstream snapshot has it; the next snapshot moves it to /health"
   ```
 
 - If they are not in the list, there was nothing to undo. Go on.

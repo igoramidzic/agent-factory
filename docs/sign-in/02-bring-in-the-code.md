@@ -34,6 +34,23 @@ git pull --ff-only origin igor-dev
 
 The first command must print `<GITLAB_REPO_URL>`. If not: STOP.
 
+### 1b. Node 24
+
+The upstream code needs Node.js 24. The image is built on it, so the company registry must have it.
+
+```sh
+grep -n "ARG BASE_IMAGE=" Dockerfile
+node --version
+```
+
+The first line ends in `node:<VERSION>-slim`. The part before `node:` is `<REGISTRY>`.
+
+- It already says `node:24-slim`: this step is done.
+- Otherwise check that `<REGISTRY>node:24-slim` exists: `podman pull <REGISTRY>node:24-slim`. If podman is not here or is not signed in to the registry, ask Igor to look in the registry.
+- It does not exist: STOP and tell Igor which tags that start with `24` there are. Change nothing. The deployed service is not affected.
+
+If `node --version` is lower than `v24`, step 7 cannot run on this laptop until Igor installs Node 24. Say so in your report and skip step 7.
+
 ### 2. Find the last snapshot
 
 ```sh
@@ -108,7 +125,29 @@ Look at that diff before `git add`: it must show the upstream repository's new l
 git rm -q <FILE>
 ```
 
-**Case 3: anything else.** The company changed something other than the name, or the file was renamed or moved, or you are not sure. Do not resolve it. Run:
+**Case 3: the base image in `Dockerfile`.** Only for `Dockerfile`, and only when the conflict is at the line `ARG BASE_IMAGE=` and the comment above it. There must be exactly one `<<<<<<<` in the file:
+
+```sh
+grep -c "^<<<<<<<" Dockerfile
+grep -n -A 12 "^<<<<<<<" Dockerfile
+```
+
+If the count is not `1`, or other lines are inside the conflict, it is Case 4. Otherwise edit that conflict so that the upstream comment stays and the line below it is the company's, with the new version:
+
+```dockerfile
+ARG BASE_IMAGE=<REGISTRY>node:24-slim
+```
+
+Remove the three marker lines (`<<<<<<<`, `=======`, `>>>>>>>`). Then check and add it:
+
+```sh
+git diff igor-dev -- Dockerfile
+git add Dockerfile
+```
+
+The diff must not change `ARG AGENT_INSTALL="true"`.
+
+**Case 4: anything else.** The company changed something other than the name, or the file was renamed or moved, or you are not sure. Do not resolve it. Run:
 
 ```sh
 git merge --abort
@@ -140,7 +179,7 @@ ls deploy/cloud-run/certs .gitlab-ci.yml
 grep -rn "Agent Factory" apps/web/src apps/web/index.html | head -20
 ```
 
-Expected: the base image line still has the company registry; the install line reads `ARG AGENT_INSTALL="true"`; the certificates and the pipeline file are listed.
+Expected: the base image line still has the company registry and ends in `node:24-slim`; the install line reads `ARG AGENT_INSTALL="true"`; the certificates and the pipeline file are listed.
 
 The last command lists places the web app still says "Agent Factory". Compare with the step 3 output: if one of these files was renamed by the company before, the rename was lost. STOP and tell Igor. A file the company never renamed is fine: put it in your report and leave it.
 
@@ -149,6 +188,8 @@ The last command lists places the web app still says "Agent Factory". Compare wi
 ```sh
 pnpm --version && pnpm install --frozen-lockfile && pnpm typecheck
 ```
+
+The install also sets up a git hook that checks commit messages: from now on they must look like `feat: AIC-1234 - message`, or `feat: message` when there is no ticket. The `Upstream snapshot` and merge commits of this task are let through.
 
 - If `pnpm` is not found, or the install cannot reach the package registry: skip this step and say so in your report.
 - If `typecheck` prints errors: STOP. Give Igor the errors. Do not fix them.
@@ -167,7 +208,7 @@ Then do steps 3 and 4 of [cloud-run task 07](../cloud-run/07-first-deploy.md): w
 
 ### 9. Check that pasting a token still works
 
-The code now sends GitLab tokens in a different header. Ask Igor to open `<APP_ADDRESS>`, sign out if he is signed in, sign in again with his GitLab personal access token, open the Repositories page, and start one small task. Ask him to tell you whether all three worked, and to paste any error.
+The code now sends GitLab tokens in a different header. Ask Igor to open `<APP_ADDRESS>`, sign out if he is signed in, sign in again with his GitLab personal access token, open **New task** and look for his repositories in its list, and start one small task. Ask him to tell you whether all three worked, and to paste any error.
 
 ### 10. Clean up
 
