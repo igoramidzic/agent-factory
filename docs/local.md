@@ -16,7 +16,7 @@ Switching is one line in `.env`, `AF_PROFILE=local` or `AF_PROFILE=cloud`, plus 
 
 ## Quick start
 
-You need Node.js 22.12 or newer, pnpm (`corepack enable`), git, and Podman. Docker is not needed and is never used unless `AF_SANDBOX_RUNTIME=docker` asks for it.
+You need Node.js 24, pnpm (`corepack enable`), git, and Podman. Docker is not needed and is never used unless `AF_SANDBOX_RUNTIME=docker` asks for it.
 
 ```sh
 pnpm install
@@ -110,8 +110,6 @@ If `agy` prints nothing when run this way on your machine, set `AF_AGENT_PTY=tru
 
 ### Another agent
 
-Claude Code is built in: `AF_AGENT_CLI=claude`, `AF_AGENT_ENV=ANTHROPIC_API_KEY`, and `AF_AGENT_INSTALL=curl -fsSL https://claude.ai/install.sh | bash` before `pnpm sandbox:build`.
-
 Any other CLI that can run without a person works with `AF_AGENT_CLI=custom`:
 
 ```sh
@@ -119,11 +117,11 @@ AF_AGENT_COMMAND=my-agent --prompt-file "$AF_PROMPT_FILE" --yes
 AF_AGENT_INSTALL=<how to install it in the image>
 ```
 
-The command runs in the repository. It gets `AF_PROMPT_FILE` (the brief), `AF_RESULT_FILE` (where the brief tells it to write its result), `AF_ROLE` (`author` or `reviewer`) and `AF_MODEL`. Optional: `AF_AGENT_RESUME_COMMAND` to continue conversation `$AF_SESSION`, and `AF_AGENT_OUTPUT` (`antigravity`, `claude` or `text`) for how to read what it prints. Without a resume command, a steered or nudged agent starts a new conversation and is told to look at the working tree.
+The command runs in the repository. It gets `AF_PROMPT_FILE` (the brief), `AF_RESULT_FILE` (where the brief tells it to write its result), `AF_ROLE` (`author` or `reviewer`) and `AF_MODEL`. Optional: `AF_AGENT_RESUME_COMMAND` to continue conversation `$AF_SESSION`, and `AF_AGENT_OUTPUT` (`antigravity` or `text`) for how to read what it prints. Without a resume command, a steered or nudged agent starts a new conversation and is told to look at the working tree.
 
 ### Without an agent CLI
 
-`AF_AGENT_ENGINE=api` runs the model loop in the worker instead, calling a model API directly (Google, Anthropic or OpenAI through the Vercel AI SDK), with the container only executing its commands. See the "Models" section at the end of `.env.example`.
+`AF_AGENT_ENGINE=api` runs the model loop in the worker instead, calling a model API directly (Gemini, with a Google API key or on Vertex AI), with the container only executing its commands. See the "Models" section at the end of `.env.example`.
 
 ## Source control: plain git
 
@@ -170,7 +168,7 @@ Everything the laptop has to reach, and the setting for when it cannot:
 
 | What                                 | Reached by                   | When it is blocked                                                                                                                                                                                                      |
 | ------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Base image `node:22-bookworm`        | the image build              | `AF_SANDBOX_BASE_IMAGE=<your registry>/node:22-bookworm` (any Debian or Ubuntu based image)                                                                                                                             |
+| Base image `node:24-bookworm`        | the image build              | `AF_SANDBOX_BASE_IMAGE=<your registry>/node:24-bookworm` (any Debian or Ubuntu based image)                                                                                                                             |
 | `postgres:16-alpine`                 | `pnpm dev`                   | `AF_POSTGRES_IMAGE=<your registry>/postgres:16`, or point `DATABASE_URL` at a PostgreSQL you already have                                                                                                               |
 | Debian packages, the `agy` installer | the image build              | Proxy variables in your shell (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are passed to the build. `AF_SANDBOX_BUILD_NETWORK=host` if the proxy listens on this machine. `AF_AGENT_INSTALL` replaces the install command. |
 | A TLS-inspecting proxy               | the build and every sandbox  | Put the organisation's root certificates (`*.crt`, PEM) in `deploy/sandbox/certs/` and rebuild. They are trusted by the system, Node and git.                                                                           |

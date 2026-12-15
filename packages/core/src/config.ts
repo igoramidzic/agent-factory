@@ -181,9 +181,8 @@ export const envSchema = z.object({
   AF_LOCAL_USER_EMAIL: z.string().optional(),
   AF_LOCAL_USER_NAME: z.string().optional(),
   /**
-   * `docker`: containers on this machine, through AF_SANDBOX_RUNTIME. `fly`: Fly
-   * Machines. `process`: directories and child processes on the worker's own
-   * machine, for a worker that is itself in a disposable container and cannot
+   * `docker`: containers on this machine, through AF_SANDBOX_RUNTIME.
+   * `process`: directories and child processes on the worker's own machine, for a worker that is itself in a disposable container and cannot
    * start another (docs/cloud-run.md); that container is then the only boundary.
    */
   AF_SANDBOX_PROVIDER: z.string().default("docker"),
@@ -276,7 +275,7 @@ export const envSchema = z.object({
    */
   AF_AGENT_ENGINE: z.enum(["cli", "api"]).default("api"),
   /** Which CLI: a known one, or `custom` with AF_AGENT_COMMAND. */
-  AF_AGENT_CLI: z.enum(["antigravity", "claude", "custom"]).default("antigravity"),
+  AF_AGENT_CLI: z.enum(["antigravity", "custom"]).default("antigravity"),
   /**
    * Overrides the preset's command line. It runs in the repository, with the
    * prompt in the file `$AF_PROMPT_FILE` and the model, if any, in `$AF_MODEL`.
@@ -285,7 +284,7 @@ export const envSchema = z.object({
   /** The command that continues conversation `$AF_SESSION`. Unset for `custom`: none. */
   AF_AGENT_RESUME_COMMAND: z.string().optional(),
   /** What the command prints: a known event stream, or plain `text`. Default: the preset's. */
-  AF_AGENT_OUTPUT: z.enum(["antigravity", "claude", "text"]).optional(),
+  AF_AGENT_OUTPUT: z.enum(["antigravity", "text"]).optional(),
   /** Passed to the CLI as its model. Empty: the CLI's own default. */
   AF_AGENT_MODEL: z.string().optional(),
   AF_AGENT_REVIEWER_MODEL: z.string().optional(),
@@ -303,9 +302,7 @@ export const envSchema = z.object({
   // Models, for AF_AGENT_ENGINE=api. A model name is `provider:model`; a bare name
   // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
   AF_MODEL_PROVIDER: z.string().default("vertex"),
-  ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
-  OPENAI_API_KEY: z.string().optional(),
   /**
    * For `vertex:` models (Gemini on Vertex AI): the Google Cloud project and the
    * location, e.g. `global` or `us-central1`. No key: the worker authenticates as

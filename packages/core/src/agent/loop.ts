@@ -1,5 +1,5 @@
 /**
- * The agent loop, on the Vercel AI SDK's tool loop (`streamText` with `stopWhen`).
+ * The agent loop, on the AI SDK's tool loop (`streamText` with `stopWhen`).
  *
  * The SDK owns the conversation with the model: provider translation, streaming,
  * retries, tool input validation and the step loop. This file only adds what the
@@ -156,8 +156,7 @@ export function isNudge(text: string): boolean {
 }
 
 /**
- * JSON Schema keywords that providers' strict tool modes reject (Anthropic refuses
- * the request outright). They are left out of what the model sees; the full zod
+ * JSON Schema keywords that providers' strict tool modes reject. They are left out of what the model sees; the full zod
  * schema still validates every input, so the bounds are enforced all the same.
  */
 const STRICT_UNSUPPORTED = new Set([

@@ -1,11 +1,9 @@
 # The default sandbox image: what a task's commands run in when the repository does
 # not name an environment of its own (docs/environments.md).
 #
-# It carries the common toolchains at their current versions, and two things that
-# make the rest work without editing this file:
-#   - rustup and mise, which install the exact versions a repository pins
-#     (rust-toolchain.toml, .nvmrc, .python-version, .tool-versions, mise.toml, ...);
-#   - BuildKit, which builds a repository's own Dockerfile into an image.
+# It carries the common toolchains at their current versions, and rustup and mise,
+# which install the exact versions a repository pins (rust-toolchain.toml, .nvmrc,
+# .python-version, .tool-versions, mise.toml, ...).
 FROM node:24-bookworm
 
 ARG TARGETARCH=amd64
@@ -59,12 +57,8 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
   && mkdir -p /usr/local/share/mise/shims /var/cache/mise
 
-# BuildKit, to build a repository's Dockerfile inside a sandbox. The binaries in
-# its official image are static, so they run here as they are.
-COPY --from=docker.io/moby/buildkit:latest /usr/bin/buildctl /usr/bin/buildkitd /usr/bin/buildkit-* /usr/local/bin/
-
 # Fail the build, not a task, if a toolchain is broken or a pinned version is not honoured.
 RUN bash -lc 'set -e; node --version; cargo --version; cargo clippy --version; rustfmt --version; \
-    go version; dotnet --version; python --version; uv --version; mise --version; buildctl --version; \
+    go version; dotnet --version; python --version; uv --version; mise --version; \
     mkdir /tmp/pin && cd /tmp/pin && echo 20 > .nvmrc && mise install && node --version | grep -q "^v20\." \
     && cd / && rm -rf /tmp/pin && mise uninstall --all node >/dev/null 2>&1 || true; rm -rf /usr/local/share/mise/shims/* /var/cache/mise/*'

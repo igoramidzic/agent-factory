@@ -1,7 +1,7 @@
 /**
- * The agent as a command-line program inside the sandbox: Antigravity CLI, Claude
- * Code, or any other coding agent that takes a prompt and works on the directory
- * it is started in.
+ * The agent as a command-line program inside the sandbox: Antigravity CLI, or
+ * any other coding agent that takes a prompt and works on the directory it is
+ * started in.
  *
  * Where ./loop.ts runs the model loop in the worker and reaches into the sandbox
  * one tool call at a time, here the whole agent lives in the container and the
@@ -32,7 +32,7 @@ import {
   type ModelUsage,
 } from "./loop";
 
-export const CLI_OUTPUT_FORMATS = ["antigravity", "claude", "text"] as const;
+export const CLI_OUTPUT_FORMATS = ["antigravity", "text"] as const;
 export type CliOutputFormat = (typeof CLI_OUTPUT_FORMATS)[number];
 
 export interface CliAgentConfig {
@@ -76,21 +76,13 @@ const MODEL_FLAG = '${AF_MODEL:+--model "$AF_MODEL"}';
  * checked against agy 1.5.29, as root, without a terminal). Anything else is a
  * `custom` command in the worker's configuration.
  */
-export const CLI_AGENT_PRESETS: Record<"antigravity" | "claude", CliAgentPreset> = {
+export const CLI_AGENT_PRESETS: Record<"antigravity", CliAgentPreset> = {
   antigravity: {
     name: "Antigravity CLI",
     command: `agy -p "$(cat "$AF_PROMPT_FILE")" --dangerously-skip-permissions --output-format stream-json ${MODEL_FLAG}`,
     resumeCommand: `agy -p "$(cat "$AF_PROMPT_FILE")" --conversation "$AF_SESSION" --dangerously-skip-permissions --output-format stream-json ${MODEL_FLAG}`,
     format: "antigravity",
     check: "command -v agy",
-  },
-  claude: {
-    name: "Claude Code",
-    // IS_SANDBOX: the CLI refuses to skip permission prompts as root outside one.
-    command: `IS_SANDBOX=1 claude -p "$(cat "$AF_PROMPT_FILE")" --dangerously-skip-permissions --output-format stream-json --verbose ${MODEL_FLAG}`,
-    resumeCommand: `IS_SANDBOX=1 claude -p "$(cat "$AF_PROMPT_FILE")" --resume "$AF_SESSION" --dangerously-skip-permissions --output-format stream-json --verbose ${MODEL_FLAG}`,
-    format: "claude",
-    check: "command -v claude",
   },
 };
 
@@ -265,13 +257,13 @@ export function createCliOutputParser(
     summary.toolCalls += 1;
     emit({ type: "tool_result", role, tool, durationMs, isError, output });
   };
-  const addUsage = (usage: unknown, cachedKey: string) => {
+  const setUsage = (usage: unknown) => {
     const record = asRecord(usage);
     if (!record) return;
     summary.usage = {
       inputTokens: asNumber(record["input_tokens"]),
       outputTokens: asNumber(record["output_tokens"]),
-      cachedInputTokens: asNumber(record[cachedKey]),
+      cachedInputTokens: asNumber(record["cache_read_tokens"]),
     };
   };
 
@@ -332,60 +324,11 @@ export function createCliOutputParser(
       if (!result) return;
       summary.session = asString(result["conversation_id"]) ?? summary.session;
       summary.turns = asNumber(result["num_turns"]);
-      addUsage(result["usage"], "cache_read_tokens");
+      setUsage(result["usage"]);
       finalResponse = asString(result["response"]);
       const status = asString(result["status"]);
       if (status && status !== "SUCCESS") {
         summary.error = asString(result["error"]) ?? `the run ended as ${status}`;
-      }
-    }
-  };
-
-  // --- Claude Code: `system`, `assistant` and `user` messages, then `result`. ---
-  const calls = new Map<string, { tool: string; started: number }>();
-  const claude = (event: Record<string, unknown>) => {
-    const kind = event["type"];
-    summary.session = asString(event["session_id"]) ?? summary.session;
-    if (kind === "system") {
-      summary.model = asString(event["model"]) ?? summary.model;
-      return;
-    }
-    const content = asRecord(event["message"])?.["content"];
-    if (kind === "assistant" && Array.isArray(content)) {
-      for (const part of content) {
-        const block = asRecord(part);
-        if (block?.["type"] === "text") say(plainText(block["text"]));
-        if (block?.["type"] === "tool_use") {
-          const tool = asString(block["name"]) ?? "tool";
-          const id = asString(block["id"]);
-          if (id) calls.set(id, { tool, started: Date.now() });
-          toolStarted(tool, block["input"]);
-        }
-      }
-      return;
-    }
-    if (kind === "user" && Array.isArray(content)) {
-      for (const part of content) {
-        const block = asRecord(part);
-        if (block?.["type"] !== "tool_result") continue;
-        const call = calls.get(asString(block["tool_use_id"]) ?? "");
-        if (!call) continue;
-        calls.delete(asString(block["tool_use_id"]) ?? "");
-        toolFinished(
-          call.tool,
-          Date.now() - call.started,
-          block["is_error"] === true,
-          plainText(block["content"]),
-        );
-      }
-      return;
-    }
-    if (kind === "result") {
-      summary.turns = asNumber(event["num_turns"]);
-      addUsage(event["usage"], "cache_read_input_tokens");
-      finalResponse = asString(event["result"]);
-      if (event["is_error"] === true) {
-        summary.error = finalResponse ?? asString(event["subtype"]) ?? "the run failed";
       }
     }
   };
@@ -403,8 +346,7 @@ export function createCliOutputParser(
     }
     const event = asRecord(parsed);
     if (!event) return;
-    if (format === "antigravity") antigravity(event);
-    else claude(event);
+    antigravity(event);
   };
 
   return {
@@ -620,7 +562,7 @@ export async function runCliAgent<Result>(
           },
         },
       );
-      // A sandbox provider that cannot stream (Fly Machines) hands the output over at the end.
+      // A sandbox provider that cannot stream hands the output over at the end.
       if (!streamed && exec.stdout) parser.feed(exec.stdout);
       const output = parser.end();
       await reporting;

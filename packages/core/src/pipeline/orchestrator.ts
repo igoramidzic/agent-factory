@@ -103,7 +103,7 @@ import {
 import { z } from "zod";
 import { renderPullRequestBody, renderTurnComment } from "./pr-body";
 import { emptyTiming, parseState, type PipelineState } from "./state";
-import { buildEnvironmentImage, ensureGit, resolveEnvironment } from "./environment";
+import { ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
 import { describeStats, monitorSandbox } from "./monitor";
 import {
@@ -1555,48 +1555,18 @@ class TaskRun {
     const fresh = this.state.environment === null;
     const plan = (this.state.environment ??= await resolveEnvironment(first));
     if (fresh) for (const note of plan.notes) await this.log(`Environment: ${note}`);
-    if (!plan.image && !plan.build) return first;
+    if (!plan.image) return first;
 
-    let image = plan.image;
-    let problem: string | null = null;
-    if (plan.build) {
-      const images = this.deps.sandboxes.images;
-      if (!images) {
-        problem = `this deployment cannot build ${plan.build.dockerfile} (the ${this.deps.sandboxes.id} sandbox provider has no image store)`;
-      } else {
-        try {
-          image = (await images.find(plan.build.key)) ?? undefined;
-          if (!image) {
-            await this.log(
-              `Building the environment from ${plan.build.dockerfile}. This happens once per version of that file.`,
-            );
-            image = await buildEnvironmentImage(
-              first,
-              images,
-              plan.build,
-              this.deps.config.verifyTimeoutMs * 2,
-            );
-          }
-        } catch (error) {
-          problem = error instanceof Error ? error.message : String(error);
-        }
-      }
-    }
-    // The first sandbox may have held push credentials: it is never handed to an agent.
     this.sandbox = null;
     await first.destroy().catch(() => undefined);
-
-    if (image) {
-      try {
-        return await open(image);
-      } catch (error) {
-        problem = `the image ${image} could not be used: ${error instanceof Error ? error.message : String(error)}`;
-      }
+    try {
+      return await open(plan.image);
+    } catch (error) {
+      await this.log(
+        `Environment: the image ${plan.image} could not be used: ${errorMessage(error)}. Falling back to the default image, where the checks may not have the tools they need.`,
+      );
+      return open(this.deps.config.sandboxImage);
     }
-    await this.log(
-      `Environment: ${problem ?? "no image"}. Falling back to the default image, where the checks may not have the tools they need.`,
-    );
-    return open(this.deps.config.sandboxImage);
   }
 
   /** With the CLI engine: fail now, and clearly, in an image that lacks the agent. */

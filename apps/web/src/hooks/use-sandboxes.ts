@@ -7,7 +7,7 @@ const REFRESH_MS = 4000;
 
 /**
  * The API has no container list where the factory's sandboxes are not containers
- * it can see (a deployment on Fly Machines, say): the route then answers 404.
+ * it can see (a deployment on Cloud Run, say): the route then answers 404.
  */
 export const containersUnavailable = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;

@@ -1,6 +1,6 @@
 /**
  * Domain model shared by every package. Nothing here knows about HTTP, Postgres,
- * GitLab, Anthropic or Docker: those live behind the ports in ./ports.
+ * GitLab, Vertex AI or Docker: those live behind the ports in ./ports.
  */
 
 /** Coarse lifecycle. Drives queueing: only `queued` tasks are claimable by a worker. */

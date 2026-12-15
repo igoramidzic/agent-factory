@@ -97,7 +97,7 @@ afterEach(async () => {
 });
 
 describe("agent CLI output", () => {
-  const collect = (format: "antigravity" | "claude" | "text") => {
+  const collect = (format: "antigravity" | "text") => {
     const events: AgentEvent[] = [];
     return {
       events,
@@ -224,50 +224,6 @@ describe("agent CLI output", () => {
       `${JSON.stringify({ event: "result", result: { status: "ERROR", error: "quota exceeded" } })}\n`,
     );
     expect(parser.end().error).toBe("quota exceeded");
-  });
-
-  it("reads Claude Code's stream", () => {
-    const { events, parser } = collect("claude");
-    const lines = [
-      { type: "system", subtype: "init", session_id: "s1", model: "claude-test" },
-      {
-        type: "assistant",
-        session_id: "s1",
-        message: {
-          content: [
-            { type: "text", text: "Reading." },
-            { type: "tool_use", id: "t1", name: "Bash", input: { command: "cat a.txt" } },
-          ],
-        },
-      },
-      {
-        type: "user",
-        session_id: "s1",
-        message: {
-          content: [
-            { type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "hello" }] },
-          ],
-        },
-      },
-      {
-        type: "result",
-        session_id: "s1",
-        result: "Finished.",
-        num_turns: 2,
-        is_error: false,
-        usage: { input_tokens: 7, output_tokens: 2, cache_read_input_tokens: 1 },
-      },
-    ];
-    parser.feed(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
-    const summary = parser.end();
-    expect(events.map((event) => event.type)).toEqual(["message", "tool", "tool_result"]);
-    expect(events[2]).toMatchObject({ tool: "Bash", isError: false, output: "hello" });
-    expect(summary).toMatchObject({
-      text: "Finished.",
-      session: "s1",
-      model: "claude-test",
-      turns: 2,
-    });
   });
 
   it("treats plain text as what the agent said", () => {

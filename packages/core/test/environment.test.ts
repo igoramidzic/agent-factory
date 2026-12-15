@@ -54,30 +54,20 @@ describe("resolveEnvironment", () => {
     });
   });
 
-  it("takes a Dockerfile from .agent-factory.yml, keyed by its content", async () => {
-    const files = {
-      ".agent-factory.yml": "dockerfile: ci/env/Dockerfile\n",
-      "ci/env/Dockerfile": "FROM debian:bookworm\n",
-      "src/main.txt": "one",
-    };
-    const first = await resolveEnvironment(await repoWith(files));
-    expect(first.build).toMatchObject({ dockerfile: "ci/env/Dockerfile", context: "ci/env" });
-
-    // Code outside the build context does not change the image.
-    const sameImage = await resolveEnvironment(await repoWith({ ...files, "src/main.txt": "two" }));
-    expect(sameImage.build?.key).toBe(first.build?.key);
-
-    const changed = await resolveEnvironment(
-      await repoWith({ ...files, "ci/env/Dockerfile": "FROM debian:trixie\n" }),
+  it("says that it does not build a Dockerfile", async () => {
+    const named = await resolveEnvironment(
+      await repoWith({ ".agent-factory.yml": "dockerfile: ci/env/Dockerfile\n" }),
     );
-    expect(changed.build?.key).not.toBe(first.build?.key);
-  });
+    expect(named.source).toBe("default");
+    expect(named.notes.join(" ")).toContain("ci/env/Dockerfile is not built here");
 
-  it("refuses paths outside the repository", async () => {
-    const sandbox = await repoWith({ ".agent-factory.yml": "dockerfile: ../../etc/Dockerfile\n" });
-    const plan = await resolveEnvironment(sandbox);
-    expect(plan.source).toBe("default");
-    expect(plan.notes.join(" ")).toContain("inside the repository");
+    const devcontainer = await resolveEnvironment(
+      await repoWith({
+        ".devcontainer/devcontainer.json": `{ "build": { "dockerfile": "Dockerfile" } }`,
+      }),
+    );
+    expect(devcontainer.source).toBe("default");
+    expect(devcontainer.notes.join(" ")).toContain("Dockerfile is not built here");
   });
 
   it("uses a dev container's image", async () => {
@@ -87,17 +77,6 @@ describe("resolveEnvironment", () => {
     expect(await resolveEnvironment(sandbox)).toMatchObject({
       source: "devcontainer",
       image: "mcr.microsoft.com/devcontainers/rust:1",
-    });
-  });
-
-  it("uses a dev container's Dockerfile, relative to the dev container folder", async () => {
-    const sandbox = await repoWith({
-      ".devcontainer/devcontainer.json": `{ "build": { "dockerfile": "Dockerfile", "context": ".." } }`,
-      ".devcontainer/Dockerfile": "FROM debian:bookworm\n",
-    });
-    expect((await resolveEnvironment(sandbox)).build).toMatchObject({
-      dockerfile: ".devcontainer/Dockerfile",
-      context: ".",
     });
   });
 

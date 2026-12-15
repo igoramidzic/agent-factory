@@ -28,8 +28,8 @@ tlas:
     members: [ada@example.com]
     # Optional per-TLA overrides of the factory defaults:
     maxReviewRounds: 4
-    # authorModel: claude-opus-5-5
-    # reviewerModel: claude-opus-5-5
+    # authorModel: gemini-3-pro
+    # reviewerModel: gemini-3-pro
     # sandboxImage: ghcr.io/acme/pay-toolchain:latest
     repos:
       - name: ledger # how people refer to it: "PAY/ledger"

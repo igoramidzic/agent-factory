@@ -413,7 +413,7 @@ if (command === "login") {
     );
   }
   const cli = setting("AF_AGENT_CLI", "antigravity");
-  const binary = process.argv[3] ?? { antigravity: "agy", claude: "claude" }[cli];
+  const binary = process.argv[3] ?? { antigravity: "agy" }[cli];
   if (!binary) fail("Say which command signs in: `pnpm agent:login <command>`.");
   const runtime = pickRuntime();
   const image = setting("AF_SANDBOX_IMAGE", DEFAULT_IMAGE);

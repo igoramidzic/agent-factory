@@ -15,7 +15,6 @@ export const WORKER_LABEL = "agent-factory.worker";
 export function labelledByWorker(provider: SandboxProvider, workerId: string): SandboxProvider {
   return {
     id: provider.id,
-    ...(provider.images ? { images: provider.images } : {}),
     create: (spec) =>
       provider.create({ ...spec, labels: { ...spec.labels, [WORKER_LABEL]: workerId } }),
     cleanup: (olderThanMs, abandoned) => provider.cleanup(olderThanMs, abandoned),
