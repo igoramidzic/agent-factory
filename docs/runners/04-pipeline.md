@@ -18,6 +18,17 @@ This task has two parts. **Part 1 only reads.** You report, and Igor says "go on
 
 If 2 is no: STOP. Without that project this task would be a guess.
 
+## What Part 1 found the first time
+
+Part 1 has been done once. Its findings, so that Part 2 is not a guess:
+
+- The shared deploy jobs do not decide between a service and a job themselves. Each one asks the company's **deployment registry** about the application name (`APPNAME`), gets back a platform and a deployment project, and runs that project's deploy script. The Cloud Run resource's name also comes from that registration, not from our files.
+- So the runner needs **a registration of its own** in that registry, as a Cloud Run job whose Cloud Run name is `agent-factory-runner`. Only Igor can get that made. Its application name is `<RUNNER_APPNAME>`. Until it exists, Part 2 must not start: the new jobs would fail with "platform not found".
+- The image comes from `CS_IMAGE`, which does not contain the application name. The runner's jobs set `CS_IMAGE` to the service's image, written out, as `<TWO_PROJECT>` does.
+- The package job (the one before the deploy jobs) makes one package per application name, so the runner needs a `_runner` copy of it too, and the `_runner` deploy jobs must name that copy in `dependencies:` and `needs:`.
+
+Before Part 2, Igor confirms: `<RUNNER_APPNAME>` is registered, and what its exact text is.
+
 ## Part 1: read
 
 All commands in Part 1 only read. Change no file.

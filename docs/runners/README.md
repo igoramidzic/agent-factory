@@ -23,7 +23,7 @@ Task 01 has been done once. Tasks 03 to 05 are written from its report:
 - **The database.** The Terraform for the service already has the Cloud SQL settings (`AF_DB_AUTH`, `AF_DB_HOST`, `AF_DB_NAME`, `AF_DB_SCHEMA`, `AF_DB_USER` and the Cloud SQL connection), but no `AF_DB_EMBEDDED = "false"`. The image turns `AF_DB_EMBEDDED` on by itself, so the service still uses the database inside its container.
 - **The job module** exists, but it always creates a service account of its own for the job, it cannot mount the Cloud SQL connection, and it has `args` but no `command`. So task 03 does not call the module. It writes the job as one resource in `agent_factory.tf`, copied from the module's own job resource, with the service's service account and the Cloud SQL connection. The other jobs that use the module are not touched.
 - **The image.** Terraform creates a service or a job with a stand-in image and ignores the image afterwards. The pipeline deploys the real one.
-- **The pipeline.** The shared pipeline project was not on the laptop, so how it deploys a job is still unknown. One project here deploys a Cloud Run job with it, and another deploys two Cloud Run services from one image. Task 04 reads the shared project and those two before it changes anything.
+- **The pipeline.** The shared deploy jobs ask the company's deployment registry what an application name is (a service or a job, and its Cloud Run name). The runner therefore needs a registration of its own before the pipeline can deploy it. Task 04 has the details.
 - **The role** other projects here give a service that starts a job is `roles/run.jobsExecutor`, on the job.
 
 ## Rules for the agent
