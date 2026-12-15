@@ -103,8 +103,6 @@ A runner reports every 5 seconds (into the `runners` table), read from its conta
 
 **What a task still shares.** Inside its runner a task is as in [cloud-run.md](cloud-run.md): a directory and child processes (`AF_SANDBOX_PROVIDER=process`), with the runner's service account within reach of the code it runs. What changes is that tasks no longer share a machine with each other or with the API, and that a task that runs out of memory takes only itself down.
 
-Step-by-step instructions for a company GitLab pipeline and Terraform, written for an agent, are in [runners/](runners/README.md).
-
 ## What it costs, roughly
 
 At Cloud Run's list prices for an always-allocated instance (about $0.000018 per CPU-second and $0.000002 per GiB-second; a company's own rates differ):

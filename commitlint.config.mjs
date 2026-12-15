@@ -13,7 +13,7 @@ const TICKET_FORM = /^[A-Z]{2,10}-\d+ - \S/;
 
 export default {
   extends: ["@commitlint/config-conventional"],
-  // The snapshots that carry upstream code into another copy (docs/cloud-run/08-updating.md).
+  // The snapshots that carry upstream code into another copy (docs/hydrogen/update-the-code.md).
   ignores: [(message) => message.startsWith("Upstream snapshot: ")],
   plugins: [
     {

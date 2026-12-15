@@ -1,0 +1,54 @@
+# Tasks for Hydrogen
+
+Instructions for the coding agent on the company laptop. The work itself is done upstream; what is here is only what has to happen on the company side.
+
+This folder holds **open tasks only**. A finished task is deleted, and numbers are never used again.
+
+## Open tasks, in order
+
+| Task                                               | What it does                                                         | Needs first |
+| -------------------------------------------------- | -------------------------------------------------------------------- | ----------- |
+| [01-python-and-dotnet.md](01-python-and-dotnet.md) | Deploys the newest code, with Python and .NET in the image tasks use | Nothing     |
+
+[update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
+
+## Igor: how to start a task
+
+A new session for each task, with this message. Only the address and the number change:
+
+```text
+In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank [UPSTREAM ADDRESS] agent-factory-upstream`. Read `agent-factory-upstream/docs/hydrogen/README.md` completely. Then do task [NUMBER] from that folder and nothing else. Stop at the end and give me its report.
+```
+
+Bring the report back upstream before starting the next task.
+
+## Rules for the agent
+
+They are more important than finishing the task.
+
+1. **One task.** Do its steps in order and skip none. Do not start another task.
+2. **Do not guess.** `<THIS>` is a placeholder: its real value comes from "Values" below. Never invent an address, a name, a version or a ticket number.
+3. **Change only what the task says.** No reformatting, renaming, upgrading or fixing. If something looks wrong, say so in the report.
+4. **STOP means stop.** Change nothing more, and give Igor the full output. Also stop when a command fails or prints something the task did not expect, unless the task says what to do then.
+5. **Know where you are.** Run `pwd` before every `git` command that changes something, and `git remote get-url origin` before every push.
+6. **Never edit, commit or push in `<UPSTREAM_FOLDER>`.** It is only read.
+7. **Push only to the branch `igor-dev`.** Never push to `main`, and never force a push.
+8. **Company values stay on this laptop and in the company's GitLab.** Not in `<UPSTREAM_FOLDER>`, not in a web search.
+9. **Never write a secret in a file or in this conversation.** Passwords and tokens are Igor's to create and store.
+10. **The product has a company name**, `<PRODUCT_NAME>`. Upstream says "Agent Factory". Never undo the company name.
+11. **Commit messages** look like `feat: AIC-1234 - message`, or `feat: message` when Igor gave no ticket.
+
+## Values
+
+The company's values are in one file on this laptop, `agent-factory-values.md`, in the folder that holds the agent-factory folder. It is outside every repository on purpose: never copy it into one.
+
+At the start of a task, read it. If the file does not exist, or a value the task uses is not in it, ask Igor for the value, then write it there as a line `- <NAME>: value`.
+
+| Name                 | What it is                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `<GITLAB_FOLDER>`    | The agent-factory folder: the company's copy of the code, on the branch `igor-dev`          |
+| `<UPSTREAM_FOLDER>`  | `agent-factory-upstream`, next to it: the fresh copy you are reading this in                |
+| `<GITLAB_REPO_URL>`  | The company GitLab project of `<GITLAB_FOLDER>`                                             |
+| `<RESOURCES_FOLDER>` | The company's Terraform repository                                                          |
+| `<PRODUCT_NAME>`     | The company's name for the product                                                          |
+| `<APP_ADDRESS>`      | The address the app is opened at: `https://`, the host and the path, with no `/` at the end |
