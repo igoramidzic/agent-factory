@@ -55,7 +55,7 @@ Cancelling works as before: the runner sees the request at its next heartbeat.
 
 | Setting            | Value                                                                                                                     |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Command            | `node scripts/start.mjs runner`                                                                                           |
+| Command            | `node scripts/start.mjs runner`, or the image's own command with `AF_START_ROLES=runner` in the environment               |
 | CPU and memory     | 2 CPUs, 4 GiB. This is now the size of one task, not of all of them                                                       |
 | Tasks, parallelism | 1 and 1. Each execution is one runner                                                                                     |
 | Retries            | 0. The factory requeues a task itself; a retried execution would only find the queue empty                                |
@@ -63,7 +63,7 @@ Cancelling works as before: the runner sees the request at its next heartbeat.
 | Service account    | The service's own, so the database, the model and the code host know it already                                           |
 | Environment        | Everything the service has, plus `AF_DB_EMBEDDED=false`. The same database connection and network settings as the service |
 
-**The service** gets `AF_WORKER_MODE=dispatch` and `AF_RUNNER_CLOUD_RUN_JOB`, and its service account gets `roles/run.invoker` on the job (the permission is `run.jobs.run`; nothing is overridden per execution, so no more is needed). Then it can shrink: 1 CPU and 1 GiB hold the API and the dispatcher. It still needs its CPU always allocated and one instance: the dispatcher watches the queue between requests.
+**The service** gets `AF_WORKER_MODE=dispatch` and `AF_RUNNER_CLOUD_RUN_JOB`, and its service account gets `roles/run.jobsExecutor` on the job (`roles/run.invoker` works too: the permission is `run.jobs.run`, and nothing is overridden per execution, so no more is needed). Then it can shrink: 1 CPU and 1 GiB hold the API and the dispatcher. It still needs its CPU always allocated and one instance: the dispatcher watches the queue between requests.
 
 **One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so `AF_DB_EMBEDDED` has to be off first; `scripts/start.mjs` refuses to start a dispatcher with it on.
 

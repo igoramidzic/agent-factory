@@ -240,7 +240,7 @@ describe("cloud run job launcher", () => {
         token: async () => "tok",
         fetch: async () => new Response('{"error":{"message":"nope"}}', { status }),
       })();
-    await expect(refused(403)).rejects.toThrow(/HTTP 403.*roles\/run\.invoker/s);
+    await expect(refused(403)).rejects.toThrow(/HTTP 403.*roles\/run\.jobsExecutor/s);
     await expect(refused(404)).rejects.toThrow(/HTTP 404.*AF_RUNNER_CLOUD_RUN_JOB/s);
     await expect(
       cloudRunJobLauncher({

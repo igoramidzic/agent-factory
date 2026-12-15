@@ -7,6 +7,9 @@
 //   node scripts/start.mjs runner     a worker that does the queued work and exits
 //                                     (AF_WORKER_MODE=once): what a job per task runs
 //
+// Without arguments, AF_START_ROLES names the programs instead ("runner"), for a
+// platform where the environment is easier to set than the command.
+//
 // The API starts first and applies migrations; the worker starts once it answers.
 // When either stops, the other is stopped and this exits, so the platform restarts
 // the container whole.
@@ -24,7 +27,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const wanted = process.argv.slice(2);
+const named = process.argv.slice(2);
+const wanted =
+  named.length > 0 ? named : (process.env.AF_START_ROLES ?? "").split(/[\s,]+/).filter(Boolean);
 const roles = wanted.length > 0 ? wanted : ["api", "worker"];
 for (const role of roles) {
   if (role !== "api" && role !== "worker" && role !== "runner") {

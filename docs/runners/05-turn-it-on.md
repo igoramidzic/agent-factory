@@ -10,7 +10,8 @@ The service stops running tasks itself. For each queued task it starts one execu
 
 1. Tasks 02, 03 and 04 are done and their reports accepted.
 2. The job `agent-factory-runner` has the same image as the service, and a run by hand ended successfully.
-3. The service is on the Cloud SQL database: `terraform/agent_factory.tf` on `main` has the line `AF_DB_EMBEDDED = "false"` in the **service** block, it is applied, and people's accounts now survive a deploy.
+3. The service is on the Cloud SQL database: `terraform/agent_factory.tf` on `main` has the line `AF_DB_EMBEDDED = "false"` in the **service** block's `env_vars`, it is applied, and people's accounts now survive a deploy. (The image turns `AF_DB_EMBEDDED` on by itself, so without that line the service is still on the database inside its container.)
+4. After 3, a run of the job by hand ended successfully with `queue empty`.
 
 If the answer to 3 is no: STOP. A runner cannot reach a database inside the service's container, and the service would refuse to start. This task waits for the database.
 
@@ -28,11 +29,11 @@ git checkout -b feat/agent-factory-dispatch
 grep -n "AF_DB_EMBEDDED" terraform/agent_factory.tf
 ```
 
-Expected from the `grep`: two lines, both `"false"` (one in the service block, one in the job block). If the service block has none, or `"true"`: STOP.
+Expected from the `grep`: two lines, both `"false"` (one in the service block, one in `agent_factory_runner_env`). If the service block has none, or `"true"`: STOP.
 
 ### 2. Change the service block
 
-Open `terraform/agent_factory.tf`. Work only inside the block `module "agent_factory" {`. Do not touch `module "agent_factory_runner"`.
+Open `terraform/agent_factory.tf`. Work only inside the block `module "agent_factory" {`. Do not touch anything below the comment `# The runner`.
 
 Change these two arguments:
 
@@ -46,12 +47,12 @@ Leave `cpu_idle = false`, `min_instances = 1` and `max_instances = 1` as they ar
 Add these three lines to its `env_vars`, in alphabetical order with the others:
 
 ```hcl
-    AF_RUNNER_CLOUD_RUN_JOB = "projects/${var.project_id}/locations/${<REGION_EXPRESSION>}/jobs/agent-factory-runner"
+    AF_RUNNER_CLOUD_RUN_JOB = "projects/${var.project_id}/locations/${var.region}/jobs/agent-factory-runner"
     AF_RUNNER_MAX           = "4"
     AF_WORKER_MODE          = "dispatch"
 ```
 
-`<REGION_EXPRESSION>` is the expression task 03 used for `location` in the `google_cloud_run_v2_job_iam_member` resource in this same file, for example `var.region`. It goes between `${` and `}`. If task 03 gave the role through `iam_roles` instead, take the region expression from the job block.
+The region must be the same expression as `location` in the `google_cloud_run_v2_job_iam_member` resource in this same file. If that is not `var.region`, use what is there.
 
 ### 3. Format, check, commit, push
 
@@ -99,15 +100,15 @@ If the task asked a question: ask Igor to answer it. Expected: a second `runner 
 
 If it does not go this way, find the row. Do only what the row says.
 
-| What is seen                                                                                                           | What it means, and what to do                                                                                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| On the task's page: `Could not start a runner ... HTTP 403`                                                            | The service's account may not run the job. The role of task 03, step 5, is missing or on another job. Report the full message. STOP                            |
-| `Could not start a runner ... HTTP 404`                                                                                | The project, region or job name in `AF_RUNNER_CLOUD_RUN_JOB` is wrong. Report the message and the Terraform line. STOP                                         |
-| `Could not start a runner ... Could not reach the Cloud Run API`                                                       | The service cannot reach `run.googleapis.com` through this network. Report the full message, and the service's `NO_PROXY` line from Terraform. STOP            |
-| `Could not start a runner ... metadata server`                                                                         | Report the full message. STOP                                                                                                                                  |
-| `runner started`, an execution appears, but it fails at once                                                           | Report the execution's whole log. Usual causes: the database settings differ from the service's, or the image is an old one without the `runner` command. STOP |
-| `runner started` again every 3 minutes for the same task, and executions end with `queue empty` without `task claimed` | The runners look at another database or schema than the service. Report the `AF_DB_` lines of both blocks. STOP                                                |
-| The execution is killed in the middle of a task with a memory error                                                    | One task needs more than 4 GiB. Report the log. The task goes back in the queue by itself. STOP                                                                |
+| What is seen                                                                                                           | What it means, and what to do                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On the task's page: `Could not start a runner ... HTTP 403`                                                            | The service's account may not run the job. The role of task 03, step 6, is missing or on another job. Report the full message. STOP                   |
+| `Could not start a runner ... HTTP 404`                                                                                | The project, region or job name in `AF_RUNNER_CLOUD_RUN_JOB` is wrong. Report the message and the Terraform line. STOP                                |
+| `Could not start a runner ... Could not reach the Cloud Run API`                                                       | The service cannot reach `run.googleapis.com` through this network. Report the full message, and the service's `NO_PROXY` line from Terraform. STOP   |
+| `Could not start a runner ... metadata server`                                                                         | Report the full message. STOP                                                                                                                         |
+| `runner started`, an execution appears, but it fails at once                                                           | Report the execution's whole log. Usual causes: the database settings differ from the service's, or the job's image is older than the service's. STOP |
+| `runner started` again every 3 minutes for the same task, and executions end with `queue empty` without `task claimed` | The runners look at another database or schema than the service. Report the `AF_DB_` lines of both blocks. STOP                                       |
+| The execution is killed in the middle of a task with a memory error                                                    | One task needs more than 4 GiB. Report the log. The task goes back in the queue by itself. STOP                                                       |
 
 In every STOP case, ask Igor whether to go back, and do it if he says yes.
 

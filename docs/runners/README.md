@@ -14,7 +14,17 @@ Add this line to every message:
 
 > The product is called [the company name for the factory] here. That is `<PRODUCT_NAME>`.
 
-**Bring each report back before starting the next task.** Tasks 03 and 04 depend on what task 01 finds; if its report shows something these files did not expect, the files are corrected upstream first.
+**Bring each report back before starting the next task.** If a report shows something these files did not expect, the files are corrected upstream first.
+
+## What task 01 found
+
+Task 01 has been done once. Tasks 03 to 05 are written from its report:
+
+- **The database.** The Terraform for the service already has the Cloud SQL settings (`AF_DB_AUTH`, `AF_DB_HOST`, `AF_DB_NAME`, `AF_DB_SCHEMA`, `AF_DB_USER` and the Cloud SQL connection), but no `AF_DB_EMBEDDED = "false"`. The image turns `AF_DB_EMBEDDED` on by itself, so the service still uses the database inside its container.
+- **The job module** exists, but it always creates a service account of its own for the job, it cannot mount the Cloud SQL connection, and it has `args` but no `command`. So task 03 does not call the module. It writes the job as one resource in `agent_factory.tf`, copied from the module's own job resource, with the service's service account and the Cloud SQL connection. The other jobs that use the module are not touched.
+- **The image.** Terraform creates a service or a job with a stand-in image and ignores the image afterwards. The pipeline deploys the real one.
+- **The pipeline.** The shared pipeline project was not on the laptop, so how it deploys a job is still unknown. One project here deploys a Cloud Run job with it, and another deploys two Cloud Run services from one image. Task 04 reads the shared project and those two before it changes anything.
+- **The role** other projects here give a service that starts a job is `roles/run.jobsExecutor`, on the job.
 
 ## Rules for the agent
 
@@ -27,15 +37,20 @@ Two more:
 
 ## Values used in these tasks
 
-| Name                 | Value                                                                                        |
-| -------------------- | -------------------------------------------------------------------------------------------- |
-| `<GITLAB_FOLDER>`    | The `agent-factory` folder in your workspace (connected to GitLab, branch `igor-dev`)        |
-| `<UPSTREAM_FOLDER>`  | `../agent-factory-upstream` from `<GITLAB_FOLDER>`: the fresh upstream copy. Read only       |
-| `<GITLAB_REPO_URL>`  | What `git remote get-url origin` prints in `<GITLAB_FOLDER>`. Ask Igor if unsure             |
-| `<RESOURCES_FOLDER>` | The `gcp-resources` clone (Terraform). Ask Igor for the path                                 |
-| `<TEMPLATES_FOLDER>` | A clone of the shared pipeline project that `.gitlab-ci.yml` includes. Ask Igor for the path |
-| `<JOB_NAME>`         | `agent-factory-runner`: the name of the new Cloud Run job                                    |
-| `<APP_ADDRESS>`      | The address people open the app at in a browser. Ask Igor                                    |
+| Name                 | Value                                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| `<GITLAB_FOLDER>`    | The `agent-factory` folder in your workspace (connected to GitLab, branch `igor-dev`)              |
+| `<UPSTREAM_FOLDER>`  | `../agent-factory-upstream` from `<GITLAB_FOLDER>`: the fresh upstream copy. Read only             |
+| `<GITLAB_REPO_URL>`  | What `git remote get-url origin` prints in `<GITLAB_FOLDER>`. Ask Igor if unsure                   |
+| `<RESOURCES_FOLDER>` | The `gcp-resources` clone (Terraform). Ask Igor for the path                                       |
+| `<TEMPLATES_FOLDER>` | A clone of the shared pipeline project that `.gitlab-ci.yml` includes. Ask Igor for the path       |
+| `<JOB_NAME>`         | `agent-factory-runner`: the name of the new Cloud Run job                                          |
+| `<JOB_MODULE>`       | The Terraform module for Cloud Run jobs, under `terraform/modules/` (task 01's report, step 2)     |
+| `<SERVICE_MODULE>`   | The Terraform module the service block uses: the last part of its `source`                         |
+| `<JOB_MODEL_FILE>`   | The Terraform file with a job that a service starts on demand (task 01's report, step 2)           |
+| `<JOB_PROJECT>`      | The folder of the project whose pipeline deploys a Cloud Run job (task 01's report, step 5)        |
+| `<TWO_PROJECT>`      | The folder of the project whose pipeline deploys two Cloud Run services from one image (same step) |
+| `<APP_ADDRESS>`      | The address people open the app at in a browser. Ask Igor                                          |
 
 ## The tasks
 
@@ -43,6 +58,6 @@ Two more:
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | [01-collect-facts.md](01-collect-facts.md)         | Reads how jobs are made and deployed here, and whether the database is ready. Changes nothing | The folders above                                          |
 | [02-bring-in-the-code.md](02-bring-in-the-code.md) | Brings in the upstream code that has the dispatcher and the runner. Nothing changes yet       | Nothing new                                                |
-| [03-the-job.md](03-the-job.md)                     | Adds the Cloud Run job to the Terraform repository, as a merge request                        | Task 01's report accepted                                  |
-| [04-pipeline.md](04-pipeline.md)                   | Makes every deploy update the job's image as well as the service's                            | Task 03 merged and applied                                 |
+| [03-the-job.md](03-the-job.md)                     | Adds the Cloud Run job to the Terraform repository, as a merge request                        | Task 01's report                                           |
+| [04-pipeline.md](04-pipeline.md)                   | Makes every deploy update the job's image as well as the service's                            | Task 03 applied; the shared pipeline project cloned        |
 | [05-turn-it-on.md](05-turn-it-on.md)               | Makes the service start a runner per task, and makes it smaller. Checks one task end to end   | Tasks 02 to 04 done; the service on the Cloud SQL database |

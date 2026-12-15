@@ -2,24 +2,25 @@
 
 Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules apply, with one change: in this task you work in `<RESOURCES_FOLDER>` (the Terraform repository), not in `<GITLAB_FOLDER>`.
 
-> **This task is written from a best guess of what task 01 would find:** that the repository has a module for Cloud Run jobs, and that a job can be given the service's service account. "Before you start" checks both. Where the repository differs from what a step expects, STOP at that step: do not adapt the step yourself.
-
 ## Goal
 
-A merge request in the `gcp-resources` repository that:
+A merge request in the `gcp-resources` repository that adds, all in `terraform/agent_factory.tf`:
 
-1. adds one Cloud Run **job** named `agent-factory-runner` (`<JOB_NAME>`), which runs the same image as the service with the command `node scripts/start.mjs runner`;
-2. lets the service's service account run that job.
+1. one Cloud Run **job** named `agent-factory-runner` (`<JOB_NAME>`), which runs as the service's own service account and reaches the same Cloud SQL database;
+2. the permission for the service to start that job.
 
-It does **not** change the service. After it is applied the job exists and nothing starts it. You do not apply anything: Igor reviews and merges.
+It changes **nothing** in the service block and **nothing** under `terraform/modules/`. After it is applied the job exists and nothing starts it. You do not apply anything: Igor reviews and merges.
+
+## Why the job is not made with the job module
+
+Task 01 found that `<JOB_MODULE>` always creates a new service account for its job and cannot mount the Cloud SQL connection. The runner must be the **same** database user as the service, or it could not read the service's tables. Changing the module would touch the other jobs that use it. So this task copies the module's job resource into `agent_factory.tf` and fills it in by hand.
+
+Do not edit any file under `terraform/modules/`. Do not add a `module` block for the job.
 
 ## Before you start
 
-1. Read `<RESOURCES_FOLDER>/GEMINI.md` and `<RESOURCES_FOLDER>/TERRAFORM_CODE_STANDARDS.md`. Where they disagree with this file about style, naming or process, they win. Say so in your report.
-2. Ask Igor for task 01's report. From its top three lines:
-   - `Job module: none` → STOP. Tell Igor: "There is no job module, so this task cannot copy one. The upstream instructions need a version that adds the job another way." Do nothing else.
-   - `Job can use the service's service account: no` or `not clear` → STOP. Tell Igor: "A job with a service account of its own would be a new database user, a new Vertex AI caller and a new GitLab identity. The upstream instructions need to say which way to go." Do nothing else.
-3. From the same report, write down `<JOB_MODULE>`, `<JOB_MODEL_FILE>`, and the name of the job module's variable that takes an existing service account: `<SA_VARIABLE>`.
+1. Read `<RESOURCES_FOLDER>/GEMINI.md` and `<RESOURCES_FOLDER>/TERRAFORM_CODE_STANDARDS.md`. Where they disagree with this file about style or naming, they win; say so in your report. If they **forbid** a `google_cloud_run_v2_job` resource outside a module: STOP and tell Igor exactly that sentence of the standards.
+2. Ask Igor for `<JOB_MODULE>`, `<SERVICE_MODULE>` and `<JOB_MODEL_FILE>` if his message did not give them.
 
 ## Steps
 
@@ -36,126 +37,184 @@ git checkout -b feat/agent-factory-runner
 
 Expected before the checkout: no changed files. Never commit on `main` in this repository.
 
-### 2. Read the two models
+### 2. Read four things
 
-Read all of `terraform/agent_factory.tf`. The block `module "agent_factory" {` is **the service block**.
+1. All of `terraform/agent_factory.tf`. The block `module "agent_factory" {` is **the service block**.
+2. All of `terraform/modules/<JOB_MODULE>/main.tf` and `variables.tf`. In `main.tf`, the block that starts with `resource "google_cloud_run_v2_job"` is **the module's job resource**.
+3. All of `terraform/modules/<SERVICE_MODULE>/main.tf`. Find the two places with `cloudsql` or `cloud_sql_instance` in them: one `volumes` block (or `dynamic "volumes"`) and one `volume_mounts` block (or `dynamic "volume_mounts"`). These are **the Cloud SQL blocks**.
+4. In `<JOB_MODEL_FILE>`, the resource `google_cloud_run_v2_job_iam_member`. This is **the permission model**.
 
-Read all of `<JOB_MODEL_FILE>`. Find the one `module` block whose `source` ends in `<JOB_MODULE>`. This is **the job model block**.
+If the job module's `main.tf` has more than one `google_cloud_run_v2_job` resource, or none: STOP and show Igor the lines `grep -n "^resource" terraform/modules/<JOB_MODULE>/main.tf` prints.
 
-Read `terraform/modules/<JOB_MODULE>/variables.tf`. Write down the name of the variable for each of these. Use the names the module really has; the names in the right column are only what they often are.
+### 3. The runner's environment
 
-| What                                  | Often called                    | Your name for it |
-| ------------------------------------- | ------------------------------- | ---------------- |
-| The job's name                        | `job_name`, `name`              | `<V_NAME>`       |
-| The container image                   | `image`, `container_image`      | `<V_IMAGE>`      |
-| The command                           | `command`                       | `<V_COMMAND>`    |
-| The arguments                         | `args`                          | `<V_ARGS>`       |
-| CPU                                   | `cpu`                           | `<V_CPU>`        |
-| Memory                                | `memory`                        | `<V_MEMORY>`     |
-| How long one run may take             | `timeout`, `task_timeout`       | `<V_TIMEOUT>`    |
-| How often a failed run is tried again | `max_retries`                   | `<V_RETRIES>`    |
-| Environment variables                 | `env_vars`                      | `<V_ENV>`        |
-| An existing service account           | `service_account_email`         | `<SA_VARIABLE>`  |
-| The Cloud SQL connection              | a name with `sql` or `cloudsql` | `<V_SQL>`        |
-| The network (VPC connector or egress) | a name with `vpc` or `egress`   | `<V_NETWORK>`    |
-
-If the module has no variable for **the command or the arguments**, or none for **the timeout**: STOP and show Igor `variables.tf`. Both are needed and neither may be left at a default.
-
-### 3. Create the job block
-
-Open `terraform/agent_factory.tf`. At the end of the file, after an empty line, paste a copy of the job model block. Copy ONLY that block.
-
-Change its first line to:
+At the end of `terraform/agent_factory.tf`, after an empty line, add:
 
 ```hcl
-module "agent_factory_runner" {
+# -----------------------------------------------------------------------------
+# The runner: a Cloud Run job that runs one task of the factory and exits.
+# The service starts one execution of it for each queued task.
+# -----------------------------------------------------------------------------
+
+locals {
+  agent_factory_runner_env = {
+  }
+}
 ```
 
-Then set these arguments, using your names from step 2. Leave every argument that is not in this table exactly as copied, **except** as step 4 says.
-
-| Argument        | New value                                                                                               |
-| --------------- | ------------------------------------------------------------------------------------------------------- |
-| `<V_NAME>`      | `"agent-factory-runner"`                                                                                |
-| `<V_IMAGE>`     | Exactly what the service block has for its image. If the service block has no image argument, see below |
-| `<V_COMMAND>`   | `["node"]`                                                                                              |
-| `<V_ARGS>`      | `["scripts/start.mjs", "runner"]`                                                                       |
-| `<V_CPU>`       | `"2"`                                                                                                   |
-| `<V_MEMORY>`    | `"4Gi"`                                                                                                 |
-| `<V_TIMEOUT>`   | `"14400s"` (4 hours). If the model writes its timeout as a plain number of seconds, write `14400`       |
-| `<V_RETRIES>`   | `0`                                                                                                     |
-| `<SA_VARIABLE>` | `module.agent_factory.service_account_email`                                                            |
-| `<V_SQL>`       | Exactly what the service block has for its Cloud SQL connection                                         |
-| `<V_NETWORK>`   | Exactly what the service block has for its network settings                                             |
-
-- **The image.** If the service block does not set an image (the service module starts from a stand-in and the pipeline deploys the real one), keep whatever the job model block does for its image, and say so in your report. Task 04 gives the job its real image.
-- If the module has only one variable for command and arguments together, give it `["node", "scripts/start.mjs", "runner"]`.
-- If the job model block has arguments for a schedule or a trigger (a name with `schedule`, `cron` or `trigger`): remove them. Nothing starts this job on a timer.
-- If the module has a variable for the number of tasks or for parallelism, set each to `1`.
-
-### 4. The environment
-
-Replace everything between `<V_ENV> = {` and its closing `}` in the new block with a copy of everything between `env_vars = {` and its closing `}` in **the service block**, unchanged. Then, in the copy only:
+Between the inner `{` and `}`, paste a copy of every line between `env_vars = {` and its closing `}` in **the service block**, unchanged. Then, in the copy only:
 
 1. Remove these lines if they are there: `AF_WEB_BASE_PATH`, `AF_WORKER_MODE`, `AF_RUNNER_CLOUD_RUN_JOB`, `AF_RUNNER_MAX`, `AF_SIGNUP_ALLOW`, `AF_BOOTSTRAP_TOKEN`.
-2. If there is a line `AF_DB_EMBEDDED`, make its value `"false"`. If there is none, add this line, in alphabetical order with the others:
+2. Add these two lines, in alphabetical order with the others. If `AF_DB_EMBEDDED` is already there, make its value `"false"` instead of adding it.
 
    ```hcl
-       AF_DB_EMBEDDED          = "false"
+       AF_DB_EMBEDDED  = "false"
+       AF_START_ROLES  = "runner"
    ```
 
-Change nothing else. The database lines (`AF_DB_AUTH`, `AF_DB_HOST`, `AF_DB_NAME`, `AF_DB_SCHEMA`, `AF_DB_USER`), the model lines, the GitLab lines and the six proxy lines must be the same in both blocks, character for character:
+`AF_START_ROLES = "runner"` is what makes this container a runner: the image's normal command reads it. The job gets no `command` and no `args`.
+
+Change nothing else in the copy. Check:
 
 ```sh
 grep -n "AF_DB_\|PROXY\|proxy\|VERTEX\|_MODEL\|GITLAB" terraform/agent_factory.tf
 ```
 
-Expected: each of those names appears twice, with the same right-hand side both times. `AF_DB_USER` must name `module.agent_factory.service_account_email` both times: the runner signs in to the database as the service's account.
+Expected: each of those names appears twice, with the same right-hand side both times, except `AF_DB_EMBEDDED`. `AF_DB_USER` must name `module.agent_factory.service_account_email` both times.
 
-If the service block gives the service secrets (an argument with `secret` in its name): copy that argument to the job block too, unchanged, if the job module has an argument of the same kind. If it has none: STOP and tell Igor.
+### 4. Copy the module's job resource
 
-### 5. Let the service run the job
+Below the `locals` block, after an empty line, paste a copy of **the module's job resource**: from its line `resource "google_cloud_run_v2_job"` to its closing `}`. Copy ONLY that resource.
 
-At the end of `terraform/agent_factory.tf`, after an empty line, add:
+Change its first line to:
 
 ```hcl
-# The service starts one execution of the runner job for each queued task.
+resource "google_cloud_run_v2_job" "agent_factory_runner" {
+```
+
+Now replace every `var.<name>` in the copy, using this table. The left column is the variable's name in the module.
+
+| In the copy              | Replace with                                                                                                                            |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `var.project_id`         | `var.project_id` (no change)                                                                                                            |
+| `var.region`             | `var.region` (no change)                                                                                                                |
+| `var.job_name`           | `"agent-factory-runner"`                                                                                                                |
+| `var.image`              | The default of `image` in the module's `variables.tf`, as a quoted string. It is a stand-in; task 04 gives the job its real image       |
+| `var.cpu`                | `"2"`                                                                                                                                   |
+| `var.memory`             | `"4Gi"`                                                                                                                                 |
+| `var.env_vars`           | `local.agent_factory_runner_env`                                                                                                        |
+| `var.secrets`            | See "Secrets" below                                                                                                                     |
+| `var.secret_volumes`     | The default of `secret_volumes` in the module's `variables.tf`                                                                          |
+| `var.vpc_connector`      | What the service block passes for its VPC connector (its argument with `vpc_connector` in the name)                                     |
+| `var.vpc_egress`         | What the service block passes for egress, if it has such an argument. Otherwise the default of `vpc_egress` in the job module           |
+| `var.max_retries`        | `0`                                                                                                                                     |
+| `var.timeout`            | `"14400s"` (4 hours). If the default of `timeout` in `variables.tf` is a plain number, write `14400`                                    |
+| `var.task_count`         | `1`                                                                                                                                     |
+| `var.parallelism`        | `1`                                                                                                                                     |
+| The line with `var.args` | Delete the whole line (or the whole `dynamic "args"` block, if that is how it is written)                                               |
+| The service account      | The line that starts with `service_account =` becomes `service_account = module.agent_factory.service_account_email`                    |
+| `depends_on` in the copy | Remove entries that name a resource inside the module (they do not exist here). If the list becomes empty, delete the `depends_on` line |
+
+Keep the `lifecycle { ignore_changes = [...] }` block exactly as copied. It is what lets the pipeline set the image.
+
+**Secrets.** Look at how the service block passes secrets (an argument with `secret` in its name).
+
+- The service block passes no secrets: replace `var.secrets` with the default of `secrets` in the job module's `variables.tf`.
+- It passes secrets, and the `secrets` variable has the same `type` in `terraform/modules/<SERVICE_MODULE>/variables.tf` and in `terraform/modules/<JOB_MODULE>/variables.tf`: replace `var.secrets` with exactly the expression the service block passes.
+- It passes secrets and the two types differ: STOP. Show Igor both `variable "secrets"` blocks.
+
+The service's service account can already read those secrets, so no new secret permission is needed.
+
+Then check that nothing from the module is left:
+
+```sh
+grep -n "var\.\|google_service_account\|each\.\|count\." terraform/agent_factory.tf
+```
+
+Look only at the lines inside the new resource. Allowed there: `var.project_id`, `var.region`, any `var.` name that the service block also uses, and `each.` or `.value` / `.key` inside a `dynamic` block that was copied whole. If anything else is left (for example `var.schedule`, `var.cloud_run_api_id`, `google_service_account.`), STOP and show Igor those lines. Do not invent a replacement.
+
+### 5. Add the Cloud SQL connection
+
+The job must reach the database the same way the service does: through a folder `/cloudsql`.
+
+In the new resource, find the inner `template {` block (the one inside `template {`; it holds `containers {`).
+
+1. Copy the `volumes` Cloud SQL block from the service module into that inner `template` block, next to `containers {`, not inside it.
+2. Copy the `volume_mounts` Cloud SQL block from the service module into the `containers {` block.
+3. In both copies, replace `var.cloud_sql_instances` with exactly what the service block passes for `cloud_sql_instances`. If the copied blocks are `dynamic` blocks, keep them `dynamic`.
+
+The result must have this shape (names and `dynamic` wrapping may differ from the service module's; the nesting may not):
+
+```hcl
+  template {
+    template {
+      service_account = module.agent_factory.service_account_email
+      timeout         = "14400s"
+      max_retries     = 0
+
+      containers {
+        image = "..."
+        # resources, env ...
+
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+
+      volumes {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [module.db.connection_name]
+        }
+      }
+
+      # vpc_access ...
+    }
+  }
+```
+
+The `name` of the volume and of the mount must be the same word. The mount path must be `/cloudsql`.
+
+If the service module has no Cloud SQL blocks that you can find: STOP and show Igor the output of `grep -n -i "sql" terraform/modules/<SERVICE_MODULE>/main.tf`.
+
+### 6. Let the service start the job
+
+Below the new resource, after an empty line, add:
+
+```hcl
+# The service starts executions of the runner job.
 resource "google_cloud_run_v2_job_iam_member" "agent_factory_runs_runner" {
   project  = var.project_id
-  location = <REGION_EXPRESSION>
-  name     = <JOB_NAME_EXPRESSION>
-  role     = "roles/run.invoker"
+  location = var.region
+  name     = google_cloud_run_v2_job.agent_factory_runner.name
+  role     = "roles/run.jobsExecutor"
   member   = "serviceAccount:${module.agent_factory.service_account_email}"
 }
 ```
 
-- `<REGION_EXPRESSION>`: the expression the job model block (or the job module) uses for the region or location, for example `var.region`. Find it; do not guess it.
-- `<JOB_NAME_EXPRESSION>`: an output of the job module that gives the job's name. Look in `terraform/modules/<JOB_MODULE>/outputs.tf`. If there is one (for example `job_name`), write `module.agent_factory_runner.<that output>`. If there is none, write `"agent-factory-runner"`.
+Compare it with **the permission model**: it must have the same arguments in the same style, with only `name` and `member` pointing at our job and our service.
 
-If `TERRAFORM_CODE_STANDARDS.md` says IAM is only given through a module's list of roles (like `iam_roles` in the service block): do not add this resource. Instead add this line to the service block's `iam_roles` list, and say so in your report:
-
-```hcl
-    "roles/run.invoker",           # Starts executions of the runner job
-```
-
-### 6. Format and check
+### 7. Format and check
 
 ```sh
 terraform -chdir=terraform fmt -recursive
 git status --short
 git diff --stat
-```
-
-Expected: one changed file, `terraform/agent_factory.tf`, with lines added and none removed from the service block.
-
-```sh
 git diff | grep "^-" | grep -v "^---"
 ```
 
-Expected: no output (nothing was removed). If the standards document moved a role into `iam_roles`, that file still shows only added lines.
+Expected: one changed file, `terraform/agent_factory.tf`. The last command prints nothing: no line was removed and the service block is untouched.
+
+```sh
+git diff --stat -- terraform/modules
+```
+
+Expected: no output.
 
 If `terraform validate` can run on this laptop (the repository's `GEMINI.md` says how), run it and put the output in your report. If it cannot, say so.
 
-### 7. Commit and push the branch
+### 8. Commit and push the branch
 
 ```sh
 git add terraform/agent_factory.tf
@@ -170,15 +229,19 @@ Use `<PRODUCT_NAME>` in place of "Agent Factory" in the commit message. Before t
 
 Tell Igor:
 
-1. The table of step 2 with your names filled in.
-2. The whole new `module "agent_factory_runner"` block and the IAM lines, as committed.
-3. The output of the `grep` in step 4.
-4. What you did about the image (step 3).
-5. The outputs of step 6.
+1. Everything you added to `terraform/agent_factory.tf`, as committed.
+2. The module's job resource as it was before you changed the copy, so the two can be compared.
+3. The output of the `grep` in step 3 and of the `grep` in step 4.
+4. What you did about secrets (step 4), and which of the three cases it was.
+5. The outputs of step 7.
 6. Anything where the standards documents won over this file.
 
 Then stop.
 
 ## For Igor: after the merge
 
-When the merge request is applied, check in the cloud console that the job `agent-factory-runner` exists, with 2 CPUs, 4 GiB, a task timeout of 4 hours, 0 retries, and the service's service account. Running it by hand once is safe: with nothing in the queue it logs `worker started` with `"mode":"once"`, then `queue empty`, and ends successfully within a minute. That run also proves the job reaches the database.
+In the merge request's plan, expect exactly two resources to add (the job and the IAM member) and nothing to change or destroy.
+
+When it is applied, check in the cloud console that the job `agent-factory-runner` exists, with 2 CPUs, 4 GiB, a task timeout of 4 hours, 0 retries, the service's service account, and the Cloud SQL connection.
+
+Running it by hand only works after task 04, when the job has the real image. See the end of task 04.

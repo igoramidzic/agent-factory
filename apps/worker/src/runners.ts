@@ -21,7 +21,7 @@ export interface CloudRunJobOptions {
 /**
  * Starts one execution of a Cloud Run job, with nothing overridden: the job is
  * deployed with the runner's command, size and settings, and the caller needs only
- * `run.jobs.run` on it (roles/run.invoker).
+ * `run.jobs.run` on it (roles/run.jobsExecutor or roles/run.invoker).
  */
 export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher {
   const fetchImpl = options.fetch ?? globalThis.fetch;
@@ -46,7 +46,7 @@ export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher
     if (!response.ok) {
       const hint =
         response.status === 403
-          ? " The service account needs roles/run.invoker on the job."
+          ? " The service account needs roles/run.jobsExecutor (or roles/run.invoker) on the job."
           : response.status === 404
             ? " Check AF_RUNNER_CLOUD_RUN_JOB: project, region and job name."
             : "";
@@ -77,7 +77,9 @@ export function processLauncher(log: (line: string) => void): RunnerLauncher {
       });
       child.once("error", reject);
       child.once("spawn", () => resolve(`pid ${child.pid}`));
-      child.once("exit", (code, signal) => log(`runner pid ${child.pid} ended (${signal ?? code})`));
+      child.once("exit", (code, signal) =>
+        log(`runner pid ${child.pid} ended (${signal ?? code})`),
+      );
     });
 }
 
