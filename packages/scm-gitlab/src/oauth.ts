@@ -46,6 +46,7 @@ async function tokenRequest(
   try {
     response = await doFetch(endpoint, {
       method: "POST",
+      signal: AbortSignal.timeout(60_000),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/x-www-form-urlencoded",

@@ -179,6 +179,13 @@ export function findReviewUrl(pushOutput: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Operations on one mirror run one after another, by directory: every adapter in
+ * this process shares them. GitLab sign-in makes one adapter per person, all over
+ * the same mirrors, and two git commands at once in one repository fail on its locks.
+ */
+const mirrorQueues = new Map<string, Promise<unknown>>();
+
 export function createGitScm(options: GitScmOptions): ScmProvider {
   const binary = options.git ?? "git";
   const reposDir = join(options.dataDir, "repos");
@@ -190,8 +197,6 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     url: string;
     ready: boolean;
     fetchedAt: number;
-    /** Operations on one mirror run one after another. */
-    queue: Promise<unknown>;
   }
   const mirrors = new Map<string, Mirror>();
 
@@ -206,7 +211,6 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
         url,
         ready: false,
         fetchedAt: 0,
-        queue: Promise.resolve(),
       };
       mirrors.set(slug, entry);
     }
@@ -215,8 +219,11 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
 
   /** Run `work` once everything queued before it on this mirror is done. */
   function exclusive<T>(entry: Mirror, work: () => Promise<T>): Promise<T> {
-    const next = entry.queue.then(work, work);
-    entry.queue = next.catch(() => undefined);
+    const next = (mirrorQueues.get(entry.dir) ?? Promise.resolve()).then(work, work);
+    mirrorQueues.set(
+      entry.dir,
+      next.catch(() => undefined),
+    );
     return next;
   }
 

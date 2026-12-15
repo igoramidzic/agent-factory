@@ -262,3 +262,18 @@ describe("the git adapter", () => {
     await expect(provider.getRepo(path.join(root, "missing"))).rejects.toThrow(/git ls-remote/);
   });
 });
+
+describe("one mirror, two adapters", () => {
+  it("lets two adapters over the same data directory use a new mirror at once", async () => {
+    // One per person with GitLab sign-in: separate adapters, the same mirrors on disk.
+    const results = await Promise.allSettled(
+      [scm(), scm(), scm(), scm()].map((adapter) => adapter.getBranchHead(origin, "trunk")),
+    );
+    const head = await git(origin, "rev-parse", "HEAD");
+    expect(
+      results.map((result) =>
+        result.status === "fulfilled" ? result.value : String(result.reason),
+      ),
+    ).toEqual([head, head, head, head]);
+  });
+});

@@ -68,6 +68,8 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
       try {
         response = await doFetch(`${apiBase}${path}`, {
           method,
+          // A call GitLab never answers must not hold up the task, or the page, for good.
+          signal: AbortSignal.timeout(60_000),
           headers: {
             Accept: "application/json",
             // Bearer works for every kind of GitLab token; PRIVATE-TOKEN not for OAuth ones.
