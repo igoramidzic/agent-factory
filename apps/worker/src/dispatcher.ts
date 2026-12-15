@@ -9,14 +9,18 @@
  * finds the queue empty simply exits.
  */
 
-import { errorMessage, type TaskStore } from "@af/core";
+import { errorMessage, type RunnerRegistry, type TaskStore } from "@af/core";
 import type { WorkerLogger } from "./worker";
 
-/** Starts one runner. Resolves with a name for it, for the log, once it is on its way. */
-export type RunnerLauncher = () => Promise<string>;
+/**
+ * Starts one runner. Resolves once it is on its way, with the name it will report
+ * itself under; null when the platform did not say.
+ */
+export type RunnerLauncher = () => Promise<string | null>;
 
 export interface DispatcherOptions {
-  store: Pick<TaskStore, "queueSnapshot" | "recoverExpired" | "onTaskQueued" | "appendEvent">;
+  store: Pick<TaskStore, "queueSnapshot" | "recoverExpired" | "onTaskQueued" | "appendEvent"> &
+    Partial<Pick<RunnerRegistry, "runnerStarted">>;
   launch: RunnerLauncher;
   /** Runners at once: tasks running, plus runners started that have not taken a task yet. */
   maxRunners: number;
@@ -141,6 +145,11 @@ export class Dispatcher {
       try {
         const runner = await this.options.launch();
         this.launched.set(task.id, { queuedAt, until: Date.now() + startGraceMs, started: true });
+        if (runner) {
+          await store.runnerStarted?.(runner, task.id).catch((error: unknown) => {
+            log.warn({ runner, error: errorMessage(error) }, "could not note a runner's start");
+          });
+        }
         log.info({ taskId: task.id, runner, again: entry !== undefined }, "runner started");
         if (entry?.started) {
           await this.tell(

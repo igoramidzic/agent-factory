@@ -16,7 +16,7 @@ function oneLine(text: string): string {
 
 /** One task in progress: what it is, where it is, and the one thing happening now. */
 export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
-  const { activity, loading } = useTaskEvents(task.id);
+  const { activity, loading } = useTaskEvents(task.id, { poll: true });
   const working = task.status === "running";
   const elapsed = taskElapsedMs(task, now);
   const target = taskTarget(task);
@@ -31,7 +31,7 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
     task.status === "queued"
       ? "Waiting for a worker"
       : task.status === "awaiting_input"
-        ? "Waiting for your answer"
+        ? `Waiting for ${task.mine ? "your" : `${task.requester?.displayName ?? "someone"}'s`} answer`
         : activity.step
           ? `${STEP_LABEL[activity.step] ?? activity.step}${
               activity.step === "review" && round?.round !== undefined
@@ -50,7 +50,7 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
       size="sm"
       className={cn(
         "relative gap-3 px-(--card-spacing) transition-colors hover:bg-muted/40",
-        task.status === "awaiting_input" && "ring-warning/50",
+        task.status === "awaiting_input" && task.mine && "ring-warning/50",
       )}
     >
       <div className="flex items-center justify-between gap-3">
@@ -68,7 +68,10 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
         >
           {task.title}
         </Link>
-        <p className="truncate text-xs text-muted-foreground">{target ?? "Finding repository…"}</p>
+        <p className="truncate text-xs text-muted-foreground">
+          {!task.mine && `${task.requester?.displayName ?? "Someone"} · `}
+          {target ?? "Finding repository…"}
+        </p>
       </div>
       <Pipeline task={task} compact />
       <div className="grid gap-0.5 text-xs">

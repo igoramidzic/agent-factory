@@ -247,7 +247,7 @@ pnpm admin token revoke <email>
 
 **Disconnect and reconnect.** No client holds task state. Kill the terminal, open another one, and `af list` shows every task you own with its status; `af status <id>` shows a pending question; `af watch <id>` replays the recent history and resumes the live stream, and `af resume <id>` does the same and lets you keep talking. The stream is resumable by event sequence number (`?after=` or `Last-Event-ID`).
 
-**Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist.
+**Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist. With `AF_TASKS_VISIBLE_TO=everyone`, everyone signed in can look at every task and container, including the code in a task's activity, whatever repositories they may use themselves. Only the person who asked for a task can answer, steer, cancel or delete it (others get 403), admins included. `GET /v1/tasks?scope=everyone` lists them all; without `scope` it is one's own.
 
 ## Using it from another agent (MCP)
 
@@ -295,6 +295,8 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_SANDBOX_IMAGE`                                                        | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                                                                         |
 | `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS`              | `bridge`, `3g`, `2`                             | Sandbox limits. The network setting is for containers only.                                                                                                      |
 | `AF_WORKER_MODE`, `AF_RUNNER`, `AF_RUNNER_CLOUD_RUN_JOB`, `AF_RUNNER_MAX` | `run`, `cloud-run-job`, none, `4`               | Where tasks run: in this worker, or each on a runner the worker starts and that exits when done. See [docs/runners.md](docs/runners.md).                         |
+| `AF_RUNNER_API`, `AF_STORE_URL`, `AF_RUNNER_TOKEN`                        | `false`, none, none                             | Runners that ask the service instead of a database. See [docs/runners.md](docs/runners.md#without-a-shared-database).                                            |
+| `AF_TASKS_VISIBLE_TO`                                                     | `requester`                                     | `everyone`: all signed-in people can look at all tasks. Only a task's requester can change it.                                                                   |
 | `AF_WORKER_CONCURRENCY`                                                   | `2`                                             | Tasks one worker runs at once.                                                                                                                                   |
 | `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`                       | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                                                                    |
 | `AF_MAX_REVIEW_ROUNDS`                                                    | `3`                                             | Review rounds before disagreements go to the requester.                                                                                                          |
@@ -332,7 +334,7 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 `apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
 
-**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured ([sign-in](docs/sign-in/README.md)), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
+**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured ([sign-in](docs/sign-in/README.md)), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created, unless `AF_TASKS_VISIBLE_TO=everyone`. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
 **Locally**, next to a running API:
 
@@ -365,7 +367,7 @@ The order of precedence is: `setup`/`verify` in the catalog, then this file, the
 - The clone credential is passed only in the environment of the single `git clone` command, not written to the container's git config. Git hooks are disabled in the workspace.
 - The verification plan comes from the base commit, and the pipeline runs the checks itself rather than trusting the agent's account of them.
 - Sandboxes are ephemeral: one container per run, destroyed when the run ends or waits on a human.
-- Users see and control only their own tasks. TLA membership decides which repositories a user can target.
+- Users control only their own tasks, and see only those unless `AF_TASKS_VISIBLE_TO=everyone`. TLA membership decides which repositories a user can target.
 - API tokens are shown once and stored as SHA-256 hashes.
 
 Container isolation is weaker than a microVM.

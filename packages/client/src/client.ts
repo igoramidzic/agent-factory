@@ -10,6 +10,7 @@ import {
   listTasksResponseSchema,
   meResponseSchema,
   gitlabStatusSchema,
+  runnersResponseSchema,
   sandboxesResponseSchema,
   taskDetailSchema,
   type CatalogResponse,
@@ -20,6 +21,7 @@ import {
   type MeResponse,
   type ReplyRequest,
   type GitLabStatusResponse,
+  type RunnersResponse,
   type SandboxesResponse,
   type SendMessageRequest,
   type TaskDetailDto,
@@ -44,6 +46,8 @@ export interface StreamTuning {
 }
 
 export interface ListTasksOptions {
+  /** `everyone`: other people's tasks too, where the server shows them. Default: `mine`. */
+  scope?: "mine" | "everyone" | undefined;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
@@ -79,6 +83,8 @@ export interface AgentFactoryClient {
   gitlabStatus(opts?: { search?: string }): Promise<GitLabStatusResponse>;
   /** Adds a GitLab project to the repositories tasks can use, or takes it out. */
   setGitLabRepo(slug: string, added: boolean): Promise<void>;
+  /** The machines tasks run on, where each task has its own. */
+  listRunners(): Promise<RunnersResponse>;
   /** The factory's sandbox containers on the machine it runs on. */
   listSandboxes(): Promise<SandboxesResponse>;
   /** Kills a sandbox container; a task still running in it is cancelled. */
@@ -247,6 +253,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           status: typeof opts.status === "string" ? opts.status : opts.status?.join(","),
           limit: opts.limit,
           before: opts.before,
+          scope: opts.scope,
         },
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
@@ -268,6 +275,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         body: { slug, added },
       });
     },
+    listRunners: () => request("GET", ROUTES.runners, runnersResponseSchema),
     listSandboxes: () => request("GET", ROUTES.sandboxes, sandboxesResponseSchema),
     removeSandbox: async (sandboxId) => {
       await request("DELETE", ROUTES.sandbox(sandboxId), z.object({ ok: z.literal(true) }));

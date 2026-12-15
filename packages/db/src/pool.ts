@@ -37,7 +37,7 @@ const TOKEN_URL =
  * NODE_USE_ENV_PROXY say about `fetch` and the default agents.
  */
 const direct = new http.Agent();
-const metadataFetch: typeof globalThis.fetch = (input) =>
+export const metadataFetch: typeof globalThis.fetch = (input) =>
   new Promise((resolve, reject) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const request = http.get(

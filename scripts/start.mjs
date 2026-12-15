@@ -282,14 +282,24 @@ const mode = env.AF_WORKER_MODE ?? "run";
 if (runner) {
   // The image may turn the embedded database on for the service. A runner is
   // another machine: it can only use the database the settings name.
-  if (isOn(env.AF_DB_EMBEDDED)) {
+  if (env.AF_STORE_URL) {
+    console.log(
+      "[start] AF_STORE_URL is set: this runner uses no database. It asks the service at that address for everything.",
+    );
+  } else if (isOn(env.AF_DB_EMBEDDED)) {
     console.log(
       "[start] AF_DB_EMBEDDED is ignored by a runner: it uses DATABASE_URL or the AF_DB_* settings, which must name the database the service uses.",
     );
   }
-} else if (isOn(env.AF_DB_EMBEDDED) && mode !== "run") {
+} else if (
+  isOn(env.AF_DB_EMBEDDED) &&
+  mode !== "run" &&
+  // Runners that reach this database all the same: through the service's API, or
+  // because they are processes in this container.
+  !(mode === "dispatch" && (isOn(env.AF_RUNNER_API) || env.AF_RUNNER === "process"))
+) {
   console.error(
-    `[start] AF_WORKER_MODE=${mode} cannot be used with AF_DB_EMBEDDED: runners are other machines and cannot reach a database inside this container. Set AF_DB_EMBEDDED=false and give the service and the runners the same database.`,
+    `[start] AF_WORKER_MODE=${mode} cannot be used with AF_DB_EMBEDDED: runners are other machines and cannot reach a database inside this container. Either set AF_RUNNER_API=true here and AF_STORE_URL on the runners, which then ask this service for everything, or set AF_DB_EMBEDDED=false and give the service and the runners the same database.`,
   );
   process.exit(2);
 } else if (isOn(env.AF_DB_EMBEDDED)) {

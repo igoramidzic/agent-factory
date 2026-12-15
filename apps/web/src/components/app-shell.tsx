@@ -40,7 +40,10 @@ const NAV: NavItem[] = [
   { to: "/", label: "Agents", icon: BotIcon },
   { to: "/tasks", label: "Tasks", icon: ListIcon },
 ];
-/** Shown where the factory's sandboxes are containers the API can see: a local factory. */
+/**
+ * Shown where there are containers to see: a local factory's sandboxes, or the jobs a
+ * deployed one starts for its tasks.
+ */
 const CONTAINERS: NavItem = { to: "/containers", label: "Containers", icon: ContainerIcon };
 
 /** Raised and underlined for the current page; muted for the rest. */

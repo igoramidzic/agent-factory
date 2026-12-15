@@ -2,11 +2,25 @@ import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { userInfo } from "node:os";
 import { resolve } from "node:path";
-import { loadDotEnv, loadEnv, projectRoot, resolveConfigPath } from "@af/core";
-import { PgStore, createPool, poolOptions, migrate, resolveSecretKey } from "@af/db";
+import {
+  createMachineMonitor,
+  loadDotEnv,
+  loadEnv,
+  projectRoot,
+  resolveConfigPath,
+} from "@af/core";
+import {
+  PgStore,
+  appliedMigrations,
+  createPool,
+  gcpServiceAccountEmail,
+  migrate,
+  poolOptions,
+  resolveSecretKey,
+} from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { readGitIdentity } from "@af/scm-git";
-import { createGitLabDirectory } from "@af/scm-gitlab";
+import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
@@ -14,6 +28,8 @@ import { syncCatalogFile } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
+import type { RunnerApiOptions } from "./runner-api";
+import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
 import { createWebApp } from "./web";
 
@@ -84,6 +100,37 @@ if (env.AF_GITLAB_OAUTH_CLIENT_ID && !env.AF_GITLAB_SIGNIN) {
   throw new Error("AF_GITLAB_OAUTH_CLIENT_ID needs AF_GITLAB_SIGNIN=true.");
 }
 
+// Runners that cannot reach this database ask for everything here.
+let runners: RunnerApiOptions | undefined;
+if (env.AF_RUNNER_API) {
+  const { AF_RUNNER_SERVICE_ACCOUNT: account } = env;
+  runners = {
+    auth: env.AF_RUNNER_TOKEN
+      ? createSecretRunnerAuth(env.AF_RUNNER_TOKEN)
+      : createGoogleRunnerAuth({
+          account: account ? () => Promise.resolve(account) : () => gcpServiceAccountEmail(),
+        }),
+    migrations: () => appliedMigrations(pool),
+    ...(env.AF_GITLAB_SIGNIN && {
+      gitlabToken: async (userId: string) => {
+        const { key } = await resolveSecretKey(pool, env.AF_SECRET_KEY);
+        return currentGitLabToken({
+          store,
+          secrets: createSecretBox(key),
+          userId,
+          oauth: env.AF_GITLAB_OAUTH_CLIENT_ID
+            ? { url: env.AF_SCM_GITLAB_URL, clientId: env.AF_GITLAB_OAUTH_CLIENT_ID }
+            : undefined,
+          // A task can run for long, and is given its token once, at the start.
+          minValidMs: 100 * 60_000,
+          onRefreshError: (error) =>
+            app.log.warn({ err: error }, "could not refresh a requester's GitLab token"),
+        });
+      },
+    }),
+  };
+}
+
 const app = await buildApp({
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
@@ -136,8 +183,25 @@ const app = await buildApp({
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),
+  ...(runners && { runners }),
+  tasksVisibleToEveryone: env.AF_TASKS_VISIBLE_TO === "everyone",
+  ...(env.AF_WORKER_MODE === "dispatch" && {
+    dispatch: {
+      max: env.AF_RUNNER_MAX,
+      startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
+      usage: createMachineMonitor({ minMs: 3000 }),
+    },
+  }),
   logLevel: env.LOG_LEVEL,
 });
+// Not waited for, and no reason to stop: it is tried again with the first runner.
+runners?.auth.prepare().then(
+  (accepts) => app.log.info({ accepts }, "runner API ready"),
+  (error: unknown) =>
+    app.log.error(
+      `The runner API cannot check runners yet: ${error instanceof Error ? error.message : String(error)}`,
+    ),
+);
 
 const syncCatalog = async (): Promise<void> => {
   const synced = await syncCatalogFile(pool, env);

@@ -56,8 +56,17 @@ export const taskResultSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("no_changes"), reason: z.string() }),
 ]);
 
+/** Whose task it is. Defaults for a server from before tasks could be seen by others. */
+const ownerFields = {
+  /** Who asked for it. */
+  requester: z.object({ displayName: z.string() }).nullable().default(null),
+  /** It is the caller's: only then can they answer, steer, cancel or delete it. */
+  mine: z.boolean().default(true),
+};
+
 export const taskSchema = z.object({
   id: z.string(),
+  ...ownerFields,
   title: z.string(),
   prompt: z.string(),
   status: z.enum(TASK_STATUSES),
@@ -84,6 +93,8 @@ export const taskDetailSchema = taskSchema.extend({
 export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 
 export const listTasksQuerySchema = z.object({
+  /** `everyone`: other people's too, where the server shows them (`seesAllTasks`). */
+  scope: z.enum(["mine", "everyone"]).default("mine"),
   status: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
@@ -142,6 +153,8 @@ export const meResponseSchema = z.object({
     displayName: z.string(),
     isAdmin: z.boolean(),
   }),
+  /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
+  seesAllTasks: z.boolean().default(false),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 
@@ -173,7 +186,14 @@ export const sandboxSchema = z.object({
   status: z.string(),
   createdAt: z.string().nullable(),
   /** The task it serves, when the caller may see that task. */
-  task: z.object({ id: z.string(), title: z.string(), status: taskSchema.shape.status }).nullable(),
+  task: z
+    .object({
+      id: z.string(),
+      title: z.string(),
+      status: taskSchema.shape.status,
+      mine: ownerFields.mine,
+    })
+    .nullable(),
   /** Null when the runtime could not say. */
   cpuPercent: z.number().nullable(),
   memUsedMb: z.number().nullable(),
@@ -187,6 +207,57 @@ export const sandboxesResponseSchema = z.object({
   sandboxes: z.array(sandboxSchema),
 });
 export type SandboxesResponse = z.infer<typeof sandboxesResponseSchema>;
+
+const usageFields = {
+  cpus: z.number().nullable(),
+  /** Share of all its CPUs in use, 0-100. */
+  cpuPercent: z.number().nullable(),
+  memUsedMb: z.number().nullable(),
+  memLimitMb: z.number().nullable(),
+};
+
+/** A machine that was started to work on a task: on Cloud Run, one execution of the job. */
+export const runnerSchema = z.object({
+  id: z.string(),
+  /**
+   * `starting`: asked for, not heard from yet. `running`. `ended`: it left by itself.
+   * `lost`: it stopped reporting without saying goodbye. `missing`: it never reported.
+   */
+  state: z.enum(["starting", "running", "ended", "lost", "missing"]),
+  /** The task it works on, worked on or is meant for, when the caller may see it. */
+  task: z
+    .object({
+      id: z.string(),
+      title: z.string(),
+      status: taskSchema.shape.status,
+      phase: taskSchema.shape.phase,
+      /** What is being done for it right now: the pipeline's step, and the agent's last action. */
+      step: z.string().nullable(),
+      tool: z.string().nullable(),
+      ...ownerFields,
+    })
+    .nullable(),
+  /** There is a task, and the caller may not see it. */
+  othersTask: z.boolean(),
+  startedAt: z.string(),
+  seenAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  ...usageFields,
+  memPeakMb: z.number().nullable(),
+});
+export type RunnerDto = z.infer<typeof runnerSchema>;
+
+export const runnersResponseSchema = z.object({
+  /** Runners the factory lets work at once. */
+  max: z.number(),
+  /** Everyone's tasks that wait for a runner. */
+  queued: z.number(),
+  /** The container with the API, the web app and the dispatcher. */
+  service: z.object(usageFields),
+  /** Newest first: all that are up, and the last ones that ended. */
+  runners: z.array(runnerSchema),
+});
+export type RunnersResponse = z.infer<typeof runnersResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // GitLab on a local factory: what the token can reach, and which of it is in use
@@ -332,6 +403,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    sandboxes are not containers the API can see
  *   DELETE /sandboxes/:id         -> { ok: true }         kills the container; a task still
  *                                    running in it is cancelled
+ *   GET  /runners                 -> RunnersResponse      the machines tasks run on, everyone's. 404
+ *                                    where tasks have none of their own (AF_WORKER_MODE=dispatch)
  *   GET  /gitlab                  -> GitLabStatusResponse query: search. Whether the GitLab
  *                                    token works, whose it is, and the projects it can reach.
  *                                    404 where the factory is not a local one.
@@ -365,6 +438,7 @@ export const ROUTES = {
   authLogout: "/auth/logout",
   gitlab: "/gitlab",
   gitlabRepos: "/gitlab/repos",
+  runners: "/runners",
   sandboxes: "/sandboxes",
   sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;

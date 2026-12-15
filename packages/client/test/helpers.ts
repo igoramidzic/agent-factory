@@ -47,6 +47,8 @@ export function task(overrides: Record<string, unknown> = {}) {
   return {
     id: "11111111-1111-1111-1111-111111111111",
     title: "Add a thing",
+    requester: { displayName: "Ada" },
+    mine: true,
     prompt: "add a thing",
     status: "running",
     phase: "implement",

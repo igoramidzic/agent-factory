@@ -12,6 +12,8 @@ export function makeTask(overrides: Partial<TaskDetailDto> = {}): TaskDetailDto 
   return {
     id: "aaaaaaaa-1111-4111-8111-111111111111",
     title: "Add retry to ledger client",
+    requester: { displayName: "Ada" },
+    mine: true,
     prompt: "add retry",
     status: "running",
     phase: "implement",

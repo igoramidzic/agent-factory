@@ -4,6 +4,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { gcpAccessToken } from "@af/db";
 import type { Env } from "@af/core";
@@ -58,11 +59,11 @@ export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher
       // A long-running operation; its metadata is the execution being created.
       const body = JSON.parse(text) as { name?: unknown; metadata?: { name?: unknown } };
       const execution = body.metadata?.name ?? body.name;
-      if (typeof execution === "string" && execution) return execution.split("/").pop() ?? "";
+      if (typeof execution === "string" && execution) return execution.split("/").pop() || null;
     } catch {
       // Started all the same.
     }
-    return "execution";
+    return null;
   };
 }
 
@@ -71,15 +72,14 @@ export function processLauncher(log: (line: string) => void): RunnerLauncher {
   const main = fileURLToPath(new URL("./main.ts", import.meta.url));
   return () =>
     new Promise((resolve, reject) => {
+      const id = `process-${randomBytes(3).toString("hex")}`;
       const child = spawn(process.execPath, ["--import", "tsx", main], {
-        env: { ...process.env, AF_WORKER_MODE: "once" },
+        env: { ...process.env, AF_WORKER_MODE: "once", AF_RUNNER_ID: id },
         stdio: "inherit",
       });
       child.once("error", reject);
-      child.once("spawn", () => resolve(`pid ${child.pid}`));
-      child.once("exit", (code, signal) =>
-        log(`runner pid ${child.pid} ended (${signal ?? code})`),
-      );
+      child.once("spawn", () => resolve(id));
+      child.once("exit", (code, signal) => log(`runner ${id} ended (${signal ?? code})`));
     });
 }
 

@@ -110,6 +110,8 @@ export interface NewTask {
 }
 
 export interface TaskListFilter {
+  /** Everyone's tasks, not only this user's. */
+  everyone?: boolean;
   statuses?: TaskStatus[];
   limit: number;
   /** Return tasks created strictly before this instant (keyset pagination). */

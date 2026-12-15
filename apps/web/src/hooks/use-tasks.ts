@@ -10,12 +10,12 @@ export function isActive(task: Pick<TaskDto, "status">): boolean {
 
 const REFRESH_MS = 5000;
 
-/** The newest tasks, kept fresh: what the floor shows. */
+/** The newest tasks, everyone's where they can be seen, kept fresh: what the floor shows. */
 export function useRecentTasks() {
   const { client } = useSession();
   return useQuery({
     queryKey: ["tasks", "recent"],
-    queryFn: () => client.listTasks({ limit: 100 }),
+    queryFn: () => client.listTasks({ limit: 100, scope: "everyone" }),
     refetchInterval: REFRESH_MS,
     select: (data) => data.tasks,
   });
@@ -24,13 +24,14 @@ export function useRecentTasks() {
 const PAGE_SIZE = 50;
 
 /** Every task, a page at a time, newest first. */
-export function useAllTasks(statuses: readonly string[]) {
+export function useAllTasks(statuses: readonly string[], scope: "mine" | "everyone") {
   const { client } = useSession();
   return useInfiniteQuery({
-    queryKey: ["tasks", "all", statuses.join(",")],
+    queryKey: ["tasks", "all", scope, statuses.join(",")],
     queryFn: ({ pageParam }) =>
       client.listTasks({
         limit: PAGE_SIZE,
+        scope,
         ...(statuses.length > 0 && { status: statuses }),
         ...(pageParam && { before: pageParam }),
       }),

@@ -20,6 +20,14 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
     cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
     deleteTask: vi.fn(() => Promise.resolve()),
+    listRunners: vi.fn(() =>
+      Promise.resolve({
+        max: 1,
+        queued: 0,
+        service: { cpus: 1, cpuPercent: null, memUsedMb: 1, memLimitMb: 2 },
+        runners: [],
+      }),
+    ),
     listSandboxes: vi.fn(() => Promise.resolve({ runtime: "podman", sandboxes: [] })),
     removeSandbox: vi.fn(() => Promise.resolve()),
     gitlabStatus: vi.fn(),

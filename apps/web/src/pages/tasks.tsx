@@ -22,6 +22,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNow } from "@/hooks/use-now";
 import { ACTIVE_STATUSES, useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage, formatAge, taskTarget } from "@/lib/format";
+import { useSession } from "@/lib/session";
 
 const FILTERS: Record<string, { label: string; statuses: readonly string[] }> = {
   all: { label: "All", statuses: [] },
@@ -78,7 +79,10 @@ function Result({ task }: { task: TaskDto }) {
 export function TasksPage() {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const query = useAllTasks(FILTERS[filter]!.statuses);
+  const { seesAllTasks } = useSession();
+  const [scope, setScope] = useState<"mine" | "everyone">("everyone");
+  // What needs "you" is only ever one's own.
+  const query = useAllTasks(FILTERS[filter]!.statuses, filter === "input" ? "mine" : scope);
   const navigate = useNavigate();
   const now = useNow(10_000);
 
@@ -95,9 +99,15 @@ export function TasksPage() {
     const needle = search.trim().toLowerCase();
     if (!needle) return loaded;
     return loaded.filter((task) =>
-      [task.title, task.prompt, task.repo, task.tla, task.repoSlug, task.id].some((field) =>
-        field?.toLowerCase().includes(needle),
-      ),
+      [
+        task.title,
+        task.prompt,
+        task.repo,
+        task.tla,
+        task.repoSlug,
+        task.id,
+        task.requester?.displayName,
+      ].some((field) => field?.toLowerCase().includes(needle)),
     );
   }, [query.data, search]);
 
@@ -106,15 +116,32 @@ export function TasksPage() {
       <PageHeader
         title="Tasks"
         actions={
-          <div className="relative w-full sm:w-56">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label="Search tasks"
-              placeholder="Search…"
-              className="pl-8"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            {seesAllTasks && (
+              <div role="group" aria-label="Whose tasks" className="flex shrink-0">
+                {(["everyone", "mine"] as const).map((value) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={scope === value ? "default" : "outline"}
+                    aria-pressed={scope === value}
+                    onClick={() => setScope(value)}
+                  >
+                    {value === "everyone" ? "Everyone" : "Mine"}
+                  </Button>
+                ))}
+              </div>
+            )}
+            <div className="relative w-full sm:w-56">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                aria-label="Search tasks"
+                placeholder="Search…"
+                className="pl-8"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
           </div>
         }
       />
@@ -179,6 +206,7 @@ export function TasksPage() {
                   <TableCell className="w-full max-w-0 py-2.5 pl-4">
                     <span className="block truncate font-medium">{task.title}</span>
                     <span className="block truncate text-muted-foreground">
+                      {!task.mine && `${task.requester?.displayName ?? "Someone"} · `}
                       {taskTarget(task) ?? "—"}
                     </span>
                   </TableCell>

@@ -4,7 +4,7 @@ Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules ap
 
 ## Goal
 
-The newest upstream files are in `<GITLAB_FOLDER>` on `igor-dev` and deployed. They contain the dispatcher and the runner, switched off: the service behaves exactly as before, because `AF_WORKER_MODE` is not set anywhere yet.
+The newest upstream files are in `<GITLAB_FOLDER>` on `igor-dev` and deployed. They contain the dispatcher and the runner, switched off: the service behaves exactly as before, because `AF_WORKER_MODE` is not set anywhere yet. (If task 05 or 07 is already done, it is set in Terraform: then expect `"mode":"dispatch"` below instead of `"mode":"run"`.)
 
 ## Steps
 
@@ -16,7 +16,9 @@ Do [sign-in task 02](../sign-in/02-bring-in-the-code.md), all its steps, with th
 - Skip its step 9 (signing in with a token). Do step 2 of this file instead.
 - Skip its step 10 until the end of this file.
 
-Files you can expect to be new or changed in that merge: `apps/worker/src/dispatcher.ts`, `apps/worker/src/runners.ts`, `apps/worker/src/main.ts`, `apps/worker/src/worker.ts`, `scripts/start.mjs`, `packages/core/src/config.ts`, `packages/core/src/ports/store.ts`, `packages/db/src/store.ts`, `packages/db/src/pool.ts`, `packages/db/src/migrate.ts`, `packages/db/src/index.ts`, tests, and `docs/`. None of them contains the product name, so none should conflict. If one does, follow that task's step 5 as written.
+Files you can expect to be new or changed in that merge: many under `apps/api`, `apps/web/src`, `apps/worker`, `packages/client`, `packages/core` and `packages/db` (with a new `packages/db/migrations/0006_runners.sql`), `scripts/start.mjs`, `README.md`, `.env.example`, tests and `docs/`. Not `Dockerfile`, `.gitlab-ci.yml` or `pnpm-lock.yaml`: if one of those three is in conflict, STOP. A conflict in `README.md` or under `apps/web/src` can come from the company's name for the product: follow that task's step 5 as written.
+
+This task can be done again whenever there is newer upstream code. If task 04 is done, also check in its step 8 that `start_runner_pipeline` is green: it puts the same image on the job.
 
 ### 2. Check the new code is there and nothing was switched on
 
@@ -33,6 +35,8 @@ Ask Igor for the service's logs since the deploy. Find the line that contains `w
 
 - It contains `"mode":"run"`: correct. The service runs tasks itself, as before.
 - It contains another mode, or there is no such line: STOP and give Igor the lines around it.
+
+Find also the line `applied migrations`. With the upstream code of 2026-12-15 or later, its list has `0006_runners`.
 
 Ask Igor to start one small task in the web app and to tell you whether it finished as it did before.
 

@@ -14,6 +14,9 @@ import {
   type NewTask,
   type QueueSnapshot,
   type Repo,
+  type RunnerRecord,
+  type RunnerRegistry,
+  type RunnerReport,
   type ScmAccount,
   type Task,
   type TaskEvent,
@@ -93,7 +96,7 @@ function pgCode(error: unknown): string | undefined {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export class PgStore implements TaskStore, DirectoryStore, AccountStore {
+export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerRegistry {
   private readonly listener: ChannelListener;
   private readonly queueListeners = new Set<() => void>();
 
@@ -379,8 +382,12 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
   }
 
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<Task[]> {
-    const values: unknown[] = [userId];
-    const where = ["requester_id = $1"];
+    const values: unknown[] = [];
+    const where = ["true"];
+    if (!filter.everyone) {
+      values.push(userId);
+      where.push(`requester_id = $${values.length}`);
+    }
     if (filter.statuses && filter.statuses.length > 0) {
       values.push(filter.statuses);
       where.push(`status = ANY($${values.length}::text[])`);
@@ -896,6 +903,106 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore {
     );
     return Number(rows[0]!.count);
   }
+
+  // ---- RunnerRegistry -----------------------------------------------------
+
+  async runnerStarted(id: string, taskId: string): Promise<void> {
+    // The runner may have reported before its start was written down.
+    await this.pool.query(
+      `INSERT INTO runners (id, task_id) VALUES ($1, $2)
+       ON CONFLICT (id) DO UPDATE SET task_id = COALESCE(runners.task_id, EXCLUDED.task_id)`,
+      [id, taskId],
+    );
+    await this.pool.query("DELETE FROM runners WHERE started_at < now() - interval '7 days'");
+  }
+
+  async reportRunner({ id, taskId, startedAt, usage, ended }: RunnerReport): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO runners (id, task_id, started_at, seen_at, ended_at,
+                            cpus, cpu_percent, mem_used_mb, mem_limit_mb, mem_peak_mb)
+       VALUES ($1, $2, $3, now(), CASE WHEN $4 THEN now() END, $5, $6, $7, $8, $7)
+       ON CONFLICT (id) DO UPDATE SET
+         task_id = COALESCE(EXCLUDED.task_id, runners.task_id),
+         seen_at = EXCLUDED.seen_at,
+         ended_at = COALESCE(runners.ended_at, EXCLUDED.ended_at),
+         cpus = EXCLUDED.cpus,
+         cpu_percent = EXCLUDED.cpu_percent,
+         mem_used_mb = EXCLUDED.mem_used_mb,
+         mem_limit_mb = EXCLUDED.mem_limit_mb,
+         mem_peak_mb = GREATEST(runners.mem_peak_mb, EXCLUDED.mem_peak_mb)`,
+      [
+        id,
+        taskId,
+        startedAt,
+        ended,
+        usage.cpus,
+        usage.cpuPercent,
+        usage.memUsedMb,
+        usage.memLimitMb,
+      ],
+    );
+  }
+
+  async listRunners(): Promise<RunnerRecord[]> {
+    const { rows } = await this.pool.query<RunnerRow>(
+      `(SELECT * FROM runners WHERE ended_at IS NULL AND started_at > now() - interval '1 day'
+        ORDER BY started_at DESC LIMIT 100)
+       UNION ALL
+       (SELECT * FROM runners WHERE ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 20)
+       ORDER BY started_at DESC`,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      taskId: row.task_id,
+      startedAt: row.started_at,
+      seenAt: row.seen_at,
+      endedAt: row.ended_at,
+      cpus: row.cpus,
+      cpuPercent: row.cpu_percent,
+      memUsedMb: row.mem_used_mb,
+      memLimitMb: row.mem_limit_mb,
+      memPeakMb: row.mem_peak_mb,
+    }));
+  }
+
+  async currentWork(taskId: string): Promise<{ step: string | null; tool: string | null }> {
+    const { rows } = await this.pool.query<EventRow>(
+      `SELECT DISTINCT ON (type) * FROM task_events
+       WHERE task_id = $1 AND type IN ('step.started', 'agent.tool')
+         AND payload->>'phase' IS DISTINCT FROM 'finished'
+       ORDER BY type, seq DESC`,
+      [taskId],
+    );
+    const events = rows.map(mapEvent);
+    const step = events.find((event) => event.type === "step.started");
+    const tool = events.find((event) => event.type === "agent.tool");
+    const { step: name } = step?.payload ?? {};
+    const { tool: called, summary } = tool?.payload ?? {};
+    // A tool from before the step began says nothing about now.
+    const current = tool && tool.seq > (step?.seq ?? 0) && typeof called === "string";
+    return {
+      step: typeof name === "string" ? name : null,
+      tool: current
+        ? `${called} ${typeof summary === "string" ? summary : ""}`
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 200)
+        : null,
+    };
+  }
+}
+
+interface RunnerRow {
+  id: string;
+  task_id: string | null;
+  started_at: Date;
+  seen_at: Date | null;
+  ended_at: Date | null;
+  cpus: number | null;
+  cpu_percent: number | null;
+  mem_used_mb: number | null;
+  mem_limit_mb: number | null;
+  mem_peak_mb: number | null;
 }
 
 interface ScmAccountRow {

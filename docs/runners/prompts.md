@@ -4,6 +4,8 @@ For Igor: the messages to paste into a new agent session, one per session, in th
 
 The order is: tasks 02 and 03 here; then tasks 01 to 04 of the [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) repository, with the prompts in its `docs/prompts.md`; then tasks 04 and 05 here.
 
+**Where things stand (2026-12-15):** tasks 02 to 04 are done, and the Cloud SQL permission is not there yet. Next, one session each: `02-bring-in-the-code.md` again and a deploy, then `06-connect-the-job.md`, then `07-turn-it-on-with-the-service.md`. `09-everyone-sees-tasks.md` any time after the first. `08-move-to-cloud-sql.md` when the permission is there. Not task 05.
+
 ## The values block
 
 Put this at the end of every prompt, with the brackets filled in:
@@ -20,7 +22,7 @@ Values:
 - <JOB_MODULE> is cloud_run_job
 - <SERVICE_MODULE> is cloud_run_service
 - <JOB_MODEL_FILE> is terraform/autoreview.tf
-- <APP_ADDRESS> is [the address of the web app]
+- <APP_ADDRESS> is [the address of the web app with its path: https://, the host, /agent-factory, and no / at the end]
 ```
 
 ## The start of every task prompt
@@ -29,7 +31,7 @@ Values:
 In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank <UPSTREAM_REPO_URL> agent-factory-upstream`. Read `agent-factory-upstream/docs/cloud-run/README.md` and `agent-factory-upstream/docs/runners/README.md` completely. Then do `agent-factory-upstream/docs/runners/[TASK FILE]` and nothing else. Never edit, commit or push in `agent-factory-upstream`. Follow the task's steps exactly, in order. Stop at the end and give me the report it asks for.
 ```
 
-`[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md` or `05-turn-it-on.md`. They need nothing more than this and the values block; task 04 has one addition below.
+`[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md`, `05-turn-it-on.md`, `06-connect-the-job.md`, `07-turn-it-on-with-the-service.md`, `08-move-to-cloud-sql.md` or `09-everyone-sees-tasks.md`. They need nothing more than this and the values block; task 04 has one addition below.
 
 ## Give the job its final name (only if task 03 used another name)
 

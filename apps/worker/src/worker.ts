@@ -10,7 +10,7 @@ import {
   SHUTDOWN_REASON,
   errorMessage,
   type RunOutcome,
-  type TaskStore,
+  type RunnerStore,
 } from "@af/core";
 
 export { SHUTDOWN_REASON };
@@ -23,7 +23,7 @@ export interface WorkerLogger {
 }
 
 export interface WorkerOptions {
-  store: TaskStore;
+  store: RunnerStore;
   /** Runs the pipeline for one task until it finishes, waits on a human, or is aborted. */
   run(taskId: string, signal: AbortSignal): Promise<RunOutcome>;
   workerId: string;
@@ -58,6 +58,11 @@ export class Worker {
 
   get activeCount(): number {
     return this.active.size;
+  }
+
+  /** A task being worked on, if any. */
+  get currentTask(): string | null {
+    return this.active.keys().next().value ?? null;
   }
 
   async start(): Promise<void> {

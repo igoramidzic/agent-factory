@@ -40,16 +40,45 @@ Cancelling works as before: the runner sees the request at its next heartbeat.
 
 A runner also checks the database before it takes a task. The service owns the schema and applies migrations when it starts; a runner never does. If the database lacks a migration the runner's code has, the runner takes nothing and exits with 1, saying which: its image is newer than the service's, or it looks at another database. If the database has one the runner does not know, the runner's image is older: it says so in its log and works on, as an older service would.
 
+## Without a shared database
+
+A runner normally uses the service's database. While that database is inside the service's own container (`AF_DB_EMBEDDED`, see [cloud-run.md](cloud-run.md)), a runner cannot reach it. Then it can ask the service instead:
+
+```
+ service                                            runner
+ ├─ API ── /internal/runner ◄────── HTTPS ───────── └─ AF_STORE_URL=https://…/agent-factory
+ │            │  AF_RUNNER_API=true                    claims, reads, writes, reports
+ └─ PostgreSQL ◄                                       no database settings used
+```
+
+- **On the service:** `AF_RUNNER_API=true`. **On the runner:** `AF_STORE_URL`, the service's address with its path prefix. Nothing else in the pipeline knows the difference.
+- **Who may ask.** On Google Cloud the runner sends an identity token of its service account, made for this purpose only, and the service checks its signature and that the account is its own (or `AF_RUNNER_SERVICE_ACCOUNT`). Elsewhere, or where the service cannot reach Google's public keys: one secret of at least 24 characters in `AF_RUNNER_TOKEN` on both. People's API tokens are not accepted there, nor the other way round.
+- **What it may touch.** Only the task it claimed last, while it holds it. It gets the GitLab token of that task's requester, and nobody else's.
+- **When the network fails.** Calls are repeated for about half a minute, and a repeated write is done once. A runner that cannot reach the service for longer loses its task, which goes back in the queue.
+
+The database still lives and dies with the service's container. A restart empties it, and a runner working at that moment stops, because its task no longer exists. The service must stay at exactly one instance. To leave this arrangement, give both the same real database and remove the two settings, in any order: the runner API works with any database.
+
+## Watching them
+
+With `AF_WORKER_MODE=dispatch`, the web app has a **Containers** page: how many runners are up and how many may be, how many tasks wait, and for each runner its task, what it is doing right now, its CPU and memory, and how long it has been up. Below are the last ones that ended, with the most memory each used, which is what to size the job by. "Stop" cancels the runner's task; the runner then exits by itself.
+
+A runner reports every 5 seconds (into the `runners` table), read from its container's own accounting (cgroups), or the machine's where there is none. One that has been silent for 45 seconds is shown as no longer responding. Nothing decides anything by these reports: the queue and its leases do. `GET /v1/runners` has the same figures.
+
 ## Settings
 
-| Variable                  | Default                      | Meaning                                                                                                      |
-| ------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `AF_WORKER_MODE`          | `run`                        | `run`, `dispatch` or `once`, as above                                                                        |
-| `AF_RUNNER`               | `cloud-run-job`              | What a dispatcher starts. `process`: a `once` worker as a child process on the same machine, to try this out |
-| `AF_RUNNER_CLOUD_RUN_JOB` |                              | The job: `projects/<project>/locations/<region>/jobs/<name>`                                                 |
-| `AF_RUNNER_CLOUD_RUN_API` | `https://run.googleapis.com` | The Cloud Run Admin API, where the network reaches it at another address                                     |
-| `AF_RUNNER_MAX`           | `4`                          | Runners at once                                                                                              |
-| `AF_RUNNER_START_SECONDS` | `180`                        | How long a started runner is waited for                                                                      |
+| Variable                    | Default                      | Meaning                                                                                                      |
+| --------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `AF_WORKER_MODE`            | `run`                        | `run`, `dispatch` or `once`, as above                                                                        |
+| `AF_RUNNER`                 | `cloud-run-job`              | What a dispatcher starts. `process`: a `once` worker as a child process on the same machine, to try this out |
+| `AF_RUNNER_CLOUD_RUN_JOB`   |                              | The job: `projects/<project>/locations/<region>/jobs/<name>`                                                 |
+| `AF_RUNNER_CLOUD_RUN_API`   | `https://run.googleapis.com` | The Cloud Run Admin API, where the network reaches it at another address                                     |
+| `AF_RUNNER_MAX`             | `4`                          | Runners at once                                                                                              |
+| `AF_RUNNER_START_SECONDS`   | `180`                        | How long a started runner is waited for                                                                      |
+| `AF_RUNNER_API`             | `false`                      | On the service: answer runners that have no database                                                         |
+| `AF_STORE_URL`              |                              | On the runner: the service's address, path prefix included. It then uses no database                         |
+| `AF_RUNNER_TOKEN`           |                              | On both: a shared secret instead of Google identity tokens                                                   |
+| `AF_RUNNER_SERVICE_ACCOUNT` | the service's own            | On the service: the account runners run as, if it is another one                                             |
+| `AF_RUNNER_ID`              | the execution's name         | What a runner is called on the Containers page                                                               |
 
 ## On Cloud Run
 
@@ -67,7 +96,7 @@ A runner also checks the database before it takes a task. The service owns the s
 
 **The service** gets `AF_WORKER_MODE=dispatch` and `AF_RUNNER_CLOUD_RUN_JOB`, and its service account gets `roles/run.jobsExecutor` on the job (`roles/run.invoker` works too: the permission is `run.jobs.run`, and nothing is overridden per execution, so no more is needed). Then it can shrink: 1 CPU and 1 GiB hold the API and the dispatcher. It still needs its CPU always allocated and one instance: the dispatcher watches the queue between requests.
 
-**One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so `AF_DB_EMBEDDED` has to be off first; `scripts/start.mjs` refuses to start a dispatcher with it on.
+**One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so either `AF_DB_EMBEDDED` is off, or the runners ask the service ("Without a shared database" above). With neither, `scripts/start.mjs` refuses to start a dispatcher.
 
 **The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so every deploy must update both, the service first: it migrates the database. Where each application must have a repository and a pipeline of its own, the runner's pipeline should deploy the service's image rather than build one: [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) is that pipeline, started by the service's with the version to deploy.
 
@@ -93,7 +122,8 @@ So the fixed cost about halves, and tasks stop competing for one machine. Gettin
 - The Cloud Run call against a stand-in for the API: the request it sends and the errors it explains.
 - `node scripts/start.mjs runner` and a dispatcher with `AF_RUNNER=process` on macOS, with an empty queue: both start, the runner exits with 0, the dispatcher stops on `SIGTERM`.
 - `AF_START_ROLES=runner node scripts/start.mjs` on macOS against four databases: never migrated and one migration behind (it refuses, exit code 1), matching, and one ahead (it warns and works).
-- Not yet run: a whole task through a dispatcher and a runner, and anything on Cloud Run.
+- The image, as a service of 1 CPU and 1 GiB with its embedded database and separate runner containers that use `AF_STORE_URL`, with a stand-in for the Cloud Run API, a scripted agent and a shared secret: tasks from request to pushed branch, several at once, cancelling one in progress, a service restarted in the middle, a wrong token. The service used about 250 MB. The Containers page was checked against these.
+- Not yet run: anything on Cloud Run itself, a Google identity token checked against Google's real keys (tests use made-up keys), and a real model in a separate runner.
 
 ## Not built yet
 

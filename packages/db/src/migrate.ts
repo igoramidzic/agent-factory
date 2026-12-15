@@ -76,6 +76,35 @@ export interface SchemaDifference {
   unknown: string[];
 }
 
+/** The versions applied to the database, oldest first; none when it was never migrated. */
+export async function appliedMigrations(pool: pg.Pool): Promise<string[]> {
+  try {
+    const { rows } = await pool.query<{ version: string }>(
+      "SELECT version FROM schema_migrations ORDER BY version",
+    );
+    return rows.map((row) => row.version);
+  } catch (error) {
+    // undefined_table: nothing was ever migrated here.
+    if ((error as { code?: unknown }).code !== "42P01") throw error;
+    return [];
+  }
+}
+
+/** Compares applied migrations with the ones this code comes with. */
+export async function compareMigrations(
+  applied: readonly string[],
+  dir: string = defaultMigrationsDir,
+): Promise<SchemaDifference> {
+  const own = (await readdir(dir))
+    .filter((name) => name.endsWith(".sql"))
+    .map((name) => name.replace(/\.sql$/, ""))
+    .sort();
+  return {
+    missing: own.filter((version) => !applied.includes(version)),
+    unknown: applied.filter((version) => !own.includes(version)),
+  };
+}
+
 /**
  * Compares the database's applied migrations with the ones this code comes with,
  * and changes nothing: for a program that uses the schema but does not own it.
@@ -84,23 +113,5 @@ export async function compareSchema(
   pool: pg.Pool,
   dir: string = defaultMigrationsDir,
 ): Promise<SchemaDifference> {
-  const own = (await readdir(dir))
-    .filter((name) => name.endsWith(".sql"))
-    .map((name) => name.replace(/\.sql$/, ""))
-    .sort();
-  let applied: string[];
-  try {
-    const { rows } = await pool.query<{ version: string }>(
-      "SELECT version FROM schema_migrations ORDER BY version",
-    );
-    applied = rows.map((row) => row.version);
-  } catch (error) {
-    // undefined_table: nothing was ever migrated here.
-    if ((error as { code?: unknown }).code !== "42P01") throw error;
-    applied = [];
-  }
-  return {
-    missing: own.filter((version) => !applied.includes(version)),
-    unknown: applied.filter((version) => !own.includes(version)),
-  };
+  return compareMigrations(await appliedMigrations(pool), dir);
 }

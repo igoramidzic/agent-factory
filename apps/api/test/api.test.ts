@@ -208,6 +208,64 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(stream.status).toBe(404);
   });
 
+  it("can show everyone's tasks to everyone, and still lets only the requester change one", async () => {
+    const open = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      tasksVisibleToEveryone: true,
+      dispatch: {
+        max: 2,
+        startGraceMs: 60_000,
+        usage: () => ({ cpus: 1, cpuPercent: null, memUsedMb: 1, memLimitMb: 2 }),
+      },
+    });
+    try {
+      await open.listen({ host: "127.0.0.1", port: 0 });
+      const at = `http://127.0.0.1:${(open.server.address() as AddressInfo).port}`;
+      const as = async (email: string) =>
+        createClient({ baseUrl: at, token: (await clientFor(email)).token });
+      const [owner, other, admin] = [
+        await as("ada@example.com"),
+        await as("eve@example.com"),
+        await as("root@example.com"),
+      ];
+      const task = await owner.createTask({ prompt: "Seen by all" });
+      expect(task).toMatchObject({ mine: true });
+      const name = (await owner.me()).user.displayName;
+      await db.store.runnerStarted("seen-by-all", task.id);
+
+      for (const person of [other, admin]) {
+        expect(await person.me()).toMatchObject({ seesAllTasks: true });
+        expect(await person.getTask(task.id)).toMatchObject({
+          mine: false,
+          requester: { displayName: name },
+        });
+        expect((await person.listEvents(task.id)).events.length).toBeGreaterThan(0);
+        const ids = async (scope?: "everyone") =>
+          (await person.listTasks({ scope })).tasks.map((entry) => entry.id);
+        expect(await ids("everyone")).toContain(task.id);
+        expect(await ids()).not.toContain(task.id);
+        expect((await person.listRunners()).runners[0]).toMatchObject({
+          task: { id: task.id, mine: false },
+          othersTask: false,
+        });
+
+        expect(await status(person.reply(task.id, { choice: "1" }))).toBe(403);
+        expect(await status(person.sendMessage(task.id, { text: "do it my way" }))).toBe(403);
+        expect(await status(person.cancel(task.id))).toBe(403);
+        expect(await status(person.deleteTask(task.id))).toBe(403);
+      }
+      expect((await owner.cancel(task.id)).status).toBe("cancelled");
+
+      // Switched off, asking for everyone's still gives one's own.
+      expect((await eve.listTasks({ scope: "everyone" })).tasks).toEqual([]);
+      expect(await eve.me()).toMatchObject({ seesAllTasks: false });
+      await owner.deleteTask(task.id);
+    } finally {
+      await open.close();
+    }
+  });
+
   it("names the TLA and repo once the task has one", async () => {
     const task = await ada.createTask({ prompt: "Tidy PAY ledger" });
     const repo = (await db.store.listReposForUser((await ada.me()).user.id))[0]!;
@@ -460,7 +518,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         image: "agent-factory-sandbox:latest",
         status: "running",
         createdAt: "2026-01-02T03:04:05.000Z",
-        task: { id: task.id, title: "Sandboxed", status: "queued" },
+        task: { id: task.id, title: "Sandboxed", status: "queued", mine: true },
         cpuPercent: 12.5,
         memUsedMb: 256,
         memLimitMb: 4096,

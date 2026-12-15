@@ -130,7 +130,10 @@ export function SandboxList({
                   <Button
                     variant="outline"
                     size="xs"
-                    disabled={kill.isPending && kill.variables === sandbox.id}
+                    disabled={
+                      sandbox.task?.mine === false ||
+                      (kill.isPending && kill.variables === sandbox.id)
+                    }
                     onClick={() => setTarget(sandbox)}
                   >
                     <OctagonXIcon data-icon="inline-start" /> Kill

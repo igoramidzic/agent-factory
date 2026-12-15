@@ -1,15 +1,27 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import {
+  RUNNER_AUDIENCE,
+  createMachineMonitor,
   createSecretBox,
   errorMessage,
   loadDotEnv,
   loadEnv,
   runTask,
   type PipelineDeps,
+  type ReportingRunnerStore,
   type ScmRegistry,
 } from "@af/core";
-import { PgStore, compareSchema, createPool, poolOptions, resolveSecretKey } from "@af/db";
+import {
+  PgStore,
+  compareMigrations,
+  compareSchema,
+  createPool,
+  gcpIdentityToken,
+  poolOptions,
+  resolveSecretKey,
+  type SchemaDifference,
+} from "@af/db";
 import { currentGitLabToken } from "@af/scm-gitlab";
 import pino from "pino";
 import { Dispatcher } from "./dispatcher";
@@ -20,6 +32,8 @@ import {
   createScmRegistry,
   pipelineConfig,
 } from "./providers";
+import { RemoteStore } from "./remote-store";
+import { startReporter } from "./reporter";
 import { createRunnerLauncher } from "./runners";
 import { abandonedWhenUnleased, labelledByWorker } from "./sandboxes";
 import { Worker } from "./worker";
@@ -27,15 +41,43 @@ import { Worker } from "./worker";
 loadDotEnv();
 const env = loadEnv();
 const log = pino({ level: env.LOG_LEVEL });
-const pool = createPool(env.DATABASE_URL, poolOptions(env));
-const store = new PgStore(pool);
 const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}`;
+
+// A runner is one machine for one task at a time, whatever the service it was
+// started by is set to.
+const once = env.AF_WORKER_MODE === "once";
+
+/** The database, for every worker but a runner that asks the service instead. */
+function openDatabase() {
+  const pool = createPool(env.DATABASE_URL, poolOptions(env));
+  const store = new PgStore(pool);
+  return {
+    pool,
+    store,
+    close: async () => {
+      await store.close();
+      await pool.end();
+    },
+  };
+}
+const remote =
+  once && env.AF_STORE_URL
+    ? new RemoteStore({
+        url: env.AF_STORE_URL,
+        workerId,
+        token: env.AF_RUNNER_TOKEN
+          ? () => Promise.resolve(env.AF_RUNNER_TOKEN ?? "")
+          : gcpIdentityToken(RUNNER_AUDIENCE),
+      })
+    : undefined;
+const database = remote ? undefined : openDatabase();
+const store: ReportingRunnerStore = remote ?? database!.store;
 
 // A dispatcher runs no task: it starts a runner for each one and needs none of
 // what a task needs (sandboxes, models, the code host).
-if (env.AF_WORKER_MODE === "dispatch") {
+if (database && env.AF_WORKER_MODE === "dispatch") {
   const dispatcher = new Dispatcher({
-    store,
+    store: database.store,
     launch: createRunnerLauncher(env, (line) => log.info({}, line)),
     maxRunners: env.AF_RUNNER_MAX,
     maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
@@ -61,8 +103,7 @@ if (env.AF_WORKER_MODE === "dispatch") {
     setTimeout(() => process.exit(1), 20_000).unref();
     try {
       await dispatcher.stop();
-      await store.close();
-      await pool.end();
+      await database.close();
     } catch (error) {
       log.error({ error: errorMessage(error) }, "shutdown failed");
     }
@@ -75,23 +116,34 @@ if (env.AF_WORKER_MODE === "dispatch") {
   await new Promise<never>(() => undefined);
 }
 
-// A runner is one machine for one task at a time, whatever the service it was
-// started by is set to.
-const once = env.AF_WORKER_MODE === "once";
-
 // A runner's image is deployed apart from the service's, and the service owns the
 // schema. Newer code than the database would fail in the middle of a task: leave
 // before taking one. Older code is let through, as it is when the service itself
 // is taken back to an earlier version, and says so.
 if (once) {
-  const { missing, unknown } = await compareSchema(pool);
+  let difference: SchemaDifference;
+  try {
+    difference = remote
+      ? await compareMigrations((await remote.hello()).migrations)
+      : await compareSchema(database!.pool);
+  } catch (error) {
+    log.error(
+      { error: errorMessage(error) },
+      remote
+        ? "the service cannot be used; no task taken"
+        : "the database cannot be used; no task taken",
+    );
+    await database?.close();
+    process.exit(1);
+  }
+  const { missing, unknown } = difference;
+  if (remote) log.info({ url: env.AF_STORE_URL }, "using the service instead of a database");
   if (missing.length > 0) {
     log.error(
       { missing },
       "the database lacks migrations this runner needs; no task taken. The service applies them when it starts: deploy the service with this same image first, and check that both use the same database and schema",
     );
-    await store.close();
-    await pool.end();
+    await database?.close();
     process.exit(1);
   }
   if (unknown.length > 0) {
@@ -138,10 +190,12 @@ async function depsFor(taskId: string): Promise<PipelineDeps> {
   if (!env.AF_GITLAB_SIGNIN || env.GITLAB_TOKEN) return deps;
   const task = await store.getTask(taskId);
   let token: string | null = null;
-  if (task) {
-    const { key } = await resolveSecretKey(pool, env.AF_SECRET_KEY);
+  if (task && remote) {
+    token = await remote.gitlabToken(taskId);
+  } else if (task && database) {
+    const { key } = await resolveSecretKey(database.pool, env.AF_SECRET_KEY);
     token = await currentGitLabToken({
-      store,
+      store: database.store,
       secrets: createSecretBox(key),
       userId: task.requesterId,
       oauth: gitlabOAuth,
@@ -193,6 +247,15 @@ const sweep = async () => {
 await sweep();
 const sweeper = setInterval(() => void sweep(), 2 * 60_000);
 
+const reporter = once
+  ? startReporter({
+      id: env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId,
+      store,
+      usage: createMachineMonitor(),
+      task: () => worker.currentTask,
+      log,
+    })
+  : undefined;
 await worker.start();
 log.info(
   {
@@ -225,8 +288,8 @@ const shutdown = async (signal: string) => {
   }, SHUTDOWN_DEADLINE_MS).unref();
   try {
     await worker.stop();
-    await store.close();
-    await pool.end();
+    await reporter?.stop();
+    await database?.close();
   } catch (error) {
     log.error({ error: errorMessage(error) }, "shutdown failed");
   }

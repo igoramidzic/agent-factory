@@ -17,7 +17,20 @@ export class NameLookup {
   >();
   private readonly tlas = new Map<string, Promise<string | null>>();
 
-  constructor(private readonly store: Pick<PipelineStore, "getRepo" | "getTla">) {}
+  private readonly people = new Map<string, Promise<{ displayName: string } | null>>();
+
+  constructor(private readonly store: Pick<PipelineStore, "getRepo" | "getTla" | "getUser">) {}
+
+  person(id: string) {
+    let found = this.people.get(id);
+    if (!found) {
+      found = this.store
+        .getUser(id)
+        .then((user) => (user ? { displayName: user.displayName } : null));
+      this.people.set(id, found);
+    }
+    return found;
+  }
 
   repo(id: string) {
     let found = this.repos.get(id);
@@ -48,11 +61,14 @@ function progress(state: unknown): { reviewRounds: number; turns: number } {
     : { reviewRounds: 0, turns: 1 };
 }
 
-export async function toTaskDto(task: Task, names: NameLookup): Promise<TaskDto> {
+/** `viewerId`: who is looking, which decides whether it is theirs. */
+export async function toTaskDto(task: Task, names: NameLookup, viewerId: string): Promise<TaskDto> {
   const repo = task.repoId ? await names.repo(task.repoId) : null;
   const tla = repo?.tla ?? (task.tlaId ? await names.tla(task.tlaId) : null);
   return {
     id: task.id,
+    requester: await names.person(task.requesterId),
+    mine: task.requesterId === viewerId,
     title: task.title,
     prompt: task.prompt,
     status: task.status,

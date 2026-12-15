@@ -34,6 +34,12 @@ The job's image is deployed from a second repository, [agent-factory-runner](htt
 
 It has its own task files, in its `docs/` folder. They come **between task 03 and task 04** here.
 
+## Without the Cloud SQL database
+
+Task 05 needs the service on the Cloud SQL database, and the permission for that is not there yet. Tasks 06 and 07 turn the jobs on without it: the job asks the service for everything over HTTPS, and the database stays inside the service's container. Task 08 moves to Cloud SQL when it can be used.
+
+So the order now is: **02** again (newer code), **06**, **07**, and later **08**. Task 05 is then not done at all. **09** (everyone sees every task) can be done any time after 02.
+
 ## Rules for the agent
 
 The rules in `docs/cloud-run/README.md` ("Rules for the agent") apply to every task here. In short: one task per session, never guess a value, change only what the task says, check `pwd` and `git remote get-url origin` before every `git` command that writes, push only to `<GITLAB_REPO_URL>` on `igor-dev`, never write a secret into a file, and stop when a command fails.
@@ -41,7 +47,7 @@ The rules in `docs/cloud-run/README.md` ("Rules for the agent") apply to every t
 Two more:
 
 1. **The product has a company name.** Never undo it. See `docs/sign-in/README.md`.
-2. **Nothing is switched on before task 05.** Tasks 02 to 04 add code, a job and a pipeline that nothing uses yet. The service keeps running tasks itself until task 05, and task 05 says how to go back.
+2. **Nothing is switched on before task 05 or 07.** Tasks 02 to 04 and 06 add code, a job, a pipeline and a connection that nothing uses yet. The service keeps running tasks itself until then, and those two tasks say how to go back.
 
 ## Values used in these tasks
 
@@ -63,14 +69,19 @@ Two more:
 | `<ENV_VARIABLE>`       | The variable that chooses the environment, without `$`. Igor gives it (task 04)                                                                            |
 | `<FIRST_ENV>`          | The first environment, as that variable writes it. Igor gives it (task 04)                                                                                 |
 | `<APP_ADDRESS>`        | The address people open the app at in a browser. Ask Igor                                                                                                  |
+| `<RUNNER_SECRET>`      | The name of a secret. Only if Igor chooses the shared secret in task 06                                                                                    |
 
 ## The tasks
 
-| File                                               | What it does                                                                                       | Needs from Igor first                                                            |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| [01-collect-facts.md](01-collect-facts.md)         | Reads how jobs are made and deployed here, and whether the database is ready. Changes nothing      | The folders above                                                                |
-| [02-bring-in-the-code.md](02-bring-in-the-code.md) | Brings in the upstream code that has the dispatcher and the runner. Nothing changes yet            | Nothing new                                                                      |
-| [03-the-job.md](03-the-job.md)                     | Adds the Cloud Run job to the Terraform repository, as a merge request                             | Task 01's report                                                                 |
-| agent-factory-runner, `docs/01` to `docs/04`       | The runner's own GitLab project and pipeline; deploys the service's image to the job once, by hand | Task 03 applied; the runner's GitLab project; the shared pipeline project cloned |
-| [04-pipeline.md](04-pipeline.md)                   | Makes the service's pipeline start the runner's, so every deploy updates both                      | agent-factory-runner's tasks 01 to 04 done                                       |
-| [05-turn-it-on.md](05-turn-it-on.md)               | Makes the service start a runner per task, and makes it smaller. Checks one task end to end        | Tasks 02 to 04 done; the service on the Cloud SQL database                       |
+| File                                                                   | What it does                                                                                       | Needs from Igor first                                                            |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [01-collect-facts.md](01-collect-facts.md)                             | Reads how jobs are made and deployed here, and whether the database is ready. Changes nothing      | The folders above                                                                |
+| [02-bring-in-the-code.md](02-bring-in-the-code.md)                     | Brings in the upstream code that has the dispatcher and the runner. Nothing changes yet            | Nothing new                                                                      |
+| [03-the-job.md](03-the-job.md)                                         | Adds the Cloud Run job to the Terraform repository, as a merge request                             | Task 01's report                                                                 |
+| agent-factory-runner, `docs/01` to `docs/04`                           | The runner's own GitLab project and pipeline; deploys the service's image to the job once, by hand | Task 03 applied; the runner's GitLab project; the shared pipeline project cloned |
+| [04-pipeline.md](04-pipeline.md)                                       | Makes the service's pipeline start the runner's, so every deploy updates both                      | agent-factory-runner's tasks 01 to 04 done                                       |
+| [05-turn-it-on.md](05-turn-it-on.md)                                   | Makes the service start a runner per task, and makes it smaller. Checks one task end to end        | Tasks 02 to 04 done; the service on the Cloud SQL database                       |
+| [06-connect-the-job.md](06-connect-the-job.md)                         | Without Cloud SQL: lets the job ask the service for everything. Proves it with one run by hand     | Tasks 02 (again) and 04 done; `<APP_ADDRESS>`                                    |
+| [07-turn-it-on-with-the-service.md](07-turn-it-on-with-the-service.md) | Task 05 without Cloud SQL. Checks one task end to end, and the Containers page                     | Task 06 done                                                                     |
+| [08-move-to-cloud-sql.md](08-move-to-cloud-sql.md)                     | Moves the service and then the jobs to the Cloud SQL database                                      | Task 07 done; the database permission                                            |
+| [09-everyone-sees-tasks.md](09-everyone-sees-tasks.md)                 | Everyone sees all tasks and containers; only a task's author can steer it                          | Task 02 (again) done; a decision about who may read the code                     |

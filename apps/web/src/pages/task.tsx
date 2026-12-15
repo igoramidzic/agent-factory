@@ -15,6 +15,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { AgentRoster } from "@/components/agents";
 import { Page } from "@/components/layout/page";
+import { Markdown } from "@/components/markdown";
 import { PendingInput } from "@/components/pending-input";
 import { Pipeline } from "@/components/pipeline";
 import { StatusBadge } from "@/components/status-badge";
@@ -179,6 +180,8 @@ export function TaskPage() {
   const working = data.status === "running";
   const waiting = data.status === "awaiting_input";
   const target = taskTarget(data);
+  const { mine } = data;
+  const requester = data.requester?.displayName ?? "someone else";
 
   const submit = () => {
     if (message.trim() && !send.isPending) send.mutate();
@@ -203,6 +206,7 @@ export function TaskPage() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <StatusBadge status={data.status} />
               {target && <span>{target}</span>}
+              {!mine && <span>Asked by {requester}</span>}
               {elapsed !== null && (
                 <span className="font-mono tabular-nums">{formatDuration(elapsed)}</span>
               )}
@@ -223,7 +227,7 @@ export function TaskPage() {
                 </a>
               </Button>
             )}
-            {isActive(data) && (
+            {mine && isActive(data) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -248,7 +252,7 @@ export function TaskPage() {
                 >
                   <CopyIcon /> Copy ID
                 </DropdownMenuItem>
-                {!working && (
+                {mine && !working && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
@@ -292,7 +296,17 @@ export function TaskPage() {
           <AlertDescription className="whitespace-pre-wrap">{data.error}</AlertDescription>
         </Alert>
       )}
-      {data.pendingInput && (
+      {data.pendingInput && !mine && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Markdown text={data.pendingInput.question} />
+          </CardContent>
+        </Card>
+      )}
+      {data.pendingInput && mine && (
         <PendingInput key={data.pendingInput.id} taskId={data.id} input={data.pendingInput} />
       )}
 
@@ -327,48 +341,54 @@ export function TaskPage() {
             )}
             <div ref={end} />
           </CardContent>
-          <form
-            className="border-t p-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit();
-            }}
-          >
-            <div className="flex items-end gap-2 border border-input bg-background p-1.5 focus-within:border-ring dark:bg-input/30">
-              <Textarea
-                aria-label="Message the agents"
-                rows={1}
-                className="min-h-8 resize-none border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
-                disabled={waiting}
-                placeholder={
-                  waiting
-                    ? "Answer the question above first"
-                    : isActive(data)
-                      ? "Steer the agents…"
-                      : "Ask for a follow-up…"
-                }
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    submit();
+          {mine ? (
+            <form
+              className="border-t p-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submit();
+              }}
+            >
+              <div className="flex items-end gap-2 border border-input bg-background p-1.5 focus-within:border-ring dark:bg-input/30">
+                <Textarea
+                  aria-label="Message the agents"
+                  rows={1}
+                  className="min-h-8 resize-none border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                  disabled={waiting}
+                  placeholder={
+                    waiting
+                      ? "Answer the question above first"
+                      : isActive(data)
+                        ? "Steer the agents…"
+                        : "Ask for a follow-up…"
                   }
-                }}
-              />
-              <Button
-                type="submit"
-                size="icon-sm"
-                aria-label="Send"
-                disabled={waiting || send.isPending || !message.trim()}
-              >
-                {send.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
-              </Button>
-            </div>
-            {send.error && (
-              <p className="mt-1.5 text-xs text-negative">{errorMessage(send.error)}</p>
-            )}
-          </form>
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      submit();
+                    }
+                  }}
+                />
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  aria-label="Send"
+                  disabled={waiting || send.isPending || !message.trim()}
+                >
+                  {send.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
+                </Button>
+              </div>
+              {send.error && (
+                <p className="mt-1.5 text-xs text-negative">{errorMessage(send.error)}</p>
+              )}
+            </form>
+          ) : (
+            <p className="border-t p-4 text-xs text-muted-foreground">
+              You can follow this task. Only {requester} can steer it.
+            </p>
+          )}
         </Card>
 
         <Card className="lg:sticky lg:top-[calc(3rem+1.5rem)]">

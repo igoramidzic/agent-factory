@@ -34,6 +34,11 @@ import {
   type ListTasksResponse,
   type MeResponse,
   type Principal,
+  type MachineUsage,
+  type RunnerDto,
+  type RunnerRecord,
+  type RunnerRegistry,
+  type RunnersResponse,
   type SandboxDto,
   type SandboxProvider,
   type SandboxesResponse,
@@ -51,10 +56,11 @@ import { hashToken } from "./auth";
 import { HttpError } from "./errors";
 import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
+import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
 import type { WebApp } from "./web";
 
 export interface AppOptions {
-  store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks">;
+  store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks"> & RunnerRegistry;
   auth: AuthProvider;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
@@ -74,6 +80,15 @@ export interface AppOptions {
   oidcSignIn?: OidcSignIn;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
+  /** For runners that have no database to reach: see AF_RUNNER_API. Absent: no such routes. */
+  runners?: RunnerApiOptions;
+  /**
+   * Tasks run on machines of their own: how many at once, how long one may take to
+   * start, and what this machine is using. Absent: the route that lists them answers 404.
+   */
+  dispatch?: { max: number; startGraceMs: number; usage: () => MachineUsage };
+  /** Everyone signed in can look at every task. Only its requester can change it, ever. */
+  tasksVisibleToEveryone?: boolean;
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;
@@ -85,6 +100,16 @@ const idParams = z.object({ id: z.uuid() });
 const sandboxParams = z.object({ id: z.string().min(1).max(200) });
 /** Set by the pipeline on every sandbox it creates. */
 const TASK_LABEL = "agent-factory.task";
+/** A runner reports every 5 s; this long without one, something happened to it. */
+const RUNNER_LOST_MS = 45_000;
+
+function runnerState(runner: RunnerRecord, startGraceMs: number): RunnerDto["state"] {
+  if (runner.endedAt) return "ended";
+  const now = Date.now();
+  if (runner.seenAt) return now - runner.seenAt.getTime() > RUNNER_LOST_MS ? "lost" : "running";
+  return now - runner.startedAt.getTime() > startGraceMs ? "missing" : "starting";
+}
+
 const ACTIVE: readonly string[] = ["queued", "running", "awaiting_input"];
 
 function titleOf(prompt: string): string {
@@ -228,22 +253,39 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.get("/health", () => ({ ok: true }));
+  if (options.runners) await registerRunnerApi(app, store, options.runners);
 
-  /** A task the caller owns. Someone else's task is indistinguishable from a missing one. */
-  const ownTask = async (request: FastifyRequest): Promise<Task> => {
-    const principal = principalOf(request);
+  const taskSeenBy = (taskId: string, userId: string): Promise<Task | null> =>
+    options.tasksVisibleToEveryone ? store.getTask(taskId) : store.getTaskForUser(taskId, userId);
+
+  /** A task the caller may look at. One they may not is indistinguishable from a missing one. */
+  const visibleTask = async (request: FastifyRequest): Promise<Task> => {
     const params = idParams.safeParse(request.params);
     const task = params.success
-      ? await store.getTaskForUser(params.data.id, principal.userId)
+      ? await taskSeenBy(params.data.id, principalOf(request).userId)
       : null;
     if (!task) throw new HttpError(404, "not_found", "No such task.");
     return task;
   };
 
-  const detail = async (task: Task): Promise<TaskDetailDto> => {
+  /** A task the caller may change: their own, and nobody else's, admin or not. */
+  const ownTask = async (request: FastifyRequest): Promise<Task> => {
+    const task = await visibleTask(request);
+    if (task.requesterId !== principalOf(request).userId) {
+      const requester = await store.getUser(task.requesterId);
+      throw new HttpError(
+        403,
+        "not_yours",
+        `This task is ${requester?.displayName ?? "someone else"}'s. Only they can answer, steer, cancel or delete it.`,
+      );
+    }
+    return task;
+  };
+
+  const detail = async (task: Task, request: FastifyRequest): Promise<TaskDetailDto> => {
     const pending = task.status === "awaiting_input" ? await store.getPendingInput(task.id) : null;
     return {
-      ...(await toTaskDto(task, new NameLookup(store))),
+      ...(await toTaskDto(task, new NameLookup(store), principalOf(request).userId)),
       pendingInput: pending ? toInputDto(pending) : null,
     };
   };
@@ -269,6 +311,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             displayName: principal.displayName,
             isAdmin: principal.isAdmin,
           },
+          seesAllTasks: options.tasksVisibleToEveryone ?? false,
         };
       });
 
@@ -314,7 +357,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             ...(body.pr !== undefined && { pullRequest: body.pr }),
           },
         });
-        return reply.status(201).send(await detail(task));
+        return reply.status(201).send(await detail(task, request));
       });
 
       api.get("/tasks", async (request): Promise<ListTasksResponse> => {
@@ -330,24 +373,27 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const tasks = await store.listTasksForUser(principal.userId, {
           limit: query.limit,
+          everyone: query.scope === "everyone" && (options.tasksVisibleToEveryone ?? false),
           ...(statuses && { statuses }),
           ...(before && { before }),
         });
         const names = new NameLookup(store);
-        return { tasks: await Promise.all(tasks.map((task) => toTaskDto(task, names))) };
+        return {
+          tasks: await Promise.all(tasks.map((task) => toTaskDto(task, names, principal.userId))),
+        };
       });
 
-      api.get("/tasks/:id", async (request) => detail(await ownTask(request)));
+      api.get("/tasks/:id", async (request) => detail(await visibleTask(request), request));
 
       api.get("/tasks/:id/events", async (request): Promise<EventsResponse> => {
-        const task = await ownTask(request);
+        const task = await visibleTask(request);
         const query = parse(eventsQuerySchema, request.query);
         const events = await store.listEvents(task.id, query.after, query.limit);
         return { events: events.map(toEventDto) };
       });
 
       api.get("/tasks/:id/events/stream", async (request, reply) => {
-        const task = await ownTask(request);
+        const task = await visibleTask(request);
         const query = parse(eventsQuerySchema.pick({ after: true }), request.query);
         // A reconnecting EventSource says where it got to; that beats the query string.
         const lastEventId = Number(request.headers["last-event-id"]);
@@ -440,7 +486,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const problem = validateAnswer(pending, answer);
         if (problem) throw new HttpError(422, "invalid_answer", problem);
         await store.answerInput(task.id, pending.id, answer);
-        return detail((await store.getTask(task.id)) ?? task);
+        return detail((await store.getTask(task.id)) ?? task, request);
       });
 
       // A message to the task. Once it has stopped, the message starts its next turn,
@@ -460,12 +506,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(409, "conflict", "This task is being cancelled.");
         }
         // The store checks again under a lock, against the task as it is then.
-        return detail(await store.postMessage(task.id, body.text));
+        return detail(await store.postMessage(task.id, body.text), request);
       });
 
       api.post("/tasks/:id/cancel", async (request) => {
         const task = await ownTask(request);
-        return detail(await store.requestCancel(task.id));
+        return detail(await store.requestCancel(task.id), request);
       });
 
       api.delete("/tasks/:id", async (request) => {
@@ -474,8 +520,55 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { ok: true as const };
       });
 
-      // The containers behind the tasks. A person sees the sandboxes of their own
-      // tasks; an admin (the local user always is one) sees every one, including
+      // Everyone sees every runner, because they share the limit; the task on it, only
+      // those who may look at that task.
+      api.get("/runners", async (request): Promise<RunnersResponse> => {
+        const { dispatch } = options;
+        if (!dispatch) throw new HttpError(404, "not_found", "Not found.");
+        const { userId } = principalOf(request);
+        const [records, { queued }] = await Promise.all([
+          store.listRunners(),
+          store.queueSnapshot(1000),
+        ]);
+        const names = new NameLookup(store);
+        const runners = await Promise.all(
+          records.map(async (runner): Promise<RunnerDto> => {
+            const task = runner.taskId ? await taskSeenBy(runner.taskId, userId) : null;
+            const work =
+              task?.status === "running"
+                ? await store.currentWork(task.id)
+                : { step: null, tool: null };
+            return {
+              id: runner.id,
+              state: runnerState(runner, dispatch.startGraceMs),
+              task: task
+                ? {
+                    id: task.id,
+                    title: task.title,
+                    status: task.status,
+                    phase: task.phase,
+                    ...work,
+                    requester: await names.person(task.requesterId),
+                    mine: task.requesterId === userId,
+                  }
+                : null,
+              othersTask: runner.taskId !== null && !task,
+              startedAt: runner.startedAt.toISOString(),
+              seenAt: runner.seenAt?.toISOString() ?? null,
+              endedAt: runner.endedAt?.toISOString() ?? null,
+              cpus: runner.cpus,
+              cpuPercent: runner.cpuPercent,
+              memUsedMb: runner.memUsedMb,
+              memLimitMb: runner.memLimitMb,
+              memPeakMb: runner.memPeakMb,
+            };
+          }),
+        );
+        return { max: dispatch.max, queued: queued.length, service: dispatch.usage(), runners };
+      });
+
+      // The containers behind the tasks. A person sees the sandboxes of the tasks
+      // they may look at; an admin (the local user always is one) sees every one, including
       // those no task claims any more.
       const visibleSandboxes = async (request: FastifyRequest) => {
         const sandboxes = options.sandboxes;
@@ -493,7 +586,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           const taskId = info.labels[TASK_LABEL];
           const task =
             taskId && idParams.safeParse({ id: taskId }).success
-              ? await store.getTaskForUser(taskId, principal.userId)
+              ? await taskSeenBy(taskId, principal.userId)
               : null;
           if (task || principal.isAdmin) visible.push({ info, task });
         }
@@ -509,7 +602,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             image: info.image,
             status: info.status,
             createdAt: info.createdAt?.toISOString() ?? null,
-            task: task ? { id: task.id, title: task.title, status: task.status } : null,
+            task: task
+              ? {
+                  id: task.id,
+                  title: task.title,
+                  status: task.status,
+                  mine: task.requesterId === principalOf(request).userId,
+                }
+              : null,
             cpuPercent: info.cpuPercent,
             memUsedMb: info.memUsedMb,
             memLimitMb: info.memLimitMb,
@@ -522,6 +622,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const { visible } = await visibleSandboxes(request);
         const found = visible.find((entry) => entry.info.id === id);
         if (!found) throw new HttpError(404, "not_found", "No such sandbox.");
+        // Killing it would stop the task, which is its requester's to do.
+        if (found.task && found.task.requesterId !== principalOf(request).userId) {
+          throw new HttpError(403, "not_yours", "This container works on someone else's task.");
+        }
         // Cancel first: the worker then reads the dying container as a cancellation,
         // not as a failure to retry.
         if (found.task && ACTIVE.includes(found.task.status) && !found.task.cancelRequested) {

@@ -13,7 +13,7 @@ The service stops running tasks itself. For each queued task it starts one execu
 3. The service is on the Cloud SQL database: `terraform/agent_factory.tf` on `main` has the line `AF_DB_EMBEDDED = "false"` in the **service** block's `env_vars`, it is applied, and people's accounts now survive a deploy. (The image turns `AF_DB_EMBEDDED` on by itself, so without that line the service is still on the database inside its container.)
 4. After 3, a run of the job by hand ended successfully with `queue empty`. (If its log says `the database lacks migrations this runner needs`, the job does not see the database the service uses, or the service has an older image: point 2 or 3 is not true yet.)
 
-If the answer to 3 is no: STOP. A runner cannot reach a database inside the service's container, and the service would refuse to start. This task waits for the database.
+If the answer to 3 is no: STOP. A runner cannot reach a database inside the service's container, and the service would refuse to start. Either wait for the database, or do tasks [06](06-connect-the-job.md) and [07](07-turn-it-on-with-the-service.md) instead: they turn this on without it.
 
 ## Steps
 

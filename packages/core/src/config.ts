@@ -230,6 +230,11 @@ export const envSchema = z.object({
   AF_SIGNUP_ALLOW: z.string().default(""),
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
+  /**
+   * Who can look at a task: the person who asked for it, or everyone signed in.
+   * Either way only that person can answer, steer, cancel or delete it.
+   */
+  AF_TASKS_VISIBLE_TO: z.enum(["requester", "everyone"]).default("requester"),
   /** Where the factory keeps its own files (repository mirrors). Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 
@@ -368,6 +373,31 @@ export const envSchema = z.object({
   AF_RUNNER_MAX: int(4),
   /** A runner that has not taken a task this long after it was started is started again. */
   AF_RUNNER_START_SECONDS: int(180),
+
+  // Runners without a database: they ask the service for everything instead. For
+  // while the service's database is inside its own container (AF_DB_EMBEDDED).
+  /**
+   * On a runner: the service's address, path prefix included, e.g.
+   * `https://apps.example.com/agent-factory`. The runner then uses no database
+   * setting at all. Workers in another mode ignore it.
+   */
+  AF_STORE_URL: z.string().url().optional(),
+  /** On the service: answer runners that have AF_STORE_URL. */
+  AF_RUNNER_API: flag(false),
+  /**
+   * How a runner proves what it is. Set on both: this shared secret. Unset on both:
+   * the Google identity token of the service account the runner runs as, which must
+   * be AF_RUNNER_SERVICE_ACCOUNT, or else the service's own.
+   */
+  AF_RUNNER_TOKEN: z.string().min(24).optional(),
+  AF_RUNNER_SERVICE_ACCOUNT: z.string().optional(),
+
+  /**
+   * What a runner is called on the Containers page. Cloud Run names each execution
+   * itself; elsewhere whatever starts the runner sets AF_RUNNER_ID.
+   */
+  AF_RUNNER_ID: z.string().optional(),
+  CLOUD_RUN_EXECUTION: z.string().optional(),
 
   // Worker and pipeline limits
   AF_WORKER_CONCURRENCY: int(2),
