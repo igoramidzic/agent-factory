@@ -81,12 +81,12 @@ scripts/debug-runners.sh all > runners-debug.txt
 | Command            | Shows                                                                                                        | Answers                                                       |
 | ------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
 | `config`           | The service's min/max instances and revisions with traffic, the `AF_` settings of service and job, retries   | Is there one instance and one revision? Is the job set right? |
-| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                         | Is it this service, or something else with the same rights?  |
+| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                         | Is it this service, or something else with the same rights?   |
 | `executions`       | The job's last executions and whether they succeeded                                                         | Are runners failing, or ending with nothing to do?            |
 | `dispatcher [MIN]` | What the service logged about runners: `runner started` (with `taskId` and `again`), failed starts, recovery | Which tasks keep getting runners?                             |
 | `runner [NAME]`    | The whole log of one execution, the newest by default                                                        | Did the runner reach the service, and what did it claim?      |
 | `task ID [MIN]`    | Every line of the service and the runners that names a task                                                  | What happened to one task, from both sides?                   |
-| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                       | Was the embedded database emptied?                            |
+| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                        | Was the embedded database emptied?                            |
 
 Secrets are not printed: a setting named like a token, key or password shows only `(set)`.
 
