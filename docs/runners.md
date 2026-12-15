@@ -64,6 +64,39 @@ With `AF_WORKER_MODE=dispatch`, the web app has a **Containers** page: how many 
 
 A runner reports every 5 seconds (into the `runners` table), read from its container's own accounting (cgroups), or the machine's where there is none. One that has been silent for 45 seconds is shown as no longer responding. Nothing decides anything by these reports: the queue and its leases do. `GET /v1/runners` has the same figures.
 
+## Debugging
+
+`scripts/debug-runners.sh` reads what Google Cloud knows about the runners and changes nothing. It needs `gcloud` (signed in) and `node`, and four values that are the company's, so they are set in the shell rather than written here:
+
+```sh
+export AF_DEBUG_PROJECT=...   # the Google Cloud project
+export AF_DEBUG_REGION=...    # e.g. us-central1
+export AF_DEBUG_SERVICE=...   # the Cloud Run service (API and web app)
+export AF_DEBUG_JOB=...       # the Cloud Run job the runners are executions of
+scripts/debug-runners.sh all > runners-debug.txt
+```
+
+`all` runs every check below in turn, so one file holds everything. Each one also runs alone; minutes say how far back to look (60 by default):
+
+| Command            | Shows                                                                                                        | Answers                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `config`           | The service's min/max instances and revisions with traffic, the `AF_` settings of service and job, retries   | Is there one instance and one revision? Is the job set right? |
+| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                         | Is it this service, or something else with the same rights?  |
+| `executions`       | The job's last executions and whether they succeeded                                                         | Are runners failing, or ending with nothing to do?            |
+| `dispatcher [MIN]` | What the service logged about runners: `runner started` (with `taskId` and `again`), failed starts, recovery | Which tasks keep getting runners?                             |
+| `runner [NAME]`    | The whole log of one execution, the newest by default                                                        | Did the runner reach the service, and what did it claim?      |
+| `task ID [MIN]`    | Every line of the service and the runners that names a task                                                  | What happened to one task, from both sides?                   |
+| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                       | Was the embedded database emptied?                            |
+
+Secrets are not printed: a setting named like a token, key or password shows only `(set)`.
+
+**Runners that keep ending with "Found nothing to do".** The dispatcher starts a runner for each queued task, and another when the task is still queued `AF_RUNNER_START_SECONDS` (180) later. A steady beat at that interval means a task that stays queued but that no runner takes. In order:
+
+1. `who`: every execution should come from the service's own account. Anything else is a second dispatcher, with its own database: stop that one.
+2. `config`: `maxScale` 1 and one revision with all the traffic. With the database inside the container, two instances are two databases.
+3. `dispatcher`: the `taskId`s with `again: true` are the tasks no runner takes. Look at each with `task ID` and in the web app.
+4. `runner`: an execution from the same moment. It should say it found the queue empty, or why it could not ask.
+
 ## Settings
 
 | Variable                    | Default                      | Meaning                                                                                                      |
