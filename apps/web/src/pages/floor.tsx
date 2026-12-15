@@ -54,6 +54,7 @@ function Stat({
         className={cn(
           "m-0 text-2xl leading-none font-semibold tracking-tight",
           value === 0 && "text-muted-foreground",
+          value > 0 && status === "awaiting_input" && "text-warning",
         )}
       >
         {value}

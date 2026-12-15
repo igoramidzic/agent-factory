@@ -49,7 +49,9 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
       size="sm"
       className={cn(
         "relative gap-3 px-(--card-spacing) transition-colors hover:bg-muted/40",
-        task.status === "awaiting_input" && task.mine && "ring-warning/50",
+        task.status === "awaiting_input" &&
+          task.mine &&
+          "bg-warning/10 shadow-[inset_3px_0_0_var(--warning)] ring-warning",
       )}
     >
       <div className="flex items-center justify-between gap-3">
