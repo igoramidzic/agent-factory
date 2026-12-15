@@ -216,7 +216,8 @@ export function TaskPage() {
             {result?.kind === "pull_request" && (
               <Button asChild size="sm">
                 <a href={result.url} target="_blank" rel="noreferrer">
-                  <GitPullRequestIcon data-icon="inline-start" /> View PR #{result.number}
+                  <GitPullRequestIcon data-icon="inline-start" /> View merge request !
+                  {result.number}
                 </a>
               </Button>
             )}
@@ -271,7 +272,7 @@ export function TaskPage() {
           <DialogHeader>
             <DialogTitle>Delete this task?</DialogTitle>
             <DialogDescription>
-              Its history goes for good. Any pull request stays.
+              Its history goes for good. Any merge request stays.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -337,7 +338,7 @@ export function TaskPage() {
             ) : items.length === 0 ? (
               <p className="p-4 text-xs text-muted-foreground">Nothing yet.</p>
             ) : (
-              <Timeline items={items} live={live} />
+              <Timeline items={items} live={live} requester={mine ? undefined : requester} />
             )}
             <div ref={end} />
           </CardContent>

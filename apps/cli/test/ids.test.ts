@@ -35,6 +35,7 @@ describe("resolveTaskId", () => {
   it("requires at least 6 characters and a hex shape", async () => {
     const { client } = clientWith([A]);
     await expect(resolveTaskId(client, "aaaaa")).rejects.toBeInstanceOf(UsageError);
+    await expect(resolveTaskId(client, "aaaaa")).rejects.toThrow(/too short/);
     await expect(resolveTaskId(client, "not-an-id")).rejects.toBeInstanceOf(UsageError);
   });
 });

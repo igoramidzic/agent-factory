@@ -237,7 +237,15 @@ function Review({ review }: { review: ReviewRound }) {
   );
 }
 
-function Item({ item, live }: { item: Entry; live: boolean }) {
+function Item({
+  item,
+  live,
+  requester,
+}: {
+  item: Entry;
+  live: boolean;
+  requester: string | undefined;
+}) {
   switch (item.kind) {
     case "step":
       return (
@@ -285,7 +293,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
       return (
         <Row at={item.at}>
           <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <UserIcon className="size-3.5" /> You
+            <UserIcon className="size-3.5" /> {requester ?? "You"}
           </p>
           <Markdown
             text={item.text}
@@ -298,7 +306,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
         <Row at={item.at}>
           <p className="flex items-center gap-1.5 text-xs font-medium">
             <CircleHelpIcon className="size-3.5 text-warning" />
-            Asked you
+            Asked {requester ?? "you"}
           </p>
           <Markdown text={item.question} className="line-clamp-2 text-xs text-muted-foreground" />
         </Row>
@@ -307,7 +315,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
       return (
         <Row at={item.at}>
           <p className="text-xs text-muted-foreground">
-            You answered
+            {requester ?? "You"} answered
             {item.text && (
               <>
                 : <span className="text-foreground">{item.text}</span>
@@ -330,7 +338,7 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
         <Row at={item.at}>
           <p className="flex items-center gap-1.5 text-xs font-medium">
             <GitPullRequestIcon className="size-3.5 text-positive" />
-            Pull request {item.updated ? "updated" : "opened"}
+            Merge request {item.updated ? "updated" : "opened"}
             {item.url && (
               <a
                 href={item.url}
@@ -394,11 +402,20 @@ function Item({ item, live }: { item: Entry; live: boolean }) {
   }
 }
 
-export function Timeline({ items, live = false }: { items: TimelineItem[]; live?: boolean }) {
+export function Timeline({
+  items,
+  live = false,
+  requester,
+}: {
+  items: TimelineItem[];
+  live?: boolean;
+  /** Whose task it is, when not the reader's: their messages and answers are not "yours". */
+  requester?: string | undefined;
+}) {
   return (
     <ol className="py-2">
       {fold(items).map((item) => (
-        <Item key={item.seq} item={item} live={live} />
+        <Item key={item.seq} item={item} live={live} requester={requester} />
       ))}
     </ol>
   );

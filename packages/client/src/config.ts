@@ -73,7 +73,6 @@ export async function writeConfigFile(
   return configPath;
 }
 
-/** Order: explicit options, then AF_API_URL / AF_API_TOKEN, then the config file. */
 /** Forgets the saved token and keeps the API URL. Returns whether there was one. */
 export async function clearToken(configPath = defaultConfigPath()): Promise<boolean> {
   const file = await readConfigFile(configPath);
@@ -84,23 +83,13 @@ export async function clearToken(configPath = defaultConfigPath()): Promise<bool
   return true;
 }
 
+/** Order: explicit options, then AF_API_URL / AF_API_TOKEN, then the config file. */
 export async function resolveConfig(options: ResolveOptions = {}): Promise<ResolvedConfig> {
   const env = options.env ?? process.env;
   const file = await readConfigFile(options.configPath);
   const baseUrl = options.apiUrl || env["AF_API_URL"] || file.apiUrl || DEFAULT_API_URL;
   const token = options.token || env["AF_API_TOKEN"] || file.token || undefined;
   return { baseUrl: baseUrl.replace(/\/+$/, ""), token };
-}
-
-/** Like `resolveConfig`, but fails with an actionable message when there is no token. */
-export async function resolveCredentials(
-  options: ResolveOptions = {},
-): Promise<{ baseUrl: string; token: string }> {
-  const { baseUrl, token } = await resolveConfig(options);
-  if (!token) {
-    throw new ConfigError("Not signed in. Run `af login`, or set AF_API_TOKEN.");
-  }
-  return { baseUrl, token };
 }
 
 /**

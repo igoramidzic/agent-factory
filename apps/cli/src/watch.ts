@@ -61,6 +61,12 @@ export async function watchTask(
   const { ctx } = term;
   let after = options.after ?? (await replayHistory(client, taskId, term, options.fromStart));
   let lastAnswered: string | null = null;
+  const detached = () => {
+    term.out("");
+    term.out(
+      `Detached. The task keeps running on the server; rejoin with: af watch ${taskId.slice(0, 8)}`,
+    );
+  };
 
   for (;;) {
     let task;
@@ -74,13 +80,7 @@ export async function watchTask(
         },
       });
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
-        term.out("");
-        term.out(
-          `Detached. The task keeps running on the server; rejoin with: af watch ${taskId.slice(0, 8)}`,
-        );
-        return;
-      }
+      if (error instanceof Error && error.name === "AbortError") return detached();
       throw error;
     }
 
@@ -95,6 +95,8 @@ export async function watchTask(
     if (!pending) throw new Error("The task is waiting for input but the server sent no question.");
     if (pending.id === lastAnswered) {
       // The reply was accepted but the worker has not picked the task up yet.
+      // followTask returns at once on a task that waits, so Ctrl-C is seen here.
+      if (options.signal.aborted) return detached();
       await new Promise((resolve) => setTimeout(resolve, 1000));
       continue;
     }

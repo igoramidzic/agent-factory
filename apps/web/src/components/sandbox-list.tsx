@@ -23,20 +23,15 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useKillSandbox } from "@/hooks/use-sandboxes";
-import { errorMessage, formatAge } from "@/lib/format";
+import { isActive } from "@/hooks/use-tasks";
+import { errorMessage, formatAge, formatMemory } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function memory(sandbox: SandboxDto): string {
   if (sandbox.memUsedMb === null) return "–";
-  const used =
-    sandbox.memUsedMb >= 1024
-      ? `${(sandbox.memUsedMb / 1024).toFixed(1)} GB`
-      : `${Math.round(sandbox.memUsedMb)} MB`;
-  return sandbox.memLimitMb ? `${used} / ${(sandbox.memLimitMb / 1024).toFixed(1)} GB` : used;
+  const used = formatMemory(sandbox.memUsedMb);
+  return sandbox.memLimitMb ? `${used} / ${formatMemory(sandbox.memLimitMb)}` : used;
 }
-
-/** The task statuses a container can still be doing something for. */
-const ACTIVE = ["queued", "running", "awaiting_input"];
 
 /** The factory's containers, each with the task it serves and a way to kill it. */
 export function SandboxList({
@@ -50,7 +45,7 @@ export function SandboxList({
 }) {
   const kill = useKillSandbox();
   const [target, setTarget] = useState<SandboxDto | null>(null);
-  const running = target?.task && ACTIVE.includes(target.task.status);
+  const running = target?.task && isActive(target.task);
 
   const confirm = () => {
     if (!target) return;

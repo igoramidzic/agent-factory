@@ -2,13 +2,7 @@ import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_API_URL,
-  resolveConfig,
-  resolveConnection,
-  resolveCredentials,
-  writeConfigFile,
-} from "../src";
+import { DEFAULT_API_URL, resolveConfig, resolveConnection, writeConfigFile } from "../src";
 
 async function tempConfig() {
   const dir = await mkdtemp(path.join(tmpdir(), "af-config-"));
@@ -49,12 +43,6 @@ describe("config", () => {
       baseUrl: DEFAULT_API_URL,
       token: undefined,
     });
-  });
-
-  it("explains how to log in when there is no token", async () => {
-    await expect(
-      resolveCredentials({ configPath: "/nonexistent/x.json", env: {} }),
-    ).rejects.toThrow(/af login/);
   });
 
   describe("resolveConnection", () => {

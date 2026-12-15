@@ -98,6 +98,20 @@ describe("watchTask", () => {
     expect(replies[0]?.choice).toBe("PAY/ledger-api");
   });
 
+  it("detaches on Ctrl-C while an answer waits for the worker", async () => {
+    const controller = new AbortController();
+    const fake = fakeClient({ history: [], live: [], tasks: [waiting(repoQuestion)] });
+    // Ctrl-C right after the answer is sent, while the task still shows the question.
+    const reply = vi.fn(() => {
+      controller.abort();
+      return Promise.resolve(makeTask());
+    });
+    const client = { ...fake.client, reply } as AgentFactoryClient;
+    const { term, lines } = terminal(["1"], true);
+    await watchTask(client, "aaaaaaaa-1111", term, { fromStart: true, signal: controller.signal });
+    expect(lines.join("\n")).toContain("Detached.");
+  });
+
   it("hides old history unless asked", async () => {
     const history = Array.from({ length: 30 }, (_, i) =>
       ev(i + 1, "task.log", { message: `m${i + 1}` }),

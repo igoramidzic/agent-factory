@@ -96,17 +96,18 @@ function takeCallback(): RedirectCallback | null {
   }
   window.history.replaceState(window.history.state, "", clean.href);
 
-  if (error) {
-    return { error: `Sign-in did not complete: ${params.get("error_description") ?? error}` };
-  }
   let pending: Pending | null;
   try {
     pending = saved ? (JSON.parse(saved) as Pending) : null;
   } catch {
     pending = null;
   }
+  // Checked for an error too: anyone can link here with ?error=, and its text is shown.
   if (!pending || pending.state !== params.get("state")) {
     return { error: "That sign-in was not started from this tab. Sign in again." };
+  }
+  if (error) {
+    return { error: `Sign-in did not complete: ${params.get("error_description") ?? error}` };
   }
   return {
     provider: pending.provider,

@@ -1,9 +1,5 @@
 import type { TaskDto } from "@af/core/api-contract";
 
-export function shortId(id: string): string {
-  return id.slice(0, 8);
-}
-
 export function taskTarget(task: Pick<TaskDto, "tla" | "repo">): string | null {
   if (task.tla && task.repo) return `${task.tla}/${task.repo}`;
   return task.repo ?? task.tla;

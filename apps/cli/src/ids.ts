@@ -3,7 +3,7 @@ import type { AgentFactoryClient } from "@af/client";
 import { UsageError } from "./errors";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PREFIX = /^[0-9a-f-]{6,}$/i;
+const PREFIX = /^[0-9a-f-]+$/i;
 export const MIN_PREFIX = 6;
 
 /** Pure part of prefix resolution, so the matching rules are testable without a client. */

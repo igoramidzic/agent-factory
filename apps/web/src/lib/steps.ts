@@ -5,5 +5,5 @@ export const STEP_LABEL: Record<string, string> = {
   implement: "Writing the change",
   verify: "Running checks",
   review: "Reviewing",
-  publish: "Opening the pull request",
+  publish: "Opening the merge request",
 };

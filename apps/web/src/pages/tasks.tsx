@@ -162,7 +162,7 @@ export function TasksPage() {
         </Alert>
       )}
 
-      {!query.isPending && tasks.length === 0 ? (
+      {query.error && tasks.length === 0 ? null : !query.isPending && tasks.length === 0 ? (
         <Card>
           <Empty className="py-12">
             <EmptyHeader>

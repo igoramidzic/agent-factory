@@ -18,6 +18,14 @@ const components: Components = {
   blockquote: ({ node: _node, ...props }) => (
     <blockquote className="border-l-2 pl-3 text-muted-foreground" {...props} />
   ),
+  // Not loaded: the agents write what a task's repository tells them to, and a picture's
+  // address could carry what they read to any server the moment the page opens.
+  img: ({ src, alt }) =>
+    typeof src === "string" ? (
+      <a href={src} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+        {alt || src}
+      </a>
+    ) : null,
   hr: () => <hr className="border-border" />,
   pre: ({ node: _node, ...props }) => (
     <pre
@@ -44,7 +52,8 @@ const components: Components = {
 
 /**
  * Text from the agents and the worker, shown as the markdown it usually is. Plain
- * text comes out as it was, line breaks included. Raw HTML in it is shown as text.
+ * text comes out as it was, line breaks included. Raw HTML in it is shown as text, and
+ * images as links.
  */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
