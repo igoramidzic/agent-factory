@@ -1,6 +1,6 @@
 # Prompts for the runner tasks
 
-For Igor: the messages to paste into a new agent session, one per session, in this order. Company values are not kept in this repository, so each prompt starts with a block of values in brackets. Fill those in once, in a copy outside the repository, and paste from there.
+For Igor: the messages to paste into a new agent session, one per session, in this order. Two values are still in brackets: fill them in before pasting.
 
 ## The values block
 
@@ -8,17 +8,17 @@ Put this at the end of every prompt, with the brackets filled in:
 
 ```text
 Values:
-- <UPSTREAM_REPO_URL> is [address of the upstream repository]
-- <PRODUCT_NAME> is [the company's name for the product]
-- <JOB_NAME> is [name of the Cloud Run job for runners]
+- <UPSTREAM_REPO_URL> is https://github.com/igoramidzic/agent-factory.git
+- <PRODUCT_NAME> is Codi Boxes
+- <JOB_NAME> is codi-boxes-runner
 - <RUNNER_APPNAME> is [the runner's application name in the deployment registry]
-- <RESOURCES_FOLDER> is [path of the Terraform repository]
-- <TEMPLATES_FOLDER> is [path of the shared pipeline project]
-- <JOB_PROJECT> is [path of the project whose pipeline deploys a Cloud Run job]
-- <TWO_PROJECT> is [path of the project that deploys two Cloud Run services from one image]
-- <JOB_MODULE> is [name of the Terraform module for Cloud Run jobs]
-- <SERVICE_MODULE> is [name of the Terraform module for Cloud Run services]
-- <JOB_MODEL_FILE> is [the Terraform file with a job that a service starts]
+- <RESOURCES_FOLDER> is ../odi-gcp-resources (next to the agent-factory folder)
+- <TEMPLATES_FOLDER> is ../cicd_templates
+- <JOB_PROJECT> is ../autoreview
+- <TWO_PROJECT> is ../agent-codebase-analyst
+- <JOB_MODULE> is cloud_run_job
+- <SERVICE_MODULE> is cloud_run_service
+- <JOB_MODEL_FILE> is terraform/autoreview.tf
 - <APP_ADDRESS> is [the address of the web app]
 ```
 
