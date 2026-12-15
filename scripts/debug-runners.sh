@@ -37,6 +37,10 @@ if ((${#missing[@]})); then
   echo "Set ${missing[*]} first (see the top of $0)." >&2
   exit 2
 fi
+if [[ ! "$AF_DEBUG_REGION" =~ ^[a-z]+-[a-z]+[0-9]+$ ]]; then
+  echo "AF_DEBUG_REGION is \"$AF_DEBUG_REGION\": a region looks like us-central1, with nothing around it." >&2
+  exit 2
+fi
 
 P=(--project="$AF_DEBUG_PROJECT")
 R=(--region="$AF_DEBUG_REGION")
@@ -46,7 +50,8 @@ print_logs() {
   node -e '
     let text = "";
     process.stdin.on("data", (d) => (text += d)).on("end", () => {
-      const entries = JSON.parse(text || "[]").reverse();
+      if (!text.trim()) return console.log("  (gcloud returned nothing: see its error above)");
+      const entries = JSON.parse(text).reverse();
       if (!entries.length) return console.log("  (nothing)");
       for (const e of entries) {
         let line = e.textPayload;
@@ -71,6 +76,7 @@ print_env() {
   node -e '
     let text = "";
     process.stdin.on("data", (d) => (text += d)).on("end", () => {
+      if (!text.trim()) return console.log("  (gcloud returned nothing: see its error above)");
       const doc = JSON.parse(text);
       // A service: spec.template.spec; a job: spec.template.spec.template.spec.
       const spec = doc.spec.template.spec.template?.spec ?? doc.spec.template.spec;
