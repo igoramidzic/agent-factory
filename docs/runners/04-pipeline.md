@@ -4,7 +4,7 @@ Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules ap
 
 ## Goal
 
-Terraform created the job `agent-factory-runner` with a stand-in image, and a Cloud Run job keeps the image it was last deployed with. The pipeline today deploys only the service. After this task, every pipeline run on `igor-dev` deploys the image it built to **both**: the service `agent-factory` and the job `agent-factory-runner`.
+Terraform created the job `<JOB_NAME>` with a stand-in image, and a Cloud Run job keeps the image it was last deployed with. The pipeline today deploys only the service. After this task, every pipeline run on `igor-dev` deploys the image it built to **both**: the service `agent-factory` and the job `<JOB_NAME>`.
 
 Nothing uses the job yet. This task cannot break the running service, as long as the lines that deploy the service are not touched.
 
@@ -12,7 +12,7 @@ This task has two parts. **Part 1 only reads.** You report, and Igor says "go on
 
 ## Before you start, Igor must confirm
 
-1. The merge request of task 03 is merged and applied, and the job `agent-factory-runner` exists in the cloud console.
+1. The merge request of task 03 is merged and applied, and the job `<JOB_NAME>` exists in the cloud console.
 2. The shared pipeline project (the first `project:` under `include:` in `.gitlab-ci.yml`) is cloned on this laptop. Its folder is `<TEMPLATES_FOLDER>`.
 3. He gave you `<JOB_PROJECT>` and `<TWO_PROJECT>` (see the README's values).
 
@@ -23,7 +23,7 @@ If 2 is no: STOP. Without that project this task would be a guess.
 Part 1 has been done once. Its findings, so that Part 2 is not a guess:
 
 - The shared deploy jobs do not decide between a service and a job themselves. Each one asks the company's **deployment registry** about the application name (`APPNAME`), gets back a platform and a deployment project, and runs that project's deploy script. The Cloud Run resource's name also comes from that registration, not from our files.
-- So the runner needs **a registration of its own** in that registry, as a Cloud Run job whose Cloud Run name is `agent-factory-runner`. Only Igor can get that made. Its application name is `<RUNNER_APPNAME>`. Until it exists, Part 2 must not start: the new jobs would fail with "platform not found".
+- So the runner needs **a registration of its own** in that registry, as a Cloud Run job whose Cloud Run name is `<JOB_NAME>`. Only Igor can get that made. Its application name is `<RUNNER_APPNAME>`. Until it exists, Part 2 must not start: the new jobs would fail with "platform not found".
 - The image comes from `CS_IMAGE`, which does not contain the application name. The runner's jobs set `CS_IMAGE` to the service's image, written out, as `<TWO_PROJECT>` does.
 - The package job (the one before the deploy jobs) makes one package per application name, so the runner needs a `_runner` copy of it too, and the `_runner` deploy jobs must name that copy in `dependencies:` and `needs:`.
 
@@ -83,9 +83,9 @@ In `<TWO_PROJECT>`, read `.gitlab-ci.yml` and every file under `.gitlab/ci/`. Qu
 
 ### 5. Propose the change, do not make it
 
-The change will be: **add** jobs to our `.gitlab-ci.yml`, one for each base job that step 4's project replaced, each with the suffix `_runner`, each extending the same base job, with only the variables that must differ for the job `agent-factory-runner`:
+The change will be: **add** jobs to our `.gitlab-ci.yml`, one for each base job that step 4's project replaced, each with the suffix `_runner`, each extending the same base job, with only the variables that must differ for the job `<JOB_NAME>`:
 
-- the name variable of step 2, answer 3, set so that the Cloud Run job's name comes out as `agent-factory-runner` (use step 3, answer 2, for how);
+- the name variable of step 2, answer 3, set so that the Cloud Run job's name comes out as `<JOB_NAME>` (use step 3, answer 2, for how);
 - the service-or-job variable of step 2, answer 2, set to the word for a job, if there is such a variable;
 - the image variable set to the same value the service uses, written out the way step 4, answer 3, does, if the image name would otherwise change with the name variable.
 
@@ -112,7 +112,7 @@ Only after Igor said "go on".
 In `<GITLAB_FOLDER>`, at the end of `.gitlab-ci.yml`, after an empty line, add this comment and then the YAML Igor agreed to:
 
 ```yaml
-# The runner job (agent-factory-runner) runs the same image as the service:
+# The runner job (<JOB_NAME>) runs the same image as the service:
 # every deploy updates it too.
 ```
 
@@ -144,14 +144,14 @@ Ask Igor to tell you when the pipeline has finished, and to paste the log of eac
 | The service's jobs are green and the `_runner` jobs are green           | Go to step 9                                                                                                           |
 | A `_runner` job did not start at all                                    | The shared file's rules did not match. Report the pipeline's job list. STOP                                            |
 | `PERMISSION_DENIED` on `run.jobs.update` or `iam.serviceaccounts.actAs` | The pipeline's own identity may not deploy this job. Report the full error: this is fixed in Terraform, not here. STOP |
-| `NOT_FOUND` for the job                                                 | The name the pipeline used differs from `agent-factory-runner`. Report the command line from the log. STOP             |
+| `NOT_FOUND` for the job                                                 | The name the pipeline used differs from `<JOB_NAME>`. Report the command line from the log. STOP                       |
 | An image could not be found                                             | The image name changed with the name variable. Report the line. STOP                                                   |
 | A `_runner` job deployed a **service** named like the runner            | The pipeline did not treat it as a job. Report the log, and tell Igor a stray service may need deleting. STOP          |
 | One of the **service's** jobs failed                                    | Run `git revert --no-edit HEAD` and `git push origin igor-dev`, then report the log. STOP                              |
 
 ### 9. Check the job has the new image
 
-Ask Igor to open the job `agent-factory-runner` in the cloud console and read you the image it uses now, and to open the service `agent-factory` and read you its image. They must end in the same code (the part after `@sha256:` or after the last `:`). If they differ, report both. STOP.
+Ask Igor to open the job `<JOB_NAME>` in the cloud console and read you the image it uses now, and to open the service `agent-factory` and read you its image. They must end in the same code (the part after `@sha256:` or after the last `:`). If they differ, report both. STOP.
 
 Ask Igor to run the job by hand once, and to paste its log.
 

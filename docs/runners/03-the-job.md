@@ -6,7 +6,7 @@ Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules ap
 
 A merge request in the `gcp-resources` repository that adds, all in `terraform/agent_factory.tf`:
 
-1. one Cloud Run **job** named `agent-factory-runner` (`<JOB_NAME>`), which runs as the service's own service account and reaches the same Cloud SQL database;
+1. one Cloud Run **job** named `<JOB_NAME>`, which runs as the service's own service account and reaches the same Cloud SQL database;
 2. the permission for the service to start that job.
 
 It changes **nothing** in the service block and **nothing** under `terraform/modules/`. After it is applied the job exists and nothing starts it. You do not apply anything: Igor reviews and merges.
@@ -98,7 +98,7 @@ Now replace every `var.<name>` in the copy, using this table. The left column is
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `var.project_id`         | `var.project_id` (no change)                                                                                                            |
 | `var.region`             | `var.region` (no change)                                                                                                                |
-| `var.job_name`           | `"agent-factory-runner"`                                                                                                                |
+| `var.job_name`           | `"<JOB_NAME>"`                                                                                                                          |
 | `var.image`              | The default of `image` in the module's `variables.tf`, as a quoted string. It is a stand-in; task 04 gives the job its real image       |
 | `var.cpu`                | `"2"`                                                                                                                                   |
 | `var.memory`             | `"4Gi"`                                                                                                                                 |
@@ -218,7 +218,7 @@ If `terraform validate` can run on this laptop (the repository's `GEMINI.md` say
 
 ```sh
 git add terraform/agent_factory.tf
-git commit -m "Agent Factory: a Cloud Run job that runs one task (agent-factory-runner)"
+git commit -m "Agent Factory: a Cloud Run job that runs one task (<JOB_NAME>)"
 git remote get-url origin
 git push -u origin feat/agent-factory-runner
 ```
@@ -242,6 +242,6 @@ Then stop.
 
 In the merge request's plan, expect exactly two resources to add (the job and the IAM member) and nothing to change or destroy.
 
-When it is applied, check in the cloud console that the job `agent-factory-runner` exists, with 2 CPUs, 4 GiB, a task timeout of 4 hours, 0 retries, the service's service account, and the Cloud SQL connection.
+When it is applied, check in the cloud console that the job `<JOB_NAME>` exists, with 2 CPUs, 4 GiB, a task timeout of 4 hours, 0 retries, the service's service account, and the Cloud SQL connection.
 
 Running it by hand only works after task 04, when the job has the real image. See the end of task 04.

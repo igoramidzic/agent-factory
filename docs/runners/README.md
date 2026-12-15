@@ -37,20 +37,20 @@ Two more:
 
 ## Values used in these tasks
 
-| Name                 | Value                                                                                              |
-| -------------------- | -------------------------------------------------------------------------------------------------- |
-| `<GITLAB_FOLDER>`    | The `agent-factory` folder in your workspace (connected to GitLab, branch `igor-dev`)              |
-| `<UPSTREAM_FOLDER>`  | `../agent-factory-upstream` from `<GITLAB_FOLDER>`: the fresh upstream copy. Read only             |
-| `<GITLAB_REPO_URL>`  | What `git remote get-url origin` prints in `<GITLAB_FOLDER>`. Ask Igor if unsure                   |
-| `<RESOURCES_FOLDER>` | The `gcp-resources` clone (Terraform). Ask Igor for the path                                       |
-| `<TEMPLATES_FOLDER>` | A clone of the shared pipeline project that `.gitlab-ci.yml` includes. Ask Igor for the path       |
-| `<JOB_NAME>`         | `agent-factory-runner`: the name of the new Cloud Run job                                          |
-| `<JOB_MODULE>`       | The Terraform module for Cloud Run jobs, under `terraform/modules/` (task 01's report, step 2)     |
-| `<SERVICE_MODULE>`   | The Terraform module the service block uses: the last part of its `source`                         |
-| `<JOB_MODEL_FILE>`   | The Terraform file with a job that a service starts on demand (task 01's report, step 2)           |
-| `<JOB_PROJECT>`      | The folder of the project whose pipeline deploys a Cloud Run job (task 01's report, step 5)        |
-| `<TWO_PROJECT>`      | The folder of the project whose pipeline deploys two Cloud Run services from one image (same step) |
-| `<APP_ADDRESS>`      | The address people open the app at in a browser. Ask Igor                                          |
+| Name                 | Value                                                                                                                                                      |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<GITLAB_FOLDER>`    | The `agent-factory` folder in your workspace (connected to GitLab, branch `igor-dev`)                                                                      |
+| `<UPSTREAM_FOLDER>`  | `../agent-factory-upstream` from `<GITLAB_FOLDER>`: the fresh upstream copy. Read only                                                                     |
+| `<GITLAB_REPO_URL>`  | What `git remote get-url origin` prints in `<GITLAB_FOLDER>`. Ask Igor if unsure                                                                           |
+| `<RESOURCES_FOLDER>` | The `gcp-resources` clone (Terraform). Ask Igor for the path                                                                                               |
+| `<TEMPLATES_FOLDER>` | A clone of the shared pipeline project that `.gitlab-ci.yml` includes. Ask Igor for the path                                                               |
+| `<JOB_NAME>`         | The name of the new Cloud Run job. Igor gives it in his message. It is new, so it can carry the company's name for the product. Use it exactly, everywhere |
+| `<JOB_MODULE>`       | The Terraform module for Cloud Run jobs, under `terraform/modules/` (task 01's report, step 2)                                                             |
+| `<SERVICE_MODULE>`   | The Terraform module the service block uses: the last part of its `source`                                                                                 |
+| `<JOB_MODEL_FILE>`   | The Terraform file with a job that a service starts on demand (task 01's report, step 2)                                                                   |
+| `<JOB_PROJECT>`      | The folder of the project whose pipeline deploys a Cloud Run job (task 01's report, step 5)                                                                |
+| `<TWO_PROJECT>`      | The folder of the project whose pipeline deploys two Cloud Run services from one image (same step)                                                         |
+| `<APP_ADDRESS>`      | The address people open the app at in a browser. Ask Igor                                                                                                  |
 
 ## The tasks
 

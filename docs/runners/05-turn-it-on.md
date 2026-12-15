@@ -4,12 +4,12 @@ Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules ap
 
 ## Goal
 
-The service stops running tasks itself. For each queued task it starts one execution of the job `agent-factory-runner`, and it becomes smaller: 1 CPU and 1 GiB instead of 2 CPUs and 4 GiB. One task is then checked from start to finish.
+The service stops running tasks itself. For each queued task it starts one execution of the job `<JOB_NAME>`, and it becomes smaller: 1 CPU and 1 GiB instead of 2 CPUs and 4 GiB. One task is then checked from start to finish.
 
 ## Before you start, Igor must confirm all of these
 
 1. Tasks 02, 03 and 04 are done and their reports accepted.
-2. The job `agent-factory-runner` has the same image as the service, and a run by hand ended successfully.
+2. The job `<JOB_NAME>` has the same image as the service, and a run by hand ended successfully.
 3. The service is on the Cloud SQL database: `terraform/agent_factory.tf` on `main` has the line `AF_DB_EMBEDDED = "false"` in the **service** block's `env_vars`, it is applied, and people's accounts now survive a deploy. (The image turns `AF_DB_EMBEDDED` on by itself, so without that line the service is still on the database inside its container.)
 4. After 3, a run of the job by hand ended successfully with `queue empty`.
 
@@ -47,7 +47,7 @@ Leave `cpu_idle = false`, `min_instances = 1` and `max_instances = 1` as they ar
 Add these three lines to its `env_vars`, in alphabetical order with the others:
 
 ```hcl
-    AF_RUNNER_CLOUD_RUN_JOB = "projects/${var.project_id}/locations/${var.region}/jobs/agent-factory-runner"
+    AF_RUNNER_CLOUD_RUN_JOB = "projects/${var.project_id}/locations/${var.region}/jobs/<JOB_NAME>"
     AF_RUNNER_MAX           = "4"
     AF_WORKER_MODE          = "dispatch"
 ```
@@ -92,7 +92,7 @@ Ask Igor to start one small task in the web app (for example: add a line to a RE
 Expected, in this order:
 
 1. In the service's log, within a few seconds: `runner started`, with the task's id and the name of an execution.
-2. In the cloud console, a new execution of `agent-factory-runner`. Its log has `worker started` with `"mode":"once"`, then `task claimed` with the same task id.
+2. In the cloud console, a new execution of `<JOB_NAME>`. Its log has `worker started` with `"mode":"once"`, then `task claimed` with the same task id.
 3. In the web app, the task moves from queued to running within about a minute (the time the job needs to start), then works as it did before.
 4. When the task finishes or asks a question: the execution's log has `task run ended`, `queue empty`, `worker stopped`, and the execution ends successfully.
 
