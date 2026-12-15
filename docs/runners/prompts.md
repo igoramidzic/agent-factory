@@ -4,7 +4,7 @@ For Igor: the messages to paste into a new agent session, one per session, in th
 
 The order is: tasks 02 and 03 here; then tasks 01 to 04 of the [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) repository, with the prompts in its `docs/prompts.md`; then tasks 04 and 05 here.
 
-**Where things stand (2026-12-15):** tasks 02 to 04 are done, and the Cloud SQL permission is not there yet. Next, one session each: `02-bring-in-the-code.md` again and a deploy, then `06-connect-the-job.md`, then `07-turn-it-on-with-the-service.md`. `09-everyone-sees-tasks.md` any time after the first. `08-move-to-cloud-sql.md` when the permission is there. Not task 05.
+**Where things stand (2026-12-15):** tasks 02, 03, 04 and 06 are done, and the Cloud SQL permission is not there yet. Next: task 07, with [its own prompt](#task-07-the-whole-prompt) below. `09-everyone-sees-tasks.md` any time. `08-move-to-cloud-sql.md` when the permission is there. Not task 05.
 
 ## The values block
 
@@ -32,6 +32,35 @@ In the folder that holds the agent-factory folder, run `rm -rf agent-factory-ups
 ```
 
 `[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md`, `05-turn-it-on.md`, `06-connect-the-job.md`, `07-turn-it-on-with-the-service.md`, `08-move-to-cloud-sql.md` or `09-everyone-sees-tasks.md`. They need nothing more than this and the values block; task 04 has one addition below.
+
+## Task 07: the whole prompt
+
+Use this one as it is, in place of the start and the values block above. The live service moved to a Terraform file and branch of its own after task 07 was written, and this prompt corrects that. Before pasting, fill in `<APP_ADDRESS>` on the last line, and make sure no task that matters is running: applying this restarts the service and empties its database.
+
+```text
+In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank https://github.com/igoramidzic/agent-factory.git agent-factory-upstream`. Read `agent-factory-upstream/docs/cloud-run/README.md` and `agent-factory-upstream/docs/runners/README.md` completely. Then do `agent-factory-upstream/docs/runners/07-turn-it-on-with-the-service.md` and nothing else. Never edit, commit or push in `agent-factory-upstream`. Follow the steps in order, with the corrections below. Stop at the end and give me the report it asks for.
+
+Igor confirms: task 06 is done and accepted, and no task that matters is running.
+
+Corrections. Where they differ from the task file, they win:
+1. The file is terraform/codi_boxes.tf, not terraform/agent_factory.tf. Never edit terraform/agent_factory.tf or terraform/ilb.tf.
+2. The service block is `module "codi_boxes" {`. The job is `module "codi_boxes_runner" {`, and AF_STORE_URL is in its env_vars.
+3. Work on the existing branch igor-dev: `git checkout igor-dev && git pull --ff-only`. Do not create a branch, and do not use main. Commit and push on igor-dev. "Going back" is also done on igor-dev.
+4. Before step 2, check these by reading the Terraform files, including the modules they use. Show me the lines you find:
+   a. The service account of module.codi_boxes has roles/run.jobsExecutor or roles/run.invoker on the job codi-boxes-runner.
+   b. The service account of module.codi_boxes_runner has roles/aiplatform.user on the project.
+   c. The job has 2 CPUs, 4Gi memory, a timeout of 14400 seconds and 0 retries.
+   If any of these is missing or different: change nothing, STOP and report it.
+5. In AF_RUNNER_CLOUD_RUN_JOB, use the same project and region as the job codi-boxes-runner.
+
+Values:
+- <PRODUCT_NAME> is Codi Boxes
+- <JOB_NAME> is codi-boxes-runner
+- <RESOURCES_FOLDER> is ../odi-gcp-resources (next to the agent-factory folder)
+- <JOB_MODULE> is cloud_run_job
+- <SERVICE_MODULE> is cloud_run_service
+- <APP_ADDRESS> is [the address of the web app with its path: https://, the host, the path, and no / at the end]
+```
 
 ## Give the job its final name (only if task 03 used another name)
 
