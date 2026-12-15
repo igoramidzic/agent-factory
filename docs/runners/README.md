@@ -38,7 +38,7 @@ It has its own task files, in its `docs/` folder. They come **between task 03 an
 
 Task 05 needs the service on the Cloud SQL database, and the permission for that is not there yet. Tasks 06 and 07 turn the jobs on without it: the job asks the service for everything over HTTPS, and the database stays inside the service's container. Task 08 moves to Cloud SQL when it can be used.
 
-So the order now is: **02** again (newer code), **06**, **07**, and later **08**. Task 05 is then not done at all. **09** (everyone sees every task) can be done any time after 02.
+So the order now is: **02** again (newer code), **06**, **07**, and later **08**. Task 05 is then not done at all. **09** (everyone sees every task) can be done any time after 02. **10** (a page per container, with its CPU and memory over time) any time after 07.
 
 ## Rules for the agent
 

@@ -6,6 +6,8 @@ The order is: tasks 02 and 03 here; then tasks 01 to 04 of the [agent-factory-ru
 
 **Where things stand (2026-12-15):** tasks 02, 03, 04 and 06 are done, and the Cloud SQL permission is not there yet. Next: task 07, with [its own prompt](#task-07-the-whole-prompt) below. `09-everyone-sees-tasks.md` any time. `08-move-to-cloud-sql.md` when the permission is there. Not task 05.
 
+**Added 2026-12-15:** `10-container-history.md` (a page per container with its CPU and memory over time) any time after 07.
+
 ## The values block
 
 Put this at the end of every prompt, with the brackets filled in:
@@ -31,7 +33,7 @@ Values:
 In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank <UPSTREAM_REPO_URL> agent-factory-upstream`. Read `agent-factory-upstream/docs/cloud-run/README.md` and `agent-factory-upstream/docs/runners/README.md` completely. Then do `agent-factory-upstream/docs/runners/[TASK FILE]` and nothing else. Never edit, commit or push in `agent-factory-upstream`. Follow the task's steps exactly, in order. Stop at the end and give me the report it asks for.
 ```
 
-`[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md`, `05-turn-it-on.md`, `06-connect-the-job.md`, `07-turn-it-on-with-the-service.md`, `08-move-to-cloud-sql.md` or `09-everyone-sees-tasks.md`. They need nothing more than this and the values block; task 04 has one addition below.
+`[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md`, `05-turn-it-on.md`, `06-connect-the-job.md`, `07-turn-it-on-with-the-service.md`, `08-move-to-cloud-sql.md`, `09-everyone-sees-tasks.md` or `10-container-history.md`. They need nothing more than this and the values block; task 04 has one addition below.
 
 ## Task 07: the whole prompt
 
