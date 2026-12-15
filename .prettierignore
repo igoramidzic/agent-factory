@@ -1,6 +1,4 @@
 node_modules
 dist
-.turbo
 coverage
 pnpm-lock.yaml
-apps/cli/npm

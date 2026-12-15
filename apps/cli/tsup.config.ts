@@ -3,7 +3,7 @@ import { defineConfig } from "tsup";
 export default defineConfig({
   entry: ["src/main.ts"],
   format: "esm",
-  target: "node22",
+  target: "node24",
   clean: true,
   splitting: false,
   // One file with nothing to install, so `npx` starts at once. Workspace packages

@@ -1,6 +1,5 @@
 node_modules/
 dist/
-.turbo/
 coverage/
 *.tsbuildinfo
 .env
@@ -11,9 +10,10 @@ coverage/
 config/factory.yaml
 *.pem
 .DS_Store
-apps/cli/npm/
 # The factory's own files on this machine: repository mirrors.
 .agent-factory/
 # Organisation root certificates for the sandbox image.
 deploy/sandbox/certs/*
 !deploy/sandbox/certs/README.md
+# The cache of a build tool used before; still on machines that had it.
+.turbo/

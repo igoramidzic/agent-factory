@@ -16,7 +16,7 @@
 # Behind a TLS-inspecting proxy, put the organisation's root certificates (*.crt,
 # PEM) in deploy/sandbox/certs/ before building: they are trusted by the system,
 # by Node and by git, in the build and in every sandbox.
-ARG BASE_IMAGE=docker.io/library/node:22-bookworm
+ARG BASE_IMAGE=docker.io/library/node:24-bookworm
 FROM ${BASE_IMAGE}
 
 # git and bash: the pipeline's own needs. procps and util-linux: stopping a command

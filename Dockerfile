@@ -4,14 +4,12 @@
 # service and has no container runtime to give the worker: Cloud Run and the
 # like. See docs/cloud-run.md.
 #
-# The images for a deployment with real sandboxes are in deploy/docker/.
-#
 # Nothing about any one organisation is in this file. What a deployment has to
 # change is marked SITE; docs/cloud-run/ walks through each of them.
 
-# SITE 1: the base image. Any Debian-based Node.js 22.12+ image, from the registry
+# SITE 1: the base image. Any Debian-based Node.js 24 image, from the registry
 # the build may pull from.
-ARG BASE_IMAGE=node:22-slim
+ARG BASE_IMAGE=node:24-slim
 FROM ${BASE_IMAGE}
 
 ENV APP_HOME=/app

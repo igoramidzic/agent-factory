@@ -1,6 +1,5 @@
 **/node_modules
 **/dist
-**/.turbo
 .git
 .env
 .env.*
@@ -8,3 +7,4 @@ config/factory.yaml
 docs
 .agent-factory
 deploy/sandbox/certs
+**/.turbo

@@ -58,7 +58,7 @@ On GitLab, people can sign in with GitLab itself and need no access token: see [
 | `apps/cli`                 | The `af` command line client.                                                                                                                     |
 | `apps/mcp-server`          | A stdio MCP server, usable from any MCP host.                                                                                                     |
 | `apps/web`                 | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by the API itself (`AF_WEB_DIR`).                         |
-| `packages/core`            | Domain model, ports, API contract, config layer, agent loop (on the Vercel AI SDK), repo resolution, review protocol, pipeline.                   |
+| `packages/core`            | Domain model, ports, API contract, config layer, agent loop (on the AI SDK), repo resolution, review protocol, pipeline.                          |
 | `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                                        |
 | `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                                            |
 | `packages/scm-git`         | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                                              |
@@ -66,7 +66,7 @@ On GitLab, people can sign in with GitLab itself and need no access token: see [
 | `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                                              |
 | `packages/sandbox-process` | Sandbox port without a container runtime: directories and child processes in the worker's own container ([docs/cloud-run.md](docs/cloud-run.md)). |
 | `config/`                  | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                                  |
-| `deploy/docker/`           | One Dockerfile with `api`, `worker` and `worker-docker` targets.                                                                                  |
+| `deploy/docker/`           | `sandbox.Dockerfile`: a sandbox image with the common toolchains.                                                                                 |
 | `deploy/sandbox/`          | The sandbox image for the agent CLI engine: a base image plus the CLI, and extra root certificates.                                               |
 | `scripts/dev.mjs`          | `pnpm dev`: PostgreSQL, the sandbox image, API, worker and web app in one terminal. `pnpm dev:stop`, `pnpm sandbox:build`.                        |
 
@@ -88,12 +88,6 @@ Prerequisites:
    ```
 
 2. Start PostgreSQL.
-
-   ```sh
-   docker compose up -d postgres
-   ```
-
-   With Podman and no compose plugin, the equivalent is:
 
    ```sh
    podman run -d --name af-postgres -e POSTGRES_USER=af -e POSTGRES_PASSWORD=af -e POSTGRES_DB=agent_factory -p 5432:5432 docker.io/library/postgres:17
@@ -278,8 +272,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | Variable                                                                  | Default                                         | Meaning                                                                                                                                                          |
 | ------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`                         | none, `global`                                  | For `vertex:` models: the Google Cloud project and location. No key; the worker uses the credentials it runs with.                                               |
-| `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`     | none                                            | Keys for the other registered providers, needed only when a model name points at one. They stay in the worker process.                                           |
-| `GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`                          | none                                            | Keys for `google:` and `openai:` model names. Needed only if one is used.                                                                                        |
+| `GOOGLE_GENERATIVE_AI_API_KEY`                                            | none                                            | Key for `google:` model names. Needed only if one is used. Stays in the worker process.                                                                          |
 | `GITLAB_TOKEN`                                                            | none                                            | GitLab access token (scope `api`) for `scmProvider: gitlab`. Stays in the worker.                                                                                |
 | `DATABASE_URL`                                                            | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                                                                                                           |
 | `AF_API_HOST`, `AF_API_PORT`                                              | `127.0.0.1`, `8080`                             | Where the API listens.                                                                                                                                           |
@@ -388,9 +381,9 @@ Providers are created on first use, so a deployment with only plain-git TLAs doe
 
 ### Use another model provider
 
-The agent loop runs on the [Vercel AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. `vertex`, `google`, `anthropic` and `openai` are registered; a bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+The agent loop runs on the [AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. `vertex` and `google` are registered; a bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
 
-To add a provider the SDK supports (Bedrock, Mistral, an OpenAI-compatible endpoint, ...), install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get (the Anthropic entry turns on prompt caching and the refusal fallback there). Add its settings to the env schema in `packages/core/src/config.ts`.
+To add a provider the SDK supports, install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get. Add its settings to the env schema in `packages/core/src/config.ts`.
 
 ### Add a sandbox provider
 
@@ -421,9 +414,14 @@ pnpm check          # format check, lint, typecheck, tests
 pnpm lint
 pnpm typecheck
 pnpm test
+pnpm test:coverage  # the same, with a report in coverage/
 pnpm build          # bundles the CLI and the MCP server
 pnpm format
 ```
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): subject`, such as `fix(worker): stop a hung runner`. `pnpm install` sets up a git hook that checks each one; in a pipeline, `pnpm commitlint --from <target branch>` checks all of a branch's.
+
+The coverage report is written as HTML, and as Cobertura and LCOV for a pipeline to pick up. Its minimums (`vitest.config.ts`) apply only when the database tests run.
 
 Database integration tests (the store, the API, the worker loop, and an in-process end-to-end run of API, worker and pipeline) need a PostgreSQL server. Each test file creates and drops its own database on it:
 
@@ -431,7 +429,7 @@ Database integration tests (the store, the API, the worker loop, and an in-proce
 TEST_DATABASE_URL=postgres://af:af@localhost:5432/agent_factory pnpm test
 ```
 
-Without `TEST_DATABASE_URL` those tests are skipped. CI sets `REQUIRE_DB_TESTS=1`, which turns a missing database into a failure instead of a skip.
+Without `TEST_DATABASE_URL` those tests are skipped. Set `REQUIRE_DB_TESTS=1` in a pipeline: it turns a missing database into a failure instead of a skip.
 
 The container sandbox adapter has integration tests that run against a real runtime:
 
@@ -439,4 +437,4 @@ The container sandbox adapter has integration tests that run against a real runt
 AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
 ```
 
-Services run from TypeScript source with `tsx`; there is no compile step for them. `docker compose --profile app up` builds and runs the API and worker in containers from `deploy/docker/Dockerfile`. To run the factory always-on in the cloud, see [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).
+Services run from TypeScript source with `tsx`; there is no compile step for them. To run the factory always-on in the cloud, see [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).
