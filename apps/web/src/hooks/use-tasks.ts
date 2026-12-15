@@ -1,5 +1,5 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 
 export const ACTIVE_STATUSES = ["queued", "running", "awaiting_input"] as const;
@@ -39,6 +39,8 @@ export function useAllTasks(statuses: readonly string[], scope: "mine" | "everyo
     getNextPageParam: (page) =>
       page.tasks.length < PAGE_SIZE ? undefined : page.tasks[page.tasks.length - 1]?.createdAt,
     refetchInterval: REFRESH_MS,
+    // Another tab or scope keeps the list in hand until its own arrives: never a blank.
+    placeholderData: keepPreviousData,
   });
 }
 

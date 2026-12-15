@@ -238,6 +238,15 @@
     }
   }
 
+  /* Content that has just arrived fades in, where a placeholder would have stood. */
+  --animate-reveal: reveal 260ms ease-out both;
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+    }
+  }
+
   /* A bar emptying over the time something stays; set animation-duration. */
   --animate-countdown: countdown linear forwards;
 

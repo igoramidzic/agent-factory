@@ -59,12 +59,21 @@ export const STATUS: Record<
   },
 };
 
-export function StatusIcon({ status, className }: { status: Status; className?: string }) {
+/** `still`: for a count of none, where a turning wheel would say something is under way. */
+export function StatusIcon({
+  status,
+  still = false,
+  className,
+}: {
+  status: Status;
+  still?: boolean;
+  className?: string;
+}) {
   const { icon: Icon, text, spin } = STATUS[status];
   return (
     <Icon
       aria-hidden="true"
-      className={cn("size-3.5 shrink-0", text, spin && "animate-spin", className)}
+      className={cn("size-3.5 shrink-0", text, spin && !still && "animate-spin", className)}
     />
   );
 }

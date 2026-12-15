@@ -1,10 +1,18 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-/** The page column: the header uses the same width, so everything lines up. */
+/**
+ * The page column: the header uses the same width, so everything lines up. A page
+ * shows nothing until what it is about has arrived, then fades in whole.
+ */
 export function Page({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn("mx-auto grid w-full max-w-5xl gap-6 px-4 py-6 md:px-6", className)}>
+    <div
+      className={cn(
+        "mx-auto grid w-full max-w-5xl animate-reveal gap-6 px-4 py-6 md:px-6",
+        className,
+      )}
+    >
       {children}
     </div>
   );

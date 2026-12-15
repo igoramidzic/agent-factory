@@ -11,6 +11,7 @@ import {
   createTaskRequestSchema,
   eventsQuerySchema,
   listTasksQuerySchema,
+  runnerHistoryQuerySchema,
   gitlabLoginRequestSchema,
   gitlabOAuthLoginRequestSchema,
   oidcLoginRequestSchema,
@@ -42,6 +43,7 @@ import {
   RUNNER_SAMPLES_MAX,
   type RunnerRecord,
   type RunnerRegistry,
+  type RunnerHistoryResponse,
   type RunnersResponse,
   type SandboxDto,
   type SandboxProvider,
@@ -110,6 +112,8 @@ const idParams = z.object({ id: z.uuid() });
 const sandboxParams = z.object({ id: z.string().min(1).max(200) });
 /** A runner reports every 5 s; this long without one, something happened to it. */
 const RUNNER_LOST_MS = 45_000;
+/** A step begun this long before a runner's start or after its end still belongs to it. */
+const STEP_SLACK_MS = 10_000;
 
 /**
  * At most `max` samples, each standing for a run of them with the highest figures
@@ -610,6 +614,48 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { max: dispatch.max, queued: queued.length, service: dispatch.usage(), runners };
       });
 
+      api.get("/runners/history", async (request): Promise<RunnerHistoryResponse> => {
+        const { dispatch } = options;
+        if (!dispatch) throw new HttpError(404, "not_found", "Not found.");
+        const { userId } = principalOf(request);
+        const query = parse(runnerHistoryQuerySchema, request.query);
+        const names = new NameLookup(store);
+        const toDtos = (records: RunnerRecord[]) =>
+          Promise.all(
+            records.map((runner) => runnerDto(runner, userId, names, dispatch.startGraceMs)),
+          );
+
+        if (query.task !== undefined) {
+          // Whose containers a task had says something about it: only to those who may see it.
+          if (!(await taskSeenBy(query.task, userId))) {
+            throw new HttpError(404, "not_found", "No such task.");
+          }
+          return {
+            runners: await toDtos(await store.runnersForTask(query.task)),
+            nextCursor: null,
+          };
+        }
+
+        let after: { startedAt: Date; id: string } | undefined;
+        if (query.cursor !== undefined) {
+          const bar = query.cursor.indexOf("|");
+          const startedAt = new Date(query.cursor.slice(0, bar));
+          if (bar < 0 || Number.isNaN(startedAt.getTime())) {
+            throw new HttpError(400, "invalid_request", "cursor: not one this API handed out.");
+          }
+          after = { startedAt, id: query.cursor.slice(bar + 1) };
+        }
+        const records = await store.runnerHistory({ limit: query.limit, ...(after && { after }) });
+        const last = records.at(-1);
+        return {
+          runners: await toDtos(records),
+          nextCursor:
+            last && records.length === query.limit
+              ? `${last.startedAt.toISOString()}|${last.id}`
+              : null,
+        };
+      });
+
       api.get("/runners/:id", async (request): Promise<RunnerDetailResponse> => {
         const { dispatch } = options;
         if (!dispatch) throw new HttpError(404, "not_found", "Not found.");
@@ -647,6 +693,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           });
         }
         const seen = new Set(tasks.map((task) => task.id));
+        const up = runner.state === "running" || runner.state === "starting";
+        const ended = record.endedAt ?? (up ? null : record.seenAt);
+        const steps = await store.stepsBetween(
+          [...seen],
+          new Date(record.startedAt.getTime() - STEP_SLACK_MS),
+          ended && new Date(ended.getTime() + STEP_SLACK_MS),
+        );
 
         return {
           runner,
@@ -658,6 +711,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           })),
           tasks,
           logsUrl: dispatch.logsUrl?.(id) ?? null,
+          steps: steps.map((step) => ({
+            taskId: step.taskId,
+            step: step.step,
+            at: step.at.toISOString(),
+          })),
         };
       });
 

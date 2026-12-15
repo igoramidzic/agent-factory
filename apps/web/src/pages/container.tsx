@@ -1,22 +1,27 @@
 import { ApiError } from "@af/client/browser";
 import type { RunnerDetailResponse, RunnerDto } from "@af/core/api-contract";
-import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
 import { StatusBadge } from "@/components/status-badge";
-import { Timeline } from "@/components/timeline";
 import { UsageChart, type ChartMark } from "@/components/usage-chart";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNow } from "@/hooks/use-now";
 import { isUp, useRunner } from "@/hooks/use-runners";
-import { useTaskEvents } from "@/hooks/use-task-events";
-import { buildTimeline } from "@/lib/activity";
 import { errorMessage, formatAge, formatClock, formatDuration, formatMemory } from "@/lib/format";
-import { STEP_LABEL } from "@/lib/steps";
+import { lifeParts, stepColor, stepLabel, stepTotals } from "@/lib/runner-life";
 import { cn } from "@/lib/utils";
 
 const STATE: Record<RunnerDto["state"], string> = {
@@ -27,10 +32,7 @@ const STATE: Record<RunnerDto["state"], string> = {
   missing: "Never started",
 };
 
-/** Events this long before a runner's start or after its end still belong to it. */
-const SLACK_MS = 10_000;
-
-/** One container: what it worked on, what that took over time, and what happened in it. */
+/** One container: what it worked on, where its time went, and what that took. */
 export function ContainerPage() {
   const { id = "" } = useParams();
   const query = useRunner(id);
@@ -43,15 +45,7 @@ export function ContainerPage() {
     </Button>
   );
 
-  if (query.isPending) {
-    return (
-      <Page>
-        {back}
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-56" />
-      </Page>
-    );
-  }
+  if (query.isPending) return null;
   if (!query.data) {
     const gone = query.error instanceof ApiError && query.error.status === 404;
     return (
@@ -60,9 +54,7 @@ export function ContainerPage() {
         <PageHeader title={<span className="font-mono">{id}</span>} />
         <Alert variant={gone ? "default" : "destructive"}>
           <AlertDescription>
-            {gone
-              ? "No such container. Ended ones are kept for 7 days."
-              : errorMessage(query.error)}
+            {gone ? "No such container." : errorMessage(query.error)}
           </AlertDescription>
         </Alert>
       </Page>
@@ -78,8 +70,11 @@ function Detail({ data, back }: { data: RunnerDetailResponse; back: ReactNode })
   const start = new Date(runner.startedAt).getTime();
   const lastSeen = runner.endedAt ?? runner.seenAt;
   const end = up ? now : lastSeen ? new Date(lastSeen).getTime() : start;
-  // Tasks it worked on, newest last; the activity shown is the last one's.
-  const task = tasks.at(-1) ?? (runner.task && { ...runner.task, from: runner.startedAt });
+  const worked = tasks.length > 0 ? tasks : runner.task ? [runner.task] : [];
+  const marks = useMemo<ChartMark[]>(
+    () => data.steps.map((step) => ({ at: step.at, label: stepLabel(step.step) })),
+    [data.steps],
+  );
 
   return (
     <Page>
@@ -103,6 +98,37 @@ function Detail({ data, back }: { data: RunnerDetailResponse; back: ReactNode })
           )
         }
       />
+
+      <Card className="gap-2 pb-0">
+        <CardHeader>
+          <CardTitle>Worked on</CardTitle>
+        </CardHeader>
+        {worked.length === 0 ? (
+          <CardContent className="pb-4 text-xs text-muted-foreground">
+            {runner.othersTask ? "Someone else's task." : "It found nothing to do."}
+          </CardContent>
+        ) : (
+          <ul className="divide-y">
+            {worked.map((entry) => (
+              <li key={entry.id}>
+                <Link
+                  to={`/tasks/${entry.id}`}
+                  className="flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs transition-colors hover:bg-muted/50"
+                >
+                  <span className="min-w-0 flex-1 truncate font-medium">{entry.title}</span>
+                  <StatusBadge status={entry.status} />
+                  {"to" in entry && (
+                    <span className="hidden shrink-0 font-mono text-muted-foreground tabular-nums sm:block">
+                      {formatClock(entry.from)}–{formatClock(entry.to)}
+                    </span>
+                  )}
+                  <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <Card>
         <CardContent>
@@ -134,44 +160,30 @@ function Detail({ data, back }: { data: RunnerDetailResponse; back: ReactNode })
         </CardContent>
       </Card>
 
-      <Card className="gap-2 pb-0">
-        <CardHeader>
-          <CardTitle>{tasks.length > 1 ? "Tasks" : "Task"}</CardTitle>
-        </CardHeader>
-        {tasks.length === 0 && !runner.task ? (
-          <CardContent className="pb-4 text-xs text-muted-foreground">
-            {runner.othersTask ? "Someone else's task." : "It found nothing to do."}
-          </CardContent>
-        ) : (
-          <ul className="divide-y">
-            {(tasks.length > 0 ? tasks : [task!]).map((entry) => (
-              <li
-                key={entry.id}
-                className="flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs"
-              >
-                <Link
-                  to={`/tasks/${entry.id}`}
-                  className="min-w-0 flex-1 truncate font-medium hover:underline"
-                >
-                  {entry.title}
-                </Link>
-                <StatusBadge status={entry.status} />
-                {"to" in entry && (
-                  <span className="hidden shrink-0 font-mono text-muted-foreground tabular-nums sm:block">
-                    {formatClock(entry.from)}–{formatClock(entry.to)}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <TimeCard data={data} from={start} to={end} up={up} />
 
-      {task ? (
-        <TaskSections data={data} taskId={task.id} from={start} to={end} up={up} />
-      ) : (
-        <LoadCard data={data} marks={[]} from={start} to={end} />
-      )}
+      <Card>
+        <CardHeader>
+          <CardTitle>Load over time</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {samples.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {up
+                ? "No reports from it yet."
+                : "No reports from it are kept: they go after 30 days, or it never reported."}
+            </p>
+          ) : (
+            <UsageChart
+              samples={samples}
+              memLimitMb={runner.memLimitMb}
+              marks={marks}
+              from={start}
+              to={end}
+            />
+          )}
+        </CardContent>
+      </Card>
     </Page>
   );
 }
@@ -181,109 +193,142 @@ function average(samples: RunnerDetailResponse["samples"]): number | null {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
 }
 
-/** The load over time, and what happened while it ran: both from the task's events. */
-function TaskSections({
+const ENDING: Record<RunnerDto["state"], string> = {
+  starting: "still starting",
+  running: "still running",
+  ended: "it exited by itself",
+  lost: "it stopped responding",
+  missing: "it never reported in",
+};
+
+/**
+ * Its life at a glance: one bar cut at each step its task began, and per step how long it
+ * took and what that cost. The task's own page has the blow-by-blow.
+ */
+function TimeCard({
   data,
-  taskId,
   from,
   to,
   up,
 }: {
   data: RunnerDetailResponse;
-  taskId: string;
   from: number;
   to: number;
   up: boolean;
 }) {
-  const feed = useTaskEvents(taskId);
-  const inWindow = useMemo(
-    () =>
-      feed.events.filter((event) => {
-        const at = new Date(event.createdAt).getTime();
-        return at >= from - SLACK_MS && (up || at <= to + SLACK_MS);
-      }),
-    [feed.events, from, to, up],
-  );
-  const marks = useMemo<ChartMark[]>(
-    () =>
-      inWindow
-        .filter((event) => event.type === "step.started")
-        .map((event) => {
-          const step = typeof event.payload.step === "string" ? event.payload.step : "";
-          return { at: event.createdAt, label: STEP_LABEL[step] ?? step };
-        }),
-    [inWindow],
-  );
-  const items = useMemo(() => buildTimeline(inWindow), [inWindow]);
+  const { runner, samples, steps } = data;
+  const parts = useMemo(() => lifeParts(steps, from, to), [steps, from, to]);
+  const totals = useMemo(() => stepTotals(parts, samples), [parts, samples]);
+  const span = Math.max(1, to - from);
+  const firstReport = samples[0] ? new Date(samples[0].at).getTime() : null;
 
   return (
-    <>
-      <LoadCard data={data} marks={marks} from={from} to={to} />
-      <Card className="gap-2 pb-0">
-        <CardHeader>
-          <CardTitle>What happened in it</CardTitle>
-        </CardHeader>
-        {feed.error ? (
-          <CardContent className="pb-4">
-            <Alert variant="destructive">
-              <AlertDescription>{feed.error}</AlertDescription>
-            </Alert>
-          </CardContent>
-        ) : feed.loading ? (
-          <CardContent className="pb-4">
-            <Skeleton className="h-24" />
-          </CardContent>
-        ) : items.length === 0 ? (
-          <CardContent className="pb-4 text-xs text-muted-foreground">
-            Nothing was recorded for the task while it ran here.
-          </CardContent>
-        ) : (
-          <div className="px-(--card-spacing)">
-            <Timeline items={items} live={up} />
-          </div>
-        )}
-      </Card>
-    </>
-  );
-}
-
-function LoadCard({
-  data,
-  marks,
-  from,
-  to,
-}: {
-  data: RunnerDetailResponse;
-  marks: readonly ChartMark[];
-  from: number;
-  to: number;
-}) {
-  const { runner, samples } = data;
-  return (
-    <Card>
+    <Card className="gap-3 pb-0">
       <CardHeader>
-        <CardTitle>Load over time</CardTitle>
+        <CardTitle>Where the time went</CardTitle>
       </CardHeader>
-      <CardContent>
-        {samples.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {isUp(runner)
-              ? "No reports from it yet."
-              : "No reports from it were kept: it ran before the factory kept them, or never reported."}
-          </p>
-        ) : (
-          <UsageChart
-            samples={samples}
-            memLimitMb={runner.memLimitMb}
-            marks={marks}
-            from={from}
-            to={to}
-          />
-        )}
+      <CardContent className="grid gap-2">
+        <div
+          className="flex h-3 w-full gap-px overflow-hidden bg-muted"
+          role="img"
+          aria-label="Its life, step by step"
+        >
+          {parts.map((part) => (
+            <Tooltip key={`${part.step}-${part.from}`}>
+              <TooltipTrigger asChild>
+                <span
+                  className={cn("h-full min-w-px", up && part.to === to && "animate-pulse")}
+                  style={{
+                    width: `${(100 * (part.to - part.from)) / span}%`,
+                    background: stepColor(part.step),
+                  }}
+                />
+              </TooltipTrigger>
+              <TooltipContent>
+                {stepLabel(part.step)} · {formatDuration(part.to - part.from)} ·{" "}
+                {formatClock(new Date(part.from).toISOString())}
+              </TooltipContent>
+            </Tooltip>
+          ))}
+        </div>
+        <div className="flex justify-between font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+          <span>{formatClock(new Date(from).toISOString())}</span>
+          <span>{up ? "now" : formatClock(new Date(to).toISOString())}</span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Asked for at {formatClock(runner.startedAt)}
+          {firstReport !== null && (
+            <>, reported in after {formatDuration(firstReport - from)}</>
+          )}; {ENDING[runner.state]}
+          {!up && <> after {formatDuration(to - from)}</>}.
+        </p>
       </CardContent>
+      {totals.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-4">Step</TableHead>
+              <TableHead className="text-right">Time</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">Share</TableHead>
+              <TableHead className="text-right">CPU avg</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">CPU peak</TableHead>
+              <TableHead className="pr-4 text-right">Memory peak</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {totals.map((total) => (
+              <TableRow key={total.step}>
+                <TableCell className="pl-4">
+                  <span className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0"
+                      style={{ background: stepColor(total.step) }}
+                    />
+                    {total.label}
+                    {total.times > 1 && (
+                      <span className="text-muted-foreground">×{total.times}</span>
+                    )}
+                  </span>
+                </TableCell>
+                <TableCell className="text-right font-mono tabular-nums">
+                  {formatDuration(total.ms)}
+                </TableCell>
+                <TableCell className="hidden text-right font-mono text-muted-foreground tabular-nums sm:table-cell">
+                  {Math.round((100 * total.ms) / span)}%
+                </TableCell>
+                <TableCell className="text-right font-mono tabular-nums">
+                  {percent(total.cpuAverage)}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "hidden text-right font-mono tabular-nums sm:table-cell",
+                    (total.cpuPeak ?? 0) >= 90 && "text-negative",
+                  )}
+                >
+                  {percent(total.cpuPeak)}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    "pr-4 text-right font-mono tabular-nums",
+                    total.memPeakMb !== null &&
+                      !!runner.memLimitMb &&
+                      total.memPeakMb / runner.memLimitMb >= 0.9 &&
+                      "text-negative",
+                  )}
+                >
+                  {total.memPeakMb === null ? "–" : formatMemory(total.memPeakMb)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
     </Card>
   );
 }
+
+const percent = (value: number | null) => (value === null ? "–" : `${Math.round(value)}%`);
 
 function Figure({
   label,

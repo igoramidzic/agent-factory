@@ -4,7 +4,6 @@ import { Link } from "react-router";
 import { Pipeline } from "@/components/pipeline";
 import { StatusBadge } from "@/components/status-badge";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { formatDuration, taskElapsedMs, taskTarget } from "@/lib/format";
 import { STEP_LABEL } from "@/lib/steps";
@@ -83,10 +82,8 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
             </span>
           )}
         </p>
-        {loading ? (
-          <Skeleton className="h-4 w-2/3" />
-        ) : detail ? (
-          <p className="truncate font-mono text-muted-foreground" title={detail}>
+        {!loading && detail ? (
+          <p className="animate-reveal truncate font-mono text-muted-foreground" title={detail}>
             {detail}
           </p>
         ) : null}

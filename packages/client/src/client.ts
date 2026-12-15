@@ -11,6 +11,7 @@ import {
   meResponseSchema,
   gitlabStatusSchema,
   runnerDetailResponseSchema,
+  runnerHistoryResponseSchema,
   runnersResponseSchema,
   sandboxesResponseSchema,
   taskDetailSchema,
@@ -23,6 +24,7 @@ import {
   type ReplyRequest,
   type GitLabStatusResponse,
   type RunnerDetailResponse,
+  type RunnerHistoryResponse,
   type RunnersResponse,
   type SandboxesResponse,
   type SendMessageRequest,
@@ -53,6 +55,14 @@ export interface ListTasksOptions {
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
+}
+
+export interface RunnerHistoryOptions {
+  limit?: number | undefined;
+  /** The last page's `nextCursor`. */
+  cursor?: string | undefined;
+  /** Only the runners that worked on this task. */
+  task?: string | undefined;
 }
 
 export interface ListEventsOptions {
@@ -87,7 +97,9 @@ export interface AgentFactoryClient {
   setGitLabRepo(slug: string, added: boolean): Promise<void>;
   /** The machines tasks run on, where each task has its own. */
   listRunners(): Promise<RunnersResponse>;
-  /** One of them, ended ones too while kept, with its CPU and memory over time. */
+  /** Every runner there has been, newest first, a page at a time; or those of one task. */
+  runnerHistory(options?: RunnerHistoryOptions): Promise<RunnerHistoryResponse>;
+  /** One of them, ended ones too, with its CPU and memory over time. */
   getRunner(id: string): Promise<RunnerDetailResponse>;
   /** The factory's sandbox containers on the machine it runs on. */
   listSandboxes(): Promise<SandboxesResponse>;
@@ -280,6 +292,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       });
     },
     listRunners: () => request("GET", ROUTES.runners, runnersResponseSchema),
+    runnerHistory: (opts = {}) =>
+      request("GET", ROUTES.runnerHistory, runnerHistoryResponseSchema, {
+        query: { limit: opts.limit, cursor: opts.cursor, task: opts.task },
+      }),
     getRunner: (runnerId) => request("GET", ROUTES.runner(runnerId), runnerDetailResponseSchema),
     listSandboxes: () => request("GET", ROUTES.sandboxes, sandboxesResponseSchema),
     removeSandbox: async (sandboxId) => {

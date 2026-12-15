@@ -43,6 +43,19 @@ export interface RunnerSample {
   memUsedMb: number | null;
 }
 
+/** Where a page of runner history starts: after this runner, by start time then id. */
+export interface RunnerHistoryPage {
+  limit: number;
+  after?: { startedAt: Date; id: string };
+}
+
+/** A pipeline step beginning, from a task's `step.started` event. */
+export interface StepStart {
+  taskId: string;
+  step: string;
+  at: Date;
+}
+
 /** The machines tasks run on, when each has its own. For people to look at; nothing depends on it. */
 export interface RunnerRegistry {
   /** The dispatcher started a runner for a task. */
@@ -50,10 +63,16 @@ export interface RunnerRegistry {
   reportRunner(report: RunnerReport): Promise<void>;
   /** Those that have not ended, and the last ones that have, newest first. */
   listRunners(): Promise<RunnerRecord[]>;
-  /** One, ended or not, while it is kept (7 days). */
+  /** Every runner there has been, newest first, a page at a time. */
+  runnerHistory(page: RunnerHistoryPage): Promise<RunnerRecord[]>;
+  /** Every runner that worked on a task: started for it, or took it from the queue. Newest first. */
+  runnersForTask(taskId: string): Promise<RunnerRecord[]>;
+  /** One, ended or not. Runners are kept for good; their reports for 30 days. */
   getRunner(id: string): Promise<RunnerRecord | null>;
-  /** Every report it made, oldest first. */
+  /** Every report it made that is still kept, oldest first. */
   runnerSamples(id: string): Promise<RunnerSample[]>;
+  /** When each step of these tasks began between `from` and `to` (open: now), oldest first. */
+  stepsBetween(taskIds: readonly string[], from: Date, to: Date | null): Promise<StepStart[]>;
   /** The step a task is in, and the last thing its agent did in that step. */
   currentWork(taskId: string): Promise<{ step: string | null; tool: string | null }>;
 }

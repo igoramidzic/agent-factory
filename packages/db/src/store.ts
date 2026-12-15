@@ -14,11 +14,13 @@ import {
   type NewTask,
   type QueueSnapshot,
   type Repo,
+  type RunnerHistoryPage,
   type RunnerRecord,
   type RunnerRegistry,
   type RunnerReport,
   type RunnerSample,
   type ScmAccount,
+  type StepStart,
   type Task,
   type TaskEvent,
   type TaskEventType,
@@ -916,7 +918,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
        ON CONFLICT (id) DO UPDATE SET task_id = COALESCE(runners.task_id, EXCLUDED.task_id)`,
       [id, taskId],
     );
-    await this.pool.query("DELETE FROM runners WHERE started_at < now() - interval '7 days'");
+    // Runners are kept for good; their reports, one each 5 s, are the bulk and go after 30 days.
+    await this.pool.query("DELETE FROM runner_samples WHERE at < now() - interval '30 days'");
   }
 
   async reportRunner({ id, taskId, startedAt, usage, ended }: RunnerReport): Promise<void> {
@@ -987,6 +990,47 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
        ORDER BY started_at DESC`,
     );
     return rows.map(mapRunner);
+  }
+
+  async runnerHistory({ limit, after }: RunnerHistoryPage): Promise<RunnerRecord[]> {
+    // By the millisecond, as the API hands start times out: a cursor made from one finds
+    // its own place again, so no runner is skipped or listed twice.
+    const { rows } = await this.pool.query<RunnerRow>(
+      `SELECT * FROM runners
+       WHERE $1::timestamptz IS NULL OR (date_trunc('milliseconds', started_at), id) < ($1, $2)
+       ORDER BY date_trunc('milliseconds', started_at) DESC, id DESC
+       LIMIT $3`,
+      [after?.startedAt ?? null, after?.id ?? "", limit],
+    );
+    return rows.map(mapRunner);
+  }
+
+  async runnersForTask(taskId: string): Promise<RunnerRecord[]> {
+    const { rows } = await this.pool.query<RunnerRow>(
+      `SELECT * FROM runners
+       WHERE task_id = $1 OR id IN (SELECT runner_id FROM runner_samples WHERE task_id = $1)
+       ORDER BY started_at DESC
+       LIMIT 100`,
+      [taskId],
+    );
+    return rows.map(mapRunner);
+  }
+
+  async stepsBetween(
+    taskIds: readonly string[],
+    from: Date,
+    to: Date | null,
+  ): Promise<StepStart[]> {
+    if (taskIds.length === 0) return [];
+    const { rows } = await this.pool.query<{ task_id: string; step: string; created_at: Date }>(
+      `SELECT task_id, payload->>'step' AS step, created_at FROM task_events
+       WHERE task_id = ANY($1::uuid[]) AND type = 'step.started'
+         AND payload->>'step' IS NOT NULL
+         AND created_at >= $2 AND ($3::timestamptz IS NULL OR created_at <= $3)
+       ORDER BY created_at, seq`,
+      [taskIds, from, to],
+    );
+    return rows.map((row) => ({ taskId: row.task_id, step: row.step, at: row.created_at }));
   }
 
   async currentWork(taskId: string): Promise<{ step: string | null; tool: string | null }> {

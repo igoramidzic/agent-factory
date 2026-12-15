@@ -19,6 +19,7 @@ import { Markdown } from "@/components/markdown";
 import { PendingInput } from "@/components/pending-input";
 import { Pipeline } from "@/components/pipeline";
 import { StatusBadge } from "@/components/status-badge";
+import { TaskContainers } from "@/components/task-containers";
 import { Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -40,7 +41,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useNow } from "@/hooks/use-now";
 import { useTaskEvents } from "@/hooks/use-task-events";
@@ -165,14 +165,7 @@ export function TaskPage() {
       </Page>
     );
   }
-  if (!task.data) {
-    return (
-      <Page>
-        <Skeleton className="h-16 w-2/3" />
-        <Skeleton className="h-96" />
-      </Page>
-    );
-  }
+  if (!task.data) return null;
 
   const data = task.data;
   const elapsed = taskElapsedMs(data, now);
@@ -329,16 +322,12 @@ export function TaskPage() {
                 <AlertDescription>{feed.error}</AlertDescription>
               </Alert>
             )}
-            {feed.loading ? (
-              <div className="grid gap-2 p-4">
-                <Skeleton className="h-5 w-2/3" />
-                <Skeleton className="h-5 w-1/2" />
-                <Skeleton className="h-5 w-3/5" />
-              </div>
-            ) : items.length === 0 ? (
-              <p className="p-4 text-xs text-muted-foreground">Nothing yet.</p>
+            {feed.loading ? null : items.length === 0 ? (
+              <p className="animate-reveal p-4 text-xs text-muted-foreground">Nothing yet.</p>
             ) : (
-              <Timeline items={items} live={live} requester={mine ? undefined : requester} />
+              <div className="animate-reveal">
+                <Timeline items={items} live={live} requester={mine ? undefined : requester} />
+              </div>
             )}
             <div ref={end} />
           </CardContent>
@@ -400,6 +389,14 @@ export function TaskPage() {
           <SideSection title="Agents">
             <AgentRoster activity={feed.activity} working={working} />
           </SideSection>
+          <TaskContainers taskId={data.id} now={now}>
+            {(list) => (
+              <>
+                <Separator />
+                <SideSection title="Containers">{list}</SideSection>
+              </>
+            )}
+          </TaskContainers>
           <Separator />
           <SideSection title="Details">
             <dl className="m-0 grid grid-cols-1 gap-1.5 text-xs">

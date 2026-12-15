@@ -279,6 +279,8 @@ export const runnerDetailResponseSchema = z.object({
   ),
   /** Where its own output (the worker's log) can be read, when the factory knows. */
   logsUrl: z.string().nullable(),
+  /** When each step of those tasks began while it ran, oldest first: where its time went. */
+  steps: z.array(z.object({ taskId: z.string(), step: z.string(), at: z.string() })).default([]),
 });
 export type RunnerDetailResponse = z.infer<typeof runnerDetailResponseSchema>;
 export const RUNNER_SAMPLES_MAX = 720;
@@ -294,6 +296,22 @@ export const runnersResponseSchema = z.object({
   runners: z.array(runnerSchema),
 });
 export type RunnersResponse = z.infer<typeof runnersResponseSchema>;
+
+export const runnerHistoryQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  /** `nextCursor` of the page before. */
+  cursor: z.string().max(300).optional(),
+  /** Only those that worked on this task (then all of them, on one page). */
+  task: z.uuid().optional(),
+});
+
+/** Every runner there has been, newest first: up ones too. */
+export const runnerHistoryResponseSchema = z.object({
+  runners: z.array(runnerSchema),
+  /** Where the next page starts; null on the last. */
+  nextCursor: z.string().nullable(),
+});
+export type RunnerHistoryResponse = z.infer<typeof runnerHistoryResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // GitLab on a local factory: what the token can reach, and which of it is in use
@@ -441,8 +459,10 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    running in it is cancelled
  *   GET  /runners                 -> RunnersResponse      the machines tasks run on, everyone's. 404
  *                                    where tasks have none of their own (AF_WORKER_MODE=dispatch)
- *   GET  /runners/:id             -> RunnerDetailResponse one of them, ended ones too while kept
- *                                    (7 days), with its CPU and memory over time
+ *   GET  /runners/history         -> RunnerHistoryResponse every runner there has been, newest
+ *                                    first. query: limit, cursor, task (those that worked on it)
+ *   GET  /runners/:id             -> RunnerDetailResponse one of them, ended ones too (kept for
+ *                                    good), with its CPU and memory over time (kept 30 days)
  *   GET  /gitlab                  -> GitLabStatusResponse query: search. Whether the GitLab
  *                                    token works, whose it is, and the projects it can reach.
  *                                    404 where the factory is not a local one.
@@ -477,6 +497,7 @@ export const ROUTES = {
   gitlab: "/gitlab",
   gitlabRepos: "/gitlab/repos",
   runners: "/runners",
+  runnerHistory: "/runners/history",
   runner: (id: string) => `/runners/${encodeURIComponent(id)}`,
   sandboxes: "/sandboxes",
   sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,

@@ -1,15 +1,15 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { GitBranchIcon, GitPullRequestIcon, ListIcon, LoaderIcon, SearchIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { GitBranchIcon, GitPullRequestIcon, ListIcon, SearchIcon } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
+import { LoadMore } from "@/components/load-more";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -85,6 +85,8 @@ export function TasksPage() {
   const query = useAllTasks(FILTERS[filter]!.statuses, filter === "input" ? "mine" : scope);
   const navigate = useNavigate();
   const now = useNow(10_000);
+  const { fetchNextPage } = query;
+  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
 
   const tasks = useMemo(() => {
     // Pages are cut by creation time, so a task on the boundary can come twice.
@@ -110,6 +112,9 @@ export function TasksPage() {
       ].some((field) => field?.toLowerCase().includes(needle)),
     );
   }, [query.data, search]);
+
+  // Nothing until the first tasks are in: then the page fades in whole.
+  if (query.isPending) return null;
 
   return (
     <Page>
@@ -147,7 +152,7 @@ export function TasksPage() {
       />
 
       <Tabs value={filter} onValueChange={setFilter} className="-mt-2">
-        <TabsList variant="line" className="w-full justify-start overflow-x-auto border-b px-0">
+        <TabsList variant="line" className="w-full justify-start border-b px-0">
           {Object.entries(FILTERS).map(([key, { label }]) => (
             <TabsTrigger key={key} value={key} className="flex-none px-2 first:pl-0">
               {label}
@@ -162,7 +167,7 @@ export function TasksPage() {
         </Alert>
       )}
 
-      {query.error && tasks.length === 0 ? null : !query.isPending && tasks.length === 0 ? (
+      {query.error && tasks.length === 0 ? null : tasks.length === 0 ? (
         <Card>
           <Empty className="py-12">
             <EmptyHeader>
@@ -185,14 +190,6 @@ export function TasksPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {query.isPending &&
-                [0, 1, 2, 3, 4].map((row) => (
-                  <TableRow key={row}>
-                    <TableCell colSpan={4} className="px-4">
-                      <Skeleton className="h-8" />
-                    </TableCell>
-                  </TableRow>
-                ))}
               {tasks.map((task) => (
                 <TableRow
                   key={task.id}
@@ -226,17 +223,7 @@ export function TasksPage() {
         </Card>
       )}
 
-      {query.hasNextPage && (
-        <Button
-          variant="outline"
-          className="justify-self-center"
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
-        >
-          {query.isFetchingNextPage && <LoaderIcon className="animate-spin" />}
-          Load more
-        </Button>
-      )}
+      <LoadMore more={query.hasNextPage} loading={query.isFetchingNextPage} onLoad={loadMore} />
     </Page>
   );
 }

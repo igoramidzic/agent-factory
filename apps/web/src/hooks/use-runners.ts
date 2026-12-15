@@ -1,6 +1,6 @@
 import { ApiError } from "@af/client/browser";
 import type { RunnerDto } from "@af/core/api-contract";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 
 const REFRESH_MS = 4000;
@@ -40,5 +40,33 @@ export function useRunner(id: string) {
       const runner = query.state.data?.runner;
       return runner && isUp(runner) ? REFRESH_MS : false;
     },
+  });
+}
+
+/** Every runner there has been, newest first, a page at a time, the first kept fresh. */
+export function useRunnerHistory() {
+  const { client } = useSession();
+  return useInfiniteQuery({
+    queryKey: ["runners", "history"],
+    queryFn: ({ pageParam }) =>
+      client.runnerHistory({ limit: 50, ...(pageParam && { cursor: pageParam }) }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    retry: (failures, error) => !runnersUnavailable(error) && failures < 1,
+    refetchInterval: (query) => (runnersUnavailable(query.state.error) ? false : 10_000),
+  });
+}
+
+/** The runners that worked on one task, newest first, kept fresh while one is up. */
+export function useTaskRunners(taskId: string, enabled: boolean) {
+  const { client } = useSession();
+  return useQuery({
+    queryKey: ["runners", "task", taskId],
+    queryFn: () => client.runnerHistory({ task: taskId }),
+    enabled,
+    select: (data) => data.runners,
+    retry: (failures, error) => !runnersUnavailable(error) && failures < 1,
+    refetchInterval: (query) =>
+      query.state.error ? false : query.state.data?.runners.some(isUp) ? REFRESH_MS : 10_000,
   });
 }

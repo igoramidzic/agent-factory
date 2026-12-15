@@ -487,6 +487,7 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     expect(page.samples.every((sample) => sample.taskId === task.id)).toBe(true);
     expect(page.tasks).toMatchObject([{ id: task.id, title: "something" }]);
     expect(page.logsUrl).toBeNull();
+    expect(page.steps).toMatchObject([{ taskId: task.id, step: "implement" }]);
     const theirs = await detail(strangerId, "run-1");
     expect(theirs.tasks).toEqual([]);
     expect(theirs.samples.every((sample) => sample.taskId === null)).toBe(true);
@@ -500,6 +501,34 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
       task: null,
       othersTask: false,
     });
+
+    // Every runner there has been, a page at a time, each once.
+    const history = createClient({ baseUrl: url, token: await tokenOf(userId) });
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const next = await history.runnerHistory({ limit: 2, cursor });
+      seen.push(...next.runners.map((runner) => runner.id));
+      cursor = next.nextCursor ?? undefined;
+      pages++;
+    } while (cursor);
+    expect(seen.toSorted()).toEqual(["run-1", "run-2", "run-3", "run-4"]);
+    expect(seen.at(-1)).toBe("run-3");
+    expect(pages).toBe(3);
+    // A task's own: those started for it, to those who may see it.
+    const ofTask = await history.runnerHistory({ task: task.id });
+    expect(ofTask.runners.map((runner) => runner.id).toSorted()).toEqual([
+      "run-1",
+      "run-2",
+      "run-3",
+    ]);
+    expect(ofTask.nextCursor).toBeNull();
+    await expect(
+      createClient({ baseUrl: url, token: await tokenOf(strangerId) }).runnerHistory({
+        task: task.id,
+      }),
+    ).rejects.toMatchObject({ status: 404 });
 
     await db.pool.query("UPDATE runners SET ended_at = NULL, seen_at = now() - interval '2 min'");
     expect((await list(userId)).runners.get("run-1")).toMatchObject({ state: "lost" });

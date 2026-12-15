@@ -1,6 +1,8 @@
-import type { RunnersResponse } from "@af/core/api-contract";
+import type { RunnerDto, RunnersResponse } from "@af/core/api-contract";
 import { ContainerIcon } from "lucide-react";
+import { useCallback, useMemo } from "react";
 import { Page, PageHeader } from "@/components/layout/page";
+import { LoadMore } from "@/components/load-more";
 import { EndedRunners, RunnerSummary, RunnerTable } from "@/components/runner-list";
 import { SandboxList } from "@/components/sandbox-list";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -12,31 +14,22 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
-import { isUp, useRunners } from "@/hooks/use-runners";
+import { isUp, useRunnerHistory, useRunners } from "@/hooks/use-runners";
 import { containersUnavailable, useSandboxes } from "@/hooks/use-sandboxes";
-import { errorMessage } from "@/lib/format";
+import { errorMessage, formatDay } from "@/lib/format";
 
 /** Deployed with a machine per task: the machines. Otherwise: the containers on this one. */
 export function ContainersPage() {
   const runners = useRunners();
   if (runners.data) return <Runners data={runners.data} error={runners.error} />;
-  if (runners.isPending) {
-    return (
-      <Page>
-        <PageHeader title="Containers" />
-        <Skeleton className="h-24" />
-      </Page>
-    );
-  }
+  if (runners.isPending) return null;
   return <Sandboxes />;
 }
 
 function Runners({ data, error }: { data: RunnersResponse; error: Error | null }) {
   const now = useNow();
   const up = data.runners.filter(isUp);
-  const ended = data.runners.length - up.length;
   return (
     <Page>
       <PageHeader
@@ -72,15 +65,58 @@ function Runners({ data, error }: { data: RunnersResponse; error: Error | null }
           </CardContent>
         )}
       </Card>
-      {ended > 0 && (
-        <Card className="gap-2 pb-0">
-          <CardHeader>
-            <CardTitle>Recently ended</CardTitle>
-          </CardHeader>
-          <EndedRunners runners={data.runners} now={now} />
-        </Card>
-      )}
+      <History now={now} />
     </Page>
+  );
+}
+
+/** Every container there has been, by the day it started, going back as far as there are any. */
+function History({ now }: { now: number }) {
+  const query = useRunnerHistory();
+  const { fetchNextPage } = query;
+  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  // The day headings change at midnight: worked out again each minute, not each second.
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const days = useMemo(() => {
+    // Pages are cut while new runners start, so one on the boundary can come twice.
+    const seen = new Set<string>();
+    const out: { day: string; runners: RunnerDto[] }[] = [];
+    for (const runner of (query.data?.pages ?? []).flatMap((page) => page.runners)) {
+      if (seen.has(runner.id) || isUp(runner)) continue;
+      seen.add(runner.id);
+      const day = formatDay(runner.startedAt, minute);
+      if (out.at(-1)?.day === day) out.at(-1)!.runners.push(runner);
+      else out.push({ day, runners: [runner] });
+    }
+    return out;
+  }, [query.data, minute]);
+
+  if (query.error && !query.data) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>{errorMessage(query.error)}</AlertDescription>
+      </Alert>
+    );
+  }
+  if (days.length === 0) return null;
+  return (
+    <section className="grid animate-reveal gap-3" aria-labelledby="history">
+      <h2 id="history" className="text-sm font-medium">
+        History
+      </h2>
+      {days.map(({ day, runners }) => (
+        <Card key={day} className="gap-2 pb-0">
+          <CardHeader>
+            <CardTitle>
+              {day}
+              <span className="ml-2 font-normal text-muted-foreground">{runners.length}</span>
+            </CardTitle>
+          </CardHeader>
+          <EndedRunners runners={runners} now={now} clock />
+        </Card>
+      ))}
+      <LoadMore more={query.hasNextPage} loading={query.isFetchingNextPage} onLoad={loadMore} />
+    </section>
   );
 }
 
@@ -91,6 +127,7 @@ function Sandboxes() {
   const sandboxes = query.data?.sandboxes ?? [];
   const runtime = query.data?.runtime ?? "the container runtime";
 
+  if (query.isPending) return null;
   return (
     <Page>
       <PageHeader
@@ -109,12 +146,7 @@ function Sandboxes() {
       )}
 
       <Card className="py-0">
-        {query.isPending ? (
-          <CardContent className="grid gap-2 py-4">
-            <Skeleton className="h-9" />
-            <Skeleton className="h-9" />
-          </CardContent>
-        ) : containersUnavailable(query.error) ? (
+        {containersUnavailable(query.error) ? (
           <CardContent className="py-4">
             <Empty className="border py-10">
               <EmptyHeader>

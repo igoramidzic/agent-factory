@@ -42,6 +42,21 @@ export function formatClock(iso: string): string {
   });
 }
 
+/** A day as a heading: "Today", "Yesterday", or the date. */
+export function formatDay(iso: string, now: number): string {
+  const day = new Date(iso);
+  const start = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.round((start(new Date(now)).getTime() - start(day).getTime()) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return day.toLocaleDateString([], {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(day.getFullYear() !== new Date(now).getFullYear() && { year: "numeric" }),
+  });
+}
+
 /** How long the task has been, or was, worked on. */
 export function taskElapsedMs(
   task: Pick<TaskDto, "startedAt" | "finishedAt">,

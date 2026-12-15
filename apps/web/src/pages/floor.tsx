@@ -16,7 +16,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
 import { isUp, useRunners } from "@/hooks/use-runners";
 import { useSandboxes } from "@/hooks/use-sandboxes";
@@ -44,7 +43,11 @@ function Stat({
   return (
     <div className="grid min-w-0 content-start gap-1.5">
       <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <StatusIcon status={status} className={cn(value === 0 && "text-muted-foreground")} />
+        <StatusIcon
+          status={status}
+          still={value === 0}
+          className={cn(value === 0 && "text-muted-foreground")}
+        />
         {label ?? STATUS[status].label}
       </dt>
       <dd
@@ -82,6 +85,9 @@ export function FloorPage() {
     .sort((a, b) => (b.finishedAt ?? b.updatedAt).localeCompare(a.finishedAt ?? a.updatedAt))
     .slice(0, 5);
 
+  // Nothing until the tasks are in: then the page fades in whole.
+  if (tasks.isPending) return null;
+
   return (
     <Page>
       <PageHeader title="Agents" />
@@ -110,12 +116,7 @@ export function FloorPage() {
         <h2 id="in-progress" className="text-sm font-medium">
           In progress
         </h2>
-        {tasks.isPending ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            <Skeleton className="h-44" />
-            <Skeleton className="h-44" />
-          </div>
-        ) : active.length === 0 ? (
+        {active.length === 0 ? (
           <Card>
             <CardContent>
               <Empty className="border py-10">
@@ -139,7 +140,7 @@ export function FloorPage() {
       </section>
 
       {runners && up.length > 0 && (
-        <Card className="gap-2 pb-0">
+        <Card className="animate-reveal gap-2 pb-0">
           <CardHeader>
             <CardTitle>
               Containers
@@ -158,7 +159,7 @@ export function FloorPage() {
       )}
 
       {sandboxes.length > 0 && (
-        <Card className="gap-2 pb-0">
+        <Card className="animate-reveal gap-2 pb-0">
           <CardHeader>
             <CardTitle>
               Containers

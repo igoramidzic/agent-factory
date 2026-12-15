@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/table";
 import { isUp } from "@/hooks/use-runners";
 import { useStopRunner } from "@/hooks/use-stop-runner";
-import { errorMessage, formatAge, formatDuration, formatMemory } from "@/lib/format";
+import { errorMessage, formatAge, formatClock, formatDuration, formatMemory } from "@/lib/format";
 import { STEP_LABEL } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
@@ -272,8 +272,19 @@ const ENDING: Partial<Record<RunnerDto["state"], string>> = {
   missing: "Never started",
 };
 
-/** The runners that are gone: what they worked on, how long, and the most CPU and memory they took. */
-export function EndedRunners({ runners, now }: { runners: readonly RunnerDto[]; now: number }) {
+/**
+ * The runners that are gone: what they worked on, how long, and the most CPU and memory
+ * they took. `clock`: when each started, for a list grouped by day, instead of how long ago.
+ */
+export function EndedRunners({
+  runners,
+  now,
+  clock = false,
+}: {
+  runners: readonly RunnerDto[];
+  now: number;
+  clock?: boolean;
+}) {
   return (
     <ul className="divide-y">
       {runners
@@ -327,7 +338,9 @@ export function EndedRunners({ runners, now }: { runners: readonly RunnerDto[]; 
                 </span>
               )}
               <span className="w-16 shrink-0 text-right text-muted-foreground tabular-nums">
-                {formatAge(end ?? runner.startedAt, now)}
+                {clock
+                  ? formatClock(runner.startedAt).slice(0, 5)
+                  : formatAge(end ?? runner.startedAt, now)}
               </span>
             </li>
           );
