@@ -1,5 +1,7 @@
 # Check: the first deploy was green, but the job kept its old image
 
+**Answered on 2026-12-15.** The company's deploy script only copies a job's image to `<JOB_IMAGE>` and never updates the job. The fix is step 4 of agent-factory-runner's `docs/04-first-deploy.md`. This file is kept for the next time a deploy is green and changes nothing.
+
 Read [README.md](README.md) first. Its rules apply to this task.
 
 ## Goal

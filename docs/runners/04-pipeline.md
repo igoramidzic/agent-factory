@@ -4,7 +4,7 @@ Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules ap
 
 ## Goal
 
-Terraform created the job `<JOB_NAME>` with a stand-in image, and a Cloud Run job keeps the image it was last deployed with. The runner has a GitLab project of its own, **agent-factory-runner**, whose pipeline deploys an image to that job. It builds nothing: it deploys the image of the service, and has to be told its version.
+The job `<JOB_NAME>` runs the image at one fixed address, `<JOB_IMAGE>`. The runner has a GitLab project of its own, **agent-factory-runner**, whose pipeline copies an image to that address. It builds nothing: it takes the image of the service, and has to be told its version.
 
 After this task, every pipeline that deploys the service to the first environment also starts that pipeline, after the deploy, and tells it the version. (A push only builds an image and deploys nothing; it does not start the runner's pipeline either.) The service and the job then always get the same image.
 
@@ -16,7 +16,7 @@ An earlier version of this task added `_runner` copies of the shared package and
 
 ## Before you start, Igor must confirm
 
-1. Tasks 01 to 04 of the **agent-factory-runner** repository (its `docs/` folder) are done. In the last of them he started the runner's pipeline by hand, and the job got the service's image.
+1. Tasks 01 to 04 of the **agent-factory-runner** repository (its `docs/` folder) are done. In the last of them he started the runner's pipeline by hand, and the job then ran the service's image from `<JOB_IMAGE>`.
 2. Everyone who starts the service's pipeline (by pushing, or by pressing a button) has a role in the runner's GitLab project that is at least what it shows under Settings > CI/CD > Variables, "Minimum role to use pipeline variables". GitLab uses that person's rights to start the other pipeline.
 3. He gave you `<RUNNER_GITLAB_PATH>`, `<FIRST_DEPLOY_JOB>`, `<ENV_VARIABLE>` and `<FIRST_ENV>`.
 
@@ -133,9 +133,16 @@ Then ask Igor to deploy the service to the first environment the way he always d
 
 ### 6. Check the job has the new image
 
-Ask Igor to open the service and the job `<JOB_NAME>` in the cloud console and to read you both images. They must end in the same code, and it must not be the one the job had before. If not: report both. STOP.
+The address in the job's configuration does not change: it is always `<JOB_IMAGE>`. What has to change is what a new run takes from it.
 
-Ask him to run the job by hand once, and to paste the log. Compare it with the table in step 5 of agent-factory-runner's `docs/04-first-deploy.md`.
+Ask Igor to run the job by hand once. Then ask him for three codes (`sha256:...`): of the service's image, of `<JOB_IMAGE>` in the registry, and of the image on the job's **new execution**.
+
+- All three are the same: correct.
+- The registry has the new code and the execution an older one: a job does not take a newer image by itself. Report it. STOP: every deploy then also has to update the job, and the upstream files have to be changed for that.
+- The registry has an older code than the service: the runner's pipeline copied another version. Report all three. STOP.
+- The execution does not show a code: say so, and report the `worker started` line of its log.
+
+Ask him to paste the execution's log. Compare it with the table in step 5 of agent-factory-runner's `docs/04-first-deploy.md`.
 
 ## Going back
 
@@ -154,7 +161,7 @@ Tell Igor:
 
 1. The diff as committed.
 2. The row of step 5 that matched, with the two pipelines' lists of jobs.
-3. The two images of step 6, and the row for the job's log.
+3. The three codes of step 6, and the row for the job's log.
 
 Then stop.
 

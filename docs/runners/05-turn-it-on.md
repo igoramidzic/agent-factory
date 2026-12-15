@@ -9,7 +9,7 @@ The service stops running tasks itself. For each queued task it starts one execu
 ## Before you start, Igor must confirm all of these
 
 1. Tasks 02, 03 and 04 are done, and the agent-factory-runner repository's tasks 01 to 04, and their reports are accepted.
-2. The job `<JOB_NAME>` has the same image as the service, and a run by hand ended successfully.
+2. The job `<JOB_NAME>` runs the same image as the service (task 04, step 6), and a run by hand ended successfully.
 3. The service is on the Cloud SQL database: `terraform/agent_factory.tf` on `main` has the line `AF_DB_EMBEDDED = "false"` in the **service** block's `env_vars`, it is applied, and people's accounts now survive a deploy. (The image turns `AF_DB_EMBEDDED` on by itself, so without that line the service is still on the database inside its container.)
 4. After 3, a run of the job by hand ended successfully with `queue empty`. (If its log says `the database lacks migrations this runner needs`, the job does not see the database the service uses, or the service has an older image: point 2 or 3 is not true yet.)
 

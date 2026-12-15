@@ -94,28 +94,28 @@ resource "google_cloud_run_v2_job" "agent_factory_runner" {
 
 Now replace every `var.<name>` in the copy, using this table. The left column is the variable's name in the module.
 
-| In the copy              | Replace with                                                                                                                                        |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `var.project_id`         | `var.project_id` (no change)                                                                                                                        |
-| `var.region`             | `var.region` (no change)                                                                                                                            |
-| `var.job_name`           | `"<JOB_NAME>"`                                                                                                                                      |
-| `var.image`              | The default of `image` in the module's `variables.tf`, as a quoted string. It is a stand-in; the runner's own pipeline gives the job its real image |
-| `var.cpu`                | `"2"`                                                                                                                                               |
-| `var.memory`             | `"4Gi"`                                                                                                                                             |
-| `var.env_vars`           | `local.agent_factory_runner_env`                                                                                                                    |
-| `var.secrets`            | See "Secrets" below                                                                                                                                 |
-| `var.secret_volumes`     | The default of `secret_volumes` in the module's `variables.tf`                                                                                      |
-| `var.vpc_connector`      | What the service block passes for its VPC connector (its argument with `vpc_connector` in the name)                                                 |
-| `var.vpc_egress`         | What the service block passes for egress, if it has such an argument. Otherwise the default of `vpc_egress` in the job module                       |
-| `var.max_retries`        | `0`                                                                                                                                                 |
-| `var.timeout`            | `"14400s"` (4 hours). If the default of `timeout` in `variables.tf` is a plain number, write `14400`                                                |
-| `var.task_count`         | `1`                                                                                                                                                 |
-| `var.parallelism`        | `1`                                                                                                                                                 |
-| The line with `var.args` | Delete the whole line (or the whole `dynamic "args"` block, if that is how it is written)                                                           |
-| The service account      | The line that starts with `service_account =` becomes `service_account = module.agent_factory.service_account_email`                                |
-| `depends_on` in the copy | Remove entries that name a resource inside the module (they do not exist here). If the list becomes empty, delete the `depends_on` line             |
+| In the copy              | Replace with                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `var.project_id`         | `var.project_id` (no change)                                                                                                                                 |
+| `var.region`             | `var.region` (no change)                                                                                                                                     |
+| `var.job_name`           | `"<JOB_NAME>"`                                                                                                                                               |
+| `var.image`              | The default of `image` in the module's `variables.tf`, as a quoted string. It is a stand-in; agent-factory-runner's task 04 points the job at its real image |
+| `var.cpu`                | `"2"`                                                                                                                                                        |
+| `var.memory`             | `"4Gi"`                                                                                                                                                      |
+| `var.env_vars`           | `local.agent_factory_runner_env`                                                                                                                             |
+| `var.secrets`            | See "Secrets" below                                                                                                                                          |
+| `var.secret_volumes`     | The default of `secret_volumes` in the module's `variables.tf`                                                                                               |
+| `var.vpc_connector`      | What the service block passes for its VPC connector (its argument with `vpc_connector` in the name)                                                          |
+| `var.vpc_egress`         | What the service block passes for egress, if it has such an argument. Otherwise the default of `vpc_egress` in the job module                                |
+| `var.max_retries`        | `0`                                                                                                                                                          |
+| `var.timeout`            | `"14400s"` (4 hours). If the default of `timeout` in `variables.tf` is a plain number, write `14400`                                                         |
+| `var.task_count`         | `1`                                                                                                                                                          |
+| `var.parallelism`        | `1`                                                                                                                                                          |
+| The line with `var.args` | Delete the whole line (or the whole `dynamic "args"` block, if that is how it is written)                                                                    |
+| The service account      | The line that starts with `service_account =` becomes `service_account = module.agent_factory.service_account_email`                                         |
+| `depends_on` in the copy | Remove entries that name a resource inside the module (they do not exist here). If the list becomes empty, delete the `depends_on` line                      |
 
-Keep the `lifecycle { ignore_changes = [...] }` block exactly as copied. It is what lets the pipeline set the image.
+Keep the `lifecycle { ignore_changes = [...] }` block exactly as copied. It is what keeps Terraform from putting the stand-in image back.
 
 **Secrets.** Look at how the service block passes secrets (an argument with `secret` in its name).
 

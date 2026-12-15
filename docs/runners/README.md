@@ -24,7 +24,7 @@ Task 01 has been done once. Tasks 03 to 05 are written from its report:
 
 - **The database.** The Terraform for the service already has the Cloud SQL settings (`AF_DB_AUTH`, `AF_DB_HOST`, `AF_DB_NAME`, `AF_DB_SCHEMA`, `AF_DB_USER` and the Cloud SQL connection), but no `AF_DB_EMBEDDED = "false"`. The image turns `AF_DB_EMBEDDED` on by itself, so the service still uses the database inside its container.
 - **The job module** exists, but it always creates a service account of its own for the job, it cannot mount the Cloud SQL connection, and it has `args` but no `command`. So task 03 does not call the module. It writes the job as one resource in `agent_factory.tf`, copied from the module's own job resource, with the service's service account and the Cloud SQL connection. The other jobs that use the module are not touched.
-- **The image.** Terraform creates a service or a job with a stand-in image and ignores the image afterwards. The pipeline deploys the real one.
+- **The image.** Terraform creates a service or a job with a stand-in image and ignores the image afterwards. For a service, the pipeline sets the real one. For a **job** it only copies the image to a fixed address, `<JOB_IMAGE>`, and leaves the job alone (found later, with the first deploy). The job is pointed at that address once, by hand: agent-factory-runner, `docs/04-first-deploy.md`, step 4.
 - **The pipeline.** The shared deploy jobs ask the company's deployment registry what an application name is (a service or a job, and its Cloud Run name). The runner therefore has a registration of its own, `codi-boxes-runner`. The company wants one such application per GitLab project, so the runner also has a repository of its own: see below.
 - **The role** other projects here give a service that starts a job is `roles/run.jobsExecutor`, on the job.
 
@@ -56,6 +56,7 @@ Two more:
 | `<JOB_MODULE>`         | The Terraform module for Cloud Run jobs, under `terraform/modules/` (task 01's report, step 2)                                                             |
 | `<SERVICE_MODULE>`     | The Terraform module the service block uses: the last part of its `source`                                                                                 |
 | `<JOB_MODEL_FILE>`     | The Terraform file with a job that a service starts on demand (task 01's report, step 2)                                                                   |
+| `<JOB_IMAGE>`          | The address the company's deploy script copies the runner's image to, ending in `:latest`. Igor gives it (task 04)                                         |
 | `<RUNNER_APPNAME>`     | The runner's application name in ServiceNow: `codi-boxes-runner`                                                                                           |
 | `<RUNNER_GITLAB_PATH>` | The runner's GitLab project as a pipeline file writes it: its address without the host in front and without `.git` at the end. Igor gives it               |
 | `<FIRST_DEPLOY_JOB>`   | The shared job that deploys to the first environment. Igor gives it (task 04)                                                                              |

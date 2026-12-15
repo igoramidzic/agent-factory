@@ -41,7 +41,7 @@ Merge and apply it, then check in the cloud console that the job exists under th
 
 ## The first deploy was green, but the job kept its old image
 
-After agent-factory-runner's task 04, when the job still has the stand-in image. It only reads. Use the start of every task prompt with `check-first-deploy.md`, then the values block, then:
+**Answered on 2026-12-15; no need to run it again.** The deploy script only copies a job's image and never updates the job. The fix is step 4 of agent-factory-runner's `docs/04-first-deploy.md`. The check only reads. Use the start of every task prompt with `check-first-deploy.md`, then the values block, then:
 
 ```text
 - <FIRST_DEPLOY_JOB> is [the deploy job of the first environment]
@@ -58,6 +58,7 @@ The tasks 01 to 04 of the agent-factory-runner repository are done. Its docs fol
 - <FIRST_DEPLOY_JOB> is [the deploy job of the first environment]
 - <ENV_VARIABLE> is [the variable that chooses the environment, without $]
 - <FIRST_ENV> is [the first environment, as that variable writes it]
+- <JOB_IMAGE> is [the address the deploy script copies the job's image to, ending in :latest]
 ```
 
 ## Before task 05
