@@ -60,5 +60,5 @@ RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
 # Fail the build, not a task, if a toolchain is broken or a pinned version is not honoured.
 RUN bash -lc 'set -e; node --version; cargo --version; cargo clippy --version; rustfmt --version; \
     go version; dotnet --version; python --version; uv --version; mise --version; \
-    mkdir /tmp/pin && cd /tmp/pin && echo 20 > .nvmrc && mise install && node --version | grep -q "^v20\." \
-    && cd / && rm -rf /tmp/pin && mise uninstall --all node >/dev/null 2>&1 || true; rm -rf /usr/local/share/mise/shims/* /var/cache/mise/*'
+    mkdir /tmp/pin; cd /tmp/pin; echo 20 > .nvmrc; mise install; node --version | grep -q "^v20\."; \
+    cd /; rm -rf /tmp/pin; mise uninstall --all node >/dev/null 2>&1 || true; rm -rf /usr/local/share/mise/shims/* /var/cache/mise/*'

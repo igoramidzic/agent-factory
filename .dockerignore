@@ -8,3 +8,5 @@ docs
 .agent-factory
 deploy/sandbox/certs
 **/.turbo
+*.pem
+**/coverage
