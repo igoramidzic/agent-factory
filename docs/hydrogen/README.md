@@ -6,9 +6,10 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 
 ## Open tasks, in order
 
-| Task                                               | What it does                                                         | Needs first |
-| -------------------------------------------------- | -------------------------------------------------------------------- | ----------- |
-| [01-python-and-dotnet.md](01-python-and-dotnet.md) | Deploys the newest code, with Python and .NET in the image tasks use | Nothing     |
+| Task                                                           | What it does                                                         | Needs first |
+| -------------------------------------------------------------- | -------------------------------------------------------------------- | ----------- |
+| [01-python-and-dotnet.md](01-python-and-dotnet.md)             | Deploys the newest code, with Python and .NET in the image tasks use | Nothing     |
+| [02-one-copy-of-the-service.md](02-one-copy-of-the-service.md) | Keeps old revisions from running on after a deploy                   | Nothing     |
 
 [update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
 
@@ -57,12 +58,13 @@ The company's values are in one file on this laptop, `codi-boxes-values.md`, in 
 
 At the start of a task, read it. If the file does not exist, create it: Igor does not have to. If a value the task uses is not in it, take it from Igor's message or from the folder itself (`git remote get-url origin` prints `<GITLAB_REPO_URL>`; have Igor confirm it). Only otherwise ask Igor. Then write it there as a line `- <NAME>: value`.
 
-| Name                  | What it is                                                                                                              |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `<GITLAB_FOLDER>`     | The agent-factory folder: the company's copy of the code, on the branch `igor-dev`                                      |
-| `<UPSTREAM_FOLDER>`   | `agent-factory-upstream`, next to it: the fresh copy you are reading this in                                            |
-| `<UPSTREAM_REPO_URL>` | The address the upstream copy is cloned from. If Igor cloned it or gave the address in his message, write that one down |
-| `<GITLAB_REPO_URL>`   | The company GitLab project of `<GITLAB_FOLDER>`                                                                         |
-| `<RESOURCES_FOLDER>`  | The company's Terraform repository                                                                                      |
-| `<PRODUCT_NAME>`      | The company's name for the product                                                                                      |
-| `<APP_ADDRESS>`       | The address the app is opened at: `https://`, the host and the path, with no `/` at the end                             |
+| Name                                          | What it is                                                                                                              |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `<GITLAB_FOLDER>`                             | The agent-factory folder: the company's copy of the code, on the branch `igor-dev`                                      |
+| `<UPSTREAM_FOLDER>`                           | `agent-factory-upstream`, next to it: the fresh copy you are reading this in                                            |
+| `<UPSTREAM_REPO_URL>`                         | The address the upstream copy is cloned from. If Igor cloned it or gave the address in his message, write that one down |
+| `<GITLAB_REPO_URL>`                           | The company GitLab project of `<GITLAB_FOLDER>`                                                                         |
+| `<RESOURCES_FOLDER>`                          | The company's Terraform repository                                                                                      |
+| `<PRODUCT_NAME>`                              | The company's name for the product                                                                                      |
+| `<GCP_PROJECT>`, `<REGION>`, `<SERVICE_NAME>` | The Google Cloud project, its region, and the Cloud Run service of the app                                              |
+| `<APP_ADDRESS>`                               | The address the app is opened at: `https://`, the host and the path, with no `/` at the end                             |
