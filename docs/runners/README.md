@@ -14,6 +14,8 @@ Add this line to every message:
 
 > The product is called [the company name for the factory] here. That is `<PRODUCT_NAME>`.
 
+The messages to paste, task by task, are in [prompts.md](prompts.md).
+
 **Bring each report back before starting the next task.** If a report shows something these files did not expect, the files are corrected upstream first.
 
 ## What task 01 found
