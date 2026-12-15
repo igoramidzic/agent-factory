@@ -6,10 +6,11 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 
 ## Open tasks, in order
 
-| Task                                                           | What it does                                                         | Needs first |
-| -------------------------------------------------------------- | -------------------------------------------------------------------- | ----------- |
-| [01-python-and-dotnet.md](01-python-and-dotnet.md)             | Deploys the newest code, with Python and .NET in the image tasks use | Nothing     |
-| [02-one-copy-of-the-service.md](02-one-copy-of-the-service.md) | Keeps old revisions from running on after a deploy                   | Nothing     |
+| Task                                                                                   | What it does                                                                | Needs first |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------- |
+| [01-python-and-dotnet.md](01-python-and-dotnet.md)                                     | Deploys the newest code, with Python and .NET in the image tasks use        | Nothing     |
+| [02-one-copy-of-the-service.md](02-one-copy-of-the-service.md)                         | Keeps old revisions from running on after a deploy                          | Nothing     |
+| [03-container-history-and-notifications.md](03-container-history-and-notifications.md) | Deploys and checks container history, a task's containers and notifications | Nothing     |
 
 [update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
 
