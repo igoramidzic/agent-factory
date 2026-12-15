@@ -13,7 +13,9 @@ import {
 import { useTheme } from "next-themes";
 import { Link, NavLink, Outlet } from "react-router";
 import { BrandMark } from "@/components/layout/brand-mark";
+import { NeedsYouCount } from "@/components/needs-you-count";
 import { NewTaskDialog } from "@/components/new-task-dialog";
+import { NotificationsMenu } from "@/components/notifications-menu";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -26,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useContainersAvailable } from "@/hooks/use-sandboxes";
+import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
 import { isDarkTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -129,6 +132,7 @@ function UserMenu() {
 
 export function AppShell() {
   const containers = useContainersAvailable();
+  const needsYou = useTaskNotifications();
   const nav = [...NAV.slice(0, 2), ...(containers ? [CONTAINERS] : []), ...NAV.slice(2)];
   return (
     <div className="flex min-h-svh w-full min-w-0 flex-col bg-background">
@@ -139,12 +143,20 @@ export function AppShell() {
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
             {nav.map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} end={to === "/"} aria-label={label}>
+              <NavLink
+                key={to}
+                to={to}
+                end={to === "/"}
+                aria-label={
+                  to === "/tasks" && needsYou > 0 ? `${label}, ${needsYou} need you` : label
+                }
+              >
                 {({ isActive }) => (
                   <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
                     <span>
                       <Icon data-icon="inline-start" />
                       <span className={cn(containers && "hidden sm:inline")}>{label}</span>
+                      {to === "/tasks" && <NeedsYouCount count={needsYou} />}
                     </span>
                   </Button>
                 )}
@@ -153,6 +165,7 @@ export function AppShell() {
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <NewTaskDialog />
+            <NotificationsMenu />
             <ThemeMenu />
             <UserMenu />
           </div>

@@ -3,6 +3,7 @@ import { GitBranchIcon, GitPullRequestIcon, ListIcon, LoaderIcon, SearchIcon } f
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
+import { NeedsYouCount } from "@/components/needs-you-count";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,9 +21,12 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNow } from "@/hooks/use-now";
+import { useNeedsYouCount } from "@/hooks/use-task-notifications";
 import { ACTIVE_STATUSES, useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage, formatAge, taskTarget } from "@/lib/format";
+import { needsYou } from "@/lib/notify";
 import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 
 const FILTERS: Record<string, { label: string; statuses: readonly string[] }> = {
   all: { label: "All", statuses: [] },
@@ -85,6 +89,7 @@ export function TasksPage() {
   const query = useAllTasks(FILTERS[filter]!.statuses, filter === "input" ? "mine" : scope);
   const navigate = useNavigate();
   const now = useNow(10_000);
+  const needsYouCount = useNeedsYouCount();
 
   const tasks = useMemo(() => {
     // Pages are cut by creation time, so a task on the boundary can come twice.
@@ -151,6 +156,7 @@ export function TasksPage() {
           {Object.entries(FILTERS).map(([key, { label }]) => (
             <TabsTrigger key={key} value={key} className="flex-none px-2 first:pl-0">
               {label}
+              {key === "input" && <NeedsYouCount count={needsYouCount} />}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -197,7 +203,10 @@ export function TasksPage() {
                 <TableRow
                   key={task.id}
                   tabIndex={0}
-                  className="cursor-pointer"
+                  className={cn(
+                    "cursor-pointer",
+                    needsYou(task) && "bg-warning/10 shadow-[inset_3px_0_0_var(--warning)]",
+                  )}
                   onClick={() => void navigate(`/tasks/${task.id}`)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") void navigate(`/tasks/${task.id}`);
