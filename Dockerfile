@@ -5,7 +5,7 @@
 # like. See docs/cloud-run.md.
 #
 # Nothing about any one organisation is in this file. What a deployment has to
-# change is marked SITE; docs/cloud-run/ walks through each of them.
+# change is marked SITE.
 
 # SITE 1: the base image. Any Debian-based Node.js 24 image, from the registry
 # the build may pull from.
@@ -32,12 +32,53 @@ RUN mkdir -p /etc/postgresql-common/createcluster.d && \
     apt-get install -y --no-install-recommends postgresql && \
     rm -rf /var/lib/apt/lists/*
 
+# What tasks need beyond Node: they run inside this container, so a tool that is not
+# here is "command not found" for the agent. Python with pip and venv, and a compiler
+# for the npm and Python packages that build native code. libicu: .NET needs it.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+      build-essential pkg-config unzip xz-utils zip \
+      python-is-python3 python3 python3-dev python3-pip python3-venv \
+      libicu-dev && \
+    rm -rf /var/lib/apt/lists/*
+
 # SITE 2: the organisation's root certificates, for a network that re-signs TLS.
 # Every *.crt (PEM) in deploy/cloud-run/certs/ is trusted by the system, Node and git.
 COPY deploy/cloud-run/certs/ /usr/local/share/ca-certificates/site/
 RUN update-ca-certificates
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+
+# SITE 5: the .NET SDKs tasks can use, as release channels, installed side by side.
+# DOTNET_INSTALL_URL is Microsoft's install script and DOTNET_FEED where it downloads
+# the SDKs from: name a mirror of each where the build cannot reach Microsoft, or set
+# DOTNET_CHANNELS to nothing for an image without .NET.
+ARG DOTNET_CHANNELS="8.0 10.0"
+ARG DOTNET_INSTALL_URL=https://dot.net/v1/dotnet-install.sh
+ARG DOTNET_FEED=https://builds.dotnet.microsoft.com/dotnet
+ENV DOTNET_ROOT=/usr/local/dotnet
+ENV PATH=$DOTNET_ROOT:$PATH
+# It belongs to the user tasks run as, so that one can add the SDK its global.json pins.
+RUN set -e; \
+    mkdir -p "$DOTNET_ROOT"; \
+    if [ -n "$DOTNET_CHANNELS" ]; then \
+      curl -fsSL "$DOTNET_INSTALL_URL" -o /usr/local/bin/dotnet-install.sh; \
+      chmod 755 /usr/local/bin/dotnet-install.sh; \
+      for channel in $DOTNET_CHANNELS; do \
+        dotnet-install.sh --channel "$channel" --install-dir "$DOTNET_ROOT" --no-path \
+          --azure-feed "$DOTNET_FEED"; \
+      done; \
+    fi; \
+    chown -R node:node "$DOTNET_ROOT"
+
+# A task's commands get a clean environment and a login shell, not this image's
+# variables: what they need is said here. Debian's pip refuses to install outside a
+# virtual environment unless told otherwise; here that only fills the user's own folder.
+RUN printf '%s\n' \
+      "export DOTNET_ROOT=$DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1" \
+      'export PIP_BREAK_SYSTEM_PACKAGES=1 PIP_DISABLE_PIP_VERSION_CHECK=1' \
+      'export PATH="$HOME/.local/bin:$DOTNET_ROOT:$PATH"' \
+      > /etc/profile.d/af-toolchains.sh
 
 # pnpm, at the version package.json pins.
 COPY package.json ./
@@ -70,6 +111,16 @@ RUN pnpm install --frozen-lockfile --prod=false
 # address cannot be reached from the build, or `true` to install nothing.
 ARG AGENT_INSTALL="curl -fsSL https://antigravity.google/cli/install.sh | bash"
 RUN bash -c "set -o pipefail; ${AGENT_INSTALL}"
+
+# Fail the build, not a task, if a tool is missing: asked the way a task asks, as its
+# user, in a login shell with a clean environment.
+RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
+    node --version; npm --version; git --version; gcc --version; make --version; \
+    python --version; python3 -m pip --version; \
+    python3 -m venv /tmp/check-venv; /tmp/check-venv/bin/pip --version; rm -rf /tmp/check-venv; \
+    for channel in $CHANNELS; do \
+      dotnet --list-sdks | grep "^${channel%.*}\." || { echo "No .NET SDK $channel"; exit 1; }; \
+    done'
 
 COPY --chown=node:node . .
 RUN pnpm --filter @af/web build

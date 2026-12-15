@@ -4,7 +4,7 @@ A task's commands (dependency installs, the agent's own commands, the checks) ru
 
 This page describes the model loop engine (`AF_AGENT_ENGINE=api`, the default). With the agent CLI engine (`AF_AGENT_ENGINE=cli`, the `local` profile) the agent itself is part of the image, so every task runs in `AF_SANDBOX_IMAGE`, or in a `sandboxImage` from the catalog that also contains the agent; a repository's image, dev container and version files are not used, and its `setup` and `verify` commands are. That image is built by `pnpm sandbox:build` from `deploy/sandbox/Containerfile` on any Debian or Ubuntu base (`AF_SANDBOX_BASE_IMAGE`), including the toolchains image below. See [local.md](local.md).
 
-With `AF_SANDBOX_PROVIDER=process` ([cloud-run.md](cloud-run.md)) there are no images: every task runs in the worker's own, and only the version files, `setup` and `verify` below apply.
+With `AF_SANDBOX_PROVIDER=process` ([cloud-run.md](cloud-run.md)) there are no images: every task runs in the worker's own, and only the version files, `setup` and `verify` below apply. What that image has, and which version files it can follow, is in [What tasks can use](cloud-run.md#what-tasks-can-use).
 
 ## How the environment is chosen
 

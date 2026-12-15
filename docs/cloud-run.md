@@ -8,8 +8,6 @@ Some platforms run one container per service, route one port to it, and give it 
 - the **agent** is a CLI installed in the image (`AF_AGENT_ENGINE=cli`);
 - state is in **PostgreSQL**, outside the container, as always.
 
-Step-by-step instructions for putting this on a company's GitLab pipeline and Cloud Run, written for an agent to follow one task at a time, are in [cloud-run/](cloud-run/README.md).
-
 ## What you give up
 
 With the container adapter every task gets a machine of its own, and nothing that can push or read the database is ever inside it. Here there is one machine:
@@ -38,6 +36,19 @@ The service does not have to be the machine tasks run on. With [runners](runners
 | Stop                  | `SIGTERM`, then at least 60 s: the worker hands its tasks back before it exits                                                                                                                  |
 | Database              | None while `AF_DB_EMBEDDED` is on (the image's default; see below). Otherwise PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY) |
 | Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                                         |
+
+## What tasks can use
+
+Tasks run inside this container, so they have the tools of the root `Dockerfile` and no others:
+
+- Node.js with npm, Python 3 with pip and venv, git, a C and C++ toolchain, `curl`, `jq`, `ripgrep`, `zip` and `unzip`;
+- the .NET SDKs of the build argument `DOTNET_CHANNELS` (8.0 and 10.0), side by side. The SDK a `global.json` pins is added during the task if it is missing and Microsoft's download address can be reached.
+
+The build asks for each of them the way a task does, and fails if one is missing. The image's size costs no startup time and no memory on Cloud Run; a tool installed during a task costs both. So a tool that several repositories need belongs in the `Dockerfile`.
+
+`mise` is not installed, so version files such as `.nvmrc` and `.python-version` are not followed here: every repository gets the image's version.
+
+Where the build cannot reach Microsoft, set `DOTNET_INSTALL_URL` and `DOTNET_FEED` to mirrors, or `DOTNET_CHANNELS` to nothing for an image without .NET (`SITE 5` in the `Dockerfile`).
 
 ## A database inside the container
 
@@ -108,7 +119,7 @@ node -e 'console.log("af_" + require("node:crypto").randomBytes(32).toString("ba
 
 Store `you@example.com:af_...` as the secret. When the API starts it registers the token for that person, creating them as an admin if the catalog does not list them. The token is stored hashed; the secret is the only copy. To replace it, change the secret and restart (the old one keeps working until it is revoked with `pnpm admin token revoke`, where the database can be reached).
 
-More people: list them under `users:` in the catalog. Each of them still needs a token, and for now the only way to make one without database access is this variable, which holds one. With `AF_GITLAB_SIGNIN` people sign in with GitLab instead: see [sign-in/](sign-in/README.md).
+More people: list them under `users:` in the catalog. Each of them still needs a token, and for now the only way to make one without database access is this variable, which holds one. With `AF_GITLAB_SIGNIN` people sign in with GitLab instead.
 
 ## The catalog
 
