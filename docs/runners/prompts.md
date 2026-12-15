@@ -39,6 +39,15 @@ In <RESOURCES_FOLDER>, the resource google_cloud_run_v2_job.agent_factory_runner
 
 Merge and apply it, then check in the cloud console that the job exists under the new name.
 
+## The first deploy was green, but the job kept its old image
+
+After agent-factory-runner's task 04, when the job still has the stand-in image. It only reads. Use the start of every task prompt with `check-first-deploy.md`, then the values block, then:
+
+```text
+- <FIRST_DEPLOY_JOB> is [the deploy job of the first environment]
+- <FIRST_ENV> is [the first environment]
+```
+
 ## Task 04: one addition
 
 Only after the runner's pipeline has deployed the job once, by hand (agent-factory-runner, `docs/04-first-deploy.md`). Use the start of every task prompt with `04-pipeline.md`, then the values block, then:
