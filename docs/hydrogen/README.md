@@ -14,13 +14,26 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 
 ## Igor: how to start a task
 
-A new session for each task, with this message. Only the address and the number change:
+A new session for each task, opened in the agent-factory folder, with this message:
 
 ```text
-In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank [UPSTREAM ADDRESS] agent-factory-upstream`. Read `agent-factory-upstream/docs/hydrogen/README.md` completely. Then do task [NUMBER] from that folder and nothing else. Stop at the end and give me its report.
+Read docs/hydrogen/README.md and do task [NUMBER].
 ```
 
 Bring the report back upstream before starting the next task.
+
+## Agent: get the newest files first
+
+The files in `<GITLAB_FOLDER>` can be older than the task you were given. Unless you are already reading this in `<UPSTREAM_FOLDER>`, run this in `<GITLAB_FOLDER>`:
+
+```sh
+rm -rf ../agent-factory-upstream
+git clone --depth 1 --branch keybank <UPSTREAM_REPO_URL> ../agent-factory-upstream
+```
+
+Then read `../agent-factory-upstream/docs/hydrogen/README.md` and do the task from that folder. Only that one task, and stop at the end with its report.
+
+"Pull from upstream" always means this copy and [update-the-code.md](update-the-code.md). Never `git pull`, `git merge` or `git remote add` with the upstream address.
 
 ## Rules for the agent
 
@@ -44,11 +57,12 @@ The company's values are in one file on this laptop, `agent-factory-values.md`, 
 
 At the start of a task, read it. If the file does not exist, or a value the task uses is not in it, ask Igor for the value, then write it there as a line `- <NAME>: value`.
 
-| Name                 | What it is                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| `<GITLAB_FOLDER>`    | The agent-factory folder: the company's copy of the code, on the branch `igor-dev`          |
-| `<UPSTREAM_FOLDER>`  | `agent-factory-upstream`, next to it: the fresh copy you are reading this in                |
-| `<GITLAB_REPO_URL>`  | The company GitLab project of `<GITLAB_FOLDER>`                                             |
-| `<RESOURCES_FOLDER>` | The company's Terraform repository                                                          |
-| `<PRODUCT_NAME>`     | The company's name for the product                                                          |
-| `<APP_ADDRESS>`      | The address the app is opened at: `https://`, the host and the path, with no `/` at the end |
+| Name                  | What it is                                                                                                              |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `<GITLAB_FOLDER>`     | The agent-factory folder: the company's copy of the code, on the branch `igor-dev`                                      |
+| `<UPSTREAM_FOLDER>`   | `agent-factory-upstream`, next to it: the fresh copy you are reading this in                                            |
+| `<UPSTREAM_REPO_URL>` | The address the upstream copy is cloned from. If Igor cloned it or gave the address in his message, write that one down |
+| `<GITLAB_REPO_URL>`   | The company GitLab project of `<GITLAB_FOLDER>`                                                                         |
+| `<RESOURCES_FOLDER>`  | The company's Terraform repository                                                                                      |
+| `<PRODUCT_NAME>`      | The company's name for the product                                                                                      |
+| `<APP_ADDRESS>`       | The address the app is opened at: `https://`, the host and the path, with no `/` at the end                             |
