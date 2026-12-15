@@ -16,6 +16,8 @@ function directoryFor(token: string): GitLabDirectory {
     "glpat-igor-new": { id: "7", login: "igor", scopes: ["api"] },
     "glpat-readonly": { id: "7", login: "igor", scopes: ["read_api"] },
     "glpat-stranger": { id: "9", login: "stranger", scopes: ["api"] },
+    // Another GitLab account that took igor's username after a rename.
+    "glpat-new-igor": { id: "8", login: "igor", scopes: ["api"] },
     "oauth-igor-1": { id: "7", login: "igor", scopes: [] },
     "oauth-igor-2": { id: "7", login: "igor", scopes: [] },
   };
@@ -143,6 +145,14 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
     expect(readonly.json<{ error: { message: string } }>().error.message).toContain("read_api");
     const stranger = await signIn("glpat-stranger");
     expect(stranger.statusCode).toBe(403);
+  });
+
+  it("does not give someone's account to another GitLab account with their old username", async () => {
+    const igor = (await signIn("glpat-igor")).json<{ user: { id: string } }>();
+    const other = await signIn("glpat-new-igor");
+    expect(other.statusCode).toBe(403);
+    expect(other.json<{ error: { code: string } }>().error.code).toBe("signup_not_allowed");
+    expect((await db.store.getScmAccountForUser(igor.user.id, "gitlab"))?.subject).toBe("7");
   });
 
   it("is not there unless it is switched on", async () => {

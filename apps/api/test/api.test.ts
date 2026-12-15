@@ -630,3 +630,62 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     });
   });
 });
+
+describe.skipIf(!hasTestDatabase)("event streams", () => {
+  it("ends a stream whose client left while its task was being looked up", async () => {
+    const db = await createTestDatabase();
+    const user = await db.store.upsertUser({
+      email: "gone@example.com",
+      displayName: "Gone",
+      isAdmin: false,
+      scmLogins: {},
+    });
+    const token = generateToken();
+    await db.store.createApiToken({ userId: user.id, name: "test", tokenHash: hashToken(token) });
+    const task = await db.store.createTask({
+      requesterId: user.id,
+      prompt: "p",
+      title: "p",
+      options: {},
+    });
+    // A slow lookup, and a count of the reads a live stream makes on every ping.
+    let reads = 0;
+    const store = new Proxy(db.store, {
+      get(target, key) {
+        if (key === "getTaskForUser") {
+          return async (taskId: string, userId: string) => {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return target.getTaskForUser(taskId, userId);
+          };
+        }
+        if (key === "listEvents") {
+          return (taskId: string, after: number, limit: number) => {
+            reads += 1;
+            return target.listEvents(taskId, after, limit);
+          };
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? (value as () => unknown).bind(target) : value;
+      },
+    });
+    const app = await buildApp({ store, auth: createTokenAuth(db.store), pingIntervalMs: 50 });
+    try {
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      const abort = new AbortController();
+      const request = fetch(
+        `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/v1/tasks/${task.id}/events/stream`,
+        { headers: { authorization: `Bearer ${token}` }, signal: abort.signal },
+      ).catch(() => null);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      abort.abort();
+      await request;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const settled = reads;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(reads).toBe(settled);
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  });
+});

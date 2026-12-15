@@ -116,6 +116,18 @@ describe("the GitLab connection", () => {
     expect(status.warnings[0]).toContain("config/factory.yaml");
   });
 
+  it("tells someone whose own token is gone how to get it back, not about GITLAB_TOKEN", async () => {
+    const service = createGitLabConnect({
+      url: "https://gitlab.example.test/",
+      directory: () => Promise.resolve(null),
+      missingToken: "Sign in again.",
+      store: fakeStore(),
+      catalogPath: null,
+    });
+    expect((await service.status("me")).problem).toBe("Sign in again.");
+    await expect(service.setRepo("me", "team/api", true)).rejects.toThrow("Sign in again.");
+  });
+
   it("reports whose token it is and what it can reach", async () => {
     const store = fakeStore();
     const service = connect(

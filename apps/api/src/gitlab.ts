@@ -196,7 +196,11 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
       let next = others;
       if (added) {
         if (!directory) {
-          throw new HttpError(409, "gitlab_not_connected", "GITLAB_TOKEN is not set.");
+          throw new HttpError(
+            409,
+            "gitlab_not_connected",
+            options.missingToken ?? "GITLAB_TOKEN is not set.",
+          );
         }
         let project: GitLabProject | null;
         try {

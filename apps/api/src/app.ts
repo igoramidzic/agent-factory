@@ -433,6 +433,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }, pingIntervalMs);
         openStreams.add(close);
         request.raw.on("close", close);
+        // A client that left while the task was looked up closed before anyone listened.
+        if (request.raw.destroyed) close();
 
         try {
           while (!stream.closed) {

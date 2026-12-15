@@ -85,7 +85,8 @@ export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
   async function getJson<T>(what: string, url: string, init?: RequestInit): Promise<T> {
     let response: Response;
     try {
-      response = await doFetch(url, init);
+      // A provider that does not answer must not leave the person waiting for good.
+      response = await doFetch(url, { signal: AbortSignal.timeout(15_000), ...init });
     } catch (error) {
       throw new HttpError(
         502,

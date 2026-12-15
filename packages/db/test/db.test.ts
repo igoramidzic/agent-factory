@@ -314,6 +314,54 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await rejectsWith(db.store.answerInput(task.id, input.id, { text: "again" }), "conflict");
   });
 
+  it("answers and cancels the same waiting task at once without a deadlock", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "race@example.com");
+    const task = await seedTask(db, user.id);
+    await db.store.claimNextTask("w", 60_000);
+    const input = await db.store.requestInput(task.id, {
+      kind: "escalation",
+      question: "?",
+      options: [],
+      details: null,
+    });
+    const waiting = async (count: number) => {
+      const { rows } = await db.pool.query<{ n: string }>(
+        "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+      );
+      return Number(rows[0]!.n) >= count;
+    };
+    const until = async (count: number) => {
+      const deadline = Date.now() + 3000;
+      while (!(await waiting(count))) {
+        if (Date.now() > deadline) throw new Error("timed out waiting for a lock wait");
+        await sleep(20);
+      }
+    };
+    // Hold the task so that the cancel queues first, then the answer behind it.
+    const holder = await db.pool.connect();
+    await holder.query("BEGIN");
+    await holder.query("SELECT 1 FROM tasks WHERE id = $1 FOR UPDATE", [task.id]);
+    const cancel = db.store.requestCancel(task.id).then(
+      () => "cancelled",
+      (error: unknown) => error,
+    );
+    await until(1);
+    const answer = db.store.answerInput(task.id, input.id, { text: "go" }).then(
+      () => "answered",
+      (error: unknown) => error,
+    );
+    await sleep(200);
+    await holder.query("ROLLBACK");
+    holder.release();
+
+    expect(await cancel).toBe("cancelled");
+    const answered = await answer;
+    expect(answered).toBeInstanceOf(StoreError);
+    expect((answered as StoreError).code).toBe("conflict");
+    expect((await db.store.getTask(task.id))?.status).toBe("cancelled");
+  });
+
   it("deleteTask removes a stopped task and its history, and refuses a running one", async () => {
     await drainQueue();
     const user = await seedUser(db, "delete@example.com");

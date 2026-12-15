@@ -423,6 +423,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   async answerInput(taskId: string, inputId: string, answer: InputAnswer): Promise<InputRequest> {
     return this.tx(async (db) => {
+      // The task first, then its question, as everything else that changes both does:
+      // the other order deadlocks with a cancel of the same task.
+      const task = await this.lockTask(db, taskId);
       const found = await db.query<InputRow>(
         "SELECT * FROM input_requests WHERE id = $1 AND task_id = $2 FOR UPDATE",
         [inputId, taskId],
@@ -432,7 +435,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (existing.status !== "pending") {
         throw new StoreError("conflict", `input request ${inputId} is ${existing.status}`);
       }
-      const task = await this.lockTask(db, taskId);
       if (task.status !== "awaiting_input") {
         throw new StoreError("conflict", `task ${taskId} is ${task.status}, not awaiting input`);
       }

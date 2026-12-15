@@ -1,8 +1,11 @@
-import { createPool } from "./pool";
+import { loadDotEnv, loadEnv } from "@af/core";
+import { createPool, poolOptions } from "./pool";
 import { migrate } from "./migrate";
 
-const url = process.env.DATABASE_URL || "postgres://af:af@localhost:5432/agent_factory";
-const pool = createPool(url);
+// The same database, schema and sign-in as the API's, so that this migrates what it uses.
+loadDotEnv();
+const env = loadEnv();
+const pool = createPool(env.DATABASE_URL, poolOptions(env));
 try {
   const applied = await migrate(pool);
   console.log(applied.length ? `applied: ${applied.join(", ")}` : "database is up to date");

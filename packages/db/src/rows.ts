@@ -1,5 +1,4 @@
 import type {
-  CatalogTla,
   InputAnswer,
   InputKind,
   InputOption,
@@ -181,8 +180,6 @@ export function mapUser(row: UserRow): User {
     scmLogins: row.scm_logins,
   };
 }
-
-export type { CatalogTla };
 
 /** SQL NULL for absent values, JSON text otherwise (so a JSON `null` never lands in jsonb). */
 export function toJson(value: unknown): string | null {

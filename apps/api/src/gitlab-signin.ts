@@ -90,6 +90,16 @@ export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
       (account.email ? await store.findUserByEmail(account.email) : null) ??
       (await store.findUserByScmLogin(GITLAB_PROVIDER, account.login));
     if (existing) {
+      // A username or address can pass to another GitLab account (after a rename);
+      // a person here already linked to a different account is not this one.
+      const held = await store.getScmAccountForUser(existing.id, GITLAB_PROVIDER);
+      if (held && held.subject !== account.id) {
+        throw new HttpError(
+          403,
+          "signup_not_allowed",
+          `Someone here already signs in with another GitLab account that was called ${account.login} or had its email address. Ask this Agent Factory's operator to sort it out.`,
+        );
+      }
       return store.upsertUser({
         email: existing.email,
         displayName: existing.displayName,
