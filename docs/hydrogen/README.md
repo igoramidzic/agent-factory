@@ -53,9 +53,9 @@ They are more important than finishing the task.
 
 ## Values
 
-The company's values are in one file on this laptop, `agent-factory-values.md`, in the folder that holds the agent-factory folder. It is outside every repository on purpose: never copy it into one.
+The company's values are in one file on this laptop, `codi-boxes-values.md`, in the folder that holds the agent-factory folder. It is outside every repository on purpose: never copy it into one.
 
-At the start of a task, read it. If the file does not exist, or a value the task uses is not in it, ask Igor for the value, then write it there as a line `- <NAME>: value`.
+At the start of a task, read it. If the file does not exist, create it: Igor does not have to. If a value the task uses is not in it, take it from Igor's message or from the folder itself (`git remote get-url origin` prints `<GITLAB_REPO_URL>`; have Igor confirm it). Only otherwise ask Igor. Then write it there as a line `- <NAME>: value`.
 
 | Name                  | What it is                                                                                                              |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
