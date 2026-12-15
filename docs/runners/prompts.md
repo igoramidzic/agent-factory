@@ -44,10 +44,11 @@ Merge and apply it, then check in the cloud console that the job exists under th
 Only after the runner's pipeline has deployed the job once, by hand (agent-factory-runner, `docs/04-first-deploy.md`). Use the start of every task prompt with `04-pipeline.md`, then the values block, then:
 
 ```text
-The tasks 01 to 04 of the agent-factory-runner repository are done. Its docs folder is at https://github.com/igoramidzic/agent-factory-runner.git: clone it next to the agent-factory folder as agent-factory-runner-upstream if it is not there, and only read it. An earlier try added jobs ending in `_runner` to our pipeline file; if any are left, show them to me before you change anything.
+The tasks 01 to 04 of the agent-factory-runner repository are done. Its docs folder is at https://github.com/igoramidzic/agent-factory-runner.git: clone it next to the agent-factory folder as agent-factory-runner-upstream if it is not there, and only read it.
 
-The table of jobs from agent-factory-runner's task 01 report:
-[paste the table]
+- <FIRST_DEPLOY_JOB> is [the deploy job of the first environment]
+- <ENV_VARIABLE> is [the variable that chooses the environment, without $]
+- <FIRST_ENV> is [the first environment, as that variable writes it]
 ```
 
 ## Before task 05

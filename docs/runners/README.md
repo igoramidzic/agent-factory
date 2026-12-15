@@ -58,6 +58,9 @@ Two more:
 | `<JOB_MODEL_FILE>`     | The Terraform file with a job that a service starts on demand (task 01's report, step 2)                                                                   |
 | `<RUNNER_APPNAME>`     | The runner's application name in ServiceNow: `codi-boxes-runner`                                                                                           |
 | `<RUNNER_GITLAB_PATH>` | The runner's GitLab project as a pipeline file writes it: its address without the host in front and without `.git` at the end. Igor gives it               |
+| `<FIRST_DEPLOY_JOB>`   | The shared job that deploys to the first environment. Igor gives it (task 04)                                                                              |
+| `<ENV_VARIABLE>`       | The variable that chooses the environment, without `$`. Igor gives it (task 04)                                                                            |
+| `<FIRST_ENV>`          | The first environment, as that variable writes it. Igor gives it (task 04)                                                                                 |
 | `<APP_ADDRESS>`        | The address people open the app at in a browser. Ask Igor                                                                                                  |
 
 ## The tasks
