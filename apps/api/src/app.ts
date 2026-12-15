@@ -36,7 +36,10 @@ import {
   type MeResponse,
   type Principal,
   type MachineUsage,
+  type RunnerDetailResponse,
   type RunnerDto,
+  type RunnerSample,
+  RUNNER_SAMPLES_MAX,
   type RunnerRecord,
   type RunnerRegistry,
   type RunnersResponse,
@@ -87,7 +90,13 @@ export interface AppOptions {
    * Tasks run on machines of their own: how many at once, how long one may take to
    * start, and what this machine is using. Absent: the route that lists them answers 404.
    */
-  dispatch?: { max: number; startGraceMs: number; usage: () => MachineUsage };
+  dispatch?: {
+    max: number;
+    startGraceMs: number;
+    usage: () => MachineUsage;
+    /** Where a runner's own output can be read, by its id. */
+    logsUrl?: (id: string) => string | null;
+  };
   /** Everyone signed in can look at every task. Only its requester can change it, ever. */
   tasksVisibleToEveryone?: boolean;
   logLevel?: string;
@@ -101,6 +110,31 @@ const idParams = z.object({ id: z.uuid() });
 const sandboxParams = z.object({ id: z.string().min(1).max(200) });
 /** A runner reports every 5 s; this long without one, something happened to it. */
 const RUNNER_LOST_MS = 45_000;
+
+/**
+ * At most `max` samples, each standing for a run of them with the highest figures
+ * among those, at the time of the last: a peak survives thinning.
+ */
+export function thinSamples(samples: RunnerSample[], max: number): RunnerSample[] {
+  if (samples.length <= max) return samples;
+  const out: RunnerSample[] = [];
+  const size = samples.length / max;
+  for (let i = 0; i < max; i++) {
+    const group = samples.slice(Math.floor(i * size), Math.floor((i + 1) * size));
+    if (group.length === 0) continue;
+    const top = (pick: (s: RunnerSample) => number | null) => {
+      const values = group.map(pick).filter((v): v is number => v !== null);
+      return values.length ? Math.max(...values) : null;
+    };
+    out.push({
+      at: group[group.length - 1]!.at,
+      taskId: group[group.length - 1]!.taskId,
+      cpuPercent: top((s) => s.cpuPercent),
+      memUsedMb: top((s) => s.memUsedMb),
+    });
+  }
+  return out;
+}
 
 function runnerState(runner: RunnerRecord, startGraceMs: number): RunnerDto["state"] {
   if (runner.endedAt) return "ended";
@@ -523,6 +557,44 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
       // Everyone sees every runner, because they share the limit; the task on it, only
       // those who may look at that task.
+      const runnerDto = async (
+        runner: RunnerRecord,
+        userId: string,
+        names: NameLookup,
+        startGraceMs: number,
+      ): Promise<RunnerDto> => {
+        const task = runner.taskId ? await taskSeenBy(runner.taskId, userId) : null;
+        const work =
+          task?.status === "running"
+            ? await store.currentWork(task.id)
+            : { step: null, tool: null };
+        return {
+          id: runner.id,
+          state: runnerState(runner, startGraceMs),
+          task: task
+            ? {
+                id: task.id,
+                title: task.title,
+                status: task.status,
+                phase: task.phase,
+                ...work,
+                requester: await names.person(task.requesterId),
+                mine: task.requesterId === userId,
+              }
+            : null,
+          othersTask: runner.taskId !== null && !task,
+          startedAt: runner.startedAt.toISOString(),
+          seenAt: runner.seenAt?.toISOString() ?? null,
+          endedAt: runner.endedAt?.toISOString() ?? null,
+          cpus: runner.cpus,
+          cpuPercent: runner.cpuPercent,
+          memUsedMb: runner.memUsedMb,
+          memLimitMb: runner.memLimitMb,
+          memPeakMb: runner.memPeakMb,
+          cpuPeakPercent: runner.cpuPeakPercent,
+        };
+      };
+
       api.get("/runners", async (request): Promise<RunnersResponse> => {
         const { dispatch } = options;
         if (!dispatch) throw new HttpError(404, "not_found", "Not found.");
@@ -533,39 +605,60 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ]);
         const names = new NameLookup(store);
         const runners = await Promise.all(
-          records.map(async (runner): Promise<RunnerDto> => {
-            const task = runner.taskId ? await taskSeenBy(runner.taskId, userId) : null;
-            const work =
-              task?.status === "running"
-                ? await store.currentWork(task.id)
-                : { step: null, tool: null };
-            return {
-              id: runner.id,
-              state: runnerState(runner, dispatch.startGraceMs),
-              task: task
-                ? {
-                    id: task.id,
-                    title: task.title,
-                    status: task.status,
-                    phase: task.phase,
-                    ...work,
-                    requester: await names.person(task.requesterId),
-                    mine: task.requesterId === userId,
-                  }
-                : null,
-              othersTask: runner.taskId !== null && !task,
-              startedAt: runner.startedAt.toISOString(),
-              seenAt: runner.seenAt?.toISOString() ?? null,
-              endedAt: runner.endedAt?.toISOString() ?? null,
-              cpus: runner.cpus,
-              cpuPercent: runner.cpuPercent,
-              memUsedMb: runner.memUsedMb,
-              memLimitMb: runner.memLimitMb,
-              memPeakMb: runner.memPeakMb,
-            };
-          }),
+          records.map((runner) => runnerDto(runner, userId, names, dispatch.startGraceMs)),
         );
         return { max: dispatch.max, queued: queued.length, service: dispatch.usage(), runners };
+      });
+
+      api.get("/runners/:id", async (request): Promise<RunnerDetailResponse> => {
+        const { dispatch } = options;
+        if (!dispatch) throw new HttpError(404, "not_found", "Not found.");
+        const { id } = z.object({ id: z.string().min(1).max(200) }).parse(request.params);
+        const record = await store.getRunner(id);
+        if (!record) throw new HttpError(404, "not_found", "No such container, or it is gone.");
+        const { userId } = principalOf(request);
+        const [runner, raw] = await Promise.all([
+          runnerDto(record, userId, new NameLookup(store), dispatch.startGraceMs),
+          store.runnerSamples(id),
+        ]);
+
+        // The tasks it worked on, each asked about once.
+        const spans = new Map<string, { from: Date; to: Date }>();
+        for (const sample of raw) {
+          if (!sample.taskId) continue;
+          const span = spans.get(sample.taskId);
+          if (span) span.to = sample.at;
+          else spans.set(sample.taskId, { from: sample.at, to: sample.at });
+        }
+        if (record.taskId && !spans.has(record.taskId)) {
+          const at = record.seenAt ?? record.startedAt;
+          spans.set(record.taskId, { from: record.startedAt, to: at });
+        }
+        const tasks: RunnerDetailResponse["tasks"] = [];
+        for (const [taskId, span] of spans) {
+          const task = await taskSeenBy(taskId, userId);
+          if (!task) continue;
+          tasks.push({
+            id: task.id,
+            title: task.title,
+            status: task.status,
+            from: span.from.toISOString(),
+            to: span.to.toISOString(),
+          });
+        }
+        const seen = new Set(tasks.map((task) => task.id));
+
+        return {
+          runner,
+          samples: thinSamples(raw, RUNNER_SAMPLES_MAX).map((sample) => ({
+            at: sample.at.toISOString(),
+            cpuPercent: sample.cpuPercent,
+            memUsedMb: sample.memUsedMb,
+            taskId: sample.taskId && seen.has(sample.taskId) ? sample.taskId : null,
+          })),
+          tasks,
+          logsUrl: dispatch.logsUrl?.(id) ?? null,
+        };
       });
 
       // The containers behind the tasks. A person sees the sandboxes of the tasks

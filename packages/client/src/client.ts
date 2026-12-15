@@ -10,6 +10,7 @@ import {
   listTasksResponseSchema,
   meResponseSchema,
   gitlabStatusSchema,
+  runnerDetailResponseSchema,
   runnersResponseSchema,
   sandboxesResponseSchema,
   taskDetailSchema,
@@ -21,6 +22,7 @@ import {
   type MeResponse,
   type ReplyRequest,
   type GitLabStatusResponse,
+  type RunnerDetailResponse,
   type RunnersResponse,
   type SandboxesResponse,
   type SendMessageRequest,
@@ -85,6 +87,8 @@ export interface AgentFactoryClient {
   setGitLabRepo(slug: string, added: boolean): Promise<void>;
   /** The machines tasks run on, where each task has its own. */
   listRunners(): Promise<RunnersResponse>;
+  /** One of them, ended ones too while kept, with its CPU and memory over time. */
+  getRunner(id: string): Promise<RunnerDetailResponse>;
   /** The factory's sandbox containers on the machine it runs on. */
   listSandboxes(): Promise<SandboxesResponse>;
   /** Kills a sandbox container; a task still running in it is cancelled. */
@@ -276,6 +280,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       });
     },
     listRunners: () => request("GET", ROUTES.runners, runnersResponseSchema),
+    getRunner: (runnerId) => request("GET", ROUTES.runner(runnerId), runnerDetailResponseSchema),
     listSandboxes: () => request("GET", ROUTES.sandboxes, sandboxesResponseSchema),
     removeSandbox: async (sandboxId) => {
       await request("DELETE", ROUTES.sandbox(sandboxId), z.object({ ok: z.literal(true) }));

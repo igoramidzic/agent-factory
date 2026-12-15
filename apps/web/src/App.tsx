@@ -18,6 +18,7 @@ import {
   type Session,
 } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
+import { ContainerPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
 import { FloorPage } from "@/pages/floor";
 import { SignIn } from "@/pages/sign-in";
@@ -105,6 +106,7 @@ function Signed({
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
+            <Route path="containers/:id" element={<ContainerPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

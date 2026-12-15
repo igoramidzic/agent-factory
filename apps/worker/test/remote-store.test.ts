@@ -466,12 +466,32 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     });
 
     usage.memUsedMb = 300;
+    usage.cpuPercent = 10;
     await reporter.stop();
     expect((await list(userId)).runners.get("run-1")).toMatchObject({
       state: "ended",
       memUsedMb: 300,
       memPeakMb: 900,
+      cpuPeakPercent: 40,
     });
+
+    // Its page: every report it made, and the task, only to those who may see it.
+    const detail = async (id: string, runner: string) =>
+      createClient({ baseUrl: url, token: await tokenOf(id) }).getRunner(runner);
+    const page = await detail(userId, "run-1");
+    expect(page.runner).toMatchObject({ id: "run-1", state: "ended", cpuPeakPercent: 40 });
+    expect(page.samples.map((sample) => [sample.cpuPercent, sample.memUsedMb])).toEqual([
+      [40, 900],
+      [10, 300],
+    ]);
+    expect(page.samples.every((sample) => sample.taskId === task.id)).toBe(true);
+    expect(page.tasks).toMatchObject([{ id: task.id, title: "something" }]);
+    expect(page.logsUrl).toBeNull();
+    const theirs = await detail(strangerId, "run-1");
+    expect(theirs.tasks).toEqual([]);
+    expect(theirs.samples.every((sample) => sample.taskId === null)).toBe(true);
+    expect(theirs.runner).toMatchObject({ task: null, othersTask: true });
+    await expect(detail(userId, "no-such-runner")).rejects.toMatchObject({ status: 404 });
 
     // A runner may not say it works on a task it does not hold.
     const other = reports(usage, remote(), "run-4");

@@ -244,8 +244,44 @@ export const runnerSchema = z.object({
   endedAt: z.string().nullable(),
   ...usageFields,
   memPeakMb: z.number().nullable(),
+  /** The highest share of its CPUs it reported, 0-100. Null from before it was kept. */
+  cpuPeakPercent: z.number().nullable(),
 });
 export type RunnerDto = z.infer<typeof runnerSchema>;
+
+/** One of a runner's reports: what it took at that moment. */
+export const runnerSampleSchema = z.object({
+  at: z.string(),
+  cpuPercent: z.number().nullable(),
+  memUsedMb: z.number().nullable(),
+  /** The task in hand then, when the caller may see it. */
+  taskId: z.string().nullable(),
+});
+export type RunnerSampleDto = z.infer<typeof runnerSampleSchema>;
+
+/** One runner, ended or not, and what it took over its life. */
+export const runnerDetailResponseSchema = z.object({
+  runner: runnerSchema,
+  /**
+   * Oldest first, about one each 5 s. A long life is thinned to at most
+   * RUNNER_SAMPLES_MAX, each keeping the highest figures of those it stands for.
+   */
+  samples: z.array(runnerSampleSchema),
+  /** Every task it worked on that the caller may see, in the order it took them. */
+  tasks: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      status: taskSchema.shape.status,
+      from: z.string(),
+      to: z.string(),
+    }),
+  ),
+  /** Where its own output (the worker's log) can be read, when the factory knows. */
+  logsUrl: z.string().nullable(),
+});
+export type RunnerDetailResponse = z.infer<typeof runnerDetailResponseSchema>;
+export const RUNNER_SAMPLES_MAX = 720;
 
 export const runnersResponseSchema = z.object({
   /** Runners the factory lets work at once. */
@@ -405,6 +441,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    running in it is cancelled
  *   GET  /runners                 -> RunnersResponse      the machines tasks run on, everyone's. 404
  *                                    where tasks have none of their own (AF_WORKER_MODE=dispatch)
+ *   GET  /runners/:id             -> RunnerDetailResponse one of them, ended ones too while kept
+ *                                    (7 days), with its CPU and memory over time
  *   GET  /gitlab                  -> GitLabStatusResponse query: search. Whether the GitLab
  *                                    token works, whose it is, and the projects it can reach.
  *                                    404 where the factory is not a local one.
@@ -439,6 +477,7 @@ export const ROUTES = {
   gitlab: "/gitlab",
   gitlabRepos: "/gitlab/repos",
   runners: "/runners",
+  runner: (id: string) => `/runners/${encodeURIComponent(id)}`,
   sandboxes: "/sandboxes",
   sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;

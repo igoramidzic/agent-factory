@@ -28,6 +28,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
         runners: [],
       }),
     ),
+    getRunner: vi.fn(() => Promise.reject(new Error("not used"))),
     listSandboxes: vi.fn(() => Promise.resolve({ runtime: "podman", sandboxes: [] })),
     removeSandbox: vi.fn(() => Promise.resolve()),
     gitlabStatus: vi.fn(),

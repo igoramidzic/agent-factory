@@ -365,6 +365,12 @@ export const envSchema = z.object({
       "projects/<project>/locations/<region>/jobs/<name>",
     )
     .optional(),
+  /**
+   * Where a runner's own output is read, with `{id}` for its id: a link on its page
+   * on the Containers page. Unset with AF_RUNNER=cloud-run-job: the execution's logs
+   * in the Google Cloud console. `none`: no link.
+   */
+  AF_RUNNER_LOGS_URL: z.string().optional(),
   /** The Cloud Run Admin API, for a network that reaches it at another address. */
   AF_RUNNER_CLOUD_RUN_API: z.string().url().default("https://run.googleapis.com"),
   /** Runners at once. Queued tasks beyond that wait for one to finish. */

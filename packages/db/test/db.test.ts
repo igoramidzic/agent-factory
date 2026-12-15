@@ -39,6 +39,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0004_accounts",
       "0005_settings",
       "0006_runners",
+      "0007_runner_samples",
     ]);
   });
 
@@ -80,6 +81,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0004_accounts",
         "0005_settings",
         "0006_runners",
+        "0007_runner_samples",
       ]);
     } finally {
       await fresh.cleanup();

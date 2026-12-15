@@ -17,6 +17,7 @@ import {
   type RunnerRecord,
   type RunnerRegistry,
   type RunnerReport,
+  type RunnerSample,
   type ScmAccount,
   type Task,
   type TaskEvent,
@@ -921,8 +922,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   async reportRunner({ id, taskId, startedAt, usage, ended }: RunnerReport): Promise<void> {
     await this.pool.query(
       `INSERT INTO runners (id, task_id, started_at, seen_at, ended_at,
-                            cpus, cpu_percent, mem_used_mb, mem_limit_mb, mem_peak_mb)
-       VALUES ($1, $2, $3, now(), CASE WHEN $4 THEN now() END, $5, $6, $7, $8, $7)
+                            cpus, cpu_percent, mem_used_mb, mem_limit_mb, mem_peak_mb,
+                            cpu_peak_percent)
+       VALUES ($1, $2, $3, now(), CASE WHEN $4 THEN now() END, $5, $6, $7, $8, $7, $6)
        ON CONFLICT (id) DO UPDATE SET
          task_id = COALESCE(EXCLUDED.task_id, runners.task_id),
          seen_at = EXCLUDED.seen_at,
@@ -931,7 +933,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
          cpu_percent = EXCLUDED.cpu_percent,
          mem_used_mb = EXCLUDED.mem_used_mb,
          mem_limit_mb = EXCLUDED.mem_limit_mb,
-         mem_peak_mb = GREATEST(runners.mem_peak_mb, EXCLUDED.mem_peak_mb)`,
+         mem_peak_mb = GREATEST(runners.mem_peak_mb, EXCLUDED.mem_peak_mb),
+         cpu_peak_percent = GREATEST(runners.cpu_peak_percent, EXCLUDED.cpu_peak_percent)`,
       [
         id,
         taskId,
@@ -943,6 +946,36 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         usage.memLimitMb,
       ],
     );
+    // Two reports in the same instant (a retry) keep the first.
+    await this.pool.query(
+      `INSERT INTO runner_samples (runner_id, task_id, cpu_percent, mem_used_mb)
+       VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+      [id, taskId, usage.cpuPercent, usage.memUsedMb],
+    );
+  }
+
+  async getRunner(id: string): Promise<RunnerRecord | null> {
+    const { rows } = await this.pool.query<RunnerRow>("SELECT * FROM runners WHERE id = $1", [id]);
+    return rows[0] ? mapRunner(rows[0]) : null;
+  }
+
+  async runnerSamples(id: string): Promise<RunnerSample[]> {
+    const { rows } = await this.pool.query<{
+      at: Date;
+      task_id: string | null;
+      cpu_percent: number | null;
+      mem_used_mb: number | null;
+    }>(
+      `SELECT at, task_id, cpu_percent, mem_used_mb FROM runner_samples
+       WHERE runner_id = $1 ORDER BY at`,
+      [id],
+    );
+    return rows.map((row) => ({
+      at: row.at,
+      taskId: row.task_id,
+      cpuPercent: row.cpu_percent,
+      memUsedMb: row.mem_used_mb,
+    }));
   }
 
   async listRunners(): Promise<RunnerRecord[]> {
@@ -953,18 +986,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
        (SELECT * FROM runners WHERE ended_at IS NOT NULL ORDER BY ended_at DESC LIMIT 20)
        ORDER BY started_at DESC`,
     );
-    return rows.map((row) => ({
-      id: row.id,
-      taskId: row.task_id,
-      startedAt: row.started_at,
-      seenAt: row.seen_at,
-      endedAt: row.ended_at,
-      cpus: row.cpus,
-      cpuPercent: row.cpu_percent,
-      memUsedMb: row.mem_used_mb,
-      memLimitMb: row.mem_limit_mb,
-      memPeakMb: row.mem_peak_mb,
-    }));
+    return rows.map(mapRunner);
   }
 
   async currentWork(taskId: string): Promise<{ step: string | null; tool: string | null }> {
@@ -1005,6 +1027,23 @@ interface RunnerRow {
   mem_used_mb: number | null;
   mem_limit_mb: number | null;
   mem_peak_mb: number | null;
+  cpu_peak_percent: number | null;
+}
+
+function mapRunner(row: RunnerRow): RunnerRecord {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    startedAt: row.started_at,
+    seenAt: row.seen_at,
+    endedAt: row.ended_at,
+    cpus: row.cpus,
+    cpuPercent: row.cpu_percent,
+    memUsedMb: row.mem_used_mb,
+    memLimitMb: row.mem_limit_mb,
+    memPeakMb: row.mem_peak_mb,
+    cpuPeakPercent: row.cpu_peak_percent,
+  };
 }
 
 interface ScmAccountRow {

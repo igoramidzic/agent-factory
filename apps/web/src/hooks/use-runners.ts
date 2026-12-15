@@ -27,3 +27,18 @@ export function useRunners() {
 /** Up, or on its way. */
 export const isUp = (runner: RunnerDto): boolean =>
   runner.state === "running" || runner.state === "starting";
+
+/** One runner and its CPU and memory over time, kept fresh while it is up. */
+export function useRunner(id: string) {
+  const { client } = useSession();
+  return useQuery({
+    queryKey: ["runners", id],
+    queryFn: () => client.getRunner(id),
+    retry: (failures, error) =>
+      !(error instanceof ApiError && error.status === 404) && failures < 1,
+    refetchInterval: (query) => {
+      const runner = query.state.data?.runner;
+      return runner && isUp(runner) ? REFRESH_MS : false;
+    },
+  });
+}

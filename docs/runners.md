@@ -79,6 +79,7 @@ A runner reports every 5 seconds (into the `runners` table), read from its conta
 | `AF_RUNNER_TOKEN`           |                              | On both: a shared secret instead of Google identity tokens                                                   |
 | `AF_RUNNER_SERVICE_ACCOUNT` | the service's own            | On the service: the account runners run as, if it is another one                                             |
 | `AF_RUNNER_ID`              | the execution's name         | What a runner is called on the Containers page                                                               |
+| `AF_RUNNER_LOGS_URL`        | the execution's console logs | On the service: where a runner's own output is read, `{id}` for its name; `none` for no link                 |
 
 ## On Cloud Run
 

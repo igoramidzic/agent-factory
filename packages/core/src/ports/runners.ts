@@ -31,6 +31,16 @@ export interface RunnerRecord {
   memUsedMb: number | null;
   memLimitMb: number | null;
   memPeakMb: number | null;
+  /** The highest cpuPercent it reported. */
+  cpuPeakPercent: number | null;
+}
+
+/** One of a runner's reports, kept for its history. */
+export interface RunnerSample {
+  at: Date;
+  taskId: string | null;
+  cpuPercent: number | null;
+  memUsedMb: number | null;
 }
 
 /** The machines tasks run on, when each has its own. For people to look at; nothing depends on it. */
@@ -40,6 +50,10 @@ export interface RunnerRegistry {
   reportRunner(report: RunnerReport): Promise<void>;
   /** Those that have not ended, and the last ones that have, newest first. */
   listRunners(): Promise<RunnerRecord[]>;
+  /** One, ended or not, while it is kept (7 days). */
+  getRunner(id: string): Promise<RunnerRecord | null>;
+  /** Every report it made, oldest first. */
+  runnerSamples(id: string): Promise<RunnerSample[]>;
   /** The step a task is in, and the last thing its agent did in that step. */
   currentWork(taskId: string): Promise<{ step: string | null; tool: string | null }>;
 }

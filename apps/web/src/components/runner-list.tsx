@@ -199,9 +199,13 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
                     )}
                   />
                   <div className="grid min-w-0">
-                    <span className="truncate font-mono text-xs" title={runner.id}>
+                    <Link
+                      to={`/containers/${encodeURIComponent(runner.id)}`}
+                      className="truncate font-mono text-xs hover:underline"
+                      title={runner.id}
+                    >
                       {runner.id}
-                    </span>
+                    </Link>
                     <span className="text-[0.6875rem] text-muted-foreground">{runner.state}</span>
                   </div>
                 </div>
@@ -268,7 +272,7 @@ const ENDING: Partial<Record<RunnerDto["state"], string>> = {
   missing: "Never started",
 };
 
-/** The runners that are gone: what they worked on, how long, and the most memory they took. */
+/** The runners that are gone: what they worked on, how long, and the most CPU and memory they took. */
 export function EndedRunners({ runners, now }: { runners: readonly RunnerDto[]; now: number }) {
   return (
     <ul className="divide-y">
@@ -292,13 +296,28 @@ export function EndedRunners({ runners, now }: { runners: readonly RunnerDto[]; 
                   {runner.task &&
                     !runner.task.mine &&
                     `${runner.task.requester?.displayName ?? "Someone"} · `}
-                  {runner.id}
+                  <Link
+                    to={`/containers/${encodeURIComponent(runner.id)}`}
+                    className="hover:text-foreground hover:underline"
+                  >
+                    {runner.id}
+                  </Link>
                 </span>
               </div>
               {problem && <span className="shrink-0 text-negative">{problem}</span>}
+              {runner.cpuPeakPercent !== null && (
+                <span
+                  className={cn(
+                    "hidden shrink-0 tabular-nums sm:block",
+                    runner.cpuPeakPercent >= 90 ? "text-negative" : "text-muted-foreground",
+                  )}
+                >
+                  CPU peak {Math.round(runner.cpuPeakPercent)}%
+                </span>
+              )}
               {runner.memPeakMb !== null && (
                 <span className="hidden shrink-0 text-muted-foreground tabular-nums sm:block">
-                  peak {formatMemory(runner.memPeakMb)}
+                  memory peak {formatMemory(runner.memPeakMb)}
                   {runner.memLimitMb ? ` of ${formatMemory(runner.memLimitMb)}` : ""}
                 </span>
               )}

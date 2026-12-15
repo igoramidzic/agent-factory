@@ -28,6 +28,7 @@ import { syncCatalogFile } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
+import { runnerLogsUrl } from "./runner-logs";
 import type { RunnerApiOptions } from "./runner-api";
 import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
@@ -190,6 +191,7 @@ const app = await buildApp({
       max: env.AF_RUNNER_MAX,
       startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
       usage: createMachineMonitor({ minMs: 3000 }),
+      logsUrl: runnerLogsUrl(env),
     },
   }),
   logLevel: env.LOG_LEVEL,
