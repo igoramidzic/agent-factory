@@ -68,3 +68,39 @@ export async function migrate(
   }
   return applied;
 }
+
+export interface SchemaDifference {
+  /** Migrations this code has and the database does not: this code is newer than the database. */
+  missing: string[];
+  /** Migrations the database has and this code does not: this code is older than the database. */
+  unknown: string[];
+}
+
+/**
+ * Compares the database's applied migrations with the ones this code comes with,
+ * and changes nothing: for a program that uses the schema but does not own it.
+ */
+export async function compareSchema(
+  pool: pg.Pool,
+  dir: string = defaultMigrationsDir,
+): Promise<SchemaDifference> {
+  const own = (await readdir(dir))
+    .filter((name) => name.endsWith(".sql"))
+    .map((name) => name.replace(/\.sql$/, ""))
+    .sort();
+  let applied: string[];
+  try {
+    const { rows } = await pool.query<{ version: string }>(
+      "SELECT version FROM schema_migrations ORDER BY version",
+    );
+    applied = rows.map((row) => row.version);
+  } catch (error) {
+    // undefined_table: nothing was ever migrated here.
+    if ((error as { code?: unknown }).code !== "42P01") throw error;
+    applied = [];
+  }
+  return {
+    missing: own.filter((version) => !applied.includes(version)),
+    unknown: applied.filter((version) => !own.includes(version)),
+  };
+}

@@ -25,8 +25,14 @@ Task 01 has been done once. Tasks 03 to 05 are written from its report:
 - **The database.** The Terraform for the service already has the Cloud SQL settings (`AF_DB_AUTH`, `AF_DB_HOST`, `AF_DB_NAME`, `AF_DB_SCHEMA`, `AF_DB_USER` and the Cloud SQL connection), but no `AF_DB_EMBEDDED = "false"`. The image turns `AF_DB_EMBEDDED` on by itself, so the service still uses the database inside its container.
 - **The job module** exists, but it always creates a service account of its own for the job, it cannot mount the Cloud SQL connection, and it has `args` but no `command`. So task 03 does not call the module. It writes the job as one resource in `agent_factory.tf`, copied from the module's own job resource, with the service's service account and the Cloud SQL connection. The other jobs that use the module are not touched.
 - **The image.** Terraform creates a service or a job with a stand-in image and ignores the image afterwards. The pipeline deploys the real one.
-- **The pipeline.** The shared deploy jobs ask the company's deployment registry what an application name is (a service or a job, and its Cloud Run name). The runner therefore needs a registration of its own before the pipeline can deploy it. Task 04 has the details.
+- **The pipeline.** The shared deploy jobs ask the company's deployment registry what an application name is (a service or a job, and its Cloud Run name). The runner therefore has a registration of its own, `codi-boxes-runner`. The company wants one such application per GitLab project, so the runner also has a repository of its own: see below.
 - **The role** other projects here give a service that starts a job is `roles/run.jobsExecutor`, on the job.
+
+## The runner's own repository
+
+The job's image is deployed from a second repository, [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner), which has a GitLab project of its own on the company side. There is no code in it: its pipeline takes the image this project built and deploys it to the job, so the service and the runner are always the same code. Its README says why it was done this way and what the alternatives were.
+
+It has its own task files, in its `docs/` folder. They come **between task 03 and task 04** here.
 
 ## Rules for the agent
 
@@ -35,31 +41,32 @@ The rules in `docs/cloud-run/README.md` ("Rules for the agent") apply to every t
 Two more:
 
 1. **The product has a company name.** Never undo it. See `docs/sign-in/README.md`.
-2. **Nothing is switched on before task 05.** Tasks 02 to 04 add code, a job and a pipeline step that nothing uses yet. The service keeps running tasks itself until task 05, and task 05 says how to go back.
+2. **Nothing is switched on before task 05.** Tasks 02 to 04 add code, a job and a pipeline that nothing uses yet. The service keeps running tasks itself until task 05, and task 05 says how to go back.
 
 ## Values used in these tasks
 
-| Name                 | Value                                                                                                                                                      |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<GITLAB_FOLDER>`    | The `agent-factory` folder in your workspace (connected to GitLab, branch `igor-dev`)                                                                      |
-| `<UPSTREAM_FOLDER>`  | `../agent-factory-upstream` from `<GITLAB_FOLDER>`: the fresh upstream copy. Read only                                                                     |
-| `<GITLAB_REPO_URL>`  | What `git remote get-url origin` prints in `<GITLAB_FOLDER>`. Ask Igor if unsure                                                                           |
-| `<RESOURCES_FOLDER>` | The `gcp-resources` clone (Terraform). Ask Igor for the path                                                                                               |
-| `<TEMPLATES_FOLDER>` | A clone of the shared pipeline project that `.gitlab-ci.yml` includes. Ask Igor for the path                                                               |
-| `<JOB_NAME>`         | The name of the new Cloud Run job. Igor gives it in his message. It is new, so it can carry the company's name for the product. Use it exactly, everywhere |
-| `<JOB_MODULE>`       | The Terraform module for Cloud Run jobs, under `terraform/modules/` (task 01's report, step 2)                                                             |
-| `<SERVICE_MODULE>`   | The Terraform module the service block uses: the last part of its `source`                                                                                 |
-| `<JOB_MODEL_FILE>`   | The Terraform file with a job that a service starts on demand (task 01's report, step 2)                                                                   |
-| `<JOB_PROJECT>`      | The folder of the project whose pipeline deploys a Cloud Run job (task 01's report, step 5)                                                                |
-| `<TWO_PROJECT>`      | The folder of the project whose pipeline deploys two Cloud Run services from one image (same step)                                                         |
-| `<APP_ADDRESS>`      | The address people open the app at in a browser. Ask Igor                                                                                                  |
+| Name                   | Value                                                                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<GITLAB_FOLDER>`      | The `agent-factory` folder in your workspace (connected to GitLab, branch `igor-dev`)                                                                      |
+| `<UPSTREAM_FOLDER>`    | `../agent-factory-upstream` from `<GITLAB_FOLDER>`: the fresh upstream copy. Read only                                                                     |
+| `<GITLAB_REPO_URL>`    | What `git remote get-url origin` prints in `<GITLAB_FOLDER>`. Ask Igor if unsure                                                                           |
+| `<RESOURCES_FOLDER>`   | The `gcp-resources` clone (Terraform). Ask Igor for the path                                                                                               |
+| `<TEMPLATES_FOLDER>`   | A clone of the shared pipeline project that `.gitlab-ci.yml` includes. Ask Igor for the path                                                               |
+| `<JOB_NAME>`           | The name of the new Cloud Run job. Igor gives it in his message. It is new, so it can carry the company's name for the product. Use it exactly, everywhere |
+| `<JOB_MODULE>`         | The Terraform module for Cloud Run jobs, under `terraform/modules/` (task 01's report, step 2)                                                             |
+| `<SERVICE_MODULE>`     | The Terraform module the service block uses: the last part of its `source`                                                                                 |
+| `<JOB_MODEL_FILE>`     | The Terraform file with a job that a service starts on demand (task 01's report, step 2)                                                                   |
+| `<RUNNER_APPNAME>`     | The runner's application name in ServiceNow: `codi-boxes-runner`                                                                                           |
+| `<RUNNER_GITLAB_PATH>` | The runner's GitLab project as a pipeline file writes it: its address without the host in front and without `.git` at the end. Igor gives it               |
+| `<APP_ADDRESS>`        | The address people open the app at in a browser. Ask Igor                                                                                                  |
 
 ## The tasks
 
-| File                                               | What it does                                                                                  | Needs from Igor first                                      |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| [01-collect-facts.md](01-collect-facts.md)         | Reads how jobs are made and deployed here, and whether the database is ready. Changes nothing | The folders above                                          |
-| [02-bring-in-the-code.md](02-bring-in-the-code.md) | Brings in the upstream code that has the dispatcher and the runner. Nothing changes yet       | Nothing new                                                |
-| [03-the-job.md](03-the-job.md)                     | Adds the Cloud Run job to the Terraform repository, as a merge request                        | Task 01's report                                           |
-| [04-pipeline.md](04-pipeline.md)                   | Makes every deploy update the job's image as well as the service's                            | Task 03 applied; the shared pipeline project cloned        |
-| [05-turn-it-on.md](05-turn-it-on.md)               | Makes the service start a runner per task, and makes it smaller. Checks one task end to end   | Tasks 02 to 04 done; the service on the Cloud SQL database |
+| File                                               | What it does                                                                                       | Needs from Igor first                                                            |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [01-collect-facts.md](01-collect-facts.md)         | Reads how jobs are made and deployed here, and whether the database is ready. Changes nothing      | The folders above                                                                |
+| [02-bring-in-the-code.md](02-bring-in-the-code.md) | Brings in the upstream code that has the dispatcher and the runner. Nothing changes yet            | Nothing new                                                                      |
+| [03-the-job.md](03-the-job.md)                     | Adds the Cloud Run job to the Terraform repository, as a merge request                             | Task 01's report                                                                 |
+| agent-factory-runner, `docs/01` to `docs/04`       | The runner's own GitLab project and pipeline; deploys the service's image to the job once, by hand | Task 03 applied; the runner's GitLab project; the shared pipeline project cloned |
+| [04-pipeline.md](04-pipeline.md)                   | Makes the service's pipeline start the runner's, so every deploy updates both                      | agent-factory-runner's tasks 01 to 04 done                                       |
+| [05-turn-it-on.md](05-turn-it-on.md)               | Makes the service start a runner per task, and makes it smaller. Checks one task end to end        | Tasks 02 to 04 done; the service on the Cloud SQL database                       |

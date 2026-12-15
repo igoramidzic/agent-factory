@@ -2,6 +2,8 @@
 
 For Igor: the messages to paste into a new agent session, one per session, in this order. Two values are still in brackets: fill them in before pasting.
 
+The order is: tasks 02 and 03 here; then tasks 01 to 04 of the [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) repository, with the prompts in its `docs/prompts.md`; then tasks 04 and 05 here.
+
 ## The values block
 
 Put this at the end of every prompt, with the brackets filled in:
@@ -11,11 +13,10 @@ Values:
 - <UPSTREAM_REPO_URL> is https://github.com/igoramidzic/agent-factory.git
 - <PRODUCT_NAME> is Codi Boxes
 - <JOB_NAME> is codi-boxes-runner
-- <RUNNER_APPNAME> is [the runner's application name in the deployment registry]
+- <RUNNER_APPNAME> is codi-boxes-runner
+- <RUNNER_GITLAB_PATH> is [the runner's GitLab project: its address without the host in front and without .git at the end; only task 04 needs it]
 - <RESOURCES_FOLDER> is ../odi-gcp-resources (next to the agent-factory folder)
 - <TEMPLATES_FOLDER> is ../cicd_templates
-- <JOB_PROJECT> is ../autoreview
-- <TWO_PROJECT> is ../agent-codebase-analyst
 - <JOB_MODULE> is cloud_run_job
 - <SERVICE_MODULE> is cloud_run_service
 - <JOB_MODEL_FILE> is terraform/autoreview.tf
@@ -28,7 +29,7 @@ Values:
 In the folder that holds the agent-factory folder, run `rm -rf agent-factory-upstream && git clone --depth 1 --branch keybank <UPSTREAM_REPO_URL> agent-factory-upstream`. Read `agent-factory-upstream/docs/cloud-run/README.md` and `agent-factory-upstream/docs/runners/README.md` completely. Then do `agent-factory-upstream/docs/runners/[TASK FILE]` and nothing else. Never edit, commit or push in `agent-factory-upstream`. Follow the task's steps exactly, in order. Stop at the end and give me the report it asks for.
 ```
 
-`[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md` or `05-turn-it-on.md`. Tasks 02, 03 and 05 need nothing more than this and the values block.
+`[TASK FILE]` is `02-bring-in-the-code.md`, `03-the-job.md`, `04-pipeline.md` or `05-turn-it-on.md`. They need nothing more than this and the values block; task 04 has one addition below.
 
 ## Give the job its final name (only if task 03 used another name)
 
@@ -38,22 +39,20 @@ In <RESOURCES_FOLDER>, the resource google_cloud_run_v2_job.agent_factory_runner
 
 Merge and apply it, then check in the cloud console that the job exists under the new name.
 
-## Task 04, when Part 1 was already done
+## Task 04: one addition
 
-Use the start of every task prompt with `04-pipeline.md`, then add:
+Only after the runner's pipeline has deployed the job once, by hand (agent-factory-runner, `docs/04-first-deploy.md`). Use the start of every task prompt with `04-pipeline.md`, then the values block, then:
 
 ```text
-The runner is registered in the deployment registry as a Cloud Run job. Its application name is <RUNNER_APPNAME>.
+The tasks 01 to 04 of the agent-factory-runner repository are done. Its docs folder is at https://github.com/igoramidzic/agent-factory-runner.git: clone it next to the agent-factory folder as agent-factory-runner-upstream if it is not there, and only read it. An earlier try added jobs ending in `_runner` to our pipeline file; if any are left, show them to me before you change anything.
 
-Part 1 was done in an earlier session; its findings are in the task file under "What Part 1 found the first time". Do not repeat all of Part 1. Do only this before Part 2:
-1. In <TWO_PROJECT>, quote completely the job that replaces the shared package job for its first service. Do exactly what it does about appVersion in our `_runner` package job: change appVersion only if that job does.
-2. Our `.gitlab-ci.yml` includes a file from a second shared project. If that project is cloned in this workspace, read the file and tell me whether jobs that extend the shared package job and the shared deploy jobs will run on igor-dev without rules of their own. If it is not cloned, say so.
-3. Write the final YAML: a `_runner` copy of the shared package job, and of the deploy jobs for the first two environments only. Each has APPNAME set to <RUNNER_APPNAME> and CS_IMAGE set to the service's image, written out. The deploy copies name the `_runner` package job in `dependencies:` and `needs:`. The base jobs stay on.
-Show me that YAML and STOP until I say "go on". Then do Part 2.
+The table of jobs from agent-factory-runner's task 01 report:
+[paste the table]
 ```
 
 ## Before task 05
 
-- Task 02 is done and deployed.
+- Task 02 is done and deployed, with the upstream code of 2026-12-14 or later (the runner then checks the database before it takes a task).
+- Task 04 is done: a deploy of the service starts the runner's pipeline, and both are green.
 - The service block in Terraform has `AF_DB_EMBEDDED = "false"`, applied, and the web app keeps its accounts across a deploy.
 - A run of the job by hand ends with `queue empty`.

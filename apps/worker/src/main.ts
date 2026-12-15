@@ -9,7 +9,7 @@ import {
   type PipelineDeps,
   type ScmRegistry,
 } from "@af/core";
-import { PgStore, createPool, poolOptions, resolveSecretKey } from "@af/db";
+import { PgStore, compareSchema, createPool, poolOptions, resolveSecretKey } from "@af/db";
 import { currentGitLabToken } from "@af/scm-gitlab";
 import pino from "pino";
 import { Dispatcher } from "./dispatcher";
@@ -78,6 +78,30 @@ if (env.AF_WORKER_MODE === "dispatch") {
 // A runner is one machine for one task at a time, whatever the service it was
 // started by is set to.
 const once = env.AF_WORKER_MODE === "once";
+
+// A runner's image is deployed apart from the service's, and the service owns the
+// schema. Newer code than the database would fail in the middle of a task: leave
+// before taking one. Older code is let through, as it is when the service itself
+// is taken back to an earlier version, and says so.
+if (once) {
+  const { missing, unknown } = await compareSchema(pool);
+  if (missing.length > 0) {
+    log.error(
+      { missing },
+      "the database lacks migrations this runner needs; no task taken. The service applies them when it starts: deploy the service with this same image first, and check that both use the same database and schema",
+    );
+    await store.close();
+    await pool.end();
+    process.exit(1);
+  }
+  if (unknown.length > 0) {
+    log.warn(
+      { unknown },
+      "this runner's image is older than the database; deploy the service's image to the runner job too",
+    );
+  }
+}
+
 const concurrency = once ? 1 : env.AF_WORKER_CONCURRENCY;
 const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);
 // The agent is either a CLI inside each sandbox, or the model loop in this process.

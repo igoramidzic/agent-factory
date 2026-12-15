@@ -38,6 +38,8 @@ interface Launched {
   queuedAt: number;
   /** When to stop waiting for that runner. */
   until: number;
+  /** Whether a runner was started at all, or starting it failed. */
+  started: boolean;
 }
 
 export class Dispatcher {
@@ -48,7 +50,7 @@ export class Dispatcher {
   private looking = false;
   private lookAgain = false;
   private idle: Promise<void> = Promise.resolve();
-  /** The last start error told to people, so a standing fault is one line per task, not one per look. */
+  /** The last fault told to people, so a standing one is one line per task, not one per look. */
   private readonly told = new Map<string, string>();
 
   constructor(private readonly options: DispatcherOptions) {}
@@ -138,25 +140,36 @@ export class Dispatcher {
       const queuedAt = task.queuedAt.getTime();
       try {
         const runner = await this.options.launch();
-        this.launched.set(task.id, { queuedAt, until: Date.now() + startGraceMs });
+        this.launched.set(task.id, { queuedAt, until: Date.now() + startGraceMs, started: true });
         log.info({ taskId: task.id, runner, again: entry !== undefined }, "runner started");
-        this.told.delete(task.id);
+        if (entry?.started) {
+          await this.tell(
+            task.id,
+            `A runner was started for this task but did not take it within ${Math.round(startGraceMs / 1000)} s; started another. If this goes on, the log of the runner says why: an image that does not match the service's, or another database.`,
+          );
+        } else {
+          this.told.delete(task.id);
+        }
       } catch (error) {
         const message = errorMessage(error);
         this.launched.set(task.id, {
           queuedAt,
           until: Date.now() + (this.options.retryMs ?? 30_000),
+          started: false,
         });
         log.error({ taskId: task.id, error: message }, "could not start a runner");
-        if (this.told.get(task.id) !== message) {
-          this.told.set(task.id, message);
-          await store
-            .appendEvent(task.id, "task.log", {
-              message: `Could not start a runner for this task; trying again shortly. ${message}`,
-            })
-            .catch(() => undefined);
-        }
+        await this.tell(
+          task.id,
+          `Could not start a runner for this task; trying again shortly. ${message}`,
+        );
       }
     }
+  }
+
+  /** Writes a line on the task, unless it is the last one written there. */
+  private async tell(taskId: string, message: string): Promise<void> {
+    if (this.told.get(taskId) === message) return;
+    this.told.set(taskId, message);
+    await this.options.store.appendEvent(taskId, "task.log", { message }).catch(() => undefined);
   }
 }

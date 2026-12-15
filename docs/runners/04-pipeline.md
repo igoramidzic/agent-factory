@@ -1,173 +1,143 @@
-# Task 04: every deploy updates the job too
+# Task 04: the service's pipeline starts the runner's
 
 Read [README.md](README.md) and `docs/cloud-run/README.md` first. Their rules apply to this task.
 
 ## Goal
 
-Terraform created the job `<JOB_NAME>` with a stand-in image, and a Cloud Run job keeps the image it was last deployed with. The pipeline today deploys only the service. After this task, every pipeline run on `igor-dev` deploys the image it built to **both**: the service `agent-factory` and the job `<JOB_NAME>`.
+Terraform created the job `<JOB_NAME>` with a stand-in image, and a Cloud Run job keeps the image it was last deployed with. The runner has a GitLab project of its own, **agent-factory-runner**, whose pipeline deploys an image to that job. It builds nothing: it deploys the image of the service, and has to be told its version.
 
-Nothing uses the job yet. This task cannot break the running service, as long as the lines that deploy the service are not touched.
+After this task, every pipeline of the service on `igor-dev` starts that pipeline, once the service is deployed to the first environment, and tells it the version. The service and the job then always get the same image.
 
-This task has two parts. **Part 1 only reads.** You report, and Igor says "go on" before Part 2 changes anything.
+Nothing uses the job yet. You add one job to `.gitlab-ci.yml` and change nothing else in it.
+
+## Why this is not two more jobs in our own pipeline
+
+An earlier version of this task added `_runner` copies of the shared package and deploy jobs to this file. That did not work out: the company wants one ServiceNow application per GitLab project, and the runner is an application of its own (`<RUNNER_APPNAME>`). Do not add such jobs.
 
 ## Before you start, Igor must confirm
 
-1. The merge request of task 03 is merged and applied, and the job `<JOB_NAME>` exists in the cloud console.
-2. The shared pipeline project (the first `project:` under `include:` in `.gitlab-ci.yml`) is cloned on this laptop. Its folder is `<TEMPLATES_FOLDER>`.
-3. He gave you `<JOB_PROJECT>` and `<TWO_PROJECT>` (see the README's values).
+1. Tasks 01 to 04 of the **agent-factory-runner** repository (its `docs/` folder) are done. In the last of them he started the runner's pipeline by hand, and the job got the service's image.
+2. Everyone who starts the service's pipeline (by pushing, or by pressing a button) has a role in the runner's GitLab project that is at least what it shows under Settings > CI/CD > Variables, "Minimum role to use pipeline variables". GitLab uses that person's rights to start the other pipeline.
+3. He gave you `<RUNNER_GITLAB_PATH>`.
 
-If 2 is no: STOP. Without that project this task would be a guess.
+If one is no: STOP.
 
-## What Part 1 found the first time
+## Steps
 
-Part 1 has been done once. Its findings, so that Part 2 is not a guess:
-
-- The shared deploy jobs do not decide between a service and a job themselves. Each one asks the company's **deployment registry** about the application name (`APPNAME`), gets back a platform and a deployment project, and runs that project's deploy script. The Cloud Run resource's name also comes from that registration, not from our files.
-- So the runner needs **a registration of its own** in that registry, as a Cloud Run job whose Cloud Run name is `<JOB_NAME>`. Only Igor can get that made. Its application name is `<RUNNER_APPNAME>`. Until it exists, Part 2 must not start: the new jobs would fail with "platform not found".
-- The image comes from `CS_IMAGE`, which does not contain the application name. The runner's jobs set `CS_IMAGE` to the service's image, written out, as `<TWO_PROJECT>` does.
-- The package job (the one before the deploy jobs) makes one package per application name, so the runner needs a `_runner` copy of it too, and the `_runner` deploy jobs must name that copy in `dependencies:` and `needs:`.
-
-Before Part 2, Igor confirms: `<RUNNER_APPNAME>` is registered, and what its exact text is.
-
-## Part 1: read
-
-All commands in Part 1 only read. Change no file.
-
-### 1. Our pipeline file
+### 1. Read our pipeline file
 
 ```sh
 cd <GITLAB_FOLDER>
 pwd
 git status --short --branch
+git remote get-url origin
 git pull --ff-only origin igor-dev
 cat .gitlab-ci.yml
-ls .gitlab/ci 2>/dev/null
+grep -n "appVersion\|_runner\|CS_IMAGE" .gitlab-ci.yml
 ```
 
-### 2. The shared project
+Expected: no changed files, the branch `igor-dev`, `<GITLAB_REPO_URL>`.
 
-In `<TEMPLATES_FOLDER>`, read every file that our `.gitlab-ci.yml` includes from it, completely. Then:
+Check two things:
 
-```sh
-cd <TEMPLATES_FOLDER>
-git pull --ff-only
-grep -rn "CLOUD_RUN_TYPE" .
-grep -rn "gcloud run\|run jobs\|run deploy\|run services" .
-```
+- The line for `appVersion` is `1-0-${CI_PIPELINE_IID}`, with or without quotes, and the tag at the end of `CS_IMAGE` is `appVersion`, or the same text. If not: STOP and show Igor both lines. The version we pass would not be the image's tag.
+- No job has a name that ends in `_runner`. If there is one, it is left from the earlier try: STOP and show Igor those jobs. Remove them only when he says so, in a commit of their own.
 
-Answer these, each with the file name and the lines that prove it:
+### 2. The name of the first deploy job
 
-1. Which jobs of the shared files build the deploy package and deploy it? Give their names in pipeline order. Call them **the base jobs**.
-2. How does a base job decide between a Cloud Run **service** and a Cloud Run **job**? (A variable such as `CLOUD_RUN_TYPE` and the words it is compared with; or separate jobs; or something else.)
-3. From which variable does a base job take **the name of the Cloud Run service or job** it deploys to? (For example `APPNAME`, `APP_NAME`, or a name built from several.) Quote the line.
-4. From which variable does it take **the image** it deploys? Does that variable's value contain the variable of answer 3?
-5. Which variables does a base job need in all? List them.
+Find, in the report of agent-factory-runner's task 01, the table of jobs: the deploy job of the first environment. Ask Igor to confirm it by reading you the name from the service's last pipeline. That is `<FIRST_DEPLOY_JOB>`. It must be the job that deploys the **service**, and it must have run in that pipeline by itself, without anyone pressing a button.
 
-If answer 2 or 3 cannot be found in the files: say so. Do not guess.
+- It waits for a person: STOP. Tell Igor. The new job would wait with it, and he has to decide whether that is what he wants.
 
-### 3. The project that deploys a Cloud Run job
+### 3. Add the job
 
-In `<JOB_PROJECT>`, read `.gitlab-ci.yml` and every file under `.gitlab/ci/`. Answer:
-
-1. Which base jobs does it override or extend, and with which variables?
-2. Which of its variables holds the name of the Cloud Run job? What is the Cloud Run job called in Terraform (Igor can tell you, or look in `<RESOURCES_FOLDER>`)? Are the two the same text? If not, how is one made from the other?
-3. Does it set the variable of step 2, answer 2, anywhere? Quote the line.
-
-### 4. The project that deploys two things from one image
-
-In `<TWO_PROJECT>`, read `.gitlab-ci.yml` and every file under `.gitlab/ci/`. Quote, completely:
-
-1. One of its jobs that turns a base job off (`when: never`).
-2. One pair of its own jobs that replace that base job, one per Cloud Run service, with their `extends:` and `variables:`.
-3. The line that makes both use the same image.
-
-### 5. Propose the change, do not make it
-
-The change will be: **add** jobs to our `.gitlab-ci.yml`, one for each base job that step 4's project replaced, each with the suffix `_runner`, each extending the same base job, with only the variables that must differ for the job `<JOB_NAME>`:
-
-- the name variable of step 2, answer 3, set so that the Cloud Run job's name comes out as `<JOB_NAME>` (use step 3, answer 2, for how);
-- the service-or-job variable of step 2, answer 2, set to the word for a job, if there is such a variable;
-- the image variable set to the same value the service uses, written out the way step 4, answer 3, does, if the image name would otherwise change with the name variable.
-
-Unlike step 4's project, **the base jobs stay on**: they deploy the service. Do not add `when: never` anywhere. Do not change the `variables:` block at the top of the file.
-
-Write the lines you would add, as a YAML block in your report. Do not save them to the file yet.
-
-### Part 1 report
-
-Give Igor:
-
-1. The answers of steps 2, 3 and 4, with the quoted lines.
-2. The proposed YAML.
-3. Every point where you are not sure. Say "not sure" plainly.
-
-**STOP here.** Wait until Igor says "go on". He may bring corrected instructions instead.
-
-## Part 2: change
-
-Only after Igor said "go on".
-
-### 6. Add the jobs
-
-In `<GITLAB_FOLDER>`, at the end of `.gitlab-ci.yml`, after an empty line, add this comment and then the YAML Igor agreed to:
+At the end of `.gitlab-ci.yml`, after an empty line, add this. Replace the two placeholders. Change nothing else.
 
 ```yaml
-# The runner job (<JOB_NAME>) runs the same image as the service:
-# every deploy updates it too.
+# The runner (the Cloud Run job) runs the same image as the service. Its own
+# project deploys it: start that pipeline and say which version. It runs after the
+# service's deploy because the service brings the database up to date when it starts.
+start_runner_pipeline:
+  stage: deployment
+  needs: ["<FIRST_DEPLOY_JOB>"]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "igor-dev"'
+  # Without this, all our variables (APPNAME too) would be passed along and would
+  # win over the runner's own: it would deploy as the service.
+  inherit:
+    variables: false
+  variables:
+    SERVICE_VERSION: "1-0-${CI_PIPELINE_IID}"
+  trigger:
+    project: "<RUNNER_GITLAB_PATH>"
+    branch: igor-dev
+    strategy: depend
 ```
 
-Change nothing else in the file.
+`strategy: depend` makes our pipeline wait for the runner's and fail when it fails. That is wanted: a runner left on old code must not go unnoticed. The service is already deployed by then, so it is not affected.
+
+If the file's `stages:` has no `deployment`: STOP and show Igor the stages. Do not choose another.
+
+### 4. Check, commit, push
 
 ```sh
 git diff
+grep -n -A 2 "inherit:" .gitlab-ci.yml
 ```
 
-Expected: only added lines, all at the end of the file.
-
-### 7. Commit and push
+Expected: only added lines, all at the end of the file, and `variables: false` below `inherit:`. **Do not push without that line.**
 
 ```sh
 git add .gitlab-ci.yml
-git commit -m "Pipeline: deploy the runner job with every deploy of the service"
+git commit -m "Pipeline: start the runner's pipeline with the service's version"
 git remote get-url origin
 git push origin igor-dev
 ```
 
 The remote must be `<GITLAB_REPO_URL>`.
 
-### 8. Watch the pipeline
+### 5. Watch both pipelines
 
-Ask Igor to tell you when the pipeline has finished, and to paste the log of each new `_runner` job, and of any job that failed.
+Ask Igor to tell you when the service's pipeline has finished, and what `start_runner_pipeline` shows. In the pipeline's picture, the runner's pipeline appears to its right.
 
-| The log shows                                                           | What to do                                                                                                             |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| The service's jobs are green and the `_runner` jobs are green           | Go to step 9                                                                                                           |
-| A `_runner` job did not start at all                                    | The shared file's rules did not match. Report the pipeline's job list. STOP                                            |
-| `PERMISSION_DENIED` on `run.jobs.update` or `iam.serviceaccounts.actAs` | The pipeline's own identity may not deploy this job. Report the full error: this is fixed in Terraform, not here. STOP |
-| `NOT_FOUND` for the job                                                 | The name the pipeline used differs from `<JOB_NAME>`. Report the command line from the log. STOP                       |
-| An image could not be found                                             | The image name changed with the name variable. Report the line. STOP                                                   |
-| A `_runner` job deployed a **service** named like the runner            | The pipeline did not treat it as a job. Report the log, and tell Igor a stray service may need deleting. STOP          |
-| One of the **service's** jobs failed                                    | Run `git revert --no-edit HEAD` and `git push origin igor-dev`, then report the log. STOP                              |
+| What is seen                                                                          | What it means, and what to do                                                                                                                   |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start_runner_pipeline` is green, and so is the runner's pipeline                     | Go to step 6                                                                                                                                    |
+| No pipeline was created at all (`yaml invalid`, or `needs` a job that is not there)   | The name in `needs:` is wrong or that job is not in this pipeline. Do "Going back", report the message. STOP                                    |
+| `start_runner_pipeline` failed: `Insufficient permissions to set pipeline variables`  | Point 2 of "Before you start" is not true for the person who pushed. Report who it was. STOP                                                    |
+| It failed: the project was not found, or no permission to start a pipeline            | The path is wrong, or that person may not start pipelines there. Report the full message. STOP                                                  |
+| It failed, and the runner's project shows no pipeline (it may mention workflow rules) | The runner's pipeline did not accept what it was given: the version's form, or `APPNAME` was passed along. Show Igor the job as committed. STOP |
+| The runner's pipeline started, and one of its jobs failed                             | Use the table in step 3 of agent-factory-runner's `docs/04-first-deploy.md`. STOP after it                                                      |
+| The service's pipeline keeps running because the runner's waits for a person          | A deploy job for a later environment holds it. Report its name. STOP: Igor decides whether `strategy: depend` goes                              |
+| One of the **service's** own jobs failed, and it did not fail before                  | Do "Going back", report the log. STOP                                                                                                           |
 
-### 9. Check the job has the new image
+### 6. Check the job has the new image
 
-Ask Igor to open the job `<JOB_NAME>` in the cloud console and read you the image it uses now, and to open the service `agent-factory` and read you its image. They must end in the same code (the part after `@sha256:` or after the last `:`). If they differ, report both. STOP.
+Ask Igor to open the service and the job `<JOB_NAME>` in the cloud console and to read you both images. They must end in the same code, and it must not be the one the job had before. If not: report both. STOP.
 
-Ask Igor to run the job by hand once, and to paste its log.
+Ask him to run the job by hand once, and to paste the log. Compare it with the table in step 5 of agent-factory-runner's `docs/04-first-deploy.md`.
 
-| The log shows                                                                                   | Meaning                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `worker started` with `"mode":"once"`, then `queue empty`, and the execution ends successfully  | Correct: the job has the right image, reaches the database and finds the factory's tables                                                            |
-| An error about a missing table or schema (`relation ... does not exist`, `schema ... does not`) | The job reached Cloud SQL, but the service has not moved to it yet, so the tables are not there. Expected until then. Report it; this is not a fault |
-| It starts the API or a database (`AF_DB_EMBEDDED: PostgreSQL ... is running`)                   | `AF_START_ROLES` did not arrive, or the image is older than task 02. Report the job's environment. STOP                                              |
-| A connection or sign-in error for the database                                                  | Report the whole log and the job's `AF_DB_` settings. STOP                                                                                           |
+## Going back
+
+```sh
+git revert --no-edit HEAD
+git remote get-url origin
+git push origin igor-dev
+```
+
+The service deploys as before, and the runner's pipeline can still be started by hand.
 
 ## Report
 
 Tell Igor:
 
 1. The diff as committed.
-2. The pipeline result, with each `_runner` job's last 20 lines.
-3. The two images of step 9, and the row of the last table that matched.
+2. The row of step 5 that matched, with the two pipelines' lists of jobs.
+3. The two images of step 6, and the row for the job's log.
 
 Then stop.
+
+## For Igor: later environments, and going back to an older version
+
+- This starts the runner's pipeline once, after the **first** environment. If later environments are deployed by pressing a button, press the service's first, then the runner's, in the pipeline to the right. A runner that is ahead of the service refuses to take tasks and says so in its log; nothing is lost, the tasks wait.
+- Running an old deploy job of the service again does not start the runner's pipeline again. Run `start_runner_pipeline` of that same old pipeline too, or start the runner's pipeline by hand with that version.

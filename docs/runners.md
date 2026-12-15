@@ -31,12 +31,14 @@ A runner is not told which task is its own. It claims the oldest queued task, li
 What the dispatcher takes care of:
 
 - **A limit.** At most `AF_RUNNER_MAX` runners at once (tasks running, plus runners started that have not claimed yet). The rest of the queue waits.
-- **A runner that never arrives.** A task still queued `AF_RUNNER_START_SECONDS` after its runner was started gets another.
+- **A runner that never arrives.** A task still queued `AF_RUNNER_START_SECONDS` after its runner was started gets another, and the task's page says so, once.
 - **A task that comes back.** A task that waited for a person and was answered is queued again, and gets a new runner. The pipeline continues from its checkpoint, as it does after any restart.
 - **A runner that dies.** Its lease on the task runs out, the dispatcher puts the task back in the queue (up to `AF_WORKER_MAX_ATTEMPTS`), and a new runner takes it.
 - **A runner that cannot be started.** The error is written on the task, once ("Could not start a runner for this task"), with what to fix, and it is tried again every 30 s.
 
 Cancelling works as before: the runner sees the request at its next heartbeat.
+
+A runner also checks the database before it takes a task. The service owns the schema and applies migrations when it starts; a runner never does. If the database lacks a migration the runner's code has, the runner takes nothing and exits with 1, saying which: its image is newer than the service's, or it looks at another database. If the database has one the runner does not know, the runner's image is older: it says so in its log and works on, as an older service would.
 
 ## Settings
 
@@ -67,7 +69,7 @@ Cancelling works as before: the runner sees the request at its next heartbeat.
 
 **One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so `AF_DB_EMBEDDED` has to be off first; `scripts/start.mjs` refuses to start a dispatcher with it on.
 
-**The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so the pipeline must update both.
+**The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so every deploy must update both, the service first: it migrates the database. Where each application must have a repository and a pipeline of its own, the runner's pipeline should deploy the service's image rather than build one: [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) is that pipeline, started by the service's with the version to deploy.
 
 **What a task still shares.** Inside its runner a task is as in [cloud-run.md](cloud-run.md): a directory and child processes (`AF_SANDBOX_PROVIDER=process`), with the runner's service account within reach of the code it runs. What changes is that tasks no longer share a machine with each other or with the API, and that a task that runs out of memory takes only itself down.
 
@@ -87,13 +89,14 @@ So the fixed cost about halves, and tasks stop competing for one machine. Gettin
 
 ## What has been run
 
-- The dispatcher against PostgreSQL with stand-in runners (`apps/worker/test/dispatcher.test.ts`): one runner per task, the limit, a lost runner, a task queued again, a start that fails, a runner that died.
+- The dispatcher against PostgreSQL with stand-in runners (`apps/worker/test/dispatcher.test.ts`): one runner per task, the limit, a lost runner, a task queued again, a start that fails, runners that leave without taking the task, a runner that died.
 - The Cloud Run call against a stand-in for the API: the request it sends and the errors it explains.
 - `node scripts/start.mjs runner` and a dispatcher with `AF_RUNNER=process` on macOS, with an empty queue: both start, the runner exits with 0, the dispatcher stops on `SIGTERM`.
+- `AF_START_ROLES=runner node scripts/start.mjs` on macOS against four databases: never migrated and one migration behind (it refuses, exit code 1), matching, and one ahead (it warns and works).
 - Not yet run: a whole task through a dispatcher and a runner, and anything on Cloud Run.
 
 ## Not built yet
 
 - **A service that costs nothing when idle.** With the dispatcher moved into the API and run on each request that queues a task, the service could be billed per request and scale to zero. Lease recovery then needs a trigger of its own (a scheduler calling an endpoint).
-- **The job following the service's image by itself**, for a pipeline that cannot deploy two things.
+- **The job following the service's image by itself**, for a company where one pipeline may not start another. Until then: the runner's pipeline by hand, after each deploy.
 - **A size per repository.** Every runner is the job's size.

@@ -146,6 +146,26 @@ describe.skipIf(!hasTestDatabase)("dispatcher", () => {
     expect(launched).toBe(2);
   });
 
+  it("says so on the task, once, when runners start but never take it", async () => {
+    let launched = 0;
+    await dispatch(
+      async () => {
+        // Runners that leave at once, as ones with the wrong image do.
+        if (++launched > 3) void runner(complete);
+        return "r";
+      },
+      { startGraceMs: 100 },
+    );
+    const task = await submit("runners leave");
+    await expect.poll(() => statusOf(task.id), { timeout: 5000 }).toBe("completed");
+    expect(launched).toBeGreaterThan(3);
+    const events = await db.store.listEvents(task.id, 0, 100);
+    const told = events.filter((event) =>
+      String(event.payload["message"]).includes("did not take it within"),
+    );
+    expect(told).toHaveLength(1);
+  });
+
   it("starts a runner again for a task that went back in the queue", async () => {
     let launched = 0;
     await dispatch(async () => {

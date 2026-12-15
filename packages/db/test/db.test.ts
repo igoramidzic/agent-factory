@@ -1,6 +1,6 @@
 import { StoreError, type FactoryConfig } from "@af/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { migrate, syncCatalog } from "../src/index";
+import { compareSchema, migrate, syncCatalog } from "../src/index";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
 import { config, seedTask, seedUser, sleep, waitFor } from "./helpers";
 
@@ -39,6 +39,28 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0004_accounts",
       "0005_settings",
     ]);
+  });
+
+  it("says how the database's schema differs from this code's, and changes nothing", async () => {
+    expect(await compareSchema(db.pool)).toEqual({ missing: [], unknown: [] });
+    const fresh = await createTestDatabase();
+    try {
+      await fresh.pool.query(
+        "DELETE FROM schema_migrations WHERE version = '0005_settings'; INSERT INTO schema_migrations (version) VALUES ('9999_later')",
+      );
+      expect(await compareSchema(fresh.pool)).toEqual({
+        missing: ["0005_settings"],
+        unknown: ["9999_later"],
+      });
+      await fresh.pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+      const empty = await compareSchema(fresh.pool);
+      expect(empty.missing).toContain("0001_init");
+      expect(empty.unknown).toEqual([]);
+      const { rows } = await fresh.pool.query("SELECT to_regclass('schema_migrations') AS t");
+      expect(rows).toEqual([{ t: null }]);
+    } finally {
+      await fresh.cleanup();
+    }
   });
 
   it("concurrent migrators do not race", async () => {

@@ -16,7 +16,7 @@ Do [sign-in task 02](../sign-in/02-bring-in-the-code.md), all its steps, with th
 - Skip its step 9 (signing in with a token). Do step 2 of this file instead.
 - Skip its step 10 until the end of this file.
 
-Files you can expect to be new or changed in that merge: `apps/worker/src/dispatcher.ts`, `apps/worker/src/runners.ts`, `apps/worker/src/main.ts`, `apps/worker/src/worker.ts`, `scripts/start.mjs`, `packages/core/src/config.ts`, `packages/core/src/ports/store.ts`, `packages/db/src/store.ts`, `packages/db/src/pool.ts`, tests, and `docs/`. None of them contains the product name, so none should conflict. If one does, follow that task's step 5 as written.
+Files you can expect to be new or changed in that merge: `apps/worker/src/dispatcher.ts`, `apps/worker/src/runners.ts`, `apps/worker/src/main.ts`, `apps/worker/src/worker.ts`, `scripts/start.mjs`, `packages/core/src/config.ts`, `packages/core/src/ports/store.ts`, `packages/db/src/store.ts`, `packages/db/src/pool.ts`, `packages/db/src/migrate.ts`, `packages/db/src/index.ts`, tests, and `docs/`. None of them contains the product name, so none should conflict. If one does, follow that task's step 5 as written.
 
 ### 2. Check the new code is there and nothing was switched on
 
