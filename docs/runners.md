@@ -78,22 +78,23 @@ scripts/debug-runners.sh all > runners-debug.txt
 
 `all` runs every check below in turn, so one file holds everything. Each one also runs alone; minutes say how far back to look (60 by default):
 
-| Command            | Shows                                                                                                        | Answers                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `config`           | The service's min/max instances and revisions with traffic, the `AF_` settings of service and job, retries   | Is there one instance and one revision? Is the job set right? |
-| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                         | Is it this service, or something else with the same rights?   |
-| `executions`       | The job's last executions and whether they succeeded                                                         | Are runners failing, or ending with nothing to do?            |
-| `dispatcher [MIN]` | What the service logged about runners: `runner started` (with `taskId` and `again`), failed starts, recovery | Which tasks keep getting runners?                             |
-| `runner [NAME]`    | The whole log of one execution, the newest by default                                                        | Did the runner reach the service, and what did it claim?      |
-| `task ID [MIN]`    | Every line of the service and the runners that names a task                                                  | What happened to one task, from both sides?                   |
-| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                        | Was the embedded database emptied?                            |
+| Command            | Shows                                                                                                            | Answers                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `config`           | The service's min/max instances and revisions with traffic, the `AF_` settings of service and job, retries       | Is there one instance and one revision? Is the job set right?   |
+| `revisions`        | The last revisions with their minimum instances, and which revisions and instances logged in the last 30 minutes | Is an old revision still up, dispatching from its own database? |
+| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                             | Is it this service, or something else with the same rights?     |
+| `executions`       | The job's last executions and whether they succeeded                                                             | Are runners failing, or ending with nothing to do?              |
+| `dispatcher [MIN]` | What the service logged about runners: `runner started` (with `taskId` and `again`), failed starts, recovery     | Which tasks keep getting runners?                               |
+| `runner [NAME]`    | The whole log of one execution, the newest by default                                                            | Did the runner reach the service, and what did it claim?        |
+| `task ID [MIN]`    | Every line of the service and the runners that names a task                                                      | What happened to one task, from both sides?                     |
+| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                            | Was the embedded database emptied?                              |
 
 Secrets are not printed: a setting named like a token, key or password shows only `(set)`.
 
 **Runners that keep ending with "Found nothing to do".** The dispatcher starts a runner for each queued task, and another when the task is still queued `AF_RUNNER_START_SECONDS` (180) later. A steady beat at that interval means a task that stays queued but that no runner takes. In order:
 
 1. `who`: every execution should come from the service's own account. Anything else is a second dispatcher, with its own database: stop that one.
-2. `config`: `maxScale` 1 and one revision with all the traffic. With the database inside the container, two instances are two databases.
+2. `revisions`: only the revision with the traffic should still be logging. `maxScale` 1 holds per revision, and an old revision with a minimum of instances can stay up after a deploy, with its own embedded database and its own dispatcher. That one sees tasks queued before the deploy; its runners reach the new revision through `AF_STORE_URL`, find its queue empty and exit. Every log line says which revision and instance wrote it.
 3. `dispatcher`: the `taskId`s with `again: true` are the tasks no runner takes. Look at each with `task ID` and in the web app.
 4. `runner`: an execution from the same moment. It should say it found the queue empty, or why it could not ask.
 

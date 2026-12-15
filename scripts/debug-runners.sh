@@ -4,6 +4,7 @@
 #
 #   scripts/debug-runners.sh all              everything below, for one paste
 #   scripts/debug-runners.sh config           instances, revisions and AF_ settings of the service and the job
+#   scripts/debug-runners.sh revisions        the service's revisions, and which ones are still logging
 #   scripts/debug-runners.sh who [MIN]        who started the job's executions (audit log)
 #   scripts/debug-runners.sh executions       the job's last executions, with their result
 #   scripts/debug-runners.sh dispatcher [MIN] what the service's dispatcher logged about runners
@@ -22,7 +23,7 @@
 set -euo pipefail
 
 case "${1:-all}" in
-  all | config | who | executions | dispatcher | runner | task | restarts) ;;
+  all | config | revisions | who | executions | dispatcher | runner | task | restarts) ;;
   *)
     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
@@ -61,7 +62,11 @@ print_logs() {
           line = (msg ?? "") + fields;
         }
         if (line === undefined) line = JSON.stringify(e.protoPayload ?? e);
-        console.log(`  ${e.timestamp}  ${String(line).trimEnd()}`);
+        // Which copy said it: each revision, and each instance of it, has its own embedded database.
+        const revision = e.resource?.labels?.revision_name;
+        const instance = e.labels?.instanceId;
+        const who = revision ? ` [${revision}${instance ? " " + instance.slice(-6) : ""}]` : "";
+        console.log(`  ${e.timestamp}${who}  ${String(line).trimEnd()}`);
       }
     });
   '
@@ -107,6 +112,16 @@ cmd_config() {
   gcloud run services list "${P[@]}" --format="table(metadata.name,metadata.labels.'cloud.googleapis.com/location')"
 }
 
+cmd_revisions() {
+  echo "== Revisions of $AF_DEBUG_SERVICE (any revision with instances up runs a dispatcher of its own)"
+  gcloud run revisions list --service="$AF_DEBUG_SERVICE" "${R[@]}" "${P[@]}" --limit=10 \
+    --format="table(metadata.name,metadata.creationTimestamp,metadata.annotations.'autoscaling.knative.dev/minScale':label=MIN,status.conditions[0].status:label=READY)"
+  echo "== Which revisions and instances logged in the last 30 min"
+  gcloud logging read "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"$AF_DEBUG_SERVICE\"" \
+    "${P[@]}" --freshness=30m --limit=2000 --format="value(resource.labels.revision_name,labels.instanceId)" |
+    sort | uniq -c | sed 's/^/  /'
+}
+
 cmd_who() {
   echo "== Who started executions of $AF_DEBUG_JOB (last ${1:-60} min)"
   gcloud logging read "protoPayload.methodName:\"RunJob\" AND resource.labels.job_name=\"$AF_DEBUG_JOB\"" \
@@ -146,6 +161,7 @@ cmd_restarts() {
 
 case "${1:-all}" in
   config) cmd_config ;;
+  revisions) cmd_revisions ;;
   who) cmd_who "${2:-}" ;;
   executions) cmd_executions ;;
   dispatcher) cmd_dispatcher "${2:-}" ;;
@@ -153,7 +169,7 @@ case "${1:-all}" in
   task) cmd_task "${2:-}" "${3:-}" ;;
   restarts) cmd_restarts "${2:-}" ;;
   all)
-    for step in config who executions dispatcher runner restarts; do
+    for step in config revisions who executions dispatcher runner restarts; do
       "cmd_$step" || echo "  ($step failed; going on)"
       echo
     done
