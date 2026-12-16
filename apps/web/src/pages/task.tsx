@@ -289,7 +289,7 @@ function TaskDetail({ id }: { id: string }) {
                 aria-label="Message the agents"
                 rows={2}
                 maxLength={20000}
-                className="max-h-[30dvh] min-h-[4.5rem] resize-none [@media(max-height:480px)]:min-h-10 border-0 px-3 py-3 text-sm focus-visible:ring-0 md:text-sm dark:bg-transparent"
+                className="max-h-[30dvh] min-h-[4.5rem] resize-none [@media(max-height:480px)]:min-h-10 border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent"
                 readOnly={send.isPending}
                 disabled={waiting || cancelling}
                 placeholder={placeholder}

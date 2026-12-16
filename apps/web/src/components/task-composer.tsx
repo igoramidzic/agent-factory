@@ -89,7 +89,7 @@ export function TaskComposer() {
           placeholder="What would you like to change?"
           value={prompt}
           disabled={create.isPending}
-          className="max-h-64 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 md:text-sm dark:bg-transparent"
+          className="max-h-64 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent"
           onChange={(event) => {
             setPrompt(event.target.value);
             if (!event.target.value.trim()) setMissingRepo(false);

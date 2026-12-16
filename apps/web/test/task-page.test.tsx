@@ -48,6 +48,8 @@ function render(overrides: Partial<TaskDetailDto>) {
 it("blocks sending only while the worker is cancelling, then allows a restart without typing", () => {
   const stopping = render({ status: "running", cancelling: true, finishedAt: null });
   expect(stopping).toMatch(/<textarea[^>]* disabled=/);
+  expect(stopping).toMatch(/<textarea[^>]* disabled:bg-transparent /);
+  expect(stopping).toMatch(/<textarea[^>]* dark:disabled:bg-transparent/);
   expect(stopping).not.toContain("Resume task");
 
   const stopped = render({ cancelling: true });
