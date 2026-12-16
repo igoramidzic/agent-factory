@@ -12,6 +12,7 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 | [02-one-copy-of-the-service.md](02-one-copy-of-the-service.md)                         | Keeps old revisions from running on after a deploy                          | Nothing     |
 | [03-container-history-and-notifications.md](03-container-history-and-notifications.md) | Deploys and checks container history, a task's containers and notifications | Nothing     |
 | [04-clearer-task-stages.md](04-clearer-task-stages.md)                                 | Deploys and checks the new stages while a task starts                       | Nothing     |
+| [05-merge-request-names-and-threads.md](05-merge-request-names-and-threads.md)         | Deploys and checks branch names, commit titles and merge request threads    | Nothing     |
 
 [update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
 
