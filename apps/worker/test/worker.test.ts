@@ -108,13 +108,40 @@ describe.skipIf(!hasTestDatabase)("worker loop", () => {
     expect(peak).toBe(2);
   });
 
-  it("tells a running task when its requester cancels", async () => {
+  it("stops only the cancelled run before the next heartbeat", async () => {
+    const stopped: string[] = [];
+    await start(
+      async (id, signal) => {
+        if ((await aborted(signal)) !== CANCEL_REASON) return "interrupted";
+        stopped.push(id);
+        await db.store.updateTask(id, { status: "cancelled" });
+        return "cancelled";
+      },
+      { heartbeatMs: 60_000 },
+    );
+    const task = await submit("stop");
+    const other = await submit("keep");
+    await expect.poll(() => statusOf(other.id)).toBe("running");
+    await db.store.requestCancel(task.id);
+    await expect.poll(() => statusOf(task.id)).toBe("cancelled");
+    expect(stopped).toEqual([task.id]);
+    expect(await statusOf(other.id)).toBe("running");
+  });
+
+  it("still cancels through heartbeats if the notification is missed", async () => {
+    const store = Object.create(db.store) as typeof db.store;
+    store.waitForCancel = async () => {
+      throw new Error("no listener");
+    };
     const reasons: unknown[] = [];
-    await start(async (taskId, signal) => {
-      reasons.push(await aborted(signal));
-      await db.store.updateTask(taskId, { status: "cancelled" });
-      return "cancelled";
-    });
+    await start(
+      async (taskId, signal) => {
+        reasons.push(await aborted(signal));
+        await db.store.updateTask(taskId, { status: "cancelled" });
+        return "cancelled";
+      },
+      { store },
+    );
     const task = await submit("cancel me");
     await expect.poll(() => statusOf(task.id)).toBe("running");
 

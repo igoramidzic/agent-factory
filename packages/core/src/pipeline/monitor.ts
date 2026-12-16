@@ -23,6 +23,8 @@ export interface SandboxStats {
 }
 
 export interface MonitorOptions {
+  /** Default stop signal for setup, checks and tools that have none of their own. */
+  signal?: AbortSignal;
   report: (stats: SandboxStats) => void | Promise<void>;
   /** A command is sampled once it has run this long, then every `intervalMs`. */
   afterMs?: number;
@@ -193,7 +195,13 @@ export function monitorSandbox(sandbox: Sandbox, options: MonitorOptions): Sandb
       timer ??= setInterval(() => void sample(), intervalMs);
       timer.unref?.();
       try {
-        return await sandbox.exec(command, execOptions);
+        const signal = options.signal;
+        if (!signal || execOptions?.signal) return await sandbox.exec(command, execOptions);
+        signal.throwIfAborted();
+        const result = await sandbox.exec(command, { ...execOptions, signal });
+        // An interrupted command is not a failed check.
+        signal.throwIfAborted();
+        return result;
       } finally {
         running.delete(id);
         if (running.size === 0) stop();

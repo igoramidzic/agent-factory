@@ -307,6 +307,9 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     const task = await claim(mine);
     await expect(other.updateTask(task.id, { title: "stolen" })).rejects.toThrow(StoreError);
     await expect(other.loadCheckpoint(task.id)).rejects.toThrow("does not hold task");
+    await expect(other.waitForCancel(task.id, "", AbortSignal.timeout(2000))).rejects.toThrow(
+      "does not hold task",
+    );
     await expect(other.gitlabToken(task.id)).rejects.toThrow("does not hold task");
     await expect(other.listReposForUser(userId)).rejects.toThrow("needs a task");
     await expect(mine.getUser(strangerId)).rejects.toThrow("only about its task's requester");
@@ -325,6 +328,27 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     await expect(mine.updateTask(task.id, { title: "late" })).rejects.toMatchObject({
       code: "conflict",
     });
+  });
+
+  it("notifies a remote runner of a live cancellation and replays it on reconnect", async () => {
+    const store = remote();
+    const task = await claim(store);
+    const signal = AbortSignal.timeout(3000);
+    const waiting = store.waitForCancel(task.id, "", signal);
+    await db.store.requestCancel(task.id);
+    expect(await waiting).toBe(true);
+    expect(await store.waitForCancel(task.id, "", signal)).toBe(true);
+  });
+
+  it("ends the long poll when the run stops, even during a retry", async () => {
+    const controller = new AbortController();
+    const store = remote({
+      fetch: async () => {
+        controller.abort();
+        throw new Error("connection dropped");
+      },
+    });
+    expect(await store.waitForCancel(randomUUID(), "", controller.signal)).toBe(false);
   });
 
   it("tells a runner that its task is being cancelled, or is gone", async () => {

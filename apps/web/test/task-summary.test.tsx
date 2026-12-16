@@ -1,9 +1,10 @@
 import type { TaskDto } from "@af/core/api-contract";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import { Pipeline } from "../src/components/pipeline";
 import { TaskSummary } from "../src/components/task-summary";
 
-function render(overrides: Partial<TaskDto>) {
+function render(overrides: Partial<TaskDto>, cancelling = false) {
   const task: TaskDto = {
     id: "task-id",
     title: "Update docs",
@@ -32,7 +33,7 @@ function render(overrides: Partial<TaskDto>) {
       step="implement"
       activity={{ agent: "author", toolCalls: 3 }}
       loading={false}
-      cancelling={false}
+      cancelling={cancelling}
       onCancel={vi.fn()}
       onDelete={vi.fn()}
     />,
@@ -46,6 +47,10 @@ it("shows the running agent and offers cancellation until the task stops", () =>
     expect(html).toContain("Cancel task");
     expect(html).not.toContain("Delete");
   }
+  const stopping = render({}, true);
+  expect(stopping).toContain("Cancelling…");
+  expect(stopping).not.toContain("Cancel task");
+  expect(stopping).not.toContain("Working");
   const stopped = render({ status: "failed" });
   expect(stopped).toContain("Delete");
   expect(stopped).not.toContain("Cancel task");
@@ -87,4 +92,20 @@ it("offers to open a merge request only when the branch has a link", () => {
     }),
   ).toContain("Open merge request");
   expect(render({ status: "completed", result: { ...branch, url: null } })).not.toContain("href=");
+});
+
+it("distinguishes cancelled stages from errors on both progress bars", () => {
+  const compact = (status: "failed" | "cancelled") =>
+    renderToStaticMarkup(
+      <Pipeline compact task={{ status, phase: "implement", startedAt: "2026-12-01" }} />,
+    );
+  for (const html of [compact("cancelled"), render({ status: "cancelled" })]) {
+    expect(html).toContain("(cancelled)");
+    expect(html).not.toContain("negative");
+    expect(html).not.toContain('aria-current="step"');
+  }
+  for (const html of [compact("failed"), render({ status: "failed" })]) {
+    expect(html).toContain("(failed)");
+    expect(html).toContain("bg-negative");
+  }
 });

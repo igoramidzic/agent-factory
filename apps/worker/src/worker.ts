@@ -178,7 +178,19 @@ export class Worker {
         }
       }
     };
-    // Frequent enough that a cancel request is noticed promptly, whatever the lease.
+    // Keep renewing the lease during cleanup. Heartbeats also cover a missed
+    // notification or an older service without the long poll.
+    const finished = new AbortController();
+    const signal = AbortSignal.any([finished.signal, controller.signal]);
+    void store.waitForCancel(taskId, workerId, signal).then(
+      (cancel) => {
+        if (cancel && !signal.aborted) controller.abort(CANCEL_REASON);
+      },
+      (error: unknown) => {
+        if (!signal.aborted)
+          log.warn({ taskId, error: errorMessage(error) }, "cancellation listener failed");
+      },
+    );
     const timer = setInterval(
       () => void beat(),
       this.options.heartbeatMs ?? Math.min(leaseMs / 3, 10_000),
@@ -190,7 +202,8 @@ export class Worker {
       log.info({ taskId, outcome }, "task run ended");
       if (outcome === "interrupted" && controller.signal.reason === SHUTDOWN_REASON) {
         // Hand it straight back instead of making the next worker wait out the lease.
-        await store.updateTask(taskId, { status: "queued" });
+        const task = await store.updateTask(taskId, { status: "queued" });
+        if (task.status === "cancelled") return;
         await store.appendEvent(taskId, "task.log", {
           message: "Worker shutting down; task returned to the queue.",
         });
@@ -201,6 +214,7 @@ export class Worker {
       // recovery requeues the task and counts the attempt.
       log.error({ taskId, error: errorMessage(error) }, "task run crashed");
     } finally {
+      finished.abort();
       clearInterval(timer);
     }
   }

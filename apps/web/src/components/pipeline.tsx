@@ -10,7 +10,7 @@ const STAGES = [
   { key: "publish", label: "Publish" },
 ] as const;
 
-type StageState = "done" | "current" | "stopped" | "todo";
+type StageState = "done" | "current" | "failed" | "cancelled" | "todo";
 type PipelineTask = Pick<TaskDto, "phase" | "status" | "startedAt">;
 
 /**
@@ -35,11 +35,11 @@ function currentStage(task: PipelineTask, step: string | undefined): number {
 
 function stageStates(task: PipelineTask, step: string | undefined): StageState[] {
   const at = currentStage(task, step);
-  const stopped = task.status === "failed" || task.status === "cancelled";
+  const { status } = task;
   return STAGES.map((_, index) => {
     if (index < at) return "done";
     if (index > at) return "todo";
-    return stopped ? "stopped" : "current";
+    return status === "failed" || status === "cancelled" ? status : "current";
   });
 }
 
@@ -81,7 +81,8 @@ export function Pipeline({
                 "h-1 overflow-hidden",
                 state === "done" && "bg-foreground/70",
                 state === "todo" && "bg-muted",
-                state === "stopped" && "bg-negative",
+                state === "failed" && "bg-negative",
+                state === "cancelled" && "bg-muted-foreground/50",
                 state === "current" && (waiting ? "bg-warning/30" : "bg-info/25"),
               )}
             >
@@ -105,7 +106,9 @@ export function Pipeline({
             >
               {stage.label}
               {state === "done" && <span className="sr-only"> (done)</span>}
-              {state === "stopped" && <span className="sr-only"> (stopped)</span>}
+              {(state === "failed" || state === "cancelled") && (
+                <span className="sr-only"> ({state})</span>
+              )}
             </span>
           </li>
         );

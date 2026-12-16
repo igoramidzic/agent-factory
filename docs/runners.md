@@ -36,7 +36,7 @@ What the dispatcher takes care of:
 - **A runner that dies.** Its lease on the task runs out, the dispatcher puts the task back in the queue (up to `AF_WORKER_MAX_ATTEMPTS`), and a new runner takes it.
 - **A runner that cannot be started.** The error is written on the task, once ("Could not start a runner for this task"), with what to fix, and it is tried again every 30 s.
 
-Cancelling works as before: the runner sees the request at its next heartbeat.
+Cancel wakes the worker through PostgreSQL. A runner using `AF_STORE_URL` keeps one authenticated `waitForCancel` call open while it works. The service answers on cancellation or after 25 seconds, and checks for a pending cancellation on each reconnect. Heartbeats still catch missed notifications. The worker interrupts the agent and sandbox commands, then confirms cancellation. A push or merge request already sent to source control cannot be recalled.
 
 A runner also checks the database before it takes a task. The service owns the schema and applies migrations when it starts; a runner never does. If the database lacks a migration the runner's code has, the runner takes nothing and exits with 1, saying which: its image is newer than the service's, or it looks at another database. If the database has one the runner does not know, the runner's image is older: it says so in its log and works on, as an older service would.
 

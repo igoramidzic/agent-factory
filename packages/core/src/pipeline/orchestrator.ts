@@ -268,6 +268,7 @@ export async function runTask(
 class TaskRun {
   private state: PipelineState;
   private sandbox: Sandbox | null = null;
+  private readonly commands = new AbortController();
   private repoCache: Repo | null = null;
   private tlaCache: Tla | null = null;
   /** The tree the turn started from, when it builds on an existing branch. */
@@ -291,7 +292,17 @@ class TaskRun {
   }
 
   async execute(): Promise<RunOutcome> {
+    // Shutdown still needs git to capture the final checkpoint of an interrupted CLI.
+    const stopCommands = () => {
+      if (this.signal?.reason !== SHUTDOWN_REASON) this.commands.abort(this.signal?.reason);
+    };
+    this.signal?.addEventListener("abort", stopCommands, { once: true });
     try {
+      this.throwIfStopped();
+      if (this.task.cancelRequested) {
+        await this.finishCancelled("Cancelled by the requester.");
+        return "cancelled";
+      }
       await this.beginTurn();
       if (this.needsOpeningTitle()) {
         const title = taskTitle(this.task.prompt, this.ticket());
@@ -313,7 +324,7 @@ class TaskRun {
             break;
           case "publish":
             await this.publish();
-            return "completed";
+            return this.task.status === "cancelled" ? "cancelled" : "completed";
           case "done":
             return "completed";
         }
@@ -337,14 +348,16 @@ class TaskRun {
         error instanceof PipelineFailure || error instanceof AgentError
           ? error.message
           : `Unexpected error: ${errorMessage(error)}`;
-      await this.deps.store.updateTask(this.task.id, {
+      const stopped = await this.deps.store.updateTask(this.task.id, {
         status: "failed",
         error: message,
         state: this.state,
       });
+      if (stopped.status === "cancelled") return "cancelled";
       await this.emit("task.failed", { error: message, phase: this.task.phase });
       return "failed";
     } finally {
+      this.signal?.removeEventListener("abort", stopCommands);
       await this.sandbox?.destroy().catch(() => undefined);
     }
   }
@@ -1338,6 +1351,7 @@ class TaskRun {
       // Add a commit to the branch the pull request is on. Its first parent is
       // the branch head the work was built on; the base follows when it was
       // merged in, which is what makes the pull request mergeable again.
+      this.throwIfStopped();
       let commitSha: string;
       let reviewUrl: string | undefined;
       try {
@@ -1415,6 +1429,7 @@ class TaskRun {
       await this.save({});
     }
     const branch = this.state.branch;
+    this.throwIfStopped();
     const pushed = await scm.publishBranch(repo.slug, { baseSha, branch, message, changes });
 
     if (!scm.opensPullRequests) {
@@ -1437,6 +1452,7 @@ class TaskRun {
 
     // A change whose checks fail is still worth a human's eyes, but as a draft.
     const draft = this.state.checks.some((check) => !check.passed && !check.failedOnBase);
+    this.throwIfStopped();
     const pr = await scm.openPullRequest(repo.slug, {
       head: branch,
       base: this.state.baseBranch ?? "",
@@ -1452,6 +1468,14 @@ class TaskRun {
       draft,
     });
 
+    this.state.pullRequest = {
+      number: pr.number,
+      url: pr.url,
+      branch,
+      baseBranch: this.state.baseBranch ?? "",
+      owned: true,
+    };
+    this.throwIfStopped();
     // Requester as reviewer when the provider allows it; otherwise unassigned.
     let reviewerRequested: string | null = null;
     const login = requester.scmLogins[repo.scmProvider];
@@ -1472,13 +1496,6 @@ class TaskRun {
       }
     }
 
-    this.state.pullRequest = {
-      number: pr.number,
-      url: pr.url,
-      branch,
-      baseBranch: this.state.baseBranch ?? "",
-      owned: true,
-    };
     await this.discuss(repo, scm, pr.number, {
       commitSha: pushed.commitSha,
       headSha: pushed.commitSha,
@@ -1755,7 +1772,9 @@ class TaskRun {
   ): Promise<Sandbox> {
     const labels = { [TASK_LABEL]: this.task.id };
     const open = async (image: string): Promise<Sandbox> => {
+      this.throwIfStopped();
       const sandbox = monitorSandbox(await this.deps.sandboxes.create({ image, labels }), {
+        signal: this.commands.signal,
         // Live CPU and memory while a long command runs, so a slow task says why.
         report: (stats) => this.log(describeStats(stats), { kind: "sandbox.stats", ...stats }),
       });
@@ -2118,6 +2137,7 @@ class TaskRun {
     kind: InputKind,
     request: { question: string; options: InputOption[]; details: unknown },
   ): Promise<void> {
+    this.throwIfStopped();
     await this.deps.store.requestInput(this.task.id, { kind, ...request });
   }
 
@@ -2146,6 +2166,7 @@ class TaskRun {
 
   /** Run a step whose failure should be reported but must not fail the task. */
   private async bestEffort(what: string, action: () => Promise<void>): Promise<void> {
+    this.throwIfStopped();
     try {
       await action();
     } catch (error) {
@@ -2154,6 +2175,7 @@ class TaskRun {
   }
 
   private async complete(result: TaskResult, outcome = describeResult(result)): Promise<void> {
+    this.throwIfStopped();
     await this.logTiming();
     const summary = this.state.author?.summary ?? "";
     this.state.history = this.state.history.filter((entry) => entry.turn !== this.state.turn);
@@ -2169,6 +2191,7 @@ class TaskRun {
       result,
       state: this.state,
     });
+    if (this.task.status === "cancelled") return;
     // `summary` is the author's reply to the requester for this turn.
     await this.emit("task.completed", {
       result,

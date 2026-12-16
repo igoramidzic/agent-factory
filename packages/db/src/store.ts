@@ -107,7 +107,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     private readonly pool: pg.Pool,
     private readonly options: PgStoreOptions = {},
   ) {
-    this.listener = new ChannelListener(pool, ["af_events", "af_queue"], () => {
+    this.listener = new ChannelListener(pool, ["af_events", "af_queue", "af_cancel"], () => {
       // Wake-ups missed while disconnected: let queue consumers re-poll.
       this.queueListeners.forEach((listener) => listener());
     });
@@ -194,12 +194,18 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     if (patch.status !== undefined) {
       set("status", patch.status);
       if (patch.status === "running") sets.push("started_at = COALESCE(started_at, now())");
-      if (isTerminal(patch.status)) sets.push("finished_at = now()");
+      if (isTerminal(patch.status)) sets.push("finished_at = now()", "cancel_requested = false");
       // Only a claim hands out a lease; any other status means nobody holds the task.
       if (patch.status !== "running") sets.push("locked_by = NULL", "lease_expires_at = NULL");
     }
 
     return this.tx(async (db) => {
+      // A request committed before the worker hands back its lease wins even
+      // when the notification is still in flight (including during shutdown).
+      if (patch.status === "queued" || patch.status === "completed" || patch.status === "failed") {
+        const task = await this.lockTask(db, taskId);
+        if (task.status === "running" && task.cancel_requested) return this.cancelTask(db, taskId);
+      }
       const { rows } = await db.query<TaskRow>(
         `UPDATE tasks SET ${sets.join(", ")} WHERE id = $1 RETURNING *`,
         values,
@@ -278,6 +284,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   async requestInput(taskId: string, request: NewInputRequest): Promise<InputRequest> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
+      if (task.cancel_requested) throw new StoreError("conflict", "The task is being cancelled.");
       if (isTerminal(task.status)) {
         throw new StoreError("conflict", `task ${taskId} is already ${task.status}`);
       }
@@ -483,7 +490,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (task.status === "awaiting_input") {
         throw new StoreError("conflict", `task ${taskId} is waiting for an answer to its question`);
       }
-      if (task.cancel_requested) {
+      if (task.status === "running" && task.cancel_requested) {
         throw new StoreError("conflict", `task ${taskId} is being cancelled`);
       }
       if (task.status === "queued" || task.status === "running") {
@@ -537,25 +544,34 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           "UPDATE tasks SET cancel_requested = true, updated_at = now() WHERE id = $1 RETURNING *",
           [taskId],
         );
+        await db.query("SELECT pg_notify('af_cancel', $1)", [taskId]);
         if (!task.cancel_requested) {
           await this.insertEvent(db, taskId, "task.log", { message: "Cancellation requested" });
         }
         return mapTask(rows[0]!);
       }
 
-      await db.query(
-        "UPDATE input_requests SET status = 'cancelled' WHERE task_id = $1 AND status = 'pending'",
-        [taskId],
-      );
-      const { rows } = await db.query<TaskRow>(
-        `UPDATE tasks SET status = 'cancelled', finished_at = now(), updated_at = now(),
+      return this.cancelTask(db, taskId);
+    });
+  }
+
+  private async cancelTask(
+    db: Queryable,
+    taskId: string,
+    reason = "cancelled by request",
+  ): Promise<Task> {
+    await db.query(
+      "UPDATE input_requests SET status = 'cancelled' WHERE task_id = $1 AND status = 'pending'",
+      [taskId],
+    );
+    const { rows } = await db.query<TaskRow>(
+      `UPDATE tasks SET status = 'cancelled', cancel_requested = false, finished_at = now(), updated_at = now(),
                           locked_by = NULL, lease_expires_at = NULL
          WHERE id = $1 RETURNING *`,
-        [taskId],
-      );
-      await this.insertEvent(db, taskId, "task.cancelled", { reason: "cancelled by request" });
-      return mapTask(rows[0]!);
-    });
+      [taskId],
+    );
+    await this.insertEvent(db, taskId, "task.cancelled", { reason });
+    return mapTask(rows[0]!);
   }
 
   async deleteTask(taskId: string): Promise<void> {
@@ -609,6 +625,37 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return { owned: false, cancelRequested: task?.cancelRequested ?? false };
   }
 
+  async waitForCancel(taskId: string, workerId: string, signal: AbortSignal): Promise<boolean> {
+    // Listen before reading, including on an HTTP runner reconnect. A notification
+    // alone could belong to an earlier turn or another schema in this database.
+    let wake!: () => void;
+    const notice = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    const unsubscribe = await this.listener.subscribe("af_cancel", (id) => {
+      if (id === taskId) wake();
+    });
+    signal.addEventListener("abort", wake);
+    try {
+      const requested = async () => {
+        const { rows } = await this.pool.query<{ cancel_requested: boolean }>(
+          `SELECT cancel_requested FROM tasks
+           WHERE id = $1 AND locked_by = $2 AND status = 'running' AND lease_expires_at > now()`,
+          [taskId, workerId],
+        );
+        if (!rows[0]) throw new StoreError("conflict", "This runner no longer holds the task.");
+        return rows[0].cancel_requested;
+      };
+      if (signal.aborted) return false;
+      if (await requested()) return true;
+      await notice;
+      return !signal.aborted && (await requested());
+    } finally {
+      signal.removeEventListener("abort", wake);
+      unsubscribe();
+    }
+  }
+
   async holdsLease(taskId: string, workerId: string): Promise<boolean> {
     // Labels come from outside the database; anything that is not a task id holds nothing.
     if (!UUID.test(taskId)) return false;
@@ -658,18 +705,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       for (const task of rows) {
         const attempts = task.attempts + 1;
         if (task.cancel_requested) {
-          await db.query(
-            `UPDATE tasks SET status = 'cancelled', finished_at = now(), updated_at = now(),
-                              locked_by = NULL, lease_expires_at = NULL WHERE id = $1`,
-            [task.id],
-          );
-          await db.query(
-            "UPDATE input_requests SET status = 'cancelled' WHERE task_id = $1 AND status = 'pending'",
-            [task.id],
-          );
-          await this.insertEvent(db, task.id, "task.cancelled", {
-            reason: "cancelled after the worker lost its lease",
-          });
+          await this.cancelTask(db, task.id, "cancelled after the worker lost its lease");
         } else if (attempts > maxAttempts) {
           const error = `Worker lease expired ${attempts} times (max ${maxAttempts}); giving up`;
           await db.query(

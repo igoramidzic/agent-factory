@@ -421,6 +421,32 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await rejectsWith(db.store.requestCancel("00000000-0000-0000-0000-000000000000"), "not_found");
   });
 
+  it.each(["queued", "completed", "failed"] as const)(
+    "honours cancellation before a worker writes %s",
+    async (status) => {
+      await drainQueue();
+      const user = await seedUser(db, `cancel-${status}@example.com`);
+      const task = await seedTask(db, user.id);
+      await db.store.claimNextTask("w", 60_000);
+      await db.store.requestCancel(task.id);
+      await rejectsWith(
+        db.store.requestInput(task.id, {
+          kind: "escalation",
+          question: "?",
+          options: [],
+          details: null,
+        }),
+        "conflict",
+      );
+      expect(await db.store.updateTask(task.id, { status })).toMatchObject({
+        status: "cancelled",
+        cancelRequested: false,
+      });
+      expect((await db.store.listEvents(task.id, 0, 10)).at(-1)?.type).toBe("task.cancelled");
+      expect((await db.store.postMessage(task.id, "resume")).status).toBe("queued");
+    },
+  );
+
   it("postMessage requeues a stopped task, and steers one that is working", async () => {
     await drainQueue();
     const user = await seedUser(db, "followup@example.com");

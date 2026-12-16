@@ -54,8 +54,8 @@ const FILTERS = {
     empty: "No completed tasks",
   },
   failed: {
-    label: "Failed",
-    icon: STATUS.failed.icon,
+    label: "Stopped",
+    icon: STATUS.cancelled.icon,
     statuses: ["failed", "cancelled"],
     empty: "No failed or cancelled tasks",
   },

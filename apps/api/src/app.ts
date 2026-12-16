@@ -331,6 +331,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         principalOf(request).userId,
         options.gitlabUrl,
       )),
+      ...(task.status === "running" && task.cancelRequested && { cancelling: true }),
       pendingInput: pending ? toInputDto(pending) : null,
     };
   };
@@ -563,7 +564,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             "This task is waiting for an answer to its question. Reply to that first.",
           );
         }
-        if (task.cancelRequested) {
+        if (task.status === "running" && task.cancelRequested) {
           throw new HttpError(409, "conflict", "This task is being cancelled.");
         }
         // The store checks again under a lock, against the task as it is then.

@@ -333,6 +333,37 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     expect(body).toContain("hi is what I want");
   });
 
+  it("stops a running shell tool through the API before the first heartbeat", async () => {
+    const client = connect();
+    const index = sandboxes.created.length;
+    script = () => [
+      [{ tool: "bash", input: { command: "touch started && sleep 30", timeout_seconds: null } }],
+    ];
+    const task = await client.createTask({ repo: "PAY/greeter", prompt: "Run a long command" });
+    await expect
+      .poll(() => sandboxes.created[index]?.readFile("started").catch(() => undefined), {
+        timeout: 5000,
+      })
+      .toBeDefined();
+    await expect(connect(otherToken).cancel(task.id)).rejects.toMatchObject({ status: 404 });
+    expect((await client.cancel(task.id)).cancelling).toBe(true);
+    await expect
+      .poll(() => client.getTask(task.id), { timeout: 3000 })
+      .toMatchObject({ status: "cancelled", error: null });
+    await expect.poll(() => sandboxes.created[index]?.destroyed).toBe(true);
+    const events = (await client.listEvents(task.id)).events;
+    expect(events.filter((event) => event.type === "task.cancelled")).toHaveLength(1);
+    expect(events.some((event) => event.type === "task.failed")).toBe(false);
+    script = (agent) =>
+      agent === "author"
+        ? [[write("greet.txt", "hey")], [submitWork("Greet")]]
+        : [[review("approve")]];
+    await client.sendMessage(task.id, { text: "Try again" });
+    expect((await followTask(client, task.id, { onEvent: () => undefined })).status).toBe(
+      "completed",
+    );
+  });
+
   it("cancels a task that is waiting for an answer", async () => {
     script = () => [];
     const client = connect();

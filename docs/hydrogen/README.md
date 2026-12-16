@@ -15,6 +15,7 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 | [05-merge-request-names-and-threads.md](05-merge-request-names-and-threads.md)         | Deploys and checks branch names, commit titles and merge request threads    | Nothing     |
 | [06-task-composer.md](06-task-composer.md)                                             | Checks repository selection, drafts, task details and company task clients  | Nothing     |
 | [07-repository-links.md](07-repository-links.md)                                       | Checks task paths and links on the company GitLab instance                  | Nothing     |
+| [08-task-cancellation.md](08-task-cancellation.md)                                     | Checks cancellation in the worker, runner and web app                       | Nothing     |
 
 [update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
 

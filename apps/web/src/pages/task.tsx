@@ -146,12 +146,13 @@ function TaskDetail({ id }: { id: string }) {
 
   const data = task.data;
   const waiting = data.status === "awaiting_input";
+  const cancelling = live && (cancel.isPending || data.cancelling === true);
   const target = taskTarget(data);
   const { mine } = data;
   const requester = data.requester?.displayName ?? "someone else";
 
   const submit = () => {
-    if (message.trim() && !send.isPending) send.mutate();
+    if (!cancelling && message.trim() && !send.isPending) send.mutate();
   };
 
   return (
@@ -228,7 +229,7 @@ function TaskDetail({ id }: { id: string }) {
           step={step}
           activity={feed.activity}
           loading={feed.loading}
-          cancelling={cancel.isPending}
+          cancelling={cancelling}
           onCancel={() => cancel.mutate()}
           onDelete={() => setConfirmDelete(true)}
         >
@@ -288,7 +289,7 @@ function TaskDetail({ id }: { id: string }) {
                   rows={1}
                   className="min-h-8 resize-none border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
                   readOnly={send.isPending}
-                  disabled={waiting}
+                  disabled={waiting || cancelling}
                   placeholder={
                     waiting
                       ? "Answer the question above first"
@@ -313,7 +314,7 @@ function TaskDetail({ id }: { id: string }) {
                   type="submit"
                   size="icon-sm"
                   aria-label="Send"
-                  disabled={waiting || send.isPending || !message.trim()}
+                  disabled={waiting || cancelling || send.isPending || !message.trim()}
                 >
                   {send.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
                 </Button>

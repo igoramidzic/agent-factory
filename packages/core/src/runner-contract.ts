@@ -27,7 +27,15 @@ export const RUNNER_GZIP_BYTES = 64 * 1024;
 
 /** The part of the store a worker that runs tasks needs, and all that a runner has. */
 export type RunnerStore = PipelineStore &
-  Pick<TaskStore, "claimNextTask" | "heartbeat" | "holdsLease" | "recoverExpired" | "onTaskQueued">;
+  Pick<
+    TaskStore,
+    | "claimNextTask"
+    | "heartbeat"
+    | "waitForCancel"
+    | "holdsLease"
+    | "recoverExpired"
+    | "onTaskQueued"
+  >;
 /** The same, and where a runner says how it is doing. */
 export type ReportingRunnerStore = RunnerStore & Pick<RunnerRegistry, "reportRunner">;
 
@@ -43,6 +51,7 @@ const leaseMs = z.number().positive();
 export const RUNNER_CALLS = {
   claimNextTask: z.object({ leaseMs }),
   heartbeat: z.object({ leaseMs }),
+  waitForCancel: z.object({}),
   holdsLease: z.object({ taskId: text, workerId: text }),
   getTask: z.object({}),
   updateTask: z.object({

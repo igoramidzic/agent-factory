@@ -107,7 +107,10 @@ export function createRunnerCalls(
     return { taskId, requesterId: owner.requesterId };
   }
 
-  async function run({ call, workerId, taskId, args: raw }: RunnerRequest): Promise<unknown> {
+  async function run(
+    { call, workerId, taskId, args: raw }: RunnerRequest,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     const parsed = RUNNER_CALLS[call].safeParse(raw ?? {});
     if (!parsed.success) {
       throw new HttpError(400, "invalid_request", `${call}: ${parsed.error.message}`);
@@ -145,6 +148,12 @@ export function createRunnerCalls(
       throw new HttpError(403, "forbidden", "A runner may ask only about its task's requester.");
     };
     switch (call) {
+      case "waitForCancel":
+        return store.waitForCancel(
+          own.taskId,
+          workerId,
+          AbortSignal.any([AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]),
+        );
       case "getTask":
         return store.getTask(own.taskId);
       case "updateTask":
@@ -185,8 +194,8 @@ export function createRunnerCalls(
   }
 
   /** Runs a call, or gives the answer again to one that was already run. */
-  return (request: RunnerRequest): Promise<unknown> => {
-    if (!ONCE.has(request.call)) return run(request);
+  return (request: RunnerRequest, signal?: AbortSignal): Promise<unknown> => {
+    if (!ONCE.has(request.call)) return run(request, signal);
     const known = answers.get(request.workerId) ?? new Map<string, Promise<unknown>>();
     remember(answers, request.workerId, known, WORKERS_KEPT);
     const before = known.get(request.requestId);
@@ -244,7 +253,15 @@ export async function registerRunnerApi(
         if (!parsed.success) {
           throw new HttpError(400, "invalid_request", parsed.error.message);
         }
-        const body = Buffer.from(JSON.stringify({ result: (await answer(parsed.data)) ?? null }));
+        let signal: AbortSignal | undefined;
+        if (parsed.data.call === "waitForCancel") {
+          const disconnected = new AbortController();
+          reply.raw.once("close", () => disconnected.abort());
+          signal = disconnected.signal;
+        }
+        const body = Buffer.from(
+          JSON.stringify({ result: (await answer(parsed.data, signal)) ?? null }),
+        );
         void reply.header("content-type", "application/json; charset=utf-8");
         if (body.length <= RUNNER_GZIP_BYTES) return reply.send(body);
         return reply.header("content-encoding", "gzip").send(await gzipped(body));

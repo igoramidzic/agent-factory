@@ -1,4 +1,5 @@
 import {
+  BanIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   CircleHelpIcon,
@@ -381,13 +382,10 @@ function Item({
           <p className="flex items-center gap-1.5 text-xs font-semibold capitalize">
             {completed ? (
               <CircleCheckIcon className="size-4 text-positive" />
+            ) : item.outcome === "cancelled" ? (
+              <BanIcon className="size-4 text-muted-foreground" />
             ) : (
-              <CircleXIcon
-                className={cn(
-                  "size-4",
-                  item.outcome === "failed" ? "text-negative" : "text-muted-foreground",
-                )}
-              />
+              <CircleXIcon className="size-4 text-negative" />
             )}
             {item.outcome}
           </p>

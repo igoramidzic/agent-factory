@@ -673,6 +673,34 @@ describe("pipeline", () => {
     expect(sandboxes.created.every((sandbox) => sandbox.destroyed)).toBe(true);
   });
 
+  it.each(["setup", "verify"] as const)(
+    "interrupts a long %s command without reporting a failure",
+    async (step) => {
+      store.repos[0]![step] = ["echo started > running-command && sleep 30"];
+      const task = submit("Change the greeting");
+      const controller = new AbortController();
+      const d = deps(() => [[write("greet.txt", "hi")], [submitWork("Greet")]]);
+      const running = runTask(d, task.id, { signal: controller.signal });
+      await expect
+        .poll(
+          async () => {
+            const marker = await sandboxes.created[0]
+              ?.readFile("running-command")
+              .catch(() => undefined);
+            return new TextDecoder().decode(marker);
+          },
+          { timeout: 5000 },
+        )
+        .toContain("started");
+      controller.abort(CANCEL_REASON);
+      expect(await running).toBe("cancelled");
+      expect(sandboxes.created[0]?.destroyed).toBe(true);
+      expect(store.eventsOf(task.id, "task.failed")).toHaveLength(0);
+      expect(store.eventsOf(task.id, "verify.result")).toHaveLength(0);
+      expect(scm.published).toHaveLength(0);
+    },
+  );
+
   it("stops and marks the task cancelled when the requester cancels mid-run", async () => {
     const task = submit("In PAY/greeter, say hi");
     const controller = new AbortController();

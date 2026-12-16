@@ -176,7 +176,7 @@ export interface TaskStore extends PipelineStore {
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`
-   * and its worker stops at the next heartbeat. Terminal tasks are returned unchanged.
+   * and wakes its worker to stop. Terminal tasks are returned unchanged.
    */
   requestCancel(taskId: string): Promise<Task>;
   /**
@@ -191,6 +191,8 @@ export interface TaskStore extends PipelineStore {
   /** Claim the oldest `queued` task (FOR UPDATE SKIP LOCKED), mark it `running`, take a lease. */
   claimNextTask(workerId: string, leaseMs: number): Promise<Task | null>;
   heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat>;
+  /** Wait for cancellation of this lease. Returns false when the caller stops waiting. */
+  waitForCancel(taskId: string, workerId: string, signal: AbortSignal): Promise<boolean>;
   /** Whether `workerId` holds an unexpired lease on `taskId`, which is running. */
   holdsLease(taskId: string, workerId: string): Promise<boolean>;
   /** Drop the lease without changing status (the pipeline already set it). */

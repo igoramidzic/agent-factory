@@ -99,7 +99,7 @@ export class RemoteStore implements ReportingRunnerStore {
     return this.call("gitlabToken", taskId) as Promise<string | null>;
   }
 
-  private async attempts<T>(attempt: () => Promise<T>): Promise<T> {
+  private async attempts<T>(attempt: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const waits = this.options.retryMs ?? [500, 1000, 2000, 4000, 8000, 15_000];
     for (let tried = 0; ; tried++) {
       try {
@@ -107,7 +107,7 @@ export class RemoteStore implements ReportingRunnerStore {
       } catch (error) {
         const wait = waits[tried];
         if (!(error instanceof RemoteError && error.retry) || wait === undefined) throw error;
-        await sleep(wait);
+        await sleep(wait, undefined, { signal });
       }
     }
   }
@@ -117,6 +117,7 @@ export class RemoteStore implements ReportingRunnerStore {
     path: string,
     body?: string | Uint8Array<ArrayBuffer>,
     timeoutMs = this.options.timeoutMs ?? 60_000,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const url = `${this.base}${path}`;
     const token = await this.options.token();
@@ -133,7 +134,9 @@ export class RemoteStore implements ReportingRunnerStore {
         ...(body !== undefined && { body }),
         // A sign-in page or another address is not the service.
         redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
       });
       text = await response.text();
     } catch (error) {
@@ -176,7 +179,12 @@ export class RemoteStore implements ReportingRunnerStore {
     );
   }
 
-  private async call(call: RunnerCall, taskId: string | null, args: object = {}): Promise<unknown> {
+  private async call(
+    call: RunnerCall,
+    taskId: string | null,
+    args: object = {},
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     // The same id for every attempt: the service does a repeated call once.
     const json = JSON.stringify({
       call,
@@ -187,6 +195,13 @@ export class RemoteStore implements ReportingRunnerStore {
     });
     const body =
       Buffer.byteLength(json) > RUNNER_GZIP_BYTES ? new Uint8Array(await gzipped(json)) : json;
+    if (call === "waitForCancel") {
+      const answer = await this.attempts(
+        () => this.request("POST", "/call", body, 35_000, signal),
+        signal,
+      );
+      return (answer as { result: boolean }).result;
+    }
     const answer = (
       call === "heartbeat" || call === "reportRunner"
         ? // The next one is the retry; waiting here would only pile them up.
@@ -209,6 +224,19 @@ export class RemoteStore implements ReportingRunnerStore {
     return this.call("heartbeat", taskId, { leaseMs }) as Promise<Heartbeat>;
   }
 
+  async waitForCancel(taskId: string, _workerId: string, signal: AbortSignal): Promise<boolean> {
+    // One outstanding request per running task. The service checks the flag again
+    // on every reconnect, including a cancel between two long polls.
+    try {
+      while (!signal.aborted) {
+        if (await this.call("waitForCancel", taskId, {}, signal)) return true;
+      }
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    }
+    return false;
+  }
+
   holdsLease(taskId: string, workerId: string): Promise<boolean> {
     return this.call("holdsLease", null, { taskId, workerId }) as Promise<boolean>;
   }
@@ -218,7 +246,7 @@ export class RemoteStore implements ReportingRunnerStore {
     return Promise.resolve(0);
   }
 
-  /** Nothing is announced over HTTP: the worker polls, and a runner leaves when there is no work. */
+  /** New work is not announced over HTTP. The runner leaves when there is no work. */
   onTaskQueued(): Promise<() => Promise<void>> {
     return Promise.resolve(() => Promise.resolve());
   }

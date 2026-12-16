@@ -581,7 +581,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
     await ada.removeSandbox("af-sbx-kill");
     expect(removed).toEqual(["af-sbx-kill"]);
-    // The worker that holds the task sees the request on its next heartbeat.
+    expect((await ada.getTask(task.id)).cancelling).toBe(true);
     expect((await db.store.getTask(task.id))!.cancelRequested).toBe(true);
     expect((await ada.getTask(other.id)).status).toBe("queued");
     expect((await ada.listSandboxes()).sandboxes.map((sandbox) => sandbox.id)).toEqual([

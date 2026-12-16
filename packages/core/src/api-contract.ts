@@ -89,6 +89,8 @@ export const taskSchema = z.object({
 export type TaskDto = z.infer<typeof taskSchema>;
 
 export const taskDetailSchema = taskSchema.extend({
+  /** The worker is stopping. Omitted when no cancellation is pending. */
+  cancelling: z.boolean().optional(),
   /** The question the task is blocked on, when status is `awaiting_input`. */
   pendingInput: inputRequestSchema.nullable(),
 });

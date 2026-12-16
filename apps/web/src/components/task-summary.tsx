@@ -97,11 +97,20 @@ export function TaskSummary({
     <Card className="min-w-0 gap-0 divide-y py-0 lg:sticky lg:top-[calc(3rem+1.5rem)] lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100svh-6rem)] lg:overflow-y-auto">
       <CardContent className="grid grid-cols-1 gap-4 py-4">
         <div className="flex items-center justify-between gap-2">
-          <StatusBadge
-            mine={task.mine}
-            status={task.status}
-            starting={loading || isStarting(task, step)}
-          />
+          {cancelling ? (
+            <span
+              role="status"
+              className="inline-flex h-6 items-center gap-1.5 bg-muted px-2 font-medium text-muted-foreground"
+            >
+              <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
+            </span>
+          ) : (
+            <StatusBadge
+              mine={task.mine}
+              status={task.status}
+              starting={loading || isStarting(task, step)}
+            />
+          )}
           {elapsed !== null && (
             <span className="font-mono tabular-nums text-muted-foreground">
               {formatDuration(elapsed)}
@@ -111,7 +120,7 @@ export function TaskSummary({
         {task.status !== "completed" && (
           <div className="grid gap-2">
             <Pipeline task={task} step={step} />
-            {active && !loading && task.status !== "awaiting_input" && (
+            {active && !cancelling && !loading && task.status !== "awaiting_input" && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
                 {task.status === "running" && (
                   <AgentLabel role={activity.agent} className="text-foreground" />
@@ -122,9 +131,9 @@ export function TaskSummary({
           </div>
         )}
         {task.result && <Result result={task.result} />}
-        {task.mine && active && (
-          <Button variant="outline" disabled={cancelling} onClick={onCancel}>
-            <SquareIcon data-icon="inline-start" /> {cancelling ? "Cancelling…" : "Cancel task"}
+        {task.mine && active && !cancelling && (
+          <Button variant="outline" onClick={onCancel}>
+            <SquareIcon data-icon="inline-start" /> Cancel task
           </Button>
         )}
       </CardContent>
