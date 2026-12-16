@@ -89,6 +89,52 @@ export interface ReviewerRequestResult {
   skipped: { login: string; reason: string }[];
 }
 
+/** One comment in a thread on a pull request. */
+export interface ThreadNote {
+  /** Grows with every new comment on the instance: newer comments have higher ids. */
+  id: number;
+  author: string;
+  body: string;
+  /** Written by the code host itself ("added 1 commit"), not by a person. */
+  system: boolean;
+}
+
+export interface ReviewThread {
+  id: string;
+  /** Where on the diff it was started; null for a comment on the whole pull request. */
+  position: { path: string; line: number } | null;
+  resolvable: boolean;
+  resolved: boolean;
+  notes: ThreadNote[];
+}
+
+export interface PostedNote {
+  threadId: string;
+  noteId: number;
+  /** A link straight to the comment. */
+  url: string;
+}
+
+/**
+ * Comment threads on a pull request, where the provider has them: a comment can
+ * be started on a line of the diff, answered, and resolved.
+ */
+export interface PullRequestThreads {
+  list(slug: string, prNumber: number): Promise<ReviewThread[]>;
+  /**
+   * Starts a thread. With `position`, on that line of the file as it is at
+   * `headSha`; where the provider cannot place it there, the thread is started on
+   * the pull request instead, and `positioned` is false.
+   */
+  start(
+    slug: string,
+    prNumber: number,
+    input: { body: string; position?: { path: string; line: number; headSha: string } },
+  ): Promise<PostedNote & { positioned: boolean }>;
+  reply(slug: string, prNumber: number, threadId: string, body: string): Promise<PostedNote>;
+  resolve(slug: string, prNumber: number, threadId: string): Promise<void>;
+}
+
 export interface ScmProvider {
   readonly id: string;
   /** False when the adapter is configured read-only; publishing then ends in a patch. */
@@ -122,6 +168,8 @@ export interface ScmProvider {
     patch: { title?: string; body?: string },
   ): Promise<void>;
   commentOnPullRequest(slug: string, prNumber: number, body: string): Promise<void>;
+  /** Comment threads; absent where the provider has only flat comments. */
+  readonly threads?: PullRequestThreads;
   /** Never throws for an ineligible reviewer; reports it in `skipped`. */
   requestReviewers(
     slug: string,

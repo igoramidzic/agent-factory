@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { environmentPlanSchema } from "./environment";
-import { findingSchema, reviewRoundSchema } from "../review/protocol";
+import {
+  decisionSchema,
+  findingSchema,
+  questionSchema,
+  reviewRoundSchema,
+} from "../review/protocol";
+import { COMMIT_TYPES } from "./conventional";
 
 export const checkReportSchema = z.object({
   command: z.string(),
@@ -30,6 +36,45 @@ export const directiveSchema = z.discriminatedUnion("kind", [
   /** The requester wrote while the turn was in progress, after the author's pass. */
   z.object({ kind: z.literal("steer") }),
 ]);
+
+/** A comment thread on the pull request, as the author is shown it. */
+export const inboxThreadSchema = z.object({
+  /** T1, T2, ...: how the author refers to it. */
+  label: z.string(),
+  threadId: z.string(),
+  /** Started by the factory: its first note is the factory's own. */
+  ours: z.boolean(),
+  path: z.string().nullable(),
+  line: z.number().int().nullable(),
+  notes: z.array(z.object({ author: z.string(), body: z.string(), ours: z.boolean() })),
+});
+export type InboxThread = z.infer<typeof inboxThreadSchema>;
+
+const threadsSchema = z.object({
+  /** Notes up to this id were read into a turn already. */
+  lastNoteId: z.number().int(),
+  /** The turn the inbox was read for; 0 before any. */
+  inboxTurn: z.number().int(),
+  /** Threads with comments that were new when this turn started. */
+  inbox: z.array(inboxThreadSchema),
+  /** The thread that holds this turn's request, and gets the turn's result as a reply. */
+  request: z.object({ turn: z.number().int(), threadId: z.string() }).nullable(),
+  /** Review findings already posted as threads. */
+  findingsPosted: z.array(z.string()),
+  /** The last turn whose questions were posted. */
+  questionsTurn: z.number().int(),
+});
+
+export function emptyThreads(): z.infer<typeof threadsSchema> {
+  return {
+    lastNoteId: 0,
+    inboxTurn: 0,
+    inbox: [],
+    request: null,
+    findingsPosted: [],
+    questionsTurn: 0,
+  };
+}
 
 /**
  * Everything the pipeline needs to resume a task on any worker, stored as JSON on
@@ -62,7 +107,21 @@ export const pipelineStateSchema = z.object({
   round: z.number().int(),
   findings: z.array(findingSchema),
   rounds: z.array(reviewRoundSchema),
-  author: z.object({ title: z.string(), summary: z.string(), testing: z.string() }).nullable(),
+  author: z
+    .object({
+      title: z.string(),
+      summary: z.string(),
+      testing: z.string(),
+      // Defaults keep state written before these existed readable.
+      type: z.enum(COMMIT_TYPES).default("chore"),
+      scope: z.string().nullable().default(null),
+      decisions: z.array(decisionSchema).default([]),
+      questions: z.array(questionSchema).default([]),
+      threadReplies: z
+        .array(z.object({ thread: z.string(), reply: z.string(), done: z.boolean() }))
+        .default([]),
+    })
+    .nullable(),
   escalation: z
     .object({
       reason: z.enum(["round_limit", "stalemate"]),
@@ -172,6 +231,10 @@ export const pipelineStateSchema = z.object({
     })
     .nullable()
     .default(null),
+  /** The ticket the requester named (AIC-1234), found once when the branch is named. */
+  ticket: z.string().nullable().default(null),
+  /** Comment threads on the pull request, where the provider has them. */
+  threads: threadsSchema.default(() => emptyThreads()),
 });
 export type PipelineState = z.infer<typeof pipelineStateSchema>;
 
@@ -207,6 +270,8 @@ export function initialState(): PipelineState {
     checkpointTurn: 1,
     pullRequest: null,
     continuation: null,
+    ticket: null,
+    threads: emptyThreads(),
   };
 }
 

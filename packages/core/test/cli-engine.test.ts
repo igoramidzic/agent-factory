@@ -312,9 +312,14 @@ describe("runCliAgent", () => {
     ]);
     const outcome = await run().promise;
     expect(outcome.result).toEqual({
+      type: "chore",
+      scope: null,
       title: "",
       summary: "Only a summary.",
       testing: "Not reported.",
+      decisions: [],
+      questions: [],
+      thread_replies: [],
       responses: [],
     });
   });
@@ -555,7 +560,7 @@ describe("pipeline with an agent CLI", () => {
 
     const first = store.tasks.get(task.id)!;
     const branch = scm.published[0]!.input.branch;
-    expect(branch).toMatch(/^agent-factory\/[0-9a-f]{8}-say-hi$/);
+    expect(branch).toBe("agent-factory/say-hi");
     expect(first.result).toEqual({
       kind: "branch",
       branch,

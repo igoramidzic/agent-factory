@@ -8,8 +8,9 @@
  *    (packages/scm-git), so a sandbox still clones from a bundle and never holds a
  *    credential. Over HTTPS the token authenticates git as well; with an SSH URL
  *    template git uses this machine's own key and the token is for the API only.
- *  - API: merge requests (open, read, update, comment, reviewers) through
- *    GitLab's REST API, version 4.
+ *  - API: merge requests (open, read, update, comment, reviewers) and their
+ *    discussions (threads, on the merge request or on a line of the diff)
+ *    through GitLab's REST API, version 4.
  *
  * The port speaks of pull requests; here each one is a merge request, and its
  * number is the merge request's `iid` (the `!12` people see).
@@ -17,10 +18,13 @@
 
 import type {
   OpenPullRequestInput,
+  PostedNote,
   PullRequest,
   PullRequestInfo,
+  PullRequestThreads,
   RepoInfo,
   ReviewerRequestResult,
+  ReviewThread,
   ScmProvider,
 } from "@af/core";
 import { createGitScm } from "@af/scm-git";
@@ -47,6 +51,8 @@ export interface GitLabScmOptions {
   git?: string;
   fetchTtlMs?: number;
   fetch?: typeof fetch;
+  /** Waits between looks at a merge request whose diff GitLab is still preparing. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 interface MergeRequestPayload {
@@ -63,6 +69,53 @@ interface MergeRequestPayload {
   target_project_id?: number | null;
   author?: { username: string } | null;
   reviewers?: { id: number; username: string }[];
+}
+
+interface NotePayload {
+  id: number;
+  body: string;
+  system: boolean;
+  author?: { username: string } | null;
+  resolvable?: boolean;
+  resolved?: boolean;
+  position?: {
+    new_path?: string | null;
+    new_line?: number | null;
+    old_path?: string | null;
+    old_line?: number | null;
+  } | null;
+}
+
+interface DiscussionPayload {
+  id: string;
+  individual_note?: boolean;
+  notes: NotePayload[];
+}
+
+interface DiffRefs {
+  base_sha: string;
+  head_sha: string;
+  start_sha: string;
+}
+
+function toReviewThread(discussion: DiscussionPayload): ReviewThread {
+  const first = discussion.notes[0];
+  const position = first?.position;
+  const path = position?.new_path ?? position?.old_path ?? null;
+  const line = position?.new_line ?? position?.old_line ?? null;
+  const resolvable = discussion.notes.filter((note) => note.resolvable);
+  return {
+    id: discussion.id,
+    position: path && line ? { path, line } : null,
+    resolvable: resolvable.length > 0,
+    resolved: resolvable.length > 0 && resolvable.every((note) => note.resolved === true),
+    notes: discussion.notes.map((note) => ({
+      id: note.id,
+      author: note.author?.username ?? "",
+      body: note.body,
+      system: note.system,
+    })),
+  };
 }
 
 const DRAFT_PREFIX = "Draft: ";
@@ -186,10 +239,130 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
     return api<MergeRequestPayload>(operation, project, "GET", mrRoute(project, iid));
   }
 
+  const sleep = options.sleep ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
+  const noteUrl = (project: string, iid: number, noteId: number): string =>
+    `${instance}/${project}/-/merge_requests/${iid}#note_${noteId}`;
+
+  /**
+   * The diff GitLab placed `headSha` in, once it has. Right after a push GitLab
+   * still works on the merge request's new diff, and a comment placed on a line
+   * of the old one is refused, or lands on the wrong line.
+   */
+  async function diffRefsAt(
+    project: string,
+    iid: number,
+    headSha: string,
+  ): Promise<DiffRefs | null> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const mr = await api<MergeRequestPayload & { diff_refs?: DiffRefs | null }>(
+        "startThread",
+        project,
+        "GET",
+        mrRoute(project, iid),
+      );
+      if (mr.diff_refs?.head_sha === headSha) return mr.diff_refs;
+      await sleep(1_500);
+    }
+    return null;
+  }
+
+  const threads: PullRequestThreads = {
+    async list(slug, prNumber): Promise<ReviewThread[]> {
+      const project = projectPath(slug, instance);
+      const all: ReviewThread[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const query = new URLSearchParams({ per_page: "100", page: String(page) });
+        const data = await api<DiscussionPayload[]>(
+          "listThreads",
+          project,
+          "GET",
+          `${mrRoute(project, prNumber)}/discussions?${query.toString()}`,
+        );
+        all.push(...data.map(toReviewThread));
+        if (data.length < 100) break;
+      }
+      return all;
+    },
+
+    async start(slug, prNumber, input): Promise<PostedNote & { positioned: boolean }> {
+      requireWrite("startThread");
+      const project = projectPath(slug, instance);
+      const route = `${mrRoute(project, prNumber)}/discussions`;
+      const posted = (discussion: DiscussionPayload, positioned: boolean) => {
+        const noteId = discussion.notes[0]?.id ?? 0;
+        return {
+          threadId: discussion.id,
+          noteId,
+          url: noteUrl(project, prNumber, noteId),
+          positioned,
+        };
+      };
+      const position = input.position;
+      if (position) {
+        const refs = await diffRefsAt(project, prNumber, position.headSha);
+        if (refs) {
+          try {
+            const discussion = await api<DiscussionPayload>("startThread", project, "POST", route, {
+              body: input.body,
+              position: {
+                position_type: "text",
+                base_sha: refs.base_sha,
+                start_sha: refs.start_sha,
+                head_sha: refs.head_sha,
+                old_path: position.path,
+                new_path: position.path,
+                new_line: position.line,
+              },
+            });
+            return posted(discussion, true);
+          } catch (error) {
+            // A line GitLab cannot place (outside the diff, an unchanged line that
+            // needs its old number too) is refused with a 400: the comment goes on
+            // the merge request instead, naming the line.
+            if (!(error instanceof ScmError) || error.status !== 400) throw error;
+          }
+        }
+      }
+      const body = position
+        ? `On \`${position.path}:${position.line}\`:\n\n${input.body}`
+        : input.body;
+      const discussion = await api<DiscussionPayload>("startThread", project, "POST", route, {
+        body,
+      });
+      return posted(discussion, false);
+    },
+
+    async reply(slug, prNumber, threadId, body): Promise<PostedNote> {
+      requireWrite("replyToThread");
+      const project = projectPath(slug, instance);
+      const note = await api<NotePayload>(
+        "replyToThread",
+        project,
+        "POST",
+        `${mrRoute(project, prNumber)}/discussions/${encodeURIComponent(threadId)}/notes`,
+        { body },
+      );
+      return { threadId, noteId: note.id, url: noteUrl(project, prNumber, note.id) };
+    },
+
+    async resolve(slug, prNumber, threadId): Promise<void> {
+      requireWrite("resolveThread");
+      const project = projectPath(slug, instance);
+      await api<unknown>(
+        "resolveThread",
+        project,
+        "PUT",
+        `${mrRoute(project, prNumber)}/discussions/${encodeURIComponent(threadId)}`,
+        { resolved: true },
+      );
+    },
+  };
+
   return {
     id: "gitlab",
     canWrite,
     opensPullRequests: true,
+    threads,
 
     async getRepo(slug): Promise<RepoInfo> {
       const project = projectPath(slug, instance);

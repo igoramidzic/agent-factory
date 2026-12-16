@@ -228,6 +228,132 @@ describe("the GitLab adapter", () => {
     expect(calls[0]?.body).toEqual({ body: "Moved." });
   });
 
+  describe("threads", () => {
+    const refs = { base_sha: "base", start_sha: "start", head_sha: "head2" };
+    const discussion = (id: string, noteId: number) => ({
+      id,
+      notes: [{ id: noteId, body: "x", system: false }],
+    });
+
+    it("lists discussions with their position and whether they are resolved", async () => {
+      routes[`GET ${PROJECT}/merge_requests/7/discussions`] = {
+        json: [
+          {
+            id: "d1",
+            notes: [
+              {
+                id: 10,
+                body: "Why this?",
+                system: false,
+                author: { username: "igor" },
+                resolvable: true,
+                resolved: false,
+                position: {
+                  new_path: "src/a.ts",
+                  new_line: 4,
+                  old_path: "src/a.ts",
+                  old_line: null,
+                },
+              },
+            ],
+          },
+          {
+            id: "d2",
+            individual_note: true,
+            notes: [{ id: 11, body: "added 1 commit", system: true, author: { username: "bot" } }],
+          },
+        ],
+      };
+      const threads = await scm().threads!.list("group/sub/app", 7);
+      expect(threads).toEqual([
+        {
+          id: "d1",
+          position: { path: "src/a.ts", line: 4 },
+          resolvable: true,
+          resolved: false,
+          notes: [{ id: 10, author: "igor", body: "Why this?", system: false }],
+        },
+        {
+          id: "d2",
+          position: null,
+          resolvable: false,
+          resolved: false,
+          notes: [{ id: 11, author: "bot", body: "added 1 commit", system: true }],
+        },
+      ]);
+      expect(calls[0]?.path).toContain("per_page=100");
+    });
+
+    it("waits for the new diff and starts a thread on the line", async () => {
+      let looks = 0;
+      routes[`GET ${PROJECT}/merge_requests/7`] = () => ({
+        json: mr({ diff_refs: looks++ === 0 ? { ...refs, head_sha: "head1" } : refs }),
+      });
+      routes[`POST ${PROJECT}/merge_requests/7/discussions`] = {
+        status: 201,
+        json: discussion("d9", 90),
+      };
+      const posted = await scm({ sleep: async () => undefined }).threads!.start(
+        "group/sub/app",
+        7,
+        {
+          body: "Which one?",
+          position: { path: "src/a.ts", line: 4, headSha: "head2" },
+        },
+      );
+      expect(posted).toEqual({
+        threadId: "d9",
+        noteId: 90,
+        url: "https://gitlab.example.com/group/sub/app/-/merge_requests/7#note_90",
+        positioned: true,
+      });
+      expect(calls.at(-1)?.body).toEqual({
+        body: "Which one?",
+        position: {
+          position_type: "text",
+          base_sha: "base",
+          start_sha: "start",
+          head_sha: "head2",
+          old_path: "src/a.ts",
+          new_path: "src/a.ts",
+          new_line: 4,
+        },
+      });
+    });
+
+    it("starts the thread on the merge request when GitLab cannot place the line", async () => {
+      routes[`GET ${PROJECT}/merge_requests/7`] = { json: mr({ diff_refs: refs }) };
+      routes[`POST ${PROJECT}/merge_requests/7/discussions`] = (call) =>
+        call.body?.position
+          ? { status: 400, json: { message: { base: ["line_code can't be blank"] } } }
+          : { status: 201, json: discussion("d3", 30) };
+      const posted = await scm().threads!.start("group/sub/app", 7, {
+        body: "Which one?",
+        position: { path: "src/a.ts", line: 99, headSha: "head2" },
+      });
+      expect(posted.positioned).toBe(false);
+      expect(calls.at(-1)?.body).toEqual({ body: "On `src/a.ts:99`:\n\nWhich one?" });
+    });
+
+    it("replies in a thread and resolves it", async () => {
+      routes[`POST ${PROJECT}/merge_requests/7/discussions/d1/notes`] = {
+        status: 201,
+        json: { id: 12, body: "Done.", system: false },
+      };
+      routes[`PUT ${PROJECT}/merge_requests/7/discussions/d1`] = { json: discussion("d1", 10) };
+      const provider = scm();
+      expect(await provider.threads!.reply("group/sub/app", 7, "d1", "Done.")).toEqual({
+        threadId: "d1",
+        noteId: 12,
+        url: "https://gitlab.example.com/group/sub/app/-/merge_requests/7#note_12",
+      });
+      await provider.threads!.resolve("group/sub/app", 7, "d1");
+      expect(
+        calls.map((call) => `${call.method} ${call.body ? JSON.stringify(call.body) : ""}`),
+      ).toEqual(['POST {"body":"Done."}', 'PUT {"resolved":true}']);
+    });
+  });
+
   it("requests reviewers and reports the ones it could not", async () => {
     routes[`GET ${PROJECT}/merge_requests/7`] = {
       json: mr({ reviewers: [{ id: 1, username: "al" }] }),

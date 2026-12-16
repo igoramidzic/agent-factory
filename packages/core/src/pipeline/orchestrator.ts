@@ -43,7 +43,7 @@ import {
   type AgentTiming,
   type ModelUsage,
 } from "../agent/loop";
-import { authorTools, reviewerTools } from "../agent/tools";
+import { authorTools, reviewerTools, truncateMiddle } from "../agent/tools";
 import { CliInbox, runCliAgent, type CliAgentConfig } from "../agent/cli";
 import {
   applyRepoConfirmation,
@@ -101,8 +101,25 @@ import {
   submitWork,
 } from "../review/tools";
 import { z } from "zod";
-import { renderPullRequestBody, renderTurnComment } from "./pr-body";
-import { emptyTiming, parseState, type PipelineState } from "./state";
+import {
+  assessApproval,
+  isOwnNote,
+  NOTE_MARKER,
+  renderFindingNote,
+  renderPullRequestBody,
+  renderQuestionNote,
+  renderRequestNote,
+  renderThreadReply,
+  renderTurnComment,
+} from "./pr-body";
+import {
+  branchName,
+  commitMessage,
+  conventionalHeader,
+  findTicket,
+  parseTitle,
+} from "./conventional";
+import { emptyTiming, parseState, type InboxThread, type PipelineState } from "./state";
 import { ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
 import { describeStats, monitorSandbox } from "./monitor";
@@ -140,6 +157,12 @@ export interface PipelineConfig {
   /** Run the checks on a change at the same time; one that fails is run again alone. */
   parallelChecks: boolean;
   branchPrefix: string;
+  /**
+   * A regular expression for the ticket key a requester may name (AIC-1234). The
+   * first match goes into the branch, the commit and the pull request title.
+   * Default: a Jira key.
+   */
+  ticketPattern?: string;
   sandboxImage: string;
   /** How often the author's pass looks for new messages from the requester. Default 2s. */
   messagePollMs?: number;
@@ -378,6 +401,12 @@ class TaskRun {
     state.lastMessageSeq = last.seq;
     state.followUps.push({ turn: state.turn, text });
     state.directive = { kind: "follow_up", instructions: text };
+    if (state.author) {
+      // Decisions, questions and replies belong to the turn that made them.
+      state.author.decisions = [];
+      state.author.questions = [];
+      state.author.threadReplies = [];
+    }
     state.turnStartRound = state.round;
     state.fixAttempts = 0;
     state.afterEscalation = false;
@@ -723,6 +752,9 @@ class TaskRun {
     const baseSha = this.requireBaseSha();
     const plan = this.state.plan ?? { setup: [], verify: [], source: "none" as const };
     const directive = this.state.directive;
+    if (directive.kind === "follow_up" || directive.kind === "initial") await this.readThreads();
+    const threads =
+      this.state.threads.inboxTurn === this.state.turn ? this.state.threads.inbox : [];
 
     await this.emit("step.started", {
       step: "implement",
@@ -776,6 +808,8 @@ class TaskRun {
         continued,
         restored: this.checkpointRestored,
         steering: unread.map((entry) => entry.text),
+        // A continued conversation has them from the turn's first pass.
+        threads: continued && directive.kind !== "follow_up" ? [] : threads,
       });
 
     const attempt = async (history: ModelMessage[], resumed = false) => {
@@ -905,10 +939,23 @@ class TaskRun {
     for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
     const submission = run.result;
 
+    const named = parseTitle(submission.title, this.ticket());
+    const previous = this.state.author;
+    // A later pass of the same turn that leaves these out keeps the earlier ones.
+    const keep = <T>(fresh: T[], earlier: T[] | undefined): T[] =>
+      fresh.length > 0 ? fresh : (earlier ?? []);
     this.state.author = {
-      title: submission.title.trim().slice(0, 120) || this.task.title,
+      title: named.subject.slice(0, 120) || this.task.title,
       summary: submission.summary,
       testing: submission.testing,
+      type: submission.type,
+      scope: submission.scope?.trim() || named.scope,
+      decisions: keep(submission.decisions, previous?.decisions),
+      questions: keep(submission.questions, previous?.questions),
+      threadReplies: keep(
+        submission.thread_replies.map((reply) => ({ ...reply, thread: reply.thread.trim() })),
+        previous?.threadReplies,
+      ),
     };
     this.state.authorPasses += 1;
     this.state.findings = applyAuthorResponses(
@@ -1292,9 +1339,22 @@ class TaskRun {
   private async publish(): Promise<void> {
     const checkpoint = await this.deps.store.loadCheckpoint(this.task.id);
     if (!checkpoint || this.nothingToPublish(checkpoint.patch)) {
-      // A turn that changed nothing leaves the pull request it works on as it is.
+      // A turn that changed nothing leaves the pull request's code as it is, and
+      // answers there.
       const existing = this.state.pullRequest;
       if (existing) {
+        if (existing.number !== null && this.state.turn > 1) {
+          const repo = await this.repo();
+          const scm = this.scm(repo);
+          if (scm.canWrite && !repo.readOnly) {
+            await this.discuss(repo, scm, existing.number, {
+              commitSha: null,
+              headSha: null,
+              answer: true,
+              baseBranch: existing.baseBranch,
+            });
+          }
+        }
         await this.complete(this.targetResult(existing), "answered without changing files");
       } else {
         await this.complete({
@@ -1323,15 +1383,23 @@ class TaskRun {
     await this.emit("step.started", { step: "publish" });
     const { changes, skipped } = await listChanges(sandbox, baseSha);
 
-    const title = this.state.author?.title ?? this.task.title;
-    const message = [
-      title,
-      "",
-      this.state.author?.summary ?? "",
-      "",
-      `Agent-Factory-Task: ${this.task.id}`,
-      `Requested-by: ${requester.displayName}`,
-    ].join("\n");
+    const ticket = this.ticket();
+    const subject = parseTitle(this.state.author?.title ?? this.task.title, ticket);
+    const title = conventionalHeader({
+      type: this.state.author?.type ?? subject.type ?? "chore",
+      scope: this.state.author?.scope ?? subject.scope,
+      subject: subject.subject || this.task.title,
+      ticket,
+    });
+    const message = commitMessage({
+      header: title,
+      body: this.state.author?.summary ?? "",
+      ticket,
+      trailers: {
+        "Agent-Factory-Task": this.task.id,
+        "Requested-by": requester.displayName,
+      },
+    });
 
     const existing = this.state.pullRequest;
     const seed = this.state.continuation;
@@ -1358,6 +1426,7 @@ class TaskRun {
       if (number === null) {
         existing.url = reviewUrl ?? existing.url;
         await this.noteFailingChecks(existing.branch);
+        await this.logApproval();
         await this.emit("branch.pushed", {
           branch: existing.branch,
           commit: commitSha,
@@ -1384,19 +1453,12 @@ class TaskRun {
           }),
         );
       }
-      await this.bestEffort("comment on the pull request", () =>
-        scm.commentOnPullRequest(
-          repo.slug,
-          number,
-          renderTurnComment({
-            taskId: this.task.id,
-            requester,
-            state: this.state,
-            commitSha,
-            baseBranch: existing.baseBranch,
-          }),
-        ),
-      );
+      await this.discuss(repo, scm, number, {
+        commitSha,
+        headSha: commitSha,
+        answer: true,
+        baseBranch: existing.baseBranch,
+      });
       await this.emit("pr.updated", {
         url: existing.url,
         number,
@@ -1410,8 +1472,15 @@ class TaskRun {
     if (!this.state.branch) {
       // A later turn only gets here when the earlier pull request is gone
       // (merged, closed): its branch name is not reused.
-      const suffix = this.state.turn > 1 ? `-t${this.state.turn}` : "";
-      this.state.branch = `${branchName(this.deps.config.branchPrefix, this.task.id, title)}${suffix}`;
+      this.state.branch = await this.freeBranchName(
+        scm,
+        repo.slug,
+        branchName(this.deps.config.branchPrefix, {
+          ticket,
+          subject: subject.subject || this.task.title,
+          taskId: this.task.id,
+        }),
+      );
       await this.save({});
     }
     const branch = this.state.branch;
@@ -1429,6 +1498,7 @@ class TaskRun {
         owned: true,
       };
       await this.noteFailingChecks(branch);
+      await this.logApproval();
       await this.emit("branch.pushed", { branch, commit: pushed.commitSha, url, updated: false });
       await this.complete({ kind: "branch", branch, commit: pushed.commitSha, url });
       return;
@@ -1478,6 +1548,12 @@ class TaskRun {
       baseBranch: this.state.baseBranch ?? "",
       owned: true,
     };
+    await this.discuss(repo, scm, pr.number, {
+      commitSha: pushed.commitSha,
+      headSha: pushed.commitSha,
+      answer: false,
+      baseBranch: this.state.baseBranch ?? "",
+    });
     await this.emit("pr.opened", {
       url: pr.url,
       number: pr.number,
@@ -1493,6 +1569,235 @@ class TaskRun {
       draft,
       reviewerRequested,
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // pull request threads
+  // -------------------------------------------------------------------------
+
+  /** The ticket the requester named, found once and then kept. */
+  private ticket(): string | null {
+    if (this.state.ticket === null) {
+      this.state.ticket = findTicket(
+        [this.task.prompt, ...this.state.followUps.map((entry) => entry.text)],
+        this.deps.config.ticketPattern,
+      );
+    }
+    return this.state.ticket;
+  }
+
+  /**
+   * `name`, or `name-2`, `name-3` ... when another branch already has it: a
+   * branch the factory creates is moved on every publish, so it must be its own.
+   */
+  private async freeBranchName(scm: ScmProvider, slug: string, name: string): Promise<string> {
+    for (let attempt = 1; attempt <= 20; attempt++) {
+      const candidate = attempt === 1 ? name : `${name}-${attempt}`;
+      if ((await scm.getBranchHead(slug, candidate)) === null) return candidate;
+    }
+    return `${name}-${this.task.id.slice(0, 8)}`;
+  }
+
+  /**
+   * At the start of a turn on a pull request: post the requester's follow-up as a
+   * thread of its own, then read every comment people added since the last turn,
+   * for the author to act on and answer.
+   */
+  private async readThreads(): Promise<void> {
+    const threads = this.state.threads;
+    if (threads.inboxTurn === this.state.turn) return;
+    threads.inboxTurn = this.state.turn;
+    threads.inbox = [];
+    const target = this.state.pullRequest;
+    const repo = await this.repo();
+    const scm = this.scm(repo);
+    const number = target?.number ?? null;
+    if (number === null || !scm.threads || !scm.opensPullRequests) {
+      await this.save({});
+      return;
+    }
+    const api = scm.threads;
+    const turn = this.state.turn;
+
+    const followUp = this.state.followUps.find((entry) => entry.turn === turn);
+    if (followUp && threads.request?.turn !== turn && scm.canWrite && !repo.readOnly) {
+      const requester = await this.requester();
+      await this.bestEffort("post the request on the pull request", async () => {
+        const posted = await api.start(repo.slug, number, {
+          body: renderRequestNote({ requester, text: followUp.text, turn }),
+        });
+        threads.request = { turn, threadId: posted.threadId };
+      });
+    }
+
+    let all;
+    try {
+      all = await api.list(repo.slug, number);
+    } catch (error) {
+      await this.log(
+        `Could not read the comments on pull request #${number}: ${errorMessage(error)}`,
+      );
+      await this.save({});
+      return;
+    }
+    const inbox: InboxThread[] = [];
+    let newest = threads.lastNoteId;
+    for (const thread of all) {
+      const notes = thread.notes.filter((note) => !note.system);
+      for (const note of notes) newest = Math.max(newest, note.id);
+      const fresh = notes.filter((note) => note.id > threads.lastNoteId && !isOwnNote(note.body));
+      if (fresh.length === 0 || thread.resolved) continue;
+      inbox.push({
+        label: `T${inbox.length + 1}`,
+        threadId: thread.id,
+        ours: notes[0] ? isOwnNote(notes[0].body) : false,
+        path: thread.position?.path ?? null,
+        line: thread.position?.line ?? null,
+        // The start of the thread for context, and everything new.
+        notes: notes.slice(-12).map((note) => ({
+          author: note.author,
+          body: truncateMiddle(note.body.replace(NOTE_MARKER, "").trim(), 4_000),
+          ours: isOwnNote(note.body),
+        })),
+      });
+      if (inbox.length >= 30) break;
+    }
+    threads.inbox = inbox;
+    threads.lastNoteId = newest;
+    if (inbox.length > 0) {
+      await this.log(
+        `Read ${inbox.length} comment thread(s) with something new from pull request #${number}.`,
+      );
+    }
+    await this.save({});
+  }
+
+  /**
+   * Everything a turn says on its pull request, after its code is published:
+   * the answer to the turn's request, replies to the comments the author was
+   * given, the requester's decisions as threads on their lines, and review
+   * findings left open. Each part is best effort: the code is already published.
+   */
+  private async discuss(
+    repo: Repo,
+    scm: ScmProvider,
+    number: number,
+    input: {
+      /** The commit this turn added, or null when it changed no files. */
+      commitSha: string | null;
+      /** The branch head to place line comments on; looked up when null. */
+      headSha: string | null;
+      /** False for the turn that opened the pull request: its description is the answer. */
+      answer: boolean;
+      baseBranch: string;
+    },
+  ): Promise<void> {
+    const threads = this.state.threads;
+    const turn = this.state.turn;
+    const api = scm.threads;
+    const requester = await this.requester();
+
+    if (input.answer) {
+      const request = api && threads.request?.turn === turn ? threads.request : null;
+      const body = renderTurnComment({
+        taskId: this.task.id,
+        requester,
+        state: this.state,
+        commitSha: input.commitSha,
+        baseBranch: input.baseBranch,
+        inThread: request !== null,
+      });
+      await this.bestEffort("answer on the pull request", async () => {
+        if (api && request) await api.reply(repo.slug, number, request.threadId, body);
+        else await scm.commentOnPullRequest(repo.slug, number, body);
+      });
+    }
+    await this.logApproval();
+    if (!api) return;
+
+    const author = this.state.author;
+    for (const reply of author?.threadReplies ?? []) {
+      const label = reply.thread.replace(/^\[|\]$/g, "").toUpperCase();
+      const thread = threads.inbox.find((entry) => entry.label === label);
+      if (!thread || !reply.reply.trim()) continue;
+      await this.bestEffort(`reply to comment thread ${label}`, async () => {
+        await api.reply(
+          repo.slug,
+          number,
+          thread.threadId,
+          renderThreadReply(reply.reply, reply.done),
+        );
+        // Threads people started are theirs to resolve; the factory's own are not left hanging.
+        if (reply.done && thread.ours) await api.resolve(repo.slug, number, thread.threadId);
+      });
+    }
+    if (author) author.threadReplies = [];
+
+    let headSha = input.headSha;
+    const place = async (
+      file: string | null,
+      line: number | null,
+    ): Promise<{ path: string; line: number; headSha: string } | undefined> => {
+      if (!file || !line) return undefined;
+      headSha ??= await scm.getBranchHead(repo.slug, this.state.pullRequest?.branch ?? "");
+      return headSha ? { path: file, line, headSha } : undefined;
+    };
+
+    if (threads.questionsTurn !== turn) {
+      threads.questionsTurn = turn;
+      for (const question of author?.questions ?? []) {
+        await this.bestEffort("ask a question on the pull request", async () => {
+          const position = await place(question.file, question.line);
+          await api.start(repo.slug, number, {
+            body: renderQuestionNote(question),
+            ...(position ? { position } : {}),
+          });
+        });
+      }
+    }
+
+    const left = this.state.findings.filter(
+      (finding) =>
+        (finding.status === "open" ||
+          finding.status === "fix_ordered" ||
+          finding.status === "accepted_by_user") &&
+        !threads.findingsPosted.includes(finding.id),
+    );
+    for (const finding of left) {
+      threads.findingsPosted.push(finding.id);
+      await this.bestEffort(`post finding ${finding.id} on the pull request`, async () => {
+        const position = await place(finding.file, finding.line);
+        await api.start(repo.slug, number, {
+          body: renderFindingNote(finding),
+          ...(position ? { position } : {}),
+        });
+      });
+    }
+    await this.save({});
+  }
+
+  /** Whether the reviewer agent would let the change merge unread, for the record. */
+  private async logApproval(): Promise<void> {
+    const approval = assessApproval(this.state, { thisTurn: true });
+    const agent = approval.agent;
+    await this.log(
+      [
+        agent
+          ? `Approval: the reviewer agent recommends ${agent.recommendation === "auto_approve" ? "auto-approve" : "human review"} (risk ${agent.risk}). ${agent.reason.trim()}`
+          : "Approval: no review ran this turn.",
+        approval.holds.length > 0 ? `Held for a human: ${approval.holds.join("; ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      {
+        kind: "approval",
+        turn: this.state.turn,
+        agentRecommendation: agent?.recommendation ?? null,
+        agentRisk: agent?.risk ?? null,
+        holds: approval.holds,
+        verdict: approval.verdict,
+      },
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -2101,16 +2406,6 @@ function readPullRequestChoice(answer: InputAnswer): number | "new" | null {
   const match = /^(?:pr-|#|pr\s*#?)?(\d+)$/.exec(raw);
   const number = match?.[1] ? Number(match[1]) : null;
   return number && Number.isSafeInteger(number) && number > 0 ? number : null;
-}
-
-export function branchName(prefix: string, taskId: string, title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-  return `${prefix}${taskId.slice(0, 8)}${slug ? `-${slug}` : ""}`;
 }
 
 export { label as repoLabel };

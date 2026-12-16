@@ -23,4 +23,5 @@ export * from "./pipeline/verify";
 export * from "./pipeline/workspace";
 export * from "./catalog/resolver";
 export * from "./pipeline/pr-body";
+export * from "./pipeline/conventional";
 export * from "./pipeline/orchestrator";

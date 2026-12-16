@@ -434,7 +434,14 @@ export const envSchema = z.object({
    * pays off only where checks usually pass and do not slow each other down.
    */
   AF_VERIFY_PARALLEL: flag(false),
-  AF_BRANCH_PREFIX: z.string().default("agent-factory/"),
+  /** Branches are `<prefix><TICKET>-<subject>`, or `<prefix><subject>` without a ticket. */
+  AF_BRANCH_PREFIX: z.string().default("codi-boxes/"),
+  /**
+   * A regular expression for the ticket a requester names in a task (AIC-1234).
+   * It goes into the branch, and the commit and merge request title as
+   * `feat: AIC-1234 - subject`. Default: any Jira key.
+   */
+  AF_TICKET_PATTERN: z.string().optional(),
 
   /**
    * A directory with the built web app (`pnpm --filter @af/web build`). When set,

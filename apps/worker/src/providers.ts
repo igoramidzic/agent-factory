@@ -166,6 +166,7 @@ export function pipelineConfig(env: Env): PipelineConfig {
     baseline: env.AF_VERIFY_BASELINE,
     parallelChecks: env.AF_VERIFY_PARALLEL,
     branchPrefix: env.AF_BRANCH_PREFIX,
+    ...(env.AF_TICKET_PATTERN ? { ticketPattern: env.AF_TICKET_PATTERN } : {}),
     sandboxImage: env.AF_SANDBOX_IMAGE,
   };
 }

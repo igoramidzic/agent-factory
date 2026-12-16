@@ -39,8 +39,10 @@ import type {
   PublishBranchInput,
   PullRequest,
   PullRequestInfo,
+  PullRequestThreads,
   RepoInfo,
   ReviewerRequestResult,
+  ReviewThread,
   ScmProvider,
   ScmRegistry,
 } from "../ports/scm";
@@ -268,8 +270,77 @@ export class FakeScm implements ScmProvider, ScmRegistry {
     patch: { title?: string; body?: string };
   }[] = [];
   readonly comments: { slug: string; prNumber: number; body: string }[] = [];
+  /** Comment threads, as a provider that has them keeps them. Set `threads` to undefined for one that has not. */
+  readonly threadLog: (ReviewThread & { slug: string; prNumber: number; positioned: boolean })[] =
+    [];
+  private noteSeq = 0;
 
   constructor(private readonly repos: Record<string, GitFixture>) {}
+
+  /** A person comments: in a new thread, or in `threadId`. Returns the thread's id. */
+  addComment(
+    slug: string,
+    prNumber: number,
+    input: { author: string; body: string; threadId?: string },
+  ): string {
+    const note = { id: ++this.noteSeq, author: input.author, body: input.body, system: false };
+    const existing = input.threadId
+      ? this.threadLog.find((thread) => thread.id === input.threadId)
+      : undefined;
+    if (existing) {
+      existing.notes.push(note);
+      return existing.id;
+    }
+    const id = `thread-${this.threadLog.length + 1}`;
+    this.threadLog.push({
+      slug,
+      prNumber,
+      id,
+      position: null,
+      resolvable: true,
+      resolved: false,
+      positioned: false,
+      notes: [note],
+    });
+    return id;
+  }
+
+  threads: PullRequestThreads | undefined = {
+    list: async (slug, prNumber) =>
+      this.threadLog
+        .filter((thread) => thread.slug === slug && thread.prNumber === prNumber)
+        .map(({ id, position, resolvable, resolved, notes }) => ({
+          id,
+          position,
+          resolvable,
+          resolved,
+          notes: notes.map((note) => ({ ...note })),
+        })),
+    start: async (slug, prNumber, input) => {
+      const id = this.addComment(slug, prNumber, { author: this.botLogin, body: input.body });
+      const thread = this.threadLog.find((entry) => entry.id === id)!;
+      if (input.position) {
+        thread.position = { path: input.position.path, line: input.position.line };
+        thread.positioned = true;
+      }
+      const noteId = thread.notes[0]!.id;
+      return {
+        threadId: id,
+        noteId,
+        url: `${this.url(slug, prNumber)}#note_${noteId}`,
+        positioned: thread.positioned,
+      };
+    },
+    reply: async (slug, prNumber, threadId, body) => {
+      this.addComment(slug, prNumber, { author: this.botLogin, body, threadId });
+      const noteId = this.noteSeq;
+      return { threadId, noteId, url: `${this.url(slug, prNumber)}#note_${noteId}` };
+    },
+    resolve: async (_slug, _prNumber, threadId) => {
+      const thread = this.threadLog.find((entry) => entry.id === threadId);
+      if (thread) thread.resolved = true;
+    },
+  };
 
   get(): ScmProvider {
     return this;

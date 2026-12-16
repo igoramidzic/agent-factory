@@ -23,6 +23,7 @@
 
 import { z } from "zod";
 import type { FindingDecision, InputAnswer, InputOption } from "../domain";
+import { COMMIT_TYPES } from "../pipeline/conventional";
 
 export const SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -94,12 +95,32 @@ export const reviewRoundSchema = z.object({
   /** True for the non-blocking confirmation pass after a user decision. */
   advisory: z.boolean(),
   reviewerModel: z.string(),
+  /** Absent on rounds recorded before the reviewer was asked. */
+  approval: z
+    .lazy(() => approvalSchema)
+    .nullable()
+    .default(null),
 });
 export type ReviewRound = z.infer<typeof reviewRoundSchema>;
 
 // ---------------------------------------------------------------------------
 // What the agents submit (also the tool input schemas; see ./tools.ts)
 // ---------------------------------------------------------------------------
+
+export const LEVELS = ["low", "medium", "high"] as const;
+export type Level = (typeof LEVELS)[number];
+
+/**
+ * The reviewer's call on whether a person needs to look at the change at all.
+ * Nothing acts on it yet: it is recorded, to learn whether the agent tells the
+ * changes that could merge unreviewed from the ones that could not.
+ */
+export const approvalSchema = z.object({
+  recommendation: z.enum(["auto_approve", "human_review"]),
+  risk: z.enum(LEVELS),
+  reason: z.string(),
+});
+export type Approval = z.infer<typeof approvalSchema>;
 
 export const reviewSubmissionSchema = z.object({
   verdict: z.enum(["approve", "request_changes"]),
@@ -121,13 +142,50 @@ export const reviewSubmissionSchema = z.object({
       note: z.string(),
     }),
   ),
+  approval: approvalSchema.default({
+    recommendation: "human_review",
+    risk: "medium",
+    reason: "The reviewer gave no recommendation.",
+  }),
 });
 export type ReviewSubmission = z.infer<typeof reviewSubmissionSchema>;
 
+/** A choice the author made that a reviewer should know about, and why. */
+export const decisionSchema = z.object({
+  decision: z.string(),
+  why: z.string(),
+  /** How much it matters if the decision is wrong. */
+  severity: z.enum(LEVELS),
+  file: z.string().nullable(),
+  line: z.number().int().nullable(),
+});
+export type Decision = z.infer<typeof decisionSchema>;
+
+/** A choice that is the requester's to make. The author went ahead with `assumed`. */
+export const questionSchema = z.object({
+  question: z.string(),
+  options: z.array(z.string()),
+  assumed: z.string(),
+  file: z.string().nullable(),
+  line: z.number().int().nullable(),
+});
+export type Question = z.infer<typeof questionSchema>;
+
 export const authorSubmissionSchema = z.object({
+  // The JSON schema the model is given still lists every field as required
+  // (z.toJSONSchema describes the output); the defaults only let older and
+  // hand-written submissions through.
+  type: z.enum(COMMIT_TYPES).default("chore"),
+  scope: z.string().nullable().default(null),
   title: z.string(),
   summary: z.string(),
   testing: z.string(),
+  decisions: z.array(decisionSchema).default([]),
+  questions: z.array(questionSchema).default([]),
+  /** Answers to comments on the pull request, by the label the prompt gave each thread. */
+  thread_replies: z
+    .array(z.object({ thread: z.string(), reply: z.string(), done: z.boolean() }))
+    .default([]),
   responses: z.array(
     z.object({
       finding_id: z.string(),
@@ -239,6 +297,7 @@ export function applyReview(
       rulings: appliedRulings,
       advisory: meta.advisory ?? false,
       reviewerModel: meta.reviewerModel,
+      approval: submission.approval,
     },
   };
 }

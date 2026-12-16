@@ -16,7 +16,14 @@ import {
 const meta = { reviewerModel: "test-model" };
 
 function review(partial: Partial<ReviewSubmission>): ReviewSubmission {
-  return { verdict: "request_changes", summary: "s", findings: [], prior_findings: [], ...partial };
+  return {
+    verdict: "request_changes",
+    summary: "s",
+    findings: [],
+    prior_findings: [],
+    approval: { recommendation: "human_review", risk: "medium", reason: "r" },
+    ...partial,
+  };
 }
 
 function raise(severity: Finding["severity"], title = "t") {
