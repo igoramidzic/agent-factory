@@ -137,7 +137,10 @@ function Doing({ task }: { task: NonNullable<RunnerDto["task"]> }) {
 
 function TaskLink({ task }: { task: NonNullable<RunnerDto["task"]> }) {
   return (
-    <Link to={`/tasks/${task.id}`} className="truncate text-xs font-medium hover:underline">
+    <Link
+      to={`/tasks/${task.id}`}
+      className="relative z-10 w-fit max-w-full truncate text-xs font-medium hover:underline"
+    >
       {task.title}
     </Link>
   );
@@ -190,7 +193,7 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
         </TableHeader>
         <TableBody>
           {runners.map((runner) => (
-            <TableRow key={runner.id}>
+            <TableRow key={runner.id} className="relative">
               <TableCell className="w-0 pl-4">
                 <ContainerLink id={runner.id} status={runner.state} />
               </TableCell>
@@ -217,6 +220,7 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
                   <Button
                     variant="outline"
                     size="xs"
+                    className="relative z-10"
                     aria-label="Stop container"
                     disabled={stop.isPending && stop.variables === runner.task.id}
                     onClick={() => setTarget(runner.task)}
@@ -280,7 +284,7 @@ export function EndedRunners({
           return (
             <li
               key={runner.id}
-              className="flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs"
+              className="relative flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs transition-colors hover:bg-muted/50"
             >
               <div className="grid min-w-0 flex-1">
                 {runner.task ? (
@@ -295,7 +299,7 @@ export function EndedRunners({
                   <Link
                     to={`/containers/${encodeURIComponent(runner.id)}`}
                     title={runner.id}
-                    className="hover:text-foreground hover:underline"
+                    className="hover:text-foreground hover:underline after:absolute after:inset-0"
                   >
                     Container details
                   </Link>

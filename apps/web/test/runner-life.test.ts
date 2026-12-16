@@ -26,6 +26,21 @@ describe("lifeParts", () => {
     ]);
   });
 
+  it("counts the wait before the container event as part of a single startup", () => {
+    const parts = lifeParts([step("container", 0.001), step("workspace", 78.001)], 0, 80_000);
+    expect(parts).toEqual([
+      { step: "container", from: 0, to: 78_001 },
+      { step: "workspace", from: 78_001, to: 80_000 },
+    ]);
+    const totals = stepTotals(parts, [sample(0, 10, 50), sample(1, 30, 100)]);
+    expect(totals[0]).toMatchObject({
+      label: "Starting a container",
+      ms: 78_001,
+      times: 1,
+      cpuAverage: 20,
+    });
+  });
+
   it("keeps steps begun just outside its life inside it", () => {
     const parts = lifeParts([step("implement", -5), step("publish", 120)], 0, 100_000);
     expect(parts.map((part) => [part.step, part.from / 1000, part.to / 1000])).toEqual([

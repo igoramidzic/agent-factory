@@ -15,7 +15,7 @@ export function ContainerLink({
     <Link
       to={`/containers/${local ? "local/" : ""}${encodeURIComponent(id)}`}
       title={id}
-      className="group inline-flex items-center gap-1.5 text-xs font-medium capitalize hover:underline"
+      className="group inline-flex items-center gap-1.5 text-xs font-medium capitalize hover:underline after:absolute after:inset-0"
     >
       <ContainerIcon
         className={cn(

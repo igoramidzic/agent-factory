@@ -52,6 +52,11 @@ export function lifeParts(
   let at = from;
   let step = STARTING;
   for (const next of steps) {
+    // The first container event marks startup already in progress.
+    if (step === STARTING && next.step === "container") {
+      step = next.step;
+      continue;
+    }
     const begins = Math.min(to, Math.max(from, new Date(next.at).getTime()));
     if (begins > at) parts.push({ step, from: at, to: begins });
     at = Math.max(at, begins);

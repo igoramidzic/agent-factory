@@ -75,7 +75,7 @@ export function SandboxList({
           {sandboxes.map((sandbox) => {
             const up = sandbox.status === "running";
             return (
-              <TableRow key={sandbox.id}>
+              <TableRow key={sandbox.id} className="relative">
                 <TableCell className="w-0 pl-4">
                   <ContainerLink local id={sandbox.id} status={sandbox.status} />
                 </TableCell>
@@ -84,7 +84,7 @@ export function SandboxList({
                     <div className="grid min-w-0 gap-1">
                       <Link
                         to={`/tasks/${sandbox.task.id}`}
-                        className="truncate text-xs font-medium hover:underline"
+                        className="relative z-10 w-fit max-w-full truncate text-xs font-medium hover:underline"
                       >
                         {sandbox.task.title}
                       </Link>
@@ -116,6 +116,7 @@ export function SandboxList({
                   <Button
                     variant="outline"
                     size="xs"
+                    className="relative z-10"
                     aria-label="Kill container"
                     disabled={
                       sandbox.task?.mine === false ||
