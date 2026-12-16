@@ -129,12 +129,13 @@ RUN bash -c "set -o pipefail; ${AGENT_INSTALL}" && \
     done'
 
 # Keep node_modules out of every full filesystem snapshot except the last one.
-# Source changes rerun the install, but Kaniko no longer scans the dependency
-# tree again while pushing the install layer. The services need dev dependency tsx.
+# Include the root for tsx, which starts the API, worker and runner. The web
+# build needs dev dependencies. Follow workspace dependencies and skip CLI and MCP.
 COPY --chown=node:node . .
-RUN export RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2 && \
+RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
     store="$(mktemp -d)" && \
-    pnpm install --frozen-lockfile --prod=false --network-concurrency=4 --store-dir="$store" && \
+    pnpm --filter . --filter @af/api... --filter @af/worker... --filter @af/web... \
+      install --frozen-lockfile --prod=false --network-concurrency=2 --store-dir="$store" && \
     rm -rf "$store" && \
     pnpm --filter @af/web build
 
