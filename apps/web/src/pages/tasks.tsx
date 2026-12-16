@@ -1,7 +1,7 @@
 import type { TaskDto } from "@af/core/api-contract";
 import { GitBranchIcon, GitPullRequestIcon, ListIcon, SearchIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { startTransition, useCallback, useMemo, useOptimistic } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
@@ -81,10 +81,23 @@ function Result({ task }: { task: TaskDto }) {
 }
 
 export function TasksPage() {
-  const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState("");
+  const [params, setParams] = useSearchParams();
+  const requestedFilter = params.get("filter") ?? "all";
+  const filter = Object.hasOwn(FILTERS, requestedFilter) ? requestedFilter : "all";
+  const scope = params.get("scope") === "mine" ? "mine" : "everyone";
+  // Keep the controlled input synchronous while the router transitions.
+  const [search, setSearch] = useOptimistic(params.get("q") ?? "");
   const { seesAllTasks } = useSession();
-  const [scope, setScope] = useState<"mine" | "everyone">("everyone");
+
+  function updateParam(key: "filter" | "scope" | "q", value: string) {
+    // Focus and click can both activate a tab before React commits the navigation.
+    const next = new URLSearchParams(window.location.search);
+    if ((next.get(key) ?? "") === value) return;
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: key === "q" });
+  }
+
   // What needs "you" is only ever one's own.
   const query = useAllTasks(FILTERS[filter]!.statuses, filter === "input" ? "mine" : scope);
   const navigate = useNavigate();
@@ -135,7 +148,7 @@ export function TasksPage() {
                     size="sm"
                     variant={scope === value ? "default" : "outline"}
                     aria-pressed={scope === value}
-                    onClick={() => setScope(value)}
+                    onClick={() => updateParam("scope", value === "everyone" ? "" : value)}
                   >
                     {value === "everyone" ? "Everyone" : "Mine"}
                   </Button>
@@ -149,14 +162,24 @@ export function TasksPage() {
                 placeholder="Search…"
                 className="pl-8"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  startTransition(() => {
+                    setSearch(value);
+                    updateParam("q", value);
+                  });
+                }}
               />
             </div>
           </div>
         }
       />
 
-      <Tabs value={filter} onValueChange={setFilter} className="-mt-2">
+      <Tabs
+        value={filter}
+        onValueChange={(value) => updateParam("filter", value === "all" ? "" : value)}
+        className="-mt-2"
+      >
         <TabsList variant="line" className="w-full justify-start border-b px-0">
           {Object.entries(FILTERS).map(([key, { label }]) => (
             <TabsTrigger key={key} value={key} className="flex-none px-2 first:pl-0">
