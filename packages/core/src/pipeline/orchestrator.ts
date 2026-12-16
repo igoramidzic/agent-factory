@@ -119,6 +119,7 @@ import {
   taskTitle,
 } from "./conventional";
 import { emptyTiming, parseState, type InboxThread, type PipelineState } from "./state";
+import { isBranchName, requestedBaseBranch } from "./base-branch";
 import { ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
 import { describeStats, monitorSandbox } from "./monitor";
@@ -596,6 +597,42 @@ class TaskRun {
     return "continue";
   }
 
+  private async resolveNewBranch(repo: Repo, scm: ScmProvider, hint: string | null): Promise<Step> {
+    if (!this.task.options.baseBranch) {
+      const answered = await this.deps.store.latestAnswer(this.task.id, "pr_confirmation");
+      if (answered && !this.state.consumedInputs.includes(answered.id)) {
+        this.state.consumedInputs.push(answered.id);
+        hint =
+          answered.answer.choice === "default"
+            ? (repo.defaultBranch ?? (await scm.getRepo(repo.slug)).defaultBranch)
+            : (answered.answer.text?.trim() ?? null);
+      }
+      const head = hint && isBranchName(hint) ? await scm.getBranchHead(repo.slug, hint) : null;
+      if (!head || !hint) {
+        await this.save({});
+        await this.ask("pr_confirmation", {
+          question: [
+            hint ? "I couldn't find that branch in this repository." : "",
+            scm.opensPullRequests
+              ? "Which branch should I start from and open the pull request against?"
+              : "Which branch should I start from?",
+            "Reply with the exact branch name or choose the repository default.",
+          ]
+            .filter(Boolean)
+            .join(" "),
+          options: [{ id: "default", label: "Use the repository default branch" }],
+          details: { baseBranch: hint },
+        });
+        return "wait";
+      }
+      this.state.baseBranch = hint;
+      this.state.baseSha = head;
+      await this.log(`Starting a new branch from ${hint}.`);
+    }
+    await this.save({ phase: "implement" });
+    return "continue";
+  }
+
   /**
    * Decide whether the task starts a new pull request or works on an existing
    * one: named by number (option, URL or "PR #12" in the text), or, when the
@@ -609,17 +646,21 @@ class TaskRun {
     }
     const repo = await this.repo();
     const scm = this.scm(repo);
+    const text = this.requestText();
+    if (!scm.opensPullRequests && this.task.options.pullRequest !== undefined) {
+      throw new PipelineFailure(
+        `${repo.slug} is published by pushing branches, so a task cannot target pull request #${this.task.options.pullRequest}. Submit it without a pull request number; name the branch to start from as the base branch instead.`,
+      );
+    }
+    const hint = requestedBaseBranch(text);
+    // A PR mentioned as the starting point must not be edited in place.
+    if (this.task.options.pullRequest === undefined && hint !== undefined) {
+      return this.resolveNewBranch(repo, scm, hint);
+    }
     if (!scm.opensPullRequests) {
-      // Branches only: there is no pull request to look up or to choose between.
-      if (this.task.options.pullRequest !== undefined) {
-        throw new PipelineFailure(
-          `${repo.slug} is published by pushing branches, so a task cannot target pull request #${this.task.options.pullRequest}. Submit it without a pull request number; name the branch to start from as the base branch instead.`,
-        );
-      }
       await this.save({ phase: "implement" });
       return "continue";
     }
-    const text = this.requestText();
     let number = this.task.options.pullRequest ?? findPullRequestNumber(text);
     let startNew = false;
     let note = "";

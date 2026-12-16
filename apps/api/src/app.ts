@@ -192,7 +192,7 @@ function validateAnswer(pending: InputRequest, answer: InputAnswer): string | nu
   // that names nothing usable is not rejected here: the task answers with a fresh list.
   const freeText =
     pending.kind === "pr_confirmation"
-      ? "text giving the pull request number"
+      ? "text giving the requested branch name or pull request number"
       : "text naming the TLA and repo";
   if (answer.choice !== undefined && !pending.options.some((o) => o.id === answer.choice)) {
     const ids = pending.options.map((o) => o.id).join(", ");

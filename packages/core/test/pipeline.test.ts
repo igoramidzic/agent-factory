@@ -144,6 +144,80 @@ describe("pipeline", () => {
     return task;
   }
 
+  describe("stacked changes", () => {
+    const base = "feature/Checkout";
+    beforeEach(async () => {
+      await scm.publishBranch("acme/greeter", {
+        baseSha: fixture.head,
+        branch: base,
+        message: "Add checkout",
+        changes: [
+          {
+            path: "checkout.txt",
+            kind: "upsert",
+            content: new TextEncoder().encode("checkout\n"),
+            mode: "100644",
+          },
+        ],
+      });
+    });
+
+    const receipt = () =>
+      deps((agent) =>
+        agent === "author"
+          ? [[write("receipt.txt", "receipt\n")], [submitWork("Add receipt")]]
+          : [[approve()]],
+      );
+
+    it("checks out the named branch and targets it with a new PR", async () => {
+      const task = submit(`Branch off of \`${base}\` and add a receipt.`);
+      expect(await runTask(receipt(), task.id)).toBe("completed");
+      const { input } = scm.pullRequests[0]!;
+      expect(input.base).toBe(base);
+      expect(input.head).not.toBe(base);
+      expect(await readFromFixture(fixture, input.head, "checkout.txt")).toBe("checkout");
+      expect(await readFromFixture(fixture, base, "receipt.txt")).toBeNull();
+    });
+
+    it.each(["that feature branch", "feature/missing", "main or develop"])(
+      "asks before working from %s",
+      async (source) => {
+        const task = submit(`Branch off ${source} and add a receipt`);
+        const d = receipt();
+        expect(await runTask(d, task.id)).toBe("awaiting_input");
+        expect(store.pendingInput(task.id)?.question).toContain("Which branch");
+        expect(d.models.requests).toHaveLength(0);
+        store.answer(task.id, { text: base });
+        expect(await runTask(d, task.id)).toBe("completed");
+        expect(scm.pullRequests[0]?.input.base).toBe(base);
+      },
+    );
+
+    it("waits for a choice when the starting branch and PR target disagree", async () => {
+      const task = submit(`Branch off ${base} and open a PR against main`);
+      const d = receipt();
+      expect(await runTask(d, task.id)).toBe("awaiting_input");
+      store.answer(task.id, { choice: "default" });
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(scm.pullRequests[0]?.input.base).toBe("main");
+    });
+
+    it("honors an explicit base over a prompt hint", async () => {
+      const task = submit("Branch from main", { baseBranch: base });
+      expect(await runTask(receipt(), task.id)).toBe("completed");
+      expect(scm.pullRequests[0]?.input.base).toBe(base);
+    });
+
+    it("uses the same starting point on branch-only remotes", async () => {
+      scm.opensPullRequests = false;
+      const task = submit(`Branch from ${base} and add a receipt`);
+      expect(await runTask(receipt(), task.id)).toBe("completed");
+      const result = store.tasks.get(task.id)!.result;
+      if (result?.kind !== "branch") throw new Error("Expected a branch");
+      expect(await readFromFixture(fixture, result.branch, "checkout.txt")).toBe("checkout");
+    });
+  });
+
   it("names the task before implementation finishes and keeps the publication subject separate", async () => {
     const task = submit("AIC-42: please change the greeting");
     const titles: string[] = [];

@@ -158,7 +158,9 @@ export function createTools(client: AgentFactoryClient): Tool[] {
         base_branch: z
           .string()
           .optional()
-          .describe("Branch to base the change on. Defaults to the repo's default branch."),
+          .describe(
+            "Starting branch and target for a new pull request. Set this when the user asks to branch off a named branch. Omit when unsure.",
+          ),
         max_review_rounds: z
           .number()
           .int()
