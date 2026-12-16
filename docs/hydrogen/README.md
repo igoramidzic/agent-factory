@@ -28,11 +28,15 @@ Bring the report back upstream before starting the next task.
 
 ## Agent: get the newest files first
 
-The files in `<GITLAB_FOLDER>` can be older than the task you were given. Unless you are already reading this in `<UPSTREAM_FOLDER>`, run this in `<GITLAB_FOLDER>`:
+Use **`main`** for every upstream snapshot. The company branch stays **`igor-dev`**.
+
+The files in `<GITLAB_FOLDER>` can be older than the task you were given. If you are already in a fresh upstream clone, run `git branch --show-current`. If it prints `main`, continue with the task. If older instructions cloned another branch, return to `<GITLAB_FOLDER>` first.
+
+From `<GITLAB_FOLDER>`, refresh the read-only copy:
 
 ```sh
 rm -rf ../agent-factory-upstream
-git clone --depth 1 --branch keybank <UPSTREAM_REPO_URL> ../agent-factory-upstream
+git clone --depth 1 --branch main <UPSTREAM_REPO_URL> ../agent-factory-upstream
 ```
 
 Then read `../agent-factory-upstream/docs/hydrogen/README.md` and do the task from that folder. Only that one task, and stop at the end with its report.

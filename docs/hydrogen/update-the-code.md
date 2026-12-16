@@ -26,6 +26,8 @@ git pull --ff-only origin igor-dev
 
 ## 2. Find the last snapshot
 
+Run `git -C ../agent-factory-upstream branch --show-current`. If it does not print `main`, refresh the upstream copy using [the README](README.md#agent-get-the-newest-files-first) before continuing.
+
 ```sh
 git log --grep="^Upstream snapshot" -1 --format="%H %s"
 git -C ../agent-factory-upstream rev-parse --short HEAD
