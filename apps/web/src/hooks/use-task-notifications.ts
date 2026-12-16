@@ -1,6 +1,6 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useMatch, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useRecentTasks } from "@/hooks/use-tasks";
 import {
@@ -10,6 +10,7 @@ import {
   statusSnapshot,
   taskAlerts,
   titleWithCount,
+  unreadTaskIds,
   type TaskAlert,
 } from "@/lib/notify";
 
@@ -23,7 +24,13 @@ export function useNeedsYouCount(): number {
 }
 
 function showToast(alert: TaskAlert, open: () => void) {
-  const options = { description: alert.body, action: { label: "Open", onClick: open } };
+  const options = {
+    description: alert.body,
+    duration: 5000,
+    action: { label: "Open", onClick: open },
+    // Stretch the native button's hit area across the toast, keeping one keyboard target.
+    classNames: { actionButton: "after:absolute after:inset-0 after:cursor-pointer" },
+  };
   if (alert.status === "failed") toast.error(alert.title, options);
   else if (alert.status === "awaiting_input") toast.warning(alert.title, options);
   else toast.success(alert.title, options);
@@ -51,7 +58,10 @@ function showNotification(alert: TaskAlert, open: () => void) {
  * (if they turned them on) when the window isn't in front. Keeps the count of tasks that
  * need them in the page title. Mount once, in the shell.
  */
-export function useTaskNotifications(): number {
+export function useTaskNotifications() {
+  const onList = !!useMatch("/tasks");
+  const openTaskId = useMatch("/tasks/:id")?.params.id;
+  const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const tasks = useRecentTasks();
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
@@ -64,15 +74,15 @@ export function useTaskNotifications(): number {
 
   useEffect(() => {
     const data = tasks.data;
-    if (!data) return;
-    const alerts = taskAlerts(previous.current, data);
-    previous.current = statusSnapshot(data);
+    const alerts = data ? taskAlerts(previous.current, data) : [];
+    if (data) previous.current = statusSnapshot(data);
+    setUnread((ids) => unreadTaskIds(ids, alerts, onList, openTaskId));
     for (const alert of alerts) {
       const open = () => void navigateRef.current(`/tasks/${alert.id}`);
       if (document.visibilityState === "visible") showToast(alert, open);
       if (!document.hasFocus() && notifyEnabled()) showNotification(alert, open);
     }
-  }, [tasks.data]);
+  }, [tasks.data, onList, openTaskId]);
 
   useEffect(() => {
     document.title = titleWithCount(BASE_TITLE, needsYou);
@@ -84,5 +94,5 @@ export function useTaskNotifications(): number {
     [],
   );
 
-  return needsYou;
+  return { needsYou, hasUnread: unread.size > 0 };
 }

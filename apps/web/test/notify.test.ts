@@ -6,6 +6,7 @@ import {
   statusSnapshot,
   taskAlerts,
   titleWithCount,
+  unreadTaskIds,
 } from "../src/lib/notify";
 
 type Task = Pick<TaskDto, "id" | "title" | "status" | "mine">;
@@ -95,5 +96,25 @@ describe("notificationTag", () => {
   it("is one per task", () => {
     expect(notificationTag("a")).toBe(notificationTag("a"));
     expect(notificationTag("a")).not.toBe(notificationTag("b"));
+  });
+});
+
+describe("unreadTaskIds", () => {
+  const alerts = taskAlerts(statusSnapshot([task("a", "running"), task("b", "running")]), [
+    task("a", "completed"),
+    task("b", "failed"),
+  ]);
+
+  it("keeps updates across polls until the corresponding task or list is visited", () => {
+    const unread = unreadTaskIds(new Set(), alerts, false);
+    expect([...unread]).toEqual(["a", "b"]);
+    expect(unreadTaskIds(unread, [], false, "c")).toEqual(unread);
+    expect([...unreadTaskIds(unread, [], false, "a")]).toEqual(["b"]);
+    expect(unreadTaskIds(unread, [], true).size).toBe(0);
+  });
+
+  it("only marks updates outside the current page unread", () => {
+    expect([...unreadTaskIds(new Set(), alerts, false, "b")]).toEqual(["a"]);
+    expect(unreadTaskIds(new Set(), alerts, true).size).toBe(0);
   });
 });

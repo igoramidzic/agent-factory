@@ -106,10 +106,13 @@ function UserMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Account">
-          <span className="flex size-6 items-center justify-center bg-muted text-[0.6875rem] font-semibold text-foreground">
-            {initials(user.displayName || user.email)}
-          </span>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="Account"
+          className="cursor-pointer border-input bg-card text-[0.6875rem] font-semibold hover:border-foreground/50 hover:bg-foreground/10 aria-expanded:border-foreground/50 aria-expanded:bg-foreground/10 dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
+        >
+          {initials(user.displayName || user.email)}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
@@ -133,7 +136,14 @@ function UserMenu() {
 
 export function AppShell() {
   const containers = useContainersAvailable();
-  const needsYou = useTaskNotifications();
+  const { needsYou, hasUnread } = useTaskNotifications();
+  const tasksLabel = [
+    TASKS.label,
+    hasUnread && "unread updates",
+    needsYou > 0 && `${needsYou} need${needsYou === 1 ? "s" : ""} you`,
+  ]
+    .filter(Boolean)
+    .join(", ");
   const nav = containers ? [TASKS, CONTAINERS] : [TASKS];
   return (
     <div className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]">
@@ -144,21 +154,16 @@ export function AppShell() {
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
             {nav.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                aria-label={
-                  to === "/tasks" && needsYou > 0
-                    ? `${label}, ${needsYou} need${needsYou === 1 ? "s" : ""} you`
-                    : label
-                }
-              >
+              <NavLink key={to} to={to} aria-label={to === TASKS.to ? tasksLabel : label}>
                 {({ isActive }) => (
                   <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
                     <span>
                       <Icon data-icon="inline-start" />
                       <span className={cn(containers && "hidden sm:inline")}>{label}</span>
-                      {to === "/tasks" && <NeedsYouCount count={needsYou} />}
+                      {to === TASKS.to && hasUnread && (
+                        <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
+                      )}
+                      {to === TASKS.to && <NeedsYouCount count={needsYou} />}
                     </span>
                   </Button>
                 )}

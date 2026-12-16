@@ -57,6 +57,21 @@ export function taskAlerts(
     .map(alertFor);
 }
 
+/** Visiting the list acknowledges everything. A detail page only covers its own task. */
+export function unreadTaskIds(
+  unread: ReadonlySet<string>,
+  alerts: readonly TaskAlert[],
+  onList: boolean,
+  openTaskId?: string,
+): ReadonlySet<string> {
+  if (onList) return unread.size ? new Set<string>() : unread;
+  if (!alerts.length && !(openTaskId && unread.has(openTaskId))) return unread;
+  const next = new Set(unread);
+  for (const alert of alerts) next.add(alert.id);
+  if (openTaskId) next.delete(openTaskId);
+  return next;
+}
+
 /** The page title with the count of tasks that need the person in front. */
 export function titleWithCount(base: string, count: number): string {
   return count > 0 ? `(${count}) ${base}` : base;
