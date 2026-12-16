@@ -165,26 +165,24 @@ function ToolRun({ tools, live }: { tools: ToolItem[]; live: boolean }) {
   const last = tools.at(-1)!;
   const running = live && !last.result;
   return (
-    <>
-      <Disclosure
-        className="text-xs text-muted-foreground"
-        summary={
-          <>
-            <span>
-              Ran {tools.length} tools
-              {failed > 0 && <span className="text-negative"> · {failed} failed</span>}
-            </span>
-          </>
-        }
-      >
-        <div className="grid gap-1 pt-1">
-          {tools.map((tool) => (
-            <ToolLine key={tool.seq} item={tool} />
-          ))}
-        </div>
-      </Disclosure>
-      {running && <ToolLine item={last} />}
-    </>
+    <Disclosure
+      className="text-xs text-muted-foreground"
+      summary={
+        <>
+          <span className="shrink-0">
+            Ran {tools.length} tools
+            {failed > 0 && <span className="text-negative"> · {failed} failed</span>}
+          </span>
+          {running && <span className="truncate">Running {last.name}</span>}
+        </>
+      }
+    >
+      <div className="grid gap-1 pt-1">
+        {tools.map((tool) => (
+          <ToolLine key={tool.seq} item={tool} />
+        ))}
+      </div>
+    </Disclosure>
   );
 }
 

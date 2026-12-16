@@ -94,3 +94,34 @@ it("shows each question and the selected option together in the answer card", ()
   );
   expect(html).not.toContain("Answer submitted");
 });
+
+it("keeps a live tool in the collapsed header until it finishes", () => {
+  const result = { status: "ok", failed: false, durationMs: 10, output: "done" };
+  const tool = {
+    kind: "tool",
+    role: "author",
+    at: "2026-12-01",
+    name: "shell",
+    summary: "pnpm test",
+    result,
+  } as const;
+  const previous = [
+    { ...tool, seq: 1 },
+    { ...tool, seq: 2 },
+  ];
+  const render = (live: boolean, running: boolean) =>
+    renderToStaticMarkup(
+      <Timeline
+        live={live}
+        items={[...previous, { ...tool, seq: 3, result: running ? undefined : result }]}
+      />,
+    );
+
+  const html = render(true, true);
+  expect(html).toMatch(
+    /<button[^>]*aria-expanded="false"[^>]*>.*Ran 3 tools.*Running shell.*<\/button>/,
+  );
+  expect(html).not.toContain("pnpm test");
+  expect(render(true, false)).not.toContain("Running shell");
+  expect(render(false, true)).not.toContain("Running shell");
+});
