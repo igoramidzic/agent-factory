@@ -34,10 +34,7 @@ const components: Components = {
     />
   ),
   code: ({ node: _node, className, ...props }) => (
-    <code
-      className={cn("bg-muted px-1 py-px font-mono text-[0.9em] break-words", className)}
-      {...props}
-    />
+    <code className={cn("bg-muted px-1 py-px font-mono text-[0.9em]", className)} {...props} />
   ),
   table: ({ node: _node, ...props }) => (
     <div className="overflow-x-auto">
@@ -57,7 +54,7 @@ const components: Components = {
  */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={cn("grid min-w-0 gap-2 break-words", className)}>
+    <div className={cn("grid min-w-0 gap-2 wrap-anywhere", className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>

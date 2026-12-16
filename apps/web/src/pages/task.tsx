@@ -310,7 +310,7 @@ export function TaskPage() {
         <PendingInput key={data.pendingInput.id} taskId={data.id} input={data.pendingInput} />
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid items-start gap-6 wrap-anywhere lg:grid-cols-[minmax(0,1fr)_18rem]">
         <Card className="gap-0 py-0">
           <CardHeader className="border-b py-3">
             <CardTitle className="flex items-center gap-2">
