@@ -17,9 +17,9 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 
 ## Keybank and Hydrogen
 
-- The Keybank laptop has a separate GitLab repository on `igor-dev`. Preserve company edits. On that laptop, Hydrogen compares the company source with a fresh read-only copy of upstream `main` using the [comparison guide](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.
+- The Keybank laptop has a separate GitLab repository on `igor-dev`. Preserve company edits. Before each review, Hydrogen updates local `igor-dev` from a fresh read-only copy of upstream `main` using the [snapshot guide](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.
 - Do shared work and verification upstream. Create or update a [numbered Hydrogen review](docs/hydrogen/README.md) and its index only when private code, consumers or versioned configuration could require a change that upstream cannot determine. Name the specific compatibility question. Follow the [handoff guide](docs/hydrogen/AGENTS.md).
-- Hydrogen only reads source and reports whether a company-only change is needed. Never assign implementation, testing, deployment, live checks or manual steps for Igor. If there is no company-only code question, skip the handoff.
+- After the local snapshot update, Hydrogen only reads source and reports whether a company-only change is needed. Never assign implementation, testing, deployment, live checks or manual steps for Igor. If there is no company-only code question, skip the handoff.
 - Link any relevant review in the final report and distinguish upstream results from unresolved company code questions. A change is available for comparison only after it reaches upstream `main`.
 
 ## Verification

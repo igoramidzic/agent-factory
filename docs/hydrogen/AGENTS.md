@@ -1,6 +1,6 @@
 # Hydrogen handoffs
 
-Read [README.md](README.md) first. Hydrogen's only job is to identify changes that depend on code unavailable upstream. Reviews are read-only.
+Read [README.md](README.md) first. Hydrogen first updates local `igor-dev` using the [snapshot guide](update-the-code.md). The review that follows is read-only and identifies changes that depend on code unavailable upstream.
 
 ## Writing a review upstream
 

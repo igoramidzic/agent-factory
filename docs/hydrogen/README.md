@@ -2,7 +2,15 @@
 
 Hydrogen answers one question for each assigned task. **Does the company code need a change that upstream cannot identify on its own?**
 
-Compare source files, including versioned configuration, on the company laptop. Keep both repositories unchanged. Do not run tests, builds, migrations or pipelines, deploy anything, use the live app or query running services. Do not ask Igor for inputs, approvals, manual checks or other follow-up work.
+## Update before every review
+
+**Always bring the latest upstream `main` into local `igor-dev` before starting a numbered task.** A request to do a task includes this update, even when it names only the task number.
+
+1. Follow the [snapshot update guide](update-the-code.md). Fast-forward `igor-dev` from its GitLab origin, get a fresh separate copy of upstream `main` and read the assigned task from that copy.
+2. If the upstream revision is missing from `igor-dev`, merge a local snapshot of its files while preserving company changes. Never pull upstream Git history into GitLab or connect the remotes.
+3. Verify the imported revision matches the fresh upstream revision. If the update is blocked, report **Undetermined** with the reason and stop. Do not review stale code.
+
+After the update, the review is read-only. Compare source files, including versioned configuration, on the company laptop. Do not push. Do not run tests, builds, migrations or pipelines, deploy anything, use the live app or query running services. Do not ask Igor for inputs, approvals, manual checks or other follow-up work.
 
 ## Open reviews
 
@@ -22,10 +30,10 @@ Each review is independent. Read only the assigned task and use the [source comp
 
 ## Report
 
-Give a short finding for the assigned question, then stop.
+Start with the upstream revision and whether it was imported, already current or blocked. Give a short finding for the assigned question, then stop.
 
 - **Change needed** — Identify the company component, the incompatibility in its source and the smallest change that would resolve it.
-- **No company change needed** — State which code supports that conclusion. An upstream change missing from an older snapshot alone requires no company edit.
+- **No company change needed** — State which code supports that conclusion.
 - **Undetermined** — Name the missing source or unresolved dependency and limit the conclusion accordingly. Do not turn the gap into a checklist.
 
 Keep private paths, hostnames, credentials and source excerpts on the laptop. Use component names and placeholders in the report.
