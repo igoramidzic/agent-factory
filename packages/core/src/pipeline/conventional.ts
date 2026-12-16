@@ -100,6 +100,25 @@ export function parseTitle(
   return { type, scope, subject: subject.trim() };
 }
 
+/** Display titles are sentence case, independent of commit and PR subjects. */
+export function taskTitle(text: string, ticket: string | null): string {
+  for (const line of text.split("\n")) {
+    let { subject } = parseTitle(line.trim().replace(/^#+\s+/, ""), ticket);
+    if (ticket)
+      subject = subject.replace(`[${ticket}]`, "").replace(`(${ticket})`, "").replace(ticket, "");
+    subject = subject
+      .trim()
+      .replace(/^please\s+|[.?!]+$/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!subject) continue;
+    const name = subject.charAt(0).toUpperCase() + subject.slice(1);
+    const title = ticket ? `${ticket} - ${name}` : name;
+    return title.length <= 120 ? title : `${title.slice(0, 119).trimEnd()}…`;
+  }
+  return "";
+}
+
 export function isCommitType(value: unknown): value is CommitType {
   return typeof value === "string" && (COMMIT_TYPES as readonly string[]).includes(value);
 }

@@ -141,6 +141,34 @@ describe("pipeline", () => {
     return store.addTask(user, prompt, options);
   }
 
+  it("names the task before implementation finishes and keeps the publication subject separate", async () => {
+    const task = submit("AIC-42: please change the greeting", {
+      tlaHint: "PAY",
+      repoHint: "greeter",
+    });
+    const titles: string[] = [];
+    const update = store.updateTask.bind(store);
+    store.updateTask = async (id, patch) => {
+      if (patch.title && !parseState(patch.state).author) titles.push(patch.title);
+      return update(id, patch);
+    };
+    const d = deps((agent) =>
+      agent === "author"
+        ? [
+            [
+              { text: "TASK_TITLE: feat: AIC-42 - update greeting.\nEditing." },
+              write("greet.txt", "hi\n"),
+            ],
+            [submitWork("say hi")],
+          ]
+        : [[approve()]],
+    );
+    expect(await runTask(d, task.id)).toBe("completed");
+    expect(titles).toEqual(["AIC-42 - Change the greeting", "AIC-42 - Update greeting"]);
+    expect(store.tasks.get(task.id)!.title).toBe("AIC-42 - Update greeting");
+    expect(store.eventsOf(task.id, "agent.message")[0]?.payload.text).toBe("Editing.");
+  });
+
   it("goes from an explicit request to a reviewed pull request", async () => {
     const task = submit("In PAY/greeter, change the greeting to say hi");
     const d = deps((agent) =>
@@ -1376,7 +1404,7 @@ describe("pipeline", () => {
       );
       expect(pr.body).toContain("**🤖 Could merge without a human review** · risk 🟢 Low");
       expect(pr.body).toContain("Reviewer agent: auto-approve. A one-line copy change.");
-      expect(store.tasks.get(task.id)!.title).toBe("Say hi");
+      expect(store.tasks.get(task.id)!.title).toBe("AIC-1234 - Say hi");
       const logged = store
         .eventsOf(task.id, "task.log")
         .find((event) => event.payload.kind === "approval")!;

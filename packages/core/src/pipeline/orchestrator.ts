@@ -118,6 +118,7 @@ import {
   conventionalHeader,
   findTicket,
   parseTitle,
+  taskTitle,
 } from "./conventional";
 import { emptyTiming, parseState, type InboxThread, type PipelineState } from "./state";
 import { ensureGit, resolveEnvironment } from "./environment";
@@ -295,6 +296,10 @@ class TaskRun {
   async execute(): Promise<RunOutcome> {
     try {
       await this.beginTurn();
+      if (this.needsOpeningTitle()) {
+        const title = taskTitle(this.task.prompt, this.ticket());
+        if (title && title !== this.task.title) await this.save({ title });
+      }
       for (;;) {
         this.throwIfStopped();
         await this.takeSteering();
@@ -745,6 +750,10 @@ class TaskRun {
   // implement
   // -------------------------------------------------------------------------
 
+  private needsOpeningTitle(): boolean {
+    return this.state.turn === 1 && !this.state.hasOpeningTitle && !this.state.author;
+  }
+
   private async implement(): Promise<Step> {
     const repo = await this.repo();
     const tla = await this.tla();
@@ -812,6 +821,11 @@ class TaskRun {
         threads: continued && directive.kind !== "follow_up" ? [] : threads,
       });
 
+    const system =
+      authorSystem(this.scm(repo).opensPullRequests) +
+      (this.needsOpeningTitle()
+        ? "\n\nBefore your first tool call, start your first progress message with a line of the form TASK_TITLE: Fix upload retries. Write a short imperative title for the request, under 60 characters, without a ticket, commit prefix or trailing punctuation. Continue working in the same response."
+        : "");
     const attempt = async (history: ModelMessage[], resumed = false) => {
       const unread = this.unreadSteering();
       const inbox = new AgentInbox();
@@ -822,7 +836,7 @@ class TaskRun {
           model: this.models().languageModel(
             tla.settings.authorModel ?? this.deps.config.authorModel,
           ),
-          system: authorSystem(this.scm(repo).opensPullRequests),
+          system,
           prompt: resumed
             ? buildResumePrompt({ directive, steering: unread.map((entry) => entry.text) })
             : authorPrompt(unread, history.length > 0),
@@ -875,7 +889,7 @@ class TaskRun {
           cli,
           sandbox,
           model: tla.settings.authorModel,
-          system: authorSystem(this.scm(repo).opensPullRequests),
+          system,
           prompt: authorPrompt(unread, false),
           finish: submitWork,
           normalize: normalizeAuthorSubmission,
@@ -970,7 +984,10 @@ class TaskRun {
     await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
     this.state.checkpointTurn = this.state.turn;
     // The task keeps the name it got in its first turn.
-    const title = this.state.turn === 1 ? { title: this.state.author.title } : {};
+    const title =
+      this.state.turn === 1 && !this.state.hasOpeningTitle
+        ? { title: taskTitle(this.state.author.title, this.ticket()) || this.task.title }
+        : {};
     const unchanged = this.nothingToPublish(patch);
     await this.emit("step.finished", {
       step: "implement",
@@ -2267,7 +2284,19 @@ class TaskRun {
   private async onAgentEvent(event: AgentEvent): Promise<void> {
     const role: AgentRole = event.role;
     if (event.type === "message") {
-      await this.emit("agent.message", { role, text: event.text.slice(0, 4000) });
+      let text = event.text;
+      if (role === "author" && this.needsOpeningTitle()) {
+        const opening = /^TASK_TITLE:[ \t]*([^\r\n]+)/i.exec(text);
+        if (opening) {
+          const title = taskTitle(opening[1]!, this.ticket());
+          if (title) {
+            this.state.hasOpeningTitle = true;
+            await this.save({ title });
+            text = text.slice(opening[0].length).trimStart();
+          }
+        }
+      }
+      if (text) await this.emit("agent.message", { role, text: text.slice(0, 4000) });
     } else if (event.type === "tool") {
       await this.emit("agent.tool", { role, tool: event.tool, summary: event.summary });
     } else {

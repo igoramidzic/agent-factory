@@ -551,7 +551,19 @@ describe("pipeline with an agent CLI", () => {
   it("pushes a branch where the remote has no pull requests, and keeps adding to it", async () => {
     scm.opensPullRequests = false;
     scm.reviewUrl = "https://git.example.test/acme/greeter/-/merge_requests/new?b=1";
-    await script("author-1", author("Say hi", "echo hi > greet.txt"));
+    await script(
+      "author-1",
+      author(
+        "Say hi",
+        step({
+          step_index: 0,
+          state: "DONE",
+          step_type: "agent_response",
+          text_delta: "TASK_TITLE: change greeting",
+        }),
+        "echo hi > greet.txt",
+      ),
+    );
     await script("author-2", author("Say hi there", "echo 'hi there' > greet.txt"));
     await script("reviewer", reviewer());
     const task = submit("In PAY/greeter, change the greeting to say hi");
@@ -567,7 +579,7 @@ describe("pipeline with an agent CLI", () => {
       commit: scm.published[0]!.commitSha,
       url: scm.reviewUrl,
     });
-    expect(first.title).toBe("Say hi");
+    expect(first.title).toBe("Change greeting");
     expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi");
     expect(scm.pullRequests).toHaveLength(0);
     expect(store.eventsOf(task.id, "pr.opened")).toHaveLength(0);
@@ -591,6 +603,7 @@ describe("pipeline with an agent CLI", () => {
     });
     expect(await readFromFixture(fixture, branch, "greet.txt")).toBe("hi there");
     const second = store.tasks.get(task.id)!;
+    expect(second.title).toBe("Change greeting");
     expect(second.result).toMatchObject({
       kind: "branch",
       branch,

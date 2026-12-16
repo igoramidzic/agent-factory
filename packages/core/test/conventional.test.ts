@@ -5,6 +5,7 @@ import {
   conventionalHeader,
   findTicket,
   parseTitle,
+  taskTitle,
 } from "../src/pipeline/conventional";
 
 describe("findTicket", () => {
@@ -22,6 +23,16 @@ describe("findTicket", () => {
   it("uses a configured pattern, and the default when it is broken", () => {
     expect(findTicket(["AIC-1 and #42"], "#\\d+")).toBe("#42");
     expect(findTicket(["AIC-1"], "(")).toBe("AIC-1");
+  });
+});
+
+describe("taskTitle", () => {
+  it("uses the first meaningful line and preserves acronyms", () => {
+    expect(taskTitle("AIC-42\n\n### please fix API retries.", "AIC-42")).toBe(
+      "AIC-42 - Fix API retries",
+    );
+    expect(taskTitle("fix API retries (#42)", "#42")).toBe("#42 - Fix API retries");
+    expect(taskTitle("API retries", null)).toBe("API retries");
   });
 });
 
