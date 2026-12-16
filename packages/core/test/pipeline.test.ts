@@ -1186,6 +1186,7 @@ describe("pipeline", () => {
       // Someone else's description is left alone; the update is reported in a comment.
       expect(scm.prUpdates).toHaveLength(0);
       expect(scm.comments).toHaveLength(1);
+      expect(scm.comments[0]!.body).toContain(`> ${task.prompt}`);
       expect(store.tasks.get(task.id)!.result).toMatchObject({
         kind: "pull_request",
         number: 1,

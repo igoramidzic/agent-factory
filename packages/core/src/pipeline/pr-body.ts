@@ -388,6 +388,7 @@ export function renderRequestNote(input: { requester: User; text: string; turn: 
  */
 export function renderTurnComment(input: {
   taskId: string;
+  prompt: string;
   requester: User;
   state: PipelineState;
   /** Null when the turn changed no files. */
@@ -397,14 +398,18 @@ export function renderTurnComment(input: {
   inThread?: boolean;
 }): string {
   const { state } = input;
-  const message =
-    state.followUps.find((entry) => entry.turn === state.turn)?.text ?? "(the original request)";
   const sections = [
     input.commitSha
       ? `✅ **Updated** for ${input.requester.displayName} in ${input.commitSha.slice(0, 12)}`
       : `💬 **Answered** for ${input.requester.displayName}, without changing files`,
   ];
-  if (!input.inThread) sections.push(quote(message));
+  if (!input.inThread) {
+    const message =
+      state.turn === 1
+        ? input.prompt
+        : state.followUps.find((entry) => entry.turn === state.turn)?.text;
+    if (message) sections.push(quote(message));
+  }
   sections.push(state.author?.summary.trim() || "_No summary provided._");
   const decisions = state.author?.decisions ?? [];
   if (decisions.length > 0) {

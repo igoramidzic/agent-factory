@@ -1699,6 +1699,7 @@ class TaskRun {
       const request = api && threads.request?.turn === turn ? threads.request : null;
       const body = renderTurnComment({
         taskId: this.task.id,
+        prompt: this.task.prompt,
         requester,
         state: this.state,
         commitSha: input.commitSha,
