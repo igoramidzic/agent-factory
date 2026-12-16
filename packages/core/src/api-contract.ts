@@ -136,62 +136,6 @@ export const startSuggestionRequestSchema = z.union([
 ]);
 export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
 
-export const diagnoseSuggestionSchema = z.strictObject({
-  target: z.string().trim().min(1).max(2048),
-});
-/** Only fixed outcomes, flags and counts. Never echo GitLab responses or private MR data. */
-export const suggestionDiagnosisSchema = z.object({
-  mode: z.enum(["disabled", "shared", "personal"]),
-  reason: z.enum([
-    "read_only_mode",
-    "unconfigured",
-    "no_connection",
-    "wrong_instance",
-    "invalid_target",
-    "missing_login",
-    "not_listed",
-    "outside_catalog",
-    "active_task",
-    "read_only_repo",
-    "not_writable",
-    "stale",
-    "gitlab_error",
-    "zero_count",
-    "missing_note",
-    "no_comments",
-    "system",
-    "resolved",
-    "superseded",
-    "dismissed",
-    "seen",
-    "author",
-    "factory",
-    "incomplete",
-    "later_batch",
-    "eligible",
-  ]),
-  stage: z.enum(["connection", "listing", "discussions", "project", "inspection"]).optional(),
-  status: z.number().int().optional(),
-  loginMapped: z.boolean().optional(),
-  projectAccess: z
-    .enum([
-      "not_found",
-      "archived",
-      "no_default_branch",
-      "developer_unconfirmed",
-      "direct",
-      "membership",
-    ])
-    .optional(),
-  projectRole: z
-    .enum(["none", "minimal", "guest", "planner", "reporter", "developer", "maintainer", "owner"])
-    .optional(),
-  discussions: z.number().int().optional(),
-  pending: z.number().int().optional(),
-  cached: z.boolean().optional(),
-});
-export type SuggestionDiagnosis = z.infer<typeof suggestionDiagnosisSchema>;
-
 const automationKind = z.enum(["comment", "conflict", "security"]);
 export type AutomationKind = z.infer<typeof automationKind>;
 export const automationChangeSchema = z.strictObject({
@@ -568,7 +512,6 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   GET  /me                      -> MeResponse
  *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
  *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
- *   POST /suggestions/diagnose  -> SuggestionDiagnosis  body: { target: string }
  *   GET/PUT /suggestions/automation -> SuggestionAutomation  PUT body: AutomationChange
  *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
  *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
@@ -621,7 +564,6 @@ export const ROUTES = {
   me: "/me",
   catalog: "/catalog",
   suggestions: "/suggestions",
-  diagnoseSuggestion: "/suggestions/diagnose",
   suggestionAutomation: "/suggestions/automation",
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",

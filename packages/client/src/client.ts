@@ -7,8 +7,6 @@ import {
   errorResponseSchema,
   eventSchema,
   eventsResponseSchema,
-  suggestionDiagnosisSchema,
-  type SuggestionDiagnosis,
   suggestionAutomationSchema,
   type SuggestionAutomation,
   type AutomationChange,
@@ -87,7 +85,6 @@ export interface StreamOptions {
 export interface AgentFactoryClient {
   me(): Promise<MeResponse>;
   catalog(): Promise<CatalogResponse>;
-  diagnoseSuggestion(target: string): Promise<SuggestionDiagnosis>;
   suggestionAutomation(): Promise<SuggestionAutomation>;
   setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
   listSuggestions(): Promise<ListSuggestionsResponse>;
@@ -277,8 +274,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   return {
     me: () => request("GET", ROUTES.me, meResponseSchema),
     catalog: () => request("GET", ROUTES.catalog, catalogResponseSchema),
-    diagnoseSuggestion: (target) =>
-      request("POST", ROUTES.diagnoseSuggestion, suggestionDiagnosisSchema, { body: { target } }),
     suggestionAutomation: () =>
       request("GET", ROUTES.suggestionAutomation, suggestionAutomationSchema),
     setSuggestionAutomation: (body) =>

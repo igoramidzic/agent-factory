@@ -185,7 +185,6 @@ const app = await buildApp({
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),
   ...(suggestions && { suggestions }),
-  gitlabReadOnly: env.AF_SCM_GITLAB_MODE === "read-only",
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),

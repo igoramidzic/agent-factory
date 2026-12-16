@@ -357,8 +357,6 @@ While Tasks is visible, the app refreshes suggestions every two minutes regardle
 
 With local auth or a personal GitLab connection, the app can add a writable project to your workspace when you start the task. With a shared factory token, suggestions use your authorized catalog repositories and match either your configured `scm.gitlab` login or merge requests the factory opened for your tasks. A shared task list keeps suggestions and dismissals private to each requester.
 
-Missing feedback? [Diagnose a missing MR comment](docs/mr-suggestion-diagnostics.md) using a comment link, even with automatic tasks turned off.
-
 **Mine** shows tasks waiting for input, active work and recent results together. When sharing is enabled, **Everyone else** appears below it if there are tasks to show. Each list expands independently. Open a task to read its request and activity, answer questions, send follow-ups or cancel an active run. Your profile menu contains **Notifications** and **Theme**.
 
 Where containers are available, open one from **Containers** or **Task details** to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.

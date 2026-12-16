@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
-import { DiagnosisResult } from "../src/components/suggestion-diagnostics";
 import { AppShell } from "../src/components/app-shell";
 import { useDismissSuggestion, useStartSuggestion } from "../src/hooks/use-suggestions";
 import { isActive } from "../src/lib/task-list";
@@ -436,43 +435,4 @@ it("distinguishes task creation from the latest follow-up without guessing older
   expect(html.match(/Manual/g)).toHaveLength(2);
   expect(html).toContain("Automatic follow-up");
   expect(html).toContain("Manual follow-up");
-});
-
-it("explains shared account mappings and diagnostic limits without requiring suggestions", () => {
-  const missing = renderToStaticMarkup(
-    <DiagnosisResult report={{ mode: "shared", reason: "missing_login", loginMapped: false }} />,
-  );
-  expect(missing).toContain("scm.gitlab");
-  expect(missing).toContain("Copy diagnostics");
-  const capped = renderToStaticMarkup(
-    <DiagnosisResult
-      report={{
-        mode: "personal",
-        reason: "missing_note",
-        discussions: 200,
-        pending: 1,
-        cached: true,
-      }}
-    />,
-  );
-  expect(capped).toContain("200-item limit");
-  expect(capped).toContain("cached comment preview");
-});
-
-it("distinguishes a membership issue from missing comments", () => {
-  const html = renderToStaticMarkup(
-    <DiagnosisResult
-      report={{
-        mode: "personal",
-        reason: "not_writable",
-        discussions: 4,
-        pending: 2,
-        projectAccess: "developer_unconfirmed",
-        projectRole: "reporter",
-      }}
-    />,
-  );
-  expect(html).toContain("did not confirm Developer access");
-  expect(html).toContain("Project role · reporter");
-  expect(html).not.toContain("archived");
 });

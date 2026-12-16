@@ -418,7 +418,6 @@ describe("the GitLab directory", () => {
     expect(await gitlab.getProject("team/sub/api", { verifyDeveloper: true })).toMatchObject({
       role: "developer",
       canPush: true,
-      viaMembership: true,
     });
     expect(seen).toHaveLength(2);
     expect(Object.fromEntries(new URL(seen[1]!, gitlab.url).searchParams)).toEqual({

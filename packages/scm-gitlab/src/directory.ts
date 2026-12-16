@@ -36,8 +36,6 @@ export interface GitLabProject {
   role: GitLabRole;
   /** Developer or higher: may push branches and open merge requests. */
   canPush: boolean;
-  /** The filtered membership query confirmed a grant absent from the project permissions. */
-  viaMembership?: boolean;
   archived: boolean;
 }
 
@@ -215,7 +213,7 @@ export function createGitLabDirectory(
         )
       )
         return project;
-      return { ...project, role: "developer", canPush: true, viaMembership: true };
+      return { ...project, role: "developer", canPush: true };
     },
   };
 }

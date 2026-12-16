@@ -179,16 +179,3 @@ export function useSuggestionAutomation() {
   });
   return { query, change };
 }
-
-export function useDiagnoseSuggestion() {
-  const { client, user } = useSession();
-  const cache = useQueryClient();
-  return useMutation({
-    gcTime: 0,
-    mutationFn: (target: string) => client.diagnoseSuggestion(target),
-    onSuccess: (report) => {
-      if (report.reason === "eligible")
-        void cache.invalidateQueries({ queryKey: suggestionsKey(user.id) });
-    },
-  });
-}
