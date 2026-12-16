@@ -81,6 +81,8 @@ export interface AppOptions {
    * picking projects from that. Absent: those routes answer 404.
    */
   gitlab?: GitLabConnect;
+  /** Instance used for project links, independent of the viewer's connection. */
+  gitlabUrl?: string;
   /** Signing in with a GitLab access token of one's own. */
   gitlabSignIn?: GitLabSignIn;
   /** Sign-in with a company identity provider: see AF_OIDC_ISSUER. */
@@ -323,7 +325,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const detail = async (task: Task, request: FastifyRequest): Promise<TaskDetailDto> => {
     const pending = task.status === "awaiting_input" ? await store.getPendingInput(task.id) : null;
     return {
-      ...(await toTaskDto(task, new NameLookup(store), principalOf(request).userId)),
+      ...(await toTaskDto(
+        task,
+        new NameLookup(store),
+        principalOf(request).userId,
+        options.gitlabUrl,
+      )),
       pendingInput: pending ? toInputDto(pending) : null,
     };
   };
@@ -429,7 +436,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
         const names = new NameLookup(store);
         return {
-          tasks: await Promise.all(tasks.map((task) => toTaskDto(task, names, principal.userId))),
+          tasks: await Promise.all(
+            tasks.map((task) => toTaskDto(task, names, principal.userId, options.gitlabUrl)),
+          ),
         };
       });
 

@@ -2,6 +2,7 @@ import type { InputRequestDto, ReplyRequest } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleHelpIcon, LoaderIcon } from "lucide-react";
 import { useState } from "react";
+import { AgentLabel } from "@/components/agents";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -88,13 +89,17 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
                   </p>
                   <dl className="m-0 grid gap-3 sm:grid-cols-2">
                     <div className="grid gap-1">
-                      <dt className="text-muted-foreground">Reviewer</dt>
+                      <dt className="text-muted-foreground">
+                        <AgentLabel role="reviewer" />
+                      </dt>
                       <dd className="m-0">
                         <Markdown text={d.reviewerPosition} />
                       </dd>
                     </div>
                     <div className="grid gap-1">
-                      <dt className="text-muted-foreground">Author</dt>
+                      <dt className="text-muted-foreground">
+                        <AgentLabel role="author" />
+                      </dt>
                       <dd className="m-0">
                         <Markdown text={d.authorPosition} />
                       </dd>
@@ -170,7 +175,9 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
             rows={1}
             className="min-h-8"
             placeholder={
-              input.kind === "escalation" ? "Or tell the author what to do…" : "Or write an answer…"
+              input.kind === "escalation"
+                ? "Or give the coding agent instructions…"
+                : "Or write an answer…"
             }
             value={text}
             onChange={(event) => setText(event.target.value)}

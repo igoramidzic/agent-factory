@@ -109,6 +109,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       store: db.store,
       auth: createTokenAuth(db.store),
       pingIntervalMs: 200,
+      gitlabUrl: "https://gitlab.example.test/code/",
       sandboxes: {
         runtime: "podman",
         provider: {
@@ -292,6 +293,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       tla: "PAY",
       repo: "ledger",
       repoSlug: "acme/ledger",
+      repoUrl: "https://gitlab.example.test/code/acme/ledger",
     });
   });
 

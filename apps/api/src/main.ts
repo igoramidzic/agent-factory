@@ -133,6 +133,7 @@ if (env.AF_RUNNER_API) {
 }
 
 const app = await buildApp({
+  gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
   maxActiveTasks: env.AF_USER_MAX_ACTIVE_TASKS,

@@ -27,7 +27,6 @@ describe("summarize", () => {
       running: true,
     });
     expect(activity.toolCalls).toBe(1);
-    expect(activity.callsBy.author).toBe(1);
   });
 
   it("checks the repository without assigning an agent", () => {
@@ -106,6 +105,18 @@ describe("summarize", () => {
 });
 
 describe("buildTimeline", () => {
+  it("shows the selected project path instead of a private workspace key", () => {
+    expect(
+      buildTimeline([
+        event("repo.resolved", {
+          tla: "gitlab-12345678",
+          repo: "tools",
+          slug: "team/subgroup/tools",
+        }),
+      ]),
+    ).toMatchObject([{ kind: "repo", target: "team/subgroup/tools" }]);
+  });
+
   it("shows a completion reason once and keeps a separate patch explanation", () => {
     const summary = "**Done**";
     const items = buildTimeline([

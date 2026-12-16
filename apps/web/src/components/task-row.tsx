@@ -2,11 +2,12 @@ import type { TaskDto } from "@af/core/api-contract";
 import { GitBranchIcon, GitPullRequestIcon, MemoryStickIcon } from "lucide-react";
 import { Link } from "react-router";
 import { Pipeline } from "@/components/pipeline";
+import { RepositoryLink } from "@/components/repository-link";
 import { StatusBadge } from "@/components/status-badge";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { useTaskEvents } from "@/hooks/use-task-events";
-import { formatAge, formatDuration, taskElapsedMs, taskTarget } from "@/lib/format";
+import { formatAge, formatDuration, taskElapsedMs, taskRepoUrl, taskTarget } from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
@@ -99,7 +100,7 @@ function Row({
             {!task.mine && (
               <span className="truncate">{task.requester?.displayName ?? "Someone"}</span>
             )}
-            {target && <span className="truncate">{target}</span>}
+            {target && <RepositoryLink label={target} url={taskRepoUrl(task)} compact />}
             <Result task={task} />
           </div>
         </div>

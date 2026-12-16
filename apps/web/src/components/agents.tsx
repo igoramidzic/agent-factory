@@ -1,10 +1,10 @@
-import { PencilLineIcon, ScanSearchIcon, type LucideIcon } from "lucide-react";
-import { AGENT_ROLES, type Activity, type AgentRole } from "@/lib/activity";
+import { CodeXmlIcon, ScanSearchIcon, type LucideIcon } from "lucide-react";
+import type { AgentRole } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 
-export const AGENTS: Record<AgentRole, { label: string; does: string; icon: LucideIcon }> = {
-  author: { label: "Author", does: "Writes the change", icon: PencilLineIcon },
-  reviewer: { label: "Reviewer", does: "Challenges the change", icon: ScanSearchIcon },
+const AGENTS: Record<AgentRole, { label: string; icon: LucideIcon }> = {
+  author: { label: "Coding agent", icon: CodeXmlIcon },
+  reviewer: { label: "Review agent", icon: ScanSearchIcon },
 };
 
 export function AgentLabel({
@@ -21,40 +21,5 @@ export function AgentLabel({
       <Icon className="size-3.5" />
       {label}
     </span>
-  );
-}
-
-/** The agents of a task, one a row, with the one at work lit. */
-export function AgentRoster({ activity, working }: { activity: Activity; working: boolean }) {
-  return (
-    <ul className="grid gap-2">
-      {AGENT_ROLES.map((role) => {
-        const { label, does, icon: Icon } = AGENTS[role];
-        const active = working && activity.agent === role;
-        const calls = activity.callsBy[role];
-        return (
-          <li key={role} className="flex items-center gap-2.5 text-xs" title={does}>
-            <Icon
-              className={cn("size-4 shrink-0", active ? "text-info" : "text-muted-foreground")}
-            />
-            <span className={cn("font-medium", !active && calls === 0 && "text-muted-foreground")}>
-              {label}
-            </span>
-            <span className="ml-auto flex items-center gap-1.5 text-muted-foreground tabular-nums">
-              {active ? (
-                <>
-                  <span className="size-1.5 animate-pulse bg-info" />
-                  <span className="text-info">Working</span>
-                </>
-              ) : calls > 0 ? (
-                `${calls} ${calls === 1 ? "call" : "calls"}`
-              ) : (
-                "—"
-              )}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
   );
 }

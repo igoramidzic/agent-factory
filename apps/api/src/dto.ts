@@ -4,17 +4,41 @@ import {
   type InputRequest,
   type InputRequestDto,
   type PipelineStore,
+  type Repo,
   type Task,
   type TaskDto,
   type TaskEvent,
 } from "@af/core";
+import { projectPath } from "@af/scm-gitlab";
+
+/** A missing or malformed remote must never prevent reading task history. */
+export function repositoryUrl(
+  repo: Pick<Repo, "slug" | "scmProvider">,
+  gitlabUrl?: string,
+): string | null {
+  try {
+    let url: URL;
+    if (repo.scmProvider === "gitlab" && gitlabUrl) {
+      url = new URL(gitlabUrl);
+      const parts = projectPath(repo.slug, gitlabUrl).split("/");
+      if (parts.some((part) => part === "." || part === "..")) return null;
+      url.pathname = [url.pathname.replace(/\/+$/, ""), ...parts.map(encodeURIComponent)].join("/");
+    } else if (repo.scmProvider === "git" && /^https?:\/\//i.test(repo.slug)) {
+      url = new URL(repo.slug);
+      url.pathname = url.pathname.replace(/\.git\/?$/, "");
+    } else {
+      return null;
+    }
+    if (!["https:", "http:"].includes(url.protocol)) return null;
+    return url.origin + url.pathname;
+  } catch {
+    return null;
+  }
+}
 
 /** Resolves TLA and repo names for tasks, remembering each lookup for one request. */
 export class NameLookup {
-  private readonly repos = new Map<
-    string,
-    Promise<{ name: string; slug: string; tla: string } | null>
-  >();
+  private readonly repos = new Map<string, Promise<Repo | null>>();
   private readonly tlas = new Map<string, Promise<string | null>>();
 
   private readonly people = new Map<string, Promise<{ displayName: string } | null>>();
@@ -35,9 +59,7 @@ export class NameLookup {
   repo(id: string) {
     let found = this.repos.get(id);
     if (!found) {
-      found = this.store
-        .getRepo(id)
-        .then((repo) => (repo ? { name: repo.name, slug: repo.slug, tla: repo.tlaKey } : null));
+      found = this.store.getRepo(id);
       this.repos.set(id, found);
     }
     return found;
@@ -62,9 +84,14 @@ function progress(state: unknown): { reviewRounds: number; turns: number } {
 }
 
 /** `viewerId`: who is looking, which decides whether it is theirs. */
-export async function toTaskDto(task: Task, names: NameLookup, viewerId: string): Promise<TaskDto> {
+export async function toTaskDto(
+  task: Task,
+  names: NameLookup,
+  viewerId: string,
+  gitlabUrl?: string,
+): Promise<TaskDto> {
   const repo = task.repoId ? await names.repo(task.repoId) : null;
-  const tla = repo?.tla ?? (task.tlaId ? await names.tla(task.tlaId) : null);
+  const tla = repo?.tlaKey ?? (task.tlaId ? await names.tla(task.tlaId) : null);
   return {
     id: task.id,
     requester: await names.person(task.requesterId),
@@ -76,6 +103,7 @@ export async function toTaskDto(task: Task, names: NameLookup, viewerId: string)
     tla,
     repo: repo?.name ?? null,
     repoSlug: repo?.slug ?? null,
+    repoUrl: repo ? repositoryUrl(repo, gitlabUrl) : null,
     result: task.result,
     error: task.error,
     ...progress(task.state),

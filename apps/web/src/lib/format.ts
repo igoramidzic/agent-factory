@@ -1,6 +1,23 @@
 import type { TaskDto } from "@af/core/api-contract";
 
-export function taskTarget(task: Pick<TaskDto, "tla" | "repo">): string | null {
+/** Plain Git catalogs can supply an HTTPS clone URL instead of a project path. */
+function webRemote(slug: string | null): URL | null {
+  if (!slug || !/^https?:\/\//i.test(slug) || !URL.canParse(slug)) return null;
+  const url = new URL(slug);
+  url.pathname = url.pathname.replace(/\.git\/?$/, "");
+  return url;
+}
+
+export function taskRepoUrl(task: Pick<TaskDto, "repoUrl" | "repoSlug">): string | null {
+  if (task.repoUrl !== undefined) return task.repoUrl;
+  const remote = webRemote(task.repoSlug);
+  return remote ? remote.origin + remote.pathname : null;
+}
+
+export function taskTarget(task: Pick<TaskDto, "tla" | "repo" | "repoSlug">): string | null {
+  const path = webRemote(task.repoSlug)?.pathname.slice(1);
+  if (path) return path;
+  if (task.repoSlug && !/^(?:[a-z]+:|[^/]+@|[~./])/i.test(task.repoSlug)) return task.repoSlug;
   if (task.tla && task.repo) return `${task.tla}/${task.repo}`;
   return task.repo ?? task.tla;
 }

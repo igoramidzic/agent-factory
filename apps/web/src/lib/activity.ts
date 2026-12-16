@@ -4,6 +4,8 @@
  */
 import type { EventDto } from "@af/core/api-contract";
 
+import { taskTarget } from "./format";
+
 type Payload = Record<string, unknown>;
 
 export type AgentRole = "author" | "reviewer";
@@ -154,8 +156,6 @@ export interface Activity {
   tool:
     { role: AgentRole | undefined; name: string; summary: string; running: boolean } | undefined;
   toolCalls: number;
-  /** Tool calls per agent, so the floor can show who has done the work. */
-  callsBy: Record<AgentRole, number>;
   checks: CheckResult[];
   rounds: ReviewRound[];
   reviewRound: { round: number | undefined; maxRounds: number | undefined } | undefined;
@@ -171,7 +171,6 @@ export function emptyActivity(): Activity {
     lastMessage: undefined,
     tool: undefined,
     toolCalls: 0,
-    callsBy: { author: 0, reviewer: 0 },
     checks: [],
     rounds: [],
     reviewRound: undefined,
@@ -220,7 +219,6 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
           running: true,
         };
         next.toolCalls = previous.toolCalls + 1;
-        if (role) next.callsBy = { ...previous.callsBy, [role]: previous.callsBy[role] + 1 };
       }
       break;
     }
@@ -372,11 +370,16 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         break;
       case "repo.resolved": {
         const tla = str(p, "tla", "tlaKey");
-        const repo = str(p, "repo", "repoName", "slug");
+        const repo = str(p, "repo", "repoName");
         items.push({
           ...base,
           kind: "repo",
-          target: tla && repo ? `${tla}/${repo}` : (repo ?? tla ?? "repository"),
+          target:
+            taskTarget({
+              tla: tla ?? null,
+              repo: repo ?? null,
+              repoSlug: str(p, "slug", "repoSlug") ?? null,
+            }) ?? "repository",
           reason: str(p, "reason"),
         });
         break;

@@ -1,25 +1,14 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeftIcon,
-  ArrowUpIcon,
-  CopyIcon,
-  EllipsisIcon,
-  GitPullRequestIcon,
-  LoaderIcon,
-  SquareIcon,
-  Trash2Icon,
-  UserIcon,
-} from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowLeftIcon, ArrowUpIcon, LoaderIcon, UserIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
-import { AgentRoster } from "@/components/agents";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput } from "@/components/pending-input";
-import { Pipeline } from "@/components/pipeline";
-import { StatusBadge } from "@/components/status-badge";
+import { RepositoryLink } from "@/components/repository-link";
+import { TaskSummary } from "@/components/task-summary";
 import { TaskContainers } from "@/components/task-containers";
 import { Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -34,14 +23,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
@@ -49,39 +30,9 @@ import { useTaskStep } from "@/hooks/use-runners";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { buildTimeline } from "@/lib/activity";
-import { isStarting, nowDoing } from "@/lib/steps";
-import { errorMessage, formatAge, formatDuration, taskElapsedMs, taskTarget } from "@/lib/format";
+import { errorMessage, taskRepoUrl, taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
-
-function Fact({
-  label,
-  wrap = false,
-  children,
-}: {
-  label: string;
-  /** For a value to be read whole, like a branch name: break it rather than cut it. */
-  wrap?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex justify-between gap-4">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className={cn("m-0 min-w-0 text-right tabular-nums", wrap ? "break-all" : "truncate")}>
-        {children}
-      </dd>
-    </div>
-  );
-}
-
-function SideSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="grid grid-cols-1 gap-2.5 px-(--card-spacing)">
-      <h2 className="text-xs font-medium text-muted-foreground">{title}</h2>
-      {children}
-    </section>
-  );
-}
 
 /** The request as asked: a few lines, the rest a click away. */
 function Request({ text }: { text: string }) {
@@ -194,9 +145,6 @@ function TaskDetail({ id }: { id: string }) {
   if (!task.data) return null;
 
   const data = task.data;
-  const elapsed = taskElapsedMs(data, now);
-  const result = data.result;
-  const working = data.status === "running";
   const waiting = data.status === "awaiting_input";
   const target = taskTarget(data);
   const { mine } = data;
@@ -219,77 +167,15 @@ function TaskDetail({ id }: { id: string }) {
             <ArrowLeftIcon data-icon="inline-start" /> Tasks
           </Link>
         </Button>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="grid min-w-0 gap-2">
-            <h1 className="text-xl leading-snug font-semibold tracking-tight wrap-anywhere">
-              {data.title}
-            </h1>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <StatusBadge
-                mine={mine}
-                status={data.status}
-                starting={feed.loading || isStarting(data, step)}
-              />
-              {target && <span>{target}</span>}
-              {!mine && <span>Asked by {requester}</span>}
-              {elapsed !== null && (
-                <span className="font-mono tabular-nums">{formatDuration(elapsed)}</span>
-              )}
-            </div>
+        <h1 className="text-xl leading-snug font-semibold tracking-tight wrap-anywhere">
+          {data.title}
+        </h1>
+        {(target || !mine) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
+            {target && <RepositoryLink label={target} url={taskRepoUrl(data)} />}
+            {!mine && <span>Asked by {requester}</span>}
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {result?.kind === "pull_request" && (
-              <Button asChild size="sm">
-                <a href={result.url} target="_blank" rel="noreferrer">
-                  <GitPullRequestIcon data-icon="inline-start" /> View merge request !
-                  {result.number}
-                </a>
-              </Button>
-            )}
-            {result?.kind === "branch" && result.url && (
-              <Button asChild size="sm">
-                <a href={result.url} target="_blank" rel="noreferrer">
-                  <GitPullRequestIcon data-icon="inline-start" /> Open merge request
-                </a>
-              </Button>
-            )}
-            {mine && isActive(data) && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={cancel.isPending}
-                onClick={() => cancel.mutate()}
-              >
-                <SquareIcon data-icon="inline-start" /> Cancel
-              </Button>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon-sm" aria-label="More">
-                  <EllipsisIcon />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuItem
-                  onSelect={() => {
-                    void navigator.clipboard?.writeText(data.id);
-                    toast.success("Task ID copied");
-                  }}
-                >
-                  <CopyIcon /> Copy ID
-                </DropdownMenuItem>
-                {mine && !working && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
-                      <Trash2Icon /> Delete
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
+        )}
       </div>
 
       <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -297,7 +183,8 @@ function TaskDetail({ id }: { id: string }) {
           <DialogHeader>
             <DialogTitle>Delete this task?</DialogTitle>
             <DialogDescription>
-              Its history goes for good. Any merge request stays.
+              This permanently deletes the task and its history. Any published branch or pull
+              request stays in the repository.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -314,13 +201,6 @@ function TaskDetail({ id }: { id: string }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <div className="grid max-w-xl gap-2">
-        <Pipeline task={data} step={step} />
-        {!feed.loading && (data.status === "queued" || working) && (
-          <p className="text-xs text-muted-foreground">{nowDoing(data, step)}</p>
-        )}
-      </div>
 
       {data.error && (
         <Alert variant="destructive">
@@ -341,7 +221,26 @@ function TaskDetail({ id }: { id: string }) {
         <PendingInput key={data.pendingInput.id} taskId={data.id} input={data.pendingInput} />
       )}
 
-      <div className="grid items-start gap-6 wrap-anywhere lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="grid grid-cols-1 items-start gap-6 wrap-anywhere lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <TaskSummary
+          task={data}
+          now={now}
+          step={step}
+          activity={feed.activity}
+          loading={feed.loading}
+          cancelling={cancel.isPending}
+          onCancel={() => cancel.mutate()}
+          onDelete={() => setConfirmDelete(true)}
+        >
+          <TaskContainers taskId={data.id} now={now}>
+            {(list) => (
+              <CardContent className="grid gap-2 py-4">
+                <h2 className="font-medium text-muted-foreground">Containers</h2>
+                {list}
+              </CardContent>
+            )}
+          </TaskContainers>
+        </TaskSummary>
         <Card className="gap-0 py-0">
           <CardHeader className="border-b py-3">
             <CardTitle className="flex items-center gap-2">
@@ -428,44 +327,6 @@ function TaskDetail({ id }: { id: string }) {
               You can follow this task. Only {requester} can steer it.
             </p>
           )}
-        </Card>
-
-        <Card className="lg:sticky lg:top-[calc(3rem+1.5rem)] lg:max-h-[calc(100svh-6rem)] lg:overflow-y-auto">
-          <SideSection title="Agents">
-            <AgentRoster activity={feed.activity} working={working} />
-          </SideSection>
-          <TaskContainers taskId={data.id} now={now}>
-            {(list) => (
-              <>
-                <Separator />
-                <SideSection title="Containers">{list}</SideSection>
-              </>
-            )}
-          </TaskContainers>
-          <Separator />
-          <SideSection title="Details">
-            <dl className="m-0 grid grid-cols-1 gap-1.5 text-xs">
-              <Fact label="Created">{formatAge(data.createdAt, now)}</Fact>
-              {data.reviewRounds > 0 && <Fact label="Review rounds">{data.reviewRounds}</Fact>}
-              {data.turns > 1 && <Fact label="Turns">{data.turns}</Fact>}
-              <Fact label="Tool calls">{feed.activity.toolCalls}</Fact>
-              {(result?.kind === "pull_request" || result?.kind === "branch") && (
-                <Fact label="Branch" wrap={result.kind === "branch"}>
-                  <span className={cn("font-mono", result.kind === "branch" && "select-all")}>
-                    {result.branch}
-                  </span>
-                </Fact>
-              )}
-              {result?.kind === "branch" && result.commit && (
-                <Fact label="Commit">
-                  <span className="font-mono">{result.commit.slice(0, 12)}</span>
-                </Fact>
-              )}
-              {(result?.kind === "patch" || result?.kind === "no_changes") && (
-                <Fact label="Result">{result.kind === "patch" ? "Patch only" : "No changes"}</Fact>
-              )}
-            </dl>
-          </SideSection>
         </Card>
       </div>
     </Page>

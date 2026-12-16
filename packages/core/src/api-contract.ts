@@ -74,6 +74,8 @@ export const taskSchema = z.object({
   tla: z.string().nullable(),
   repo: z.string().nullable(),
   repoSlug: z.string().nullable(),
+  /** Browser link when available. Older servers omit it. */
+  repoUrl: z.string().url().nullable().optional(),
   result: taskResultSchema.nullable(),
   error: z.string().nullable(),
   reviewRounds: z.number(),
