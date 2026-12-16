@@ -124,7 +124,12 @@ COPY --chown=node:node packages/scm-gitlab/package.json packages/scm-gitlab/
 COPY --chown=node:node packages/sandbox-docker/package.json packages/sandbox-docker/
 COPY --chown=node:node packages/sandbox-process/package.json packages/sandbox-process/
 # tsx is a dev dependency, and it is what runs the services.
-RUN pnpm install --frozen-lockfile --prod=false
+# pnpm and Kaniko share the build container's memory. Bound the installer
+# workers and discard its download store before Kaniko snapshots this layer.
+RUN store="$(mktemp -d)" && \
+    RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2 \
+      pnpm install --frozen-lockfile --prod=false --network-concurrency=4 --store-dir="$store" && \
+    rm -rf "$store"
 
 # SITE 3: the agent CLI that does the coding, installed for the user above. The
 # default is the Antigravity CLI's own installer; give another command where that
@@ -145,7 +150,7 @@ RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
     done'
 
 COPY --chown=node:node . .
-RUN pnpm --filter @af/web build
+RUN RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2 pnpm --filter @af/web build
 
 # How this container runs the factory. Every one of these can be set again by the
 # platform; secrets (DATABASE_URL, GITLAB_TOKEN, AF_BOOTSTRAP_TOKEN) come only from there.
