@@ -59,6 +59,8 @@ export interface StreamTuning {
 export interface ListTasksOptions {
   /** In shared views, `everyone` includes the viewer and `others` excludes them. */
   scope?: "mine" | "everyone" | "others" | undefined;
+  /** Supplement the unfiltered first page with older active tasks. */
+  includeActive?: boolean;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
@@ -291,6 +293,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           limit: opts.limit,
           before: opts.before,
           scope: opts.scope,
+          includeActive: opts.includeActive ? "true" : undefined,
         },
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),

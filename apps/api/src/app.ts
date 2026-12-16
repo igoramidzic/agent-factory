@@ -475,18 +475,30 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           }
         }
         if (query.scope === "others" && !options.tasksVisibleToEveryone) return { tasks: [] };
+        const scope = options.tasksVisibleToEveryone ? query.scope : "mine";
         const tasks = await store.listTasksForUser(principal.userId, {
           limit: query.limit,
-          scope: options.tasksVisibleToEveryone ? query.scope : "mine",
+          scope,
           ...(statuses && { statuses }),
           ...(before && { before }),
         });
         const names = new NameLookup(store);
-        return {
-          tasks: await Promise.all(
-            tasks.map((task) => toTaskDto(task, names, principal.userId, options.gitlabUrl)),
-          ),
-        };
+        const project = (task: (typeof tasks)[number]) =>
+          toTaskDto(task, names, principal.userId, options.gitlabUrl);
+        const last = tasks.at(-1);
+        if (query.includeActive && !statuses && !before && last && tasks.length === query.limit) {
+          const older = await store.listTasksForUser(principal.userId, {
+            scope,
+            before: last.createdAt,
+            limit: query.limit,
+            statuses: ["queued", "running", "awaiting_input"],
+          });
+          return {
+            tasks: await Promise.all(tasks.map(project)),
+            olderActive: await Promise.all(older.map(project)),
+          };
+        }
+        return { tasks: await Promise.all(tasks.map(project)) };
       });
 
       api.get("/tasks/:id", async (request) => detail(await visibleTask(request), request));

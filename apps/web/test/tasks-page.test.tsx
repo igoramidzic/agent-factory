@@ -6,7 +6,8 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { useDismissSuggestion, useStartSuggestion } from "../src/hooks/use-suggestions";
-import { isActive } from "../src/lib/task-list";
+
+import { persistSuggestions, clearSuggestions, readSuggestions } from "../src/lib/suggestion-cache";
 import { ContainersPage } from "../src/pages/containers";
 import { TasksPage } from "../src/pages/tasks";
 
@@ -77,13 +78,7 @@ function task(id: string, status: TaskDto["status"]): TaskDto {
 }
 
 function seedTasks(scope: "mine" | "others", tasks: TaskDto[]) {
-  for (const active of [true, false]) {
-    const statuses = active ? "queued,running,awaiting_input" : "completed,failed,cancelled";
-    query.setQueryData(["tasks", "all", scope, statuses], {
-      pages: [{ tasks: tasks.filter((entry) => isActive(entry) === active) }],
-      pageParams: [""],
-    });
-  }
+  query.setQueryData(["tasks", "all", scope], { pages: [{ tasks }], pageParams: [""] });
 }
 
 const mergeRequest = {
@@ -435,4 +430,51 @@ it("distinguishes task creation from the latest follow-up without guessing older
   expect(html.match(/Manual/g)).toHaveLength(2);
   expect(html).toContain("Automatic follow-up");
   expect(html).toContain("Manual follow-up");
+});
+
+it("shares one personal list across the shell, composer and history and includes older active work", () => {
+  query.setQueryData(["tasks", "all", "mine"], {
+    pages: [
+      { tasks: [task("Fresh", "completed")], olderActive: [task("Older", "awaiting_input")] },
+    ],
+    pageParams: [""],
+  });
+  expect(render()).toMatch(/aria-labelledby="mine".*Older.*Fresh/);
+  expect(
+    query
+      .getQueryCache()
+      .findAll({ queryKey: ["tasks"] })
+      .map((q) => q.queryKey),
+  ).toEqual([
+    ["tasks", "all", "mine"],
+    ["tasks", "all", "others"],
+  ]);
+});
+
+it("restores only this user's suggestions as stale and persists committed changes", () => {
+  let saved: string | null = null;
+  vi.stubGlobal("sessionStorage", {
+    getItem: () => saved,
+    setItem: (_key: string, value: string) => {
+      saved = value;
+    },
+    removeItem: () => {
+      saved = null;
+    },
+  });
+  try {
+    persistSuggestions(query);
+    query.setQueryData(suggestionKey, { suggestions: [feedback] });
+    expect(readSuggestions("other")).toBeUndefined();
+    query = new QueryClient();
+    expect(render()).toContain("Export ledger entries");
+    expect(query.getQueryState(suggestionKey)?.dataUpdatedAt).toBe(0);
+    persistSuggestions(query);
+    query.setQueryData(suggestionKey, { suggestions: [] });
+    expect(readSuggestions("me")).toEqual({ suggestions: [] });
+    clearSuggestions();
+    expect(readSuggestions("me")).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

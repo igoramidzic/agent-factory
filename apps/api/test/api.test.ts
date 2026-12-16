@@ -237,6 +237,19 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       ).not.toContain(task.id);
       const name = (await owner.me()).user.displayName;
       await db.store.runnerStarted("seen-by-all", task.id);
+      const newer = await owner.createTask({ repo: "PAY/ledger", prompt: "Newer task" });
+      await owner.cancel(newer.id);
+      const firstPage = { limit: 1, includeActive: true };
+      expect(await owner.listTasks(firstPage)).toMatchObject({
+        tasks: [{ id: newer.id }],
+        olderActive: [{ id: task.id, mine: true }],
+      });
+      expect(await other.listTasks({ ...firstPage, scope: "others" })).toMatchObject({
+        tasks: [{ id: newer.id }],
+        olderActive: [{ id: task.id, mine: false }],
+      });
+      expect(await eve.listTasks({ ...firstPage, scope: "others" })).toEqual({ tasks: [] });
+      await owner.deleteTask(newer.id);
 
       for (const person of [other, admin]) {
         expect(await person.me()).toMatchObject({ seesAllTasks: true });

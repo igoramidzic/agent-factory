@@ -103,12 +103,17 @@ export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 export const listTasksQuerySchema = z.object({
   /** Shared views include or exclude the viewer's tasks only where `seesAllTasks` is enabled. */
   scope: z.enum(["mine", "everyone", "others"]).default("mine"),
+  includeActive: z.literal("true").optional(),
   status: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
 });
 
-export const listTasksResponseSchema = z.object({ tasks: z.array(taskSchema) });
+export const listTasksResponseSchema = z.object({
+  tasks: z.array(taskSchema),
+  /** Extra active work beyond a full, unfiltered first page. */
+  olderActive: z.array(taskSchema).optional(),
+});
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
 
 // Older clients omitted the kind for comments. A check has its own revision
@@ -516,7 +521,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
  *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
  *   POST /tasks                   -> TaskDetailDto (201)  body: CreateTaskRequest
- *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, before
+ *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, before, includeActive
  *   GET  /tasks/:id               -> TaskDetailDto
  *   GET  /tasks/:id/events        -> EventsResponse       query: after, limit
  *   GET  /tasks/:id/events/stream -> text/event-stream    query: after; honours Last-Event-ID.

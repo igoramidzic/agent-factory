@@ -1,40 +1,35 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useMatch } from "react-router";
 import { useSession } from "@/lib/session";
 
 export { isActive } from "@/lib/task-list";
 
 const REFRESH_MS = 5000;
+const PAGE_SIZE = 100;
 
-/** Watch personal tasks for notifications even when teammates are busy. */
-export function useRecentTasks() {
+export function useAllTasks(scope: "mine" | "others", poll = scope === "others") {
   const { client } = useSession();
-  return useQuery({
-    queryKey: ["tasks", "recent"],
-    queryFn: () => client.listTasks({ limit: 100, scope: "mine" }),
-    refetchInterval: REFRESH_MS,
-    select: (data) => data.tasks,
-  });
-}
-
-const PAGE_SIZE = 50;
-
-/** Every task, a page at a time, newest first. */
-export function useAllTasks(statuses: readonly string[], scope: "mine" | "others") {
-  const { client } = useSession();
+  // Outside the list, notifications should never poll expanded history.
+  const onList = !!useMatch("/tasks");
   return useInfiniteQuery({
-    queryKey: ["tasks", "all", scope, statuses.join(",")],
+    queryKey: ["tasks", onList ? "all" : "recent", scope],
     queryFn: ({ pageParam }) =>
       client.listTasks({
         limit: PAGE_SIZE,
         scope,
-        status: statuses,
-        ...(pageParam && { before: pageParam }),
+        ...(pageParam ? { before: pageParam } : { includeActive: onList }),
       }),
     initialPageParam: "",
     getNextPageParam: (page) =>
-      page.tasks.length < PAGE_SIZE ? undefined : page.tasks[page.tasks.length - 1]?.createdAt,
-    refetchInterval: REFRESH_MS,
+      page.tasks.length < PAGE_SIZE ? undefined : page.tasks.at(-1)?.createdAt,
+    staleTime: REFRESH_MS,
+    refetchInterval: poll ? REFRESH_MS : false,
   });
+}
+
+/** The shell owns the personal polling timer. The composer shares its first page. */
+export function useRecentTasks(poll = false) {
+  return useAllTasks("mine", poll).data?.pages[0]?.tasks;
 }
 
 export function useTask(id: string) {

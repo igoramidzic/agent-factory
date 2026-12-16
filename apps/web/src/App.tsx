@@ -18,6 +18,7 @@ import {
   writeToken,
   type Session,
 } from "@/lib/session";
+import { clearSuggestions, persistSuggestions } from "@/lib/suggestion-cache";
 import { THEMES } from "@/lib/theme";
 import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
@@ -37,6 +38,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+persistSuggestions(queryClient);
 
 /**
  * The app for someone the API knows: by their token, or, with no token, because
@@ -102,14 +105,13 @@ function Signed({
       <BrowserRouter basename={API_BASE_URL || "/"}>
         <Routes>
           <Route element={<AppShell />}>
-            <Route index element={<Navigate to="/tasks" replace />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/local/:id" element={<SandboxPage />} />
             <Route path="containers/:id" element={<ContainerPage />} />
-            <Route path="*" element={<Navigate to="/tasks" replace />} />
           </Route>
+          <Route path="*" element={<Navigate to="/tasks" replace />} />
         </Routes>
       </BrowserRouter>
     </SessionContext.Provider>
@@ -136,6 +138,7 @@ export function App() {
     writeToken(null);
     // Nothing one person loaded may be shown to the next.
     toast.dismiss();
+    clearSuggestions();
     queryClient.clear();
     setNotice(why);
     setToken(null);

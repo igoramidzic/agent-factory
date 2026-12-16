@@ -13,32 +13,27 @@ import { useNow } from "@/hooks/use-now";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { ACTIVE_STATUSES, isActive, taskList } from "@/lib/task-list";
+import { isActive, taskList } from "@/lib/task-list";
 
 const PREVIEW = 5;
 
 function TaskGroup({ scope, search }: { scope: "mine" | "others"; search: string }) {
   const [expanded, setExpanded] = useState(false);
   const now = useNow(10_000);
-  // Fetch active tasks separately so even an old task waiting for an answer stays visible.
-  const active = useAllTasks(ACTIVE_STATUSES, scope);
-  const finished = useAllTasks(["completed", "failed", "cancelled"], scope);
+  const next = useAllTasks(scope);
   const tasks = useMemo(
     () =>
       taskList(
-        [...(active.data?.pages ?? []), ...(finished.data?.pages ?? [])].flatMap(
-          (page) => page.tasks,
-        ),
+        next.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ?? [],
         search,
       ),
-    [active.data, finished.data, search],
+    [next.data, search],
   );
-  const next = active.hasNextPage ? active : finished;
   const { fetchNextPage } = next;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
-  if (active.isPending || finished.isPending) return null;
+  if (next.isPending) return null;
 
-  const error = active.error ?? finished.error;
+  const error = next.error;
   const searching = Boolean(search.trim());
   const mine = scope === "mine";
   const preview = mine ? Math.max(PREVIEW, tasks.filter(isActive).length) : PREVIEW;

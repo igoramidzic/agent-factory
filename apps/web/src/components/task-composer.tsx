@@ -44,12 +44,12 @@ export function TaskComposer() {
   const groups = useMemo(
     () =>
       groupRepos({
-        tasks: recent.data ?? [],
+        tasks: recent ?? [],
         catalog: catalog.data,
         gitlab: searching ? undefined : gitlab.data,
         search: typed,
       }),
-    [recent.data, catalog.data, gitlab.data, searching, typed],
+    [recent, catalog.data, gitlab.data, searching, typed],
   );
 
   const create = useMutation({

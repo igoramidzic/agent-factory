@@ -56,18 +56,18 @@ export function useTaskNotifications() {
   const onList = !!useMatch("/tasks");
   const openTaskId = useMatch("/tasks/:id")?.params.id;
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
-  const tasks = useRecentTasks();
+  const tasks = useRecentTasks(true);
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   const previous = useRef<Map<string, TaskDto["status"]> | null>(null);
-  const needsYou = countNeedsYou(tasks.data ?? []);
+  const needsYou = countNeedsYou(tasks ?? []);
 
   useEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
 
   useEffect(() => {
-    const data = tasks.data;
+    const data = tasks;
     const alerts = data ? taskAlerts(previous.current, data) : [];
     if (data) previous.current = statusSnapshot(data);
     setUnread((ids) => unreadTaskIds(ids, alerts, onList, openTaskId));
@@ -76,7 +76,7 @@ export function useTaskNotifications() {
       if (document.visibilityState === "visible") showToast(alert, open);
       if (!document.hasFocus() && notifyEnabled()) showNotification(alert, open);
     }
-  }, [tasks.data, onList, openTaskId]);
+  }, [tasks, onList, openTaskId]);
 
   useEffect(() => {
     document.title = titleWithCount(BASE_TITLE, needsYou);

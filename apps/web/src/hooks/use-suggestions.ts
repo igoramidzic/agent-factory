@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { gitlabUnavailable } from "@/hooks/use-gitlab";
 import { useSession } from "@/lib/session";
 
+import { readSuggestions } from "@/lib/suggestion-cache";
+
 const suggestionsKey = (userId: string) => ["suggestions", userId];
 const dismissalKey = (userId: string) => ["dismiss-suggestion", userId];
 // Send rapid dismiss, undo and start clicks to the server in order.
@@ -62,6 +64,8 @@ export function useSuggestions() {
   const query = useQuery({
     queryKey: suggestionsKey(user.id),
     queryFn: () => client.listSuggestions(),
+    initialData: () => readSuggestions(user.id),
+    initialDataUpdatedAt: 0,
     retry: false,
     staleTime: REFRESH_MS,
     refetchInterval: (query) => (gitlabUnavailable(query.state.error) ? false : REFRESH_MS),
