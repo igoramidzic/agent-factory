@@ -8,6 +8,7 @@ import {
   UserIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { AgentLabel } from "@/components/agents";
 import type { CheckResult, ReviewRound, TimelineItem } from "@/lib/activity";
 import { formatClock, formatDuration } from "@/lib/format";
@@ -73,18 +74,13 @@ function Disclosure({
   if (!children)
     return <div className={cn("flex items-start gap-2 pl-5", className)}>{summary}</div>;
   return (
-    <details className="group/d">
-      <summary
-        className={cn(
-          "flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden",
-          className,
-        )}
-      >
-        <ChevronRightIcon className="mt-px size-3.5 shrink-0 text-muted-foreground transition-transform group-open/d:rotate-90" />
+    <Collapsible>
+      <CollapsibleTrigger className={cn("w-full items-start gap-2", className)}>
+        <ChevronRightIcon className="mt-px size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
         {summary}
-      </summary>
-      <div className="pl-5">{children}</div>
-    </details>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="pl-5">{children}</CollapsibleContent>
+    </Collapsible>
   );
 }
 

@@ -40,6 +40,8 @@ Ask Igor to use a safe test repository and harmless sample text at `<APP_ADDRESS
 4. With Igor's approval, press Enter in the composer once. Check that exactly one task opens in the chosen repository. Back on Tasks, both fields should be clear.
 5. Type a follow-up without sending it. Reload the task and check that the text returns. Open a different task and check that its message box does not show this draft. Return to the first task and erase the test draft.
 
+6. Check any company overrides of the task summary and timeline. In the company browser, double-click **Task details** and a tool or check with output. Each should return to its initial state without selecting the label. Use Enter and Space to toggle them. Check that opening and closing animate unless reduced motion is enabled, and that output remains selectable. If a company override breaks these controls, stop and report the affected section.
+
 If the wrong repository is selected or a task starts unexpectedly, STOP and tell Igor immediately.
 
 ## Report
