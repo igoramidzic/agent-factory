@@ -451,6 +451,27 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(ada.reply(task.id, { text: "too late" }))).toBe(409);
   });
 
+  it("accepts follow-ups once cancellation finishes, even with an older worker's flag", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Resume me" });
+    await db.store.updateTask(task.id, { status: "running" });
+    expect((await ada.cancel(task.id)).cancelling).toBe(true);
+    expect(await status(ada.sendMessage(task.id, { text: "Too soon" }))).toBe(409);
+
+    // Older workers finished cancellation without clearing cancel_requested.
+    await db.pool.query(
+      "UPDATE tasks SET status = 'cancelled', finished_at = now() WHERE id = $1",
+      [task.id],
+    );
+    expect((await ada.getTask(task.id)).cancelling).toBeUndefined();
+    expect(await status(eve.sendMessage(task.id, { text: "Resume" }))).toBe(404);
+    const resumed = await ada.sendMessage(task.id, { text: "Continue where you left off." });
+    expect(resumed).toMatchObject({ id: task.id, status: "queued", finishedAt: null });
+    expect((await db.store.getTask(task.id))?.cancelRequested).toBe(false);
+    expect(await db.store.listMessages(task.id, 0)).toMatchObject([
+      { text: "Continue where you left off.", steer: false },
+    ]);
+  });
+
   it("deletes a task for its owner only, and not while it runs", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Delete me" });
     expect(await status(eve.deleteTask(task.id))).toBe(404);

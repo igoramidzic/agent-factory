@@ -75,7 +75,8 @@ On **Tasks**, type a request, choose a repository and press Enter. Shift+Enter a
 - Open the profile menu to change **Notifications** or **Theme**.
 - **Talking to a task.** The box at the bottom of a task's page sends it a message:
   - While it is working, the message **steers** it. The agent is stopped in the middle of its step, given your message, and carries on in the same conversation and the same container.
-  - Once it has finished (or failed, or was cancelled), the message is a **follow-up**. A new container starts from the branch already pushed, the agent is told what was asked and what it did in the earlier turns, and the result is one more commit on the same branch. (The agent CLI's own memory of the earlier turn is gone with its container; with `AF_AGENT_ENGINE=api` the full conversation is kept.)
+  - After cancellation, choose **Resume task** to send “Continue where you left off.” Or type new instructions and choose **Send and resume**. The box is disabled while the worker stops.
+  - A **follow-up** after completion, failure or cancellation starts a new turn in the same conversation. A new container can use saved work or the branch already pushed. Changes made since the last checkpoint may be lost. The agent gets the earlier requests and outcomes. The agent CLI's own memory ends with its container. With `AF_AGENT_ENGINE=api` the full conversation is kept.
 
 The same is available from a terminal (`pnpm af`, see [CLI](../README.md#cli-reference)) and over MCP.
 

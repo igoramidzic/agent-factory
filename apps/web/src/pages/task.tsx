@@ -1,6 +1,6 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, LoaderIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, LoaderIcon, PlayIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
@@ -95,7 +95,11 @@ function TaskDetail({ id }: { id: string }) {
     window.scrollTo({ top: document.documentElement.scrollHeight });
   };
   const send = useMutation({
-    mutationFn: () => client.sendMessage(id, { text: message.trim() }),
+    mutationFn: (text: string) => client.sendMessage(id, { text }),
+    onMutate: () => task.data?.status,
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409) await refresh();
+    },
     onSuccess: () => {
       clearMessage();
       jumpToLatest();
@@ -159,7 +163,18 @@ function TaskDetail({ id }: { id: string }) {
   const requester = data.requester?.displayName ?? "someone else";
 
   const cancelling = live && (cancel.isPending || data.cancelling === true);
-  const canSend = !cancelling && !waiting && !send.isPending && !!message.trim();
+  const cancelled = data.status === "cancelled";
+  const text = message.trim();
+  const canSend = !cancelling && !waiting && !send.isPending && (!!text || cancelled);
+  let placeholder = live ? "Steer the agents…" : "Ask for a follow-up…";
+  if (cancelling) placeholder = "Cancelling task…";
+  else if (cancelled) placeholder = "Add instructions before resuming (optional)";
+  else if (waiting) placeholder = "Answer the question above first";
+
+  // A send can race a cancellation in another tab. Keep the draft, but retire
+  // the conflict once the task has moved on.
+  const staleConflict =
+    send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
 
   return (
     <div
@@ -266,7 +281,7 @@ function TaskDetail({ id }: { id: string }) {
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (canSend) send.mutate();
+              if (canSend) send.mutate(text || "Continue where you left off.");
             }}
           >
             <div className="border border-input bg-card text-card-foreground shadow-[0_-4px_20px_rgb(0_0_0/0.07),0_3px_8px_rgb(0_0_0/0.08)] dark:shadow-black/30 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50">
@@ -277,35 +292,37 @@ function TaskDetail({ id }: { id: string }) {
                 className="max-h-[30dvh] min-h-[4.5rem] resize-none [@media(max-height:480px)]:min-h-10 border-0 px-3 py-3 text-sm focus-visible:ring-0 md:text-sm dark:bg-transparent"
                 readOnly={send.isPending}
                 disabled={waiting || cancelling}
-                placeholder={
-                  waiting
-                    ? "Answer the question above first"
-                    : live
-                      ? "Steer the agents…"
-                      : "Ask for a follow-up…"
-                }
+                placeholder={placeholder}
                 value={message}
                 onChange={(event) => setMessage(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
                     return;
                   event.preventDefault();
-                  if (!event.repeat) event.currentTarget.form?.requestSubmit();
+                  // Empty Enter should never restart a cancelled task.
+                  if (!event.repeat && text) event.currentTarget.form?.requestSubmit();
                 }}
               />
               <div className="flex justify-end px-2 pb-2">
                 <Button
                   type="submit"
-                  size="icon"
-                  aria-label="Send"
-                  title="Send"
+                  size={cancelled ? "default" : "icon"}
+                  aria-label={cancelled ? undefined : "Send"}
+                  title={cancelled ? undefined : "Send"}
                   disabled={!canSend}
                 >
-                  {send.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
+                  {send.isPending ? (
+                    <LoaderIcon className="animate-spin" />
+                  ) : cancelled ? (
+                    <PlayIcon data-icon="inline-start" />
+                  ) : (
+                    <ArrowUpIcon />
+                  )}
+                  {cancelled && (text ? "Send and resume" : "Resume task")}
                 </Button>
               </div>
             </div>
-            {send.error && (
+            {send.error && !staleConflict && (
               <p role="alert" className="mt-1.5 text-xs text-negative">
                 {errorMessage(send.error)}
               </p>
