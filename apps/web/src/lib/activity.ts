@@ -370,7 +370,7 @@ export type TimelineItem = Base &
       }
     | { kind: "checks"; checks: CheckResult[] }
     | { kind: "review"; review: ReviewRound }
-    | { kind: "user"; text: string; steer: boolean }
+    | { kind: "user"; text: string; steer: boolean; automatic: boolean }
     | { kind: "question"; question: string }
     | { kind: "answer"; text: string | undefined; responses?: AnsweredQuestion[] }
     | { kind: "repo"; target: string; reason: string | undefined }
@@ -526,7 +526,14 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       }
       case "user.message": {
         const text = str(p, "text", "message");
-        if (text) items.push({ ...base, kind: "user", text, steer: p["steer"] === true });
+        if (text)
+          items.push({
+            ...base,
+            kind: "user",
+            text,
+            steer: p["steer"] === true,
+            automatic: p["source"] === "automatic",
+          });
         break;
       }
       case "input.requested": {

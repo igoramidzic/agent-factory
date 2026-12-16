@@ -27,7 +27,7 @@ it("only makes checks with output collapsible", () => {
 it("groups guidance and answers on the requester's side, including shared tasks", () => {
   const at = "2026-12-01";
   const items = [
-    { kind: "user", text: "Use **CSV**", steer: true, seq: 1, at },
+    { kind: "user", text: "Use **CSV**", automatic: false, steer: true, seq: 1, at },
     { kind: "message", text: "Done", role: "author", seq: 2, at },
     { kind: "answer", text: "Yes", seq: 3, at },
   ] as const;
@@ -63,7 +63,7 @@ it("starts a fresh agent heading after a requester reply, even in the same minut
     <Timeline
       items={[
         { kind: "message", role: "author", seq: 1, at, text: "First" },
-        { kind: "user", seq: 2, at, text: "Proceed", steer: true },
+        { kind: "user", seq: 2, at, text: "Proceed", automatic: false, steer: true },
         { kind: "message", role: "author", seq: 3, at, text: "Second" },
       ]}
     />,
@@ -124,4 +124,24 @@ it("keeps a live tool in the collapsed header until it finishes", () => {
   expect(html).not.toContain("pnpm test");
   expect(render(true, false)).not.toContain("Running shell");
   expect(render(false, true)).not.toContain("Running shell");
+});
+
+it("attributes generated follow-ups to MR automation", () => {
+  const html = renderToStaticMarkup(
+    <Timeline
+      requester="Sam"
+      items={[
+        {
+          kind: "user",
+          seq: 1,
+          at: "2026-12-01",
+          automatic: true,
+          steer: false,
+          text: "Resolve conflicts",
+        },
+      ]}
+    />,
+  );
+  expect(html).toContain("MR automation");
+  expect(html).not.toContain("Sam");
 });

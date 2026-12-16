@@ -43,7 +43,23 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0008_runner_history",
       "0009_suggestion_dismissals",
       "0010_check_dismissals",
+      "0011_suggestion_automation",
     ]);
+  });
+
+  it("upgrades 0010 without opting existing accounts into automation", async () => {
+    const existing = await createTestDatabase();
+    try {
+      await existing.pool.query(
+        "DROP TABLE suggestion_automation,suggestion_starts; DELETE FROM schema_migrations WHERE version='0011_suggestion_automation'",
+      );
+      const user = await seedUser(existing, "existing@example.com");
+      expect(await migrate(existing.pool)).toEqual(["0011_suggestion_automation"]);
+      expect(await existing.store.automationKinds(user.id)).toEqual([]);
+      expect(await existing.store.claimSuggestionChecks()).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("adds suggestion dismissals to a populated 0008 database", async () => {
@@ -133,6 +149,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0008_runner_history",
         "0009_suggestion_dismissals",
         "0010_check_dismissals",
+        "0011_suggestion_automation",
       ]);
     } finally {
       await fresh.cleanup();

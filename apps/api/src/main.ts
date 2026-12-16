@@ -285,12 +285,27 @@ if (secretKeySource === "database") {
 }
 if (local) app.log.info({ user: local.email }, "local auth: every request is this user");
 
+// PostgreSQL schedules each opted-in user and coordinates API replicas.
+let timer: NodeJS.Timeout | undefined;
+let scanning: Promise<void> | undefined;
+function pollSuggestions() {
+  if (!suggestions || stopping || scanning) return;
+  const warn = () => app.log.warn("Could not check automatic merge request tasks");
+  scanning = suggestions
+    .checkDue(env.AF_USER_MAX_ACTIVE_TASKS, warn, local?.email)
+    .catch(warn)
+    .finally(() => {
+      scanning = undefined;
+    });
+}
 let stopping = false;
 const shutdown = async () => {
   if (stopping) return;
   stopping = true;
+  clearInterval(timer);
   watcher?.close();
   await app.close();
+  await scanning;
   await store.close();
   await pool.end();
 };
@@ -298,3 +313,7 @@ process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
 await app.listen({ host: env.AF_API_HOST, port: env.AF_API_PORT });
+if (suggestions) {
+  timer = setInterval(pollSuggestions, 10_000);
+  pollSuggestions();
+}

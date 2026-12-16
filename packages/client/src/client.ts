@@ -7,6 +7,9 @@ import {
   errorResponseSchema,
   eventSchema,
   eventsResponseSchema,
+  suggestionAutomationSchema,
+  type SuggestionAutomation,
+  type AutomationChange,
   listSuggestionsResponseSchema,
   listTasksResponseSchema,
   meResponseSchema,
@@ -82,6 +85,8 @@ export interface StreamOptions {
 export interface AgentFactoryClient {
   me(): Promise<MeResponse>;
   catalog(): Promise<CatalogResponse>;
+  suggestionAutomation(): Promise<SuggestionAutomation>;
+  setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
   listSuggestions(): Promise<ListSuggestionsResponse>;
   startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
   setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
@@ -269,6 +274,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   return {
     me: () => request("GET", ROUTES.me, meResponseSchema),
     catalog: () => request("GET", ROUTES.catalog, catalogResponseSchema),
+    suggestionAutomation: () =>
+      request("GET", ROUTES.suggestionAutomation, suggestionAutomationSchema),
+    setSuggestionAutomation: (body) =>
+      request("PUT", ROUTES.suggestionAutomation, suggestionAutomationSchema, { body }),
     listSuggestions: () => request("GET", ROUTES.suggestions, listSuggestionsResponseSchema),
     startSuggestion: (body) => request("POST", ROUTES.startSuggestion, taskDetailSchema, { body }),
     setSuggestionDismissed: async (body) => {

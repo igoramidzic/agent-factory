@@ -1,5 +1,7 @@
 import {
   TERMINAL_STATUSES,
+  StoreError,
+  type AutomationKind,
   pendingFeedback,
   type ListSuggestionsResponse,
   type PipelineStore,
@@ -23,6 +25,8 @@ import { HttpError } from "./errors";
 import type { GitLabConnect } from "./gitlab";
 
 export interface Suggestions {
+  automationKinds: ReviewTaskStore["automationKinds"];
+  checkDue(limit: number | undefined, warn: () => void, localEmail?: string): Promise<void>;
   list(userId: string): Promise<ListSuggestionsResponse>;
   start(userId: string, request: StartSuggestionRequest, limit?: number): Promise<Task>;
   setDismissed(userId: string, input: SuggestionDismissal): Promise<void>;
@@ -120,15 +124,23 @@ const unavailable = () =>
 const stale = () =>
   new HttpError(409, "conflict", "This suggestion is no longer available. Refresh the task list.");
 
-/** Read only when someone visits Tasks. GitLab searches across projects by
- * author. Never enumerate the projects in a person's GitLab account. */
+/** Search across GitLab projects by author. Never enumerate the projects in a person's GitLab account. */
 export function createSuggestions({ store, directoryFor, shared, connect }: Options): Suggestions {
   const authored = cache<AuthoredMergeRequest[]>(60_000, 128);
   const feedback = cache<Feedback | null>(5 * 60_000, 512);
   const checks = cache<MergeRequestChecks | null>(5 * 60_000, 512);
   const writable = cache<boolean>(5 * 60_000, 512);
 
-  async function discover(userId: string, selected?: StartSuggestionRequest): Promise<Candidate[]> {
+  async function discover(
+    userId: string,
+    selected?: StartSuggestionRequest,
+    kinds?: AutomationKind[],
+  ): Promise<Candidate[]> {
+    const automatic = kinds !== undefined;
+    const readChecks = selected
+      ? "revision" in selected
+      : !kinds || kinds.some((kind) => kind !== "comment");
+    const readComments = selected ? "noteId" in selected : !kinds || kinds.includes("comment");
     const directory = await directoryFor(userId);
     const reviews = directory?.reviews;
     if (!directory || !reviews) return [];
@@ -150,7 +162,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     const requests = new Map([...mine, ...factory].map((mr) => [mr.url, mr]));
     if (!requests.size) return [];
     const byProject = projects(await store.listReposForUser(userId), directory.url);
-    if (!byProject.size && (shared || !connect)) return [];
+    if (!byProject.size && (automatic || shared || !connect)) return [];
     const repos = new Set<string>();
     const paths = new Set<string>();
     for (const mr of requests.values()) {
@@ -159,13 +171,13 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     }
     const [links, dismissed] = await Promise.all([
       store.listReviewTasks(userId, [...repos]),
-      store.dismissedSuggestions(userId, [...paths]),
+      store.dismissedSuggestions(userId, [...paths], automatic),
     ]);
     const hidden = new Map<string, number>();
     const hiddenChecks = new Set<string>();
     for (const item of dismissed) {
       const id = `${item.project}!${item.number}`;
-      if ("noteId" in item) hidden.set(id, item.noteId);
+      if ("noteId" in item) hidden.set(id, Math.max(hidden.get(id) ?? 0, item.noteId));
       else hiddenChecks.add(`${id}:${item.kind}:${item.revision}`);
     }
     const byNumber = new Map<number, ReviewTask[]>();
@@ -189,7 +201,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
       const completed = tasks.filter((task) => task.status === "completed" && task.url === mr.url);
       const previous = completed[0];
       const repo = matches.find((entry) => entry.id === previous?.repoId) ?? matches[0];
-      if (repo?.readOnly || (!repo && (!connect || shared))) continue;
+      if (repo?.readOnly || (!repo && (automatic || !connect || shared))) continue;
       const repoId = repo?.id ?? `gitlab:${mr.project}`;
       if (selected && selected.repoId !== repoId) continue;
       const dismissedThrough = hidden.get(`${mr.project.toLowerCase()}!${mr.number}`) ?? 0;
@@ -217,7 +229,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
       const common = { repoId, project, number, title, followUpId };
       const id = `${project.toLowerCase()}!${number}`;
       const found: Candidate[] = [];
-      if (headSha && (!selected || "revision" in selected)) {
+      if (headSha && readChecks) {
         // A list response can already establish a conflict. Only the detailed
         // MR includes its head pipeline. Don't let optional checks block comments.
         const status: MergeRequestChecks | null = await checks
@@ -264,7 +276,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
           }
         }
       }
-      if (mr.hasComments !== false && (!selected || "noteId" in selected)) {
+      if (mr.hasComments !== false && readComments) {
         const preview = await feedback
           .readThrough(commentKey(target), refresh, async () => {
             const threads = await reviews.listThreads(project, number);
@@ -337,8 +349,10 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
       .map((target) => ({
         target,
         expires: Math.min(
-          target.mr.headSha ? checks.expires(checkKey(target)) : Infinity,
-          target.mr.hasComments === false ? Infinity : feedback.expires(commentKey(target)),
+          readChecks && target.mr.headSha ? checks.expires(checkKey(target)) : Infinity,
+          !readComments || target.mr.hasComments === false
+            ? Infinity
+            : feedback.expires(commentKey(target)),
         ),
       }))
       .filter(({ expires }) => expires <= now);
@@ -363,6 +377,65 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     return results;
   }
 
+  async function start(
+    userId: string,
+    request: StartSuggestionRequest,
+    limit?: number,
+    automatic = false,
+  ) {
+    const [match] = await discover(
+      userId,
+      request,
+      automatic ? [request.kind ?? "comment"] : undefined,
+    );
+    if (!match) throw stale();
+    const { project, number, followUpId } = match.suggestion;
+    let repo = match.repo;
+    if (!automatic && !repo && connect && !shared) {
+      // As in the composer, only connect a new project when the person chooses it.
+      await connect.setRepo(userId, project, true);
+      repo = (await store.listReposForUser(userId)).find(
+        (entry) => entry.scmProvider === "gitlab" && entry.slug === project,
+      );
+    }
+    if (!repo || repo.readOnly) throw stale();
+    return store.startReviewTask({
+      requesterId: userId,
+      repo,
+      number,
+      followUpId,
+      review: match.review,
+      trigger: {
+        project,
+        kind: request.kind ?? "comment",
+        revision: "noteId" in request ? String(request.noteId) : request.revision,
+        automatic,
+      },
+      ...taskBrief(match.suggestion),
+      ...(limit !== undefined && { maxActiveTasks: limit }),
+    });
+  }
+
+  async function checkUser(userId: string, kinds: AutomationKind[], limit?: number) {
+    const candidates = await discover(userId, undefined, kinds);
+    for (const { suggestion } of candidates) {
+      if (!kinds.includes(suggestion.kind ?? "comment")) continue;
+      try {
+        // Revalidate against GitLab and queue at most one new turn per scan.
+        await start(userId, suggestion, limit, true);
+        return;
+      } catch (error) {
+        if (error instanceof StoreError && error.code === "too_many_tasks") return;
+        if (
+          (error instanceof StoreError && error.code === "conflict") ||
+          (error instanceof HttpError && error.status === 409)
+        )
+          continue;
+        throw error;
+      }
+    }
+  }
+
   return {
     setDismissed(userId, input) {
       return store.setSuggestionDismissed(userId, input);
@@ -370,28 +443,13 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     async list(userId) {
       return { suggestions: (await discover(userId)).map((item) => item.suggestion) };
     },
-    async start(userId, request, limit) {
-      const [match] = await discover(userId, request);
-      if (!match) throw stale();
-      const { project, number, followUpId } = match.suggestion;
-      let repo = match.repo;
-      if (!repo && connect && !shared) {
-        // As in the composer, only connect a new project when the person chooses it.
-        await connect.setRepo(userId, project, true);
-        repo = (await store.listReposForUser(userId)).find(
-          (entry) => entry.scmProvider === "gitlab" && entry.slug === project,
-        );
+    start,
+    automationKinds: (userId, change) => store.automationKinds(userId, change),
+    async checkDue(limit, warn, localEmail) {
+      const due = await store.claimSuggestionChecks(localEmail);
+      for (const { userId, kinds, isAdmin } of due) {
+        await checkUser(userId, kinds, isAdmin ? undefined : limit).catch(warn);
       }
-      if (!repo || repo.readOnly) throw stale();
-      return store.startReviewTask({
-        requesterId: userId,
-        repo,
-        number,
-        followUpId,
-        review: match.review,
-        ...taskBrief(match.suggestion),
-        ...(limit !== undefined && { maxActiveTasks: limit }),
-      });
     },
   };
 }

@@ -13,6 +13,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { AgentLabel } from "@/components/agents";
 import { TimedPipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
+import { TaskOrigin } from "@/components/task-origin";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import type { Activity, StageTiming } from "@/lib/activity";
@@ -100,6 +101,7 @@ export function TaskSummary({
     <>
       <Collapsible className="mb-4 min-w-0 text-xs">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          <TaskOrigin task={task} />
           {target && <RepositoryLink label={target} url={taskRepoUrl(task)} />}
           {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
             <div className="flex min-w-0 items-center gap-1.5 max-sm:order-last max-sm:w-full">

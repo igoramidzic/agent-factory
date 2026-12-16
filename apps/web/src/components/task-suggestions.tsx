@@ -1,5 +1,6 @@
 import type { SuggestionDto } from "@af/core/api-contract";
 import {
+  ChevronRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
   CornerDownRightIcon,
@@ -16,7 +17,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { gitlabUnavailable } from "@/hooks/use-gitlab";
-import { useDismissSuggestion, useStartSuggestion, useSuggestions } from "@/hooks/use-suggestions";
+import {
+  useSuggestionAutomation,
+  useDismissSuggestion,
+  useStartSuggestion,
+  useSuggestions,
+} from "@/hooks/use-suggestions";
 import { errorMessage } from "@/lib/format";
 
 const PREVIEW = 3;
@@ -224,5 +230,66 @@ export function TaskSuggestions() {
         </Card>
       )}
     </section>
+  );
+}
+
+export function AutomaticTasks() {
+  const { query, change } = useSuggestionAutomation();
+  if (!query.data) {
+    if (query.error && !gitlabUnavailable(query.error))
+      return (
+        <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>
+          Retry loading automatic task settings
+        </Button>
+      );
+    return null;
+  }
+  const { enabled } = query.data;
+  return (
+    <details className="group min-w-0 text-xs">
+      <summary className="flex w-fit cursor-pointer items-center gap-2 rounded-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronRightIcon aria-hidden="true" className="size-4 group-open:rotate-90" />
+        Automatic MR tasks
+        <span className={enabled.length ? "text-foreground" : ""}>
+          {enabled.length ? enabled.length + " of 3 on" : "Off"}
+        </span>
+      </summary>
+      <div className="mt-3 grid gap-3 border-l pl-4">
+        <p className="leading-relaxed text-muted-foreground">
+          Check your open merge requests in connected projects about every two minutes, even after
+          sign-out. Each check starts at most one task. Tasks can push changes and reply to
+          reviewers. They won’t merge requests.
+        </p>
+        <fieldset
+          disabled={change.isPending}
+          className="flex flex-wrap gap-x-5 gap-y-2 disabled:opacity-60"
+        >
+          <legend className="sr-only">Automatically start tasks for</legend>
+          {(["conflict", "security", "comment"] as const).map((kind) => {
+            const Icon = TYPES[kind].icon;
+            return (
+              <label key={kind} className="flex cursor-pointer items-center gap-2 py-1">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={enabled.includes(kind)}
+                  onChange={(event) =>
+                    change.mutate({ kind, enabled: event.currentTarget.checked })
+                  }
+                />
+                <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
+                {
+                  {
+                    conflict: "Merge conflicts",
+                    security: "Failed security checks",
+                    comment: "Review comments",
+                  }[kind]
+                }
+              </label>
+            );
+          })}
+        </fieldset>
+      </div>
+    </details>
   );
 }

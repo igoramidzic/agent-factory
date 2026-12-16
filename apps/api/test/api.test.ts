@@ -190,7 +190,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       pendingInput: null,
     });
     const stored = await db.store.getTask(created.id);
-    expect(stored!.options).toEqual({ maxReviewRounds: 2 });
+    expect(stored!.options).toEqual({ startSource: "manual", maxReviewRounds: 2 });
 
     expect((await ada.getTask(created.id)).id).toBe(created.id);
     expect((await ada.listTasks()).tasks.map((task) => task.id)).toContain(created.id);
@@ -415,7 +415,10 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       prompt: "Add a flag to PAY/ledger",
       pr: 7,
     });
-    expect((await db.store.getTask(task.id))!.options).toEqual({ pullRequest: 7 });
+    expect((await db.store.getTask(task.id))!.options).toEqual({
+      startSource: "manual",
+      pullRequest: 7,
+    });
     expect(task.turns).toBe(1);
 
     // Still queued: the message steers the turn about to start.

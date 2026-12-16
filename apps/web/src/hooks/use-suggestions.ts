@@ -1,4 +1,5 @@
 import type {
+  AutomationChange,
   ListSuggestionsResponse,
   StartSuggestionRequest,
   SuggestionDto,
@@ -158,4 +159,23 @@ export function useStartSuggestion() {
       void queryClient.invalidateQueries({ queryKey });
     },
   });
+}
+
+export function useSuggestionAutomation() {
+  const { client, user } = useSession();
+  const cache = useQueryClient();
+  const queryKey = ["suggestion-automation", user.id];
+  const query = useQuery({ queryKey, queryFn: () => client.suggestionAutomation(), retry: false });
+  const change = useMutation({
+    mutationFn: (input: AutomationChange) => client.setSuggestionAutomation(input),
+    onSuccess: async (data) => {
+      await cache.cancelQueries({ queryKey });
+      cache.setQueryData(queryKey, data);
+    },
+    onError: () => {
+      toast.error("Could not save automatic task settings.");
+      void cache.invalidateQueries({ queryKey });
+    },
+  });
+  return { query, change };
 }

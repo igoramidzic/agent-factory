@@ -19,6 +19,7 @@ import {
   gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
+  automationChangeSchema,
   startSuggestionRequestSchema,
   suggestionDismissalSchema,
   validateEscalationAnswer,
@@ -387,6 +388,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.get("/suggestions", async (request, reply) => {
         reply.header("cache-control", "private, no-store");
         return options.suggestions?.list(principalOf(request).userId) ?? { suggestions: [] };
+      });
+
+      api.get("/suggestions/automation", async (request, reply) => {
+        reply.header("cache-control", "private, no-store");
+        if (!options.suggestions) return null;
+        return { enabled: await options.suggestions.automationKinds(principalOf(request).userId) };
+      });
+
+      api.put("/suggestions/automation", async (request) => {
+        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
+        return {
+          enabled: await options.suggestions.automationKinds(
+            principalOf(request).userId,
+            parse(automationChangeSchema, request.body),
+          ),
+        };
       });
 
       api.put("/suggestions/dismissal", async (request) => {

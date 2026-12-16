@@ -1,3 +1,4 @@
+import type { AutomationChange, AutomationKind } from "../api-contract";
 import type {
   AgentRole,
   InputAnswer,
@@ -133,6 +134,7 @@ export interface StartReviewTaskInput {
   title: string;
   /** A completed task to continue, or null to start a task on the existing pull request. */
   followUpId: string | null;
+  trigger?: { project: string; kind: AutomationKind; revision: string; automatic: boolean };
   maxActiveTasks?: number;
 }
 
@@ -145,6 +147,10 @@ export type DismissedSuggestion = {
 );
 
 export interface ReviewTaskStore {
+  automationKinds(userId: string, change?: AutomationChange): Promise<AutomationKind[]>;
+  claimSuggestionChecks(
+    localEmail?: string,
+  ): Promise<{ userId: string; kinds: AutomationKind[]; isAdmin: boolean }[]>;
   /** The requester's conversations in these repositories, most recently updated first. */
   listReviewTasks(userId: string, repoIds: string[]): Promise<ReviewTask[]>;
   /** Check for active work and queue the new task or follow-up in one transaction. */
@@ -155,7 +161,11 @@ export interface ReviewTaskStore {
     input: DismissedSuggestion & { dismissed: boolean },
   ): Promise<void>;
   /** The requester's highest dismissed note id and individual check revisions per merge request. */
-  dismissedSuggestions(userId: string, projects: string[]): Promise<DismissedSuggestion[]>;
+  dismissedSuggestions(
+    userId: string,
+    projects: string[],
+    includeStarted?: boolean,
+  ): Promise<DismissedSuggestion[]>;
 }
 
 export interface TaskListFilter {

@@ -64,9 +64,13 @@ const ownerFields = {
   mine: z.boolean().default(true),
 };
 
+const taskSource = z.enum(["manual", "automatic"]);
 export const taskSchema = z.object({
   id: z.string(),
   ...ownerFields,
+  /** Original request and most recent follow-up. Absent when unrecorded. */
+  startSource: taskSource.optional(),
+  followUpSource: taskSource.optional(),
   title: z.string(),
   prompt: z.string(),
   status: z.enum(TASK_STATUSES),
@@ -131,6 +135,16 @@ export const startSuggestionRequestSchema = z.union([
   suggestionTarget.extend(checkKey.shape),
 ]);
 export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
+
+const automationKind = z.enum(["comment", "conflict", "security"]);
+export type AutomationKind = z.infer<typeof automationKind>;
+export const automationChangeSchema = z.strictObject({
+  kind: automationKind,
+  enabled: z.boolean(),
+});
+export type AutomationChange = z.infer<typeof automationChangeSchema>;
+export const suggestionAutomationSchema = z.object({ enabled: z.array(automationKind) }).nullable();
+export type SuggestionAutomation = z.infer<typeof suggestionAutomationSchema>;
 
 const suggestion = suggestionTarget.extend({
   project: z.string(),
@@ -498,6 +512,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   GET  /me                      -> MeResponse
  *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
  *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
+ *   GET/PUT /suggestions/automation -> SuggestionAutomation  PUT body: AutomationChange
  *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
  *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
  *   POST /tasks                   -> TaskDetailDto (201)  body: CreateTaskRequest
@@ -549,6 +564,7 @@ export const ROUTES = {
   me: "/me",
   catalog: "/catalog",
   suggestions: "/suggestions",
+  suggestionAutomation: "/suggestions/automation",
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",
   tasks: "/tasks",

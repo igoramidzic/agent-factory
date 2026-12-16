@@ -3,6 +3,7 @@ import { ChevronRightIcon, GitBranchIcon, GitPullRequestIcon, MemoryStickIcon } 
 import { Link } from "react-router";
 import { Pipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
+import { TaskOrigin } from "@/components/task-origin";
 import { StatusBadge } from "@/components/status-badge";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
@@ -100,6 +101,7 @@ function Row({
             {!task.mine && (
               <span className="truncate">{task.requester?.displayName ?? "Someone"}</span>
             )}
+            <TaskOrigin task={task} />
             {target && <RepositoryLink label={target} url={taskRepoUrl(task)} compact />}
             <Result task={task} />
           </div>

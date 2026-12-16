@@ -410,3 +410,26 @@ it("reveals local containers after a runner 404 and reports real failures withou
   query.setQueryData(["sandboxes"], { runtime: "podman", sandboxes: [] });
   expect(render("/containers")).toMatch(/animate-reveal.*0 sandboxes in podman.*No containers/);
 });
+
+it("offers automatic tasks even with no current suggestions", () => {
+  query.setQueryData(suggestionKey, { suggestions: [] });
+  query.setQueryData(["suggestion-automation", "me"], { enabled: ["security"] });
+  const html = render();
+  expect(html).toContain("1 of 3 on");
+  expect(html).toContain("Failed security checks");
+  expect(html.match(/type="checkbox"/g)).toHaveLength(3);
+  expect(html.match(/checked=""/g)).toHaveLength(1);
+});
+
+it("distinguishes task creation from the latest follow-up without guessing older sources", () => {
+  seedTasks("mine", [
+    { ...task("automatic", "queued"), startSource: "automatic", followUpSource: "manual" },
+    { ...task("manual", "completed"), startSource: "manual", followUpSource: "automatic" },
+    task("legacy", "completed"),
+  ]);
+  const html = render();
+  expect(html.match(/Automatic/g)).toHaveLength(2);
+  expect(html.match(/Manual/g)).toHaveLength(2);
+  expect(html).toContain("Automatic follow-up");
+  expect(html).toContain("Manual follow-up");
+});

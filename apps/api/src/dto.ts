@@ -97,6 +97,8 @@ export async function toTaskDto(
     requester: await names.person(task.requesterId),
     mine: task.requesterId === viewerId,
     title: task.title,
+    startSource: task.options.startSource,
+    followUpSource: task.options.followUpSource,
     prompt: task.prompt,
     status: task.status,
     phase: task.phase,

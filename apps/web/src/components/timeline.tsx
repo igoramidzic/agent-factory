@@ -350,7 +350,11 @@ function Item({
     case "answer":
       return (
         <li>
-          <RequesterMessage at={item.at} requester={requester} answer={item.kind === "answer"}>
+          <RequesterMessage
+            at={item.at}
+            requester={item.kind === "user" && item.automatic ? "MR automation" : requester}
+            answer={item.kind === "answer"}
+          >
             {item.kind === "user" ? (
               <Markdown text={item.text} />
             ) : (

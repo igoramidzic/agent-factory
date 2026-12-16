@@ -5,7 +5,7 @@ import { Page } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
 import { TaskComposer } from "@/components/task-composer";
 import { TaskRow } from "@/components/task-row";
-import { TaskSuggestions } from "@/components/task-suggestions";
+import { AutomaticTasks, TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -105,6 +105,7 @@ export function TasksPage() {
     <Page className="grid-cols-1">
       <h1 className="sr-only">Tasks</h1>
       <TaskComposer />
+      <AutomaticTasks />
       <TaskSuggestions />
       <TaskGroup scope="mine" search={search} />
       {seesAllTasks && <TaskGroup scope="others" search={search} />}

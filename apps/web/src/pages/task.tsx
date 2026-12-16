@@ -221,7 +221,12 @@ function TaskDetail({ id }: { id: string }) {
         data-slot="task-history"
         className="grid flex-1 grid-cols-1 content-start gap-3 bg-(--thread-bg) px-4 pt-3 pb-5 max-md:-mx-4 md:border-x md:border-input md:px-5 [&_:is(button,a,textarea)]:scroll-mt-56 [&_:is(button,a,textarea)]:scroll-mb-40"
       >
-        <RequesterMessage at={data.createdAt} requester={mine ? undefined : requester}>
+        <RequesterMessage
+          at={data.createdAt}
+          requester={
+            data.startSource === "automatic" ? "MR automation" : mine ? undefined : requester
+          }
+        >
           <Request text={data.prompt} />
         </RequesterMessage>
         {feed.error && (

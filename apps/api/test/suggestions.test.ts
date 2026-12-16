@@ -99,6 +99,8 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     return {
       store,
       options,
+      suggestions,
+      pool: db.pool,
       ada,
       eve,
       baseUrl,
@@ -151,7 +153,12 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     await expect(eve.startSuggestion(request)).rejects.toMatchObject({ status: 409 });
     expect(listThreads).toHaveBeenCalledTimes(2);
     const continued = await ada.startSuggestion(request);
-    expect(continued).toMatchObject({ id: original.id, status: "queued" });
+    expect(continued).toMatchObject({
+      id: original.id,
+      status: "queued",
+      startSource: "manual",
+      followUpSource: "manual",
+    });
     expect((await store.getTask(original.id))?.options.review).toEqual({
       turn: 2,
       url: mr(5).url,
@@ -223,6 +230,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     const task = await ada.startSuggestion(item);
     expect(task).toMatchObject({ repoSlug: "personal/external", status: "queued" });
     expect((await store.getTask(task.id))?.options).toEqual({
+      startSource: "manual",
       pullRequest: 17,
       review: { url: external.url, turn: 1, noteIds: [1] },
     });
@@ -235,6 +243,101 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     summary: "High severity finding in payments-lib",
     guidance: "Scanner suggested 3.2.1",
   };
+
+  it("checks after sign-out without connecting new projects or starting dismissed feedback", async ({
+    onTestFinished,
+  }) => {
+    const { ada, store, suggestions, listAuthored, getProject, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const user = (await store.findUserByEmail("ada@example.test"))!;
+    listAuthored.mockResolvedValue([mr(1), mr(2, "ada", "team/external"), mr(3)]);
+    await ada.setSuggestionDismissed({ project, number: 1, noteId: 1, dismissed: true });
+    await ada.setSuggestionAutomation({ kind: "comment", enabled: true });
+    await store.revokeApiTokens(user.id);
+    await expect(ada.suggestionAutomation()).rejects.toMatchObject({ status: 401 });
+    const warn = vi.fn();
+    await suggestions.checkDue(1, warn);
+    expect(warn).not.toHaveBeenCalled();
+    expect(getProject).not.toHaveBeenCalled();
+    const repos = await store.listReposForUser(user.id);
+    expect(
+      await store.listReviewTasks(
+        user.id,
+        repos.map((repo) => repo.id),
+      ),
+    ).toMatchObject([{ number: 3, status: "queued" }]);
+  });
+
+  it("keeps the original start source through automatic and manual follow-ups", async ({
+    onTestFinished,
+  }) => {
+    const { ada, store, suggestions, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const task = await ada.createTask({ repo: "ledger", prompt: "Add retries." });
+    const state = initialState();
+    state.pullRequest = {
+      number: 1,
+      branch: "feature",
+      baseBranch: "main",
+      url: mr(1).url,
+      owned: true,
+    };
+    await store.updateTask(task.id, { status: "completed", phase: "done", state });
+    await ada.setSuggestionAutomation({ kind: "comment", enabled: true });
+    await suggestions.checkDue(1, () => {
+      throw new Error("Unexpected scan failure");
+    });
+    expect(await ada.getTask(task.id)).toMatchObject({
+      startSource: "manual",
+      followUpSource: "automatic",
+      status: "queued",
+    });
+    const events = await store.listEvents(task.id, 0, 100);
+    expect(events.find((event) => event.type === "user.message")?.payload).toMatchObject({
+      source: "automatic",
+    });
+    await store.updateTask(task.id, { status: "completed" });
+    expect(await ada.sendMessage(task.id, { text: "Add another test." })).toMatchObject({
+      startSource: "manual",
+      followUpSource: "manual",
+    });
+  });
+
+  it.for(["comment", "conflict", "security"] as const)(
+    "queues %s only for the opted-in user and once per trigger",
+    async (kind, { onTestFinished }) => {
+      const { ada, eve, store, pool, options, suggestions, listAuthored, inspect, cleanup } =
+        await setup();
+      onTestFinished(cleanup);
+      const warn = vi.fn();
+      const poll = () => suggestions.checkDue(1, warn);
+      await poll();
+      expect(listAuthored).not.toHaveBeenCalled();
+      inspect.mockResolvedValue({ hasConflicts: true, security });
+      expect(await ada.setSuggestionAutomation({ kind, enabled: true })).toEqual({
+        enabled: [kind],
+      });
+      expect(await eve.suggestionAutomation()).toEqual({ enabled: [] });
+      await Promise.all([poll(), poll()]);
+      expect(warn).not.toHaveBeenCalled();
+      const [task] = (await ada.listTasks()).tasks;
+      expect(task?.startSource).toBe("automatic");
+      expect((await ada.getTask(task!.id)).startSource).toBe("automatic");
+      const review = (await store.getTask(task!.id))!.options.review!;
+      expect(review.check?.kind ?? "comment").toBe(kind);
+      expect(review.noteIds).toEqual(kind === "comment" ? [1] : []);
+      await store.updateTask(task!.id, { status: "failed" });
+      listAuthored.mockClear();
+      await poll();
+      expect(listAuthored).not.toHaveBeenCalled();
+      await pool.query("UPDATE suggestion_automation SET next_check=now()");
+      await createSuggestions(options).checkDue(1, warn);
+      expect(warn).not.toHaveBeenCalled();
+      expect((await ada.listTasks()).tasks).toHaveLength(1);
+      expect(await ada.setSuggestionAutomation({ kind, enabled: false })).toEqual({ enabled: [] });
+      expect(await ada.suggestionAutomation()).toEqual({ enabled: [] });
+    },
+  );
 
   it("separates comments, conflicts and security on one MR and rechecks the selected issue", async ({
     onTestFinished,

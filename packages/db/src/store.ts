@@ -5,6 +5,8 @@ import {
   type Checkpoint,
   type TranscriptKey,
   type AccountStore,
+  type AutomationKind,
+  type AutomationChange,
   type DirectoryStore,
   type DismissedSuggestion,
   type Heartbeat,
@@ -31,6 +33,7 @@ import {
   type TaskListFilter,
   type TaskPatch,
   type TaskStore,
+  type TaskSource,
   type Tla,
   type User,
   type UserMessage,
@@ -396,7 +399,11 @@ export class PgStore
     return this.tx((db) => this.insertTask(db, input));
   }
 
-  private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
+  private async insertTask(
+    db: Queryable,
+    input: NewTask,
+    startSource: TaskSource = "manual",
+  ): Promise<Task> {
     const { rows } = await db.query<TaskRow>(
       `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
@@ -404,7 +411,7 @@ export class PgStore
         input.requesterId,
         input.prompt,
         input.title,
-        JSON.stringify(input.options),
+        JSON.stringify({ ...input.options, startSource }),
         input.repo?.tlaId,
         input.repo?.id,
       ],
@@ -531,9 +538,17 @@ export class PgStore
 
   // The message and the requeue commit together: a worker can never pick the
   // task up without seeing what it was woken for.
-  private async followUp(db: Queryable, taskId: string, text: string): Promise<Task> {
-    await this.insertEvent(db, taskId, "user.message", { text });
-    return this.requeue(db, taskId);
+  private async followUp(
+    db: Queryable,
+    taskId: string,
+    text: string,
+    source: TaskSource = "manual",
+  ): Promise<Task> {
+    await this.insertEvent(db, taskId, "user.message", {
+      text,
+      ...(source === "automatic" && { source }),
+    });
+    return this.requeue(db, taskId, source);
   }
 
   async requeueForMessages(taskId: string, afterSeq: number): Promise<boolean> {
@@ -550,13 +565,18 @@ export class PgStore
     });
   }
 
-  private async requeue(db: Queryable, taskId: string): Promise<Task> {
+  private async requeue(
+    db: Queryable,
+    taskId: string,
+    source: TaskSource = "manual",
+  ): Promise<Task> {
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
                         cancel_requested = false, attempts = 0,
+                        options = jsonb_set(options, '{followUpSource}', to_jsonb($2::text)),
                         locked_by = NULL, lease_expires_at = NULL, updated_at = now()
        WHERE id = $1 RETURNING *`,
-      [taskId],
+      [taskId, source],
     );
     await this.insertEvent(db, taskId, "task.status", { status: "queued" });
     await this.notifyQueued(db);
@@ -764,6 +784,44 @@ export class PgStore
 
   // ---- ReviewTaskStore ----------------------------------------------------
 
+  async automationKinds(userId: string, change?: AutomationChange): Promise<AutomationKind[]> {
+    const { rows } = change
+      ? await this.pool.query<{ kinds: AutomationKind[] }>(
+          `INSERT INTO suggestion_automation AS a (user_id,kinds)
+       VALUES ($1, CASE WHEN $3 THEN ARRAY[$2::text] ELSE '{}'::text[] END)
+       ON CONFLICT (user_id) DO UPDATE SET kinds =
+         CASE WHEN NOT $3 THEN array_remove(a.kinds,$2)
+              WHEN $2 = ANY(a.kinds) THEN a.kinds ELSE array_append(a.kinds,$2) END
+       RETURNING kinds`,
+          [userId, change.kind, change.enabled],
+        )
+      : await this.pool.query<{ kinds: AutomationKind[] }>(
+          "SELECT kinds FROM suggestion_automation WHERE user_id=$1",
+          [userId],
+        );
+    return rows[0]?.kinds ?? [];
+  }
+
+  async claimSuggestionChecks(localEmail?: string) {
+    const { rows } = await this.pool.query<{
+      userId: string;
+      kinds: AutomationKind[];
+      isAdmin: boolean;
+    }>(
+      `WITH due AS (
+         SELECT a.user_id,u.is_admin FROM suggestion_automation a JOIN users u ON u.id=a.user_id
+         WHERE cardinality(a.kinds)>0 AND a.next_check<=now()
+           AND ($1::text IS NULL OR lower(u.email)=lower($1))
+         ORDER BY a.next_check LIMIT 12 FOR UPDATE OF a SKIP LOCKED
+       )
+       UPDATE suggestion_automation a SET next_check=now()+interval '2 minutes'
+       FROM due WHERE due.user_id=a.user_id
+       RETURNING a.user_id AS "userId",a.kinds,due.is_admin AS "isAdmin"`,
+      [localEmail ?? null],
+    );
+    return rows;
+  }
+
   async setSuggestionDismissed(
     userId: string,
     input: DismissedSuggestion & { dismissed: boolean },
@@ -790,7 +848,11 @@ export class PgStore
     );
   }
 
-  async dismissedSuggestions(userId: string, projects: string[]): Promise<DismissedSuggestion[]> {
+  async dismissedSuggestions(
+    userId: string,
+    projects: string[],
+    includeStarted = false,
+  ): Promise<DismissedSuggestion[]> {
     if (!projects.length) return [];
     const { rows } = await this.pool.query<DismissedSuggestionRow>(
       `SELECT project, mr_number, 'comment' AS kind, max(note_id) AS note_id, NULL AS revision
@@ -800,8 +862,11 @@ export class PgStore
        UNION ALL
        SELECT project, mr_number, kind, NULL AS note_id, revision
        FROM suggestion_check_dismissals
-       WHERE user_id = $1 AND project = ANY($2::text[])`,
-      [userId, projects.map((project) => project.toLowerCase())],
+       WHERE user_id = $1 AND project = ANY($2::text[])
+       UNION ALL
+       SELECT project,mr_number,kind,CASE WHEN kind='comment' THEN revision::bigint END,revision
+       FROM suggestion_starts WHERE $3 AND user_id=$1 AND project=ANY($2::text[])`,
+      [userId, projects.map((project) => project.toLowerCase()), includeStarted],
     );
     return rows.map(mapDismissedSuggestion);
   }
@@ -875,14 +940,36 @@ export class PgStore
           `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
         );
       }
+      if (input.trigger) {
+        const { project, kind, revision, automatic } = input.trigger;
+        if (automatic) {
+          const enabled = await db.query(
+            "SELECT user_id FROM suggestion_automation WHERE user_id=$1 AND $2=ANY(kinds) FOR UPDATE",
+            [requesterId, kind],
+          );
+          if (!enabled.rowCount) throw new StoreError("conflict", "Automation disabled.");
+        }
+        const started = await db.query(
+          `INSERT INTO suggestion_starts(user_id,project,mr_number,kind,revision)
+           VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+          [requesterId, project.toLowerCase(), number, kind, revision],
+        );
+        if (automatic && !started.rowCount)
+          throw new StoreError("conflict", "Suggestion already started.");
+      }
+      const source = input.trigger?.automatic ? "automatic" : "manual";
       if (followUpId === null) {
-        return this.insertTask(db, {
-          requesterId,
-          repo,
-          prompt,
-          title,
-          options: { pullRequest: number, review: { ...review, turn: 1 } },
-        });
+        return this.insertTask(
+          db,
+          {
+            requesterId,
+            repo,
+            prompt,
+            title,
+            options: { pullRequest: number, review: { ...review, turn: 1 } },
+          },
+          source,
+        );
       }
       // Bind the selected comments to the next turn only. The conditional
       // update locks the task and rejects a concurrent restart or target change.
@@ -899,7 +986,7 @@ export class PgStore
           "The original task is no longer available for this merge request.",
         );
       }
-      return this.followUp(db, followUpId, prompt);
+      return this.followUp(db, followUpId, prompt, source);
     });
   }
 

@@ -78,7 +78,11 @@ export interface Principal {
   isAdmin: boolean;
 }
 
+export type TaskSource = "manual" | "automatic";
 export interface TaskOptions {
+  /** Older tasks have no recorded source. Keep creation independent of later turns. */
+  startSource?: TaskSource;
+  followUpSource?: TaskSource;
   /** Legacy queued tasks only. New tasks store the selected repository ID. */
   tlaHint?: string;
   repoHint?: string;
