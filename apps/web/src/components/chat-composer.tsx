@@ -1,0 +1,92 @@
+import { ArrowUpIcon, LoaderIcon, PlayIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+
+export function ComposerForm({ children, onSend }: { children: ReactNode; onSend: () => void }) {
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend();
+      }}
+      className="border border-input bg-card text-card-foreground shadow-[0_-4px_20px_rgb(0_0_0/0.07),0_3px_8px_rgb(0_0_0/0.08)] dark:shadow-black/30 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50"
+    >
+      {children}
+    </form>
+  );
+}
+
+export function ChatComposer({
+  children,
+  value,
+  onChange,
+  onSend,
+  label,
+  placeholder,
+  busy,
+  disabled = false,
+  resume = false,
+  maxLength = 20000,
+}: {
+  children?: ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  label: string;
+  placeholder: string;
+  busy: boolean;
+  disabled?: boolean;
+  resume?: boolean;
+  maxLength?: number;
+}) {
+  const text = value.trim();
+  const canSend = !busy && !disabled && (!!text || resume);
+  return (
+    <ComposerForm
+      onSend={() => {
+        if (canSend) onSend();
+      }}
+    >
+      {children}
+      <Textarea
+        aria-label={label}
+        rows={children ? 1 : 2}
+        maxLength={maxLength}
+        className={cn(
+          "max-h-[30dvh] min-h-[4.5rem] resize-none [@media(max-height:480px)]:min-h-10 border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent",
+          children && "min-h-10 max-h-[15dvh]",
+        )}
+        readOnly={busy}
+        disabled={disabled}
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          if (!event.repeat && text) event.currentTarget.form?.requestSubmit();
+        }}
+      />
+      <div className="flex justify-end px-2 pb-2">
+        <Button
+          type="submit"
+          size={resume ? "default" : "icon"}
+          aria-label={resume ? undefined : "Send"}
+          title={resume ? undefined : "Send"}
+          disabled={!canSend}
+        >
+          {busy ? (
+            <LoaderIcon className="animate-spin" />
+          ) : resume ? (
+            <PlayIcon data-icon="inline-start" />
+          ) : (
+            <ArrowUpIcon />
+          )}
+          {resume && (text ? "Send and resume" : "Resume task")}
+        </Button>
+      </div>
+    </ComposerForm>
+  );
+}

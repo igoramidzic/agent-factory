@@ -2,6 +2,7 @@
  * What a task's events say its agents are doing. Pure: events in, view state out.
  * Event payloads are not part of the API contract, so every field is read defensively.
  */
+import { decisionOption, directDecisionPrompt, type DecisionPrompt } from "@af/core/domain";
 import type { EventDto, TaskDto } from "@af/core/api-contract";
 
 import { taskTarget } from "./format";
@@ -350,6 +351,12 @@ interface Base {
   at: string;
 }
 
+interface AnsweredQuestion {
+  question: string;
+  answer: string;
+  note?: string;
+}
+
 export type TimelineItem = Base &
   (
     | { kind: "step"; step: string; detail: string | undefined }
@@ -365,7 +372,7 @@ export type TimelineItem = Base &
     | { kind: "review"; review: ReviewRound }
     | { kind: "user"; text: string; steer: boolean }
     | { kind: "question"; question: string }
-    | { kind: "answer"; text: string | undefined }
+    | { kind: "answer"; text: string | undefined; responses?: AnsweredQuestion[] }
     | { kind: "repo"; target: string; reason: string | undefined }
     | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
     | { kind: "branch"; updated: boolean; branch: string; url: string | undefined }
@@ -392,7 +399,71 @@ function stepDetail(p: Payload): string | undefined {
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
+export function readDecisionPrompt(value: unknown): DecisionPrompt | undefined {
+  if (!isRecord(value)) return;
+  const question = str(value, "question");
+  const accept = str(value, "accept");
+  const fix = str(value, "fix");
+  return question && accept && fix ? { question, accept, fix } : undefined;
+}
+
+function answeredQuestions(
+  answer: Payload,
+  request: Payload | undefined,
+  titles: Map<string, string>,
+  prompts: Map<string, DecisionPrompt>,
+): AnsweredQuestion[] {
+  const question = request && str(request, "question");
+  if (Array.isArray(answer["decisions"])) {
+    // Check failures may only appear in the saved escalation, not in a review round.
+    const lines = question?.split("\n") ?? [];
+    return answer["decisions"].filter(isRecord).flatMap((d) => {
+      const id = str(d, "findingId");
+      const decision = str(d, "decision");
+      if (!id || (decision !== "fix" && decision !== "accept")) return [];
+      const index = lines.findIndex((line) => line.startsWith(id + " ["));
+      const title = titles.get(id) ?? lines[index]?.replace(/^\S+ \[[^\]]+\] /, "") ?? id;
+      const note = str(d, "note");
+      const prompt = prompts.get(id);
+      // Older request events stored only the two positions below the finding title.
+      const positions = index < 0 ? [] : lines.slice(index + 1, index + 3);
+      const proposed = positions[0]?.match(/^ {2}(?:Reviewer|Check): (.+)$/)?.[1];
+      const current = positions[1]?.match(
+        /^ {2}Author: (?:Disputes it: |Says it is fixed: )?(.+)$/,
+      )?.[1];
+      return [
+        {
+          question: prompt?.question ?? title,
+          // The custom input submits its instructions as the note on a fix decision.
+          answer:
+            decision === "accept"
+              ? (prompt?.accept ??
+                (current && current !== "No answer yet."
+                  ? decisionOption(current, "accept")
+                  : "Keep as is"))
+              : (note ?? prompt?.fix ?? (proposed ? decisionOption(proposed, "fix") : "Fix it")),
+          ...(decision === "accept" && note ? { note } : {}),
+        },
+      ];
+    });
+  }
+  const choice = str(answer, "choice");
+  const options = request?.["options"];
+  const option = Array.isArray(options)
+    ? options.filter(isRecord).find((o) => o["id"] === choice)
+    : undefined;
+  const label = (option && str(option, "label")) ?? choice;
+  const text = str(answer, "text", "answer");
+  const value = label ?? text;
+  return question && value
+    ? [{ question, answer: value, ...(label && text ? { note: text } : {}) }]
+    : [];
+}
+
 export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
+  const titles = new Map<string, string>();
+  const prompts = new Map<string, DecisionPrompt>();
+  let pending: { id: string; payload: Payload; index: number } | undefined;
   const items: TimelineItem[] = [];
   for (const event of events) {
     const p = event.payload;
@@ -439,30 +510,53 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         else items.push({ ...base, kind: "checks", checks: [checkResult(p)] });
         break;
       }
-      case "review.round":
-        items.push({ ...base, kind: "review", review: reviewRound(p) });
+      case "review.round": {
+        const review = reviewRound(p);
+        if (Array.isArray(p["decisionPrompts"])) {
+          for (const entry of p["decisionPrompts"].filter(isRecord)) {
+            const id = str(entry, "findingId");
+            const prompt = readDecisionPrompt(entry);
+            if (id && prompt) prompts.set(id, directDecisionPrompt(prompt));
+          }
+        }
+        for (const finding of review.findings)
+          if (finding.id) titles.set(finding.id, finding.title);
+        items.push({ ...base, kind: "review", review });
         break;
+      }
       case "user.message": {
         const text = str(p, "text", "message");
         if (text) items.push({ ...base, kind: "user", text, steer: p["steer"] === true });
         break;
       }
-      case "input.requested":
+      case "input.requested": {
+        const id = str(p, "inputId");
+        pending = id ? { id, payload: p, index: items.length } : undefined;
         items.push({
           ...base,
           kind: "question",
           question: str(p, "question") ?? "Waiting for input",
         });
         break;
-      case "input.answered":
+      }
+      case "input.answered": {
+        const id = str(p, "inputId");
+        const request = pending?.id === id ? pending : undefined;
+        const answer = isRecord(p["answer"]) ? p["answer"] : p;
+        const responses = answeredQuestions(answer, request?.payload, titles, prompts);
+        if (responses.length && request) items.splice(request.index, 1);
+        if (request) pending = undefined;
         items.push({
           ...base,
           kind: "answer",
-          text: isRecord(p["answer"])
-            ? str(p["answer"], "text", "choice")
-            : str(p, "choice", "text", "answer"),
+          text:
+            responses.length && !Array.isArray(answer["decisions"])
+              ? undefined
+              : str(answer, "text", "choice", "answer"),
+          ...(responses.length ? { responses } : {}),
         });
         break;
+      }
       case "repo.resolved": {
         const tla = str(p, "tla", "tlaKey");
         const repo = str(p, "repo", "repoName");

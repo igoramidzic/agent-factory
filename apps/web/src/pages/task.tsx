@@ -1,6 +1,6 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, LoaderIcon, PlayIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
@@ -13,7 +13,7 @@ import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
+import { ChatComposer } from "@/components/chat-composer";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
@@ -217,7 +217,10 @@ function TaskDetail({ id }: { id: string }) {
         </TaskContainers>
       </TaskSummary>
 
-      <div className="grid flex-1 grid-cols-1 content-start gap-3 bg-(--thread-bg) px-4 pt-3 pb-5 max-md:-mx-4 md:border-x md:border-input md:px-5 [&_:is(button,a,textarea)]:scroll-mt-56 [&_:is(button,a,textarea)]:scroll-mb-40">
+      <div
+        data-slot="task-history"
+        className="grid flex-1 grid-cols-1 content-start gap-3 bg-(--thread-bg) px-4 pt-3 pb-5 max-md:-mx-4 md:border-x md:border-input md:px-5 [&_:is(button,a,textarea)]:scroll-mt-56 [&_:is(button,a,textarea)]:scroll-mb-40"
+      >
         <RequesterMessage at={data.createdAt} requester={mine ? undefined : requester}>
           <Request text={data.prompt} />
         </RequesterMessage>
@@ -251,9 +254,6 @@ function TaskDetail({ id }: { id: string }) {
             </CardContent>
           </Card>
         )}
-        {pendingInput && mine && (
-          <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
-        )}
       </div>
 
       <div className="sticky bottom-0 z-10 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mx-4 md:border-x md:border-input md:px-5">
@@ -277,57 +277,29 @@ function TaskDetail({ id }: { id: string }) {
             <ArrowDownIcon />
           </Button>
         )}
+        {pendingInput && mine && (
+          <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
+        )}
         {mine && !pendingInput && (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canSend) send.mutate(text || "Continue where you left off.");
-            }}
-          >
-            <div className="border border-input bg-card text-card-foreground shadow-[0_-4px_20px_rgb(0_0_0/0.07),0_3px_8px_rgb(0_0_0/0.08)] dark:shadow-black/30 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50">
-              <Textarea
-                aria-label="Message the agents"
-                rows={2}
-                maxLength={20000}
-                className="max-h-[30dvh] min-h-[4.5rem] resize-none [@media(max-height:480px)]:min-h-10 border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent"
-                readOnly={send.isPending}
-                disabled={waiting || cancelling}
-                placeholder={placeholder}
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                    return;
-                  event.preventDefault();
-                  // Empty Enter should never restart a cancelled task.
-                  if (!event.repeat && text) event.currentTarget.form?.requestSubmit();
-                }}
-              />
-              <div className="flex justify-end px-2 pb-2">
-                <Button
-                  type="submit"
-                  size={cancelled ? "default" : "icon"}
-                  aria-label={cancelled ? undefined : "Send"}
-                  title={cancelled ? undefined : "Send"}
-                  disabled={!canSend}
-                >
-                  {send.isPending ? (
-                    <LoaderIcon className="animate-spin" />
-                  ) : cancelled ? (
-                    <PlayIcon data-icon="inline-start" />
-                  ) : (
-                    <ArrowUpIcon />
-                  )}
-                  {cancelled && (text ? "Send and resume" : "Resume task")}
-                </Button>
-              </div>
-            </div>
+          <>
+            <ChatComposer
+              value={message}
+              onChange={setMessage}
+              label="Message the agents"
+              placeholder={placeholder}
+              busy={send.isPending}
+              disabled={waiting || cancelling}
+              resume={cancelled}
+              onSend={() => {
+                if (canSend) send.mutate(text || "Continue where you left off.");
+              }}
+            />
             {send.error && !staleConflict && (
               <p role="alert" className="mt-1.5 text-xs text-negative">
                 {errorMessage(send.error)}
               </p>
             )}
-          </form>
+          </>
         )}
         {!mine && (
           <p className="flex-1 py-2 text-xs text-muted-foreground">

@@ -171,6 +171,83 @@ export interface InputAnswer {
   decisions?: FindingDecision[];
 }
 
+export interface DecisionPrompt {
+  question: string;
+  accept: string;
+  fix: string;
+}
+
+// Only generated options pass through here. A requester's own notes stay verbatim.
+const firstPerson = /\b(?:i|me|my|mine|myself|we|us|our|ours|ourselves)\b|\blet['’]s\b/i;
+
+export function decisionOption(text: string, action: FindingDecision["decision"]): string {
+  if (!firstPerson.test(text)) return text;
+  // Prefer the stated reason over an agent's account of what it did.
+  const reason = text.match(/^(.+?), so (?:I|we) (?:used|excluded|included|kept|chose)\b/i)?.[1];
+  if (reason && !firstPerson.test(reason)) return reason + ".";
+  const neutral = text
+    .replace(/\b(?:I|we) (?:think|believe|recommend|suggest) that /gi, "")
+    .replace(/^(?:I|we) (?:would|should|can) (?!not\b)/i, "")
+    .replace(/^(?:I|we) used /i, "Use ")
+    .replace(/^(?:I|we) excluded /i, "Exclude ")
+    .replace(/^(?:I|we) included /i, "Include ")
+    .replace(/^(?:I|we) kept /i, "Keep ");
+  if (neutral && !firstPerson.test(neutral))
+    return neutral.charAt(0).toUpperCase() + neutral.slice(1);
+  // Preserve explicit polarity. Never guess it from a fix/accept decision.
+  const answer = /^(yes|no)\b/i.exec(text)?.[1];
+  if (answer) return answer;
+  return action === "accept"
+    ? "Publish without resolving this finding."
+    : "Resolve this finding before publishing.";
+}
+
+/** Old escalations attached Yes/No to requiring an edit. Those labels do not
+ * establish which side answers Yes to the actual product question. */
+export function directDecisionPrompt(prompt: DecisionPrompt): DecisionPrompt {
+  const wrapped = /^Should we require a change for [“"](.+)[”"]\?$/s.exec(prompt.question.trim());
+  return {
+    question: wrapped?.[1] ?? prompt.question,
+    fix: decisionOption(wrapped ? prompt.fix.replace(/^Yes\.\s+/i, "") : prompt.fix, "fix"),
+    accept: decisionOption(
+      wrapped ? prompt.accept.replace(/^No\.\s+/i, "") : prompt.accept,
+      "accept",
+    ),
+  };
+}
+
+/** Preserve the two positions even when neither is written as a yes/no answer. */
+export function reviewDecisionPrompt(
+  prompt: DecisionPrompt | null | undefined,
+  title: string,
+  evidence: string,
+  response: string,
+  check: boolean,
+  suggestion?: string | null,
+): DecisionPrompt {
+  if (check)
+    return {
+      question: `Should the failing check “${title.replace(/^Check fails: /, "")}” pass before publishing?`,
+      fix: "Yes, because the check passed before this change.",
+      accept: "No, because the failure can be reviewed alongside the proposed change.",
+    };
+  if (prompt) return directDecisionPrompt(prompt);
+
+  const reason = response.replace(/^(Disputes it|Says it is fixed): /, "").trim();
+  const detail = evidence.split("\n\nLatest: ")[0]?.trim();
+  return {
+    question: title.trim(),
+    fix: decisionOption(
+      suggestion?.trim() || detail || `Resolve “${title}” before publishing.`,
+      "fix",
+    ),
+    accept: decisionOption(
+      reason && reason !== "No answer yet." ? reason : `Publish with “${title}” unresolved.`,
+      "accept",
+    ),
+  };
+}
+
 export interface FindingDecision {
   findingId: string;
   /** `fix`: side with the reviewer. `accept`: side with the author. */

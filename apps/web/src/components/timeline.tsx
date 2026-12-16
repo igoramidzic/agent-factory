@@ -62,9 +62,7 @@ export function RequesterMessage({
           {formatClock(at).slice(0, 5)}
         </time>
       </div>
-      <div className="border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs dark:bg-muted">
-        {children}
-      </div>
+      <div className="border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">{children}</div>
     </div>
   );
 }
@@ -192,7 +190,7 @@ function ToolRun({ tools, live }: { tools: ToolItem[]; live: boolean }) {
 
 function Checks({ checks }: { checks: CheckResult[] }) {
   return (
-    <ul className="grid gap-1">
+    <ul className="grid grid-cols-1 gap-1">
       {checks.map((check, index) => (
         <li key={index}>
           <Disclosure
@@ -205,9 +203,11 @@ function Checks({ checks }: { checks: CheckResult[] }) {
                   <CircleXIcon className="size-3.5 shrink-0 text-negative" />
                 )}
                 <span className="sr-only">{check.passed ? "Passed" : "Failed"}</span>
-                <code className="min-w-0 truncate font-mono">{check.command}</code>
+                <code className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap">
+                  {check.command}
+                </code>
                 {!check.passed && check.failedOnBase && (
-                  <span className="shrink-0 text-muted-foreground">fails on base too</span>
+                  <span className="max-w-[30%] text-muted-foreground">fails on base too</span>
                 )}
                 {check.durationMs !== undefined && (
                   <span className="ml-auto shrink-0 text-muted-foreground/70 tabular-nums">
@@ -356,7 +356,23 @@ function Item({
             {item.kind === "user" ? (
               <Markdown text={item.text} />
             ) : (
-              <p className="whitespace-pre-wrap">{item.text ?? "Answer submitted"}</p>
+              <>
+                {item.responses && (
+                  <dl className="grid grid-cols-1 divide-y text-sm">
+                    {item.responses.map(({ question, answer, note }, index) => (
+                      <div key={index} className="grid gap-1 py-3 first:pt-0 last:pb-0">
+                        <dt className="whitespace-pre-wrap text-xs text-muted-foreground">
+                          {question}
+                        </dt>
+                        <dd className="font-medium">{answer}</dd>
+                        {note && <dd className="whitespace-pre-wrap">{note}</dd>}
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {item.text && <p className="whitespace-pre-wrap">{item.text}</p>}
+                {!item.responses && !item.text && <p>Answer submitted</p>}
+              </>
             )}
           </RequesterMessage>
         </li>

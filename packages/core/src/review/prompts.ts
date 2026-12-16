@@ -167,9 +167,10 @@ export function formatFinding(finding: Finding): string {
       finding.userDecision.decision === "fix"
         ? "REQUESTER DECISION (binding): fix this."
         : "Requester decision: accepted as is.";
-    parts.push(
-      indent(`${decision}${finding.userDecision.note ? ` ${finding.userDecision.note}` : ""}`),
-    );
+    if (finding.decisionPrompt) parts.push(indent(finding.decisionPrompt.question));
+    const answer =
+      finding.userDecision.note || finding.decisionPrompt?.[finding.userDecision.decision];
+    parts.push(indent(`${decision}${answer ? ` ${answer}` : ""}`));
   }
   return parts.join("\n");
 }

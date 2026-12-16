@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/app.ts",
     "./auth": "./src/auth.ts",
+    "./web": "./src/web.ts",
     "./runner-auth": "./src/runner-auth.ts"
   },
   "scripts": {

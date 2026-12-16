@@ -295,3 +295,139 @@ it("shows stored answers and older plain text answers in the thread", () => {
     { kind: "answer", text: "Continue" },
   ]);
 });
+
+it("pairs each decision with its finding across rounds and preserves instructions on replay", () => {
+  const events = [
+    event("review.round", { findings: [{ id: "R1-F1", title: "Include $50 orders?" }] }),
+    event("review.round", { findings: [{ id: "R2-F1", title: "Apply discounts?" }] }),
+    event("input.requested", {
+      inputId: "escalation",
+      question: "Two rounds\nV-test [major] Check fails: lint",
+    }),
+    event("task.log", { message: "Paused" }),
+  ];
+  expect(buildTimeline(events)).toContainEqual(expect.objectContaining({ kind: "question" }));
+  events.push(
+    event("input.answered", {
+      inputId: "escalation",
+      answer: {
+        decisions: [
+          { findingId: "R2-F1", decision: "fix", note: "Use the discounted price." },
+          { findingId: "R1-F1", decision: "accept" },
+          { findingId: "V-test", decision: "fix" },
+        ],
+      },
+    }),
+  );
+  const items = buildTimeline(events);
+  expect(items.map((i) => i.kind)).toEqual(["review", "review", "log", "answer"]);
+  expect(items.at(-1)).toMatchObject({
+    responses: [
+      { question: "Apply discounts?", answer: "Use the discounted price." },
+      { question: "Include $50 orders?", answer: "Keep as is" },
+      { question: "Check fails: lint", answer: "Fix it" },
+    ],
+  });
+});
+
+it("matches option labels by input ID and keeps unmatched answers readable", () => {
+  const items = buildTimeline([
+    event("input.requested", {
+      inputId: "repo",
+      question: "Which repo?",
+      options: [{ id: "a", label: "Checkout" }],
+    }),
+    event("input.answered", { inputId: "other", answer: { choice: "a" } }),
+    event("input.answered", { inputId: "repo", answer: { choice: "a" } }),
+    event("input.answered", {
+      answer: { decisions: [null, { findingId: "R4-F3", decision: "accept" }] },
+    }),
+  ]);
+  expect(items).toMatchObject([
+    { kind: "answer", text: "a" },
+    { kind: "answer", responses: [{ question: "Which repo?", answer: "Checkout" }] },
+    { kind: "answer", responses: [{ question: "R4-F3", answer: "Keep as is" }] },
+  ]);
+});
+
+it("replays the choices shown to the requester and gives custom instructions precedence", () => {
+  const prompts = ["A", "B", "C"].map((findingId) => ({
+    findingId,
+    question: "Question " + findingId,
+    accept: "Over $50",
+    fix: "At least $50",
+  }));
+  const items = buildTimeline([
+    event("review.round", { decisionPrompts: prompts }),
+    event("input.requested", { inputId: "i", question: "Summary" }),
+    event("input.answered", {
+      inputId: "i",
+      answer: {
+        decisions: [
+          { findingId: "A", decision: "accept" },
+          { findingId: "B", decision: "fix" },
+          { findingId: "C", decision: "fix", note: "Use $75." },
+        ],
+      },
+    }),
+  ]);
+  expect(items.at(-1)).toMatchObject({
+    responses: [
+      { question: "Question A", answer: "Over $50" },
+      { question: "Question B", answer: "At least $50" },
+      { question: "Question C", answer: "Use $75." },
+    ],
+  });
+});
+
+it("replays older debates without assigning the change decision's Yes to the product question", () => {
+  const question = "Should a $50 order ship free?";
+  const items = buildTimeline([
+    event("review.round", {
+      decisionPrompts: [
+        {
+          findingId: "A",
+          question: `Should we require a change for “${question}”?`,
+          fix: "Yes. Charge shipping.",
+          accept: "No. Ship free.",
+        },
+      ],
+    }),
+    event("input.answered", { answer: { decisions: [{ findingId: "A", decision: "fix" }] } }),
+    event("input.requested", {
+      inputId: "old",
+      question: `B [major] ${question}\n  Reviewer: Charge shipping.\n  Author: Disputes it: Ship free.`,
+    }),
+    event("input.answered", {
+      inputId: "old",
+      answer: { decisions: [{ findingId: "B", decision: "accept" }] },
+    }),
+  ]);
+  expect(items.slice(-2)).toMatchObject([
+    { responses: [{ question, answer: "Charge shipping." }] },
+    { responses: [{ question, answer: "Ship free." }] },
+  ]);
+});
+
+it("cleans up old option wording without rewriting a requester's own instructions", () => {
+  const items = buildTimeline([
+    event("input.requested", {
+      inputId: "old",
+      question:
+        "A [major] Which price?\n  Reviewer: Use the total.\n  Author: Disputes it: I used the subtotal.",
+    }),
+    event("input.answered", {
+      inputId: "old",
+      answer: { decisions: [{ findingId: "A", decision: "accept" }] },
+    }),
+    event("input.answered", {
+      answer: {
+        decisions: [{ findingId: "B", decision: "fix", note: "I want to allow coupons." }],
+      },
+    }),
+  ]);
+  expect(items).toMatchObject([
+    { responses: [{ answer: "Use the subtotal." }] },
+    { responses: [{ answer: "I want to allow coupons." }] },
+  ]);
+});

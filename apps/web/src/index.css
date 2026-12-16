@@ -260,6 +260,17 @@
   }
 }
 
+@layer components {
+  /* Scope the quieter card surface to history, leaving the sticky composer elevated. */
+  [data-slot="task-history"] {
+    --card: color-mix(in oklab, var(--thread-bg) 70%, var(--input));
+
+    @variant dark {
+      --card: color-mix(in oklab, var(--thread-bg) 85%, var(--muted));
+    }
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

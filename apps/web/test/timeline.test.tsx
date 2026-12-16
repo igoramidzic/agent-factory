@@ -71,3 +71,26 @@ it("starts a fresh agent heading after a requester reply, even in the same minut
   expect(html).toMatch(/Coding agent.*First.*You.*Proceed.*Coding agent.*Second/);
   expect(html.match(/<time /g)).toHaveLength(2);
 });
+
+it("shows each question and the selected option together in the answer card", () => {
+  const html = renderToStaticMarkup(
+    <Timeline
+      items={[
+        {
+          kind: "answer",
+          seq: 1,
+          at: "2026-12-01",
+          text: undefined,
+          responses: [
+            { question: "Include $50 orders?", answer: "Keep as is" },
+            { question: "Apply coupons?", answer: "Fix it", note: "Subtract discounts first." },
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(html).toMatch(
+    /You answered.*Include \$50 orders\?.*Keep as is.*Apply coupons\?.*Fix it.*Subtract discounts first/,
+  );
+  expect(html).not.toContain("Answer submitted");
+});

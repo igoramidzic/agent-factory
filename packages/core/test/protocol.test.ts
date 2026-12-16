@@ -1,3 +1,6 @@
+import type { z } from "zod";
+import { reviewDecisionPrompt } from "../src/domain";
+import { formatFinding } from "../src/review/prompts";
 import { describe, expect, it } from "vitest";
 import {
   applyAuthorResponses,
@@ -6,6 +9,7 @@ import {
   blockingFindings,
   buildEscalation,
   resolveEscalation,
+  reviewSubmissionSchema,
   syncVerifierFindings,
   validateEscalationAnswer,
   verifierFindingId,
@@ -15,15 +19,15 @@ import {
 
 const meta = { reviewerModel: "test-model" };
 
-function review(partial: Partial<ReviewSubmission>): ReviewSubmission {
-  return {
+function review(partial: Partial<z.input<typeof reviewSubmissionSchema>>): ReviewSubmission {
+  return reviewSubmissionSchema.parse({
     verdict: "request_changes",
     summary: "s",
     findings: [],
     prior_findings: [],
     approval: { recommendation: "human_review", risk: "medium", reason: "r" },
     ...partial,
-  };
+  });
 }
 
 function raise(severity: Finding["severity"], title = "t") {
@@ -184,6 +188,119 @@ describe("review protocol", () => {
       expect(escalation.details.disagreements).toHaveLength(2);
       expect(escalation.question).toContain("R1-F1");
       expect(escalation.question).toContain("a is fine");
+    });
+
+    it("uses the latest choices and carries the selected outcome into the fix", () => {
+      const decision = {
+        question: "Should a $50 order ship free?",
+        accept: "No, because the promotion excludes exactly $50.",
+        fix: "Yes, because the banner includes $50 orders.",
+      };
+      const { ledger } = applyReview(
+        deadlocked(),
+        2,
+        review({
+          prior_findings: [{ id: "R1-F1", status: "still_open", note: "Boundary case", decision }],
+        }),
+        meta,
+      );
+      const { details } = buildEscalation(ledger, "stalemate", 2);
+      expect(details.disagreements[0]?.decisionPrompt).toEqual(decision);
+      expect(details.disagreements[1]?.decisionPrompt?.question).toContain("B");
+      const resolved = resolveEscalation(ledger, { choice: "fix_all" });
+      if (resolved.kind !== "decided") throw Error("expected decisions");
+      expect(formatFinding(resolved.ledger[0]!)).toContain(decision.fix);
+    });
+
+    it("keeps the product question and both outcomes when a later dispute omits the prompt", () => {
+      const decision = {
+        question: "Should a $50 order ship free?",
+        accept: "Yes, because checkout includes $50.",
+        fix: "No, because the promotion excludes $50.",
+      };
+      const initial = applyReview(
+        [],
+        1,
+        review({ findings: [{ ...raise("major", decision.question), decision }] }),
+        meta,
+      );
+      const disputed = applyAuthorResponses(initial.ledger, 1, [
+        { finding_id: "R1-F1", action: "disputed", note: "Checkout includes $50." },
+      ]);
+      const { ledger } = applyReview(
+        disputed,
+        2,
+        review({
+          prior_findings: [
+            { id: "R1-F1", status: "still_open", note: "The promotion excludes $50." },
+          ],
+        }),
+        meta,
+      );
+      expect(
+        buildEscalation(ledger, "stalemate", 2).details.disagreements[0]?.decisionPrompt,
+      ).toEqual(decision);
+    });
+
+    it("uses the proposed outcome and the actual response without guessing polarity", () => {
+      const title = "Should a $50 order ship free?";
+      const { ledger } = applyReview(
+        [],
+        1,
+        review({ findings: [{ ...raise("major", title), suggestion: "Charge shipping at $50." }] }),
+        meta,
+      );
+      const disputed = applyAuthorResponses(ledger, 1, [
+        { finding_id: "R1-F1", action: "disputed", note: "Ship free at $50." },
+      ]);
+      expect(
+        buildEscalation(disputed, "round_limit", 1).details.disagreements[0]?.decisionPrompt,
+      ).toEqual({
+        question: title,
+        accept: "Ship free at $50.",
+        fix: "Charge shipping at $50.",
+      });
+    });
+
+    it("removes first-person narration from both stored and newly generated options", () => {
+      const question = "Should a $50 order ship free?";
+      const fallback = reviewDecisionPrompt(
+        null,
+        question,
+        "I would include $50 orders.",
+        "Disputes it: The promotion says ‘over $50’, so I excluded orders of exactly $50.",
+        false,
+      );
+      expect(fallback).toEqual({
+        question,
+        fix: "Include $50 orders.",
+        accept: "The promotion says ‘over $50’.",
+      });
+      const generated = reviewDecisionPrompt(
+        {
+          question,
+          accept: "No, because I think that the ad excludes $50.",
+          fix: "Yes, because we believe that checkout includes $50.",
+        },
+        question,
+        "",
+        "",
+        false,
+      );
+      expect(generated).toEqual({
+        question,
+        accept: "No, because the ad excludes $50.",
+        fix: "Yes, because checkout includes $50.",
+      });
+      const other = reviewDecisionPrompt(
+        null,
+        question,
+        "Our tests failed.",
+        "We’re unsure.",
+        false,
+        "I’d try this.",
+      );
+      expect(other.accept + other.fix).not.toMatch(/\b(?:I|our|we)\b/i);
     });
 
     it("validates answers", () => {

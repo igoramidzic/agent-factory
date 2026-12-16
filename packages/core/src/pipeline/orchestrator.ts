@@ -1203,7 +1203,17 @@ class TaskRun {
     const assessment = advisory
       ? ({ outcome: "agreed" } as const)
       : assess(ledger, round, maxRounds);
+    const escalation =
+      assessment.outcome === "escalate"
+        ? buildEscalation(assessment.blocking, assessment.reason, round)
+        : undefined;
     await this.emit("review.round", {
+      ...(escalation && {
+        decisionPrompts: escalation.details.disagreements.map(({ findingId, decisionPrompt }) => ({
+          findingId,
+          ...decisionPrompt,
+        })),
+      }),
       round,
       maxRounds,
       advisory,
@@ -1232,16 +1242,15 @@ class TaskRun {
       await this.save({ phase: "publish" });
       return "continue";
     }
-    if (assessment.outcome === "revise") {
-      this.state.directive = { kind: "revise" };
-      this.state.fixAttempts = 0;
-      await this.save({ phase: "implement" });
-      return "continue";
+    if (escalation) {
+      await this.save({});
+      await this.ask("escalation", escalation);
+      return "wait";
     }
-
-    await this.save({});
-    await this.ask("escalation", buildEscalation(assessment.blocking, assessment.reason, round));
-    return "wait";
+    this.state.directive = { kind: "revise" };
+    this.state.fixAttempts = 0;
+    await this.save({ phase: "implement" });
+    return "continue";
   }
 
   private async applyEscalation(

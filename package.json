@@ -19,6 +19,7 @@
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
     "start": "node scripts/start.mjs",
     "dev": "node scripts/dev.mjs",
+    "demo:decision": "pnpm --filter @af/web build && tsx apps/worker/test/decision-demo.ts",
     "dev:stop": "node scripts/dev.mjs stop",
     "sandbox:build": "node scripts/dev.mjs build-image",
     "agent:login": "node scripts/dev.mjs login",

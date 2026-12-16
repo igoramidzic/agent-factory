@@ -12,6 +12,7 @@ import { createClient, followTask, type AgentFactoryClient } from "@af/client";
 import { runTask, type EventDto, type FactoryConfig, type PipelineConfig } from "@af/core";
 import {
   FakeScm,
+  readFromFixture,
   LocalSandboxProvider,
   ScriptedModel,
   createGitFixture,
@@ -22,6 +23,7 @@ import {
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decisionScript, file, prompt } from "./decision-model";
 import { Worker } from "../src/worker";
 
 const catalog: FactoryConfig = {
@@ -433,4 +435,49 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
       summary: "Summary of Say goodbye instead",
     });
   });
+
+  it.each(["fix", "accept"] as const)(
+    "publishes the demo after a %s decision",
+    async (decision) => {
+      const runs = { author: 0, reviewer: 0, other: 0 };
+      script = (agent) =>
+        decisionScript(agent, ++runs[agent], decision === "fix" ? ["R1-F1"] : ["R1-F2"]);
+      const client = connect();
+      const { id } = await client.createTask({ repo: "PAY/greeter", prompt });
+      const watch = () => followTask(client, id, { onEvent: () => undefined });
+      const waiting = await watch();
+      expect(waiting.pendingInput).toMatchObject({ kind: "escalation" });
+      expect(waiting.pendingInput?.details).toMatchObject({
+        disagreements: [
+          {
+            findingId: "R1-F1",
+            decisionPrompt: {
+              question: "Should a $50 order ship free?",
+              fix: "Yes, free shipping starts at $50.00.",
+              accept: "No, free shipping starts at $50.01.",
+            },
+          },
+          {
+            findingId: "R1-F2",
+            decisionPrompt: {
+              accept: "Yes, use the $55 subtotal before the coupon.",
+              fix: "No, use the $45 total after the coupon.",
+            },
+          },
+        ],
+      });
+      await client.reply(id, {
+        decisions: [
+          { findingId: "R1-F1", decision },
+          { findingId: "R1-F2", decision: decision === "fix" ? "accept" : "fix" },
+        ],
+      });
+      const done = await watch();
+      expect(done.status).toBe("completed");
+      expect(done.result?.kind).toBe("pull_request");
+      expect(await readFromFixture(fixture, scm.pullRequests.at(-1)!.input.head, file)).toContain(
+        decision === "fix" ? ">= 5000" : "> 5000",
+      );
+    },
+  );
 });

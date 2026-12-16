@@ -22,7 +22,13 @@
  */
 
 import { z } from "zod";
-import type { FindingDecision, InputAnswer, InputOption } from "../domain";
+import {
+  reviewDecisionPrompt,
+  type DecisionPrompt,
+  type FindingDecision,
+  type InputAnswer,
+  type InputOption,
+} from "../domain";
 import { COMMIT_TYPES } from "../pipeline/conventional";
 
 export const SEVERITIES = ["blocker", "major", "minor", "nit"] as const;
@@ -42,6 +48,12 @@ export const findingStatusSchema = z.enum([
 ]);
 export type FindingStatus = z.infer<typeof findingStatusSchema>;
 
+const decisionPromptSchema = z.object({
+  question: z.string().trim().min(1),
+  accept: z.string().trim().min(1),
+  fix: z.string().trim().min(1),
+});
+
 export const findingSchema = z.object({
   id: z.string(),
   /** Review round in which it was raised (1-based). */
@@ -54,6 +66,7 @@ export const findingSchema = z.object({
   line: z.number().int().nullable(),
   suggestion: z.string().nullable(),
   status: findingStatusSchema,
+  decisionPrompt: decisionPromptSchema.nullish(),
   /** For verifier findings: the command that must pass. */
   command: z.string().nullable(),
   /** The author's most recent answer. */
@@ -127,6 +140,7 @@ export const reviewSubmissionSchema = z.object({
   summary: z.string(),
   findings: z.array(
     z.object({
+      decision: decisionPromptSchema.nullable().default(null),
       severity: z.enum(SEVERITIES),
       title: z.string(),
       detail: z.string(),
@@ -137,6 +151,7 @@ export const reviewSubmissionSchema = z.object({
   ),
   prior_findings: z.array(
     z.object({
+      decision: decisionPromptSchema.nullable().default(null),
       id: z.string(),
       status: z.enum(["resolved", "conceded", "still_open"]),
       note: z.string(),
@@ -263,6 +278,10 @@ export function applyReview(
       return {
         ...finding,
         reviewerRuling,
+        // A dispute can leave both alternatives intact. A claimed fix may have changed them.
+        decisionPrompt:
+          ruling.decision ??
+          (finding.authorResponse?.action === "disputed" ? finding.decisionPrompt : null),
         disputesOverruled: finding.disputesOverruled + (overruled ? 1 : 0),
       };
     }
@@ -279,6 +298,7 @@ export function applyReview(
     file: f.file,
     line: f.line,
     suggestion: f.suggestion,
+    decisionPrompt: f.decision,
     status: "open",
     command: null,
     authorResponse: null,
@@ -408,6 +428,7 @@ export interface EscalationDetails {
     location: string | null;
     reviewerPosition: string;
     authorPosition: string;
+    decisionPrompt?: DecisionPrompt;
   }[];
 }
 
@@ -422,6 +443,14 @@ export function buildEscalation(
     raisedBy: f.raisedBy,
     title: f.title,
     location: f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : null,
+    decisionPrompt: reviewDecisionPrompt(
+      f.decisionPrompt,
+      f.title,
+      f.detail,
+      f.authorResponse?.note ?? "",
+      f.raisedBy === "verifier",
+      f.suggestion,
+    ),
     reviewerPosition: [f.detail, f.reviewerRuling?.note].filter(Boolean).join("\n\nLatest: "),
     authorPosition: f.authorResponse
       ? `${f.authorResponse.action === "disputed" ? "Disputes it" : "Says it is fixed"}: ${f.authorResponse.note}`
