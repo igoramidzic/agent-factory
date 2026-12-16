@@ -19,6 +19,8 @@ import {
   gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
+  diagnoseSuggestionSchema,
+  type SuggestionDiagnosis,
   automationChangeSchema,
   startSuggestionRequestSchema,
   suggestionDismissalSchema,
@@ -86,6 +88,7 @@ export interface AppOptions {
    */
   gitlab?: GitLabConnect;
   suggestions?: Suggestions;
+  gitlabReadOnly?: boolean;
   /** Instance used for project links, independent of the viewer's connection. */
   gitlabUrl?: string;
   /** Signing in with a GitLab access token of one's own. */
@@ -248,6 +251,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     // Behind the platform's proxy, so `request.ip` is the caller and not the proxy.
     trustProxy: true,
   });
+  const diagnoses = new RateLimiter(10, 60_000);
   const loginStarts = new RateLimiter(20, 10 * 60_000);
   const hub = new EventHub();
   await hub.start(store);
@@ -388,6 +392,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.get("/suggestions", async (request, reply) => {
         reply.header("cache-control", "private, no-store");
         return options.suggestions?.list(principalOf(request).userId) ?? { suggestions: [] };
+      });
+
+      api.post("/suggestions/diagnose", async (request, reply): Promise<SuggestionDiagnosis> => {
+        reply.header("cache-control", "private, no-store");
+        const { userId } = principalOf(request);
+        const { target } = parse(diagnoseSuggestionSchema, request.body);
+        if (!options.suggestions)
+          return {
+            mode: "disabled",
+            reason: options.gitlabReadOnly ? "read_only_mode" : "unconfigured",
+          };
+        if (!diagnoses.take(userId))
+          throw new HttpError(
+            429,
+            "rate_limited",
+            "Wait a minute before checking another merge request.",
+          );
+        return options.suggestions.diagnose(userId, target);
       });
 
       api.get("/suggestions/automation", async (request, reply) => {

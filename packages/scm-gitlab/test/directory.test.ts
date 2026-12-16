@@ -1,3 +1,4 @@
+import { pendingFeedback } from "@af/core";
 import { describe, expect, it } from "vitest";
 import { createGitLabDirectory, ScmError } from "../src";
 
@@ -57,6 +58,35 @@ describe("GitLab review discovery", () => {
     author: { username: "igor" },
     updated_at: "2026-10-07T10:00:00Z",
     user_notes_count: 2,
+  });
+
+  it("keeps a regular standalone GitLab comment as pending feedback", async () => {
+    const { reviews } = directory(
+      {
+        "/gitlab/api/v4/projects/group%2Fsub%2Fapp/merge_requests/7/discussions": {
+          json: [
+            {
+              id: "one",
+              individual_note: true,
+              notes: [
+                {
+                  id: 42,
+                  type: null,
+                  system: false,
+                  author: { username: "sam" },
+                  body: "Please cover this.",
+                  resolvable: false,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      [],
+      instance,
+    );
+    const threads = await reviews.listThreads("group/sub/app", 7);
+    expect(pendingFeedback(threads, ["igor"], 0)).toMatchObject([{ id: 42, author: "sam" }]);
   });
 
   it("uses one global query and flags open local MRs even without user comments", async () => {

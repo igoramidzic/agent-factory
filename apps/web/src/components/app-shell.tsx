@@ -1,5 +1,6 @@
 import {
   ContainerIcon,
+  ScanSearchIcon,
   FlowerIcon,
   ListIcon,
   LogOutIcon,
@@ -9,6 +10,9 @@ import {
   SunIcon,
   type LucideIcon,
 } from "lucide-react";
+import { useState } from "react";
+import { SuggestionDiagnostics } from "@/components/suggestion-diagnostics";
+import { Dialog } from "@/components/ui/dialog";
 import { useTheme } from "next-themes";
 import { Link, NavLink, Outlet } from "react-router";
 import { BrandMark } from "@/components/layout/brand-mark";
@@ -98,34 +102,43 @@ function ThemeMenu() {
 
 function UserMenu() {
   const { user, signOut } = useSession();
+  const [diagnosing, setDiagnosing] = useState(false);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="icon-sm"
-          aria-label="Account"
-          className="cursor-pointer border-input bg-card text-[0.6875rem] font-semibold hover:border-foreground/50 hover:bg-foreground/10 aria-expanded:border-foreground/50 aria-expanded:bg-foreground/10 dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
-        >
-          {initials(user.displayName || user.email)}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel className="grid gap-0.5">
-          <span className="truncate font-medium text-foreground">{user.displayName}</span>
-          <span className="truncate font-normal">{user.email}</span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <NotificationsMenu />
-        <ThemeMenu />
-        {signOut ? <DropdownMenuSeparator /> : null}
-        {signOut && (
-          <DropdownMenuItem onSelect={signOut}>
-            <LogOutIcon /> Sign out
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="Account"
+            className="cursor-pointer border-input bg-card text-[0.6875rem] font-semibold hover:border-foreground/50 hover:bg-foreground/10 aria-expanded:border-foreground/50 aria-expanded:bg-foreground/10 dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
+          >
+            {initials(user.displayName || user.email)}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel className="grid gap-0.5">
+            <span className="truncate font-medium text-foreground">{user.displayName}</span>
+            <span className="truncate font-normal">{user.email}</span>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <NotificationsMenu />
+          <ThemeMenu />
+          <DropdownMenuItem onSelect={() => setDiagnosing(true)}>
+            <ScanSearchIcon /> Diagnose MR suggestions
           </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {signOut ? <DropdownMenuSeparator /> : null}
+          {signOut && (
+            <DropdownMenuItem onSelect={signOut}>
+              <LogOutIcon /> Sign out
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Dialog open={diagnosing} onOpenChange={setDiagnosing}>
+        <SuggestionDiagnostics />
+      </Dialog>
+    </>
   );
 }
 

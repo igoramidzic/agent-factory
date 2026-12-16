@@ -10,6 +10,7 @@ import {
   type ReviewTaskStore,
   type StartReviewTaskInput,
   type StartSuggestionRequest,
+  type SuggestionDiagnosis,
   type SuggestionDismissal,
   type SuggestionDto,
   type Task,
@@ -21,10 +22,12 @@ import {
   type GitLabDirectory,
   type MergeRequestChecks,
 } from "@af/scm-gitlab";
+import { explainFeedback, gitlabFailure, parseTarget, type Probe } from "./suggestion-diagnosis";
 import { HttpError } from "./errors";
 import type { GitLabConnect } from "./gitlab";
 
 export interface Suggestions {
+  diagnose(userId: string, target: string): Promise<SuggestionDiagnosis>;
   automationKinds: ReviewTaskStore["automationKinds"];
   checkDue(limit: number | undefined, warn: () => void, localEmail?: string): Promise<void>;
   list(userId: string): Promise<ListSuggestionsResponse>;
@@ -135,18 +138,24 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     userId: string,
     selected?: StartSuggestionRequest,
     kinds?: AutomationKind[],
+    probe?: Probe,
   ): Promise<Candidate[]> {
     const automatic = kinds !== undefined;
     const readChecks = selected
       ? "revision" in selected
       : !kinds || kinds.some((kind) => kind !== "comment");
     const readComments = selected ? "noteId" in selected : !kinds || kinds.includes("comment");
-    const directory = await directoryFor(userId);
+    const directory = probe?.directory ?? (await directoryFor(userId));
+    const report = probe?.report;
     const reviews = directory?.reviews;
     if (!directory || !reviews) return [];
-    const refresh = selected !== undefined;
+    const refresh = selected !== undefined || !!probe;
     const login = shared ? (await store.getUser(userId))?.scmLogins.gitlab : undefined;
 
+    if (report && shared) {
+      report.loginMapped = !!login?.trim();
+      if (!report.loginMapped) report.reason = "missing_login";
+    }
     const load = (author?: string) =>
       authored.readThrough(JSON.stringify([shared ? "shared" : userId, author]), refresh, () =>
         reviews.listAuthored(author),
@@ -156,12 +165,25 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     const [mine, factory] = await Promise.all([
       !shared || login ? load(login) : [],
       shared ? load() : [],
-    ]).catch(() => {
+    ]).catch((error: unknown) => {
+      if (report) gitlabFailure(report, "listing", error);
       throw unavailable();
     });
-    const requests = new Map([...mine, ...factory].map((mr) => [mr.url, mr]));
-    if (!requests.size) return [];
+    const requests = new Map(
+      [...mine, ...factory]
+        .filter(
+          (mr) =>
+            !probe || (mr.number === probe.number && mr.project.toLowerCase() === probe.project),
+        )
+        .map((mr) => [mr.url, mr]),
+    );
+    if (!requests.size && !probe) return [];
     const byProject = projects(await store.listReposForUser(userId), directory.url);
+    if (probe && (shared || !connect) && !byProject.has(probe.project)) {
+      probe.report.reason = "outside_catalog";
+      return [];
+    }
+    if (!requests.size) return [];
     if (!byProject.size && (automatic || shared || !connect)) return [];
     const repos = new Set<string>();
     const paths = new Set<string>();
@@ -197,11 +219,17 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
       const authoredByUser = login && mr.authorLogin?.toLowerCase() === login.toLowerCase();
       if (shared && !authoredByUser && !tasks.some((task) => task.owned && task.url === mr.url))
         continue;
-      if (tasks.some((task) => !TERMINAL_STATUSES.includes(task.status))) continue;
+      if (tasks.some((task) => !TERMINAL_STATUSES.includes(task.status))) {
+        if (report) report.reason = "active_task";
+        continue;
+      }
       const completed = tasks.filter((task) => task.status === "completed" && task.url === mr.url);
       const previous = completed[0];
       const repo = matches.find((entry) => entry.id === previous?.repoId) ?? matches[0];
-      if (repo?.readOnly || (!repo && (automatic || !connect || shared))) continue;
+      if (repo?.readOnly || (!repo && (automatic || !connect || shared))) {
+        if (report) report.reason = "read_only_repo";
+        continue;
+      }
       const repoId = repo?.id ?? `gitlab:${mr.project}`;
       if (selected && selected.repoId !== repoId) continue;
       const dismissedThrough = hidden.get(`${mr.project.toLowerCase()}!${mr.number}`) ?? 0;
@@ -222,13 +250,15 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
         mr.hasConflicts,
         mr.updatedAt,
       ]);
-    const commentKey = (target: Target) => `${checkKey(target)}:${target.lastNoteId}`;
+    const commentKey = (target: Target) =>
+      `${checkKey(target)}:${target.mr.hasComments}:${target.lastNoteId}`;
     const inspect = async (target: Target): Promise<Candidate[]> => {
       const { mr, repo, repoId, lastNoteId, followUpId } = target;
       const { project, number, title, headSha, baseBranch } = mr;
       const common = { repoId, project, number, title, followUpId };
       const id = `${project.toLowerCase()}!${number}`;
       const found: Candidate[] = [];
+      if (report) report.cached = feedback.expires(commentKey(target)) > Date.now();
       if (headSha && readChecks) {
         // A list response can already establish a conflict. Only the detailed
         // MR includes its head pipeline. Don't let optional checks block comments.
@@ -237,10 +267,16 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
             reviews.inspect ? reviews.inspect(mr) : { hasConflicts: !!mr.hasConflicts },
           )
           .catch((error: unknown) => {
-            if (refresh || (error instanceof ScmError && error.status === 429)) throw error;
+            if (selected || (error instanceof ScmError && error.status === 429)) {
+              if (report) gitlabFailure(report, "inspection", error);
+              throw error;
+            }
             return { hasConflicts: !!mr.hasConflicts };
           });
-        if (!status) return [];
+        if (!status) {
+          if (report) report.reason = "stale";
+          return [];
+        }
         if (status.hasConflicts && !hiddenChecks.has(`${id}:conflict:${headSha}`)) {
           found.push({
             repo,
@@ -276,11 +312,22 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
           }
         }
       }
-      if (mr.hasComments !== false && readComments) {
+      if ((mr.hasComments !== false || probe) && readComments) {
         const preview = await feedback
           .readThrough(commentKey(target), refresh, async () => {
             const threads = await reviews.listThreads(project, number);
-            const pending = pendingFeedback(threads, [mr.authorLogin, login], lastNoteId);
+            const authors = [mr.authorLogin, login];
+            const pending = pendingFeedback(threads, authors, lastNoteId);
+            if (probe)
+              probe.report.reason = explainFeedback(
+                probe,
+                threads,
+                pending,
+                authors,
+                lastNoteId,
+                hidden.get(id) ?? 0,
+                mr.hasComments === false,
+              );
             const latest = pending.at(-1);
             if (!latest) return null;
             const text = latest.body.trim().replace(/\s+/g, " ");
@@ -291,6 +338,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
             };
           })
           .catch((error: unknown) => {
+            if (report) gitlabFailure(report, "discussions", error);
             if (!found.length || (error instanceof ScmError && error.status === 429)) throw error;
             return null;
           });
@@ -316,15 +364,26 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
           JSON.stringify([userId, directory.url, project]),
           refresh,
           async () => {
-            const entry = await directory.getProject(project);
+            const entry = await directory.getProject(project).catch((error: unknown) => {
+              if (report) gitlabFailure(report, "project", error);
+              throw error;
+            });
             return !!(entry?.canPush && entry.defaultBranch && !entry.archived);
           },
         );
-        if (!canPush) return [];
+        if (!canPush) {
+          if (report) report.reason = "not_writable";
+          return [];
+        }
       }
       return found;
     };
 
+    // Only this MR, even if it would fall outside this poll's detail budget.
+    if (probe) {
+      if (candidates[0]) await inspect(candidates[0]);
+      return [];
+    }
     if (selected) {
       const target = candidates[0];
       if (!target) return [];
@@ -440,6 +499,26 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
   }
 
   return {
+    async diagnose(userId, target) {
+      const report: SuggestionDiagnosis = {
+        mode: shared ? "shared" : "personal",
+        reason: "not_listed",
+      };
+      const directory = await directoryFor(userId).catch((error: unknown) => {
+        gitlabFailure(report, "connection", error);
+        return null;
+      });
+      if (!directory?.reviews) {
+        if (!report.stage) report.reason = "no_connection";
+        return report;
+      }
+      const probe = parseTarget(target, directory, report);
+      if (probe)
+        await discover(userId, undefined, undefined, probe).catch((error: unknown) => {
+          if (!report.stage) throw error;
+        });
+      return report;
+    },
     setDismissed(userId, input) {
       return store.setSuggestionDismissed(userId, input);
     },

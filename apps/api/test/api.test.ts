@@ -152,6 +152,13 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(malformed.status).toBe(401);
   });
 
+  it("explains when suggestions are unavailable without exposing configuration", async () => {
+    expect(await ada.diagnoseSuggestion("group/app!1")).toEqual({
+      mode: "disabled",
+      reason: "unconfigured",
+    });
+  });
+
   it("identifies the caller from the token, and stops when the token is revoked", async () => {
     expect((await ada.me()).user).toMatchObject({ email: "ada@example.com", isAdmin: false });
     const { client: temporary } = await clientFor("root@example.com");

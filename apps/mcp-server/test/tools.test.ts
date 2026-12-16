@@ -13,6 +13,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     me: vi.fn(),
     catalog: vi.fn(() => Promise.resolve({ tlas: [] })),
     listSuggestions: vi.fn(),
+    diagnoseSuggestion: vi.fn(),
     suggestionAutomation: vi.fn(),
     setSuggestionAutomation: vi.fn(),
     startSuggestion: vi.fn(),

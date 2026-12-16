@@ -2,7 +2,7 @@ import { createClient } from "@af/client";
 import { factoryConfigSchema, initialState, markNote, type ReviewThread } from "@af/core";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { createGitLabDirectory, type AuthoredMergeRequest } from "@af/scm-gitlab";
+import { createGitLabDirectory, ScmError, type AuthoredMergeRequest } from "@af/scm-gitlab";
 import { describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
@@ -111,6 +111,112 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
       cleanup,
     };
   }
+
+  it("diagnoses only the caller’s eligible MRs and never fetches a supplied URL", async ({
+    onTestFinished,
+  }) => {
+    const { ada, eve, baseUrl, listAuthored, listThreads, inspect, cleanup } = await setup(true);
+    onTestFinished(cleanup);
+    const target = mr(1).url + "#note_1";
+    await expect(createClient({ baseUrl }).diagnoseSuggestion(target)).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(
+      await ada.diagnoseSuggestion("https://wrong.example/team/sub/ledger/-/merge_requests/1"),
+    ).toMatchObject({ reason: "wrong_instance" });
+    expect(await ada.diagnoseSuggestion("../path!1")).toMatchObject({ reason: "invalid_target" });
+    expect(listAuthored).not.toHaveBeenCalled();
+    expect(await eve.diagnoseSuggestion(target)).toEqual({
+      mode: "shared",
+      loginMapped: false,
+      reason: "missing_login",
+    });
+    expect(await ada.diagnoseSuggestion("another/project!1")).toMatchObject({
+      reason: "outside_catalog",
+    });
+    listAuthored.mockResolvedValue([mr(1, "factory")]);
+    expect(await ada.diagnoseSuggestion(target)).toEqual({
+      mode: "shared",
+      loginMapped: true,
+      reason: "not_listed",
+    });
+    expect(inspect).not.toHaveBeenCalled();
+    expect(listThreads).not.toHaveBeenCalled();
+    listAuthored.mockResolvedValue([mr(1), mr(2)]);
+    listThreads.mockResolvedValue([thread(1, "private-reviewer", "confidential comment")]);
+    expect(await ada.diagnoseSuggestion(target)).toEqual({
+      mode: "shared",
+      loginMapped: true,
+      reason: "eligible",
+      cached: false,
+      discussions: 1,
+      pending: 1,
+    });
+    expect(listThreads).toHaveBeenCalledExactlyOnceWith(project, 1);
+    expect((await ada.listTasks()).tasks).toEqual([]);
+    expect(await ada.suggestionAutomation()).toEqual({ enabled: [] });
+  });
+
+  it("bypasses cached results and explains specific notes and suppressed comments", async ({
+    onTestFinished,
+  }) => {
+    const { ada, listThreads, listAuthored, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const target = project + "!1";
+    listThreads.mockResolvedValueOnce([]);
+    expect((await ada.listSuggestions()).suggestions).toEqual([]);
+    listThreads.mockResolvedValue([thread(1), thread(2, "ada"), { ...thread(3), resolved: true }]);
+    expect(await ada.diagnoseSuggestion(target)).toMatchObject({
+      reason: "eligible",
+      cached: true,
+      discussions: 3,
+      pending: 1,
+    });
+    expect((await ada.listSuggestions()).suggestions).toMatchObject([
+      { kind: "comment", noteId: 1 },
+    ]);
+    expect(await ada.diagnoseSuggestion(mr(1).url + "/diffs?view=parallel#note_2")).toMatchObject({
+      reason: "author",
+    });
+    expect(await ada.diagnoseSuggestion(target + "#note_3")).toMatchObject({ reason: "resolved" });
+    expect(await ada.diagnoseSuggestion(target + "#note_4")).toMatchObject({
+      reason: "missing_note",
+    });
+    await ada.setSuggestionDismissed({ project, number: 1, noteId: 1, dismissed: true });
+    expect(await ada.diagnoseSuggestion(target + "#note_1")).toMatchObject({ reason: "dismissed" });
+    listAuthored.mockResolvedValue([{ ...mr(1), hasComments: false }]);
+    listThreads.mockResolvedValue([thread(5)]);
+    expect(await ada.diagnoseSuggestion(target)).toMatchObject({
+      reason: "zero_count",
+      pending: 1,
+    });
+    expect((await ada.listSuggestions()).suggestions).toEqual([]);
+    listAuthored.mockResolvedValue([mr(1)]);
+    await ada.createTask({ repo: "ledger", prompt: "Existing work", pr: 1 });
+    expect(await ada.diagnoseSuggestion(target)).toMatchObject({ reason: "active_task" });
+  });
+
+  it("reports the failed lookup and HTTP status without GitLab response text", async ({
+    onTestFinished,
+  }) => {
+    const { ada, listThreads, listAuthored, cleanup } = await setup();
+    onTestFinished(cleanup);
+    listAuthored.mockRejectedValueOnce(new ScmError("sensitive URL and token", 403));
+    expect(await ada.diagnoseSuggestion(mr(1).url)).toEqual({
+      mode: "personal",
+      reason: "gitlab_error",
+      stage: "listing",
+      status: 403,
+    });
+    listThreads.mockRejectedValueOnce(new ScmError("private discussion", 429));
+    expect(await ada.diagnoseSuggestion(mr(1).url)).toEqual({
+      mode: "personal",
+      cached: false,
+      reason: "gitlab_error",
+      stage: "discussions",
+      status: 429,
+    });
+  });
 
   it("checks ownership on shared credentials even when everyone can read each other's tasks", async ({
     onTestFinished,
