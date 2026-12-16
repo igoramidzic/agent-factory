@@ -49,12 +49,6 @@ RUN update-ca-certificates
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
-ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
-ENV PATH="$CARGO_HOME/bin:/usr/local/go/bin:$PATH"
-COPY deploy/sandbox/install-go-rust.sh /tmp/install-go-rust.sh
-RUN bash /tmp/install-go-rust.sh \
-    && chown -R node:node "$CARGO_HOME" "$RUSTUP_HOME"
-
 # SITE 5: the .NET SDKs tasks can use, as release channels, installed side by side.
 # DOTNET_INSTALL_URL is Microsoft's install script and DOTNET_FEED where it downloads
 # the SDKs from: name a mirror of each where the build cannot reach Microsoft, or set
@@ -64,18 +58,34 @@ ARG DOTNET_INSTALL_URL=https://dot.net/v1/dotnet-install.sh
 ARG DOTNET_FEED=https://builds.dotnet.microsoft.com/dotnet
 ENV DOTNET_ROOT=/usr/local/dotnet
 ENV PATH=$DOTNET_ROOT:$PATH
-# It belongs to the user tasks run as, so that one can add the SDK its global.json pins.
-RUN set -e; \
-    mkdir -p "$DOTNET_ROOT"; \
+# Install as the task user so future pinned SDKs can share this directory.
+RUN install -d -o node -g node "$DOTNET_ROOT" && \
     if [ -n "$DOTNET_CHANNELS" ]; then \
-      curl -fsSL "$DOTNET_INSTALL_URL" -o /usr/local/bin/dotnet-install.sh; \
+      curl -fsSL "$DOTNET_INSTALL_URL" -o /usr/local/bin/dotnet-install.sh && \
       chmod 755 /usr/local/bin/dotnet-install.sh; \
-      for channel in $DOTNET_CHANNELS; do \
-        dotnet-install.sh --channel "$channel" --install-dir "$DOTNET_ROOT" --no-path \
-          --azure-feed "$DOTNET_FEED"; \
-      done; \
-    fi; \
-    chown -R node:node "$DOTNET_ROOT"
+    fi
+
+# Give each default SDK its own Kaniko snapshot before Go and Rust expand the
+# filesystem. Keep the original channel order for the shared dotnet host.
+USER node
+RUN set -ef; set -- $DOTNET_CHANNELS; \
+    if [ "$#" -gt 0 ]; then \
+      dotnet-install.sh --channel "$1" --install-dir "$DOTNET_ROOT" --no-path \
+        --azure-feed "$DOTNET_FEED"; \
+    fi
+RUN set -ef; set -- $DOTNET_CHANNELS; \
+    if [ "$#" -gt 0 ]; then shift; fi; \
+    for channel do \
+      dotnet-install.sh --channel "$channel" --install-dir "$DOTNET_ROOT" --no-path \
+        --azure-feed "$DOTNET_FEED"; \
+    done
+USER root
+
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
+ENV PATH="$CARGO_HOME/bin:/usr/local/go/bin:$PATH"
+COPY deploy/sandbox/install-go-rust.sh /tmp/install-go-rust.sh
+RUN bash /tmp/install-go-rust.sh \
+    && chown -R node:node "$CARGO_HOME" "$RUSTUP_HOME"
 
 # A task's commands get a clean environment and a login shell, not this image's
 # variables: what they need is said here. Debian's pip refuses to install outside a
@@ -126,6 +136,7 @@ RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
     go version; rustc --version; cargo --version; rustfmt --version; cargo clippy --version; \
     python --version; python3 -m pip --version; \
     python3 -m venv /tmp/check-venv; /tmp/check-venv/bin/pip --version; rm -rf /tmp/check-venv; \
+    test -w "$DOTNET_ROOT"; \
     for channel in $CHANNELS; do \
       dotnet --list-sdks | grep "^${channel%.*}\." || { echo "No .NET SDK $channel"; exit 1; }; \
     done'

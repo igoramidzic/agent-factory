@@ -16,6 +16,7 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 | [06-task-composer.md](06-task-composer.md)                                             | Checks task search, repository selection, drafts and company task clients   | Nothing     |
 | [07-repository-links.md](07-repository-links.md)                                       | Checks task paths and links on the company GitLab instance                  | Nothing     |
 | [08-task-cancellation.md](08-task-cancellation.md)                                     | Checks cancellation in the worker, runner and web app                       | Nothing     |
+| [09-kaniko-memory.md](09-kaniko-memory.md)                                             | Checks Kaniko memory settings and verifies both SDK layers, Go and Rust     | Nothing     |
 
 [update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
 
