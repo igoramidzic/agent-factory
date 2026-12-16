@@ -18,7 +18,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [06 · Task composer](06-task-composer.md)                                             | Submission clients, repository selection, drafts and search   |
 | [07 · Repository links](07-repository-links.md)                                       | GitLab URL handling and task response consumers               |
 | [08 · Cancellation and resume](08-task-cancellation.md)                               | Runner routes, cancellation state and follow-up controls      |
-| [09 · Kaniko memory](09-kaniko-memory.md)                                             | Private build templates and Dockerfile overrides              |
+| [09 · Kaniko memory](09-kaniko-memory.md)                                             | Kaniko cache settings and Rust installer overrides            |
 
 ## Report
 

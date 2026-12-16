@@ -84,7 +84,10 @@ USER root
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
 ENV PATH="$CARGO_HOME/bin:/usr/local/go/bin:$PATH"
 COPY deploy/sandbox/install-go-rust.sh /tmp/install-go-rust.sh
-RUN bash /tmp/install-go-rust.sh \
+RUN bash /tmp/install-go-rust.sh go
+# Limit rustup's unpacking buffers to 210 MiB and use one I/O thread while
+# sharing the build container with Kaniko. Leave runtime rustup defaults alone.
+RUN RUSTUP_IO_THREADS=1 RUSTUP_UNPACK_RAM=220200960 bash /tmp/install-go-rust.sh rust \
     && chown -R node:node "$CARGO_HOME" "$RUSTUP_HOME"
 
 # A task's commands get a clean environment and a login shell, not this image's
