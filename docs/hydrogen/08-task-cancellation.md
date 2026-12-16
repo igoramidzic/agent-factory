@@ -1,10 +1,9 @@
-# Task 08 — Verify task cancellation
+# 08 — Cancelling and resuming a task
 
-Read [README.md](README.md) first. Wait until upstream `main` contains the cancellation changes. No database migration or new setting is needed.
+Use the [source comparison guide](update-the-code.md). Could a private override keep a cancelled task from accepting a new message?
 
-1. In `<GITLAB_FOLDER>`, compare company changes to the API, runner authentication, store, worker, sandbox and task views. Check company clients for strict parsing of the optional `cancelling` field on task details. Preserve company changes. Stop and report any conflict or incompatible client.
-2. Follow [update-the-code.md](update-the-code.md) for approval and deployment. Verify that the service and runner job use the updated image. If runners use `AF_STORE_URL`, confirm that the existing authenticated runner route permits the new `waitForCancel` call to remain open for 25 seconds. Stop if the route is blocked or times out early. Keep authentication and ownership checks in place.
-3. At `<APP_ADDRESS>`, use an approved disposable test repository and a task that runs a long harmless command without editing or publishing anything. If none is available, stop and report that. Cancel your own task during Implement. Check that the command stops promptly, the runner releases the task and exactly one cancellation appears in the outcome. Expect a neutral cancelled stage, no failure alert and no new branch or merge request. Stop if work continues, another task stops, or a task requeues by itself.
-4. Send a read-only follow-up and confirm it can run. Compare with an existing failed task, which should retain its red stage. Both appear under Stopped. If task sharing is enabled, verify that a different viewer cannot cancel the task.
+- Compare company API and store changes with `apps/api/src/app.ts` and `packages/db/src/store.ts`. Cancellation blocks messages only while the task is running with a pending request. Older cancelled rows can still have `cancel_requested` set. A follow-up must requeue the same task and clear the flag.
+- Trace private worker and sandbox code for cancellation treated as failure or automatic retry. Where runners use `AF_STORE_URL`, inspect authenticated route allowlists and timeout definitions for the 25-second `waitForCancel` call. Preserve lease, authentication and ownership checks.
+- Inspect private task clients and composer overrides for strict parsing of the optional `cancelling` field or a permanent send restriction after cancellation. Only the requester can resume with the default message or new instructions.
 
-Report the snapshot and deployed revisions, runner connection mode, time from cancellation request to the cancelled event, and results of each check. Flag delays approaching a heartbeat interval or runner log warnings about the cancellation listener. Keep private details on the laptop.
+Report the company code that would block cancellation or resumption, if any.

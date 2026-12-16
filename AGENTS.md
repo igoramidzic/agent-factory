@@ -17,9 +17,10 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 
 ## Keybank and Hydrogen
 
-- This checkout is upstream. The Keybank laptop has a separate GitLab repository on `igor-dev` with company-only changes. Preserve those changes. Hydrogen imports a fresh read-only snapshot of upstream `main` using [the snapshot procedure](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.
-- For every change, check whether the rollout needs company-only information, access, configuration, integration work or verification. Do the shared work here. When anything needs the laptop, proactively create or update a numbered handoff in [docs/hydrogen](docs/hydrogen/README.md) and its index. Follow [the handoff guide](docs/hydrogen/AGENTS.md). Include checks for company-specific edits and consumers, expected results, stop conditions and what Hydrogen should report. Use placeholders for private values.
-- In the final report, link the handoff and distinguish local verification from work still pending on the laptop. The snapshot can include changes only after they reach upstream `main`.
+- The Keybank laptop has a separate GitLab repository on `igor-dev`. Preserve company edits. On that laptop, Hydrogen compares the company source with a fresh read-only copy of upstream `main` using the [comparison guide](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.
+- Do shared work and verification upstream. Create or update a [numbered Hydrogen review](docs/hydrogen/README.md) and its index only when private code, consumers or versioned configuration could require a change that upstream cannot determine. Name the specific compatibility question. Follow the [handoff guide](docs/hydrogen/AGENTS.md).
+- Hydrogen only reads source and reports whether a company-only change is needed. Never assign implementation, testing, deployment, live checks or manual steps for Igor. If there is no company-only code question, skip the handoff.
+- Link any relevant review in the final report and distinguish upstream results from unresolved company code questions. A change is available for comparison only after it reaches upstream `main`.
 
 ## Verification
 

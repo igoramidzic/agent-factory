@@ -1,6 +1,11 @@
 # Hydrogen handoffs
 
-- Read [README.md](README.md) for the company-side workflow. When editing handoff instructions upstream, leave execution to the company laptop.
-- Keep one file per open task. Use a new number, add the task to the README table in order and specify prerequisites. Check git history for previously retired numbers.
-- Link to [update-the-code.md](update-the-code.md) when a task needs newer code. Include concrete verification steps and what to report back. Use placeholders for private infrastructure and credentials.
-- Once completion is confirmed, remove the finished task and its table entry together. Check remaining links and dependencies.
+Read [README.md](README.md) first. Hydrogen's only job is to identify changes that depend on code unavailable upstream. Reviews are read-only.
+
+## Writing a review upstream
+
+- Open a review only for a specific question about a private integration, consumer, override or infrastructure definition. A release, a new feature or a need for testing alone does not warrant a task.
+- Name the upstream behavior and the company source that could conflict with it. Explain what would require a company change and which intentional differences should remain. Use placeholders for private values.
+- Link the [comparison guide](update-the-code.md). Keep each task limited to source inspection and the finding. Exclude implementation, tests, builds, deployments, runtime checks and requests for Igor to do anything.
+- Update an existing review when the question belongs there. Otherwise check Git history for retired numbers, use the next unused number and add the file to the index in order. Include any source prerequisites.
+- Once the review is complete, remove its file and index entry together and check remaining links. Completion depends on the finding alone.
