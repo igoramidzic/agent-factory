@@ -365,12 +365,27 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   async createTask(input: NewTask): Promise<Task> {
     return this.tx(async (db) => {
       const { rows } = await db.query<TaskRow>(
-        `INSERT INTO tasks (requester_id, prompt, title, options)
-         VALUES ($1, $2, $3, $4) RETURNING *`,
-        [input.requesterId, input.prompt, input.title, JSON.stringify(input.options)],
+        `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          input.requesterId,
+          input.prompt,
+          input.title,
+          JSON.stringify(input.options),
+          input.repo?.tlaId,
+          input.repo?.id,
+        ],
       );
       const task = rows[0]!;
       await this.insertEvent(db, task.id, "task.created", { title: input.title });
+      if (input.repo) {
+        await this.insertEvent(db, task.id, "repo.resolved", {
+          tla: input.repo.tlaKey,
+          repo: input.repo.name,
+          slug: input.repo.slug,
+          reason: "selected by the requester",
+        });
+      }
       await this.notifyQueued(db);
       return mapTask(task);
     });

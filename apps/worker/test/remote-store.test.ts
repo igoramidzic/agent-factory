@@ -38,7 +38,6 @@ const quiet = { info: () => undefined, warn: () => undefined, error: () => undef
 const pipeline: PipelineConfig = {
   authorModel: "author-model",
   reviewerModel: "reviewer-model",
-  resolverModel: "resolver-model",
   effort: "low",
   maxReviewRounds: 3,
   maxCheckFixAttempts: 2,
@@ -102,7 +101,7 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
                 aliases: [],
                 readOnly: false,
               },
-              // A second one, so that the task has to ask.
+              // Another choice for a legacy task without a selection.
               {
                 name: "runbooks",
                 slug: "acme/runbooks",
@@ -156,16 +155,6 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     const scm = new FakeScm({ "acme/greeter": fixture });
     const sandboxes = new LocalSandboxProvider();
     const models = new ScriptedModel((agent) => {
-      if (agent === "resolver") {
-        return [
-          [
-            {
-              tool: "rank_repositories",
-              input: { candidates: [{ tla: "PAY", repo: "greeter", reason: "owns the greeting" }] },
-            },
-          ],
-        ];
-      }
       return agent === "author"
         ? [
             [{ tool: "write_file", input: { path: "greet.txt", content: "hi there\n" } }],

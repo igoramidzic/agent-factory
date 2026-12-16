@@ -103,6 +103,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  /** Absent for legacy tasks created before repository selection was required. */
+  repo?: Repo;
   requesterId: string;
   prompt: string;
   title: string;

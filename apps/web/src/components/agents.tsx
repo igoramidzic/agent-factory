@@ -1,9 +1,8 @@
-import { CompassIcon, PencilLineIcon, ScanSearchIcon, type LucideIcon } from "lucide-react";
+import { PencilLineIcon, ScanSearchIcon, type LucideIcon } from "lucide-react";
 import { AGENT_ROLES, type Activity, type AgentRole } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 
 export const AGENTS: Record<AgentRole, { label: string; does: string; icon: LucideIcon }> = {
-  resolver: { label: "Scout", does: "Finds the repository", icon: CompassIcon },
   author: { label: "Author", does: "Writes the change", icon: PencilLineIcon },
   reviewer: { label: "Reviewer", does: "Challenges the change", icon: ScanSearchIcon },
 };
@@ -25,7 +24,7 @@ export function AgentLabel({
   );
 }
 
-/** The three agents of a task, one a row, with the one at work lit. */
+/** The agents of a task, one a row, with the one at work lit. */
 export function AgentRoster({ activity, working }: { activity: Activity; working: boolean }) {
   return (
     <ul className="grid gap-2">

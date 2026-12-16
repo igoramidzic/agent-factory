@@ -30,6 +30,20 @@ describe("summarize", () => {
     expect(activity.callsBy.author).toBe(1);
   });
 
+  it("checks the repository without assigning an agent", () => {
+    expect(summarize([event("step.started", { step: "resolve" })]).agent).toBeUndefined();
+  });
+
+  it("counts tool calls across agents", () => {
+    const activity = summarize([
+      event("step.started", { step: "resolve" }),
+      event("repo.resolved", { tla: "WEB", repo: "shop" }),
+      event("agent.tool", { role: "author", tool: "bash" }),
+      event("agent.tool", { role: "reviewer", tool: "read" }),
+    ]);
+    expect(activity.toolCalls).toBe(2);
+  });
+
   it("marks a tool call ended without counting it twice", () => {
     const activity = summarize([
       event("agent.tool", { role: "author", tool: "bash", summary: "ls" }),

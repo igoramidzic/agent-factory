@@ -1,0 +1,73 @@
+import type { CatalogResponse } from "@af/core/api-contract";
+
+export interface SelectedRepo {
+  slug: string;
+  /** Absent until a newly selected GitLab project is added to the catalog. */
+  ref?: { tla: string; repo: string } | undefined;
+}
+
+export interface Draft {
+  text: string;
+  repo: SelectedRepo | null;
+}
+
+export const EMPTY_DRAFT: Draft = { text: "", repo: null };
+
+/** An incomplete draft stays in the composer, even on repeated Enter presses. */
+export function prepareTask({ text, repo }: Draft) {
+  const prompt = text.trim();
+  if (!prompt) return { kind: "empty" } as const;
+  if (!repo) return { kind: "missing-repo" } as const;
+  return { kind: "ready", prompt, repo } as const;
+}
+
+export function draftKey(base: string, user: string, taskId?: string) {
+  return `agent-factory.draft:${base}:${user}:${taskId ?? "new"}`;
+}
+
+function readRepo(value: unknown): SelectedRepo | null {
+  if (!value || typeof value !== "object" || !("slug" in value)) return null;
+  const { slug } = value;
+  if (typeof slug !== "string" || !slug.trim()) return null;
+  if (!("ref" in value)) return { slug };
+  const { ref } = value;
+  if (!ref || typeof ref !== "object" || !("tla" in ref) || !("repo" in ref)) return null;
+  if (typeof ref.tla !== "string" || typeof ref.repo !== "string") return null;
+  return { slug, ref: { tla: ref.tla, repo: ref.repo } };
+}
+
+export function readDraft(key: string): Draft {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<Draft> | null;
+      if (typeof saved?.text === "string") return { text: saved.text, repo: readRepo(saved.repo) };
+    }
+  } catch {
+    // Storage can be disabled or contain an unreadable draft.
+  }
+  return EMPTY_DRAFT;
+}
+
+export function saveDraft(key: string, draft: Draft) {
+  try {
+    if (!draft.text && !draft.repo) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(draft));
+  } catch {
+    // Keep editing in memory when browser storage is unavailable or full.
+  }
+}
+
+/** Reject a stale selection if the same catalog name now points to a different project. */
+export function selectedRef(selection: SelectedRepo, catalog: CatalogResponse) {
+  const { ref, slug } = selection;
+  for (const tla of catalog.tlas) {
+    if (ref && tla.key !== ref.tla) continue;
+    const match = tla.repos.find(
+      (entry) =>
+        (!ref || entry.name === ref.repo) && entry.slug.toLowerCase() === slug.toLowerCase(),
+    );
+    if (match) return { tla: tla.key, repo: match.name };
+  }
+  return null;
+}

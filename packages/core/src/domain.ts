@@ -79,6 +79,7 @@ export interface Principal {
 }
 
 export interface TaskOptions {
+  /** Legacy queued tasks only. New tasks store the selected repository ID. */
   tlaHint?: string;
   repoHint?: string;
   baseBranch?: string;
@@ -216,4 +217,4 @@ export interface TaskEvent {
   createdAt: Date;
 }
 
-export type AgentRole = "author" | "reviewer" | "resolver";
+export type AgentRole = "author" | "reviewer";

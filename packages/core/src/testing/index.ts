@@ -530,7 +530,7 @@ export class FakeScm implements ScmProvider, ScmRegistry {
 /** One assistant turn: text and/or tool calls (ids are assigned for you). */
 export type ScriptedTurn = ({ text: string } | { tool: string; input: unknown })[];
 
-export type AgentKind = "author" | "reviewer" | "resolver" | "other";
+export type AgentKind = "author" | "reviewer" | "other";
 
 /** One request as the model received it, after the AI SDK's own conversion. */
 export interface ScriptedRequest {
@@ -676,7 +676,6 @@ export function promptOf(request: ScriptedRequest): string {
 function classify(request: ScriptedRequest): AgentKind {
   if (request.tools.some((tool) => tool.name === "submit_work")) return "author";
   if (request.tools.some((tool) => tool.name === "submit_review")) return "reviewer";
-  if (request.tools.some((tool) => tool.name === "rank_repositories")) return "resolver";
   return "other";
 }
 

@@ -183,13 +183,13 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       status: "queued",
       phase: "resolve",
       title: "Fix the rounding bug in PAY/ledger",
-      tla: null,
-      repo: null,
+      tla: "PAY",
+      repo: "ledger",
       reviewRounds: 0,
       pendingInput: null,
     });
     const stored = await db.store.getTask(created.id);
-    expect(stored!.options).toEqual({ tlaHint: "PAY", repoHint: "ledger", maxReviewRounds: 2 });
+    expect(stored!.options).toEqual({ maxReviewRounds: 2 });
 
     expect((await ada.getTask(created.id)).id).toBe(created.id);
     expect((await ada.listTasks()).tasks.map((task) => task.id)).toContain(created.id);
@@ -229,7 +229,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         await as("eve@example.com"),
         await as("root@example.com"),
       ];
-      const task = await owner.createTask({ prompt: "Seen by all" });
+      const task = await owner.createTask({ repo: "PAY/ledger", prompt: "Seen by all" });
       expect(task).toMatchObject({ mine: true });
       expect(
         (await owner.listTasks({ scope: "others" })).tasks.map((entry) => entry.id),
@@ -272,10 +272,22 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     }
   });
 
-  it("names the TLA and repo once the task has one", async () => {
-    const task = await ada.createTask({ prompt: "Tidy PAY ledger" });
-    const repo = (await db.store.listReposForUser((await ada.me()).user.id))[0]!;
-    await db.store.updateTask(task.id, { tlaId: repo.tlaId, repoId: repo.id });
+  it("rejects missing, blank, unknown and inaccessible repositories before queuing", async () => {
+    for (const repo of [undefined, "", "OPS/runbooks", "PAY/unknown"]) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: { authorization: `Bearer ${adaToken}` },
+        payload: { prompt: "Fix PAY/ledger", repo },
+      });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(await status(eve.createTask({ prompt: "Fix it", repo: "PAY/ledger" }))).toBe(400);
+    expect((await eve.listTasks()).tasks).toEqual([]);
+  });
+
+  it("pins the selected repo at submission even when the prompt mentions another", async () => {
+    const task = await ada.createTask({ repo: "books", prompt: "Compare with OPS/runbooks" });
     expect(await ada.getTask(task.id)).toMatchObject({
       tla: "PAY",
       repo: "ledger",
@@ -284,7 +296,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("rejects malformed requests with 400 and unknown ids with 404", async () => {
-    expect(await status(ada.createTask({ prompt: "   " }))).toBe(400);
+    expect(await status(ada.createTask({ repo: "PAY/ledger", prompt: "   " }))).toBe(400);
     expect(await status(ada.listTasks({ status: "bogus" }))).toBe(400);
     const badBefore = await fetch(`${baseUrl}/v1/tasks?before=yesterday`, {
       headers: { authorization: `Bearer ${adaToken}` },
@@ -300,8 +312,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("filters and pages the task list", async () => {
-    const first = await ada.createTask({ prompt: "paging one" });
-    const second = await ada.createTask({ prompt: "paging two" });
+    const first = await ada.createTask({ repo: "PAY/ledger", prompt: "paging one" });
+    const second = await ada.createTask({ repo: "PAY/ledger", prompt: "paging two" });
     await ada.cancel(second.id);
 
     const cancelled = await fetch(`${baseUrl}/v1/tasks?status=cancelled,failed`, {
@@ -323,7 +335,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("takes a reply to a repo confirmation and requeues the task", async () => {
-    const task = await ada.createTask({ prompt: "Fix the thing" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Fix the thing" });
     expect(await status(ada.reply(task.id, { choice: "1" }))).toBe(409);
 
     await db.store.requestInput(task.id, {
@@ -356,7 +368,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("validates an escalation reply against the disputed findings", async () => {
-    const task = await ada.createTask({ prompt: "Escalate me" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Escalate me" });
     const finding = {
       id: "R1-F1",
       round: 1,
@@ -396,7 +408,11 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("takes a message at any time except while the task waits for an answer", async () => {
-    const task = await ada.createTask({ prompt: "Add a flag to PAY/ledger", pr: 7 });
+    const task = await ada.createTask({
+      repo: "PAY/ledger",
+      prompt: "Add a flag to PAY/ledger",
+      pr: 7,
+    });
     expect((await db.store.getTask(task.id))!.options).toEqual({ pullRequest: 7 });
     expect(task.turns).toBe(1);
 
@@ -427,14 +443,14 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("cancels a waiting task and is idempotent about it", async () => {
-    const task = await ada.createTask({ prompt: "Cancel me" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Cancel me" });
     expect((await ada.cancel(task.id)).status).toBe("cancelled");
     expect((await ada.cancel(task.id)).status).toBe("cancelled");
     expect(await status(ada.reply(task.id, { text: "too late" }))).toBe(409);
   });
 
   it("deletes a task for its owner only, and not while it runs", async () => {
-    const task = await ada.createTask({ prompt: "Delete me" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Delete me" });
     expect(await status(eve.deleteTask(task.id))).toBe(404);
 
     // Other tests leave tasks in the queue: claim until this one is the one running.
@@ -451,7 +467,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("streams the backlog, then live events, and resumes from a cursor", async () => {
-    const task = await ada.createTask({ prompt: "Stream me" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Stream me" });
     await db.store.appendEvent(task.id, "task.log", { message: "one" });
 
     const seen: EventDto[] = [];
@@ -463,15 +479,16 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       }
     })();
 
-    await expect.poll(() => seen.length).toBe(2);
-    await db.store.appendEvent(task.id, "agent.message", { role: "author", text: "live" });
     await expect.poll(() => seen.length).toBe(3);
+    await db.store.appendEvent(task.id, "agent.message", { role: "author", text: "live" });
+    await expect.poll(() => seen.length).toBe(4);
     await ada.cancel(task.id);
     await reading;
     abort.abort();
 
     expect(seen.map((event) => event.type)).toEqual([
       "task.created",
+      "repo.resolved",
       "task.log",
       "agent.message",
       "task.cancelled",
@@ -479,24 +496,24 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(seen.map((event) => event.seq)).toEqual(
       [...seen.map((e) => e.seq)].sort((a, b) => a - b),
     );
-    expect(seen[2]!.payload).toEqual({ role: "author", text: "live" });
+    expect(seen[3]!.payload).toEqual({ role: "author", text: "live" });
 
     // Reconnect the way a browser EventSource would: Last-Event-ID wins over ?after.
     const resume = new AbortController();
     const response = await fetch(`${baseUrl}/v1/tasks/${task.id}/events/stream?after=0`, {
-      headers: { authorization: `Bearer ${adaToken}`, "last-event-id": String(seen[1]!.seq) },
+      headers: { authorization: `Bearer ${adaToken}`, "last-event-id": String(seen[2]!.seq) },
       signal: resume.signal,
     });
     expect(response.headers.get("content-type")).toContain("text/event-stream");
     const text = await readUntil(response, "task.cancelled");
     resume.abort();
-    expect(text).toContain(`id: ${seen[2]!.seq}\nevent: agent.message\n`);
+    expect(text).toContain(`id: ${seen[3]!.seq}\nevent: agent.message\n`);
     expect(text).not.toContain("event: task.log");
     expect(text).not.toContain("event: task.created");
   });
 
   it("keeps an idle stream alive with pings", async () => {
-    const task = await ada.createTask({ prompt: "Idle" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Idle" });
     const abort = new AbortController();
     const response = await fetch(`${baseUrl}/v1/tasks/${task.id}/events/stream`, {
       headers: { authorization: `Bearer ${adaToken}` },
@@ -508,7 +525,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("lists the sandboxes behind a person's tasks, and every one for an admin", async () => {
-    const task = await ada.createTask({ prompt: "Sandboxed" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Sandboxed" });
     containers.splice(
       0,
       containers.length,
@@ -541,13 +558,13 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   });
 
   it("kills a sandbox and cancels the task running in it", async () => {
-    const task = await ada.createTask({ prompt: "To be killed" });
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "To be killed" });
     // A worker picks it up (and, being first in the queue, whatever older tests left).
     for (;;) {
       const claimed = await db.store.claimNextTask("w1", 60_000);
       if (!claimed || claimed.id === task.id) break;
     }
-    const other = await ada.createTask({ prompt: "Untouched" });
+    const other = await ada.createTask({ repo: "PAY/ledger", prompt: "Untouched" });
     containers.splice(
       0,
       containers.length,
@@ -602,7 +619,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
       isAdmin: true,
     });
     expect((await client.catalog()).tlas.map((tla) => tla.key).sort()).toEqual(["OPS", "PAY"]);
-    const task = await client.createTask({ prompt: "Local task" });
+    const task = await client.createTask({ repo: "PAY/ledger", prompt: "Local task" });
     expect((await client.listTasks()).tasks.map((entry) => entry.id)).toEqual([task.id]);
     // Created once, not once per request.
     const { rows } = await db.pool.query("SELECT 1 FROM users WHERE email = 'me@laptop.test'");

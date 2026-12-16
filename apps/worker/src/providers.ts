@@ -156,7 +156,6 @@ export function pipelineConfig(env: Env): PipelineConfig {
   return {
     authorModel: env.AF_AUTHOR_MODEL,
     reviewerModel: env.AF_REVIEWER_MODEL,
-    resolverModel: env.AF_RESOLVER_MODEL,
     effort: env.AF_MODEL_EFFORT,
     maxReviewRounds: env.AF_MAX_REVIEW_ROUNDS,
     maxCheckFixAttempts: env.AF_MAX_CHECK_FIX_ATTEMPTS,

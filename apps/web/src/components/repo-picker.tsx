@@ -1,30 +1,21 @@
 import type { CatalogResponse, GitLabStatusResponse, TaskDto } from "@af/core/api-contract";
-import { CheckIcon, ChevronsUpDownIcon, LoaderIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CheckIcon, ChevronDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
+import { useRef } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import type { SelectedRepo } from "@/lib/drafts";
 import { cn } from "@/lib/utils";
 
 /**
  * A repository a task can be given. `ref` when the factory already knows it (the
  * catalog, or a project picked before); `slug` alone for a GitLab project it has
- * not been given yet, which the dialog adds before starting the task.
+ * not been given yet, which the composer adds before starting the task.
  */
-export interface RepoChoice {
+export interface RepoChoice extends SelectedRepo {
   /** Lower-case GitLab path or catalog ref: one entry per repository. */
   key: string;
-  label: string;
   description: string;
-  ref?: { tla: string; repo: string };
-  slug?: string;
   /** Why it cannot be picked. */
   blocked?: string;
 }
@@ -36,7 +27,9 @@ export interface RepoGroup {
 
 const matches = (choice: RepoChoice, search: string) =>
   search === "" ||
-  `${choice.label} ${choice.slug ?? ""} ${choice.description}`.toLowerCase().includes(search);
+  `${choice.slug} ${choice.ref?.tla ?? ""}/${choice.ref?.repo ?? ""} ${choice.description}`
+    .toLowerCase()
+    .includes(search);
 
 /**
  * The three groups: repositories of the person's recent tasks, newest first; the
@@ -55,26 +48,32 @@ export function groupRepos({
 }): RepoGroup[] {
   const needle = search.trim().toLowerCase();
   const seen = new Set<string>();
-  const known = new Map<string, RepoChoice>();
+  const byRef = new Map<string, RepoChoice>();
+  const bySlug = new Map<string, RepoChoice>();
 
   for (const tla of catalog?.tlas ?? []) {
     for (const repo of tla.repos) {
       const choice: RepoChoice = {
         key: repo.slug.toLowerCase(),
-        label: repo.slug,
+        slug: repo.slug,
         description: repo.description,
         ref: { tla: tla.key, repo: repo.name },
       };
-      known.set(`${tla.key}/${repo.name}`, choice);
-      if (!known.has(choice.key)) known.set(choice.key, choice);
+      byRef.set(`${tla.key}/${repo.name}`, choice);
+      if (!bySlug.has(choice.key)) bySlug.set(choice.key, choice);
     }
   }
 
+  const blocked = new Set(
+    gitlab?.projects
+      .filter((project) => !project.canPush || !project.defaultBranch || project.archived)
+      .map((project) => project.slug.toLowerCase()),
+  );
   const recent: RepoChoice[] = [];
   for (const task of tasks) {
     if (!task.tla || !task.repo) continue;
-    const choice = known.get(`${task.tla}/${task.repo}`);
-    if (!choice || seen.has(choice.key)) continue;
+    const choice = byRef.get(`${task.tla}/${task.repo}`);
+    if (!choice || seen.has(choice.key) || blocked.has(choice.key)) continue;
     seen.add(choice.key);
     if (matches(choice, needle)) recent.push(choice);
   }
@@ -85,14 +84,13 @@ export function groupRepos({
     const key = project.slug.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    const choice: RepoChoice = known.get(key) ?? {
+    const choice: RepoChoice = bySlug.get(key) ?? {
       key,
-      label: project.slug,
       description: project.description,
       slug: project.slug,
     };
     // GitLab has already searched these.
-    if (project.canPush && project.defaultBranch) {
+    if (!blocked.has(key)) {
       yours.push(choice);
     } else {
       others.push({
@@ -107,7 +105,7 @@ export function groupRepos({
     }
   }
   // What the catalog lists that GitLab did not: another host, or not in this search.
-  for (const choice of new Set(known.values())) {
+  for (const choice of bySlug.values()) {
     if (seen.has(choice.key) || !matches(choice, needle)) continue;
     seen.add(choice.key);
     yours.push(choice);
@@ -120,12 +118,12 @@ export function groupRepos({
   ].filter((group) => group.choices.length > 0);
 }
 
-/**
- * shadcn's combobox: a popover with a command list. GitLab does the searching, so
- * the list's own filter is off.
- */
+/** The search field never selects a result. Only a focused or clicked button can pick a repo. */
 export function RepoPicker({
-  id,
+  open,
+  onOpenChange,
+  disabled,
+  invalid,
   value,
   onChange,
   groups,
@@ -134,93 +132,126 @@ export function RepoPicker({
   loading,
   problem,
 }: {
-  id: string;
-  value: RepoChoice | null;
-  onChange: (choice: RepoChoice | null) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  disabled: boolean;
+  invalid: boolean;
+  value: SelectedRepo | null;
+  onChange: (choice: RepoChoice) => void;
   groups: RepoGroup[];
   search: string;
   onSearch: (search: string) => void;
   loading: boolean;
   problem: string | null;
 }) {
-  const [open, setOpen] = useState(false);
-  // With its own filter off, cmdk keeps the old highlight: move it to the first match.
-  const first =
-    search.trim() === ""
-      ? "auto"
-      : (groups.flatMap((group) => group.choices).find((choice) => !choice.blocked)?.key ?? "");
-  const [highlighted, setHighlighted] = useState(first);
-  useEffect(() => setHighlighted(first), [first]);
-  const pick = (choice: RepoChoice | null) => {
-    onChange(choice);
-    setOpen(false);
-    onSearch("");
-  };
-  const selected = value?.key ?? null;
-
+  const picked = useRef(false);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onSearch("");
+        onOpenChange(next);
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
-          id={id}
+          disabled={disabled}
+          aria-label={value ? `Repository: ${value.slug}` : "Choose repository"}
+          aria-invalid={invalid}
+          aria-describedby={invalid ? "repo-required" : undefined}
+          title={value?.slug}
           type="button"
           variant="outline"
-          role="combobox"
           aria-expanded={open}
-          className="w-full justify-between font-normal"
+          className="h-auto min-h-8 min-w-0 shrink py-1 text-left font-normal"
         >
-          <span className={cn("truncate", value && "font-mono")}>
-            {value?.label ?? "Auto-detect"}
+          <GitBranchIcon className="text-muted-foreground" />
+          <span className={cn("wrap-anywhere whitespace-normal", value && "font-mono")}>
+            {value?.slug ?? "Choose repository"}
           </span>
-          <ChevronsUpDownIcon className="text-muted-foreground" />
+          <ChevronDownIcon className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
-        <Command shouldFilter={false} value={highlighted} onValueChange={setHighlighted}>
-          <CommandInput placeholder="Search repositories" value={search} onValueChange={onSearch} />
-          <CommandList>
-            <CommandEmpty>
+      <PopoverContent
+        align="start"
+        collisionPadding={12}
+        className="max-h-(--radix-popover-content-available-height) w-[min(28rem,var(--radix-popover-content-available-width))] p-0"
+        aria-label="Choose repository"
+        onCloseAutoFocus={(event) => {
+          if (picked.current) event.preventDefault();
+          picked.current = false;
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          if (event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          const items = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>("input, button:enabled"),
+          );
+          const index = items.indexOf(event.target as HTMLElement);
+          items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+        }}
+      >
+        <Input
+          type="search"
+          aria-label="Search repositories"
+          placeholder="Search repositories"
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+          }}
+        />
+        <div className="max-h-72 overflow-y-auto">
+          {!groups.length && (
+            <div role="status" className="py-6 text-center text-xs">
               {loading ? (
-                <LoaderIcon className="mx-auto size-4 animate-spin" />
+                <LoaderIcon
+                  aria-label="Loading repositories"
+                  className="mx-auto size-4 animate-spin"
+                />
               ) : search.trim() ? (
                 "No repository matches."
               ) : (
                 "No repositories yet."
               )}
-            </CommandEmpty>
-            {search.trim() === "" && (
-              <CommandGroup>
-                <CommandItem value="auto" onSelect={() => pick(null)}>
-                  <CheckIcon className={cn(selected !== null && "invisible")} />
-                  Auto-detect
-                </CommandItem>
-              </CommandGroup>
-            )}
-            {groups.map((group) => (
-              <CommandGroup key={group.heading} heading={group.heading}>
-                {group.choices.map((choice) => (
-                  <CommandItem
-                    key={choice.key}
-                    value={choice.key}
-                    disabled={choice.blocked !== undefined}
-                    onSelect={() => pick(choice)}
-                  >
-                    <CheckIcon className={cn(selected !== choice.key && "invisible")} />
-                    <div className="grid min-w-0 gap-0.5">
-                      <span className="truncate font-mono">{choice.label}</span>
-                      {(choice.blocked ?? choice.description) && (
-                        <span className="truncate text-[0.6875rem] text-muted-foreground">
-                          {choice.blocked ?? choice.description}
-                        </span>
-                      )}
-                    </div>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ))}
-            {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
-          </CommandList>
-        </Command>
+            </div>
+          )}
+          {groups.map((group) => (
+            <div key={group.heading} role="group" aria-label={group.heading}>
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">{group.heading}</p>
+              {group.choices.map((choice) => (
+                <Button
+                  key={choice.key}
+                  type="button"
+                  variant="ghost"
+                  className="h-auto w-full justify-start px-2 py-2 text-left font-normal focus-visible:bg-muted focus-visible:ring-inset"
+                  aria-pressed={value?.slug.toLowerCase() === choice.key}
+                  disabled={choice.blocked !== undefined}
+                  onClick={() => {
+                    picked.current = true;
+                    onChange(choice);
+                    onOpenChange(false);
+                    onSearch("");
+                  }}
+                >
+                  <CheckIcon
+                    className={cn(value?.slug.toLowerCase() !== choice.key && "invisible")}
+                  />
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className="wrap-anywhere whitespace-normal font-mono">{choice.slug}</span>
+                    {(choice.blocked ?? choice.description) && (
+                      <span className="truncate text-[0.6875rem] text-muted-foreground">
+                        {choice.blocked ?? choice.description}
+                      </span>
+                    )}
+                  </span>
+                </Button>
+              ))}
+            </div>
+          ))}
+          {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
+        </div>
       </PopoverContent>
     </Popover>
   );

@@ -13,7 +13,6 @@ import { useTheme } from "next-themes";
 import { Link, NavLink, Outlet } from "react-router";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
-import { NewTaskDialog } from "@/components/new-task-dialog";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { Button } from "@/components/ui/button";
 import {
@@ -166,7 +165,6 @@ export function AppShell() {
             ))}
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            <NewTaskDialog />
             <UserMenu />
           </div>
         </div>

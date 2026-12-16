@@ -141,8 +141,8 @@ export function createTools(client: AgentFactoryClient): Tool[] {
       title: "Submit a coding task",
       description:
         "Submit a coding task in natural language to the Agent Factory. The task runs in the background on the server (an agent edits the repo in a sandbox, a reviewer agent critiques it, then a pull request is opened), so this returns immediately with a task id and does not wait for the result. " +
-        "The task may first ask a question, most often to confirm which repository is meant: when the returned or later status is awaiting_input, show the question and its options to the user and send their answer with reply_to_task. Follow progress with get_task or wait_for_task. " +
-        "Give tla and repo only if the user named them; otherwise leave them out and let the factory resolve them.",
+        "When the returned or later status is awaiting_input, show the question and its options to the user and send their answer with reply_to_task. Follow progress with get_task or wait_for_task. " +
+        "Use the repository the user explicitly selected. If missing or ambiguous, show options from list_repos and ask the user to choose before submitting.",
       shape: {
         prompt: z
           .string()
@@ -150,7 +150,11 @@ export function createTools(client: AgentFactoryClient): Tool[] {
           .max(20_000)
           .describe("What to change, in plain language, with enough context for an engineer."),
         tla: z.string().optional().describe("Three-letter area key, e.g. PAY. Optional."),
-        repo: z.string().optional().describe("Repository name or alias. Optional."),
+        repo: z
+          .string()
+          .trim()
+          .min(1)
+          .describe("User-selected TLA/repo, unique repository name or alias."),
         base_branch: z
           .string()
           .optional()
@@ -176,7 +180,7 @@ export function createTools(client: AgentFactoryClient): Tool[] {
         const task = await client.createTask({
           prompt: args.prompt,
           ...(args.tla ? { tla: args.tla } : {}),
-          ...(args.repo ? { repo: args.repo } : {}),
+          repo: args.repo,
           ...(args.base_branch ? { baseBranch: args.base_branch } : {}),
           ...(args.max_review_rounds ? { maxReviewRounds: args.max_review_rounds } : {}),
           ...(args.pr ? { pr: args.pr } : {}),
@@ -426,7 +430,7 @@ export function createTools(client: AgentFactoryClient): Tool[] {
       name: "list_repos",
       title: "List repositories",
       description:
-        "List the TLAs (three-letter areas) and repositories the user may submit tasks to, with descriptions and aliases. Use it to choose or check tla/repo for submit_task, or to help the user answer a repo question.",
+        "List the TLAs (three-letter areas) and repositories the user may submit tasks to, with descriptions and aliases. Use it to show the user their choices for submit_task.",
       shape: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
       async run() {

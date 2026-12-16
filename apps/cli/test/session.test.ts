@@ -140,7 +140,7 @@ function gate() {
 const done = makeTask({ status: "completed" });
 
 describe("chat session", () => {
-  it("starts a task from the first line and follows it to the end", async () => {
+  it("waits for a repository after the first line and follows it to the end", async () => {
     const { client, created, afters } = fakeClient(null, [
       {
         events: [ev(1, "task.created"), ev(2, "task.completed", { summary: "Retry added." })],
@@ -153,8 +153,13 @@ describe("chat session", () => {
     expect(term.prompts).toEqual(["af › "]);
 
     term.type("In PAY/ledger-api, add retry to the client");
+    await term.sees("Choose a repository");
+    expect(created).toEqual([]);
+    term.type("PAY/ledger-api");
     await term.sees("Task completed.");
-    expect(created).toEqual([{ prompt: "In PAY/ledger-api, add retry to the client" }]);
+    expect(created).toEqual([
+      { prompt: "In PAY/ledger-api, add retry to the client", repo: "PAY/ledger-api" },
+    ]);
     expect(afters).toEqual([0]);
     expect(term.text()).toContain("| Retry added.");
     // The prompt stays the same whatever the task is doing.
@@ -274,7 +279,11 @@ describe("chat session", () => {
     term.type("/status");
     await term.sees("No task is open.");
     term.type("/new Fix the flaky test");
-    await vi.waitFor(() => expect(created).toEqual([{ prompt: "Fix the flaky test" }]));
+    await term.sees("Choose a repository");
+    term.type("PAY/billing");
+    await vi.waitFor(() =>
+      expect(created).toEqual([{ prompt: "Fix the flaky test", repo: "PAY/billing" }]),
+    );
 
     term.type("/quit");
     await session;

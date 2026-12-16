@@ -3,7 +3,7 @@
  * open while the current task's events stream above it, and a typed line goes to
  * that task, whatever it is doing:
  *
- *  - no task open: the line starts one;
+ *  - no task open: describe the task, then enter the repository;
  *  - the task is working: the line steers it (the author reads it at its next step);
  *  - the task asks a question: the line answers it;
  *  - the task has stopped: the line is a follow-up, its next turn.
@@ -93,7 +93,7 @@ export const COMMANDS: SlashCommand[] = [
 
 export const HELP = [
   "Type to talk to the current task:",
-  "  with no task open, your message starts one",
+  "  with no task open, describe the task, then enter the repository",
   "  while it works, your message steers it",
   "  when it asks a question, your message answers it",
   "  once it has stopped, your message is a follow-up on the same branch and PR",
@@ -114,6 +114,7 @@ function answerHint(input: InputRequestDto): string {
 
 export class ChatSession {
   private taskId: string | null = null;
+  private draft: string | null = null;
   /** Seq of the last event shown for the current task. */
   private after = 0;
   private follower: AbortController | null = null;
@@ -180,7 +181,12 @@ export class ChatSession {
 
   private async message(text: string): Promise<void> {
     const { client } = this.options;
-    if (!this.taskId) return this.submit({ prompt: text });
+    if (!this.taskId) {
+      if (this.draft) return this.submit({ prompt: this.draft, repo: text });
+      this.draft = text;
+      this.say("Choose a repository. Enter TLA/repo, or type /repos to see the catalog.");
+      return;
+    }
 
     const taskId = this.taskId;
     const task = await client.getTask(taskId);
@@ -223,7 +229,8 @@ export class ChatSession {
       case "/new":
         this.detach();
         this.taskId = null;
-        if (arg) await this.submit({ prompt: arg });
+        this.draft = null;
+        if (arg) await this.message(arg);
         else this.say(this.style.dim("Describe the task to start it."));
         return undefined;
       case "/tasks":
@@ -299,6 +306,7 @@ export class ChatSession {
   /** Switch to a task: its history (the recent part unless `whole`), then live events. */
   private async open(taskId: string, whole: boolean): Promise<void> {
     this.detach();
+    this.draft = null;
     this.taskId = taskId;
     this.lastAnswered = null;
     const events = await listAllEvents(this.options.client, taskId, 0);

@@ -9,6 +9,7 @@ import {
   TASK_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
+  resolveRepo,
   eventsQuerySchema,
   listTasksQuerySchema,
   runnerHistoryQuerySchema,
@@ -382,13 +383,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             );
           }
         }
+        const repo = resolveRepo(
+          await store.listReposForUser(principal.userId),
+          body.repo,
+          body.tla,
+        );
+        if (!repo) {
+          throw new HttpError(
+            400,
+            "invalid_request",
+            "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
+          );
+        }
         const task = await store.createTask({
           requesterId: principal.userId,
+          repo,
           prompt: body.prompt,
           title: titleOf(body.prompt),
           options: {
-            ...(body.tla !== undefined && { tlaHint: body.tla }),
-            ...(body.repo !== undefined && { repoHint: body.repo }),
             ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
             ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
             ...(body.pr !== undefined && { pullRequest: body.pr }),

@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { useTaskEvents } from "@/hooks/use-task-events";
@@ -120,6 +121,10 @@ function Request({ text }: { text: string }) {
 
 export function TaskPage() {
   const { id = "" } = useParams();
+  return <TaskDetail key={id} id={id} />;
+}
+
+function TaskDetail({ id }: { id: string }) {
   const { client } = useSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -128,7 +133,7 @@ export function TaskPage() {
   const feed = useTaskEvents(id);
   const step = useTaskStep(task.data, feed.activity.step);
   const items = useMemo(() => buildTimeline(feed.events), [feed.events]);
-  const [message, setMessage] = useState("");
+  const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -140,6 +145,7 @@ export function TaskPage() {
   const remove = useMutation({
     mutationFn: () => client.deleteTask(id),
     onSuccess: async () => {
+      clearMessage();
       await navigate("/tasks");
       await refresh();
     },
@@ -148,7 +154,7 @@ export function TaskPage() {
   const send = useMutation({
     mutationFn: () => client.sendMessage(id, { text: message.trim() }),
     onSuccess: () => {
-      setMessage("");
+      clearMessage();
       return refresh();
     },
   });
@@ -382,6 +388,7 @@ export function TaskPage() {
                   aria-label="Message the agents"
                   rows={1}
                   className="min-h-8 resize-none border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                  readOnly={send.isPending}
                   disabled={waiting}
                   placeholder={
                     waiting
@@ -393,9 +400,13 @@ export function TaskPage() {
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
                       event.preventDefault();
-                      submit();
+                      if (!event.repeat) submit();
                     }
                   }}
                 />

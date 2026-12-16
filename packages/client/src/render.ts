@@ -307,7 +307,7 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
 /** What each pipeline step is called in the terminal; others show as the pipeline names them. */
 const STEP_NAMES: Record<string, string> = {
   container: "starting a container",
-  resolve: "finding the repository",
+  resolve: "checking the repository",
   workspace: "setting up the sandbox",
   setup: "installing dependencies",
   implement: "writing the change",

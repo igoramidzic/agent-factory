@@ -15,7 +15,7 @@ type PipelineTask = Pick<TaskDto, "phase" | "status" | "startedAt">;
 
 /**
  * Which stage the task is in. Start: waiting for a container and starting it, until
- * one takes the task. Set up: finding the repository, the sandbox, its dependencies.
+ * one takes the task. Set up: checking the repository, the sandbox, its dependencies.
  * `step`, from the task's events, tells set-up from writing within one phase.
  */
 function currentStage(task: PipelineTask, step: string | undefined): number {

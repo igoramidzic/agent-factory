@@ -70,7 +70,6 @@ const catalog: FactoryConfig = {
 const pipeline: PipelineConfig = {
   authorModel: "author-model",
   reviewerModel: "reviewer-model",
-  resolverModel: "resolver-model",
   effort: "low",
   maxReviewRounds: 3,
   maxCheckFixAttempts: 2,
@@ -176,18 +175,18 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     await db.cleanup();
   });
 
-  it("confirms the repo, survives a disconnect, and ends in a reviewed pull request", async () => {
+  // Pre-upgrade tasks can still be queued without a selection.
+  async function legacyTask(client: AgentFactoryClient, prompt: string) {
+    return db.store.createTask({
+      requesterId: (await client.me()).user.id,
+      prompt,
+      title: prompt,
+      options: {},
+    });
+  }
+
+  it("confirms a legacy task’s repo, survives a disconnect, and ends in a reviewed pull request", async () => {
     script = (agent) => {
-      if (agent === "resolver") {
-        return [
-          [
-            {
-              tool: "rank_repositories",
-              input: { candidates: [{ tla: "PAY", repo: "greeter", reason: "owns the greeting" }] },
-            },
-          ],
-        ];
-      }
       return agent === "author"
         ? [
             [{ text: "Editing the greeting." }, write("greet.txt", "hi there\n")],
@@ -198,14 +197,16 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
 
     // Session one: submit, watch until the task needs an answer, then vanish.
     const first = connect();
-    const submitted = await first.createTask({ prompt: "make the greeting friendlier" });
+    const submitted = await legacyTask(first, "make the greeting friendlier");
     const before: EventDto[] = [];
     const waiting = await followTask(first, submitted.id, {
       onEvent: (event) => before.push(event),
     });
     expect(waiting.status).toBe("awaiting_input");
     expect(waiting.pendingInput).toMatchObject({ kind: "repo_confirmation" });
-    expect(waiting.pendingInput!.options[0]).toMatchObject({ id: "1", label: "PAY/greeter" });
+    const choice = waiting.pendingInput!.options.find(
+      (option) => option.label === "PAY/greeter",
+    )!.id;
     expect(scm.pullRequests).toHaveLength(0);
 
     // Session two knows nothing but the token: it finds the task and its question.
@@ -217,11 +218,11 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     // Nobody else can see it, answer it or stop it.
     const stranger = connect(otherToken);
     expect((await stranger.listTasks()).tasks).toEqual([]);
-    await expect(stranger.reply(submitted.id, { choice: "1" })).rejects.toMatchObject({
+    await expect(stranger.reply(submitted.id, { choice })).rejects.toMatchObject({
       status: 404,
     });
 
-    await second.reply(submitted.id, { choice: "1" });
+    await second.reply(submitted.id, { choice });
     const lastSeen = before.at(-1)!.seq;
     const after: EventDto[] = [];
     const done = await followTask(second, submitted.id, {
@@ -309,7 +310,7 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     };
 
     const client = connect();
-    const submitted = await client.createTask({ prompt: "In PAY/greeter, say hi" });
+    const submitted = await client.createTask({ repo: "PAY/greeter", prompt: "say hi" });
     const waiting = await followTask(client, submitted.id, { onEvent: () => undefined });
     expect(waiting.status).toBe("awaiting_input");
     expect(waiting.pendingInput).toMatchObject({ kind: "escalation" });
@@ -333,9 +334,9 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
   });
 
   it("cancels a task that is waiting for an answer", async () => {
-    script = () => [[{ tool: "rank_repositories", input: { candidates: [] } }]];
+    script = () => [];
     const client = connect();
-    const submitted = await client.createTask({ prompt: "do something somewhere" });
+    const submitted = await legacyTask(client, "do something somewhere");
     const waiting = await followTask(client, submitted.id, { onEvent: () => undefined });
     expect(waiting.status).toBe("awaiting_input");
 
@@ -351,7 +352,10 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
         ? [[write("farewell.txt", "bye\n")], [submitWork("Add a farewell")]]
         : [[review("approve")]];
     const first = connect();
-    const submitted = await first.createTask({ prompt: "In PAY/greeter, add a farewell file" });
+    const submitted = await first.createTask({
+      repo: "PAY/greeter",
+      prompt: "add a farewell file",
+    });
     let seen = 0;
     const opened = await followTask(first, submitted.id, {
       onEvent: (event) => (seen = event.seq),

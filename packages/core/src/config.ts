@@ -314,7 +314,6 @@ export const envSchema = z.object({
   GOOGLE_VERTEX_LOCATION: z.string().default("global"),
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
   AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
-  AF_RESOLVER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
 
   // Sandbox: OCI containers

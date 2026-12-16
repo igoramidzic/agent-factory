@@ -294,12 +294,12 @@ describe("runCliAgent", () => {
     expect(prompt).toContain("SYSTEM PROMPT");
     expect(prompt).toContain("THE TASK");
     expect(prompt).toContain("How to finish");
-    expect(prompt).toMatch(/\/tmp\/af-agent\.\w+\/result\.json/);
+    const resultDir = prompt.match(/(\/tmp\/af-agent\.\w+)\/result\.json/)?.[1];
+    expect(resultDir).toBeDefined();
     expect(await recorded("author-1.model")).toBe("model-x");
     expect(await recorded("author-1.session")).toBe("");
     // The brief and the result do not stay behind, and never were in the repository.
-    const left = (await sandbox.exec("ls -d /tmp/af-agent.* 2>/dev/null | wc -l")).stdout.trim();
-    expect(left).toBe("0");
+    await expect(readdir(resultDir!)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await sandbox.exec("git status --porcelain 2>/dev/null; ls")).stdout).not.toContain(
       "result.json",
     );
@@ -493,7 +493,6 @@ describe("pipeline with an agent CLI", () => {
   const config: PipelineConfig = {
     authorModel: "unused",
     reviewerModel: "unused",
-    resolverModel: "unused",
     effort: "low",
     maxReviewRounds: 3,
     maxCheckFixAttempts: 2,
@@ -538,7 +537,11 @@ describe("pipeline with an agent CLI", () => {
   });
 
   function submit(prompt: string, options = {}) {
-    return store.addTask(store.addUser("dev@example.test"), prompt, options);
+    const task = store.addTask(store.addUser("dev@example.test"), prompt, options);
+    const repo = store.repos[0]!;
+    task.repoId = repo.id;
+    task.tlaId = repo.tlaId;
+    return task;
   }
 
   const author = (title: string, ...work: string[]) => [
@@ -779,9 +782,8 @@ describe("pipeline with an agent CLI", () => {
     expect(await readFromFixture(fixture, branch, "extra.txt")).toBe("new");
   });
 
-  it("asks which repository when the request does not say, without a model to rank them", async () => {
-    store.addRepo(store.tlas[0]!, "billing", "acme/billing");
-    const task = submit("Fix the typo in the docs");
+  it("requires a selection for a legacy task even with a single repository", async () => {
+    const task = store.addTask(store.addUser("dev@example.test"), "Fix the typo in PAY/greeter");
     expect(await runTask(deps(), task.id)).toBe("awaiting_input");
     expect(store.inputs[0]).toMatchObject({ kind: "repo_confirmation", status: "pending" });
   });

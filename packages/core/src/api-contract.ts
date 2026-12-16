@@ -10,9 +10,9 @@ export const API_PREFIX = "/v1";
 
 export const createTaskRequestSchema = z.object({
   prompt: z.string().trim().min(1).max(20_000),
-  /** Optional hints. With both given and valid, no confirmation is needed. */
+  /** Use the TLA key to disambiguate a repository name. */
   tla: z.string().trim().min(1).optional(),
-  repo: z.string().trim().min(1).optional(),
+  repo: z.string().trim().min(1),
   baseBranch: z.string().trim().min(1).optional(),
   maxReviewRounds: z.number().int().min(1).max(10).optional(),
   /** Work on this existing pull request (its branch is updated; no new PR is opened). */

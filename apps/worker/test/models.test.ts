@@ -188,13 +188,11 @@ describe("model registry", () => {
       AF_MODEL_PROVIDER: "anthropic",
       AF_AUTHOR_MODEL: "anthropic:claude-opus-5-5",
       AF_REVIEWER_MODEL: "claude-opus-5-5",
-      AF_RESOLVER_MODEL: "anthropic:claude-opus-5-5",
       ANTHROPIC_API_KEY: "test-key",
     });
     expect(env.AF_SANDBOX_RUNTIME).toBe("podman");
     const models = createModelRegistry(env, { fetch });
     expect(models.languageModel(env.AF_REVIEWER_MODEL)).toBeDefined();
-    expect(models.languageModel(env.AF_RESOLVER_MODEL)).toBeDefined();
 
     const run = await runAgent({
       role: "author",

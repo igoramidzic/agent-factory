@@ -62,9 +62,9 @@ tlas:
 
 The slug is anything `git clone` accepts: an SSH or HTTPS URL, or a path on this machine. The file is read again whenever you save it. Restart `pnpm dev` after changing `.env`.
 
-The repository list in the New task dialog is this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
+The repository picker on **Tasks** reads this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
 
-Then press **New task** in the web app.
+On **Tasks**, type a request, choose a repository and press Enter. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
 
 ## The web app
 
@@ -132,7 +132,6 @@ AF_SANDBOX_RUNTIME=podman
 AF_SANDBOX_IMAGE=docker.io/library/node:24-bookworm
 AF_AUTHOR_MODEL=anthropic:claude-opus-5-5
 AF_REVIEWER_MODEL=anthropic:claude-opus-5-5
-AF_RESOLVER_MODEL=anthropic:claude-opus-5-5
 ```
 
 The worker calls Claude directly. Podman runs the repository commands, so the image needs the project's tools and no agent CLI. Keep the API key out of `AF_SANDBOX_ENV` and `AF_AGENT_ENV`.
@@ -163,14 +162,14 @@ The worker uses the `git` on this machine with your own credentials: whatever le
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
 
-3. Restart `pnpm dev` and press **New task**. The repository field searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A project picked for the first time is given to the factory when the task starts (as `gitlab/<name>`).
+3. Restart `pnpm dev` and open **Choose repository** on **Tasks**. The repository field searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A project picked for the first time is given to the factory when the task starts (as `gitlab/<name>`).
 
    Listing repositories in `config/factory.yaml` works as well, and is where `setup`, `verify` and `readOnly` are set: `scmProvider: gitlab`, with the project path as the slug, subgroups included (`my-group/payments/api`), or a clone URL of the project.
 
 What the token does:
 
 - **Code.** Fetching and pushing are still git, through the same mirror and bundle as plain git, so a container never holds the token. Git authenticates over HTTPS with the token, passed to each git command in its environment: it is not written to the mirror's configuration. If HTTPS git is closed on your network, `AF_SCM_GITLAB_GIT_URL_TEMPLATE=git@gitlab.example.com:{slug}.git` sends git over SSH with your own key, and the token is used for merge requests only.
-- **Merge requests.** A finished task opens one from its branch to the base branch, as a draft when checks fail. Follow-ups add a commit and a comment to it. `af submit --pr 12`, or "work on !12" in the prompt, continues an existing merge request.
+- **Merge requests.** A finished task opens one from its branch to the base branch, as a draft when checks fail. Follow-ups add a commit and a comment to it. `af submit --repo KEY/payments-api --pr 12`, or "work on !12" in the prompt, continues an existing merge request.
 
 The worker calls the GitLab API with Node's `fetch`, on the host. Behind a TLS-inspecting proxy, give Node the organisation's root certificate with `NODE_EXTRA_CA_CERTS=/path/to/root.pem` in the shell that runs `pnpm dev`; if the API is only reachable through a proxy, also `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY` set.
 
@@ -202,7 +201,6 @@ This was developed and run on Linux with Docker; the code paths for Podman are t
 - **No sign-in.** The API refuses to start with local auth on anything but a loopback address. Any program on this machine that can reach `127.0.0.1:8080` can submit tasks as you. Requests from web pages elsewhere are refused: the API answers only when addressed as `localhost` or `127.0.0.1`, and only to pages served from this machine.
 - **Follow-ups get a summary, not the transcript.** The agent CLI's own conversation is gone with its container, so a follow-up is told what was asked and what was done in the earlier turns. Steering a running task keeps the conversation.
 - **The repository does not choose its environment.** The agent is part of the image, so every task runs in `AF_SANDBOX_IMAGE` (or a `sandboxImage` from the catalog that also has the agent). A repository's `.agent-factory.yml` image, Dockerfile, dev container and version files are not used; its `setup` and `verify` commands are. See [environments.md](environments.md).
-- **Unranked repository questions.** When a request does not name its repository, you pick from the candidates; no model ranks them.
 - **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: gitlab`).
 
 ## What has been run

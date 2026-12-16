@@ -1,0 +1,83 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  draftKey,
+  EMPTY_DRAFT,
+  prepareTask,
+  readDraft,
+  saveDraft,
+  selectedRef,
+} from "../src/lib/drafts";
+
+const key = draftKey("/factory", "ada");
+const repo = { slug: "demo/shop", ref: { tla: "WEB", repo: "shop" } };
+const draft = { text: "Fix the checkout\nAdd a regression test.", repo };
+
+describe("task drafts", () => {
+  const entries = new Map<string, string>();
+  beforeEach(() => {
+    entries.clear();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => entries.get(key) ?? null,
+        setItem: (key: string, value: string) => entries.set(key, value),
+        removeItem: (key: string) => entries.delete(key),
+      },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("restores text and the explicit selection, isolated by deployment, account and task", () => {
+    saveDraft(key, draft);
+    const first = draftKey("/factory", "ada", "first");
+    saveDraft(first, { text: "Please add a test", repo: null });
+    expect(readDraft(key)).toEqual(draft);
+    expect(readDraft(draftKey("/other", "ada"))).toEqual(EMPTY_DRAFT);
+    expect(readDraft(draftKey("/factory", "eve"))).toEqual(EMPTY_DRAFT);
+    expect(readDraft(draftKey("/factory", "ada", "second"))).toEqual(EMPTY_DRAFT);
+    saveDraft(key, EMPTY_DRAFT);
+    expect(entries.has(key)).toBe(false);
+    expect(readDraft(first).text).toBe("Please add a test");
+  });
+
+  it("keeps repeated submits in the composer until a repository is chosen", () => {
+    const promptOnly = { text: "Change WEB/shop", repo: null };
+    for (let i = 0; i < 3; i++) expect(prepareTask(promptOnly).kind).toBe("missing-repo");
+    expect(prepareTask({ text: "  ", repo }).kind).toBe("empty");
+    expect(prepareTask(draft)).toEqual({ kind: "ready", prompt: draft.text, repo });
+  });
+
+  it("saves text without guessing a repo and a GitLab choice without text", () => {
+    const promptOnly = { text: "Change WEB/shop", repo: null };
+    saveDraft(key, promptOnly);
+    expect(readDraft(key)).toEqual(promptOnly);
+    const project = { text: "", repo: { slug: "group/project" } };
+    saveDraft(key, project);
+    expect(readDraft(key)).toEqual(project);
+  });
+
+  it("does not trust a malformed choice or require working local storage", () => {
+    entries.set(key, JSON.stringify({ text: "Keep me", repo: { slug: "a/b", ref: false } }));
+    expect(readDraft(key)).toEqual({ text: "Keep me", repo: null });
+    entries.set(key, "not json");
+    expect(readDraft(key)).toEqual(EMPTY_DRAFT);
+    vi.stubGlobal("window", {});
+    expect(() => saveDraft(key, draft)).not.toThrow();
+    expect(readDraft(key)).toEqual(EMPTY_DRAFT);
+  });
+
+  it("rejects a saved name reused for a different project", () => {
+    const catalog = {
+      tlas: [
+        {
+          key: "WEB",
+          name: "Web",
+          description: "",
+          repos: [{ name: "shop", slug: "other/shop", description: "", aliases: [] }],
+        },
+      ],
+    };
+    expect(selectedRef(repo, catalog)).toBeNull();
+    expect(selectedRef({ slug: "other/shop" }, catalog)).toEqual(repo.ref);
+    expect(selectedRef(repo, { tlas: [] })).toBeNull();
+  });
+});

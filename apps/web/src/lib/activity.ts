@@ -6,8 +6,8 @@ import type { EventDto } from "@af/core/api-contract";
 
 type Payload = Record<string, unknown>;
 
-export type AgentRole = "resolver" | "author" | "reviewer";
-export const AGENT_ROLES: readonly AgentRole[] = ["resolver", "author", "reviewer"];
+export type AgentRole = "author" | "reviewer";
+export const AGENT_ROLES: readonly AgentRole[] = ["author", "reviewer"];
 
 function str(p: Payload, ...keys: string[]): string | undefined {
   for (const key of keys) {
@@ -35,7 +35,6 @@ function roleOf(p: Payload): AgentRole | undefined {
 }
 
 const STEP_AGENT: Record<string, AgentRole | undefined> = {
-  resolve: "resolver",
   implement: "author",
   review: "reviewer",
 };
@@ -172,7 +171,7 @@ export function emptyActivity(): Activity {
     lastMessage: undefined,
     tool: undefined,
     toolCalls: 0,
-    callsBy: { resolver: 0, author: 0, reviewer: 0 },
+    callsBy: { author: 0, reviewer: 0 },
     checks: [],
     rounds: [],
     reviewRound: undefined,

@@ -15,6 +15,12 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 - Use workspace package exports for cross-package imports. Keep browser entry points free of Node-only dependencies.
 - For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [runners](docs/runners.md). Company-side handoffs live in [docs/hydrogen](docs/hydrogen/README.md).
 
+## Keybank and Hydrogen
+
+- This checkout is upstream. The Keybank laptop has a separate GitLab repository on `igor-dev` with company-only changes. Preserve those changes. Hydrogen imports a fresh read-only snapshot of upstream `main` using [the snapshot procedure](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.
+- For every change, check whether the rollout needs company-only information, access, configuration, integration work or verification. Do the shared work here. When anything needs the laptop, proactively create or update a numbered handoff in [docs/hydrogen](docs/hydrogen/README.md) and its index. Follow [the handoff guide](docs/hydrogen/AGENTS.md). Include checks for company-specific edits and consumers, expected results, stop conditions and what Hydrogen should report. Use placeholders for private values.
+- In the final report, link the handoff and distinguish local verification from work still pending on the laptop. The snapshot can include changes only after they reach upstream `main`.
+
 ## Verification
 
 - Add regression tests beside the relevant Vitest tests. Run a focused file with `pnpm test packages/core/test/pipeline.test.ts` or a workspace with `pnpm --filter @af/core test`. Substitute the affected path or package.

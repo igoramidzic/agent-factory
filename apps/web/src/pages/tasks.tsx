@@ -12,6 +12,7 @@ import { Page, PageHeader } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { STATUS } from "@/components/status-badge";
+import { TaskComposer } from "@/components/task-composer";
 import { TaskRow } from "@/components/task-row";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -206,6 +207,7 @@ export function TasksPage() {
           </div>
         }
       />
+      <TaskComposer />
       <Tabs
         value={filter}
         onValueChange={(value) => updateParam("filter", value === "all" ? "" : value)}

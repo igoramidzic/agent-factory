@@ -1,6 +1,6 @@
 # Agent Factory
 
-A service where engineers hand coding tasks to background agents. A task is a sentence in plain language; the factory finds the repository, makes the change in an isolated sandbox, runs the repository's lint and tests, puts the change through an adversarial review by a second agent, and opens a pull request. It serves many organisational units (TLAs, three-letter-acronym teams), each with its own repositories, members and settings.
+A service where engineers hand coding tasks to background agents. The requester picks a repository and describes the task in plain language. The factory makes the change in an isolated sandbox, runs the repository's lint and tests, puts the change through an adversarial review by a second agent, and opens a pull request. It serves many organisational units (TLAs, three-letter-acronym teams), each with its own repositories, members and settings.
 
 ```
   CLI        MCP server        (later: Slack, Teams, Antigravity, other agents)
@@ -145,7 +145,7 @@ Prerequisites:
    pnpm af
    ```
 
-   Type what you want done and press Enter: that starts a task, and its progress streams above the prompt. The `af ›` prompt stays open the whole time, and what you type goes to the current task, whatever it is doing:
+   Type what you want done and press Enter, then enter the repository as `TLA/repo`. Use `/repos` to see the catalog. Progress streams above the prompt. The `af ›` prompt stays open the whole time, and what you type goes to the current task, whatever it is doing:
    - while it works, your message steers it: the author reads it at its next step and carries on with it;
    - when it asks a question, your message is the answer (an option number, or text);
    - once it has finished, your message is a follow-up, done on the same branch and pull request.
@@ -156,7 +156,7 @@ Prerequisites:
 
    ```sh
    pnpm af repos
-   pnpm af submit "In PAY/ledger, round half-cents up instead of down and add a test"
+   pnpm af submit --repo PAY/ledger "Round half-cents up instead of down and add a test"
    pnpm af list
    pnpm af status <id>
    pnpm af watch <id>
@@ -174,21 +174,21 @@ Prerequisites:
 
 ### CLI reference
 
-| Command                  | What it does                                                                                                                                                           |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `af`                     | The chat: start, steer, answer and follow up on tasks at one prompt. `/help` lists its commands.                                                                       |
-| `af login`               | Verify a token and save it. `--url`, `--token`.                                                                                                                        |
-| `af whoami`              | Show the authenticated user.                                                                                                                                           |
-| `af repos`               | List the TLAs and repos you may submit to.                                                                                                                             |
-| `af submit <text...>`    | Create a task and stay in the conversation. `--tla`, `--repo`, `--base <branch>`, `--pr <n>` (work on an existing pull request), `--max-rounds <n>`, `--no-watch`.     |
-| `af resume [id]`         | Reattach to a task: recent history, then keep talking to it. Without an id it lists your recent tasks to pick from. Aliases: `chat`, `attach`.                         |
-| `af send <id> <text...>` | Send a message and follow the task: steers it while it works, or starts its next turn once it has stopped. `--no-watch`.                                               |
-| `af list` (`af ls`)      | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                                       |
-| `af status <id>`         | One task, with any pending question and the PR link.                                                                                                                   |
-| `af watch <id>`          | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                                               |
-| `af reply <id> [answer]` | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`.                  |
-| `af cancel <id...>`      | Cancel one or more tasks.                                                                                                                                              |
-| `af delete <id...>`      | Delete tasks and their history; a running one is cancelled first. Or select them: `--stopped`, `--status <list>`, `--older-than 7d`, then `--yes`. Pull requests stay. |
+| Command                             | What it does                                                                                                                                                                                  |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `af`                                | The chat: start, steer, answer and follow up on tasks at one prompt. `/help` lists its commands.                                                                                              |
+| `af login`                          | Verify a token and save it. `--url`, `--token`.                                                                                                                                               |
+| `af whoami`                         | Show the authenticated user.                                                                                                                                                                  |
+| `af repos`                          | List the TLAs and repos you may submit to.                                                                                                                                                    |
+| `af submit --repo <name> <text...>` | Create a task and stay in the conversation. `--tla` disambiguates a name. Options include `--base <branch>`, `--pr <n>` (work on an existing pull request), `--max-rounds <n>`, `--no-watch`. |
+| `af resume [id]`                    | Reattach to a task: recent history, then keep talking to it. Without an id it lists your recent tasks to pick from. Aliases: `chat`, `attach`.                                                |
+| `af send <id> <text...>`            | Send a message and follow the task: steers it while it works, or starts its next turn once it has stopped. `--no-watch`.                                                                      |
+| `af list` (`af ls`)                 | Your tasks, newest first. `--status running,awaiting_input`, `--limit`, `--all`.                                                                                                              |
+| `af status <id>`                    | One task, with any pending question and the PR link.                                                                                                                                          |
+| `af watch <id>`                     | Replay recent history, then stream live events. Ctrl-C detaches; the task keeps running. `--from-start`.                                                                                      |
+| `af reply <id> [answer]`            | Answer the pending question: an option number, free text, or for escalations `--fix`, `--accept`, `--fix-all`, `--accept-all`, `--abandon`, `--note`.                                         |
+| `af cancel <id...>`                 | Cancel one or more tasks.                                                                                                                                                                     |
+| `af delete <id...>`                 | Delete tasks and their history; a running one is cancelled first. Or select them: `--stopped`, `--status <list>`, `--older-than 7d`, then `--yes`. Pull requests stay.                        |
 
 `whoami`, `repos`, `list` and `status` take `--json`.
 
@@ -206,9 +206,9 @@ pnpm admin token revoke <email>
 
 ## The life of a task
 
-1. **Intake.** A client posts the request text to `POST /v1/tasks`. The task is stored as `queued` and the call returns immediately. Every later step appends to the task's event log, which clients read as a list or as a live stream.
+1. **Intake.** A client sends `prompt` and `repo` to `POST /v1/tasks`. Use a qualified name such as `PAY/ledger`, a unique name, alias or slug, or the separate fields `tla` and `repo`. The API validates the choice against the caller's catalog and stores the selected repository with the queued task. Missing, ambiguous and inaccessible selections return HTTP 400.
 
-2. **Repo resolution.** The factory can see every repository in every TLA the requester may use. If the request clearly names the TLA and the repo (`--tla`/`--repo` hints, a slug or URL, `PAY/ledger`, or the TLA key or name together with a repo name or alias), it starts straight away. Otherwise the task moves to `awaiting_input` with a ranked list of candidates, and the requester confirms in one step: `af reply <id> 1`, or `af reply <id> PAY/ledger`.
+2. **Repository check.** The worker checks that the requester still has access to that repository. The prompt never chooses the target. Older tasks without a selection can still ask the requester to choose.
 
 3. **Execution.** The worker creates a fresh container, clones the repository at the base branch, and reads the verification plan from the base commit. The author agent edits files and runs commands in the container through tools; the agent loop itself runs in the worker. When the author says it is done, the pipeline (not the agent) runs the repository's checks and reports what they printed. Checks that already fail on the base commit are marked as such and do not count against the change.
 
@@ -291,7 +291,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_MODEL_PROVIDER`                                                       | `vertex`                                        | Provider for model names without a `provider:` prefix.                                                                                                           |
 | `AF_SANDBOX_PROVIDER`                                                     | `docker`                                        | Which sandbox adapter the worker uses: `docker` or `process`.                                                                                                    |
 | `AF_SCM_GITLAB_URL`, `AF_SCM_GITLAB_MODE`                                 | `https://gitlab.com`, `read-write`              | The GitLab instance. `read-only` never pushes: tasks end with a patch instead of a PR.                                                                           |
-| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`               | `gemini-3-pro`                                  | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                                                                        |
+| `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`                                    | `gemini-3-pro`                                  | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                                                                        |
 | `AF_MODEL_EFFORT`                                                         | `medium`                                        | `low`, `medium` or `high`.                                                                                                                                       |
 | `AF_SANDBOX_RUNTIME`                                                      | `docker`                                        | The container CLI: `docker` or `podman`.                                                                                                                         |
 | `AF_SANDBOX_IMAGE`                                                        | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                                                                         |
@@ -335,7 +335,9 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-The web app opens on **Tasks**. It shows live progress, requests for input and recent results. When sharing is enabled, your tasks appear above everyone else’s. Each list expands independently. Open a task to read its request and activity, answer questions, steer it, cancel it or delete it. Your profile menu contains **Notifications** and **Theme**.
+The web app opens on **Tasks**. Describe a change in the box at the top, choose a repository, then press Enter to send. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
+
+The task list shows live progress, requests for input and recent results. When sharing is enabled, your tasks appear above everyone else’s. Each list expands independently. Open a task to read its request and activity, answer questions, steer it, cancel it or delete it. Your profile menu contains **Notifications** and **Theme**.
 
 Where containers are available, open one from **Containers** or a task’s sidebar to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
 
@@ -393,7 +395,7 @@ Providers are created on first use, so a deployment with only plain-git TLAs doe
 
 ### Use another model provider
 
-The agent loop runs on the [AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+The agent loop runs on the [AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
 
 To add a provider the SDK supports, install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get. Add its settings to the env schema in `packages/core/src/config.ts`.
 
@@ -410,7 +412,7 @@ Implement `AuthProvider` from `packages/core/src/ports/auth.ts`: one method that
 A client is a thin adapter over `@af/client`; the contract it speaks is `packages/core/src/api-contract.ts`. A chat bot does this:
 
 1. Map the chat user to a factory identity and call the API as that user.
-2. On a mention, `POST /v1/tasks` with the message text.
+2. On a mention, ask the user to choose a repository from `GET /v1/catalog`. Send `prompt` and the selected `repo` to `POST /v1/tasks`.
 3. Follow the task with `followTask` from `@af/client` (the SSE stream) and post progress to the thread.
 4. When the task stops in `awaiting_input`, render `pendingInput.question` and `pendingInput.options`. Questions are deliberately generic (a question, options, optional free text), so the bot does not need to know what kind of question it is.
 5. Send the user's answer with `POST /v1/tasks/:id/reply`.

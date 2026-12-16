@@ -101,12 +101,19 @@ describe("send_message and pr", () => {
     expect(result?.isError).toBe(true);
   });
 
+  it("rejects submit_task without a repository", async () => {
+    const fake = fakeClient();
+    const result = await toolsFor(fake)["submit_task"]?.call({ prompt: "fix PAY/ledger" });
+    expect(result?.isError).toBe(true);
+    expect(fake["createTask"]).not.toHaveBeenCalled();
+  });
+
   it("submit_task passes pr through and rejects a non-positive one", async () => {
     const fake = fakeClient();
     const tools = toolsFor(fake);
-    await tools["submit_task"]?.call({ prompt: "fix", pr: 42 });
-    expect(fake["createTask"]).toHaveBeenCalledWith({ prompt: "fix", pr: 42 });
-    const bad = await tools["submit_task"]?.call({ prompt: "fix", pr: 0 });
+    await tools["submit_task"]?.call({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
+    expect(fake["createTask"]).toHaveBeenCalledWith({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
+    const bad = await tools["submit_task"]?.call({ prompt: "fix", repo: "PAY/ledger", pr: 0 });
     expect(bad?.isError).toBe(true);
   });
 });
@@ -116,12 +123,14 @@ describe("handlers", () => {
     const fake = fakeClient();
     const result = await toolsFor(fake)["submit_task"]?.call({
       prompt: "add retry",
+      repo: "ledger",
       tla: "PAY",
       base_branch: "develop",
       max_review_rounds: 2,
     });
     expect(fake["createTask"]).toHaveBeenCalledWith({
       prompt: "add retry",
+      repo: "ledger",
       tla: "PAY",
       baseBranch: "develop",
       maxReviewRounds: 2,

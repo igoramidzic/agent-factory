@@ -19,7 +19,7 @@ describe("MCP wiring", () => {
     const { tools } = await mcp.listTools();
     expect(tools.map((t) => t.name)).toContain("wait_for_task");
     const submit = tools.find((t) => t.name === "submit_task");
-    expect(submit?.inputSchema.required).toEqual(["prompt"]);
+    expect(submit?.inputSchema.required).toEqual(["prompt", "repo"]);
 
     const result = await mcp.callTool({ name: "list_tasks", arguments: {} });
     expect(result.isError).toBeFalsy();

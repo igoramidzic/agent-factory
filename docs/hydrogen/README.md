@@ -13,6 +13,7 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 | [03-container-history-and-notifications.md](03-container-history-and-notifications.md) | Deploys and checks container history, a task's containers and notifications | Nothing     |
 | [04-clearer-task-stages.md](04-clearer-task-stages.md)                                 | Deploys and checks the new stages while a task starts                       | Nothing     |
 | [05-merge-request-names-and-threads.md](05-merge-request-names-and-threads.md)         | Deploys and checks branch names, commit titles and merge request threads    | Nothing     |
+| [06-task-composer.md](06-task-composer.md)                                             | Checks explicit repository selection, local drafts and company task clients | Nothing     |
 
 [update-the-code.md](update-the-code.md) is not a task of its own. Tasks that need newer code say when to do it.
 

@@ -161,7 +161,7 @@ const cli = cliAgentConfig(env);
 const models = cli ? undefined : createModelRegistry(env);
 if (models) {
   // Fail at start, not on the first task, if a configured model has no provider or key.
-  for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL, env.AF_RESOLVER_MODEL])) {
+  for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL])) {
     models.languageModel(name);
   }
 }

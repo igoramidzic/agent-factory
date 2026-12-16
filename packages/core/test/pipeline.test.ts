@@ -26,7 +26,6 @@ import {
 const config: PipelineConfig = {
   authorModel: "author-model",
   reviewerModel: "reviewer-model",
-  resolverModel: "resolver-model",
   effort: "low",
   maxReviewRounds: 3,
   maxCheckFixAttempts: 2,
@@ -138,14 +137,15 @@ describe("pipeline", () => {
 
   function submit(prompt: string, options = {}) {
     const user = store.addUser("dev@example.test", { fake: "dev-login" });
-    return store.addTask(user, prompt, options);
+    const task = store.addTask(user, prompt, options);
+    const repo = store.repos[0]!;
+    task.repoId = repo.id;
+    task.tlaId = repo.tlaId;
+    return task;
   }
 
   it("names the task before implementation finishes and keeps the publication subject separate", async () => {
-    const task = submit("AIC-42: please change the greeting", {
-      tlaHint: "PAY",
-      repoHint: "greeter",
-    });
+    const task = submit("AIC-42: please change the greeting");
     const titles: string[] = [];
     const update = store.updateTask.bind(store);
     store.updateTask = async (id, patch) => {
@@ -227,7 +227,7 @@ describe("pipeline", () => {
     expect(reviewerPrompt).not.toContain("Editing.");
 
     const types = store.eventsOf(task.id).map((e) => e.type);
-    expect(types).toContain("repo.resolved");
+    expect(types).not.toContain("input.requested");
     expect(types).toContain("verify.result");
     expect(types).toContain("review.round");
     expect(types).toContain("pr.opened");
@@ -235,19 +235,9 @@ describe("pipeline", () => {
     expect(sandboxes.created.every((sandbox) => sandbox.destroyed)).toBe(true);
   });
 
-  it("asks which repo when the request is not explicit, then continues from the answer", async () => {
-    const task = submit("make the greeting friendlier");
+  it("waits for an explicit choice on a legacy task even when the prompt names a repo", async () => {
+    const task = store.addTask(store.addUser("dev@example.test"), "Change OPS/runbooks");
     const d = deps((agent) => {
-      if (agent === "resolver") {
-        return [
-          [
-            {
-              tool: "rank_repositories",
-              input: { candidates: [{ tla: "PAY", repo: "greeter", reason: "owns the greeting" }] },
-            },
-          ],
-        ];
-      }
       return agent === "author"
         ? [[write("greet.txt", "hi there\n")], [submitWork("Friendlier greeting")]]
         : [[approve()]];
@@ -265,34 +255,22 @@ describe("pipeline", () => {
     expect(store.tasks.get(task.id)!.result).toMatchObject({ kind: "pull_request" });
   });
 
-  it("starts without asking when the resolver is confident", async () => {
-    const task = submit("make the greeting friendlier");
-    const d = deps((agent) => {
-      if (agent === "resolver") {
-        return [
-          [
-            {
-              tool: "rank_repositories",
-              input: {
-                candidates: [{ tla: "PAY", repo: "greeter", reason: "owns the greeting" }],
-                confident: true,
-              },
-            },
-          ],
-        ];
-      }
-      return agent === "author"
-        ? [[write("greet.txt", "hi there\n")], [submitWork("Friendlier greeting")]]
-        : [[approve()]];
-    });
-
-    expect(await runTask(d, task.id)).toBe("completed");
-    expect(store.pendingInput(task.id)).toBeFalsy();
+  it("fails closed when access to the selected repo is lost", async () => {
+    const task = submit("In OPS/runbooks, fix a typo");
+    store.repos.shift();
+    expect(
+      await runTask(
+        deps(() => []),
+        task.id,
+      ),
+    ).toBe("failed");
+    expect(store.tasks.get(task.id)?.error).toContain("no longer available");
+    expect(sandboxes.created).toHaveLength(0);
   });
 
-  it("re-asks when the confirmation names nothing usable", async () => {
-    const task = submit("make the greeting friendlier");
-    const d = deps(() => [[{ tool: "rank_repositories", input: { candidates: [] } }]]);
+  it("re-asks when a legacy confirmation names nothing usable", async () => {
+    const task = store.addTask(store.addUser("dev@example.test"), "make the greeting friendlier");
+    const d = deps(() => []);
     expect(await runTask(d, task.id)).toBe("awaiting_input");
     store.answer(task.id, { text: "ZZZ/unknown" });
     expect(await runTask(d, task.id)).toBe("awaiting_input");
@@ -706,13 +684,14 @@ describe("pipeline", () => {
     expect(store.tasks.get(task.id)!.status).toBe("cancelled");
   });
 
-  it("asks nothing when the task is cancelled while the resolver looks for its repository", async () => {
-    const task = submit("Say hi somewhere");
+  it("asks nothing when cancelled while checking the catalog", async () => {
+    const task = store.addTask(store.addUser("dev@example.test"), "Say hi somewhere");
     const controller = new AbortController();
-    const d = deps(() => {
+    const d = deps(() => []);
+    store.listReposForUser = async () => {
       controller.abort(CANCEL_REASON);
-      return [[{ text: "..." }]];
-    });
+      return store.repos;
+    };
     expect(await runTask(d, task.id, { signal: controller.signal })).toBe("cancelled");
     expect(store.tasks.get(task.id)!.status).toBe("cancelled");
   });

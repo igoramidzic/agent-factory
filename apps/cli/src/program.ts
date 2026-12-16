@@ -241,7 +241,7 @@ export function buildProgram(): Command {
     .description("Create a task and follow it")
     .argument("<text...>", "what you want done, in plain language")
     .option("--tla <key>", "three-letter area key")
-    .option("--repo <name>", "repo name or alias")
+    .requiredOption("--repo <name>", "TLA/repo, unique repository name or alias")
     .option("--base <branch>", "base branch")
     .option("--max-rounds <n>", "maximum review rounds (1-10)", parseInteger(1, 10))
     .option("--pr <number>", "work on this existing pull request", parseInteger(1, 2_147_483_647))
@@ -251,7 +251,7 @@ export function buildProgram(): Command {
         text: string[],
         opts: {
           tla?: string;
-          repo?: string;
+          repo: string;
           base?: string;
           maxRounds?: number;
           pr?: number;
@@ -263,7 +263,7 @@ export function buildProgram(): Command {
         const request: CreateTaskRequest = {
           prompt: text.join(" "),
           ...(opts.tla ? { tla: opts.tla } : {}),
-          ...(opts.repo ? { repo: opts.repo } : {}),
+          repo: opts.repo,
           ...(opts.base ? { baseBranch: opts.base } : {}),
           ...(opts.maxRounds ? { maxReviewRounds: opts.maxRounds } : {}),
           ...(opts.pr ? { pr: opts.pr } : {}),

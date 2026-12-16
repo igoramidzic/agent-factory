@@ -50,8 +50,6 @@ import {
   buildRepoConfirmation,
   label,
   resolveRepo,
-  type Catalog,
-  type Ranker,
   type RepoConfirmationDetails,
 } from "../catalog/resolver";
 import type {
@@ -140,7 +138,6 @@ import {
 export interface PipelineConfig {
   authorModel: string;
   reviewerModel: string;
-  resolverModel: string;
   effort: Effort;
   maxReviewRounds: number;
   /** Author passes spent fixing failing checks before the reviewer sees the change. */
@@ -538,65 +535,49 @@ class TaskRun {
   }
 
   private async resolve(): Promise<Step> {
-    if (!this.task.repoId) {
-      const step = await this.resolveRepository();
+    await this.emit("step.started", { step: "resolve" });
+    const repos = await this.deps.store.listReposForUser(this.task.requesterId);
+    this.throwIfStopped();
+    if (this.task.repoId) {
+      // Access can change between submission and the worker claiming the task.
+      const repo = repos.find((entry) => entry.id === this.task.repoId);
+      if (!repo) throw new PipelineFailure("The selected repository is no longer available.");
+      this.repoCache = repo;
+    } else {
+      const step = await this.resolveLegacyRepository(repos);
       if (step !== "continue") return step;
     }
     return this.resolveTarget();
   }
 
-  private async resolveRepository(): Promise<Step> {
-    const catalog = await this.loadCatalog();
+  private async resolveLegacyRepository(repos: Repo[]): Promise<Step> {
+    if (!repos.length) throw new PipelineFailure("You do not have access to any repositories.");
     const answered = await this.deps.store.latestAnswer(this.task.id, "repo_confirmation");
-
+    let repo: Repo | null = null;
+    let note = "This task needs a repository.";
     if (answered && !this.state.consumedInputs.includes(answered.id)) {
       this.state.consumedInputs.push(answered.id);
-      const details = answered.details as RepoConfirmationDetails;
-      const repo = applyRepoConfirmation(details, answered.answer, catalog);
-      if (repo) return this.adoptRepo(repo, "confirmed by the requester");
-
-      const tried = answered.answer.text ?? answered.answer.choice ?? "";
-      const again = await resolveRepo({ prompt: `${tried}\n${this.requestText()}` }, catalog);
-      const candidates = again.kind === "candidates" ? again.candidates : [];
-      await this.save({});
-      await this.ask(
-        "repo_confirmation",
-        buildRepoConfirmation(candidates, `"${tried}" does not match a repository you can use.`),
+      repo = applyRepoConfirmation(
+        answered.details as RepoConfirmationDetails,
+        answered.answer,
+        repos,
       );
+      note = "That choice does not match a repository you can use.";
+    } else if (this.task.options.repoHint) {
+      repo = resolveRepo(repos, this.task.options.repoHint, this.task.options.tlaHint);
+    }
+    if (!repo) {
+      await this.save({});
+      await this.ask("repo_confirmation", buildRepoConfirmation(repos, note));
       return "wait";
     }
 
-    await this.emit("step.started", { step: "resolve" });
-    const resolution = await resolveRepo(
-      {
-        prompt: this.requestText(),
-        tlaHint: this.task.options.tlaHint,
-        repoHint: this.task.options.repoHint,
-      },
-      catalog,
-      this.deps.models ? this.ranker(catalog, this.deps.models) : undefined,
-    );
-    // The resolver carries on without its model when that call fails, also when it
-    // failed because the task was cancelled: do not ask about a task nobody wants.
-    this.throwIfStopped();
-    if (resolution.kind === "none") throw new PipelineFailure(resolution.note);
-    if (resolution.kind === "resolved") return this.adoptRepo(resolution.repo, resolution.reason);
-
-    await this.save({});
-    await this.ask(
-      "repo_confirmation",
-      buildRepoConfirmation(resolution.candidates, resolution.note),
-    );
-    return "wait";
-  }
-
-  private async adoptRepo(repo: Repo, reason: string): Promise<Step> {
     this.repoCache = repo;
     await this.emit("repo.resolved", {
       tla: repo.tlaKey,
       repo: repo.name,
       slug: repo.slug,
-      reason,
+      reason: "selected by the requester",
     });
     await this.save({ tlaId: repo.tlaId, repoId: repo.id });
     return "continue";
@@ -677,73 +658,6 @@ class TaskRun {
     }
     await this.save({ phase: "implement" });
     return "continue";
-  }
-
-  private async loadCatalog(): Promise<Catalog> {
-    const repos = await this.deps.store.listReposForUser(this.task.requesterId);
-    const tlaNames = new Map<string, string>();
-    for (const tlaId of new Set(repos.map((repo) => repo.tlaId))) {
-      const tla = await this.deps.store.getTla(tlaId);
-      if (tla) tlaNames.set(tla.key, tla.name);
-    }
-    return { repos, tlaNames };
-  }
-
-  /** Ask the model to rank candidate repos. Only used when the text is not explicit. */
-  private ranker(catalog: Catalog, models: ModelRegistry): Ranker {
-    const schema = z.object({
-      candidates: z.array(z.object({ tla: z.string(), repo: z.string(), reason: z.string() })),
-      confident: z
-        .boolean()
-        .optional()
-        .describe(
-          "True when the task clearly means the first repository and no other listed one is a plausible fit.",
-        ),
-    });
-    return async (prompt, repos) => {
-      const listing = repos
-        .map((repo) => {
-          const tlaName = catalog.tlaNames.get(repo.tlaKey);
-          const aliases =
-            repo.aliases.length > 0 ? ` (also called: ${repo.aliases.join(", ")})` : "";
-          return `- ${repo.tlaKey}/${repo.name}${aliases} [${tlaName ?? repo.tlaKey}]: ${repo.description || "no description"}`;
-        })
-        .join("\n");
-      const run = await runAgent({
-        role: "resolver",
-        model: models.languageModel(this.deps.config.resolverModel),
-        system:
-          "You route engineering tasks to the repository they belong in. You are given a task and a catalog of repositories grouped by team (TLA). Pick the repositories most likely meant, best first, and say in a few words why. List at most four; list fewer if the others are implausible. Set confident to true when you are reasonably sure of the first pick: the task names it, even loosely, abbreviated or misspelled, or the work can only belong there, and no other listed repository is a plausible fit. Set it to false when two or more are plausible or the task gives too little to go on; the requester is then asked to choose. Finish by calling rank_repositories.",
-        prompt: `Task:\n<task>\n${prompt}\n</task>\n\nRepositories:\n${listing}`,
-        tools: [],
-        finish: {
-          name: "rank_repositories",
-          description:
-            "Report the likely repositories, best first. `tla` and `repo` must be copied exactly from the catalog.",
-          schema,
-        },
-        maxTurns: 2,
-        effort: "low",
-        ...(this.signal ? { signal: this.signal } : {}),
-      });
-      this.addUsage(run.usage);
-      return run.result.candidates.flatMap((candidate, index) => {
-        const repo = repos.find(
-          (entry) =>
-            entry.tlaKey.toLowerCase() === candidate.tla.toLowerCase() &&
-            entry.name.toLowerCase() === candidate.repo.toLowerCase(),
-        );
-        if (!repo) return [];
-        return [
-          {
-            repo,
-            score: 100 - index,
-            reason: candidate.reason,
-            ...(index === 0 && run.result.confident ? { confident: true } : {}),
-          },
-        ];
-      });
-    };
   }
 
   // -------------------------------------------------------------------------

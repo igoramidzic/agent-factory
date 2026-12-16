@@ -26,7 +26,7 @@ Ask Igor to do these in the app, and to tell you what he sees in each:
 1. **Containers:** below the running ones, a "History" list grouped by day ("Today", "Yesterday", dates). Scrolling to the bottom loads older ones until there are no more.
 2. **One container:** clicking one opens its page, with "Worked on", the figures, "Where the time went" (a coloured bar, and a table of steps with time, CPU and memory) and "Load over time".
 3. **A task:** on a task that ran after the deploy, the right-hand column has a "Containers" section, and clicking a container opens its page.
-4. **Notifications:** the bell next to "New task". "Turn on" asks the browser for permission. With it on, start a small task, switch to another tab, and wait until it finishes: a notification should come.
+4. **Notifications:** open the profile menu and choose Notifications. "Turn on" asks the browser for permission. With it on, start a small task, switch to another tab, and wait until it finishes: a notification should come.
 
 If the browser says notifications are blocked by the company's policy, that is expected on managed laptops: report it, and do not try to change the browser's settings.
 

@@ -18,14 +18,14 @@ describe("requests", () => {
     });
     const client = createClient({ baseUrl: `${server.url}/`, token: "secret" });
 
-    await client.createTask({ prompt: "do it", tla: "PAY" });
+    await client.createTask({ prompt: "do it", repo: "ledger", tla: "PAY" });
     await client.listTasks({ status: ["running", "queued"], limit: 5, before: "abc" });
 
     const [post, get] = server.requests;
     expect(post?.path).toBe("/v1/tasks");
     expect(post?.headers.authorization).toBe("Bearer secret");
     expect(post?.headers["content-type"]).toBe("application/json");
-    expect(JSON.parse(post?.body ?? "")).toEqual({ prompt: "do it", tla: "PAY" });
+    expect(JSON.parse(post?.body ?? "")).toEqual({ prompt: "do it", repo: "ledger", tla: "PAY" });
     expect(get?.path).toBe("/v1/tasks?status=running%2Cqueued&limit=5&before=abc");
   });
 
@@ -59,8 +59,12 @@ describe("sendMessage", () => {
   it("passes pr through createTask", async () => {
     server = await startServer((_req, res) => json(res, 201, task()));
     const client = createClient({ baseUrl: server.url, token: "t" });
-    await client.createTask({ prompt: "fix", pr: 42 });
-    expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({ prompt: "fix", pr: 42 });
+    await client.createTask({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
+    expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({
+      prompt: "fix",
+      repo: "PAY/ledger",
+      pr: 42,
+    });
   });
 });
 
