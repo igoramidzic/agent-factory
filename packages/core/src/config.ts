@@ -303,6 +303,7 @@ export const envSchema = z.object({
   // Models, for AF_AGENT_ENGINE=api. A model name is `provider:model`; a bare name
   // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
   AF_MODEL_PROVIDER: z.string().default("vertex"),
+  ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   /**
    * For `vertex:` models (Gemini on Vertex AI): the Google Cloud project and the

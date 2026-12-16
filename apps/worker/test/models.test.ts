@@ -1,5 +1,5 @@
 /**
- * The model registry, and what actually goes over the wire to Gemini when the
+ * The model registry, and what actually goes over the wire when the
  * agent loop runs on it. The HTTP client is replaced; nothing leaves the process.
  */
 
@@ -31,6 +31,51 @@ function toolTurn(name: string, args: object): Response {
   });
 }
 
+function sse(events: object[]): Response {
+  const body = events
+    .map(
+      (event) => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`,
+    )
+    .join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}
+
+/** One Anthropic turn that calls a single tool. */
+function anthropicTurn(id: string, name: string, input: object): Response {
+  return sse([
+    {
+      type: "message_start",
+      message: {
+        id: `msg_${id}`,
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 40 },
+      },
+    },
+    {
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "tool_use", id: `toolu_${id}`, name, input: {} },
+    },
+    {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
+    },
+    { type: "content_block_stop", index: 0 },
+    {
+      type: "message_delta",
+      delta: { stop_reason: "tool_use", stop_sequence: null },
+      usage: { output_tokens: 7 },
+    },
+    { type: "message_stop" },
+  ]);
+}
+
 const sandbox: Sandbox = {
   id: "fake",
   workdir: "/workspace",
@@ -49,6 +94,7 @@ describe("model registry", () => {
 
   it("needs a key only for the providers it is asked for", () => {
     const models = createModelRegistry(loadEnv({}));
+    expect(() => models.languageModel("anthropic:claude-opus-5-5")).toThrow(/ANTHROPIC_API_KEY/);
     expect(() => models.languageModel("google:gemini-3-pro")).toThrow(
       /GOOGLE_GENERATIVE_AI_API_KEY/,
     );
@@ -119,5 +165,74 @@ describe("model registry", () => {
     );
     // The second request carries the bash result back as a tool result.
     expect(JSON.stringify(bodies[1]!.contents)).toContain("exit code: 0");
+  });
+
+  it("runs the agent loop on Anthropic with caching, fallback, effort and strict tools", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const turns = [
+      anthropicTurn("1", "bash", { command: "npm test", timeout_seconds: null }),
+      anthropicTurn("2", "submit_work", {
+        title: "T",
+        summary: "S",
+        testing: "ran",
+        responses: [],
+      }),
+    ];
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(init?.body as string) as Record<string, unknown>);
+      return turns.shift() ?? new Response("no more turns", { status: 500 });
+    };
+    const env = loadEnv({
+      AF_PROFILE: "local",
+      AF_AGENT_ENGINE: "api",
+      AF_MODEL_PROVIDER: "anthropic",
+      AF_AUTHOR_MODEL: "anthropic:claude-opus-5-5",
+      AF_REVIEWER_MODEL: "claude-opus-5-5",
+      AF_RESOLVER_MODEL: "anthropic:claude-opus-5-5",
+      ANTHROPIC_API_KEY: "test-key",
+    });
+    expect(env.AF_SANDBOX_RUNTIME).toBe("podman");
+    const models = createModelRegistry(env, { fetch });
+    expect(models.languageModel(env.AF_REVIEWER_MODEL)).toBeDefined();
+    expect(models.languageModel(env.AF_RESOLVER_MODEL)).toBeDefined();
+
+    const run = await runAgent({
+      role: "author",
+      model: models.languageModel(env.AF_AUTHOR_MODEL),
+      system: "You are the author.",
+      prompt: "Do the task.",
+      tools: authorTools(sandbox),
+      finish: submitWork,
+      maxTurns: 5,
+      effort: "high",
+    });
+
+    expect(run.result.title).toBe("T");
+    expect(run.model).toBe("claude-opus-5-5");
+    expect(run.usage.cachedInputTokens).toBe(80);
+    expect(bodies).toHaveLength(2);
+    const first = bodies[0]!;
+    expect(first).toMatchObject({
+      model: "claude-opus-5-5",
+      max_tokens: 32_000,
+      stream: true,
+      cache_control: { type: "ephemeral" },
+      fallbacks: "default",
+      output_config: { effort: "high" },
+    });
+    expect(JSON.stringify(first.system)).toContain("You are the author.");
+    const tools = first.tools as { name: string; strict?: boolean }[];
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "bash",
+      "read_file",
+      "write_file",
+      "edit_file",
+      "submit_work",
+    ]);
+    expect(tools.every((tool) => tool.strict === true)).toBe(true);
+    // Anthropic rejects bounds in strict tool schemas; zod enforces them instead.
+    expect(JSON.stringify(tools)).not.toMatch(/"(minimum|maximum|maxLength|minLength|pattern)"/);
+    // The second request carries the bash result back as a tool result.
+    expect(JSON.stringify(bodies[1]!.messages)).toContain("exit code: 0");
   });
 });

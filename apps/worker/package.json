@@ -20,6 +20,7 @@
     "@af/sandbox-process": "workspace:*",
     "@af/scm-git": "workspace:*",
     "@af/scm-gitlab": "workspace:*",
+    "@ai-sdk/anthropic": "^4.0.120",
     "@ai-sdk/google": "^4.0.132",
     "@ai-sdk/google-vertex": "^5.0.161",
     "ai": "^7.1.0",

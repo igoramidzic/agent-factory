@@ -366,6 +366,9 @@ importers:
       '@af/scm-gitlab':
         specifier: workspace:*
         version: link:../../packages/scm-gitlab
+      '@ai-sdk/anthropic':
+        specifier: ^4.0.120
+        version: 4.0.120(zod@4.6.7)
       '@ai-sdk/google':
         specifier: ^4.0.132
         version: 4.0.132(zod@4.6.7)

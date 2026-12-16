@@ -24,7 +24,7 @@ A service where engineers hand coding tasks to background agents. A task is a se
             +--------------------------------------------+
             | Ports                                      |
             |  SCM      -> GitLab, or plain git          |
-            |  Model    -> AI SDK (Google, ...)        |
+            |  Model    -> AI SDK (Google, Claude)       |
             |  Sandbox  -> OCI containers (Docker/Podman)|
             |  Auth     -> per-user API tokens           |
             |  Sign-in  -> GitLab, or OIDC (Okta, ...)   |
@@ -72,7 +72,7 @@ On GitLab, people can sign in with GitLab itself and need no access token: see `
 
 ## Local setup
 
-This is the `cloud` profile on your own machine: GitLab and a model API, with Docker for the sandboxes. For the `local` profile (no model API key in the worker) see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
+This is the `cloud` profile on your own machine: GitLab and a model API, with Docker for the sandboxes. For local Podman with Antigravity or [Claude via the Anthropic API](docs/local.md#claude-with-podman), see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
 
 Prerequisites:
 
@@ -280,6 +280,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | Variable                                                                  | Default                                         | Meaning                                                                                                                                                          |
 | ------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`                         | none, `global`                                  | For `vertex:` models: the Google Cloud project and location. No key; the worker uses the credentials it runs with.                                               |
+| `ANTHROPIC_API_KEY`                                                       | none                                            | Worker key for `anthropic:` models. Required only when using Claude via the API.                                                                                 |
 | `GOOGLE_GENERATIVE_AI_API_KEY`                                            | none                                            | Key for `google:` model names. Needed only if one is used. Stays in the worker process.                                                                          |
 | `GITLAB_TOKEN`                                                            | none                                            | GitLab access token (scope `api`) for `scmProvider: gitlab`. Stays in the worker.                                                                                |
 | `DATABASE_URL`                                                            | `postgres://af:af@localhost:5432/agent_factory` | PostgreSQL connection.                                                                                                                                           |
@@ -390,7 +391,7 @@ Providers are created on first use, so a deployment with only plain-git TLAs doe
 
 ### Use another model provider
 
-The agent loop runs on the [AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. `vertex` and `google` are registered; a bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+The agent loop runs on the [AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, `AF_RESOLVER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
 
 To add a provider the SDK supports, install its `@ai-sdk/*` package in `apps/worker` and add an entry to `factories` in `apps/worker/src/models.ts`, with any provider defaults it should always get. Add its settings to the env schema in `packages/core/src/config.ts`.
 

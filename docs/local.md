@@ -35,7 +35,7 @@ Ctrl-C stops the three programs; tasks in flight go back in the queue and carry 
 
 Then two things need your input, both in files `pnpm dev` created:
 
-**1. Give the agent its credentials** in `.env`. For Antigravity with a Gemini API key:
+**1. Give the agent its credentials** in `.env`. For Claude, follow [Claude with Podman](#claude-with-podman). For Antigravity with a Gemini API key:
 
 ```sh
 AF_AGENT_ENV=GEMINI_API_KEY
@@ -119,9 +119,25 @@ AF_AGENT_INSTALL=<how to install it in the image>
 
 The command runs in the repository. It gets `AF_PROMPT_FILE` (the brief), `AF_RESULT_FILE` (where the brief tells it to write its result), `AF_ROLE` (`author` or `reviewer`) and `AF_MODEL`. Optional: `AF_AGENT_RESUME_COMMAND` to continue conversation `$AF_SESSION`, and `AF_AGENT_OUTPUT` (`antigravity` or `text`) for how to read what it prints. Without a resume command, a steered or nudged agent starts a new conversation and is told to look at the working tree.
 
-### Without an agent CLI
+### Claude with Podman
 
-`AF_AGENT_ENGINE=api` runs the model loop in the worker instead, calling a model API directly (Gemini, with a Google API key or on Vertex AI), with the container only executing its commands. See the "Models" section at the end of `.env.example`.
+Keep machine-specific settings in the ignored `.env` and `config/factory.yaml` files. Each laptop can pull the same branch and run `pnpm install --frozen-lockfile` without changing the other laptop's provider.
+
+For the Anthropic API, set these values in `.env` before running `pnpm dev`. Supply `ANTHROPIC_API_KEY` in your shell or the same file.
+
+```dotenv
+AF_PROFILE=local
+AF_AGENT_ENGINE=api
+AF_SANDBOX_RUNTIME=podman
+AF_SANDBOX_IMAGE=docker.io/library/node:24-bookworm
+AF_AUTHOR_MODEL=anthropic:claude-opus-5-5
+AF_REVIEWER_MODEL=anthropic:claude-opus-5-5
+AF_RESOLVER_MODEL=anthropic:claude-opus-5-5
+```
+
+The worker calls Claude directly. Podman runs the repository commands, so the image needs the project's tools and no agent CLI. Keep the API key out of `AF_SANDBOX_ENV` and `AF_AGENT_ENV`.
+
+Choose a model available to your account for each role. An explicit prefix selects the provider even when `AF_MODEL_PROVIDER` defaults to Vertex. Check for `authorModel` and `reviewerModel` overrides in your catalog. You can also use `google:` or `vertex:` for Gemini with the corresponding credentials.
 
 ## Source control: plain git
 

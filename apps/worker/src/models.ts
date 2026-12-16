@@ -1,17 +1,19 @@
 /**
  * Model names to AI SDK language models.
  *
- * A configured name is `provider:model`: `vertex:gemini-3-pro` or
- * `google:gemini-3-pro`. A name without a prefix belongs to `AF_MODEL_PROVIDER`.
+ * A configured name is `provider:model`, e.g. `anthropic:claude-opus-5-5`.
+ * A name without a prefix belongs to `AF_MODEL_PROVIDER`.
  *
  * Providers are created on first use, so a key is needed only for a provider some
  * model name actually points at. Adding a provider is one entry in `factories`
  * and one `@ai-sdk/*` package; the agent loop does not change.
  */
 
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
 import { createVertex } from "@ai-sdk/google-vertex";
 import type { Env, LanguageModel, ModelRegistry } from "@af/core";
+import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
 
 type ModelFactory = (modelId: string) => LanguageModel;
 
@@ -28,6 +30,21 @@ export interface ModelRegistryOptions {
 function factories(env: Env, options: ModelRegistryOptions): Record<string, () => ModelFactory> {
   const http = options.fetch ? { fetch: options.fetch } : {};
   return {
+    anthropic: () => {
+      const provider = createAnthropic({
+        apiKey: requireKey(env.ANTHROPIC_API_KEY, "anthropic", "ANTHROPIC_API_KEY"),
+        ...http,
+      });
+      const middleware = defaultSettingsMiddleware({
+        settings: {
+          maxOutputTokens: 32_000,
+          providerOptions: {
+            anthropic: { cacheControl: { type: "ephemeral" }, fallbacks: "default" },
+          },
+        },
+      });
+      return (modelId) => wrapLanguageModel({ model: provider(modelId), middleware });
+    },
     google: () => {
       const provider = createGoogle({
         apiKey: requireKey(
