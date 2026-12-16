@@ -43,11 +43,13 @@ Tasks run inside this container, so they have the tools of the root `Dockerfile`
 
 - Node.js with npm, Python 3 with pip and venv, git, a C and C++ toolchain, `curl`, `jq`, `ripgrep`, `zip` and `unzip`;
 - Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads Go from `go.dev` and Rust from `sh.rustup.rs` and `static.rust-lang.org`.
-- the .NET SDKs of the build argument `DOTNET_CHANNELS` (8.0 and 10.0), side by side. The SDK a `global.json` pins is added during the task if it is missing and Microsoft's download address can be reached.
+- the .NET 10 SDK by default. Set `DOTNET_CHANNELS="8.0 10.0"` at build time if tasks also need the .NET 8 SDK or runtime preinstalled. The SDK a `global.json` pins is added during the task if it is missing and Microsoft's download address can be reached.
 
 The build asks for each of them the way a task does, and fails if one is missing. The image's size costs no startup time and no memory on Cloud Run; a tool installed during a task costs both. So a tool that several repositories need belongs in the `Dockerfile`.
 
 `mise` is not installed, so version files such as `.nvmrc` and `.python-version` are not followed here: every repository gets the image's version.
+
+To reduce memory pressure during Kaniko snapshots, the image builds the web app and removes its dependencies in the same step. It retains the static files, production dependencies for the API and worker, and `tsx` to start them. A Vite chunk-size warning concerns browser downloads. If a build exits with 137 and `OOMKilled` during the subsequent snapshot, check the build container’s memory limit separately from the service and runner limits.
 
 Where the build cannot reach Microsoft, set `DOTNET_INSTALL_URL` and `DOTNET_FEED` to mirrors, or `DOTNET_CHANNELS` to nothing for an image without .NET (`SITE 5` in the `Dockerfile`).
 

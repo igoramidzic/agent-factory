@@ -53,7 +53,7 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
 # DOTNET_INSTALL_URL is Microsoft's install script and DOTNET_FEED where it downloads
 # the SDKs from: name a mirror of each where the build cannot reach Microsoft, or set
 # DOTNET_CHANNELS to nothing for an image without .NET.
-ARG DOTNET_CHANNELS="8.0 10.0"
+ARG DOTNET_CHANNELS="10.0"
 ARG DOTNET_INSTALL_URL=https://dot.net/v1/dotnet-install.sh
 ARG DOTNET_FEED=https://builds.dotnet.microsoft.com/dotnet
 ENV DOTNET_ROOT=/usr/local/dotnet
@@ -65,7 +65,7 @@ RUN install -d -o node -g node "$DOTNET_ROOT" && \
       chmod 755 /usr/local/bin/dotnet-install.sh; \
     fi
 
-# Give each default SDK its own Kaniko snapshot before Go and Rust expand the
+# Snapshot the default SDK separately from any extra channels before Go and Rust expand the
 # filesystem. Keep the original channel order for the shared dotnet host.
 USER node
 RUN set -ef; set -- $DOTNET_CHANNELS; \
@@ -128,16 +128,19 @@ RUN bash -c "set -o pipefail; ${AGENT_INSTALL}" && \
       dotnet --list-sdks | grep "^${channel%.*}\." || { echo "No .NET SDK $channel"; exit 1; }; \
     done'
 
-# Keep node_modules out of every full filesystem snapshot except the last one.
-# Include the root for tsx, which starts the API, worker and runner. The web
-# build needs dev dependencies. Follow workspace dependencies and skip CLI and MCP.
+# Keep Vite, React and their dependencies out of Kaniko's final snapshot.
+# Reuse the download store within this RUN, then keep only the server dependency
+# trees and root tsx (scripts/start.mjs). Skip the root Husky prepare hook.
 COPY --chown=node:node . .
 RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
     store="$(mktemp -d)" && \
-    pnpm --filter . --filter @af/api... --filter @af/worker... --filter @af/web... \
-      install --frozen-lockfile --prod=false --network-concurrency=2 --store-dir="$store" && \
-    rm -rf "$store" && \
-    pnpm --filter @af/web build
+    pnpm --filter @af/web... install --frozen-lockfile --prod=false \
+      --network-concurrency=2 --store-dir="$store" && \
+    pnpm --filter @af/web build && \
+    rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
+    pnpm --filter . --filter-prod @af/api... --filter-prod @af/worker... \
+      install --frozen-lockfile --prod --ignore-scripts --network-concurrency=2 --store-dir="$store" && \
+    rm -rf "$store"
 
 # How this container runs the factory. Every one of these can be set again by the
 # platform; secrets (DATABASE_URL, GITLAB_TOKEN, AF_BOOTSTRAP_TOKEN) come only from there.

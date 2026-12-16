@@ -18,7 +18,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 
 | Task                                                                                  | Company code to review                                        |
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| [01 · Python and .NET](01-python-and-dotnet.md)                                       | Image customizations and package sources                      |
+| [01 · Python and .NET](01-python-and-dotnet.md)                                       | Image overrides, .NET 8 requirements and package sources      |
 | [02 · Service scaling](02-one-copy-of-the-service.md)                                 | Terraform and CI settings that keep old revisions running     |
 | [03 · Container history and notifications](03-container-history-and-notifications.md) | Retention rules, history consumers and notification overrides |
 | [04 · Task stages and timeline](04-clearer-task-stages.md)                            | Custom navigation, task views and event handling              |
