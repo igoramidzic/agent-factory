@@ -83,14 +83,30 @@ function SideSection({ title, children }: { title: string; children: ReactNode }
 /** The request as asked: a few lines, the rest a click away. */
 function Request({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  const long = text.length > 280 || text.split("\n").length > 5;
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [clipped, setClipped] = useState(false);
+
+  useEffect(() => {
+    const element = paragraph.current;
+    if (!element || open) return;
+
+    const measure = () => setClipped(element.scrollHeight > element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, open]);
+
   return (
     <div className="grid gap-1.5 text-xs">
-      <p className={cn("whitespace-pre-wrap", !open && "line-clamp-5")}>{text}</p>
-      {long && (
+      <p ref={paragraph} className={cn("whitespace-pre-wrap", !open && "line-clamp-5")}>
+        {text}
+      </p>
+      {(open || clipped) && (
         <button
           type="button"
-          className="justify-self-start text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          aria-expanded={open}
+          className="justify-self-start text-muted-foreground underline underline-offset-4 hover:text-foreground"
           onClick={() => setOpen(!open)}
         >
           {open ? "Show less" : "Show more"}
