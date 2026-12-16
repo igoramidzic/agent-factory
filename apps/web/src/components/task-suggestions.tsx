@@ -142,7 +142,7 @@ export function TaskSuggestions() {
         </Alert>
       )}
       {suggestions.length > 0 && (
-        <Card className="gap-0 bg-[color-mix(in_oklab,var(--card),var(--color-violet-400)_12%)] py-0">
+        <Card className="gap-0 bg-[color-mix(in_oklab,var(--card),var(--color-slate-400)_12%)] py-0">
           <ul id="suggested-tasks" className="divide-y divide-foreground/10">
             {visible.map((suggestion, index) => {
               const { repoId, project, number, followUpId } = suggestion;
