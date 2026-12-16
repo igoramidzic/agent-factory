@@ -266,7 +266,7 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     expect(round.payload).toMatchObject({ round: 1, verdict: "approve", outcome: "agreed" });
 
     const pr = scm.pullRequests.at(-1)!.input;
-    expect(pr.title).toBe("Friendlier greeting");
+    expect(pr.title).toBe("chore: friendlier greeting");
     expect(pr.body).toContain("agreed after 1 round");
     expect(scm.reviewRequests.at(-1)!.logins).toEqual(["dev-login"]);
     // History stays readable after the fact, from any session.
@@ -385,7 +385,9 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     expect(scm.pullRequests).toHaveLength(pullRequests);
     expect(scm.published).toHaveLength(published + 1);
     expect(scm.published.at(-1)!.input).toMatchObject({ branch, parents: [firstCommit] });
-    expect(scm.comments.at(-1)!.body).toContain("> Make it say goodbye");
+    const thread = scm.threadLog.at(-1)!;
+    expect(thread.notes[0]!.body).toContain("> Make it say goodbye");
+    expect(thread.notes[1]!.body).toContain("Summary of Say goodbye instead");
 
     const types = events.map((event) => event.type);
     expect(types).toContain("user.message");

@@ -90,11 +90,12 @@ describe.skipIf(!hasTestDatabase)("dispatcher", () => {
   it("starts one runner per queued task, and the runners do the work and leave", async () => {
     let launched = 0;
     const ended: Promise<void>[] = [];
+    // Queue the whole batch before a fast runner can drain a second task.
+    const tasks = await Promise.all(["a", "b", "c"].map(submit));
     await dispatch(async () => {
       ended.push(runner(complete));
       return `r${++launched}`;
     });
-    const tasks = await Promise.all(["a", "b", "c"].map(submit));
     await expect
       .poll(async () => (await Promise.all(tasks.map((t) => statusOf(t.id)))).join())
       .toBe("completed,completed,completed");
