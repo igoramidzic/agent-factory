@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, UserIcon, UsersIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, UsersIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Page } from "@/components/layout/page";
@@ -41,7 +41,6 @@ function TaskGroup({ scope, search }: { scope: "mine" | "others"; search: string
   const error = active.error ?? finished.error;
   const searching = Boolean(search.trim());
   const mine = scope === "mine";
-  const OwnerIcon = mine ? UserIcon : UsersIcon;
   const preview = mine ? Math.max(PREVIEW, tasks.filter(isActive).length) : PREVIEW;
   const canExpand = !searching && (tasks.length > preview || next.hasNextPage);
   const visible = canExpand && !expanded ? tasks.slice(0, preview) : tasks;
@@ -57,7 +56,8 @@ function TaskGroup({ scope, search }: { scope: "mine" | "others"; search: string
       aria-labelledby={scope}
     >
       <h2 id={scope} className="flex items-center gap-2 text-sm font-medium">
-        <OwnerIcon className="size-4 text-muted-foreground" /> {mine ? "Mine" : "Everyone else"}
+        {!mine && <UsersIcon className="size-4 text-muted-foreground" />}
+        {mine ? "Mine" : "Everyone else"}
       </h2>
       {error && (
         <Alert variant="destructive">

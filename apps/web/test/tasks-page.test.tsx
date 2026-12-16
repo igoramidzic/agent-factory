@@ -176,7 +176,9 @@ it("offers task and dismissal actions above Mine and treats review text as plain
   });
   const html = render();
   expect(html).toContain(`href="${feedback.url}"`);
-  expect(html).toContain("Address feedback and reply on the existing merge request.");
+  expect(html).toMatch(/<h2 id="suggestions"[^>]*>Suggestions<\/h2>/);
+  expect(html).toMatch(/<h2 id="mine"[^>]*>Mine<\/h2>/);
+  expect(html).not.toMatch(/existing merge request|suggestion-action/);
   expect(html).toContain('aria-label="Dismiss suggestion for team/ledger!42"');
   expect(html).toMatch(
     /Suggestions.*Export ledger entries.*2 threads.*href="\/tasks\/original".*@sam.*&lt;script&gt;/,
@@ -190,6 +192,7 @@ it("labels each kind on one merge request with a compact summary and a distinct 
   query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
   const html = render();
   expect(html).toMatch(/Comment<\/span>.*<p class="truncate text-xs">.*@sam.*&lt;script&gt;/);
+  expect(html).not.toContain("Update the existing merge request.");
   expect(html).toMatch(/Merge conflict<\/span>.*Conflicts with main/);
   expect(html).toMatch(/Security<\/span>.*2 high severity findings/);
   for (const [suggestion, label] of [
@@ -416,9 +419,9 @@ it("offers automatic tasks even with no current suggestions", () => {
   query.setQueryData(["suggestion-automation", "me"], { enabled: ["security"] });
   const html = render();
   expect(html).toContain("1 of 3 on");
-  expect(html).toContain("Failed security checks");
-  expect(html.match(/type="checkbox"/g)).toHaveLength(3);
-  expect(html.match(/checked=""/g)).toHaveLength(1);
+  expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>.*Automatic MR tasks/);
+  expect(html).toContain('data-slot="collapsible-content"');
+  expect(html).not.toContain("Failed security checks");
 });
 
 it("distinguishes task creation from the latest follow-up without guessing older sources", () => {

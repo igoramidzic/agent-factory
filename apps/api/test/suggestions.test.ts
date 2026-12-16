@@ -268,6 +268,44 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     ).toMatchObject([{ number: 3, status: "queued" }]);
   });
 
+  it("starts multiple MRs per scan, grouping feedback and respecting occupied slots", async ({
+    onTestFinished,
+  }) => {
+    const { ada, store, pool, suggestions, listAuthored, inspect, listThreads, cleanup } =
+      await setup();
+    onTestFinished(cleanup);
+    listAuthored.mockResolvedValue([mr(1), mr(2), mr(3), mr(4), mr(5)]);
+    inspect.mockImplementation(async (item) => ({
+      hasConflicts: item.number === 1,
+      ...(item.number <= 2 && { security }),
+    }));
+    listThreads.mockResolvedValue([thread(10), thread(11)]);
+    const existing = await ada.createTask({ repo: "ledger", prompt: "Existing task" });
+    for (const kind of ["conflict", "security", "comment"] as const) {
+      await ada.setSuggestionAutomation({ kind, enabled: true });
+    }
+    const warn = vi.fn();
+    await suggestions.checkDue(5, warn);
+    expect(warn).not.toHaveBeenCalled();
+    const user = (await store.findUserByEmail("ada@example.test"))!;
+    const queued = async () =>
+      (await store.listTasksForUser(user.id, { limit: 10 }))
+        .map((task) => task.options)
+        .filter((options) => options.startSource === "automatic")
+        .sort((a, b) => a.pullRequest! - b.pullRequest!);
+    expect(await queued()).toMatchObject([
+      { pullRequest: 1, review: { check: { kind: "conflict" } } },
+      { pullRequest: 2, review: { check: { kind: "security" } } },
+      { pullRequest: 3, review: { noteIds: [10, 11] } },
+      { pullRequest: 4, review: { noteIds: [10, 11] } },
+    ]);
+    await store.updateTask(existing.id, { status: "completed" });
+    await pool.query("UPDATE suggestion_automation SET next_check=now()");
+    await suggestions.checkDue(5, warn);
+    expect((await queued()).map((t) => t.pullRequest)).toEqual([1, 2, 3, 4, 5]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("keeps the original start source through automatic and manual follow-ups", async ({
     onTestFinished,
   }) => {

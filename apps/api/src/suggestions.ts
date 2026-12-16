@@ -418,12 +418,15 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
 
   async function checkUser(userId: string, kinds: AutomationKind[], limit?: number) {
     const candidates = await discover(userId, undefined, kinds);
+    // Group pending comments in one task and avoid competing updates to the same MR.
+    const started = new Set<string>();
     for (const { suggestion } of candidates) {
-      if (!kinds.includes(suggestion.kind ?? "comment")) continue;
+      const target = `${suggestion.project}!${suggestion.number}`;
+      if (started.has(target) || !kinds.includes(suggestion.kind ?? "comment")) continue;
       try {
-        // Revalidate against GitLab and queue at most one new turn per scan.
         await start(userId, suggestion, limit, true);
-        return;
+        started.add(target);
+        if (limit !== undefined && started.size >= limit) return;
       } catch (error) {
         if (error instanceof StoreError && error.code === "too_many_tasks") return;
         if (

@@ -6,7 +6,6 @@ import {
   CornerDownRightIcon,
   GitMergeConflictIcon,
   LoaderIcon,
-  MessageSquareCodeIcon,
   MessageSquareTextIcon,
   ShieldAlertIcon,
   XIcon,
@@ -16,6 +15,7 @@ import { Link, useNavigate } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { gitlabUnavailable } from "@/hooks/use-gitlab";
 import {
   useSuggestionAutomation,
@@ -114,18 +114,9 @@ export function TaskSuggestions() {
       className="grid min-w-0 animate-reveal gap-2.5 motion-reduce:animate-none"
       aria-labelledby="suggestions"
     >
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 id="suggestions" className="flex items-center gap-2 text-sm font-medium">
-          <MessageSquareCodeIcon className="size-4 text-muted-foreground" /> Suggestions
-        </h2>
-        {suggestions.length > 0 && (
-          <p id="suggestion-action" className="text-xs text-muted-foreground">
-            {suggestions.every((s) => "noteId" in s)
-              ? "Address feedback and reply on the existing merge request."
-              : "Update the existing merge request."}
-          </p>
-        )}
-      </div>
+      <h2 id="suggestions" className="text-sm font-medium">
+        Suggestions
+      </h2>
       {loadError && (
         <Alert variant="destructive" className="flex items-center justify-between gap-2">
           <AlertDescription>Couldn’t check GitLab for suggestions.</AlertDescription>
@@ -188,7 +179,6 @@ export function TaskSuggestions() {
                       size="sm"
                       className="border-violet-400/30 bg-violet-500/15 text-violet-800 hover:bg-violet-500/25 dark:text-violet-200"
                       aria-label={`${action} to ${type.action} on ${project}!${number}`}
-                      aria-describedby="suggestion-action"
                       aria-busy={pending}
                       disabled={start.isPending}
                       onClick={() =>
@@ -246,50 +236,57 @@ export function AutomaticTasks() {
   }
   const { enabled } = query.data;
   return (
-    <details className="group min-w-0 text-xs">
-      <summary className="flex w-fit cursor-pointer items-center gap-2 rounded-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRightIcon aria-hidden="true" className="size-4 group-open:rotate-90" />
+    <Collapsible className="min-w-0 text-xs">
+      <CollapsibleTrigger className="w-fit items-center gap-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2">
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
+        />
         Automatic MR tasks
         <span className={enabled.length ? "text-foreground" : ""}>
           {enabled.length ? enabled.length + " of 3 on" : "Off"}
         </span>
-      </summary>
-      <div className="mt-3 grid gap-3 border-l pl-4">
-        <p className="leading-relaxed text-muted-foreground">
-          Check your open merge requests in connected projects about every two minutes, even after
-          sign-out. Each check starts at most one task. Tasks can push changes and reply to
-          reviewers. They won’t merge requests.
-        </p>
-        <fieldset
-          disabled={change.isPending}
-          className="flex flex-wrap gap-x-5 gap-y-2 disabled:opacity-60"
-        >
-          <legend className="sr-only">Automatically start tasks for</legend>
-          {(["conflict", "security", "comment"] as const).map((kind) => {
-            const Icon = TYPES[kind].icon;
-            return (
-              <label key={kind} className="flex cursor-pointer items-center gap-2 py-1">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-primary"
-                  checked={enabled.includes(kind)}
-                  onChange={(event) =>
-                    change.mutate({ kind, enabled: event.currentTarget.checked })
-                  }
-                />
-                <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
-                {
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="mt-3 grid gap-3 border-l pl-4">
+          <p className="leading-relaxed text-muted-foreground">
+            Automatically check your merge requests every two minutes and start tasks for the issues
+            you select, even when signed out.
+          </p>
+          <fieldset
+            disabled={change.isPending}
+            className="flex flex-wrap gap-x-5 gap-y-2 disabled:opacity-60"
+          >
+            <legend className="sr-only">Automatically start tasks for</legend>
+            {(["conflict", "security", "comment"] as const).map((kind) => {
+              const Icon = TYPES[kind].icon;
+              return (
+                <label
+                  key={kind}
+                  className="flex cursor-pointer items-center gap-2 py-1 select-none"
+                >
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={enabled.includes(kind)}
+                    onChange={(event) =>
+                      change.mutate({ kind, enabled: event.currentTarget.checked })
+                    }
+                  />
+                  <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
                   {
-                    conflict: "Merge conflicts",
-                    security: "Failed security checks",
-                    comment: "Review comments",
-                  }[kind]
-                }
-              </label>
-            );
-          })}
-        </fieldset>
-      </div>
-    </details>
+                    {
+                      conflict: "Merge conflicts",
+                      security: "Failed security checks",
+                      comment: "Review comments",
+                    }[kind]
+                  }
+                </label>
+              );
+            })}
+          </fieldset>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
