@@ -6,14 +6,13 @@ import {
   CircleXIcon,
   GitBranchIcon,
   GitPullRequestIcon,
-  UserIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { AgentLabel } from "@/components/agents";
 import type { CheckResult, ReviewRound, TimelineItem } from "@/lib/activity";
 import { formatClock, formatDuration } from "@/lib/format";
-import { STEP_LABEL } from "@/lib/steps";
+import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/components/markdown";
 
@@ -43,20 +42,64 @@ function fold(items: TimelineItem[]): Entry[] {
   return out;
 }
 
-function Row({ at, children, className }: { at: string; children: ReactNode; className?: string }) {
+export function RequesterMessage({
+  at,
+  requester,
+  children,
+  answer = false,
+}: {
+  at: string;
+  requester: string | undefined;
+  children: ReactNode;
+  answer?: boolean;
+}) {
   return (
-    <li className={cn("group/row flex gap-3 px-4 py-1.5", className)}>
-      <time className="w-14 shrink-0 pt-px font-mono text-[0.6875rem] text-muted-foreground/70 tabular-nums">
-        {formatClock(at).slice(0, 5)}
-      </time>
-      <div className="grid min-w-0 flex-1 grid-cols-1 gap-1">{children}</div>
+    <div className="ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 py-3 sm:max-w-[80%]">
+      <div className="flex items-baseline justify-end gap-2 text-xs font-medium text-muted-foreground">
+        {requester ?? "You"}
+        {answer && " answered"}
+        <time dateTime={at} className="font-mono text-[0.6875rem] font-normal">
+          {formatClock(at).slice(0, 5)}
+        </time>
+      </div>
+      <div className="border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs dark:bg-muted">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Row({
+  at,
+  label,
+  children,
+  className,
+}: {
+  at: string | undefined;
+  label?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <li className={cn("grid min-w-0 grid-cols-1 gap-1 py-1.5", className)}>
+      {(label || at) && (
+        <div className="flex items-center gap-2">
+          {label}
+          {at && (
+            <time className="font-mono text-[0.6875rem] text-muted-foreground" dateTime={at}>
+              {formatClock(at).slice(0, 5)}
+            </time>
+          )}
+        </div>
+      )}
+      {children}
     </li>
   );
 }
 
 function Output({ text }: { text: string }) {
   return (
-    <pre className="mt-1.5 max-h-72 overflow-auto bg-muted p-2.5 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap">
+    <pre className="mt-1.5 max-h-72 overflow-auto bg-card p-2.5 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap">
       {text.trimEnd()}
     </pre>
   );
@@ -185,7 +228,7 @@ function Checks({ checks }: { checks: CheckResult[] }) {
 function Review({ review }: { review: ReviewRound }) {
   const approved = review.verdict === "approve";
   return (
-    <div className="grid gap-2 border bg-muted/30 p-3 text-xs">
+    <div className="grid gap-2 border bg-card p-3 text-xs">
       <p className="flex flex-wrap items-center gap-2 font-medium">
         Review {review.round !== undefined && `round ${review.round}`}
         {review.verdict && (
@@ -236,18 +279,32 @@ function Review({ review }: { review: ReviewRound }) {
 
 function Item({
   item,
+  previous,
   live,
   requester,
 }: {
   item: Entry;
+  previous: Entry | undefined;
   live: boolean;
   requester: string | undefined;
 }) {
+  const sameMinute =
+    previous &&
+    Math.floor(Date.parse(previous.at) / 60_000) === Math.floor(Date.parse(item.at) / 60_000);
+  const at = sameMinute ? undefined : item.at;
+
   switch (item.kind) {
     case "step":
       return (
-        <Row at={item.at} className="mt-2 border-t pt-3 first:mt-0 first:border-t-0">
-          <p className="text-xs font-semibold">
+        <Row
+          at={at}
+          className={
+            SETUP_STEPS.has(item.step)
+              ? "py-1 text-muted-foreground"
+              : "mt-2 border-t pt-3 first:mt-0 first:border-t-0"
+          }
+        >
+          <p className={cn("text-xs", !SETUP_STEPS.has(item.step) && "font-semibold")}>
             {STEP_LABEL[item.step] ?? item.step}
             {item.detail && (
               <span className="ml-2 font-normal text-muted-foreground">{item.detail}</span>
@@ -255,52 +312,58 @@ function Item({
           </p>
         </Row>
       );
-    case "message":
+    case "message": {
+      const continuation = sameMinute && previous.kind === "message" && previous.role === item.role;
       return (
-        <Row at={item.at}>
-          <AgentLabel role={item.role} className="text-muted-foreground" />
-          <Markdown text={item.text} className="text-xs/relaxed" />
+        <Row
+          at={at}
+          label={!continuation && item.role && <AgentLabel role={item.role} />}
+          className={continuation ? "pt-0 pb-3" : "py-3"}
+        >
+          <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
         </Row>
       );
+    }
     case "tool":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <ToolLine item={item} />
         </Row>
       );
     case "tools":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <ToolRun tools={item.tools} live={live} />
         </Row>
       );
     case "checks":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <Checks checks={item.checks} />
         </Row>
       );
     case "review":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <Review review={item.review} />
         </Row>
       );
     case "user":
+    case "answer":
       return (
-        <Row at={item.at}>
-          <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <UserIcon className="size-3.5" /> {requester ?? "You"}
-          </p>
-          <Markdown
-            text={item.text}
-            className="justify-self-start bg-primary/5 px-3 py-2 text-xs/relaxed dark:bg-primary/10"
-          />
-        </Row>
+        <li>
+          <RequesterMessage at={item.at} requester={requester} answer={item.kind === "answer"}>
+            {item.kind === "user" ? (
+              <Markdown text={item.text} />
+            ) : (
+              <p className="whitespace-pre-wrap">{item.text ?? "Answer submitted"}</p>
+            )}
+          </RequesterMessage>
+        </li>
       );
     case "question":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <p className="flex items-center gap-1.5 text-xs font-medium">
             <CircleHelpIcon className="size-3.5 text-warning" />
             Asked {requester ?? "you"}
@@ -308,22 +371,9 @@ function Item({
           <Markdown text={item.question} className="line-clamp-2 text-xs text-muted-foreground" />
         </Row>
       );
-    case "answer":
-      return (
-        <Row at={item.at}>
-          <p className="text-xs text-muted-foreground">
-            {requester ?? "You"} answered
-            {item.text && (
-              <>
-                : <span className="text-foreground">{item.text}</span>
-              </>
-            )}
-          </p>
-        </Row>
-      );
     case "repo":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <p className="flex items-center gap-1.5 text-xs" title={item.reason}>
             <GitBranchIcon className="size-3.5 text-muted-foreground" />
             <span className="font-medium">{item.target}</span>
@@ -332,7 +382,7 @@ function Item({
       );
     case "pr":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <p className="flex items-center gap-1.5 text-xs font-medium">
             <GitPullRequestIcon className="size-3.5 text-positive" />
             Merge request {item.updated ? "updated" : "opened"}
@@ -351,7 +401,7 @@ function Item({
       );
     case "branch":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
             <GitBranchIcon className="size-3.5 text-positive" />
             Branch {item.updated ? "updated" : "pushed"}
@@ -371,14 +421,14 @@ function Item({
       );
     case "log":
       return (
-        <Row at={item.at}>
+        <Row at={at}>
           <Markdown text={item.text} className="line-clamp-3 text-xs text-muted-foreground" />
         </Row>
       );
     case "outcome": {
       const completed = item.outcome === "completed";
       return (
-        <Row at={item.at} className="mt-2 border-t pt-3">
+        <Row at={at} className="mt-2 border-t pt-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold capitalize">
             {completed ? (
               <CircleCheckIcon className="size-4 text-positive" />
@@ -389,14 +439,14 @@ function Item({
             )}
             {item.outcome}
           </p>
-          {item.text && <Markdown text={item.text} className="text-xs/relaxed" />}
+          {item.text && <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />}
         </Row>
       );
     }
   }
 }
 
-export function Timeline({
+export const Timeline = memo(function Timeline({
   items,
   live = false,
   requester,
@@ -407,10 +457,16 @@ export function Timeline({
   requester?: string | undefined;
 }) {
   return (
-    <ol className="py-2">
-      {fold(items).map((item) => (
-        <Item key={item.seq} item={item} live={live} requester={requester} />
+    <ol aria-label="Activity" className="animate-reveal">
+      {fold(items).map((item, index, entries) => (
+        <Item
+          key={item.seq}
+          item={item}
+          previous={entries[index - 1]}
+          live={live}
+          requester={requester}
+        />
       ))}
     </ol>
   );
-}
+});

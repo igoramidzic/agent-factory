@@ -2,9 +2,11 @@
  * What a task's events say its agents are doing. Pure: events in, view state out.
  * Event payloads are not part of the API contract, so every field is read defensively.
  */
-import type { EventDto } from "@af/core/api-contract";
+import type { EventDto, TaskDto } from "@af/core/api-contract";
 
 import { taskTarget } from "./format";
+import { SETUP_STEPS } from "./steps";
+import { isActive } from "./task-list";
 
 type Payload = Record<string, unknown>;
 
@@ -139,6 +141,90 @@ function sandboxStats(p: Payload): SandboxStats | undefined {
     memTotalMb: total,
     oomKills: num(p, "oomKills") ?? 0,
   };
+}
+
+type Stage = "start" | "setup" | "implement" | "review" | "publish";
+export interface StageTiming {
+  stage: Stage;
+  durations: Partial<Record<Stage, number>>;
+}
+
+function stageForStep(step: string): Stage | undefined {
+  if (step === "container") return "start";
+  if (SETUP_STEPS.has(step)) return "setup";
+  if (step === "verify") return "implement";
+  if (step === "implement" || step === "review" || step === "publish") return step;
+  return undefined;
+}
+
+/** Time the latest run, including queue time. Add repeated passes and pause at questions. */
+export function stageTiming(
+  task: Pick<TaskDto, "createdAt" | "startedAt" | "finishedAt" | "updatedAt" | "status" | "phase">,
+  events: readonly EventDto[],
+  now: number,
+): StageTiming {
+  let durations: StageTiming["durations"] = {};
+  let stage: Stage = "start";
+  let since = Date.parse(task.createdAt);
+  let clock: "running" | "paused" | "finished" = "running";
+  const add = (at: number) => {
+    if (clock === "running") {
+      durations[stage] = (durations[stage] ?? 0) + Math.max(0, at - since);
+    }
+    since = Math.max(since, at);
+  };
+
+  for (const { type, payload, createdAt } of events) {
+    if (type === "task.log" || type === "agent.tool" || type === "agent.message") continue;
+    const at = Date.parse(createdAt);
+    if (!Number.isFinite(at)) continue;
+    if (type === "task.status" && payload["status"] === "queued") {
+      // Reopening a stopped task keeps its original startedAt in the database.
+      if (clock === "finished") durations = {};
+      else add(at);
+      since = at;
+      clock = "running";
+      stage = "start";
+    } else if (type === "input.answered") {
+      since = at;
+      clock = "running";
+      stage = "start";
+    } else if (type === "input.requested") {
+      add(at);
+      clock = "paused";
+    } else if (type === "task.completed" || type === "task.cancelled" || type === "task.failed") {
+      add(at);
+      clock = "finished";
+    } else if (type === "step.started") {
+      const next = stageForStep(str(payload, "step", "name") ?? "");
+      if (next) {
+        add(at);
+        stage = next;
+      }
+    } else if (type === "task.status" && payload["status"] === "running" && stage === "start") {
+      add(at);
+      stage = "setup";
+    }
+  }
+
+  // Older histories can lack the initial claim or the final event.
+  if (
+    stage === "start" &&
+    task.startedAt &&
+    Date.parse(task.startedAt) >= since &&
+    task.status !== "queued"
+  ) {
+    add(Date.parse(task.startedAt));
+    stage = task.phase === "resolve" || task.phase === "done" ? "setup" : task.phase;
+  }
+  add(
+    task.finishedAt
+      ? Date.parse(task.finishedAt)
+      : !isActive(task) || task.status === "awaiting_input"
+        ? Date.parse(task.updatedAt)
+        : now,
+  );
+  return { stage, durations };
 }
 
 // ---------------------------------------------------------------------------
@@ -366,7 +452,13 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         });
         break;
       case "input.answered":
-        items.push({ ...base, kind: "answer", text: str(p, "choice", "text", "answer") });
+        items.push({
+          ...base,
+          kind: "answer",
+          text: isRecord(p["answer"])
+            ? str(p["answer"], "text", "choice")
+            : str(p, "choice", "text", "answer"),
+        });
         break;
       case "repo.resolved": {
         const tla = str(p, "tla", "tlaKey");

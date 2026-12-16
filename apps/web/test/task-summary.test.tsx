@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { Pipeline } from "../src/components/pipeline";
 import { TaskSummary } from "../src/components/task-summary";
 
-function render(overrides: Partial<TaskDto>, cancelling = false) {
+function render(overrides: Partial<TaskDto>, loading = false, cancelling = false) {
   const task: TaskDto = {
     id: "task-id",
     title: "Update docs",
@@ -31,11 +31,11 @@ function render(overrides: Partial<TaskDto>, cancelling = false) {
       task={task}
       now={Date.parse(task.updatedAt)}
       step="implement"
+      timing={{ stage: "implement", durations: { start: 2000, setup: 4000, implement: 16000 } }}
       activity={{ agent: "author", toolCalls: 3 }}
-      loading={false}
+      loading={loading}
       cancelling={cancelling}
       onCancel={vi.fn()}
-      onDelete={vi.fn()}
     />,
   );
 }
@@ -47,15 +47,18 @@ it("shows the running agent and offers cancellation until the task stops", () =>
     expect(html).toContain("Cancel task");
     expect(html).not.toContain("Delete");
   }
-  const stopping = render({}, true);
-  expect(stopping).toContain("Cancelling…");
-  expect(stopping).not.toContain("Cancel task");
-  expect(stopping).not.toContain("Working");
-  const stopped = render({ status: "failed" });
-  expect(stopped).toContain("Delete");
-  expect(stopped).not.toContain("Cancel task");
-  expect(stopped).not.toContain("Coding agent");
 });
+
+it.each(["completed", "failed", "cancelled"] as const)(
+  "keeps %s task history visible without a delete action",
+  (status) => {
+    const html = render({ status });
+    expect(html).toContain("Task details");
+    expect(html).not.toContain("Delete");
+    expect(html).not.toContain("Cancel task");
+    expect(html).not.toContain("Coding agent");
+  },
+);
 
 it("keeps shared tasks read-only", () => {
   expect(render({ mine: false })).not.toContain("Cancel task");
@@ -80,7 +83,10 @@ it("links the published result and keeps the branch copyable", () => {
   expect(html).toContain('aria-expanded="false"');
   expect(html).toContain('data-slot="collapsible-trigger"');
   expect(html).toContain("select-none");
-  expect(html).not.toContain("Pipeline");
+  expect(html).toContain("Pipeline");
+  expect(html).not.toContain('aria-current="step"');
+  expect(html).toContain("16s");
+  expect(html).toContain("(skipped)");
 });
 
 it("offers to open a merge request only when the branch has a link", () => {
@@ -94,10 +100,38 @@ it("offers to open a merge request only when the branch has a link", () => {
   expect(render({ status: "completed", result: { ...branch, url: null } })).not.toContain("href=");
 });
 
+it("keeps the result action with the timed stages on a shared task", () => {
+  const html = render({
+    mine: false,
+    status: "completed",
+    result: {
+      kind: "pull_request",
+      url: "https://gitlab.example/team/docs/-/merge_requests/9",
+      branch: "docs",
+      number: 9,
+      draft: true,
+      reviewerRequested: null,
+    },
+  });
+  expect(html).toMatch(
+    /aria-label="Task progress".*View draft merge request !9.*aria-label="Pipeline"/,
+  );
+  expect(html).not.toContain("Delete");
+});
+
+it("marks just the current stage, including paused and stopped states", () => {
+  expect(render({}).match(/aria-current="step"/g)).toHaveLength(1);
+  expect(render({ status: "awaiting_input" })).toContain("(waiting)");
+  const stopping = render({}, false, true);
+  expect(stopping).toContain("Cancelling…");
+  expect(stopping).not.toContain("Cancel task");
+  expect(stopping).not.toContain("Working");
+});
+
 it("distinguishes cancelled stages from errors on both progress bars", () => {
   const compact = (status: "failed" | "cancelled") =>
     renderToStaticMarkup(
-      <Pipeline compact task={{ status, phase: "implement", startedAt: "2026-12-01" }} />,
+      <Pipeline task={{ status, phase: "implement", startedAt: "2026-12-01" }} />,
     );
   for (const html of [compact("cancelled"), render({ status: "cancelled" })]) {
     expect(html).toContain("(cancelled)");
@@ -107,5 +141,16 @@ it("distinguishes cancelled stages from errors on both progress bars", () => {
   for (const html of [compact("failed"), render({ status: "failed" })]) {
     expect(html).toContain("(failed)");
     expect(html).toContain("bg-negative");
+  }
+});
+
+it("waits for history before mounting the timed pipeline on reload", () => {
+  for (const status of ["running", "completed"] as const) {
+    const loading = render({ status }, true);
+    expect(loading).not.toContain('aria-label="Pipeline"');
+    expect(loading).not.toContain("22s");
+    const ready = render({ status });
+    expect(ready).toContain('aria-label="Pipeline"');
+    expect(ready).toContain("22s");
   }
 });

@@ -1,36 +1,26 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftIcon, ArrowUpIcon, LoaderIcon, UserIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, LoaderIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput } from "@/components/pending-input";
-import { RepositoryLink } from "@/components/repository-link";
 import { TaskSummary } from "@/components/task-summary";
 import { TaskContainers } from "@/components/task-containers";
-import { Timeline } from "@/components/timeline";
+import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
-import { buildTimeline } from "@/lib/activity";
-import { errorMessage, taskRepoUrl, taskTarget } from "@/lib/format";
+import { buildTimeline, stageTiming } from "@/lib/activity";
+import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +42,7 @@ function Request({ text }: { text: string }) {
   }, [text, open]);
 
   return (
-    <div className="grid gap-1.5 text-xs">
+    <div className="grid grid-cols-1 gap-1.5">
       <p ref={paragraph} className={cn("whitespace-pre-wrap", !open && "line-clamp-5")}>
         {text}
       </p>
@@ -78,14 +68,19 @@ export function TaskPage() {
 function TaskDetail({ id }: { id: string }) {
   const { client } = useSession();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const now = useNow();
   const task = useTask(id);
   const feed = useTaskEvents(id);
   const step = useTaskStep(task.data, feed.activity.step);
-  const items = useMemo(() => buildTimeline(feed.events), [feed.events]);
+  const pendingInput = task.data?.pendingInput;
+  const waiting = task.data?.status === "awaiting_input";
+  const items = useMemo(() => {
+    const history = buildTimeline(feed.events);
+    // The pending question already has its own reply controls at the end of the thread.
+    if (pendingInput && history.at(-1)?.kind === "question") history.pop();
+    return history;
+  }, [feed.events, pendingInput]);
   const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["tasks"] });
   const cancel = useMutation({
@@ -93,37 +88,44 @@ function TaskDetail({ id }: { id: string }) {
     onSuccess: refresh,
     onError: (error) => toast.error(errorMessage(error)),
   });
-  const remove = useMutation({
-    mutationFn: () => client.deleteTask(id),
-    onSuccess: async () => {
-      clearMessage();
-      await navigate("/tasks");
-      await refresh();
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
+  const pinned = useRef(true);
+  const [showLatest, setShowLatest] = useState(false);
+  const jumpToLatest = () => {
+    pinned.current = true;
+    window.scrollTo({ top: document.documentElement.scrollHeight });
+  };
   const send = useMutation({
     mutationFn: () => client.sendMessage(id, { text: message.trim() }),
     onSuccess: () => {
       clearMessage();
+      jumpToLatest();
       return refresh();
     },
   });
 
   // Follow the newest event while the reader is at the bottom; leave them alone otherwise.
-  const end = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  useEffect(() => {
-    const onScroll = () => {
-      pinned.current = window.innerHeight + window.scrollY >= document.body.scrollHeight - 160;
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
   const live = task.data ? isActive(task.data) : false;
   useEffect(() => {
-    if (live && pinned.current) end.current?.scrollIntoView({ block: "end" });
-  }, [items.length, live]);
+    const onScroll = () => {
+      pinned.current =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48;
+      setShowLatest(!pinned.current);
+    };
+    const observer = new ResizeObserver(onScroll);
+    observer.observe(document.body);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
+  const wasLive = useRef(false);
+  useLayoutEffect(() => {
+    if ((live || wasLive.current) && pinned.current) jumpToLatest();
+    wasLive.current = live;
+  }, [items.length, live, waiting]);
 
   if (task.error) {
     const missing = task.error instanceof ApiError && task.error.status === 404;
@@ -142,22 +144,29 @@ function TaskDetail({ id }: { id: string }) {
       </Page>
     );
   }
-  if (!task.data) return null;
+  if (!task.data)
+    return (
+      <Page>
+        <p role="status" className="text-xs text-muted-foreground">
+          Loading task…
+        </p>
+      </Page>
+    );
 
   const data = task.data;
-  const waiting = data.status === "awaiting_input";
-  const cancelling = live && (cancel.isPending || data.cancelling === true);
-  const target = taskTarget(data);
+  const timing = stageTiming(data, feed.events, now);
   const { mine } = data;
   const requester = data.requester?.displayName ?? "someone else";
 
-  const submit = () => {
-    if (!cancelling && message.trim() && !send.isPending) send.mutate();
-  };
+  const cancelling = live && (cancel.isPending || data.cancelling === true);
+  const canSend = !cancelling && !waiting && !send.isPending && !!message.trim();
 
   return (
-    <Page>
-      <div className="grid gap-3">
+    <div
+      data-slot="task-page"
+      className="mx-auto flex min-h-[calc(100dvh-var(--header-height))] w-full max-w-5xl flex-col px-4 pt-5 wrap-anywhere [--thread-bg:color-mix(in_oklch,var(--muted)_75%,var(--card))] md:px-6 dark:[--thread-bg:var(--background)]"
+    >
+      <div className="mb-2 grid grid-cols-1 gap-2">
         <Button
           asChild
           variant="ghost"
@@ -171,165 +180,144 @@ function TaskDetail({ id }: { id: string }) {
         <h1 className="text-xl leading-snug font-semibold tracking-tight wrap-anywhere">
           {data.title}
         </h1>
-        {(target || !mine) && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs wrap-anywhere text-muted-foreground">
-            {target && <RepositoryLink label={target} url={taskRepoUrl(data)} />}
-            {!mine && <span>Asked by {requester}</span>}
-          </div>
+      </div>
+
+      <TaskSummary
+        task={data}
+        now={now}
+        step={step}
+        timing={timing}
+        activity={feed.activity}
+        loading={feed.loading}
+        cancelling={cancelling}
+        onCancel={() => cancel.mutate()}
+      >
+        <TaskContainers taskId={data.id} now={now}>
+          {(list) => (
+            <section className="grid grid-cols-1 gap-2 border-t pt-3">
+              <h2 className="font-medium text-muted-foreground">Containers</h2>
+              {list}
+            </section>
+          )}
+        </TaskContainers>
+      </TaskSummary>
+
+      <div className="grid flex-1 grid-cols-1 content-start gap-3 bg-(--thread-bg) px-4 pt-3 pb-5 max-md:-mx-4 md:border-x md:border-input md:px-5 [&_:is(button,a,textarea)]:scroll-mt-56 [&_:is(button,a,textarea)]:scroll-mb-40">
+        <RequesterMessage at={data.createdAt} requester={mine ? undefined : requester}>
+          <Request text={data.prompt} />
+        </RequesterMessage>
+        {feed.error && (
+          <Alert variant="destructive">
+            <AlertDescription>{feed.error}</AlertDescription>
+          </Alert>
+        )}
+        {feed.loading ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            Loading activity…
+          </p>
+        ) : items.length === 0 && !feed.error ? (
+          <p className="text-xs text-muted-foreground">No activity yet.</p>
+        ) : (
+          <Timeline items={items} live={live} requester={mine ? undefined : requester} />
+        )}
+        {data.error &&
+          !items.some((item) => item.kind === "outcome" && item.text === data.error) && (
+            <Alert variant="destructive">
+              <AlertDescription className="whitespace-pre-wrap">{data.error}</AlertDescription>
+            </Alert>
+          )}
+        {pendingInput && !mine && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Markdown text={pendingInput.question} />
+            </CardContent>
+          </Card>
+        )}
+        {pendingInput && mine && (
+          <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
         )}
       </div>
 
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete this task?</DialogTitle>
-            <DialogDescription>
-              This permanently deletes the task and its history. Any published branch or pull
-              request stays in the repository.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="outline">Cancel</Button>
-            </DialogClose>
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() => remove.mutate()}
-            >
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {data.error && (
-        <Alert variant="destructive">
-          <AlertDescription className="whitespace-pre-wrap">{data.error}</AlertDescription>
-        </Alert>
-      )}
-      {data.pendingInput && !mine && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Markdown text={data.pendingInput.question} />
-          </CardContent>
-        </Card>
-      )}
-      {data.pendingInput && mine && (
-        <PendingInput key={data.pendingInput.id} taskId={data.id} input={data.pendingInput} />
-      )}
-
-      <div className="grid grid-cols-1 items-start gap-6 wrap-anywhere lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <TaskSummary
-          task={data}
-          now={now}
-          step={step}
-          activity={feed.activity}
-          loading={feed.loading}
-          cancelling={cancelling}
-          onCancel={() => cancel.mutate()}
-          onDelete={() => setConfirmDelete(true)}
-        >
-          <TaskContainers taskId={data.id} now={now}>
-            {(list) => (
-              <CardContent className="grid gap-2 py-4">
-                <h2 className="font-medium text-muted-foreground">Containers</h2>
-                {list}
-              </CardContent>
-            )}
-          </TaskContainers>
-        </TaskSummary>
-        <Card className="gap-0 py-0">
-          <CardHeader className="border-b py-3">
-            <CardTitle className="flex items-center gap-2">
-              Activity
-              {live && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-normal text-info">
-                  <span className="size-1.5 animate-pulse bg-info" /> Live
-                </span>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-0">
-            <section className="grid gap-1.5 border-b bg-muted/30 px-4 py-3">
-              <h2 className="flex items-center gap-1.5 text-xs font-medium">
-                <UserIcon className="size-3.5" /> Request
-                {!mine && <span className="text-muted-foreground">from {requester}</span>}
-              </h2>
-              <Request key={data.id} text={data.prompt} />
-            </section>
-            {feed.error && (
-              <Alert variant="destructive" className="m-4 w-auto">
-                <AlertDescription>{feed.error}</AlertDescription>
-              </Alert>
-            )}
-            {feed.loading ? null : items.length === 0 ? (
-              <p className="animate-reveal p-4 text-xs text-muted-foreground">Nothing yet.</p>
-            ) : (
-              <div className="animate-reveal">
-                <Timeline items={items} live={live} requester={mine ? undefined : requester} />
-              </div>
-            )}
-            <div ref={end} />
-          </CardContent>
-          {mine ? (
-            <form
-              className="border-t p-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                submit();
-              }}
-            >
-              <div className="flex items-end gap-2 border border-input bg-background p-1.5 focus-within:border-ring dark:bg-input/30">
-                <Textarea
-                  aria-label="Message the agents"
-                  rows={1}
-                  className="min-h-8 resize-none border-0 bg-transparent px-1.5 py-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
-                  readOnly={send.isPending}
-                  disabled={waiting || cancelling}
-                  placeholder={
-                    waiting
-                      ? "Answer the question above first"
-                      : isActive(data)
-                        ? "Steer the agents…"
-                        : "Ask for a follow-up…"
-                  }
-                  value={message}
-                  onChange={(event) => setMessage(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      if (!event.repeat) submit();
-                    }
-                  }}
-                />
+      <div className="sticky bottom-0 z-10 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mx-4 md:border-x md:border-input md:px-5">
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-full bg-(--thread-bg) mask-[linear-gradient(transparent,black_100%)] motion-safe:transition-[height]",
+            showLatest ? "h-12" : "h-5",
+          )}
+        />
+        {showLatest && (
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            className="absolute bottom-[calc(100%+0.625rem)] left-1/2 -translate-x-1/2 border-input bg-card shadow-md dark:bg-card dark:hover:bg-muted"
+            aria-label="Jump to latest"
+            title="Jump to latest"
+            onClick={jumpToLatest}
+          >
+            <ArrowDownIcon />
+          </Button>
+        )}
+        {mine && !pendingInput && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (canSend) send.mutate();
+            }}
+          >
+            <div className="border border-input bg-card text-card-foreground shadow-[0_-4px_20px_rgb(0_0_0/0.07),0_3px_8px_rgb(0_0_0/0.08)] dark:shadow-black/30 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50">
+              <Textarea
+                aria-label="Message the agents"
+                rows={2}
+                maxLength={20000}
+                className="max-h-[30dvh] min-h-[4.5rem] resize-none [@media(max-height:480px)]:min-h-10 border-0 px-3 py-3 text-sm focus-visible:ring-0 md:text-sm dark:bg-transparent"
+                readOnly={send.isPending}
+                disabled={waiting || cancelling}
+                placeholder={
+                  waiting
+                    ? "Answer the question above first"
+                    : live
+                      ? "Steer the agents…"
+                      : "Ask for a follow-up…"
+                }
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
+                    return;
+                  event.preventDefault();
+                  if (!event.repeat) event.currentTarget.form?.requestSubmit();
+                }}
+              />
+              <div className="flex justify-end px-2 pb-2">
                 <Button
                   type="submit"
-                  size="icon-sm"
+                  size="icon"
                   aria-label="Send"
-                  disabled={waiting || cancelling || send.isPending || !message.trim()}
+                  title="Send"
+                  disabled={!canSend}
                 >
                   {send.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
                 </Button>
               </div>
-              {send.error && (
-                <p className="mt-1.5 text-xs text-negative">{errorMessage(send.error)}</p>
-              )}
-            </form>
-          ) : (
-            <p className="border-t p-4 text-xs text-muted-foreground">
-              You can follow this task. Only {requester} can steer it.
-            </p>
-          )}
-        </Card>
+            </div>
+            {send.error && (
+              <p role="alert" className="mt-1.5 text-xs text-negative">
+                {errorMessage(send.error)}
+              </p>
+            )}
+          </form>
+        )}
+        {!mine && (
+          <p className="flex-1 py-2 text-xs text-muted-foreground">
+            You can follow this task. Only {requester} can steer it.
+          </p>
+        )}
       </div>
-    </Page>
+    </div>
   );
 }

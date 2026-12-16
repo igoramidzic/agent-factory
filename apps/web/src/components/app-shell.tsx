@@ -14,6 +14,7 @@ import { Link, NavLink, Outlet } from "react-router";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { NotificationsMenu } from "@/components/notifications-menu";
+import { TaskSearch } from "@/components/task-search";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -135,8 +136,8 @@ export function AppShell() {
   const needsYou = useTaskNotifications();
   const nav = containers ? [TASKS, CONTAINERS] : [TASKS];
   return (
-    <div className="flex min-h-svh w-full min-w-0 flex-col bg-background">
-      <header className="sticky top-0 z-20 h-[calc(3rem+env(safe-area-inset-top))] shrink-0 border-b bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75">
+    <div className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]">
+      <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
           <Link to="/tasks" aria-label="Agent Factory" className="mr-1 flex shrink-0 items-center">
             <BrandMark />
@@ -164,12 +165,13 @@ export function AppShell() {
               </NavLink>
             ))}
           </nav>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
+            <TaskSearch />
             <UserMenu />
           </div>
         </div>
       </header>
-      <main className="flex-1 pb-[20svh]">
+      <main className="flex-1 pb-[20svh] has-[[data-slot=task-page]]:pb-0">
         <Outlet />
       </main>
     </div>

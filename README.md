@@ -337,9 +337,9 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 The web app opens on **Tasks**. Describe a change in the box at the top, choose a repository, then press Enter to send. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
 
-The task list shows live progress, requests for input and recent results. When sharing is enabled, your tasks appear above everyone else’s. Each list expands independently. Open a task to read its request and activity, answer questions, steer it, cancel it or delete it. Your profile menu contains **Notifications** and **Theme**.
+The task list shows live progress, requests for input and recent results. When sharing is enabled, your tasks appear above everyone else’s. Each list expands independently. Open a task to read its request and activity, answer questions, send follow-ups or cancel an active run. Your profile menu contains **Notifications** and **Theme**.
 
-Where containers are available, open one from **Containers** or a task’s sidebar to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
+Where containers are available, open one from **Containers** or **Task details** to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
 
 **Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured (`AF_GITLAB_OAUTH_CLIENT_ID`), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created, unless `AF_TASKS_VISIBLE_TO=everyone`. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 

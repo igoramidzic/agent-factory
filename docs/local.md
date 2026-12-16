@@ -70,7 +70,7 @@ On **Tasks**, type a request, choose a repository and press Enter. Shift+Enter a
 
 `http://localhost:5173`, opened by `pnpm dev`. There is no sign-in with the local profile.
 
-- **Tasks** shows active work and recent results. **Show more** expands the list. Open a task to see the request, live activity, commands, checks and review rounds. You can answer questions, cancel the task or delete it.
+- **Tasks** shows active work and recent results. **Show more** expands the list. Open a task to see the request, live activity, commands, checks and review rounds. You can answer questions, send follow-ups or cancel an active task.
 - **Containers** lists local sandboxes. Click a container’s status here or on its task to see the full name, image, resource usage and task logs. **Kill** removes the container and cancels its task.
 - Open the profile menu to change **Notifications** or **Theme**.
 - **Talking to a task.** The box at the bottom of a task's page sends it a message:

@@ -1,6 +1,6 @@
 import type { EventDto } from "@af/core/api-contract";
 import { describe, expect, it } from "vitest";
-import { buildTimeline, summarize } from "../src/lib/activity";
+import { buildTimeline, stageTiming, summarize } from "../src/lib/activity";
 
 let seq = 0;
 function event(type: EventDto["type"], payload: Record<string, unknown> = {}): EventDto {
@@ -178,4 +178,115 @@ describe("buildTimeline", () => {
     });
     expect(items[3]).toMatchObject({ outcome: "failed", text: "No." });
   });
+});
+
+describe("stageTiming", () => {
+  const at = (seconds: number) => new Date(seconds * 1000).toISOString();
+  const task = {
+    createdAt: at(0),
+    startedAt: at(4),
+    updatedAt: at(4),
+    finishedAt: null,
+    status: "running",
+    phase: "implement",
+  } as const;
+  const timed = (seconds: number, type: EventDto["type"], payload: EventDto["payload"] = {}) => ({
+    ...event(type, payload),
+    createdAt: at(seconds),
+  });
+  const step = (seconds: number, name: string) => timed(seconds, "step.started", { step: name });
+
+  it("grows the active segment from queue through setup, checks and repeated reviews", () => {
+    const events = [step(1, "container")];
+    expect(stageTiming({ ...task, status: "queued", startedAt: null }, events, 3000)).toEqual({
+      stage: "start",
+      durations: { start: 3000 },
+    });
+    events.push(
+      timed(4, "task.status", { status: "running" }),
+      step(5, "resolve"),
+      step(6, "workspace"),
+      step(8, "setup"),
+      step(10, "implement"),
+      step(20, "verify"),
+      step(25, "review"),
+      step(30, "implement"),
+      step(34, "review"),
+    );
+    expect(stageTiming(task, events, 40000)).toEqual({
+      stage: "review",
+      durations: { start: 4000, setup: 6000, implement: 19000, review: 11000 },
+    });
+    events.push(step(41, "publish"), timed(45, "task.completed"));
+    const done = stageTiming(
+      { ...task, status: "completed", phase: "done", finishedAt: at(45) },
+      events,
+      80000,
+    );
+    expect(done.durations).toEqual({
+      start: 4000,
+      setup: 6000,
+      implement: 19000,
+      review: 12000,
+      publish: 4000,
+    });
+  });
+
+  it("excludes time spent waiting for answers, then counts the next startup", () => {
+    const events = [step(4, "workspace"), step(6, "implement"), timed(10, "input.requested")];
+    expect(
+      stageTiming({ ...task, status: "awaiting_input" }, events, 99000).durations.implement,
+    ).toBe(4000);
+    events.push(timed(100, "input.answered"), step(103, "workspace"), step(105, "implement"));
+    expect(stageTiming(task, events, 106000).durations).toEqual({
+      start: 7000,
+      setup: 4000,
+      implement: 5000,
+    });
+  });
+
+  it("ignores malformed and unknown steps and freezes a failure until requeued", () => {
+    const events = [
+      step(4, "resolve"),
+      step(9, "implement"),
+      step(10, "unknown"),
+      timed(11, "step.started", { step: 2 }),
+      timed(12, "task.failed"),
+    ];
+    expect(stageTiming({ ...task, status: "failed" }, events, 70000).durations).toEqual({
+      start: 4000,
+      setup: 5000,
+      implement: 3000,
+    });
+    events.push(
+      timed(90, "user.message"),
+      timed(90, "task.status", { status: "queued" }),
+      step(91, "container"),
+    );
+    expect(stageTiming({ ...task, status: "queued", phase: "done" }, events, 93000)).toEqual({
+      stage: "start",
+      durations: { start: 3000 },
+    });
+  });
+
+  it("uses the task timestamps until a history arrives", () => {
+    expect(stageTiming({ ...task, status: "cancelled", finishedAt: at(7) }, [], 20000)).toEqual({
+      stage: "implement",
+      durations: { start: 4000, implement: 3000 },
+    });
+  });
+});
+
+it("shows stored answers and older plain text answers in the thread", () => {
+  expect(
+    buildTimeline([
+      event("input.answered", { answer: { text: "Use the default" } }),
+      event("input.answered", { answer: { choice: "keep" } }),
+      event("input.answered", { answer: "Continue" }),
+    ]),
+  ).toMatchObject([
+    { kind: "answer", text: "Use the default" },
+    { kind: "answer", text: "keep" },
+    { kind: "answer", text: "Continue" },
+  ]);
 });

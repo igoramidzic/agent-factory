@@ -23,3 +23,51 @@ it("only makes checks with output collapsible", () => {
   expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>.*lint.*<\/button>.*build/);
   expect(html).not.toContain("No warnings");
 });
+
+it("groups guidance and answers on the requester's side, including shared tasks", () => {
+  const at = "2026-12-01";
+  const items = [
+    { kind: "user", text: "Use **CSV**", steer: true, seq: 1, at },
+    { kind: "message", text: "Done", role: "author", seq: 2, at },
+    { kind: "answer", text: "Yes", seq: 3, at },
+  ] as const;
+  const shared = renderToStaticMarkup(<Timeline items={[...items]} requester="Sam" />);
+  expect(shared).toMatch(/Sam.*Use <strong>CSV<\/strong>.*Coding agent.*Sam answered.*Yes/);
+  expect(shared).not.toContain("You");
+  expect(shared.match(/ml-auto grid/g)).toHaveLength(2);
+  expect(renderToStaticMarkup(<Timeline items={[...items]} />)).toContain("You answered");
+});
+
+it("shows the time above each new minute, sharing the heading for consecutive replies", () => {
+  const html = renderToStaticMarkup(
+    <Timeline
+      items={[
+        { kind: "message", role: "author", seq: 1, at: "2026-12-01T12:10:01Z", text: "First" },
+        { kind: "message", role: "author", seq: 2, at: "2026-12-01T12:10:58Z", text: "Second" },
+        { kind: "message", role: "reviewer", seq: 3, at: "2026-12-01T12:10:59Z", text: "Third" },
+        { kind: "message", role: "reviewer", seq: 4, at: "2026-12-01T12:11:00Z", text: "Fourth" },
+        { kind: "log", seq: 5, at: "2026-12-01T12:11:03Z", text: "Checks passed" },
+      ]}
+    />,
+  );
+  expect(html.match(/<time /g)).toHaveLength(2);
+  expect(html.match(/Coding agent/g)).toHaveLength(1);
+  expect(html).toMatch(
+    /Coding agent.*<time .*First.*Second.*Review agent.*Third.*Review agent.*<time .*Fourth.*Checks passed/,
+  );
+});
+
+it("starts a fresh agent heading after a requester reply, even in the same minute", () => {
+  const at = "2026-12-01T12:10:01Z";
+  const html = renderToStaticMarkup(
+    <Timeline
+      items={[
+        { kind: "message", role: "author", seq: 1, at, text: "First" },
+        { kind: "user", seq: 2, at, text: "Proceed", steer: true },
+        { kind: "message", role: "author", seq: 3, at, text: "Second" },
+      ]}
+    />,
+  );
+  expect(html).toMatch(/Coding agent.*First.*You.*Proceed.*Coding agent.*Second/);
+  expect(html.match(/<time /g)).toHaveLength(2);
+});

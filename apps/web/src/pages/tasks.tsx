@@ -6,9 +6,8 @@ import {
   UserIcon,
   UsersIcon,
 } from "lucide-react";
-import { startTransition, useCallback, useMemo, useOptimistic, useState } from "react";
-import { useSearchParams } from "react-router";
-import { Page, PageHeader } from "@/components/layout/page";
+import { useCallback, useMemo, useState } from "react";
+import { Page } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { STATUS } from "@/components/status-badge";
@@ -18,10 +17,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNow } from "@/hooks/use-now";
+import { useTaskListParams } from "@/hooks/use-task-list-params";
 import { useNeedsYouCount } from "@/hooks/use-task-notifications";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage } from "@/lib/format";
@@ -165,48 +164,18 @@ function TaskGroup({
 }
 
 export function TasksPage() {
-  const [params, setParams] = useSearchParams();
+  const { params, updateParam } = useTaskListParams();
   const requestedFilter = params.get("filter") ?? "all";
   const filter = Object.hasOwn(FILTERS, requestedFilter) ? (requestedFilter as Filter) : "all";
-  const [search, setSearch] = useOptimistic(params.get("q") ?? "");
+  const search = params.get("q") ?? "";
   const { seesAllTasks } = useSession();
   const needsYouCount = useNeedsYouCount();
   const grouped = seesAllTasks && filter !== "input";
   const mineOnly = params.get("scope") === "mine";
 
-  function updateParam(key: "filter" | "scope" | "q", value: string) {
-    const next = new URLSearchParams(window.location.search);
-    if ((next.get(key) ?? "") === value) return;
-    if (value) next.set(key, value);
-    else next.delete(key);
-    setParams(next, { replace: key === "q" });
-  }
-
   return (
     <Page className="grid-cols-1">
-      <PageHeader
-        title="Tasks"
-        className="sm:items-center"
-        actions={
-          <div className="relative w-full sm:w-64">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              type="search"
-              aria-label="Search tasks"
-              placeholder="Search tasks…"
-              className="pl-8"
-              value={search}
-              onChange={(event) => {
-                const value = event.target.value;
-                startTransition(() => {
-                  setSearch(value);
-                  updateParam("q", value);
-                });
-              }}
-            />
-          </div>
-        }
-      />
+      <h1 className="sr-only">Tasks</h1>
       <TaskComposer />
       <Tabs
         value={filter}

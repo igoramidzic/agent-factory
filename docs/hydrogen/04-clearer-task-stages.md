@@ -1,29 +1,26 @@
-# Task 04: Clearer stages while a task starts
+# Task 04 — Verify the task page and startup stages
 
-Read [README.md](README.md) first.
+Read [README.md](README.md) first. This check needs an upstream snapshot from `main` containing the single-column task page and the container startup events. No new Terraform settings or database changes are required.
 
-**Why:** a task used to say "Queued" the whole time its container was starting, and its first stage was called "Resolve". Now the service marks a task the moment it starts a container for it, so "Queued" only means no container is free yet. The bar on a task reads Start, Set up, Implement, Review, Publish, and the line under it says what is happening now: waiting for a free container, starting a container, checking the repository, setting up the sandbox, installing dependencies. Nothing changes in Terraform or the database.
+## 1. Check the company integration
 
-**Values used:** `<GITLAB_FOLDER>`, `<UPSTREAM_FOLDER>`, `<GITLAB_REPO_URL>`, `<PRODUCT_NAME>`, `<APP_ADDRESS>`.
+In `<GITLAB_FOLDER>`, check company-only changes since the last snapshot to the app shell, task page, timeline, task events and any wrappers that embed or link to a task. Check for custom navigation heights, scroll containers, references to the former sidebar and changes to step names or event timestamps. Preserve company branding and edits. Stop and report any conflict that would hide the toolbar or composer, break a consumer or change the meaning of the stages.
 
-## 1. Deploy the newest code
-
-Do [update-the-code.md](update-the-code.md), all its steps. If it says the code is already there (a task before this one deployed it), go on to step 2.
+Follow [update-the-code.md](update-the-code.md), including the approval and deployment steps. If already deployed, verify the revision and health first.
 
 ## 2. Watch a task start
 
-Ask Igor to start a small task in the app, open its page right away, and tell you what he sees, in order:
+Use an approved test task at `<APP_ADDRESS>`. Ask Igor before starting one or sending any message. A run can push a branch or open a merge request.
 
-1. The badge next to the title says "Starting" (not "Queued") while its container comes up, and the line under the bar says "Starting a container".
-2. Then the badge says "Working", and the line goes through "Checking the repository", "Setting up the sandbox" and, when the repository has setup commands, "Installing dependencies", before "Writing the change".
-3. The bar has five parts: Start, Set up, Implement, Review, Publish. Start fills first, then Set up, then Implement.
-4. On Tasks, the row of a starting task shows the same words.
+1. Check the task row and open the task right away. Expect **Pending** and “Waiting for a free container” when capacity is full. Once the container starts, expect **In progress** and “Starting a container”.
+2. Expect **Working** when the worker takes the task. Watch for repository checks, sandbox setup, dependency installation if configured, then writing the change.
+3. Check that Start, Set up, Implement, Review and Publish are visible from the beginning. On narrow screens Implement reads Code. Longer stages should grow, short stages should stay readable and the clock should stop on completion or while waiting for input. Reload a running and a finished task. Each bar should open at its recorded proportions without an initial resize animation. Compare the finished durations before and after reloading.
 
-"Queued" with "Waiting for a free container" is expected only when every container is taken.
+## 3. Check the task thread
 
-## Report
+1. Check a long task on wide and narrow screens in the company browser. Scroll both ways. The progress toolbar should meet the opaque navigation at a single divider and cast a shadow over the thread. Agent updates should show the time above the first entry of each minute. The follow-up box should stay at the bottom. Scroll up and use the arrow above the box to return to the newest activity. The box should stay the same width. Confirm the last message, tool output and keyboard focus remain visible. Open **Task details** to reach container history.
+2. Check a published result. Inspect the primary action's destination before opening it. Stop if the host or project is unexpected or the URL contains credentials. The action should open the correct company merge request in a separate tab.
+3. On an approved follow-up, check that the message appears once on the right, the draft clears and the stages time the new run. Check a shared task if available. Only the requester should be able to answer, steer or cancel it. Stop immediately if those controls appear for another viewer.
+4. Check a finished task as its owner. Open **Task details** and confirm that the history is readable and the web app offers no **Delete** action. Stop and report any company override that still exposes deletion. Leave the API, CLI and MCP commands unchanged.
 
-1. The report of [update-the-code.md](update-the-code.md), or that the code was already there.
-2. For each of the four checks in step 2: what Igor saw, and anything that looked wrong.
-
-Then stop.
+Report the deployment revision, any company edits or affected consumers, and which startup, scrolling, messaging, link and permission checks passed, failed or could not be exercised. Keep private paths, names and messages on the laptop.

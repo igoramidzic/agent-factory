@@ -1,22 +1,22 @@
 import type { TaskDto } from "@af/core/api-contract";
 import {
+  ArrowUpRightIcon,
   ChevronDownIcon,
   CopyIcon,
   GitBranchIcon,
   GitPullRequestIcon,
   SquareIcon,
-  Trash2Icon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { AgentLabel } from "@/components/agents";
-import { Pipeline } from "@/components/pipeline";
+import { TimedPipeline } from "@/components/pipeline";
+import { RepositoryLink } from "@/components/repository-link";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import type { Activity } from "@/lib/activity";
-import { formatAge, formatDuration, taskElapsedMs } from "@/lib/format";
+import type { Activity, StageTiming } from "@/lib/activity";
+import { formatAge, formatDuration, taskRepoUrl, taskTarget } from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 
@@ -43,30 +43,32 @@ function CopyButton({ label, value }: { label: "Task ID" | "Branch"; value: stri
   );
 }
 
-function Result({ result }: { result: NonNullable<TaskDto["result"]> }) {
+function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
   if (result.kind === "no_changes" || result.kind === "patch") {
-    return <p className="font-medium">{result.kind === "patch" ? "Patch only" : "No changes"}</p>;
+    return (
+      <span className="text-muted-foreground">
+        {result.kind === "patch" ? "Patch only" : "No changes"}
+      </span>
+    );
   }
-  const gitlab = result.url?.includes("/merge_requests/");
+  if (!result.url) return null;
+  const gitlab = result.url.includes("/merge_requests/");
   const request = gitlab ? "merge request" : "pull request";
+  const number = result.kind === "pull_request" ? ` ${gitlab ? "!" : "#"}${result.number}` : "";
+  const action = result.kind === "branch" ? "Open" : result.draft ? "View draft" : "View";
+  const label = `${action} ${request}${number}`;
   return (
-    <div className="grid min-w-0 gap-2">
-      {result.url && (
-        <Button asChild>
-          <a href={result.url} target="_blank" rel="noreferrer">
-            <GitPullRequestIcon data-icon="inline-start" />
-            {result.kind === "pull_request"
-              ? `${result.draft ? "Draft" : "View"} ${request} ${gitlab ? "!" : "#"}${result.number}`
-              : `Open ${request}`}
-          </a>
-        </Button>
-      )}
-      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-        <GitBranchIcon className="size-3.5 shrink-0" />
-        <code className="min-w-0 flex-1 select-all">{result.branch}</code>
-        <CopyButton label="Branch" value={result.branch} />
-      </div>
-    </div>
+    <Button asChild>
+      <a href={result.url} target="_blank" rel="noreferrer" aria-label={label}>
+        <GitPullRequestIcon data-icon="inline-start" />
+        <span className="hidden sm:inline">{label}</span>
+        <span className="sm:hidden">
+          {gitlab ? "MR" : "PR"}
+          {number}
+        </span>
+        <ArrowUpRightIcon className="max-sm:hidden" data-icon="inline-end" />
+      </a>
+    </Button>
   );
 }
 
@@ -74,78 +76,47 @@ export function TaskSummary({
   task,
   now,
   step,
+  timing,
   activity,
   loading,
   cancelling,
   onCancel,
-  onDelete,
   children,
 }: {
   task: TaskDto;
   now: number;
+  timing: StageTiming;
   step: string | undefined;
   activity: Pick<Activity, "agent" | "toolCalls">;
   loading: boolean;
   cancelling: boolean;
   onCancel: () => void;
-  onDelete: () => void;
   children?: ReactNode;
 }) {
-  const elapsed = taskElapsedMs(task, now);
+  const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
   const active = isActive(task);
+  const target = taskTarget(task);
   return (
-    <Card className="min-w-0 gap-0 divide-y py-0 lg:sticky lg:top-[calc(3rem+1.5rem)] lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100svh-6rem)] lg:overflow-y-auto">
-      <CardContent className="grid grid-cols-1 gap-4 py-4">
-        <div className="flex items-center justify-between gap-2">
-          {cancelling ? (
-            <span
-              role="status"
-              className="inline-flex h-6 items-center gap-1.5 bg-muted px-2 font-medium text-muted-foreground"
-            >
-              <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
-            </span>
-          ) : (
-            <StatusBadge
-              mine={task.mine}
-              status={task.status}
-              starting={loading || isStarting(task, step)}
-            />
+    <>
+      <Collapsible className="mb-4 min-w-0 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+          {target && <RepositoryLink label={target} url={taskRepoUrl(task)} />}
+          {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
+            <div className="flex min-w-0 items-center gap-1.5 max-sm:order-last max-sm:w-full">
+              <GitBranchIcon className="size-3.5 shrink-0" />
+              <code className="min-w-0 select-all">{task.result.branch}</code>
+              <CopyButton label="Branch" value={task.result.branch} />
+            </div>
           )}
-          {elapsed !== null && (
-            <span className="font-mono tabular-nums text-muted-foreground">
-              {formatDuration(elapsed)}
-            </span>
-          )}
-        </div>
-        {task.status !== "completed" && (
-          <div className="grid gap-2">
-            <Pipeline task={task} step={step} />
-            {active && !cancelling && !loading && task.status !== "awaiting_input" && (
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
-                {task.status === "running" && (
-                  <AgentLabel role={activity.agent} className="text-foreground" />
-                )}
-                {nowDoing(task, step)}
-              </p>
-            )}
-          </div>
-        )}
-        {task.result && <Result result={task.result} />}
-        {task.mine && active && !cancelling && (
-          <Button variant="outline" onClick={onCancel}>
-            <SquareIcon data-icon="inline-start" /> Cancel task
-          </Button>
-        )}
-      </CardContent>
-      {children}
-      <CardContent className="relative py-3">
-        <Collapsible className="min-w-0">
-          <CollapsibleTrigger className="h-7 w-fit items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
-            Task details{" "}
+          {!task.mine && <span>Asked by {task.requester?.displayName ?? "someone else"}</span>}
+          <CollapsibleTrigger className="ml-auto h-7 items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
+            Task details
             <ChevronDownIcon className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-180" />
           </CollapsibleTrigger>
-          <CollapsibleContent>
-            <dl className="pt-2 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-muted-foreground [&_dd]:text-right [&_dd]:text-foreground">
+        </div>
+        <CollapsibleContent>
+          <div className="mt-2 grid gap-4 border bg-card p-4">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-muted-foreground [&_dd]:text-right [&_dd]:text-foreground">
               <dt>Created</dt>
               <dd title={task.createdAt}>{formatAge(task.createdAt, now)}</dd>
               <dt>Review rounds</dt>
@@ -168,19 +139,63 @@ export function TaskSummary({
                 <CopyButton label="Task ID" value={task.id} />
               </dd>
             </dl>
-          </CollapsibleContent>
-        </Collapsible>
-        {task.mine && !active && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="absolute top-3 right-3 text-muted-foreground hover:text-destructive"
-            onClick={onDelete}
-          >
-            <Trash2Icon data-icon="inline-start" /> Delete
-          </Button>
+            {children}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+
+      <section
+        aria-label="Task progress"
+        className="sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
+      >
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-3">
+          {cancelling ? (
+            <span
+              role="status"
+              className="inline-flex h-6 items-center gap-1.5 bg-muted px-2 font-medium text-muted-foreground"
+            >
+              <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
+            </span>
+          ) : (
+            <StatusBadge
+              mine={task.mine}
+              status={task.status}
+              starting={loading || isStarting(task, step)}
+            />
+          )}
+          {active && !cancelling && !loading && task.status !== "awaiting_input" && (
+            <div className="flex min-w-0 items-center gap-2 text-muted-foreground max-sm:order-last max-sm:w-full">
+              {task.status === "running" && (
+                <AgentLabel
+                  role={activity.agent}
+                  className="shrink-0 text-foreground max-sm:hidden"
+                />
+              )}
+              <span className={activity.agent === "reviewer" ? "truncate sm:hidden" : "truncate"}>
+                {nowDoing(task, step)}
+              </span>
+            </div>
+          )}
+          <span className="ml-auto font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
+            {loading ? "…" : formatDuration(elapsed)}
+          </span>
+          {task.mine && active && !cancelling && (
+            <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
+              <SquareIcon data-icon="inline-start" />{" "}
+              <span className={task.result ? "max-sm:sr-only" : "max-[380px]:sr-only"}>
+                Cancel task
+              </span>
+            </Button>
+          )}
+          {task.result && <ResultAction result={task.result} />}
+        </div>
+        {/* Mount the bar at its measured widths. Only subsequent live updates transition. */}
+        {loading ? (
+          <div aria-hidden="true" className="h-11 sm:h-13" />
+        ) : (
+          <TimedPipeline timing={timing} status={task.status} />
         )}
-      </CardContent>
-    </Card>
+      </section>
+    </>
   );
 }

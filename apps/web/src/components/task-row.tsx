@@ -152,7 +152,7 @@ function ActiveRow({ task }: { task: TaskDto }) {
       time={elapsed === null ? formatAge(task.createdAt, now) : formatDuration(elapsed)}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <Pipeline task={task} step={step} compact className="w-24 shrink-0" />
+        <Pipeline task={task} step={step} className="w-24 shrink-0" />
         <span className="min-w-0 truncate">{headline}</span>
         {memoryHigh && (
           <span className="inline-flex items-center gap-1 text-negative">

@@ -11,9 +11,9 @@ This folder holds **open tasks only**. A finished task is deleted, and numbers a
 | [01-python-and-dotnet.md](01-python-and-dotnet.md)                                     | Deploys the newest code, with Python and .NET in the image tasks use        | Nothing     |
 | [02-one-copy-of-the-service.md](02-one-copy-of-the-service.md)                         | Keeps old revisions from running on after a deploy                          | Nothing     |
 | [03-container-history-and-notifications.md](03-container-history-and-notifications.md) | Deploys and checks container history, a task's containers and notifications | Nothing     |
-| [04-clearer-task-stages.md](04-clearer-task-stages.md)                                 | Deploys and checks the new stages while a task starts                       | Nothing     |
+| [04-clearer-task-stages.md](04-clearer-task-stages.md)                                 | Checks startup, timed stages, task conversations and web task actions       | Nothing     |
 | [05-merge-request-names-and-threads.md](05-merge-request-names-and-threads.md)         | Deploys and checks branch names, commit titles and merge request threads    | Nothing     |
-| [06-task-composer.md](06-task-composer.md)                                             | Checks repository selection, drafts, task details and company task clients  | Nothing     |
+| [06-task-composer.md](06-task-composer.md)                                             | Checks task search, repository selection, drafts and company task clients   | Nothing     |
 | [07-repository-links.md](07-repository-links.md)                                       | Checks task paths and links on the company GitLab instance                  | Nothing     |
 | [08-task-cancellation.md](08-task-cancellation.md)                                     | Checks cancellation in the worker, runner and web app                       | Nothing     |
 

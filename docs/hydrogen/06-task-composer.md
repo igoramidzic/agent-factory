@@ -25,6 +25,7 @@ Check the files common to both lists and any company wrappers Igor identifies. A
 
 - Any company caller that creates tasks must pass the user's explicit choice. HTTP and MCP require `repo` alongside `prompt`. Use `TLA/repo` or separate `tla` and `repo` fields. The CLI requires `--repo`. If any caller relies on guessing, STOP before deploying. Report which interface needs updating without sharing private paths or values.
 - The app ignores any leftover `AF_RESOLVER_MODEL`. Report its presence and leave deployment settings alone.
+- Check company navigation and task list overrides for a custom search field or a dependency on the old page heading. Preserve company links and branding. Stop and report any conflict that would hide or duplicate search or block the account menu.
 
 ## 2. Deploy the upstream snapshot
 
@@ -33,6 +34,8 @@ Follow [update-the-code.md](update-the-code.md), including the checks for compan
 ## 3. Check the deployed app
 
 Ask Igor to use a safe test repository and harmless sample text at `<APP_ADDRESS>`. A successful task can create a branch or merge request. Use no secrets in drafts.
+
+On wide and narrow screens, check that **Search tasks** sits next to the account button on the task list, with no duplicate heading above the composer. Search within a status filter, reload, then clear the query. The filter should remain selected. Open a task and go back. Search should only appear on the list.
 
 1. Open Tasks. The composer is above the list. Type a request and press Enter three times without choosing a repository. The draft stays in place, a reminder appears and no menu opens or task starts.
 2. Open **Choose repository** and search. Enter in the search box must leave the selection empty. Use Arrow Down then Enter or click a result. Confirm the full repository path. Shift+Enter in the message adds a line.

@@ -136,15 +136,12 @@ export function TaskComposer() {
               <XIcon />
             </Button>
           )}
-          <span className="ml-auto hidden shrink-0 text-xs text-muted-foreground sm:inline">
-            Enter to send · Shift+Enter for a new line
-          </span>
           <Button
             type="submit"
             size="icon"
             aria-label="Start task"
             title="Start task"
-            className="ml-auto sm:ml-0"
+            className="ml-auto"
             disabled={create.isPending || submission.kind !== "ready"}
           >
             {create.isPending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
