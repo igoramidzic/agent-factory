@@ -55,6 +55,18 @@ const reasons: Record<SuggestionDiagnosis["reason"], string> = {
     "Feedback qualifies for a suggestion. The task list will refresh. Check for a grouped suggestion or expand the list.",
 };
 
+const accessMessages: Record<NonNullable<SuggestionDiagnosis["projectAccess"]>, string> = {
+  not_found:
+    "GitLab returned 404 for the project. Check whether the signed-in account can open the project at this path.",
+  archived: "GitLab reports that this project is archived. Suggestions require a writable project.",
+  no_default_branch:
+    "GitLab returned no default branch for the project. Check its default branch setting and the project API response.",
+  developer_unconfirmed:
+    "GitLab did not confirm Developer access for this project. Check your membership and any inherited group access.",
+  direct: "GitLab confirmed at least Developer access through the project permissions.",
+  membership: "GitLab confirmed at least Developer access through the membership lookup.",
+};
+
 export function DiagnosisResult({ report }: { report: SuggestionDiagnosis }) {
   const copy = async () => {
     try {
@@ -66,7 +78,14 @@ export function DiagnosisResult({ report }: { report: SuggestionDiagnosis }) {
   };
   return (
     <div role="status" className="grid gap-2 border-t pt-3">
-      <p>{reasons[report.reason]}</p>
+      <p>
+        {report.reason === "not_writable" && report.projectAccess
+          ? accessMessages[report.projectAccess]
+          : reasons[report.reason]}
+      </p>
+      {report.reason !== "not_writable" && report.projectAccess && (
+        <p>{accessMessages[report.projectAccess]}</p>
+      )}
       {report.loginMapped === false && report.reason !== "missing_login" && (
         <p>No scm.gitlab username is mapped to your account.</p>
       )}
@@ -79,6 +98,7 @@ export function DiagnosisResult({ report }: { report: SuggestionDiagnosis }) {
           {report.loginMapped !== undefined &&
             (report.loginMapped ? " · username mapped" : " · username missing")}
         </span>
+        {report.projectRole && <span>Project role · {report.projectRole}</span>}
         {report.stage && (
           <span>
             Failed lookup · {report.stage}

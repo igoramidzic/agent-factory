@@ -306,6 +306,63 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     expect((await ada.listTasks()).tasks).toEqual([]);
   });
 
+  it("explains project eligibility after reading feedback and rechecks access before starting", async ({
+    onTestFinished,
+  }) => {
+    const { ada, listAuthored, listThreads, getProject, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const external = mr(17, "ada", "personal/external");
+    listAuthored.mockResolvedValue([external]);
+    listThreads.mockResolvedValue([
+      thread(1),
+      thread(2),
+      thread(3, "ada"),
+      { ...thread(4), resolved: true },
+    ]);
+    const entry = {
+      path: external.project,
+      url: url + "/personal/external",
+      description: "",
+      defaultBranch: "main",
+      role: "reporter" as const,
+      canPush: false,
+      archived: false,
+    };
+    const diagnose = () => ada.diagnoseSuggestion(external.url);
+    expect(await diagnose()).toMatchObject({
+      reason: "not_writable",
+      projectAccess: "not_found",
+      discussions: 4,
+      pending: 2,
+    });
+    getProject.mockResolvedValueOnce({ ...entry, archived: true });
+    expect(await diagnose()).toMatchObject({ projectAccess: "archived" });
+    getProject.mockResolvedValueOnce({ ...entry, defaultBranch: null });
+    expect(await diagnose()).toMatchObject({ projectAccess: "no_default_branch" });
+    getProject.mockResolvedValue(entry);
+    expect(await diagnose()).toMatchObject({
+      projectAccess: "developer_unconfirmed",
+      projectRole: "reporter",
+    });
+    expect((await ada.listSuggestions()).suggestions).toEqual([]);
+    getProject.mockResolvedValueOnce({
+      ...entry,
+      role: "developer",
+      canPush: true,
+      viaMembership: true,
+    });
+    expect(await diagnose()).toMatchObject({
+      reason: "eligible",
+      projectAccess: "membership",
+      pending: 2,
+    });
+    expect(getProject).toHaveBeenLastCalledWith(external.project, { verifyDeveloper: true });
+    const { suggestions } = await ada.listSuggestions();
+    expect(suggestions).toMatchObject([{ kind: "comment", count: 2 }]);
+    await expect(ada.startSuggestion(suggestions[0]!)).rejects.toMatchObject({ status: 409 });
+    expect((await ada.catalog()).tlas).toHaveLength(1);
+  });
+
   it("coalesces reads, revalidates stale comments before starting, and connects an external MR only on click", async ({
     onTestFinished,
   }) => {

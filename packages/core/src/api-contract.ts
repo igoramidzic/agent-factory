@@ -173,6 +173,19 @@ export const suggestionDiagnosisSchema = z.object({
   stage: z.enum(["connection", "listing", "discussions", "project", "inspection"]).optional(),
   status: z.number().int().optional(),
   loginMapped: z.boolean().optional(),
+  projectAccess: z
+    .enum([
+      "not_found",
+      "archived",
+      "no_default_branch",
+      "developer_unconfirmed",
+      "direct",
+      "membership",
+    ])
+    .optional(),
+  projectRole: z
+    .enum(["none", "minimal", "guest", "planner", "reporter", "developer", "maintainer", "owner"])
+    .optional(),
   discussions: z.number().int().optional(),
   pending: z.number().int().optional(),
   cached: z.boolean().optional(),

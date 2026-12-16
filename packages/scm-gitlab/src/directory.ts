@@ -36,6 +36,8 @@ export interface GitLabProject {
   role: GitLabRole;
   /** Developer or higher: may push branches and open merge requests. */
   canPush: boolean;
+  /** The filtered membership query confirmed a grant absent from the project permissions. */
+  viaMembership?: boolean;
   archived: boolean;
 }
 
@@ -47,7 +49,7 @@ export interface GitLabDirectory {
   /** Null where the instance does not say (an old GitLab, or not a personal token). */
   tokenInfo(): Promise<GitLabTokenInfo | null>;
   /** Null when there is no such project, or the token cannot see it. */
-  getProject(path: string): Promise<GitLabProject | null>;
+  getProject(path: string, options?: { verifyDeveloper?: boolean }): Promise<GitLabProject | null>;
   /** Projects the token's account is a member of, most recently active first. */
   listProjects(options?: { search?: string; limit?: number }): Promise<GitLabProject[]>;
 }
@@ -66,6 +68,7 @@ function roleOf(level: number): GitLabRole {
 }
 
 interface ProjectPayload {
+  id?: number;
   path_with_namespace: string;
   description?: string | null;
   default_branch?: string | null;
@@ -97,6 +100,15 @@ export function createGitLabDirectory(
   options: GitLabApiOptions,
 ): GitLabDirectory & { reviews: GitLabReviews } {
   const api = createGitLabApi(options);
+  function developerProjects(query: URLSearchParams) {
+    const pushable = new URLSearchParams(query);
+    pushable.set("min_access_level", String(DEVELOPER));
+    return api.request<ProjectPayload[]>(
+      "could not check GitLab project access",
+      "GET",
+      `/projects?${pushable.toString()}`,
+    );
+  }
   return {
     url: api.instance,
     reviews: createGitLabReviews(api),
@@ -152,21 +164,13 @@ export function createGitLabDirectory(
       // the project or its group. Access that comes another way (a group invited to
       // the project, an ancestor group) is not in them, so GitLab is also asked
       // which of these projects the account has Developer access to, all told.
-      const pushable = new URLSearchParams(query);
-      pushable.set("min_access_level", String(DEVELOPER));
       const [projects, developer] = await Promise.all([
         api.request<ProjectPayload[]>(
           "could not list projects",
           "GET",
           `/projects?${query.toString()}`,
         ),
-        api
-          .request<ProjectPayload[]>(
-            "could not list projects",
-            "GET",
-            `/projects?${pushable.toString()}`,
-          )
-          .catch(() => [] as ProjectPayload[]),
+        developerProjects(query).catch(() => [] as ProjectPayload[]),
       ]);
       const effective = new Set(developer.map((project) => project.path_with_namespace));
       return projects.map((payload) => {
@@ -176,19 +180,42 @@ export function createGitLabDirectory(
       });
     },
 
-    async getProject(path) {
+    async getProject(path, { verifyDeveloper = false } = {}) {
+      let payload: ProjectPayload;
       try {
-        return toProject(
-          await api.request<ProjectPayload>(
-            `could not read ${path}`,
-            "GET",
-            `/projects/${encodeURIComponent(path)}`,
-          ),
+        payload = await api.request<ProjectPayload>(
+          `could not read ${path}`,
+          "GET",
+          `/projects/${encodeURIComponent(path)}`,
         );
       } catch (error) {
         if (error instanceof ScmError && error.status === 404) return null;
         throw error;
       }
+      const project = toProject(payload);
+      if (!verifyDeveloper || project.canPush || project.archived || !project.defaultBranch)
+        return project;
+
+      // Use the same effective access check as the picker, restricted to this
+      // one ID. Both GitLab bounds are exclusive. Verify the response as well.
+      const { id } = payload;
+      if (id === undefined || !Number.isSafeInteger(id) || id <= 0 || project.path !== path)
+        return project;
+      const matches = await developerProjects(
+        new URLSearchParams({
+          membership: "true",
+          id_after: String(id - 1),
+          id_before: String(id + 1),
+          per_page: "1",
+        }),
+      );
+      if (
+        !matches.some(
+          (entry) => entry.id === id && entry.path_with_namespace === path && !entry.archived,
+        )
+      )
+        return project;
+      return { ...project, role: "developer", canPush: true, viaMembership: true };
     },
   };
 }

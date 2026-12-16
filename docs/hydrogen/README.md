@@ -27,7 +27,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [07 · Repository links](07-repository-links.md)                                       | GitLab URL handling and task response consumers               |
 | [08 · Cancellation and resume](08-task-cancellation.md)                               | Runner routes, cancellation state and follow-up controls      |
 | [10 · Kaniko job environment](10-kaniko-job-environment.md)                           | Project-level control of the Kaniko executor environment      |
-| [11 · Missing MR comments](11-mr-suggestion-diagnostics.md)                           | SSO mappings, standalone notes and the diagnostic route       |
+| [11 · Missing MR comments](11-mr-suggestion-diagnostics.md)                           | Project access, SSO mappings and comment diagnostics          |
 
 ## Report
 

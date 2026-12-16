@@ -10,6 +10,17 @@ A regular GitLab comment from another person can appear under **Suggestions**. I
 
 The check refreshes the author list and inspects one eligible MR. It bypasses cached previews and the normal per-poll budget. It never starts a task or connects a repository. If the comment qualifies, the web app refreshes **Suggestions**. Several comments on one MR can share a row.
 
+## Pending comments but no suggestion
+
+A positive **Pending in batch** count means the factory found qualifying feedback. If the diagnostic bypassed a cached preview, it read fresh comments. When the result is `not_writable`, the project did not match a connected repository and the check for starting work on that project failed. For a personal connection, search for the exact project in **Choose repository**. If it appears under **You can work on**, older deployments may have missed Developer access inherited through a group.
+
+The diagnostic now includes `projectAccess` for this check. It never pushes to test access.
+
+- `not_found` — The project lookup returned 404. Check visibility and whether the GitLab proxy accepts encoded subgroup paths.
+- `archived` or `no_default_branch` — GitLab marked the project archived or did not return a default branch.
+- `developer_unconfirmed` — GitLab did not confirm Developer access. Check the reported project role and group membership. A role of `none` means the project response reported no qualifying role.
+- `direct` or `membership` — GitLab confirmed at least Developer access through project permissions or the [filtered project list](https://docs.gitlab.com/api/projects/#list-all-projects). Branch protection and token scopes still apply. Automatic starts require a connected project.
+
 ## Interpret the result
 
 | Result                                                | What to check                                                                                                                                                                                                                                                                                         |

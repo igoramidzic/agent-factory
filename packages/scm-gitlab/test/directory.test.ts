@@ -405,6 +405,64 @@ describe("the GitLab directory", () => {
     expect(seen[0]).toContain("search_namespaces=true");
   });
 
+  it("checks effective Developer access for just the requested project", async () => {
+    const seen: string[] = [];
+    const shared = payload("team/sub/api", 10, null, { id: 42 });
+    const gitlab = directory(
+      {
+        "/api/v4/projects/team%2Fsub%2Fapi": { json: shared },
+        "/api/v4/projects": { json: [shared] },
+      },
+      seen,
+    );
+    expect(await gitlab.getProject("team/sub/api", { verifyDeveloper: true })).toMatchObject({
+      role: "developer",
+      canPush: true,
+      viaMembership: true,
+    });
+    expect(seen).toHaveLength(2);
+    expect(Object.fromEntries(new URL(seen[1]!, gitlab.url).searchParams)).toEqual({
+      membership: "true",
+      min_access_level: "30",
+      id_after: "41",
+      id_before: "43",
+      per_page: "1",
+    });
+  });
+
+  it("does not upgrade access for a different project, an empty result or a failed lookup", async () => {
+    const project = payload("team/api", 20, null, { id: 42 });
+    const lookup = (reply: Reply) =>
+      directory({
+        "/api/v4/projects/team%2Fapi": { json: project },
+        "/api/v4/projects": reply,
+      }).getProject("team/api", { verifyDeveloper: true });
+    for (const json of [
+      [],
+      [{ ...project, id: 1 }],
+      [{ ...project, path_with_namespace: "other/api" }],
+      [{ ...project, archived: true }],
+    ]) {
+      expect(await lookup({ json })).toMatchObject({ canPush: false, role: "reporter" });
+    }
+    await expect(lookup({ status: 403 })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("skips the extra check for direct grants, archived projects and missing branches", async () => {
+    const seen: string[] = [];
+    for (const project of [
+      payload("team/api", null, 30, { id: 42 }),
+      payload("team/api", null, null, { id: 42, archived: true }),
+      payload("team/api", null, null, { id: 42, default_branch: null }),
+    ]) {
+      await directory({ "/api/v4/projects/team%2Fapi": { json: project } }, seen).getProject(
+        "team/api",
+        { verifyDeveloper: true },
+      );
+    }
+    expect(seen).toHaveLength(3);
+  });
+
   it("reads one project by its path, or says there is none", async () => {
     const gitlab = directory({
       "/api/v4/projects/team%2Fsub%2Fapi": { json: payload("team/sub/api", 30, null) },

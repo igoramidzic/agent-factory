@@ -458,3 +458,21 @@ it("explains shared account mappings and diagnostic limits without requiring sug
   expect(capped).toContain("200-item limit");
   expect(capped).toContain("cached comment preview");
 });
+
+it("distinguishes a membership issue from missing comments", () => {
+  const html = renderToStaticMarkup(
+    <DiagnosisResult
+      report={{
+        mode: "personal",
+        reason: "not_writable",
+        discussions: 4,
+        pending: 2,
+        projectAccess: "developer_unconfirmed",
+        projectRole: "reporter",
+      }}
+    />,
+  );
+  expect(html).toContain("did not confirm Developer access");
+  expect(html).toContain("Project role · reporter");
+  expect(html).not.toContain("archived");
+});

@@ -20,6 +20,7 @@ import {
   ScmError,
   type AuthoredMergeRequest,
   type GitLabDirectory,
+  type GitLabProject,
   type MergeRequestChecks,
 } from "@af/scm-gitlab";
 import { explainFeedback, gitlabFailure, parseTarget, type Probe } from "./suggestion-diagnosis";
@@ -104,6 +105,16 @@ function cache<T>(ttl: number, size: number) {
     readThrough,
     expires: (key: string) => entries.get(key)?.expires ?? 0,
   };
+}
+
+function projectAccess(
+  entry: GitLabProject | null,
+): NonNullable<SuggestionDiagnosis["projectAccess"]> {
+  if (!entry) return "not_found";
+  if (entry.archived) return "archived";
+  if (!entry.defaultBranch) return "no_default_branch";
+  if (!entry.canPush) return "developer_unconfirmed";
+  return entry.viaMembership ? "membership" : "direct";
 }
 
 function projects(repos: Repo[], url: string) {
@@ -364,15 +375,21 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
           JSON.stringify([userId, directory.url, project]),
           refresh,
           async () => {
-            const entry = await directory.getProject(project).catch((error: unknown) => {
-              if (report) gitlabFailure(report, "project", error);
-              throw error;
-            });
+            const entry = await directory
+              .getProject(project, { verifyDeveloper: true })
+              .catch((error: unknown) => {
+                if (report) gitlabFailure(report, "project", error);
+                throw error;
+              });
+            if (report) {
+              report.projectAccess = projectAccess(entry);
+              if (entry) report.projectRole = entry.role;
+            }
             return !!(entry?.canPush && entry.defaultBranch && !entry.archived);
           },
         );
         if (!canPush) {
-          if (report) report.reason = "not_writable";
+          if (report && !report.stage) report.reason = "not_writable";
           return [];
         }
       }
