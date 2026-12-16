@@ -37,7 +37,7 @@ RUN mkdir -p /etc/postgresql-common/createcluster.d && \
 # for the npm and Python packages that build native code. libicu: .NET needs it.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-      build-essential pkg-config unzip xz-utils zip \
+      build-essential pkg-config libssl-dev unzip xz-utils zip \
       python-is-python3 python3 python3-dev python3-pip python3-venv \
       libicu-dev && \
     rm -rf /var/lib/apt/lists/*
@@ -48,6 +48,12 @@ COPY deploy/cloud-run/certs/ /usr/local/share/ca-certificates/site/
 RUN update-ca-certificates
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
+ENV PATH="$CARGO_HOME/bin:/usr/local/go/bin:$PATH"
+COPY deploy/sandbox/install-go-rust.sh /tmp/install-go-rust.sh
+RUN bash /tmp/install-go-rust.sh \
+    && chown -R node:node "$CARGO_HOME" "$RUSTUP_HOME"
 
 # SITE 5: the .NET SDKs tasks can use, as release channels, installed side by side.
 # DOTNET_INSTALL_URL is Microsoft's install script and DOTNET_FEED where it downloads
@@ -77,7 +83,8 @@ RUN set -e; \
 RUN printf '%s\n' \
       "export DOTNET_ROOT=$DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1" \
       'export PIP_BREAK_SYSTEM_PACKAGES=1 PIP_DISABLE_PIP_VERSION_CHECK=1' \
-      'export PATH="$HOME/.local/bin:$DOTNET_ROOT:$PATH"' \
+      'export CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup' \
+      'export PATH="$HOME/.local/bin:$CARGO_HOME/bin:/usr/local/go/bin:$DOTNET_ROOT:$PATH"' \
       > /etc/profile.d/af-toolchains.sh
 
 # pnpm, at the version package.json pins.
@@ -116,6 +123,7 @@ RUN bash -c "set -o pipefail; ${AGENT_INSTALL}"
 # user, in a login shell with a clean environment.
 RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
     node --version; npm --version; git --version; gcc --version; make --version; \
+    go version; rustc --version; cargo --version; rustfmt --version; cargo clippy --version; \
     python --version; python3 -m pip --version; \
     python3 -m venv /tmp/check-venv; /tmp/check-venv/bin/pip --version; rm -rf /tmp/check-venv; \
     for channel in $CHANNELS; do \

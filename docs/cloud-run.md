@@ -15,7 +15,7 @@ With the container adapter every task gets a machine of its own, and nothing tha
 - **The service's container is the only boundary.** Commands get a clean environment, not the worker's, so no secret reaches them by inheritance. But the agent and the repository's own scripts run as the same user as the worker, in the same container. Code that goes looking (the worker's `/proc/<pid>/environ`, the platform's metadata server) can find the GitLab token, the database URL and the service account's credentials. Give the service a token and a service account that can do no more than the factory itself should.
 - **Tasks share the container**: its CPU and memory, `/tmp`, the home directory, the agent CLI's settings. The image sets `AF_WORKER_CONCURRENCY=1`. Raise it only with the memory to match.
 - **A restart loses what is in flight.** The filesystem is memory and goes with the instance. Tasks that were running go back in the queue and start again; repository mirrors are fetched again.
-- **The repository does not choose its environment**, as with every CLI-engine setup: whatever toolchains a repository needs have to be in the image. The default has Node.js and git.
+- **The repository does not choose its environment**, as with every CLI-engine setup: whatever toolchains a repository needs have to be in the image. See [what tasks can use](#what-tasks-can-use).
 
 If the platform can run containers or pods for you (a VM with Podman, GKE), use those adapters instead.
 
@@ -42,6 +42,7 @@ The service does not have to be the machine tasks run on. With [runners](runners
 Tasks run inside this container, so they have the tools of the root `Dockerfile` and no others:
 
 - Node.js with npm, Python 3 with pip and venv, git, a C and C++ toolchain, `curl`, `jq`, `ripgrep`, `zip` and `unzip`;
+- Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads Go from `go.dev` and Rust from `sh.rustup.rs` and `static.rust-lang.org`.
 - the .NET SDKs of the build argument `DOTNET_CHANNELS` (8.0 and 10.0), side by side. The SDK a `global.json` pins is added during the task if it is missing and Microsoft's download address can be reached.
 
 The build asks for each of them the way a task does, and fails if one is missing. The image's size costs no startup time and no memory on Cloud Run; a tool installed during a task costs both. So a tool that several repositories need belongs in the `Dockerfile`.

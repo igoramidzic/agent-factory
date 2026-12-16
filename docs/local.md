@@ -190,6 +190,8 @@ Everything the laptop has to reach, and the setting for when it cannot:
 | Package registries                   | the repository's setup steps | The same `AF_SANDBOX_ENV`; registry settings (`.npmrc` and the like) with `AF_SANDBOX_FILES`                                                                                                                            |
 | Your git remote                      | the worker, on the host      | Nothing to set: it is your own `git`                                                                                                                                                                                    |
 
+The default CLI sandbox includes Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads missing toolchains from `go.dev`, `sh.rustup.rs` and `static.rust-lang.org`.
+
 `pnpm sandbox:build` rebuilds the image after any of these change. If the build fails, the web app still starts and says why tasks cannot run.
 
 This was developed and run on Linux with Docker; the code paths for Podman are the same commands and are covered by the adapter's tests, but `pnpm dev` itself has not been run against Podman, macOS or Windows. On Windows, running it inside WSL 2 is the route most likely to work unchanged.
