@@ -110,36 +110,15 @@ USER node
 ENV HOME=/home/node \
     PATH=/home/node/.local/bin:$PATH
 
-COPY --chown=node:node pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --chown=node:node apps/api/package.json apps/api/
-COPY --chown=node:node apps/worker/package.json apps/worker/
-COPY --chown=node:node apps/cli/package.json apps/cli/
-COPY --chown=node:node apps/mcp-server/package.json apps/mcp-server/
-COPY --chown=node:node apps/web/package.json apps/web/
-COPY --chown=node:node packages/core/package.json packages/core/
-COPY --chown=node:node packages/db/package.json packages/db/
-COPY --chown=node:node packages/client/package.json packages/client/
-COPY --chown=node:node packages/scm-git/package.json packages/scm-git/
-COPY --chown=node:node packages/scm-gitlab/package.json packages/scm-gitlab/
-COPY --chown=node:node packages/sandbox-docker/package.json packages/sandbox-docker/
-COPY --chown=node:node packages/sandbox-process/package.json packages/sandbox-process/
-# tsx is a dev dependency, and it is what runs the services.
-# pnpm and Kaniko share the build container's memory. Bound the installer
-# workers and discard its download store before Kaniko snapshots this layer.
-RUN store="$(mktemp -d)" && \
-    RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2 \
-      pnpm install --frozen-lockfile --prod=false --network-concurrency=4 --store-dir="$store" && \
-    rm -rf "$store"
-
 # SITE 3: the agent CLI that does the coding, installed for the user above. The
 # default is the Antigravity CLI's own installer; give another command where that
 # address cannot be reached from the build, or `true` to install nothing.
 ARG AGENT_INSTALL="curl -fsSL https://antigravity.google/cli/install.sh | bash"
-RUN bash -c "set -o pipefail; ${AGENT_INSTALL}"
 
 # Fail the build, not a task, if a tool is missing: asked the way a task asks, as its
 # user, in a login shell with a clean environment.
-RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
+RUN bash -c "set -o pipefail; ${AGENT_INSTALL}" && \
+    env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
     node --version; npm --version; git --version; gcc --version; make --version; \
     go version; rustc --version; cargo --version; rustfmt --version; cargo clippy --version; \
     python --version; python3 -m pip --version; \
@@ -149,8 +128,15 @@ RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
       dotnet --list-sdks | grep "^${channel%.*}\." || { echo "No .NET SDK $channel"; exit 1; }; \
     done'
 
+# Keep node_modules out of every full filesystem snapshot except the last one.
+# Source changes rerun the install, but Kaniko no longer scans the dependency
+# tree again while pushing the install layer. The services need dev dependency tsx.
 COPY --chown=node:node . .
-RUN RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2 pnpm --filter @af/web build
+RUN export RAYON_NUM_THREADS=2 TOKIO_WORKER_THREADS=2 && \
+    store="$(mktemp -d)" && \
+    pnpm install --frozen-lockfile --prod=false --network-concurrency=4 --store-dir="$store" && \
+    rm -rf "$store" && \
+    pnpm --filter @af/web build
 
 # How this container runs the factory. Every one of these can be set again by the
 # platform; secrets (DATABASE_URL, GITLAB_TOKEN, AF_BOOTSTRAP_TOKEN) come only from there.
