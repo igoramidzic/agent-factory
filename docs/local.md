@@ -70,9 +70,9 @@ Then press **New task** in the web app.
 
 `http://localhost:5173`, opened by `pnpm dev`. There is no sign-in with the local profile.
 
-- **Agents**: every task in progress (its stage, which of the author and reviewer is on it, the command it is running), the containers on this machine, and what finished recently.
-- **Tasks**: all your tasks. A task's page shows its history as it happens: what the agent said, each command it ran, the checks, each review round. From there you answer its questions, cancel it, or delete it.
-- **Containers**: every sandbox container the factory has running, with its task, image, CPU and memory. **Kill** removes the container; a task still running in it is cancelled. Only containers the factory made are listed or can be removed.
+- **Tasks** shows active work and recent results. **Show more** expands the list. Open a task to see the request, live activity, commands, checks and review rounds. You can answer questions, cancel the task or delete it.
+- **Containers** lists local sandboxes. Click a container’s status here or on its task to see the full name, image, resource usage and task logs. **Kill** removes the container and cancels its task.
+- Open the profile menu to change **Notifications** or **Theme**.
 - **Talking to a task.** The box at the bottom of a task's page sends it a message:
   - While it is working, the message **steers** it. The agent is stopped in the middle of its step, given your message, and carries on in the same conversation and the same container.
   - Once it has finished (or failed, or was cancelled), the message is a **follow-up**. A new container starts from the branch already pushed, the agent is told what was asked and what it did in the earlier turns, and the result is one more commit on the same branch. (The agent CLI's own memory of the earlier turn is gone with its container; with `AF_AGENT_ENGINE=api` the full conversation is kept.)

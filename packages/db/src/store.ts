@@ -387,9 +387,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<Task[]> {
     const values: unknown[] = [];
     const where = ["true"];
-    if (!filter.everyone) {
+    if (filter.scope !== "everyone") {
       values.push(userId);
-      where.push(`requester_id = $${values.length}`);
+      where.push(filter.scope === "others" ? "requester_id <> $1" : "requester_id = $1");
     }
     if (filter.statuses && filter.statuses.length > 0) {
       values.push(filter.statuses);

@@ -1,9 +1,10 @@
 import type { SandboxDto } from "@af/core/api-contract";
-import { ContainerIcon, OctagonXIcon } from "lucide-react";
+import { OctagonXIcon } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { StatusBadge } from "@/components/status-badge";
+import { ContainerLink } from "@/components/container-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,7 +26,6 @@ import {
 import { useKillSandbox } from "@/hooks/use-sandboxes";
 import { isActive } from "@/hooks/use-tasks";
 import { errorMessage, formatAge, formatMemory } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 function memory(sandbox: SandboxDto): string {
   if (sandbox.memUsedMb === null) return "–";
@@ -62,10 +62,10 @@ export function SandboxList({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Container</TableHead>
+            <TableHead className="pl-4">Container</TableHead>
             <TableHead>Task</TableHead>
             <TableHead className="hidden md:table-cell">Image</TableHead>
-            <TableHead className="text-right">CPU</TableHead>
+            <TableHead className="hidden text-right sm:table-cell">CPU</TableHead>
             <TableHead className="hidden text-right sm:table-cell">Memory</TableHead>
             <TableHead className="hidden text-right sm:table-cell">Started</TableHead>
             <TableHead className="w-0" />
@@ -76,23 +76,10 @@ export function SandboxList({
             const up = sandbox.status === "running";
             return (
               <TableRow key={sandbox.id}>
-                <TableCell>
-                  <div className="flex items-center gap-2">
-                    <ContainerIcon
-                      className={cn(
-                        "size-3.5 shrink-0",
-                        up ? "text-positive" : "text-muted-foreground",
-                      )}
-                    />
-                    <div className="grid min-w-0">
-                      <span className="truncate font-mono text-xs">{sandbox.id}</span>
-                      <span className="text-[0.6875rem] text-muted-foreground">
-                        {sandbox.status}
-                      </span>
-                    </div>
-                  </div>
+                <TableCell className="w-0 pl-4">
+                  <ContainerLink local id={sandbox.id} status={sandbox.status} />
                 </TableCell>
-                <TableCell className="max-w-64">
+                <TableCell className="w-full max-w-0">
                   {sandbox.task ? (
                     <div className="grid min-w-0 gap-1">
                       <Link
@@ -101,18 +88,22 @@ export function SandboxList({
                       >
                         {sandbox.task.title}
                       </Link>
-                      <StatusBadge status={sandbox.task.status} />
+                      <StatusBadge
+                        mine={sandbox.task.mine}
+                        starting={up}
+                        status={sandbox.task.status}
+                      />
                     </div>
                   ) : (
-                    <span className="text-xs text-muted-foreground">No task: left behind</span>
+                    <span className="text-xs text-muted-foreground">No task</span>
                   )}
                 </TableCell>
-                <TableCell className="hidden max-w-56 md:table-cell">
+                <TableCell className="hidden max-w-40 md:table-cell">
                   <span className="block truncate font-mono text-xs text-muted-foreground">
                     {sandbox.image}
                   </span>
                 </TableCell>
-                <TableCell className="text-right font-mono text-xs tabular-nums">
+                <TableCell className="hidden text-right sm:table-cell font-mono text-xs tabular-nums">
                   {sandbox.cpuPercent === null ? "–" : `${sandbox.cpuPercent.toFixed(0)}%`}
                 </TableCell>
                 <TableCell className="hidden text-right font-mono text-xs tabular-nums sm:table-cell">
@@ -121,17 +112,18 @@ export function SandboxList({
                 <TableCell className="hidden text-right text-xs text-muted-foreground tabular-nums sm:table-cell">
                   {sandbox.createdAt ? formatAge(sandbox.createdAt, now) : "–"}
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="pr-4 text-right">
                   <Button
                     variant="outline"
                     size="xs"
+                    aria-label="Kill container"
                     disabled={
                       sandbox.task?.mine === false ||
                       (kill.isPending && kill.variables === sandbox.id)
                     }
                     onClick={() => setTarget(sandbox)}
                   >
-                    <OctagonXIcon data-icon="inline-start" /> Kill
+                    <OctagonXIcon /> <span className="hidden sm:inline">Kill</span>
                   </Button>
                 </TableCell>
               </TableRow>

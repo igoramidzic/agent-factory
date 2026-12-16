@@ -4,6 +4,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
+import { Timeline } from "@/components/timeline";
 import { StatusBadge } from "@/components/status-badge";
 import { UsageChart, type ChartMark } from "@/components/usage-chart";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -18,6 +19,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSandboxes } from "@/hooks/use-sandboxes";
+import { useTaskEvents } from "@/hooks/use-task-events";
+import { buildTimeline } from "@/lib/activity";
 import { useNow } from "@/hooks/use-now";
 import { isUp, useRunner } from "@/hooks/use-runners";
 import { errorMessage, formatAge, formatClock, formatDuration, formatMemory } from "@/lib/format";
@@ -32,18 +36,127 @@ const STATE: Record<RunnerDto["state"], string> = {
   missing: "Never started",
 };
 
+const back = (
+  <Button variant="ghost" size="sm" asChild className="-ml-2 w-fit">
+    <Link to="/containers">
+      <ArrowLeftIcon data-icon="inline-start" /> Containers
+    </Link>
+  </Button>
+);
+
+/** A local sandbox has live stats and task events, but no runner history. */
+export function SandboxPage() {
+  const { id } = useParams();
+  const query = useSandboxes();
+  const sandbox = query.data?.sandboxes.find((entry) => entry.id === id);
+  const now = useNow();
+  if (query.isPending) return null;
+  if (!sandbox)
+    return (
+      <Page>
+        {back}
+        <Alert>
+          <AlertDescription>
+            {query.error ? errorMessage(query.error) : "This container is no longer available."}
+          </AlertDescription>
+        </Alert>
+      </Page>
+    );
+
+  const { task, createdAt } = sandbox;
+  return (
+    <Page className="grid-cols-1">
+      {back}
+      <PageHeader
+        title="Container details"
+        description={
+          <span className="capitalize">
+            {sandbox.status} · {query.data?.runtime}
+          </span>
+        }
+        actions={
+          task && (
+            <Button variant="outline" size="sm" asChild>
+              <Link to={`/tasks/${task.id}`}>
+                View task <ArrowRightIcon data-icon="inline-end" />
+              </Link>
+            </Button>
+          )
+        }
+      />
+      <Card>
+        <CardContent className="grid gap-5">
+          <dl className="m-0 grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <Figure label="CPU">{percent(sandbox.cpuPercent)}</Figure>
+            <Figure label="Memory">
+              {sandbox.memUsedMb === null ? "–" : formatMemory(sandbox.memUsedMb)}
+              {sandbox.memLimitMb !== null && <Unit>of {formatMemory(sandbox.memLimitMb)}</Unit>}
+            </Figure>
+            <Figure label="Created">{createdAt ? formatAge(createdAt, now) : "–"}</Figure>
+          </dl>
+          <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-2 border-t pt-4 text-xs wrap-anywhere">
+            <dt className="text-muted-foreground">Name</dt>
+            <dd className="font-mono select-all">{sandbox.id}</dd>
+            <dt className="text-muted-foreground">Image</dt>
+            <dd className="font-mono">{sandbox.image}</dd>
+            {task && (
+              <>
+                <dt className="text-muted-foreground">Task</dt>
+                <dd>
+                  <Link className="hover:underline" to={`/tasks/${task.id}`}>
+                    {task.title}
+                  </Link>
+                </dd>
+              </>
+            )}
+          </dl>
+        </CardContent>
+      </Card>
+      {task && <TaskLogs taskId={task.id} />}
+    </Page>
+  );
+}
+
+function TaskLogs({ taskId }: { taskId: string }) {
+  const feed = useTaskEvents(taskId);
+  const logs = useMemo(
+    () =>
+      buildTimeline(feed.events).filter(
+        (item) =>
+          item.kind === "log" ||
+          item.kind === "tool" ||
+          item.kind === "checks" ||
+          item.kind === "step",
+      ),
+    [feed.events],
+  );
+  return (
+    <Card className="gap-0 py-0 wrap-anywhere">
+      <CardHeader className="border-b py-3">
+        <CardTitle>Task logs</CardTitle>
+      </CardHeader>
+      {feed.error && (
+        <Alert variant="destructive">
+          <AlertDescription>{feed.error}</AlertDescription>
+        </Alert>
+      )}
+      {logs.length ? (
+        <Timeline items={logs} live />
+      ) : (
+        !feed.error && (
+          <p className="p-4 text-xs text-muted-foreground">
+            {feed.loading ? "Loading logs…" : "No log entries yet."}
+          </p>
+        )
+      )}
+    </Card>
+  );
+}
+
 /** One container: what it worked on, where its time went, and what that took. */
 export function ContainerPage() {
   const { id = "" } = useParams();
   const query = useRunner(id);
-
-  const back = (
-    <Button variant="ghost" size="sm" asChild className="-ml-2 w-fit">
-      <Link to="/containers">
-        <ArrowLeftIcon data-icon="inline-start" /> Containers
-      </Link>
-    </Button>
-  );
 
   if (query.isPending) return null;
   if (!query.data) {
@@ -60,10 +173,10 @@ export function ContainerPage() {
       </Page>
     );
   }
-  return <Detail data={query.data} back={back} />;
+  return <Detail data={query.data} />;
 }
 
-function Detail({ data, back }: { data: RunnerDetailResponse; back: ReactNode }) {
+function Detail({ data }: { data: RunnerDetailResponse }) {
   const now = useNow();
   const { runner, samples, tasks, logsUrl } = data;
   const up = isUp(runner);
@@ -80,13 +193,16 @@ function Detail({ data, back }: { data: RunnerDetailResponse; back: ReactNode })
     <Page>
       {back}
       <PageHeader
-        title={<span className="font-mono text-lg break-all">{runner.id}</span>}
+        title="Container details"
         description={
-          <span className={cn(["lost", "missing"].includes(runner.state) && "text-negative")}>
-            {STATE[runner.state]} · started {formatClock(runner.startedAt)} (
-            {formatAge(runner.startedAt, now)})
-            {lastSeen && !up && <> · ended {formatClock(lastSeen)}</>}
-          </span>
+          <>
+            <span className="block font-mono break-all select-all">{runner.id}</span>
+            <span className={cn(["lost", "missing"].includes(runner.state) && "text-negative")}>
+              {STATE[runner.state]} · started {formatClock(runner.startedAt)} (
+              {formatAge(runner.startedAt, now)})
+              {lastSeen && !up && <> · ended {formatClock(lastSeen)}</>}
+            </span>
+          </>
         }
         actions={
           logsUrl && (
@@ -116,7 +232,11 @@ function Detail({ data, back }: { data: RunnerDetailResponse; back: ReactNode })
                   className="flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs transition-colors hover:bg-muted/50"
                 >
                   <span className="min-w-0 flex-1 truncate font-medium">{entry.title}</span>
-                  <StatusBadge status={entry.status} />
+                  <StatusBadge
+                    status={entry.status}
+                    starting={up && runner.task?.id === entry.id}
+                    mine={"mine" in entry ? entry.mine : (runner.task?.mine ?? true)}
+                  />
                   {"to" in entry && (
                     <span className="hidden shrink-0 font-mono text-muted-foreground tabular-nums sm:block">
                       {formatClock(entry.from)}–{formatClock(entry.to)}
@@ -344,7 +464,7 @@ function Figure({
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd
         className={cn(
-          "m-0 flex items-baseline gap-1.5 text-2xl leading-none font-semibold tracking-tight tabular-nums",
+          "m-0 flex flex-wrap items-baseline gap-1.5 text-2xl leading-none font-semibold tracking-tight tabular-nums",
           high && "text-negative",
         )}
       >

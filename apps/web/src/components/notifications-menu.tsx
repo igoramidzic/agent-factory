@@ -1,13 +1,13 @@
 import { BellIcon, BellOffIcon } from "lucide-react";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
+  DropdownMenuPortal,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { notifyPermission, readNotifyPref, writeNotifyPref } from "@/lib/notify";
 
@@ -38,40 +38,39 @@ export function NotificationsMenu() {
           : "Get a notification when a task of yours finishes, fails or needs your answer, even with this tab in the background.";
 
   return (
-    <DropdownMenu
+    <DropdownMenuSub
       // The person may have changed it in the browser's settings since.
       onOpenChange={(open) => open && setPermission(notifyPermission())}
     >
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={on ? "Notifications on" : "Notifications off"}
-          className="text-muted-foreground"
+      <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-0">
+        {on ? <BellIcon /> : <BellOffIcon />} Notifications
+        <span className="ml-auto text-muted-foreground">{on ? "On" : "Off"}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuSubContent
+          className="w-64 max-sm:w-60 max-sm:data-[side=left]:translate-x-full max-sm:data-[side=right]:-translate-x-full max-sm:translate-y-18"
+          collisionPadding={8}
         >
-          {on ? <BellIcon /> : <BellOffIcon />}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="grid gap-1">
-          <span className="font-medium text-foreground">Notifications {on ? "on" : "off"}</span>
-          <span className="font-normal">{note}</span>
-        </DropdownMenuLabel>
-        {(permission === "default" || permission === "granted") && (
-          <>
-            <DropdownMenuSeparator />
-            {on ? (
-              <DropdownMenuItem onSelect={turnOff}>
-                <BellOffIcon /> Turn off
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onSelect={() => void turnOn()}>
-                <BellIcon /> Turn on
-              </DropdownMenuItem>
-            )}
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuLabel className="grid gap-1">
+            <span className="font-medium text-foreground">Notifications {on ? "on" : "off"}</span>
+            <span className="font-normal">{note}</span>
+          </DropdownMenuLabel>
+          {(permission === "default" || permission === "granted") && (
+            <>
+              <DropdownMenuSeparator />
+              {on ? (
+                <DropdownMenuItem onSelect={turnOff}>
+                  <BellOffIcon /> Turn off
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem onSelect={() => void turnOn()}>
+                  <BellIcon /> Turn on
+                </DropdownMenuItem>
+              )}
+            </>
+          )}
+        </DropdownMenuSubContent>
+      </DropdownMenuPortal>
+    </DropdownMenuSub>
   );
 }

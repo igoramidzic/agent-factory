@@ -16,7 +16,7 @@ import {
 /** The title the page was served with, before any count was put in front. */
 const BASE_TITLE = typeof document === "undefined" ? "Agent Factory" : document.title;
 
-/** How many of the person's own tasks wait on their answer, from the floor's poll. */
+/** How many of the person's own tasks wait on their answer. */
 export function useNeedsYouCount(): number {
   const tasks = useRecentTasks();
   return countNeedsYou(tasks.data ?? []);

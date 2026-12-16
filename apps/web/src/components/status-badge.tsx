@@ -2,9 +2,9 @@ import type { TaskDto } from "@af/core/api-contract";
 import {
   BanIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
+  Clock3Icon,
   CircleHelpIcon,
-  LoaderCircleIcon,
+  ActivityIcon,
   OctagonXIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -16,70 +16,41 @@ type Status = TaskDto["status"];
  * A state is never told by colour alone: each has its own icon and word.
  * Status colours mean status only.
  */
-export const STATUS: Record<
-  Status,
-  { label: string; icon: LucideIcon; text: string; chip: string; spin?: true }
-> = {
+export const STATUS: Record<Status, { label: string; icon: LucideIcon; chip: string }> = {
   queued: {
-    label: "Queued",
-    icon: CircleDashedIcon,
-    text: "text-muted-foreground",
+    label: "Pending",
+    icon: Clock3Icon,
     chip: "bg-muted text-muted-foreground",
   },
   running: {
     label: "Working",
-    icon: LoaderCircleIcon,
-    text: "text-info",
+    icon: ActivityIcon,
     chip: "bg-info/10 text-info",
-    spin: true,
   },
   awaiting_input: {
     label: "Needs you",
     icon: CircleHelpIcon,
-    text: "text-warning",
     chip: "bg-warning/10 text-warning",
   },
   completed: {
     label: "Done",
     icon: CircleCheckIcon,
-    text: "text-positive",
     chip: "bg-positive/10 text-positive",
   },
   failed: {
     label: "Failed",
     icon: OctagonXIcon,
-    text: "text-negative",
     chip: "bg-negative/10 text-negative",
   },
   cancelled: {
     label: "Cancelled",
     icon: BanIcon,
-    text: "text-muted-foreground",
     chip: "bg-muted text-muted-foreground",
   },
 };
 
-/** `still`: for a count of none, where a turning wheel would say something is under way. */
-export function StatusIcon({
-  status,
-  still = false,
-  className,
-}: {
-  status: Status;
-  still?: boolean;
-  className?: string;
-}) {
-  const { icon: Icon, text, spin } = STATUS[status];
-  return (
-    <Icon
-      aria-hidden="true"
-      className={cn("size-3.5 shrink-0", text, spin && !still && "animate-spin", className)}
-    />
-  );
-}
-
 /** A queued task whose container is on its way: no longer waiting for room. */
-const STARTING = { label: "Starting", chip: STATUS.running.chip };
+const STARTING = { label: "In progress", chip: STATUS.running.chip };
 
 /**
  * The status as a tinted chip with its icon and word. `starting`: queued, but its
@@ -88,13 +59,16 @@ const STARTING = { label: "Starting", chip: STATUS.running.chip };
 export function StatusBadge({
   status,
   starting = false,
+  mine = true,
   className,
 }: {
   status: Status;
   starting?: boolean;
+  mine?: boolean;
   className?: string;
 }) {
   const shown = starting && status === "queued";
+  const Icon = STATUS[shown ? "running" : status].icon;
   const { label, chip } = shown ? STARTING : STATUS[status];
   return (
     <span
@@ -105,8 +79,8 @@ export function StatusBadge({
         className,
       )}
     >
-      <StatusIcon status={shown ? "running" : status} className="text-current" />
-      {label}
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      {status === "awaiting_input" && !mine ? "Waiting" : label}
     </span>
   );
 }

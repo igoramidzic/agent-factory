@@ -9,6 +9,7 @@ import {
   LoaderIcon,
   SquareIcon,
   Trash2Icon,
+  UserIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -43,6 +44,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { useNow } from "@/hooks/use-now";
+import { useTaskStep } from "@/hooks/use-runners";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { buildTimeline } from "@/lib/activity";
@@ -124,6 +126,7 @@ export function TaskPage() {
   const now = useNow();
   const task = useTask(id);
   const feed = useTaskEvents(id);
+  const step = useTaskStep(task.data, feed.activity.step);
   const items = useMemo(() => buildTimeline(feed.events), [feed.events]);
   const [message, setMessage] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -212,9 +215,15 @@ export function TaskPage() {
         </Button>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="grid min-w-0 gap-2">
-            <h1 className="text-xl leading-snug font-semibold tracking-tight">{data.title}</h1>
+            <h1 className="text-xl leading-snug font-semibold tracking-tight wrap-anywhere">
+              {data.title}
+            </h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <StatusBadge status={data.status} starting={isStarting(data, feed.activity.step)} />
+              <StatusBadge
+                mine={mine}
+                status={data.status}
+                starting={feed.loading || isStarting(data, step)}
+              />
               {target && <span>{target}</span>}
               {!mine && <span>Asked by {requester}</span>}
               {elapsed !== null && (
@@ -301,9 +310,9 @@ export function TaskPage() {
       </Dialog>
 
       <div className="grid max-w-xl gap-2">
-        <Pipeline task={data} step={feed.loading ? undefined : feed.activity.step} />
+        <Pipeline task={data} step={step} />
         {!feed.loading && (data.status === "queued" || working) && (
-          <p className="text-xs text-muted-foreground">{nowDoing(data, feed.activity.step)}</p>
+          <p className="text-xs text-muted-foreground">{nowDoing(data, step)}</p>
         )}
       </div>
 
@@ -339,6 +348,13 @@ export function TaskPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="px-0">
+            <section className="grid gap-1.5 border-b bg-muted/30 px-4 py-3">
+              <h2 className="flex items-center gap-1.5 text-xs font-medium">
+                <UserIcon className="size-3.5" /> Request
+                {!mine && <span className="text-muted-foreground">from {requester}</span>}
+              </h2>
+              <Request key={data.id} text={data.prompt} />
+            </section>
             {feed.error && (
               <Alert variant="destructive" className="m-4 w-auto">
                 <AlertDescription>{feed.error}</AlertDescription>
@@ -403,11 +419,7 @@ export function TaskPage() {
           )}
         </Card>
 
-        <Card className="lg:sticky lg:top-[calc(3rem+1.5rem)]">
-          <SideSection title="Request">
-            <Request text={data.prompt} />
-          </SideSection>
-          <Separator />
+        <Card className="lg:sticky lg:top-[calc(3rem+1.5rem)] lg:max-h-[calc(100svh-6rem)] lg:overflow-y-auto">
           <SideSection title="Agents">
             <AgentRoster activity={feed.activity} working={working} />
           </SideSection>
@@ -442,14 +454,6 @@ export function TaskPage() {
                 <Fact label="Result">{result.kind === "patch" ? "Patch only" : "No changes"}</Fact>
               )}
             </dl>
-            {(result?.kind === "patch" || result?.kind === "no_changes") && (
-              <p className="text-xs text-muted-foreground">{result.reason}</p>
-            )}
-            {result?.kind === "branch" && !result.url && (
-              <p className="text-xs text-muted-foreground">
-                Pushed to the remote. Open a merge request for it there when you are ready.
-              </p>
-            )}
           </SideSection>
         </Card>
       </div>

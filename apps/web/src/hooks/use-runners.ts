@@ -1,5 +1,5 @@
 import { ApiError } from "@af/client/browser";
-import type { RunnerDto } from "@af/core/api-contract";
+import type { RunnerDto, TaskDto } from "@af/core/api-contract";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 
@@ -27,6 +27,18 @@ export function useRunners() {
 /** Up, or on its way. */
 export const isUp = (runner: RunnerDto): boolean =>
   runner.state === "running" || runner.state === "starting";
+
+/** The runner can be visible before the task's startup event arrives. */
+export function useTaskStep(task: TaskDto | undefined, step: string | undefined) {
+  const runners = useRunners().data?.runners;
+  if (
+    task?.status === "queued" &&
+    runners?.some((runner) => runner.task?.id === task.id && isUp(runner))
+  ) {
+    return "container";
+  }
+  return step;
+}
 
 /** One runner and its CPU and memory over time, kept fresh while it is up. */
 export function useRunner(id: string) {

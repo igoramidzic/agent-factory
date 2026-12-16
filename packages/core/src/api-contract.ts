@@ -93,8 +93,8 @@ export const taskDetailSchema = taskSchema.extend({
 export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 
 export const listTasksQuerySchema = z.object({
-  /** `everyone`: other people's too, where the server shows them (`seesAllTasks`). */
-  scope: z.enum(["mine", "everyone"]).default("mine"),
+  /** Shared views include or exclude the viewer's tasks only where `seesAllTasks` is enabled. */
+  scope: z.enum(["mine", "everyone", "others"]).default("mine"),
   status: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
@@ -436,7 +436,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   GET  /me                      -> MeResponse
  *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
  *   POST /tasks                   -> TaskDetailDto (201)  body: CreateTaskRequest
- *   GET  /tasks                   -> ListTasksResponse    query: status (comma list), limit, before
+ *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, before
  *   GET  /tasks/:id               -> TaskDetailDto
  *   GET  /tasks/:id/events        -> EventsResponse       query: after, limit
  *   GET  /tasks/:id/events/stream -> text/event-stream    query: after; honours Last-Event-ID.

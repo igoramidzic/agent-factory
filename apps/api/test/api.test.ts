@@ -231,6 +231,9 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       ];
       const task = await owner.createTask({ prompt: "Seen by all" });
       expect(task).toMatchObject({ mine: true });
+      expect(
+        (await owner.listTasks({ scope: "others" })).tasks.map((entry) => entry.id),
+      ).not.toContain(task.id);
       const name = (await owner.me()).user.displayName;
       await db.store.runnerStarted("seen-by-all", task.id);
 
@@ -241,9 +244,10 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
           requester: { displayName: name },
         });
         expect((await person.listEvents(task.id)).events.length).toBeGreaterThan(0);
-        const ids = async (scope?: "everyone") =>
+        const ids = async (scope?: "everyone" | "others") =>
           (await person.listTasks({ scope })).tasks.map((entry) => entry.id);
         expect(await ids("everyone")).toContain(task.id);
+        expect(await ids("others")).toContain(task.id);
         expect(await ids()).not.toContain(task.id);
         expect((await person.listRunners()).runners[0]).toMatchObject({
           task: { id: task.id, mine: false },
@@ -259,6 +263,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
       // Switched off, asking for everyone's still gives one's own.
       expect((await eve.listTasks({ scope: "everyone" })).tasks).toEqual([]);
+      expect((await eve.listTasks({ scope: "others" })).tasks).toEqual([]);
+      expect((await ada.listTasks({ scope: "others" })).tasks).toEqual([]);
       expect(await eve.me()).toMatchObject({ seesAllTasks: false });
       await owner.deleteTask(task.id);
     } finally {

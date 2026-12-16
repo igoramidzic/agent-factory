@@ -50,8 +50,8 @@ export interface StreamTuning {
 }
 
 export interface ListTasksOptions {
-  /** `everyone`: other people's tasks too, where the server shows them. Default: `mine`. */
-  scope?: "mine" | "everyone" | undefined;
+  /** In shared views, `everyone` includes the viewer and `others` excludes them. */
+  scope?: "mine" | "everyone" | "others" | undefined;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;

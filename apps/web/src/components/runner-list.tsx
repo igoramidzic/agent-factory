@@ -1,8 +1,9 @@
 import type { RunnerDto, RunnersResponse } from "@af/core/api-contract";
-import { ContainerIcon, OctagonXIcon } from "lucide-react";
+import { OctagonXIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
+import { ContainerLink } from "@/components/container-link";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -190,27 +191,10 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
         <TableBody>
           {runners.map((runner) => (
             <TableRow key={runner.id}>
-              <TableCell className="max-w-40 pl-4">
-                <div className="flex items-center gap-2">
-                  <ContainerIcon
-                    className={cn(
-                      "size-3.5 shrink-0",
-                      runner.state === "running" ? "text-positive" : "text-muted-foreground",
-                    )}
-                  />
-                  <div className="grid min-w-0">
-                    <Link
-                      to={`/containers/${encodeURIComponent(runner.id)}`}
-                      className="truncate font-mono text-xs hover:underline"
-                      title={runner.id}
-                    >
-                      {runner.id}
-                    </Link>
-                    <span className="text-[0.6875rem] text-muted-foreground">{runner.state}</span>
-                  </div>
-                </div>
+              <TableCell className="w-0 pl-4">
+                <ContainerLink id={runner.id} status={runner.state} />
               </TableCell>
-              <TableCell className="max-w-64">
+              <TableCell className="w-full max-w-0">
                 <Work runner={runner} />
                 {runner.memUsedMb !== null && (
                   <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums sm:hidden">
@@ -233,10 +217,11 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
                   <Button
                     variant="outline"
                     size="xs"
+                    aria-label="Stop container"
                     disabled={stop.isPending && stop.variables === runner.task.id}
                     onClick={() => setTarget(runner.task)}
                   >
-                    <OctagonXIcon data-icon="inline-start" /> Stop
+                    <OctagonXIcon /> <span className="hidden sm:inline">Stop</span>
                   </Button>
                 )}
               </TableCell>
@@ -309,9 +294,10 @@ export function EndedRunners({
                     `${runner.task.requester?.displayName ?? "Someone"} · `}
                   <Link
                     to={`/containers/${encodeURIComponent(runner.id)}`}
+                    title={runner.id}
                     className="hover:text-foreground hover:underline"
                   >
-                    {runner.id}
+                    Container details
                   </Link>
                 </span>
               </div>

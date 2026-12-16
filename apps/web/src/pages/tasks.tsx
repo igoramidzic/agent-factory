@@ -1,96 +1,179 @@
-import type { TaskDto } from "@af/core/api-contract";
-import { GitBranchIcon, GitPullRequestIcon, ListIcon, SearchIcon } from "lucide-react";
-import { startTransition, useCallback, useMemo, useOptimistic } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ListChecksIcon,
+  SearchIcon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react";
+import { startTransition, useCallback, useMemo, useOptimistic, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
-import { StatusBadge } from "@/components/status-badge";
+import { STATUS } from "@/components/status-badge";
+import { TaskRow } from "@/components/task-row";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNow } from "@/hooks/use-now";
 import { useNeedsYouCount } from "@/hooks/use-task-notifications";
-import { ACTIVE_STATUSES, useAllTasks } from "@/hooks/use-tasks";
-import { errorMessage, formatAge, taskTarget } from "@/lib/format";
-import { needsYou } from "@/lib/notify";
+import { useAllTasks } from "@/hooks/use-tasks";
+import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { cn } from "@/lib/utils";
+import { ACTIVE_STATUSES, taskList } from "@/lib/task-list";
 
-const FILTERS: Record<string, { label: string; statuses: readonly string[] }> = {
-  all: { label: "All", statuses: [] },
-  active: { label: "Active", statuses: ACTIVE_STATUSES },
-  input: { label: "Needs you", statuses: ["awaiting_input"] },
-  completed: { label: "Done", statuses: ["completed"] },
-  failed: { label: "Failed", statuses: ["failed", "cancelled"] },
+const FILTERS = {
+  all: {
+    label: "All",
+    icon: ListChecksIcon,
+    statuses: ["completed", "failed", "cancelled"],
+    empty: "No tasks yet",
+  },
+  active: {
+    label: "Active",
+    icon: STATUS.running.icon,
+    statuses: ACTIVE_STATUSES,
+    empty: "No active tasks",
+  },
+  input: {
+    label: "Needs you",
+    icon: STATUS.awaiting_input.icon,
+    statuses: ["awaiting_input"],
+    empty: "Nothing needs your input",
+  },
+  completed: {
+    label: "Done",
+    icon: STATUS.completed.icon,
+    statuses: ["completed"],
+    empty: "No completed tasks",
+  },
+  failed: {
+    label: "Failed",
+    icon: STATUS.failed.icon,
+    statuses: ["failed", "cancelled"],
+    empty: "No failed or cancelled tasks",
+  },
 };
+type Filter = keyof typeof FILTERS;
+const PREVIEW = 5;
 
-function Result({ task }: { task: TaskDto }) {
-  const result = task.result;
-  if (result?.kind === "pull_request") {
-    return (
-      <a
-        href={result.url}
-        target="_blank"
-        rel="noreferrer"
-        onClick={(event) => event.stopPropagation()}
-        className="inline-flex items-center gap-1 font-medium hover:underline"
-      >
-        <GitPullRequestIcon className="size-3.5" />#{result.number}
-        {result.draft && <span className="font-normal text-muted-foreground">draft</span>}
-      </a>
-    );
-  }
-  if (result?.kind === "branch") {
-    const label = (
-      <>
-        <GitBranchIcon className="size-3.5 shrink-0" />
-        <span className="max-w-48 truncate font-mono text-xs">{result.branch}</span>
-      </>
-    );
-    return result.url ? (
-      <a
-        href={result.url}
-        target="_blank"
-        rel="noreferrer"
-        title="Open a merge request for this branch"
-        onClick={(event) => event.stopPropagation()}
-        className="inline-flex items-center gap-1 hover:underline"
-      >
-        {label}
-      </a>
-    ) : (
-      <span className="inline-flex items-center gap-1">{label}</span>
-    );
-  }
-  if (result?.kind === "patch") return <span className="text-muted-foreground">Patch</span>;
-  if (result?.kind === "no_changes")
-    return <span className="text-muted-foreground">No changes</span>;
-  return null;
+function TaskGroup({
+  scope,
+  filter,
+  search,
+  grouped,
+}: {
+  scope: "mine" | "others";
+  filter: Filter;
+  search: string;
+  grouped: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const now = useNow(10_000);
+  // Fetch active tasks separately so even an old task waiting for an answer stays visible.
+  const all = filter === "all";
+  const active = useAllTasks(ACTIVE_STATUSES, scope, all);
+  const list = useAllTasks(FILTERS[filter].statuses, scope);
+  const activeData = all ? active.data : undefined;
+  const tasks = useMemo(
+    () =>
+      taskList(
+        [...(activeData?.pages ?? []), ...(list.data?.pages ?? [])].flatMap((page) => page.tasks),
+        search,
+      ),
+    [activeData, list.data, search],
+  );
+  const next = all && active.hasNextPage ? active : list;
+  const { fetchNextPage } = next;
+  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const loading = list.isPending || (all && active.isPending);
+  const error = list.error ?? (all ? active.error : null);
+  const searching = Boolean(search.trim());
+  const canExpand = !searching && tasks.length > PREVIEW;
+  const visible = canExpand && !expanded ? tasks.slice(0, PREVIEW) : tasks;
+  const mine = scope === "mine";
+  const OwnerIcon = mine ? UserIcon : UsersIcon;
+  const EmptyIcon = searching ? SearchIcon : FILTERS[filter].icon;
+  const empty = searching ? "No matches" : FILTERS[filter].empty;
+
+  return (
+    <section className="grid min-w-0 gap-2.5" aria-labelledby={grouped ? scope : undefined}>
+      {grouped && (
+        <h2 id={scope} className="flex items-center gap-2 text-sm font-medium">
+          <OwnerIcon className="size-4 text-muted-foreground" /> {mine ? "Mine" : "Everyone else"}
+        </h2>
+      )}
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>{errorMessage(error)}</AlertDescription>
+        </Alert>
+      )}
+      {loading ? (
+        <Skeleton role="status" aria-label="Loading tasks" className="h-20" />
+      ) : visible.length ? (
+        <Card className="gap-0 py-0">
+          <ul id={`${scope}-tasks`} className="divide-y">
+            {visible.map((task) => (
+              <TaskRow key={task.id} task={task} now={now} />
+            ))}
+          </ul>
+          {canExpand && (
+            <Button
+              variant="ghost"
+              className="h-10 border-t-border text-muted-foreground"
+              aria-controls={`${scope}-tasks`}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
+              {expanded ? "Show less" : "Show more"}
+            </Button>
+          )}
+        </Card>
+      ) : (
+        !error &&
+        (next.hasNextPage ? (
+          <p role="status" className="text-xs text-muted-foreground">
+            Searching…
+          </p>
+        ) : grouped ? (
+          <p className="text-xs text-muted-foreground">{empty}</p>
+        ) : (
+          <Card>
+            <Empty className="py-10">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <EmptyIcon />
+                </EmptyMedia>
+                <EmptyTitle>{empty}</EmptyTitle>
+              </EmptyHeader>
+            </Empty>
+          </Card>
+        ))
+      )}
+      {!error && (expanded || searching) && (
+        <LoadMore more={next.hasNextPage} loading={next.isFetchingNextPage} onLoad={loadMore} />
+      )}
+    </section>
+  );
 }
 
 export function TasksPage() {
   const [params, setParams] = useSearchParams();
   const requestedFilter = params.get("filter") ?? "all";
-  const filter = Object.hasOwn(FILTERS, requestedFilter) ? requestedFilter : "all";
-  const scope = params.get("scope") === "mine" ? "mine" : "everyone";
-  // Keep the controlled input synchronous while the router transitions.
+  const filter = Object.hasOwn(FILTERS, requestedFilter) ? (requestedFilter as Filter) : "all";
   const [search, setSearch] = useOptimistic(params.get("q") ?? "");
   const { seesAllTasks } = useSession();
+  const needsYouCount = useNeedsYouCount();
+  const grouped = seesAllTasks && filter !== "input";
+  const mineOnly = params.get("scope") === "mine";
 
   function updateParam(key: "filter" | "scope" | "q", value: string) {
-    // Focus and click can both activate a tab before React commits the navigation.
     const next = new URLSearchParams(window.location.search);
     if ((next.get(key) ?? "") === value) return;
     if (value) next.set(key, value);
@@ -98,164 +181,75 @@ export function TasksPage() {
     setParams(next, { replace: key === "q" });
   }
 
-  // What needs "you" is only ever one's own.
-  const query = useAllTasks(FILTERS[filter]!.statuses, filter === "input" ? "mine" : scope);
-  const navigate = useNavigate();
-  const now = useNow(10_000);
-  const { fetchNextPage } = query;
-  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
-  const needsYouCount = useNeedsYouCount();
-
-  const tasks = useMemo(() => {
-    // Pages are cut by creation time, so a task on the boundary can come twice.
-    const seen = new Set<string>();
-    const loaded = (query.data?.pages ?? [])
-      .flatMap((page) => page.tasks)
-      .filter((task) => {
-        if (seen.has(task.id)) return false;
-        seen.add(task.id);
-        return true;
-      });
-    const needle = search.trim().toLowerCase();
-    if (!needle) return loaded;
-    return loaded.filter((task) =>
-      [
-        task.title,
-        task.prompt,
-        task.repo,
-        task.tla,
-        task.repoSlug,
-        task.id,
-        task.requester?.displayName,
-      ].some((field) => field?.toLowerCase().includes(needle)),
-    );
-  }, [query.data, search]);
-
-  // Nothing until the first tasks are in: then the page fades in whole.
-  if (query.isPending) return null;
-
   return (
-    <Page>
+    <Page className="grid-cols-1">
       <PageHeader
         title="Tasks"
+        className="sm:items-center"
         actions={
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            {seesAllTasks && (
-              <div role="group" aria-label="Whose tasks" className="flex shrink-0">
-                {(["everyone", "mine"] as const).map((value) => (
-                  <Button
-                    key={value}
-                    size="sm"
-                    variant={scope === value ? "default" : "outline"}
-                    aria-pressed={scope === value}
-                    onClick={() => updateParam("scope", value === "everyone" ? "" : value)}
-                  >
-                    {value === "everyone" ? "Everyone" : "Mine"}
-                  </Button>
-                ))}
-              </div>
-            )}
-            <div className="relative w-full sm:w-56">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                aria-label="Search tasks"
-                placeholder="Search…"
-                className="pl-8"
-                value={search}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  startTransition(() => {
-                    setSearch(value);
-                    updateParam("q", value);
-                  });
-                }}
-              />
-            </div>
+          <div className="relative w-full sm:w-64">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              aria-label="Search tasks"
+              placeholder="Search tasks…"
+              className="pl-8"
+              value={search}
+              onChange={(event) => {
+                const value = event.target.value;
+                startTransition(() => {
+                  setSearch(value);
+                  updateParam("q", value);
+                });
+              }}
+            />
           </div>
         }
       />
-
       <Tabs
         value={filter}
         onValueChange={(value) => updateParam("filter", value === "all" ? "" : value)}
         className="-mt-2"
       >
-        <TabsList variant="line" className="w-full justify-start border-b px-0">
-          {Object.entries(FILTERS).map(([key, { label }]) => (
-            <TabsTrigger key={key} value={key} className="flex-none px-2 first:pl-0">
+        <TabsList
+          aria-label="Filter tasks"
+          variant="line"
+          className="w-full justify-between gap-0 border-b px-0 sm:justify-start sm:gap-2"
+        >
+          {Object.entries(FILTERS).map(([key, { label, icon: Icon }]) => (
+            <TabsTrigger key={key} value={key} className="flex-none px-0 sm:px-2 sm:first:pl-0">
+              <Icon className="hidden sm:block" />
               {label}
               {key === "input" && <NeedsYouCount count={needsYouCount} />}
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
-
-      {query.error && (
-        <Alert variant="destructive">
-          <AlertDescription>{errorMessage(query.error)}</AlertDescription>
-        </Alert>
-      )}
-
-      {query.error && tasks.length === 0 ? null : tasks.length === 0 ? (
-        <Card>
-          <Empty className="py-12">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ListIcon />
-              </EmptyMedia>
-              <EmptyTitle>{search.trim() ? "No matches" : "No tasks yet"}</EmptyTitle>
-            </EmptyHeader>
-          </Empty>
-        </Card>
-      ) : (
-        <Card className="py-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="pl-4">Task</TableHead>
-                <TableHead className="w-32">Status</TableHead>
-                <TableHead className="hidden w-28 sm:table-cell">Result</TableHead>
-                <TableHead className="w-24 pr-4 text-right">Created</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {tasks.map((task) => (
-                <TableRow
-                  key={task.id}
-                  tabIndex={0}
-                  className={cn(
-                    "cursor-pointer",
-                    needsYou(task) && "bg-warning/10 shadow-[inset_3px_0_0_var(--warning)]",
-                  )}
-                  onClick={() => void navigate(`/tasks/${task.id}`)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void navigate(`/tasks/${task.id}`);
-                  }}
-                >
-                  <TableCell className="w-full max-w-0 py-2.5 pl-4">
-                    <span className="block truncate font-medium">{task.title}</span>
-                    <span className="block truncate text-muted-foreground">
-                      {!task.mine && `${task.requester?.displayName ?? "Someone"} · `}
-                      {taskTarget(task) ?? "—"}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={task.status} />
-                  </TableCell>
-                  <TableCell className="hidden sm:table-cell">
-                    <Result task={task} />
-                  </TableCell>
-                  <TableCell className="pr-4 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                    {formatAge(task.createdAt, now)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
-
-      <LoadMore more={query.hasNextPage} loading={query.isFetchingNextPage} onLoad={loadMore} />
+      <TaskGroup
+        key={`mine-${filter}`}
+        scope="mine"
+        filter={filter}
+        search={search}
+        grouped={grouped}
+      />
+      {grouped &&
+        (mineOnly ? (
+          <Button
+            variant="outline"
+            className="justify-self-start"
+            onClick={() => updateParam("scope", "")}
+          >
+            Show everyone else
+          </Button>
+        ) : (
+          <TaskGroup
+            key={`others-${filter}`}
+            scope="others"
+            filter={filter}
+            search={search}
+            grouped
+          />
+        ))}
     </Page>
   );
 }

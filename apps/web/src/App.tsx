@@ -18,9 +18,8 @@ import {
   type Session,
 } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
-import { ContainerPage } from "@/pages/container";
+import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
-import { FloorPage } from "@/pages/floor";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
@@ -102,12 +101,13 @@ function Signed({
       <BrowserRouter basename={API_BASE_URL || "/"}>
         <Routes>
           <Route element={<AppShell />}>
-            <Route index element={<FloorPage />} />
+            <Route index element={<Navigate to="/tasks" replace />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
+            <Route path="containers/local/:id" element={<SandboxPage />} />
             <Route path="containers/:id" element={<ContainerPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/tasks" replace />} />
           </Route>
         </Routes>
       </BrowserRouter>

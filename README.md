@@ -249,7 +249,7 @@ pnpm admin token revoke <email>
 
 **Disconnect and reconnect.** No client holds task state. Kill the terminal, open another one, and `af list` shows every task you own with its status; `af status <id>` shows a pending question; `af watch <id>` replays the recent history and resumes the live stream, and `af resume <id>` does the same and lets you keep talking. The stream is resumable by event sequence number (`?after=` or `Last-Event-ID`).
 
-**Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist. With `AF_TASKS_VISIBLE_TO=everyone`, everyone signed in can look at every task and container, including the code in a task's activity, whatever repositories they may use themselves. Only the person who asked for a task can answer, steer, cancel or delete it (others get 403), admins included. `GET /v1/tasks?scope=everyone` lists them all; without `scope` it is one's own.
+**Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist. With `AF_TASKS_VISIBLE_TO=everyone`, everyone signed in can look at every task and container, including the code in a task's activity, whatever repositories they may use themselves. Only the person who asked for a task can answer, steer, cancel or delete it (others get 403), admins included. `GET /v1/tasks?scope=everyone` lists them all. `scope=others` lists only other people’s tasks and returns an empty list when sharing is off. Without `scope` the API returns only your own tasks.
 
 ## Using it from another agent (MCP)
 
@@ -335,7 +335,9 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-`apps/web` shows what the CLI shows, in a browser: an **Agents** page with every task in progress (its stage, which of the resolver, author and reviewer is on it, the tool call it is running, the sandbox's CPU and memory), a **Tasks** page with all your tasks, and a page per task with its full history as it happens, where you answer its questions, steer it, cancel or delete it. Where the sandboxes are containers on the API's own machine (a local factory), a **Containers** page lists them with their task, CPU and memory, and a Kill button removes one and cancels its task; elsewhere the page is not shown. It is one more thin client of the public API: it uses `@af/client` and adds no routes.
+The web app opens on **Tasks**. It shows live progress, requests for input and recent results. When sharing is enabled, your tasks appear above everyone else’s. Each list expands independently. Open a task to read its request and activity, answer questions, steer it, cancel it or delete it. Your profile menu contains **Notifications** and **Theme**.
+
+Where containers are available, open one from **Containers** or a task’s sidebar to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
 
 **Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured (`AF_GITLAB_OAUTH_CLIENT_ID`), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created, unless `AF_TASKS_VISIBLE_TO=everyone`. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 

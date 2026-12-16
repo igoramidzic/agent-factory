@@ -408,9 +408,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             throw new HttpError(400, "invalid_request", "before: expected an ISO 8601 timestamp.");
           }
         }
+        if (query.scope === "others" && !options.tasksVisibleToEveryone) return { tasks: [] };
         const tasks = await store.listTasksForUser(principal.userId, {
           limit: query.limit,
-          everyone: query.scope === "everyone" && (options.tasksVisibleToEveryone ?? false),
+          scope: options.tasksVisibleToEveryone ? query.scope : "mine",
           ...(statuses && { statuses }),
           ...(before && { before }),
         });

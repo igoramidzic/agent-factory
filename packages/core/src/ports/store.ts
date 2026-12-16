@@ -110,8 +110,8 @@ export interface NewTask {
 }
 
 export interface TaskListFilter {
-  /** Everyone's tasks, not only this user's. */
-  everyone?: boolean;
+  /** Defaults to this user's tasks. The caller authorizes shared views. */
+  scope?: "mine" | "everyone" | "others";
   statuses?: TaskStatus[];
   limit: number;
   /** Return tasks created strictly before this instant (keyset pagination). */

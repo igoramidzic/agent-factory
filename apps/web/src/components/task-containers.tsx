@@ -54,7 +54,7 @@ export function TaskContainers({
       </ul>,
     );
   }
-  if (sandbox) return children(<SandboxRow sandbox={sandbox} />);
+  if (sandbox) return children(<SandboxRow sandbox={sandbox} now={now} />);
   return null;
 }
 
@@ -125,19 +125,30 @@ function RunnerRow({
   );
 }
 
-function SandboxRow({ sandbox }: { sandbox: SandboxDto }) {
+function SandboxRow({ sandbox, now }: { sandbox: SandboxDto; now: number }) {
+  const running = sandbox.status === "running";
+  const figures = usage(sandbox.cpuPercent, sandbox.memUsedMb);
   return (
-    <div className="grid gap-0.5 text-xs">
+    <Link
+      to={`/containers/local/${encodeURIComponent(sandbox.id)}`}
+      title={sandbox.id}
+      className="group -mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2 py-1.5 text-xs transition-colors hover:bg-muted/60"
+    >
       <span className="flex items-center gap-2">
-        <Dot state={sandbox.status === "running" ? "running" : "other"} />
-        <span className="font-medium capitalize">{sandbox.status}</span>
-        <span className="ml-auto truncate font-mono text-muted-foreground">{sandbox.id}</span>
+        <Dot state={running ? "running" : "other"} />
+        <span className="shrink-0 font-medium capitalize">{sandbox.status}</span>
+        {running && sandbox.createdAt && (
+          <span className="ml-auto font-mono text-muted-foreground tabular-nums">
+            {formatDuration(now - Date.parse(sandbox.createdAt))}
+          </span>
+        )}
       </span>
-      {sandbox.status === "running" && (
+      <ChevronRightIcon className="row-span-2 size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+      {running && figures && (
         <span className="pl-3.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-          {usage(sandbox.cpuPercent, sandbox.memUsedMb) || "–"}
+          {figures}
         </span>
       )}
-    </div>
+    </Link>
   );
 }

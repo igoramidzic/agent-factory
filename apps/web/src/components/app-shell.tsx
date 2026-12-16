@@ -1,5 +1,4 @@
 import {
-  BotIcon,
   ContainerIcon,
   FlowerIcon,
   ListIcon,
@@ -25,12 +24,16 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuPortal,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useContainersAvailable } from "@/hooks/use-sandboxes";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
-import { isDarkTheme } from "@/lib/theme";
+import { THEMES } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -39,10 +42,7 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const NAV: NavItem[] = [
-  { to: "/", label: "Agents", icon: BotIcon },
-  { to: "/tasks", label: "Tasks", icon: ListIcon },
-];
+const TASKS: NavItem = { to: "/tasks", label: "Tasks", icon: ListIcon };
 /**
  * Shown where there are containers to see: a local factory's sandboxes, or the jobs a
  * deployed one starts for its tasks.
@@ -63,43 +63,41 @@ function initials(name: string): string {
   return letters.toUpperCase();
 }
 
+const THEME_ICONS = {
+  light: SunIcon,
+  dark: MoonIcon,
+  midnight: MoonStarIcon,
+  pink: FlowerIcon,
+  system: MonitorIcon,
+};
+
 function ThemeMenu() {
-  const { theme, resolvedTheme, setTheme } = useTheme();
+  const { theme = "system", setTheme } = useTheme();
+  const Icon = THEME_ICONS[theme as keyof typeof THEME_ICONS] ?? MonitorIcon;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Theme" className="text-muted-foreground">
-          {resolvedTheme === "midnight" ? (
-            <MoonStarIcon />
-          ) : resolvedTheme === "pink" ? (
-            <FlowerIcon />
-          ) : isDarkTheme(resolvedTheme) ? (
-            <MoonIcon />
-          ) : (
-            <SunIcon />
-          )}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-36">
-        <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>
-          <DropdownMenuRadioItem value="light">
-            <SunIcon /> Light
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="dark">
-            <MoonIcon /> Dark
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="midnight">
-            <MoonStarIcon /> Midnight
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="pink">
-            <FlowerIcon /> Pink
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="system">
-            <MonitorIcon /> System
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-0">
+        <Icon /> Theme
+        <span className="ml-auto text-muted-foreground capitalize">{theme}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuPortal>
+        <DropdownMenuSubContent
+          className="w-40 max-sm:w-60 max-sm:data-[side=left]:translate-x-full max-sm:data-[side=right]:-translate-x-full max-sm:translate-y-9"
+          collisionPadding={8}
+        >
+          <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
+            {([...THEMES, "system"] as const).map((value) => {
+              const ThemeIcon = THEME_ICONS[value];
+              return (
+                <DropdownMenuRadioItem key={value} value={value} className="capitalize">
+                  <ThemeIcon /> {value}
+                </DropdownMenuRadioItem>
+              );
+            })}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuSubContent>
+      </DropdownMenuPortal>
+    </DropdownMenuSub>
   );
 }
 
@@ -119,6 +117,9 @@ function UserMenu() {
           <span className="truncate font-medium text-foreground">{user.displayName}</span>
           <span className="truncate font-normal">{user.email}</span>
         </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <NotificationsMenu />
+        <ThemeMenu />
         {signOut ? <DropdownMenuSeparator /> : null}
         {signOut && (
           <DropdownMenuItem onSelect={signOut}>
@@ -133,12 +134,12 @@ function UserMenu() {
 export function AppShell() {
   const containers = useContainersAvailable();
   const needsYou = useTaskNotifications();
-  const nav = [...NAV.slice(0, 2), ...(containers ? [CONTAINERS] : []), ...NAV.slice(2)];
+  const nav = containers ? [TASKS, CONTAINERS] : [TASKS];
   return (
     <div className="flex min-h-svh w-full min-w-0 flex-col bg-background">
       <header className="sticky top-0 z-20 h-[calc(3rem+env(safe-area-inset-top))] shrink-0 border-b bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/75">
         <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
-          <Link to="/" aria-label="Agent Factory" className="mr-1 flex shrink-0 items-center">
+          <Link to="/tasks" aria-label="Agent Factory" className="mr-1 flex shrink-0 items-center">
             <BrandMark />
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
@@ -146,9 +147,10 @@ export function AppShell() {
               <NavLink
                 key={to}
                 to={to}
-                end={to === "/"}
                 aria-label={
-                  to === "/tasks" && needsYou > 0 ? `${label}, ${needsYou} need you` : label
+                  to === "/tasks" && needsYou > 0
+                    ? `${label}, ${needsYou} need${needsYou === 1 ? "s" : ""} you`
+                    : label
                 }
               >
                 {({ isActive }) => (
@@ -165,8 +167,6 @@ export function AppShell() {
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             <NewTaskDialog />
-            <NotificationsMenu />
-            <ThemeMenu />
             <UserMenu />
           </div>
         </div>

@@ -141,7 +141,7 @@ function sandboxStats(p: Payload): SandboxStats | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Activity: the summary a card on the floor shows
+// Activity: the live summary in each active task row
 // ---------------------------------------------------------------------------
 
 export interface Activity {
@@ -407,14 +407,21 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         if (text) items.push({ ...base, kind: "log", text });
         break;
       }
-      case "task.completed":
+      case "task.completed": {
+        const summary = str(p, "summary", "message", "reason");
+        // A no-changes reason often repeats the reply. A patch reason can explain why it wasn't published.
+        const reason = isRecord(p["result"]) ? str(p["result"], "reason") : undefined;
         items.push({
           ...base,
           kind: "outcome",
           outcome: "completed",
-          text: str(p, "summary", "message", "reason"),
+          text:
+            summary && reason && summary.trim() !== reason.trim()
+              ? `${summary}\n\n${reason}`
+              : (summary ?? reason),
         });
         break;
+      }
       case "task.failed":
         items.push({
           ...base,

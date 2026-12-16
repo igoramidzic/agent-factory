@@ -92,6 +92,23 @@ describe("summarize", () => {
 });
 
 describe("buildTimeline", () => {
+  it("shows a completion reason once and keeps a separate patch explanation", () => {
+    const summary = "**Done**";
+    const items = buildTimeline([
+      event("task.completed", { summary, result: { kind: "no_changes", reason: summary } }),
+      event("task.completed", {
+        summary,
+        result: { kind: "patch", reason: "Read-only repository." },
+      }),
+      event("task.completed", { result: { kind: "no_changes", reason: "Nothing to do." } }),
+    ]);
+    expect(items).toMatchObject([
+      { kind: "outcome", text: summary },
+      { kind: "outcome", text: "**Done**\n\nRead-only repository." },
+      { kind: "outcome", text: "Nothing to do." },
+    ]);
+  });
+
   it("attaches each result to the oldest open call of that tool", () => {
     const items = buildTimeline([
       event("agent.tool", { role: "author", tool: "bash", summary: "first" }),
