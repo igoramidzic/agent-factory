@@ -35,6 +35,29 @@ describe("requests", () => {
     await client.listEvents(ID, { after: 7 });
     expect(server.requests[0]?.path).toBe(`/v1/tasks/${ID}/events?after=7`);
   });
+
+  it("accepts self-hosted GitLab suggestion links and rejects non-HTTP protocols", async () => {
+    const suggestion = {
+      repoId: ID,
+      project: "pay/ledger",
+      number: 2,
+      title: "Retry card payments",
+      url: "http://127.0.0.1:8080/pay/ledger/-/merge_requests/2#note_7",
+      author: "sam",
+      noteId: 7,
+      excerpt: "Please cap retries at two.",
+      count: 1,
+      followUpId: null,
+    };
+    const response = { suggestions: [suggestion] };
+    server = await startServer((_req, res) => json(res, 200, response));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.listSuggestions()).resolves.toEqual(response);
+    suggestion.url = "https://gitlab/pay/ledger/-/merge_requests/2#note_7";
+    await expect(client.listSuggestions()).resolves.toEqual(response);
+    suggestion.url = "file:///pay/ledger";
+    await expect(client.listSuggestions()).rejects.toMatchObject({ code: "invalid_response" });
+  });
 });
 
 describe("sendMessage", () => {

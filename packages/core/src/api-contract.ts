@@ -118,8 +118,8 @@ export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema
 export const suggestionSchema = startSuggestionRequestSchema.extend({
   project: z.string(),
   title: z.string(),
-  /** Link to the most recent unanswered comment. */
-  url: z.httpUrl(),
+  /** A self-hosted GitLab may use an IP address or a single-label hostname. */
+  url: z.url({ protocol: /^https?$/ }),
   author: z.string(),
   excerpt: z.string(),
   count: z.number().int().positive(),
