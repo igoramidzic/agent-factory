@@ -143,14 +143,13 @@ function sandboxStats(p: Payload): SandboxStats | undefined {
   };
 }
 
-type Stage = "start" | "setup" | "implement" | "review" | "publish";
+type Stage = "setup" | "implement" | "review" | "publish";
 export interface StageTiming {
   stage: Stage;
   durations: Partial<Record<Stage, number>>;
 }
 
 function stageForStep(step: string): Stage | undefined {
-  if (step === "container") return "start";
   if (SETUP_STEPS.has(step)) return "setup";
   if (step === "verify") return "implement";
   if (step === "implement" || step === "review" || step === "publish") return step;
@@ -164,7 +163,8 @@ export function stageTiming(
   now: number,
 ): StageTiming {
   let durations: StageTiming["durations"] = {};
-  let stage: Stage = "start";
+  let stage: Stage = "setup";
+  let claimed = false;
   let since = Date.parse(task.createdAt);
   let clock: "running" | "paused" | "finished" = "running";
   const add = (at: number) => {
@@ -184,11 +184,13 @@ export function stageTiming(
       else add(at);
       since = at;
       clock = "running";
-      stage = "start";
+      stage = "setup";
+      claimed = false;
     } else if (type === "input.answered") {
       since = at;
       clock = "running";
-      stage = "start";
+      stage = "setup";
+      claimed = false;
     } else if (type === "input.requested") {
       add(at);
       clock = "paused";
@@ -196,20 +198,21 @@ export function stageTiming(
       add(at);
       clock = "finished";
     } else if (type === "step.started") {
-      const next = stageForStep(str(payload, "step", "name") ?? "");
+      const step = str(payload, "step", "name") ?? "";
+      const next = stageForStep(step);
       if (next) {
         add(at);
         stage = next;
+        claimed = step !== "container";
       }
-    } else if (type === "task.status" && payload["status"] === "running" && stage === "start") {
-      add(at);
-      stage = "setup";
+    } else if (type === "task.status" && payload["status"] === "running") {
+      claimed = true;
     }
   }
 
   // Older histories can lack the initial claim or the final event.
   if (
-    stage === "start" &&
+    !claimed &&
     task.startedAt &&
     Date.parse(task.startedAt) >= since &&
     task.status !== "queued"

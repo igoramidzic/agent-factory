@@ -199,8 +199,8 @@ describe("stageTiming", () => {
   it("grows the active segment from queue through setup, checks and repeated reviews", () => {
     const events = [step(1, "container")];
     expect(stageTiming({ ...task, status: "queued", startedAt: null }, events, 3000)).toEqual({
-      stage: "start",
-      durations: { start: 3000 },
+      stage: "setup",
+      durations: { setup: 3000 },
     });
     events.push(
       timed(4, "task.status", { status: "running" }),
@@ -215,7 +215,7 @@ describe("stageTiming", () => {
     );
     expect(stageTiming(task, events, 40000)).toEqual({
       stage: "review",
-      durations: { start: 4000, setup: 6000, implement: 19000, review: 11000 },
+      durations: { setup: 10000, implement: 19000, review: 11000 },
     });
     events.push(step(41, "publish"), timed(45, "task.completed"));
     const done = stageTiming(
@@ -224,11 +224,18 @@ describe("stageTiming", () => {
       80000,
     );
     expect(done.durations).toEqual({
-      start: 4000,
-      setup: 6000,
+      setup: 10000,
       implement: 19000,
       review: 12000,
       publish: 4000,
+    });
+  });
+
+  it("keeps setup active after the container claims the task", () => {
+    const events = [step(1, "container"), timed(4, "task.status", { status: "running" })];
+    expect(stageTiming(task, events, 5000)).toEqual({
+      stage: "setup",
+      durations: { setup: 5000 },
     });
   });
 
@@ -239,8 +246,7 @@ describe("stageTiming", () => {
     ).toBe(4000);
     events.push(timed(100, "input.answered"), step(103, "workspace"), step(105, "implement"));
     expect(stageTiming(task, events, 106000).durations).toEqual({
-      start: 7000,
-      setup: 4000,
+      setup: 11000,
       implement: 5000,
     });
   });
@@ -254,8 +260,7 @@ describe("stageTiming", () => {
       timed(12, "task.failed"),
     ];
     expect(stageTiming({ ...task, status: "failed" }, events, 70000).durations).toEqual({
-      start: 4000,
-      setup: 5000,
+      setup: 9000,
       implement: 3000,
     });
     events.push(
@@ -264,15 +269,15 @@ describe("stageTiming", () => {
       step(91, "container"),
     );
     expect(stageTiming({ ...task, status: "queued", phase: "done" }, events, 93000)).toEqual({
-      stage: "start",
-      durations: { start: 3000 },
+      stage: "setup",
+      durations: { setup: 3000 },
     });
   });
 
   it("uses the task timestamps until a history arrives", () => {
     expect(stageTiming({ ...task, status: "cancelled", finishedAt: at(7) }, [], 20000)).toEqual({
       stage: "implement",
-      durations: { start: 4000, implement: 3000 },
+      durations: { setup: 4000, implement: 3000 },
     });
   });
 });

@@ -12,7 +12,6 @@ import { SETUP_STEPS } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
 const STAGES = [
-  { key: "start", label: "Start" },
   { key: "setup", label: "Set up" },
   { key: "implement", label: "Implement" },
   { key: "review", label: "Review" },
@@ -20,23 +19,19 @@ const STAGES = [
 ] as const;
 
 type StageState = "done" | "current" | "failed" | "cancelled" | "todo";
-type PipelineTask = Pick<TaskDto, "phase" | "status" | "startedAt">;
+type PipelineTask = Pick<TaskDto, "phase" | "status">;
 
-/**
- * Which stage the task is in. Start: waiting for a container and starting it, until
- * one takes the task. Set up: checking the repository, the sandbox, its dependencies.
- * `step`, from the task's events, tells set-up from writing within one phase.
- */
+/** The implement phase includes sandbox setup until the author starts writing. */
 function currentStage(task: PipelineTask, step: string | undefined): number {
   switch (task.phase) {
     case "resolve":
-      return task.startedAt === null ? 0 : 1;
+      return 0;
     case "implement":
-      return step !== undefined && SETUP_STEPS.has(step) ? 1 : 2;
+      return step !== undefined && SETUP_STEPS.has(step) ? 0 : 1;
     case "review":
-      return 3;
+      return 2;
     case "publish":
-      return 4;
+      return 3;
     case "done":
       return STAGES.length;
   }
@@ -67,7 +62,7 @@ export function Pipeline({
   const working = task.status === "running" || (task.status === "queued" && step === "container");
   const waiting = task.status === "awaiting_input";
   return (
-    <ol aria-label="Pipeline" className={cn("grid grid-cols-5 gap-0.5", className)}>
+    <ol aria-label="Pipeline" className={cn("grid grid-cols-4 gap-0.5", className)}>
       {STAGES.map((stage, index) => {
         const state = states[index]!;
         return (

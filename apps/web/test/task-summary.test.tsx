@@ -31,7 +31,7 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
       task={task}
       now={Date.parse(task.updatedAt)}
       step="implement"
-      timing={{ stage: "implement", durations: { start: 2000, setup: 4000, implement: 16000 } }}
+      timing={{ stage: "implement", durations: { setup: 6000, implement: 16000 } }}
       activity={{ agent: "author", toolCalls: 3 }}
       loading={loading}
       cancelling={cancelling}
@@ -128,11 +128,20 @@ it("marks just the current stage, including paused and stopped states", () => {
   expect(stopping).not.toContain("Working");
 });
 
+it("shows a single setup segment on both progress bars", () => {
+  const compact = renderToStaticMarkup(
+    <Pipeline task={{ status: "queued", phase: "resolve" }} step="container" />,
+  );
+  for (const html of [compact, render({})]) {
+    expect(html.match(/<li\b/g)).toHaveLength(4);
+    expect(html).toContain("Set up");
+  }
+  expect(render({})).toContain('title="6s"');
+});
+
 it("distinguishes cancelled stages from errors on both progress bars", () => {
   const compact = (status: "failed" | "cancelled") =>
-    renderToStaticMarkup(
-      <Pipeline task={{ status, phase: "implement", startedAt: "2026-12-01" }} />,
-    );
+    renderToStaticMarkup(<Pipeline task={{ status, phase: "implement" }} />);
   for (const html of [compact("cancelled"), render({ status: "cancelled" })]) {
     expect(html).toContain("(cancelled)");
     expect(html).not.toContain("negative");
