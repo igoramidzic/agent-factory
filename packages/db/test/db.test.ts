@@ -41,7 +41,27 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0006_runners",
       "0007_runner_samples",
       "0008_runner_history",
+      "0009_suggestion_dismissals",
     ]);
+  });
+
+  it("adds suggestion dismissals to a populated 0008 database", async () => {
+    const existing = await createTestDatabase();
+    try {
+      // 0009 only creates this table. Remove it and its migration record to restore 0008.
+      await existing.pool.query(
+        "DROP TABLE suggestion_dismissals; DELETE FROM schema_migrations WHERE version = '0009_suggestion_dismissals'",
+      );
+      const user = await seedUser(existing, "upgrade@example.com");
+      const task = await seedTask(existing, user.id);
+      expect(await migrate(existing.pool)).toEqual(["0009_suggestion_dismissals"]);
+      expect(await existing.store.getTaskForUser(task.id, user.id)).toEqual(task);
+      const note = { project: "acme/app", number: 1, noteId: 18 };
+      await existing.store.setSuggestionDismissed(user.id, { ...note, dismissed: true });
+      expect(await existing.store.dismissedSuggestions(user.id, [note.project])).toEqual([note]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("says how the database's schema differs from this code's, and changes nothing", async () => {
@@ -84,6 +104,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0006_runners",
         "0007_runner_samples",
         "0008_runner_history",
+        "0009_suggestion_dismissals",
       ]);
     } finally {
       await fresh.cleanup();

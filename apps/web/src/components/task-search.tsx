@@ -1,12 +1,11 @@
 import { SearchIcon } from "lucide-react";
 import { startTransition, useOptimistic } from "react";
-import { useMatch } from "react-router";
+import { useMatch, useSearchParams } from "react-router";
 import { Input } from "@/components/ui/input";
-import { useTaskListParams } from "@/hooks/use-task-list-params";
 
 export function TaskSearch() {
   const onTaskList = useMatch("/tasks");
-  const { params, updateParam } = useTaskListParams();
+  const [params, setParams] = useSearchParams();
   const [search, setSearch] = useOptimistic(params.get("q") ?? "");
   if (!onTaskList) return null;
 
@@ -23,7 +22,10 @@ export function TaskSearch() {
           const value = event.target.value;
           startTransition(() => {
             setSearch(value);
-            updateParam("q", value);
+            const next = new URLSearchParams(params);
+            if (value) next.set("q", value);
+            else next.delete("q");
+            setParams(next, { replace: true });
           });
         }}
       />

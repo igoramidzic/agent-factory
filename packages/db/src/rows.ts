@@ -1,4 +1,5 @@
 import type {
+  DismissedSuggestion,
   InputAnswer,
   InputKind,
   InputOption,
@@ -15,6 +16,16 @@ import type {
   TlaSettings,
   User,
 } from "@af/core";
+
+export interface DismissedSuggestionRow {
+  project: string;
+  mr_number: string;
+  note_id: string;
+}
+
+export function mapDismissedSuggestion(row: DismissedSuggestionRow): DismissedSuggestion {
+  return { project: row.project, number: Number(row.mr_number), noteId: Number(row.note_id) };
+}
 
 export interface TaskRow {
   id: string;

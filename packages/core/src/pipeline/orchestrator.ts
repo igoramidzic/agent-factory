@@ -292,6 +292,12 @@ class TaskRun {
     return this.state.lastMessageSeq;
   }
 
+  /** Later manual follow-ups keep their usual branch and discussion behavior. */
+  private get reviewRequest() {
+    const review = this.task.options.review;
+    return review?.turn === this.state.turn ? review : undefined;
+  }
+
   async execute(): Promise<RunOutcome> {
     // Shutdown still needs git to capture the final checkpoint of an interrupted CLI.
     const stopCommands = () => {
@@ -395,13 +401,19 @@ class TaskRun {
     }
     // Tasks finished before conversations existed recorded their pull request
     // only in the result.
-    if (!state.pullRequest && result?.kind === "pull_request" && state.baseBranch) {
+    const review = this.task.options.review;
+    if (
+      !state.pullRequest &&
+      result?.kind === "pull_request" &&
+      (state.baseBranch || (review?.turn === state.turn + 1 && review.url === result.url))
+    ) {
       state.pullRequest = {
         number: result.number,
         url: result.url,
         branch: result.branch,
-        baseBranch: state.baseBranch,
-        owned: true,
+        // For legacy suggestions refreshTarget reads the current base from GitLab.
+        baseBranch: state.baseBranch ?? "",
+        owned: this.task.options.pullRequest === undefined,
       };
     }
 
@@ -1331,13 +1343,34 @@ class TaskRun {
   // -------------------------------------------------------------------------
 
   private async publish(): Promise<void> {
+    if (this.reviewRequest) {
+      // An MR can close or change its target while the task waits for input.
+      const repo = await this.repo();
+      const target = this.state.pullRequest;
+      const info = target?.number
+        ? await this.scm(repo).getPullRequest(repo.slug, target.number)
+        : null;
+      if (
+        !target ||
+        !info?.sameRepo ||
+        info.state !== "open" ||
+        info.url !== this.reviewRequest.url ||
+        info.headBranch !== target.branch ||
+        info.baseBranch !== target.baseBranch ||
+        !this.state.continuation
+      ) {
+        throw new PipelineFailure(
+          "The reviewed merge request changed or closed. No update was published.",
+        );
+      }
+    }
     const checkpoint = await this.deps.store.loadCheckpoint(this.task.id);
     if (!checkpoint || this.nothingToPublish(checkpoint.patch)) {
       // A turn that changed nothing leaves the pull request's code as it is, and
       // answers there.
       const existing = this.state.pullRequest;
       if (existing) {
-        if (existing.number !== null && this.state.turn > 1) {
+        if (existing.number !== null && (this.state.turn > 1 || this.reviewRequest)) {
           const repo = await this.repo();
           const scm = this.scm(repo);
           if (scm.canWrite && !repo.readOnly) {
@@ -1610,7 +1643,9 @@ class TaskRun {
     const repo = await this.repo();
     const scm = this.scm(repo);
     const number = target?.number ?? null;
+    const review = this.reviewRequest;
     if (number === null || !scm.threads || !scm.opensPullRequests) {
+      if (review) throw new PipelineFailure("Cannot read the selected merge request feedback.");
       await this.save({});
       return;
     }
@@ -1618,7 +1653,7 @@ class TaskRun {
     const turn = this.state.turn;
 
     const followUp = this.state.followUps.find((entry) => entry.turn === turn);
-    if (followUp && threads.request?.turn !== turn && scm.canWrite && !repo.readOnly) {
+    if (!review && followUp && threads.request?.turn !== turn && scm.canWrite && !repo.readOnly) {
       const requester = await this.requester();
       await this.bestEffort("post the request on the pull request", async () => {
         const posted = await api.start(repo.slug, number, {
@@ -1632,6 +1667,7 @@ class TaskRun {
     try {
       all = await api.list(repo.slug, number);
     } catch (error) {
+      if (review) throw new PipelineFailure("Could not read the selected merge request feedback.");
       await this.log(
         `Could not read the comments on pull request #${number}: ${errorMessage(error)}`,
       );
@@ -1642,6 +1678,9 @@ class TaskRun {
     let newest = threads.lastNoteId;
     for (const thread of all) {
       const notes = thread.notes.filter((note) => !note.system);
+      // Do not pick up unrelated feedback that arrived after the click, or
+      // advance the cursor past it. A newer reply can also supersede a request.
+      if (review && !review.noteIds.includes(notes.at(-1)?.id ?? -1)) continue;
       for (const note of notes) newest = Math.max(newest, note.id);
       const fresh = notes.filter((note) => note.id > threads.lastNoteId && !isOwnNote(note.body));
       if (fresh.length === 0 || thread.resolved) continue;
@@ -1659,6 +1698,9 @@ class TaskRun {
         })),
       });
       if (inbox.length >= 30) break;
+    }
+    if (review && !inbox.length) {
+      throw new PipelineFailure("The selected review feedback has changed or been resolved.");
     }
     threads.inbox = inbox;
     threads.lastNoteId = newest;
@@ -2004,6 +2046,9 @@ class TaskRun {
    */
   private async refreshTarget(repo: Repo, scm: ScmProvider): Promise<void> {
     const target = this.state.pullRequest;
+    if (this.reviewRequest && (!target?.number || target.url !== this.reviewRequest.url)) {
+      throw new PipelineFailure("The selected merge request is no longer the task's target.");
+    }
     if (!target) return;
     if (target.number === null) {
       // A branch without a pull request: it is there to continue on, or it is not.
@@ -2015,6 +2060,12 @@ class TaskRun {
       return;
     }
     const info = await scm.getPullRequest(repo.slug, target.number);
+    if (
+      this.reviewRequest &&
+      (!info?.sameRepo || info.state !== "open" || info.url !== this.reviewRequest.url)
+    ) {
+      throw new PipelineFailure("The reviewed merge request is no longer open for updates.");
+    }
     if (info?.state === "open" && info.sameRepo) {
       target.branch = info.headBranch;
       target.baseBranch = info.baseBranch;
@@ -2053,6 +2104,7 @@ class TaskRun {
       `refs/remotes/origin/${target.branch}`,
     );
     if (!merge) {
+      if (this.reviewRequest) throw new PipelineFailure("The reviewed branch no longer exists.");
       await this.log(
         `Branch ${target.branch} no longer exists, so this turn starts a new branch${target.number === null ? "" : " and pull request"}.`,
       );

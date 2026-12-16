@@ -111,6 +111,51 @@ export interface NewTask {
   options: Task["options"];
 }
 
+/** The part of a task needed to match an open pull request to its conversation. */
+export interface ReviewTask {
+  id: string;
+  repoId: string;
+  number: number;
+  /** Unknown until the worker has looked up a pull request specified by number. */
+  url: string | null;
+  status: TaskStatus;
+  lastNoteId: number;
+  /** The factory opened this pull request for this requester. */
+  owned: boolean;
+}
+
+export interface StartReviewTaskInput {
+  requesterId: string;
+  repo: Repo;
+  number: number;
+  review: { url: string; noteIds: number[] };
+  prompt: string;
+  title: string;
+  /** A completed task to continue, or null to start a task on the existing pull request. */
+  followUpId: string | null;
+  maxActiveTasks?: number;
+}
+
+export interface DismissedSuggestion {
+  project: string;
+  number: number;
+  noteId: number;
+}
+
+export interface ReviewTaskStore {
+  /** The requester's conversations in these repositories, most recently updated first. */
+  listReviewTasks(userId: string, repoIds: string[]): Promise<ReviewTask[]>;
+  /** Check for active work and queue the new task or follow-up in one transaction. */
+  startReviewTask(input: StartReviewTaskInput): Promise<Task>;
+  /** Dismiss or undo just this note, leaving earlier dismissals in place. */
+  setSuggestionDismissed(
+    userId: string,
+    input: DismissedSuggestion & { dismissed: boolean },
+  ): Promise<void>;
+  /** Highest dismissed note id per project and merge request, for the requester alone. */
+  dismissedSuggestions(userId: string, projects: string[]): Promise<DismissedSuggestion[]>;
+}
+
 export interface TaskListFilter {
   /** Defaults to this user's tasks. The caller authorizes shared views. */
   scope?: "mine" | "everyone" | "others";
@@ -139,7 +184,7 @@ export interface QueueSnapshot {
 
 export class StoreError extends Error {
   constructor(
-    readonly code: "not_found" | "conflict" | "invalid",
+    readonly code: "not_found" | "conflict" | "invalid" | "too_many_tasks",
     message: string,
   ) {
     super(message);

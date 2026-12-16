@@ -1238,6 +1238,91 @@ describe("pipeline", () => {
       expect(store.tasks.get(task.id)!.result).toMatchObject({ number: 1 });
     });
 
+    it("limits a suggested follow-up to the selected threads and replies after updating the MR", async () => {
+      const { task, d, firstCommit } = await firstTurn((agent) =>
+        agent === "author"
+          ? [
+              [write("greet.txt", "Hi!\n")],
+              [
+                submitWork("Add emphasis", [], {
+                  thread_replies: [
+                    { thread: "T1", reply: "Added the exclamation mark.", done: true },
+                  ],
+                }),
+              ],
+            ]
+          : [[approve()]],
+      );
+      const slug = "acme/greeter";
+      scm.addComment(slug, 1, { author: "ada", body: "Add an exclamation mark." });
+      scm.addComment(slug, 1, { author: "lin", body: "A later comment." });
+      task.options.review = {
+        turn: 2,
+        url: (await scm.getPullRequest(slug, 1))!.url,
+        noteIds: [1],
+      };
+      await store.postMessage(task.id, "Address the review feedback.");
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(d.models.promptsOf("author")[1]).toContain("Add an exclamation mark.");
+      expect(d.models.promptsOf("author")[1]).not.toContain("A later comment.");
+      expect(scm.pullRequests).toHaveLength(1);
+      expect(scm.published[1]?.input.parents).toEqual([firstCommit]);
+      expect(scm.threadLog).toHaveLength(2);
+      expect(scm.threadLog[0]?.notes.at(-1)?.body).toContain("Added the exclamation mark.");
+      expect(scm.threadLog[0]?.resolved).toBe(false);
+      expect(parseState(store.tasks.get(task.id)!.state).threads.lastNoteId).toBe(1);
+
+      await store.postMessage(task.id, "What else came in?");
+      const next = deps(() => [[submitWork("Answer the question")]]);
+      expect(await runTask(next, task.id)).toBe("completed");
+      expect(next.models.promptsOf("author")[0]).toContain("A later comment.");
+    });
+
+    it.each(["merged", "resolved", "replied"])(
+      "stops stale review work when %s",
+      async (change) => {
+        const { task, d } = await firstTurn(() => []);
+        const slug = "acme/greeter";
+        const threadId = scm.addComment(slug, 1, { author: "ada", body: "Add emphasis." });
+        task.options.review = {
+          turn: 2,
+          url: (await scm.getPullRequest(slug, 1))!.url,
+          noteIds: [1],
+        };
+        await store.postMessage(task.id, "Address the review feedback.");
+        if (change === "merged") scm.setPullRequestState(1, "merged");
+        if (change === "resolved") scm.threadLog[0]!.resolved = true;
+        if (change === "replied")
+          scm.addComment(slug, 1, { threadId, author: "ada", body: "Never mind!" });
+        expect(await runTask(d, task.id)).toBe("failed");
+        expect(d.models.runsOf("author")).toBe(1);
+        expect(scm.published).toHaveLength(1);
+        expect(scm.pullRequests).toHaveLength(1);
+        expect(scm.comments).toHaveLength(0);
+      },
+    );
+
+    it("answers feedback on an external MR even if it needs no file changes", async () => {
+      await firstTurn(() => []);
+      const slug = "acme/greeter";
+      scm.addComment(slug, 1, { author: "ada", body: "Where is the greeting?" });
+      const task = submit("Address feedback.", {
+        pullRequest: 1,
+        review: { turn: 1, url: (await scm.getPullRequest(slug, 1))!.url, noteIds: [1] },
+      });
+      const d = deps(() => [
+        [
+          submitWork("Explain the greeting", [], {
+            thread_replies: [{ thread: "T1", reply: "See greet.txt.", done: true }],
+          }),
+        ],
+      ]);
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(scm.published).toHaveLength(1);
+      expect(scm.prUpdates).toHaveLength(0);
+      expect(scm.threadLog[0]?.notes.at(-1)?.body).toContain("See greet.txt.");
+    });
+
     it("starts a new pull request when the earlier one was merged", async () => {
       const { task, d, branch } = await firstTurn((agent) =>
         agent === "author"

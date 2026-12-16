@@ -7,6 +7,7 @@ import {
   errorResponseSchema,
   eventSchema,
   eventsResponseSchema,
+  listSuggestionsResponseSchema,
   listTasksResponseSchema,
   meResponseSchema,
   gitlabStatusSchema,
@@ -19,6 +20,9 @@ import {
   type CreateTaskRequest,
   type EventDto,
   type EventsResponse,
+  type ListSuggestionsResponse,
+  type StartSuggestionRequest,
+  type SuggestionDismissal,
   type ListTasksResponse,
   type MeResponse,
   type ReplyRequest,
@@ -78,6 +82,9 @@ export interface StreamOptions {
 export interface AgentFactoryClient {
   me(): Promise<MeResponse>;
   catalog(): Promise<CatalogResponse>;
+  listSuggestions(): Promise<ListSuggestionsResponse>;
+  startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
+  setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
   createTask(request: CreateTaskRequest): Promise<TaskDetailDto>;
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
   getTask(id: string): Promise<TaskDetailDto>;
@@ -262,6 +269,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   return {
     me: () => request("GET", ROUTES.me, meResponseSchema),
     catalog: () => request("GET", ROUTES.catalog, catalogResponseSchema),
+    listSuggestions: () => request("GET", ROUTES.suggestions, listSuggestionsResponseSchema),
+    startSuggestion: (body) => request("POST", ROUTES.startSuggestion, taskDetailSchema, { body }),
+    setSuggestionDismissed: async (body) => {
+      await request("PUT", ROUTES.suggestionDismissal, z.object({ ok: z.literal(true) }), { body });
+    },
     createTask: (body) => request("POST", ROUTES.tasks, taskDetailSchema, { body }),
     listTasks: (opts = {}) =>
       request("GET", ROUTES.tasks, listTasksResponseSchema, {

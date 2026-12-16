@@ -1,0 +1,298 @@
+import { ApiError } from "@af/client/browser";
+import type { SuggestionDto, TaskDto } from "@af/core/api-contract";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { beforeEach, expect, it, vi } from "vitest";
+import { AppShell } from "../src/components/app-shell";
+import { useDismissSuggestion, useStartSuggestion } from "../src/hooks/use-suggestions";
+import { isActive } from "../src/lib/task-list";
+import { ContainersPage } from "../src/pages/containers";
+import { TasksPage } from "../src/pages/tasks";
+
+const session = {
+  user: { id: "me", displayName: "Pat", email: "pat@example.com" },
+  seesAllTasks: true,
+  client: { startSuggestion: vi.fn(), setSuggestionDismissed: vi.fn() },
+};
+
+type ToastOptions = { action: { label: string; onClick(): void } };
+const toast = vi.hoisted(() =>
+  Object.assign(
+    vi.fn<(message: string, options: ToastOptions) => number>(() => 5),
+    { dismiss: vi.fn(), error: vi.fn<(message: string, options?: ToastOptions) => void>() },
+  ),
+);
+vi.mock("sonner", () => ({ toast }));
+
+vi.mock("../src/lib/session", () => ({
+  API_BASE_URL: "",
+  useSession: () => session,
+}));
+
+let query: QueryClient;
+const suggestionKey = ["suggestions", "me"];
+beforeEach(() => {
+  vi.clearAllMocks();
+  session.seesAllTasks = true;
+  query = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+});
+
+function render(path = "/tasks") {
+  return renderToStaticMarkup(
+    <QueryClientProvider client={query}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/tasks" element={<TasksPage />} />
+            <Route path="/containers" element={<ContainersPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function task(id: string, status: TaskDto["status"]): TaskDto {
+  return {
+    id,
+    status,
+    mine: true,
+    title: id,
+    prompt: id,
+    requester: null,
+    phase: "implement",
+    tla: null,
+    repo: null,
+    repoSlug: null,
+    result: null,
+    error: null,
+    reviewRounds: 0,
+    turns: 1,
+    createdAt: "2026-12-01",
+    updatedAt: "2026-12-01",
+    startedAt: null,
+    finishedAt: null,
+  };
+}
+
+function seedTasks(scope: "mine" | "others", tasks: TaskDto[]) {
+  for (const active of [true, false]) {
+    const statuses = active ? "queued,running,awaiting_input" : "completed,failed,cancelled";
+    query.setQueryData(["tasks", "all", scope, statuses], {
+      pages: [{ tasks: tasks.filter((entry) => isActive(entry) === active) }],
+      pageParams: [""],
+    });
+  }
+}
+
+const feedback: SuggestionDto = {
+  repoId: "repo",
+  project: "team/ledger",
+  number: 42,
+  title: "Export ledger entries",
+  url: "https://gitlab.example/team/ledger/-/merge_requests/42#note_57",
+  noteId: 57,
+  author: "sam",
+  excerpt: "Can we escape <script> here?",
+  count: 2,
+  followUpId: "original",
+};
+
+it("shows Containers immediately without probing either container endpoint or flashing placeholders", () => {
+  const html = render();
+  expect(html).toContain('href="/containers"');
+  expect(html).toContain("Describe a task");
+  expect(html).not.toMatch(
+    /Loading tasks|skeleton|Everyone else|>Mine<|Suggestions|Filter tasks|tablist/,
+  );
+  expect(query.getQueryState(["sandboxes"])).toBeUndefined();
+  expect(query.getQueryState(["runners"])).toBeUndefined();
+});
+
+it("reveals each list independently, prioritizes active work, and ignores retired status tabs", () => {
+  seedTasks("mine", [task("Finished work", "completed"), task("Waiting work", "queued")]);
+  const html = render("/tasks?filter=failed");
+  expect(html).toMatch(/animate-reveal[^>]*aria-labelledby="mine".*Waiting work.*Finished work/);
+  expect(html).not.toMatch(/tablist|Everyone else|skeleton/);
+
+  seedTasks("others", [{ ...task("Team work", "failed"), mine: false }]);
+  expect(render()).toMatch(/animate-reveal[^>]*aria-labelledby="others".*Team work/);
+  expect(render("/tasks?q=finished")).not.toMatch(/Everyone else|Team work|Waiting work/);
+  session.seesAllTasks = false;
+  expect(render()).not.toContain("Team work");
+});
+
+it("keeps personal work visible beyond the history preview", () => {
+  seedTasks("mine", [
+    ...Array.from({ length: 6 }, (_, n) => task(`Active ${n}`, "running")),
+    task("History item", "failed"),
+  ]);
+  const html = render();
+  expect(html).toContain("Active 5");
+  expect(html).not.toContain("History item");
+  expect(html).toContain("Show more");
+});
+
+it("omits empty team and suggestions sections", () => {
+  seedTasks("mine", []);
+  seedTasks("others", []);
+  query.setQueryData(suggestionKey, { suggestions: [] });
+  const html = render();
+  expect(html).toContain("No tasks yet");
+  expect(html).not.toMatch(/Everyone else|Suggestions/);
+});
+
+it("offers task and dismissal actions above Mine and treats review text as plain text", () => {
+  seedTasks("mine", []);
+  query.setQueryData(suggestionKey, {
+    suggestions: [feedback, { ...feedback, number: 43, noteId: 58, count: 1, followUpId: null }],
+  });
+  const html = render();
+  expect(html).toContain(`href="${feedback.url}"`);
+  expect(html).toContain("Address feedback and reply on the existing merge request.");
+  expect(html).toContain('aria-label="Dismiss suggestion for team/ledger!42"');
+  expect(html).toMatch(
+    /Suggestions.*Export ledger entries.*2 threads.*href="\/tasks\/original".*@sam.*&lt;script&gt;/,
+  );
+  expect(html).toMatch(
+    /Follow up to address feedback on team\/ledger!42.*1 thread.*Start task to address feedback on team\/ledger!43.*id="mine"/,
+  );
+});
+
+function renderAction<T>(useAction: () => T) {
+  let result!: T;
+  function Action() {
+    result = useAction();
+    return null;
+  }
+  renderToStaticMarkup(
+    <QueryClientProvider client={query}>
+      <Action />
+    </QueryClientProvider>,
+  );
+  return result;
+}
+
+it("sends only the feedback identifiers and retires only the started suggestion", async () => {
+  const remaining = { ...feedback, repoId: "another", noteId: 58 };
+  query.setQueryData(suggestionKey, { suggestions: [feedback, remaining] });
+  query.setQueryData(["catalog"], { tlas: [] });
+  session.client.startSuggestion.mockResolvedValueOnce({ id: "original" });
+  const start = renderAction(useStartSuggestion);
+  await start.mutateAsync(feedback);
+  expect(session.client.startSuggestion).toHaveBeenCalledWith({
+    repoId: "repo",
+    number: 42,
+    noteId: 57,
+  });
+  expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [remaining] });
+  expect(query.getQueryState(["catalog"])?.isInvalidated).toBe(true);
+});
+
+it("hides the last suggestion immediately and applies a fast Undo in click order", async () => {
+  const save = session.client.setSuggestionDismissed;
+  let finish!: () => void;
+  save.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  renderAction(useDismissSuggestion)(feedback, 0);
+  expect(render()).not.toContain("Suggestions");
+  const [message, { action }] = toast.mock.calls[0]!;
+  expect(message).toBe("Suggestion dismissed");
+  expect(action.label).toBe("Undo");
+  action.onClick();
+  expect(render()).toContain(feedback.title);
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  finish();
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  const ids = { project: "team/ledger", number: 42, noteId: 57 };
+  expect(save.mock.calls).toEqual([[{ ...ids, dismissed: true }], [{ ...ids, dismissed: false }]]);
+  expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [feedback] });
+});
+
+it("keeps a newer review visible through dismissal and undo", async () => {
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  renderAction(useDismissSuggestion)(feedback, 0);
+  const newer = { ...feedback, noteId: 59, title: "New review" };
+  query.setQueryData(suggestionKey, { suggestions: [newer] });
+  expect(render()).toContain("New review");
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  toast.mock.calls[0]![1].action.onClick();
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [newer] });
+});
+
+it("rolls back a refused dismissal, dismisses its toast and rechecks the list", async () => {
+  session.client.setSuggestionDismissed.mockRejectedValueOnce(new Error("Save failed"));
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  renderAction(useDismissSuggestion)(feedback, 0);
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  expect(render()).toContain(feedback.title);
+  expect(toast.dismiss).toHaveBeenCalledWith(5);
+  expect(toast.error).toHaveBeenCalledWith("Could not dismiss suggestion.");
+  expect(query.getQueryState(suggestionKey)?.isInvalidated).toBe(true);
+});
+
+it("offers another chance to undo if saving the restore fails", async () => {
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  renderAction(useDismissSuggestion)(feedback, 0);
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  session.client.setSuggestionDismissed.mockRejectedValueOnce(new Error("Offline"));
+  toast.mock.calls[0]![1].action.onClick();
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  expect(render()).not.toContain("Suggestions");
+  const [message, options] = toast.error.mock.calls[0]!;
+  expect(message).toBe("Could not undo dismissal.");
+  expect(options?.action.label).toBe("Try again");
+  options!.action.onClick();
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  expect(render()).toContain(feedback.title);
+});
+
+it("ignores a stale Undo after sign-out without recreating the prior user's cache", async () => {
+  const save = session.client.setSuggestionDismissed;
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  renderAction(useDismissSuggestion)(feedback, 0);
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  query.clear();
+  query.setQueryData(["suggestions", "next-user"], { suggestions: [] });
+  toast.mock.calls[0]![1].action.onClick();
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(query.getQueryData(suggestionKey)).toBeUndefined();
+  expect(query.getQueryData(["suggestions", "next-user"])).toEqual({ suggestions: [] });
+});
+
+it("offers a retry for GitLab failures and stays quiet if suggestions are unsupported", async () => {
+  const fail = (status: number) =>
+    query.prefetchQuery({
+      queryKey: suggestionKey,
+      queryFn: () => Promise.reject(new ApiError(status, "error", "Request failed")),
+    });
+  await fail(503);
+  expect(render()).toMatch(/GitLab.*Try again/);
+  await fail(404);
+  expect(render()).not.toMatch(/Suggestions|Try again/);
+});
+
+it("reveals local containers after a runner 404 and reports real failures without an empty state", async () => {
+  const fail = (key: string, status: number) =>
+    query.prefetchQuery({
+      queryKey: [key],
+      queryFn: () => Promise.reject(new ApiError(status, "error", "Service unavailable")),
+    });
+  expect(render("/containers")).not.toContain('data-slot="card"');
+  await fail("runners", 503);
+  expect(render("/containers")).toContain("Service unavailable");
+  await fail("runners", 404);
+  await fail("sandboxes", 503);
+  const error = render("/containers");
+  expect(error).toContain("Service unavailable");
+  expect(error).not.toContain("No containers");
+  query.setQueryData(["sandboxes"], { runtime: "podman", sandboxes: [] });
+  expect(render("/containers")).toMatch(/animate-reveal.*0 sandboxes in podman.*No containers/);
+});

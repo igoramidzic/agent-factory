@@ -9,7 +9,7 @@ export function Page({ children, className }: { children: ReactNode; className?:
   return (
     <div
       className={cn(
-        "mx-auto grid w-full max-w-5xl animate-reveal gap-6 px-4 py-6 md:px-6",
+        "mx-auto grid w-full max-w-5xl animate-reveal gap-6 px-4 py-6 motion-reduce:animate-none md:px-6",
         className,
       )}
     >

@@ -1,121 +1,70 @@
-import {
-  ChevronDownIcon,
-  ChevronUpIcon,
-  ListChecksIcon,
-  SearchIcon,
-  UserIcon,
-  UsersIcon,
-} from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, UserIcon, UsersIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { Page } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
-import { NeedsYouCount } from "@/components/needs-you-count";
-import { STATUS } from "@/components/status-badge";
 import { TaskComposer } from "@/components/task-composer";
 import { TaskRow } from "@/components/task-row";
+import { TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNow } from "@/hooks/use-now";
-import { useTaskListParams } from "@/hooks/use-task-list-params";
-import { useNeedsYouCount } from "@/hooks/use-task-notifications";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { ACTIVE_STATUSES, taskList } from "@/lib/task-list";
+import { ACTIVE_STATUSES, isActive, taskList } from "@/lib/task-list";
 
-const FILTERS = {
-  all: {
-    label: "All",
-    icon: ListChecksIcon,
-    statuses: ["completed", "failed", "cancelled"],
-    empty: "No tasks yet",
-  },
-  active: {
-    label: "Active",
-    icon: STATUS.running.icon,
-    statuses: ACTIVE_STATUSES,
-    empty: "No active tasks",
-  },
-  input: {
-    label: "Needs you",
-    icon: STATUS.awaiting_input.icon,
-    statuses: ["awaiting_input"],
-    empty: "Nothing needs your input",
-  },
-  completed: {
-    label: "Done",
-    icon: STATUS.completed.icon,
-    statuses: ["completed"],
-    empty: "No completed tasks",
-  },
-  failed: {
-    label: "Stopped",
-    icon: STATUS.cancelled.icon,
-    statuses: ["failed", "cancelled"],
-    empty: "No failed or cancelled tasks",
-  },
-};
-type Filter = keyof typeof FILTERS;
 const PREVIEW = 5;
 
-function TaskGroup({
-  scope,
-  filter,
-  search,
-  grouped,
-}: {
-  scope: "mine" | "others";
-  filter: Filter;
-  search: string;
-  grouped: boolean;
-}) {
+function TaskGroup({ scope, search }: { scope: "mine" | "others"; search: string }) {
   const [expanded, setExpanded] = useState(false);
   const now = useNow(10_000);
   // Fetch active tasks separately so even an old task waiting for an answer stays visible.
-  const all = filter === "all";
-  const active = useAllTasks(ACTIVE_STATUSES, scope, all);
-  const list = useAllTasks(FILTERS[filter].statuses, scope);
-  const activeData = all ? active.data : undefined;
+  const active = useAllTasks(ACTIVE_STATUSES, scope);
+  const finished = useAllTasks(["completed", "failed", "cancelled"], scope);
   const tasks = useMemo(
     () =>
       taskList(
-        [...(activeData?.pages ?? []), ...(list.data?.pages ?? [])].flatMap((page) => page.tasks),
+        [...(active.data?.pages ?? []), ...(finished.data?.pages ?? [])].flatMap(
+          (page) => page.tasks,
+        ),
         search,
       ),
-    [activeData, list.data, search],
+    [active.data, finished.data, search],
   );
-  const next = all && active.hasNextPage ? active : list;
+  const next = active.hasNextPage ? active : finished;
   const { fetchNextPage } = next;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
-  const loading = list.isPending || (all && active.isPending);
-  const error = list.error ?? (all ? active.error : null);
+  if (active.isPending || finished.isPending) return null;
+
+  const error = active.error ?? finished.error;
   const searching = Boolean(search.trim());
-  const canExpand = !searching && tasks.length > PREVIEW;
-  const visible = canExpand && !expanded ? tasks.slice(0, PREVIEW) : tasks;
   const mine = scope === "mine";
   const OwnerIcon = mine ? UserIcon : UsersIcon;
-  const EmptyIcon = searching ? SearchIcon : FILTERS[filter].icon;
-  const empty = searching ? "No matches" : FILTERS[filter].empty;
+  const preview = mine ? Math.max(PREVIEW, tasks.filter(isActive).length) : PREVIEW;
+  const canExpand = !searching && (tasks.length > preview || next.hasNextPage);
+  const visible = canExpand && !expanded ? tasks.slice(0, preview) : tasks;
+  const more = !error && (expanded || searching) && (
+    <LoadMore more={next.hasNextPage} loading={next.isFetchingNextPage} onLoad={loadMore} />
+  );
+  // Keep paging through older search results without showing an empty team section.
+  if (!mine && !error && !tasks.length) return more;
 
   return (
-    <section className="grid min-w-0 gap-2.5" aria-labelledby={grouped ? scope : undefined}>
-      {grouped && (
-        <h2 id={scope} className="flex items-center gap-2 text-sm font-medium">
-          <OwnerIcon className="size-4 text-muted-foreground" /> {mine ? "Mine" : "Everyone else"}
-        </h2>
-      )}
+    <section
+      className="grid min-w-0 animate-reveal gap-2.5 motion-reduce:animate-none"
+      aria-labelledby={scope}
+    >
+      <h2 id={scope} className="flex items-center gap-2 text-sm font-medium">
+        <OwnerIcon className="size-4 text-muted-foreground" /> {mine ? "Mine" : "Everyone else"}
+      </h2>
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{errorMessage(error)}</AlertDescription>
         </Alert>
       )}
-      {loading ? (
-        <Skeleton role="status" aria-label="Loading tasks" className="h-20" />
-      ) : visible.length ? (
+      {visible.length ? (
         <Card className="gap-0 py-0">
           <ul id={`${scope}-tasks`} className="divide-y">
             {visible.map((task) => (
@@ -136,91 +85,29 @@ function TaskGroup({
           )}
         </Card>
       ) : (
-        !error &&
-        (next.hasNextPage ? (
+        !error && (
           <p role="status" className="text-xs text-muted-foreground">
-            Searching…
+            {searching ? (next.hasNextPage ? "Searching…" : "No matches") : "No tasks yet"}
           </p>
-        ) : grouped ? (
-          <p className="text-xs text-muted-foreground">{empty}</p>
-        ) : (
-          <Card>
-            <Empty className="py-10">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <EmptyIcon />
-                </EmptyMedia>
-                <EmptyTitle>{empty}</EmptyTitle>
-              </EmptyHeader>
-            </Empty>
-          </Card>
-        ))
+        )
       )}
-      {!error && (expanded || searching) && (
-        <LoadMore more={next.hasNextPage} loading={next.isFetchingNextPage} onLoad={loadMore} />
-      )}
+      {more}
     </section>
   );
 }
 
 export function TasksPage() {
-  const { params, updateParam } = useTaskListParams();
-  const requestedFilter = params.get("filter") ?? "all";
-  const filter = Object.hasOwn(FILTERS, requestedFilter) ? (requestedFilter as Filter) : "all";
+  const [params] = useSearchParams();
   const search = params.get("q") ?? "";
   const { seesAllTasks } = useSession();
-  const needsYouCount = useNeedsYouCount();
-  const grouped = seesAllTasks && filter !== "input";
-  const mineOnly = params.get("scope") === "mine";
 
   return (
     <Page className="grid-cols-1">
       <h1 className="sr-only">Tasks</h1>
       <TaskComposer />
-      <Tabs
-        value={filter}
-        onValueChange={(value) => updateParam("filter", value === "all" ? "" : value)}
-        className="-mt-2"
-      >
-        <TabsList
-          aria-label="Filter tasks"
-          variant="line"
-          className="w-full justify-between gap-0 border-b px-0 sm:justify-start sm:gap-2"
-        >
-          {Object.entries(FILTERS).map(([key, { label, icon: Icon }]) => (
-            <TabsTrigger key={key} value={key} className="flex-none px-0 sm:px-2 sm:first:pl-0">
-              <Icon className="hidden sm:block" />
-              {label}
-              {key === "input" && <NeedsYouCount count={needsYouCount} />}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      <TaskGroup
-        key={`mine-${filter}`}
-        scope="mine"
-        filter={filter}
-        search={search}
-        grouped={grouped}
-      />
-      {grouped &&
-        (mineOnly ? (
-          <Button
-            variant="outline"
-            className="justify-self-start"
-            onClick={() => updateParam("scope", "")}
-          >
-            Show everyone else
-          </Button>
-        ) : (
-          <TaskGroup
-            key={`others-${filter}`}
-            scope="others"
-            filter={filter}
-            search={search}
-            grouped
-          />
-        ))}
+      <TaskSuggestions />
+      <TaskGroup scope="mine" search={search} />
+      {seesAllTasks && <TaskGroup scope="others" search={search} />}
     </Page>
   );
 }

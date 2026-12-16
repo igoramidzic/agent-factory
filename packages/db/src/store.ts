@@ -6,6 +6,7 @@ import {
   type TranscriptKey,
   type AccountStore,
   type DirectoryStore,
+  type DismissedSuggestion,
   type Heartbeat,
   type InputAnswer,
   type InputKind,
@@ -14,12 +15,15 @@ import {
   type NewTask,
   type QueueSnapshot,
   type Repo,
+  type ReviewTask,
+  type ReviewTaskStore,
   type RunnerHistoryPage,
   type RunnerRecord,
   type RunnerRegistry,
   type RunnerReport,
   type RunnerSample,
   type ScmAccount,
+  type StartReviewTaskInput,
   type StepStart,
   type Task,
   type TaskEvent,
@@ -35,6 +39,7 @@ import {
 import type pg from "pg";
 import { ChannelListener } from "./listener";
 import {
+  mapDismissedSuggestion,
   mapEvent,
   mapInput,
   mapRepo,
@@ -42,6 +47,7 @@ import {
   mapTla,
   mapUser,
   toJson,
+  type DismissedSuggestionRow,
   type EventRow,
   type InputRow,
   type RepoRow,
@@ -75,6 +81,21 @@ const REPO_COLUMNS = `r.id, r.tla_id, t.key AS tla_key, r.name, r.slug, r.scm_pr
 
 const isTerminal = (status: Task["status"]) => TERMINAL_STATUSES.includes(status);
 
+// The current target wins over an earlier turn's result. A task waiting for
+// its first worker has only the pull request number from the submission.
+const REVIEW_NUMBER = `COALESCE(
+  state #>> '{pullRequest,number}',
+  CASE WHEN result->>'kind' = 'pull_request' THEN result->>'number' END,
+  CASE WHEN phase = 'resolve' THEN options->>'pullRequest' END
+)`;
+const REVIEW_URL = `COALESCE(
+  state #>> '{pullRequest,url}',
+  CASE WHEN result->>'kind' = 'pull_request' THEN result->>'url' END,
+  CASE WHEN phase = 'resolve' THEN options #>> '{review,url}' END
+)`;
+
+const ACTIVE_TASK = "status IN ('queued', 'running', 'awaiting_input')";
+
 /**
  * A copy without NUL characters in its strings. jsonb cannot hold them, and tool
  * output (a binary file read as text) can contain them.
@@ -99,7 +120,9 @@ function pgCode(error: unknown): string | undefined {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerRegistry {
+export class PgStore
+  implements TaskStore, ReviewTaskStore, DirectoryStore, AccountStore, RunnerRegistry
+{
   private readonly listener: ChannelListener;
   private readonly queueListeners = new Set<() => void>();
 
@@ -370,32 +393,34 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   // ---- TaskStore ----------------------------------------------------------
 
   async createTask(input: NewTask): Promise<Task> {
-    return this.tx(async (db) => {
-      const { rows } = await db.query<TaskRow>(
-        `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [
-          input.requesterId,
-          input.prompt,
-          input.title,
-          JSON.stringify(input.options),
-          input.repo?.tlaId,
-          input.repo?.id,
-        ],
-      );
-      const task = rows[0]!;
-      await this.insertEvent(db, task.id, "task.created", { title: input.title });
-      if (input.repo) {
-        await this.insertEvent(db, task.id, "repo.resolved", {
-          tla: input.repo.tlaKey,
-          repo: input.repo.name,
-          slug: input.repo.slug,
-          reason: "selected by the requester",
-        });
-      }
-      await this.notifyQueued(db);
-      return mapTask(task);
-    });
+    return this.tx((db) => this.insertTask(db, input));
+  }
+
+  private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
+    const { rows } = await db.query<TaskRow>(
+      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [
+        input.requesterId,
+        input.prompt,
+        input.title,
+        JSON.stringify(input.options),
+        input.repo?.tlaId,
+        input.repo?.id,
+      ],
+    );
+    const task = rows[0]!;
+    await this.insertEvent(db, task.id, "task.created", { title: input.title });
+    if (input.repo) {
+      await this.insertEvent(db, task.id, "repo.resolved", {
+        tla: input.repo.tlaKey,
+        repo: input.repo.name,
+        slug: input.repo.slug,
+        reason: "selected by the requester",
+      });
+    }
+    await this.notifyQueued(db);
+    return mapTask(task);
   }
 
   async getTaskForUser(taskId: string, userId: string): Promise<Task | null> {
@@ -500,11 +525,15 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         await this.insertEvent(db, taskId, "user.message", { text, steer: true });
         return mapTask(task);
       }
-      await this.insertEvent(db, taskId, "user.message", { text });
-      // The message and the requeue commit together: a worker can never pick the
-      // task up without seeing what it was woken for.
-      return this.requeue(db, taskId);
+      return this.followUp(db, taskId, text);
     });
+  }
+
+  // The message and the requeue commit together: a worker can never pick the
+  // task up without seeing what it was woken for.
+  private async followUp(db: Queryable, taskId: string, text: string): Promise<Task> {
+    await this.insertEvent(db, taskId, "user.message", { text });
+    return this.requeue(db, taskId);
   }
 
   async requeueForMessages(taskId: string, afterSeq: number): Promise<boolean> {
@@ -733,6 +762,130 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  // ---- ReviewTaskStore ----------------------------------------------------
+
+  async setSuggestionDismissed(
+    userId: string,
+    input: DismissedSuggestion & { dismissed: boolean },
+  ): Promise<void> {
+    await this.pool.query(
+      input.dismissed
+        ? `INSERT INTO suggestion_dismissals (user_id, project, mr_number, note_id)
+           VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
+        : `DELETE FROM suggestion_dismissals
+           WHERE user_id = $1 AND project = $2 AND mr_number = $3 AND note_id = $4`,
+      [userId, input.project.toLowerCase(), input.number, input.noteId],
+    );
+  }
+
+  async dismissedSuggestions(userId: string, projects: string[]): Promise<DismissedSuggestion[]> {
+    if (!projects.length) return [];
+    const { rows } = await this.pool.query<DismissedSuggestionRow>(
+      `SELECT project, mr_number, max(note_id) AS note_id FROM suggestion_dismissals
+       WHERE user_id = $1 AND project = ANY($2::text[])
+       GROUP BY project, mr_number`,
+      [userId, projects.map((project) => project.toLowerCase())],
+    );
+    return rows.map(mapDismissedSuggestion);
+  }
+
+  async listReviewTasks(userId: string, repoIds: string[]): Promise<ReviewTask[]> {
+    if (!repoIds.length) return [];
+    // Tasks predating conversations recorded pull requests only in the result.
+    // Back then every pull request was opened by the factory.
+    const { rows } = await this.pool.query<{
+      id: string;
+      repo_id: string;
+      number: string;
+      url: string | null;
+      status: Task["status"];
+      last_note_id: string | null;
+      owned: boolean;
+    }>(
+      `SELECT id, repo_id, ${REVIEW_NUMBER} AS number, status,
+              ${REVIEW_URL} AS url,
+              state #>> '{threads,lastNoteId}' AS last_note_id,
+              COALESCE((state #>> '{pullRequest,owned}')::boolean,
+                       result->>'kind' = 'pull_request' AND options->>'pullRequest' IS NULL,
+                       false) AS owned
+       FROM tasks WHERE requester_id = $1 AND repo_id = ANY($2::uuid[])
+         AND ${REVIEW_NUMBER} IS NOT NULL
+       ORDER BY updated_at DESC, id DESC`,
+      [userId, repoIds],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      repoId: row.repo_id,
+      number: Number(row.number),
+      url: row.url,
+      status: row.status,
+      lastNoteId: Number(row.last_note_id ?? 0),
+      owned: row.owned,
+    }));
+  }
+
+  async startReviewTask(input: StartReviewTaskInput): Promise<Task> {
+    const { requesterId, repo, number, review, followUpId, maxActiveTasks, prompt, title } = input;
+    return this.tx(async (db) => {
+      // Two clicks can reach different API processes before a task exists to
+      // lock. Serialize starts for this requester, including on different MRs
+      // competing for the last available task slot.
+      // The catalog might have changed while the host was fetching comments.
+      const requester = await db.query(
+        `SELECT id FROM users WHERE id = $1 AND EXISTS (
+           SELECT 1 FROM repos r JOIN tlas t ON t.id = r.tla_id
+           WHERE r.id = $2 AND r.slug = $3 AND r.scm_provider = $4 AND r.tla_id = $5
+             AND r.active AND t.active AND NOT r.read_only AND ${USER_MAY_USE_TLA}
+         ) FOR UPDATE`,
+        [requesterId, repo.id, repo.slug, repo.scmProvider, repo.tlaId],
+      );
+      if (!requester.rowCount) {
+        throw new StoreError("conflict", "This repository is no longer available for changes.");
+      }
+      const { rows } = await db.query<{ active: number; duplicate: boolean | null }>(
+        `SELECT count(*)::int AS active,
+                bool_or(repo_id = $2 AND ${REVIEW_NUMBER} = $3) AS duplicate
+         FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK}`,
+        [requesterId, repo.id, number],
+      );
+      const { active, duplicate } = rows[0]!;
+      if (duplicate) {
+        throw new StoreError("conflict", "You already have a task working on this merge request.");
+      }
+      if (maxActiveTasks !== undefined && active >= maxActiveTasks) {
+        throw new StoreError(
+          "too_many_tasks",
+          `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
+        );
+      }
+      if (followUpId === null) {
+        return this.insertTask(db, {
+          requesterId,
+          repo,
+          prompt,
+          title,
+          options: { pullRequest: number, review: { ...review, turn: 1 } },
+        });
+      }
+      // Bind the selected comments to the next turn only. The conditional
+      // update locks the task and rejects a concurrent restart or target change.
+      const match = await db.query(
+        `UPDATE tasks SET options = jsonb_set(options, '{review}',
+           $5::jsonb || jsonb_build_object('turn', COALESCE((state->>'turn')::int, 1) + 1))
+         WHERE id = $1 AND requester_id = $2 AND repo_id = $3
+           AND status = 'completed' AND ${REVIEW_NUMBER} = $4 AND ${REVIEW_URL} = $6`,
+        [followUpId, requesterId, repo.id, number, JSON.stringify(review), review.url],
+      );
+      if (!match.rowCount) {
+        throw new StoreError(
+          "conflict",
+          "The original task is no longer available for this merge request.",
+        );
+      }
+      return this.followUp(db, followUpId, prompt);
+    });
+  }
+
   // ---- Notifications ------------------------------------------------------
 
   async onEvent(
@@ -953,8 +1106,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   async countActiveTasks(userId: string): Promise<number> {
     const { rows } = await this.pool.query<{ count: string }>(
-      `SELECT count(*) FROM tasks
-       WHERE requester_id = $1 AND status IN ('queued', 'running', 'awaiting_input')`,
+      `SELECT count(*) FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK}`,
       [userId],
     );
     return Number(rows[0]!.count);

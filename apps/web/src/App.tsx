@@ -4,6 +4,7 @@ import { LoaderIcon } from "lucide-react";
 import { ThemeProvider } from "next-themes";
 import { useCallback, useMemo, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -134,6 +135,7 @@ export function App() {
   const signedOut = useCallback((why: string | null) => {
     writeToken(null);
     // Nothing one person loaded may be shown to the next.
+    toast.dismiss();
     queryClient.clear();
     setNotice(why);
     setToken(null);

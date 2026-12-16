@@ -1,0 +1,238 @@
+import { createClient } from "@af/client";
+import { factoryConfigSchema, initialState, markNote, type ReviewThread } from "@af/core";
+import { syncCatalog } from "@af/db";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { createGitLabDirectory, type AuthoredMergeRequest } from "@af/scm-gitlab";
+import { describe, expect, it, vi } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { createGitLabConnect } from "../src/gitlab";
+import { createSuggestions } from "../src/suggestions";
+
+const url = "https://gitlab.example.test/code";
+const project = "team/sub/ledger";
+const mr = (number: number, author = "ada", path = project): AuthoredMergeRequest => ({
+  url: `${url}/${path}/-/merge_requests/${number}`,
+  number,
+  project: path,
+  title: "Retry card charges",
+  state: "open",
+  draft: false,
+  sameRepo: true,
+  headBranch: "feature",
+  baseBranch: "main",
+  headSha: "abc",
+  authorLogin: author,
+  updatedAt: "2026-08-02T00:00:00Z",
+});
+function thread(id: number, author = "pat", body = "Please cover retries."): ReviewThread {
+  return {
+    id: String(id),
+    position: null,
+    resolvable: false,
+    resolved: false,
+    notes: [{ id, author, body, system: false }],
+  };
+}
+
+describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
+  async function setup(shared = false) {
+    const db = await createTestDatabase();
+    const { store } = db;
+    await syncCatalog(
+      db.pool,
+      factoryConfigSchema.parse({
+        users: [
+          { email: "ada@example.test", name: "Ada", scm: { gitlab: "ada" } },
+          { email: "eve@example.test", name: "Eve" },
+        ],
+        tlas: [
+          {
+            key: "PAY",
+            name: "Payments",
+            submission: "any-user",
+            repos: [
+              { name: "ledger", slug: `${url}/${project}.git` },
+              { name: "locked", slug: "team/locked", readOnly: true },
+            ],
+          },
+        ],
+      }),
+      { scmProvider: "gitlab" },
+    );
+    const directory = createGitLabDirectory({
+      url,
+      token: "test",
+      fetch: () => {
+        throw new Error("Unexpected GitLab request");
+      },
+    });
+    const listAuthored = vi.spyOn(directory.reviews, "listAuthored").mockResolvedValue([mr(1)]);
+    const listThreads = vi.spyOn(directory.reviews, "listThreads").mockResolvedValue([thread(1)]);
+    const getProject = vi.spyOn(directory, "getProject").mockResolvedValue(null);
+    const connect = createGitLabConnect({ store, url, directory, catalogPath: null });
+    const options = { store, directoryFor: async () => directory, shared, connect };
+    const suggestions = createSuggestions(options);
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      suggestions,
+      tasksVisibleToEveryone: true,
+      maxActiveTasks: 1,
+    });
+    const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    async function signIn(name: string) {
+      const user = (await store.findUserByEmail(name + "@example.test"))!;
+      const token = generateToken();
+      await store.createApiToken({ userId: user.id, name: "test", tokenHash: hashToken(token) });
+      return createClient({ baseUrl, token });
+    }
+    const ada = await signIn("ada");
+    const eve = await signIn("eve");
+    const cleanup = async () => {
+      await app.close();
+      await db.cleanup();
+    };
+    return { store, options, ada, eve, baseUrl, listAuthored, listThreads, getProject, cleanup };
+  }
+
+  it("checks ownership on shared credentials even when everyone can read each other's tasks", async ({
+    onTestFinished,
+  }) => {
+    const { ada, eve, store, baseUrl, listAuthored, listThreads, cleanup } = await setup(true);
+    onTestFinished(cleanup);
+    const original = await ada.createTask({ repo: "ledger", prompt: "Add retries." });
+    const state = initialState();
+    state.pullRequest = {
+      number: 5,
+      branch: "feature",
+      baseBranch: "main",
+      url: mr(5).url,
+      owned: true,
+    };
+    state.threads.lastNoteId = 10;
+    await store.updateTask(original.id, { status: "completed", phase: "done", state });
+    const personal = mr(4);
+    listAuthored.mockImplementation(async (login) =>
+      login
+        ? [personal, mr(7, "ada", "team/locked"), mr(8, "ada", "other/project")]
+        : [mr(5, "factory"), mr(6, "factory")],
+    );
+    listThreads.mockResolvedValue([
+      thread(8),
+      thread(12),
+      thread(14, "ada"),
+      thread(15, "factory", markNote("Done")),
+    ]);
+    const anonymous = createClient({ baseUrl });
+    await expect(anonymous.listSuggestions()).rejects.toMatchObject({ status: 401 });
+    const { suggestions } = await ada.listSuggestions();
+    expect(suggestions).toMatchObject([
+      { number: 4, count: 2, author: "pat", noteId: 12, followUpId: null },
+      { number: 5, count: 1, url: mr(5).url + "#note_12", followUpId: original.id },
+    ]);
+    expect(listThreads).toHaveBeenCalledTimes(2);
+    expect((await eve.listSuggestions()).suggestions).toEqual([]);
+    const request = suggestions[1]!;
+    await expect(eve.startSuggestion(request)).rejects.toMatchObject({ status: 409 });
+    expect(listThreads).toHaveBeenCalledTimes(2);
+    const continued = await ada.startSuggestion(request);
+    expect(continued).toMatchObject({ id: original.id, status: "queued" });
+    expect((await store.getTask(original.id))?.options.review).toEqual({
+      turn: 2,
+      url: mr(5).url,
+      noteIds: [12],
+    });
+    expect((await store.listMessages(original.id, 0))[0]?.text).not.toContain(
+      "Please cover retries.",
+    );
+    await expect(ada.startSuggestion(request)).rejects.toMatchObject({ status: 409 });
+    await expect(ada.startSuggestion(suggestions[0]!)).rejects.toMatchObject({
+      status: 429,
+      code: "too_many_tasks",
+    });
+    expect((await ada.listSuggestions()).suggestions.map((s) => s.number)).toEqual([4]);
+  });
+
+  it("dismisses a group for one user, supports undo across reloads, and surfaces only fresh feedback", async ({
+    onTestFinished,
+  }) => {
+    const { ada, eve, options, listThreads, cleanup } = await setup();
+    onTestFinished(cleanup);
+    listThreads.mockResolvedValue([thread(1), thread(2)]);
+    const [item] = (await ada.listSuggestions()).suggestions;
+    const { user } = await ada.me();
+    const hidden = { ...item!, dismissed: true };
+    await ada.setSuggestionDismissed(hidden);
+    const restart = createSuggestions(options);
+    expect((await restart.list(user.id)).suggestions).toEqual([]);
+    expect((await eve.listSuggestions()).suggestions).toHaveLength(1);
+    await eve.setSuggestionDismissed({ ...hidden, dismissed: false });
+    await expect(ada.startSuggestion(item!)).rejects.toMatchObject({ status: 409 });
+    await ada.setSuggestionDismissed({ ...hidden, dismissed: false });
+    expect((await ada.listSuggestions()).suggestions).toEqual([item]);
+    await ada.setSuggestionDismissed(hidden);
+    listThreads.mockResolvedValue([thread(1), thread(2), thread(3)]);
+    expect((await createSuggestions(options).list(user.id)).suggestions).toMatchObject([
+      { noteId: 3, count: 1 },
+    ]);
+    expect((await ada.listTasks()).tasks).toEqual([]);
+  });
+
+  it("coalesces reads, revalidates stale comments before starting, and connects an external MR only on click", async ({
+    onTestFinished,
+  }) => {
+    const { ada, store, listAuthored, listThreads, getProject, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const external = mr(17, "ada", "personal/external");
+    listAuthored.mockResolvedValue([external]);
+    getProject.mockResolvedValue({
+      path: external.project,
+      url: url + "/personal/external",
+      description: "",
+      defaultBranch: "main",
+      role: "developer",
+      canPush: true,
+      archived: false,
+    });
+    const [result] = await Promise.all([ada.listSuggestions(), ada.listSuggestions()]);
+    const item = result.suggestions[0]!;
+    expect(item).toMatchObject({ project: "personal/external", number: 17, followUpId: null });
+    expect(listAuthored).toHaveBeenCalledTimes(1);
+    expect(listThreads).toHaveBeenCalledTimes(1);
+    expect((await ada.catalog()).tlas).toHaveLength(1);
+    listThreads.mockResolvedValueOnce([{ ...thread(1), resolved: true }]);
+    await expect(ada.startSuggestion(item)).rejects.toMatchObject({ status: 409 });
+    expect((await ada.catalog()).tlas).toHaveLength(1);
+    listAuthored.mockResolvedValueOnce([]);
+    await expect(ada.startSuggestion(item)).rejects.toMatchObject({ status: 409 });
+    const task = await ada.startSuggestion(item);
+    expect(task).toMatchObject({ repoSlug: "personal/external", status: "queued" });
+    expect((await store.getTask(task.id))?.options).toEqual({
+      pullRequest: 17,
+      review: { url: external.url, turn: 1, noteIds: [1] },
+    });
+    expect((await ada.listSuggestions()).suggestions).toEqual([]);
+  });
+
+  it("bounds GitLab discussion calls and keeps upstream errors private", async ({
+    onTestFinished,
+  }) => {
+    const { ada, listAuthored, listThreads, cleanup } = await setup();
+    onTestFinished(cleanup);
+    listAuthored.mockRejectedValueOnce(new Error("internal token"));
+    await expect(ada.listSuggestions()).rejects.toMatchObject({
+      status: 502,
+      message: "Could not check merge request feedback on GitLab.",
+    });
+    listAuthored.mockResolvedValue(Array.from({ length: 100 }, (_, i) => mr(i + 1)));
+    listThreads.mockRejectedValueOnce(new Error("private project"));
+    expect((await ada.listSuggestions()).suggestions).toHaveLength(11);
+    expect(listThreads).toHaveBeenCalledTimes(12);
+    expect(listAuthored).toHaveBeenCalledTimes(2);
+    // The cached MRs leave the next page of candidates a full budget.
+    expect((await ada.listSuggestions()).suggestions).toHaveLength(23);
+    expect(listThreads).toHaveBeenCalledTimes(24);
+    expect(listAuthored).toHaveBeenCalledTimes(2);
+  });
+});

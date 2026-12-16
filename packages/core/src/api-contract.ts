@@ -107,6 +107,39 @@ export const listTasksQuerySchema = z.object({
 export const listTasksResponseSchema = z.object({ tasks: z.array(taskSchema) });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
 
+/** The server rechecks these identifiers against GitLab when starting work. */
+export const startSuggestionRequestSchema = z.object({
+  repoId: z.string().min(1).max(1024),
+  number: z.number().int().positive(),
+  noteId: z.number().int().positive(),
+});
+export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
+
+export const suggestionSchema = startSuggestionRequestSchema.extend({
+  project: z.string(),
+  title: z.string(),
+  /** Link to the most recent unanswered comment. */
+  url: z.httpUrl(),
+  author: z.string(),
+  excerpt: z.string(),
+  count: z.number().int().positive(),
+  followUpId: z.string().nullable(),
+});
+export type SuggestionDto = z.infer<typeof suggestionSchema>;
+export const listSuggestionsResponseSchema = z.object({ suggestions: z.array(suggestionSchema) });
+export type ListSuggestionsResponse = z.infer<typeof listSuggestionsResponseSchema>;
+
+export const suggestionDismissalSchema = startSuggestionRequestSchema
+  .omit({ repoId: true })
+  .extend({
+    project: z
+      .string()
+      .max(1024)
+      .regex(/^\w[\w.-]*(?:\/\w[\w.-]*)+$/),
+    dismissed: z.boolean(),
+  });
+export type SuggestionDismissal = z.infer<typeof suggestionDismissalSchema>;
+
 export const replyRequestSchema = z
   .object({
     /** Defaults to the task's pending request. */
@@ -439,6 +472,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *
  *   GET  /me                      -> MeResponse
  *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
+ *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
+ *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
+ *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
  *   POST /tasks                   -> TaskDetailDto (201)  body: CreateTaskRequest
  *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, before
  *   GET  /tasks/:id               -> TaskDetailDto
@@ -487,6 +523,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export const ROUTES = {
   me: "/me",
   catalog: "/catalog",
+  suggestions: "/suggestions",
+  startSuggestion: "/suggestions/start",
+  suggestionDismissal: "/suggestions/dismissal",
   tasks: "/tasks",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,
   events: (id: string) => `/tasks/${encodeURIComponent(id)}/events`,

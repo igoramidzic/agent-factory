@@ -19,6 +19,8 @@ import {
   gitlabRepoRequestSchema,
   replyRequestSchema,
   sendMessageRequestSchema,
+  startSuggestionRequestSchema,
+  suggestionDismissalSchema,
   validateEscalationAnswer,
   type AuthProvider,
   type AccountStore,
@@ -58,6 +60,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
+import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
 import { hashToken } from "./auth";
 import { HttpError } from "./errors";
@@ -81,6 +84,7 @@ export interface AppOptions {
    * picking projects from that. Absent: those routes answer 404.
    */
   gitlab?: GitLabConnect;
+  suggestions?: Suggestions;
   /** Instance used for project links, independent of the viewer's connection. */
   gitlabUrl?: string;
   /** Signing in with a GitLab access token of one's own. */
@@ -264,7 +268,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       reply.status(status).send({ error: { code, message } } satisfies ErrorResponse);
     if (error instanceof HttpError) return send(error.status, error.code, error.message);
     if (error instanceof StoreError) {
-      const status = { not_found: 404, conflict: 409, invalid: 422 }[error.code];
+      const status = { not_found: 404, conflict: 409, invalid: 422, too_many_tasks: 429 }[
+        error.code
+      ];
       return send(status, error.code, error.message);
     }
     const status = (error as { statusCode?: number }).statusCode;
@@ -376,6 +382,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             })),
           })),
         };
+      });
+
+      api.get("/suggestions", async (request, reply) => {
+        reply.header("cache-control", "private, no-store");
+        return options.suggestions?.list(principalOf(request).userId) ?? { suggestions: [] };
+      });
+
+      api.put("/suggestions/dismissal", async (request) => {
+        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
+        const input = parse(suggestionDismissalSchema, request.body);
+        await options.suggestions.setDismissed(principalOf(request).userId, input);
+        return { ok: true };
+      });
+
+      api.post("/suggestions/start", async (request) => {
+        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
+        const principal = principalOf(request);
+        const task = await options.suggestions.start(
+          principal.userId,
+          parse(startSuggestionRequestSchema, request.body),
+          principal.isAdmin ? undefined : options.maxActiveTasks,
+        );
+        return detail(task, request);
       });
 
       api.post("/tasks", async (request, reply) => {

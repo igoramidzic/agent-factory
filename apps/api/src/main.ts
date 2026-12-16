@@ -32,6 +32,7 @@ import { runnerLogsUrl } from "./runner-logs";
 import type { RunnerApiOptions } from "./runner-api";
 import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
+import { createSuggestions } from "./suggestions";
 import { createWebApp } from "./web";
 
 loadDotEnv();
@@ -132,6 +133,39 @@ if (env.AF_RUNNER_API) {
   };
 }
 
+const factoryDirectory = env.GITLAB_TOKEN
+  ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
+  : null;
+const gitlab =
+  local || oidcSignIn || gitlabSignIn
+    ? createGitLabConnect({
+        url: env.AF_SCM_GITLAB_URL,
+        directory: gitlabSignIn
+          ? (userId) => gitlabSignIn.directoryForUser(userId)
+          : factoryDirectory,
+        store,
+        catalogPath: local ? env.AF_CONFIG_PATH : null,
+        ...(gitlabSignIn && {
+          missingToken: env.AF_GITLAB_OAUTH_CLIENT_ID
+            ? "Your GitLab sign-in has ended. Sign out and sign in with GitLab again."
+            : "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.",
+        }),
+      })
+    : undefined;
+
+// Use the same credential as the worker. A shared token can only surface a
+// person's own factory work or an MR authored by their configured GitLab login.
+const suggestions =
+  env.AF_SCM_GITLAB_MODE === "read-write" && (factoryDirectory || gitlabSignIn)
+    ? createSuggestions({
+        store,
+        shared: !local && !!factoryDirectory,
+        directoryFor: async (userId) =>
+          factoryDirectory ?? gitlabSignIn?.directoryForUser(userId) ?? null,
+        ...(gitlab && { connect: gitlab }),
+      })
+    : undefined;
+
 const app = await buildApp({
   gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
@@ -147,41 +181,10 @@ const app = await buildApp({
       runtime: env.AF_SANDBOX_RUNTIME,
     },
   }),
-  // One user, one token: with sign-in, whoever asked would see what the
-  // operator's token can reach, so this is for the local factory only.
-  ...(local && {
-    gitlab: createGitLabConnect({
-      url: env.AF_SCM_GITLAB_URL,
-      directory: env.GITLAB_TOKEN
-        ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
-        : null,
-      store,
-      catalogPath: env.AF_CONFIG_PATH,
-    }),
-  }),
-  ...(oidcSignIn && {
-    oidcSignIn,
-    gitlab: createGitLabConnect({
-      url: env.AF_SCM_GITLAB_URL,
-      directory: env.GITLAB_TOKEN
-        ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
-        : null,
-      store,
-      catalogPath: null,
-    }),
-  }),
-  ...(gitlabSignIn && {
-    gitlabSignIn,
-    gitlab: createGitLabConnect({
-      url: env.AF_SCM_GITLAB_URL,
-      directory: (userId) => gitlabSignIn.directoryForUser(userId),
-      missingToken: env.AF_GITLAB_OAUTH_CLIENT_ID
-        ? "Your GitLab sign-in has ended. Sign out and sign in with GitLab again."
-        : "Your GitLab token is no longer stored here. Sign out and sign in again with a GitLab access token that has the api scope.",
-      store,
-      catalogPath: null,
-    }),
-  }),
+  ...(gitlab && { gitlab }),
+  ...(gitlabSignIn && { gitlabSignIn }),
+  ...(oidcSignIn && { oidcSignIn }),
+  ...(suggestions && { suggestions }),
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),

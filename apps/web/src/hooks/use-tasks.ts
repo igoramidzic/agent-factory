@@ -19,7 +19,7 @@ export function useRecentTasks() {
 const PAGE_SIZE = 50;
 
 /** Every task, a page at a time, newest first. */
-export function useAllTasks(statuses: readonly string[], scope: "mine" | "others", enabled = true) {
+export function useAllTasks(statuses: readonly string[], scope: "mine" | "others") {
   const { client } = useSession();
   return useInfiniteQuery({
     queryKey: ["tasks", "all", scope, statuses.join(",")],
@@ -27,14 +27,13 @@ export function useAllTasks(statuses: readonly string[], scope: "mine" | "others
       client.listTasks({
         limit: PAGE_SIZE,
         scope,
-        ...(statuses.length > 0 && { status: statuses }),
+        status: statuses,
         ...(pageParam && { before: pageParam }),
       }),
     initialPageParam: "",
     getNextPageParam: (page) =>
       page.tasks.length < PAGE_SIZE ? undefined : page.tasks[page.tasks.length - 1]?.createdAt,
     refetchInterval: REFRESH_MS,
-    enabled,
   });
 }
 

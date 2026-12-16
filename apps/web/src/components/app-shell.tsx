@@ -30,7 +30,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useContainersAvailable } from "@/hooks/use-sandboxes";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
@@ -43,10 +42,6 @@ interface NavItem {
 }
 
 const TASKS: NavItem = { to: "/tasks", label: "Tasks", icon: ListIcon };
-/**
- * Shown where there are containers to see: a local factory's sandboxes, or the jobs a
- * deployed one starts for its tasks.
- */
 const CONTAINERS: NavItem = { to: "/containers", label: "Containers", icon: ContainerIcon };
 
 /** Raised and underlined for the current page; muted for the rest. */
@@ -135,7 +130,6 @@ function UserMenu() {
 }
 
 export function AppShell() {
-  const containers = useContainersAvailable();
   const { needsYou, hasUnread } = useTaskNotifications();
   const tasksLabel = [
     TASKS.label,
@@ -144,7 +138,6 @@ export function AppShell() {
   ]
     .filter(Boolean)
     .join(", ");
-  const nav = containers ? [TASKS, CONTAINERS] : [TASKS];
   return (
     <div className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]">
       <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
@@ -153,13 +146,13 @@ export function AppShell() {
             <BrandMark />
           </Link>
           <nav aria-label="Main" className="flex items-center gap-1">
-            {nav.map(({ to, label, icon: Icon }) => (
+            {[TASKS, CONTAINERS].map(({ to, label, icon: Icon }) => (
               <NavLink key={to} to={to} aria-label={to === TASKS.to ? tasksLabel : label}>
                 {({ isActive }) => (
                   <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
                     <span>
                       <Icon data-icon="inline-start" />
-                      <span className={cn(containers && "hidden sm:inline")}>{label}</span>
+                      <span className="hidden sm:inline">{label}</span>
                       {to === TASKS.to && hasUnread && (
                         <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
                       )}

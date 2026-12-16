@@ -14,6 +14,7 @@ export * from "./agent/loop";
 export * from "./agent/cli";
 export * from "./agent/tools";
 export * from "./review/protocol";
+export * from "./review/feedback";
 export * from "./review/prompts";
 export * from "./review/tools";
 export * from "./pipeline/state";

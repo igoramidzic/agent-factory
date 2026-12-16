@@ -28,7 +28,7 @@ import type {
   ScmProvider,
 } from "@af/core";
 import { createGitScm } from "@af/scm-git";
-import { createGitLabApi, ScmError } from "./api";
+import { createGitLabApi, ScmError, type GitLabApi } from "./api";
 
 export interface GitLabScmOptions {
   /** The instance: `https://gitlab.com`, or a self-managed one, with its path if it has one. */
@@ -69,6 +69,24 @@ interface MergeRequestPayload {
   target_project_id?: number | null;
   author?: { username: string } | null;
   reviewers?: { id: number; username: string }[];
+}
+
+interface ListedMergeRequest extends MergeRequestPayload {
+  references?: { full?: string };
+  updated_at: string;
+  user_notes_count?: number;
+}
+
+export interface AuthoredMergeRequest extends PullRequestInfo {
+  /** The full project path, including any subgroups. */
+  project: string;
+  updatedAt: string;
+}
+
+export interface GitLabReviews {
+  /** Open merge requests with possible feedback, by the token owner or a named author. */
+  listAuthored(authorLogin?: string): Promise<AuthoredMergeRequest[]>;
+  listThreads(slug: string, number: number): Promise<ReviewThread[]>;
 }
 
 interface NotePayload {
@@ -143,6 +161,83 @@ function toPullRequestInfo(mr: MergeRequestPayload): PullRequestInfo {
 
 function toPullRequest(mr: MergeRequestPayload): PullRequest {
   return { number: mr.iid, url: mr.web_url, authorLogin: mr.author?.username ?? null };
+}
+
+const projectRoute = (project: string): string => `/projects/${encodeURIComponent(project)}`;
+const mrRoute = (project: string, iid: number): string =>
+  `${projectRoute(project)}/merge_requests/${iid}`;
+
+async function listThreads(
+  gitlab: GitLabApi,
+  slug: string,
+  prNumber: number,
+  maxPages: number,
+): Promise<ReviewThread[]> {
+  const project = projectPath(slug, gitlab.instance);
+  const all: ReviewThread[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const data = await gitlab.request<DiscussionPayload[]>(
+      `listThreads failed for ${project}`,
+      "GET",
+      `${mrRoute(project, prNumber)}/discussions?per_page=100&page=${page}`,
+    );
+    all.push(...data.map(toReviewThread));
+    if (data.length < 100) break;
+  }
+  return all;
+}
+
+/** Read the project from the MR itself, without a project lookup for each result. */
+function mergeRequestProject(instance: string, mr: ListedMergeRequest): string | null {
+  if (!Number.isSafeInteger(mr.iid) || mr.iid <= 0 || typeof mr.web_url !== "string") return null;
+  const prefix = `${instance}/`;
+  const suffix = `/-/merge_requests/${mr.iid}`;
+  if (!mr.web_url.startsWith(prefix) || !mr.web_url.endsWith(suffix)) return null;
+  const project = mr.web_url.slice(prefix.length, -suffix.length);
+  if (!/^\w[\w.-]*(?:\/\w[\w.-]*)+$/.test(project)) return null;
+  const reference = mr.references?.full;
+  if (reference !== undefined && reference !== `${project}!${mr.iid}`) return null;
+  return project;
+}
+
+/** Keep both the global query and discussion reads bounded on large instances. */
+export function createGitLabReviews(gitlab: GitLabApi): GitLabReviews {
+  return {
+    async listAuthored(authorLogin) {
+      if (authorLogin !== undefined && !authorLogin.trim()) return [];
+      const query = new URLSearchParams({
+        ...(authorLogin
+          ? { scope: "all", author_username: authorLogin }
+          : { scope: "created_by_me" }),
+        state: "opened",
+        non_archived: "true",
+        order_by: "updated_at",
+        sort: "desc",
+        per_page: "100",
+      });
+      const results = new Map<string, AuthoredMergeRequest>();
+      for (let page = 1; page <= 2; page++) {
+        query.set("page", String(page));
+        const data = await gitlab.request<ListedMergeRequest[]>(
+          "could not list authored merge requests",
+          "GET",
+          `/merge_requests?${query.toString()}`,
+        );
+        for (const mr of data) {
+          if (!mr || mr.user_notes_count === 0 || typeof mr.updated_at !== "string") continue;
+          const info = toPullRequestInfo(mr);
+          if (info.state !== "open" || !info.sameRepo) continue;
+          if (typeof info.authorLogin !== "string" || !info.authorLogin.trim()) continue;
+          if (authorLogin && info.authorLogin.toLowerCase() !== authorLogin.toLowerCase()) continue;
+          const project = mergeRequestProject(gitlab.instance, mr);
+          if (project) results.set(info.url, { ...info, project, updatedAt: mr.updated_at });
+        }
+        if (data.length < 100) break;
+      }
+      return [...results.values()];
+    },
+    listThreads: (slug, number) => listThreads(gitlab, slug, number, 2),
+  };
 }
 
 /**
@@ -227,10 +322,6 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
     }
   }
 
-  const projectRoute = (project: string): string => `/projects/${encodeURIComponent(project)}`;
-  const mrRoute = (project: string, iid: number): string =>
-    `${projectRoute(project)}/merge_requests/${iid}`;
-
   function getMergeRequest(
     operation: string,
     project: string,
@@ -267,22 +358,7 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
   }
 
   const threads: PullRequestThreads = {
-    async list(slug, prNumber): Promise<ReviewThread[]> {
-      const project = projectPath(slug, instance);
-      const all: ReviewThread[] = [];
-      for (let page = 1; page <= 20; page++) {
-        const query = new URLSearchParams({ per_page: "100", page: String(page) });
-        const data = await api<DiscussionPayload[]>(
-          "listThreads",
-          project,
-          "GET",
-          `${mrRoute(project, prNumber)}/discussions?${query.toString()}`,
-        );
-        all.push(...data.map(toReviewThread));
-        if (data.length < 100) break;
-      }
-      return all;
-    },
+    list: (slug, prNumber) => listThreads(gitlab, slug, prNumber, 20),
 
     async start(slug, prNumber, input): Promise<PostedNote & { positioned: boolean }> {
       requireWrite("startThread");

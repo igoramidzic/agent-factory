@@ -1,6 +1,5 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRunners } from "@/hooks/use-runners";
 import { useSession } from "@/lib/session";
 
 const REFRESH_MS = 4000;
@@ -25,13 +24,6 @@ export function useSandboxes() {
     refetchOnWindowFocus: (query) => !containersUnavailable(query.state.error),
     refetchOnReconnect: (query) => !containersUnavailable(query.state.error),
   });
-}
-
-/** Whether this factory has containers to show. False until the API has said so. */
-export function useContainersAvailable(): boolean {
-  const sandboxes = useSandboxes().data !== undefined;
-  const runners = useRunners().data !== undefined;
-  return sandboxes || runners;
 }
 
 /** Kill a container. A task still running in it is cancelled. */

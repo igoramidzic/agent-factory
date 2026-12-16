@@ -15,7 +15,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { useNow } from "@/hooks/use-now";
-import { isUp, useRunnerHistory, useRunners } from "@/hooks/use-runners";
+import { isUp, runnersUnavailable, useRunnerHistory, useRunners } from "@/hooks/use-runners";
 import { containersUnavailable, useSandboxes } from "@/hooks/use-sandboxes";
 import { errorMessage, formatDay } from "@/lib/format";
 
@@ -24,7 +24,15 @@ export function ContainersPage() {
   const runners = useRunners();
   if (runners.data) return <Runners data={runners.data} error={runners.error} />;
   if (runners.isPending) return null;
-  return <Sandboxes />;
+  if (runnersUnavailable(runners.error)) return <Sandboxes />;
+  return (
+    <Page>
+      <PageHeader title="Containers" />
+      <Alert variant="destructive">
+        <AlertDescription>{errorMessage(runners.error)}</AlertDescription>
+      </Alert>
+    </Page>
+  );
 }
 
 function Runners({ data, error }: { data: RunnersResponse; error: Error | null }) {
@@ -100,7 +108,10 @@ function History({ now }: { now: number }) {
   }
   if (days.length === 0) return null;
   return (
-    <section className="grid animate-reveal gap-3" aria-labelledby="history">
+    <section
+      className="grid animate-reveal gap-3 motion-reduce:animate-none"
+      aria-labelledby="history"
+    >
       <h2 id="history" className="text-sm font-medium">
         History
       </h2>
@@ -145,40 +156,42 @@ function Sandboxes() {
         </Alert>
       )}
 
-      <Card className="py-0">
-        {containersUnavailable(query.error) ? (
-          <CardContent className="py-4">
-            <Empty className="border py-10">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ContainerIcon />
-                </EmptyMedia>
-                <EmptyTitle>No containers here</EmptyTitle>
-                <EmptyDescription>
-                  This factory&apos;s sandboxes are not containers on the API&apos;s machine, so
-                  there is nothing to list. Each task&apos;s page shows what its sandbox is doing.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </CardContent>
-        ) : sandboxes.length === 0 ? (
-          <CardContent className="py-4">
-            <Empty className="border py-10">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ContainerIcon />
-                </EmptyMedia>
-                <EmptyTitle>No containers</EmptyTitle>
-                <EmptyDescription>
-                  One is started for a task when an agent begins work, and removed when it stops.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </CardContent>
-        ) : (
-          <SandboxList sandboxes={sandboxes} runtime={runtime} now={now} />
-        )}
-      </Card>
+      {(query.data || containersUnavailable(query.error)) && (
+        <Card className="py-0">
+          {containersUnavailable(query.error) ? (
+            <CardContent className="py-4">
+              <Empty className="border py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ContainerIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No containers here</EmptyTitle>
+                  <EmptyDescription>
+                    This factory&apos;s sandboxes are not containers on the API&apos;s machine, so
+                    there is nothing to list. Each task&apos;s page shows what its sandbox is doing.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            </CardContent>
+          ) : sandboxes.length === 0 ? (
+            <CardContent className="py-4">
+              <Empty className="border py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ContainerIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No containers</EmptyTitle>
+                  <EmptyDescription>
+                    One is started for a task when an agent begins work, and removed when it stops.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            </CardContent>
+          ) : (
+            <SandboxList sandboxes={sandboxes} runtime={runtime} now={now} />
+          )}
+        </Card>
+      )}
     </Page>
   );
 }
