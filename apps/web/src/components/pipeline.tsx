@@ -1,18 +1,40 @@
 import type { TaskDto } from "@af/core/api-contract";
+import { SETUP_STEPS } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
 const STAGES = [
-  { phase: "resolve", label: "Resolve" },
-  { phase: "implement", label: "Implement" },
-  { phase: "review", label: "Review" },
-  { phase: "publish", label: "Publish" },
+  { key: "start", label: "Start" },
+  { key: "setup", label: "Set up" },
+  { key: "implement", label: "Implement" },
+  { key: "review", label: "Review" },
+  { key: "publish", label: "Publish" },
 ] as const;
 
 type StageState = "done" | "current" | "stopped" | "todo";
+type PipelineTask = Pick<TaskDto, "phase" | "status" | "startedAt">;
 
-function stageStates(task: Pick<TaskDto, "phase" | "status">): StageState[] {
-  const at =
-    task.phase === "done" ? STAGES.length : STAGES.findIndex((s) => s.phase === task.phase);
+/**
+ * Which stage the task is in. Start: waiting for a container and starting it, until
+ * one takes the task. Set up: finding the repository, the sandbox, its dependencies.
+ * `step`, from the task's events, tells set-up from writing within one phase.
+ */
+function currentStage(task: PipelineTask, step: string | undefined): number {
+  switch (task.phase) {
+    case "resolve":
+      return task.startedAt === null ? 0 : 1;
+    case "implement":
+      return step !== undefined && SETUP_STEPS.has(step) ? 1 : 2;
+    case "review":
+      return 3;
+    case "publish":
+      return 4;
+    case "done":
+      return STAGES.length;
+  }
+}
+
+function stageStates(task: PipelineTask, step: string | undefined): StageState[] {
+  const at = currentStage(task, step);
   const stopped = task.status === "failed" || task.status === "cancelled";
   return STAGES.map((_, index) => {
     if (index < at) return "done";
@@ -22,31 +44,35 @@ function stageStates(task: Pick<TaskDto, "phase" | "status">): StageState[] {
 }
 
 /**
- * The four stages every task goes through, as a segmented bar: filled for
- * done, tinted for the current one. Labels under it unless `compact`.
+ * The stages every task goes through, as a segmented bar: filled for done,
+ * tinted for the current one. Labels under it unless `compact`. `step`: the step
+ * in progress, once the task's events are read.
  */
 export function Pipeline({
   task,
+  step,
   compact = false,
   className,
 }: {
-  task: Pick<TaskDto, "phase" | "status">;
+  task: PipelineTask;
+  step?: string | undefined;
   compact?: boolean;
   className?: string;
 }) {
-  const states = stageStates(task);
-  const working = task.status === "running";
+  const states = stageStates(task, step);
+  // A container on its way is progress too.
+  const working = task.status === "running" || (task.status === "queued" && step === "container");
   const waiting = task.status === "awaiting_input";
   return (
     <ol
       aria-label="Pipeline"
-      className={cn("grid grid-cols-4", compact ? "gap-0.5" : "gap-1", className)}
+      className={cn("grid grid-cols-5", compact ? "gap-0.5" : "gap-1", className)}
     >
       {STAGES.map((stage, index) => {
         const state = states[index]!;
         return (
           <li
-            key={stage.phase}
+            key={stage.key}
             aria-current={state === "current" ? "step" : undefined}
             className="grid min-w-0 gap-1.5"
           >

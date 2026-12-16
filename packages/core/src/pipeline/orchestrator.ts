@@ -1625,8 +1625,10 @@ class TaskRun {
     this.state.plan ??= await planVerification(sandbox, repo);
     const plan = this.state.plan;
 
-    if (plan.setup.length > 0)
+    if (plan.setup.length > 0) {
+      await this.emit("step.started", { step: "setup", commands: plan.setup });
       await this.log(`Running setup: ${inlineCode(plan.setup.join(" && "))}`);
+    }
     const setup = await runSetup(sandbox, plan.setup, this.deps.config.verifyTimeoutMs);
     if (setup.length > 0) {
       const setupMs = setup.reduce((sum, result) => sum + result.durationMs, 0);

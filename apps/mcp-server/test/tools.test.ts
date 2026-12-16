@@ -166,7 +166,7 @@ describe("handlers", () => {
     });
     const result = await toolsFor(fake)["get_task_events"]?.call({ task_id: ID, after_seq: 7 });
     expect(fake["listEvents"]).toHaveBeenCalledWith(ID, { after: 7, limit: 50 });
-    expect(textOf(result as never)).toBe("[8] -> review");
+    expect(textOf(result as never)).toBe("[8] -> reviewing");
     expect(result?.structuredContent).toMatchObject({ lastSeq: 8 });
   });
 

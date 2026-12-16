@@ -145,7 +145,7 @@ function sandboxStats(p: Payload): SandboxStats | undefined {
 // ---------------------------------------------------------------------------
 
 export interface Activity {
-  /** The step in progress, as the pipeline names it: resolve, workspace, implement, verify, review, publish. */
+  /** The step in progress, as the pipeline names it: container, resolve, workspace, setup, implement, verify, review, publish. */
   step: string | undefined;
   stepStartedAt: string | undefined;
   /** The agent that last did something, or that the current step belongs to. */

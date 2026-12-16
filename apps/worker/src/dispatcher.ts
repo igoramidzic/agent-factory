@@ -151,6 +151,13 @@ export class Dispatcher {
           });
         }
         log.info({ taskId: task.id, runner, again: entry !== undefined }, "runner started");
+        // The task is no longer waiting for room: its container is on its way.
+        await store
+          .appendEvent(task.id, "step.started", {
+            step: "container",
+            ...(runner ? { runner } : {}),
+          })
+          .catch(() => undefined);
         if (entry?.started) {
           await this.tell(
             task.id,

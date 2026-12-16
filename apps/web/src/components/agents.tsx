@@ -3,7 +3,7 @@ import { AGENT_ROLES, type Activity, type AgentRole } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 
 export const AGENTS: Record<AgentRole, { label: string; does: string; icon: LucideIcon }> = {
-  resolver: { label: "Resolver", does: "Finds the repository", icon: CompassIcon },
+  resolver: { label: "Scout", does: "Finds the repository", icon: CompassIcon },
   author: { label: "Author", does: "Writes the change", icon: PencilLineIcon },
   reviewer: { label: "Reviewer", does: "Challenges the change", icon: ScanSearchIcon },
 };

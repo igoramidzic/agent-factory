@@ -78,9 +78,24 @@ export function StatusIcon({
   );
 }
 
-/** The status as a tinted chip with its icon and word. */
-export function StatusBadge({ status, className }: { status: Status; className?: string }) {
-  const { label, chip } = STATUS[status];
+/** A queued task whose container is on its way: no longer waiting for room. */
+const STARTING = { label: "Starting", chip: STATUS.running.chip };
+
+/**
+ * The status as a tinted chip with its icon and word. `starting`: queued, but its
+ * container is already starting, so it reads as under way rather than waiting.
+ */
+export function StatusBadge({
+  status,
+  starting = false,
+  className,
+}: {
+  status: Status;
+  starting?: boolean;
+  className?: string;
+}) {
+  const shown = starting && status === "queued";
+  const { label, chip } = shown ? STARTING : STATUS[status];
   return (
     <span
       data-slot="status-badge"
@@ -90,7 +105,7 @@ export function StatusBadge({ status, className }: { status: Status; className?:
         className,
       )}
     >
-      <StatusIcon status={status} className="text-current" />
+      <StatusIcon status={shown ? "running" : status} className="text-current" />
       {label}
     </span>
   );

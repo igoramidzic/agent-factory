@@ -1,9 +1,39 @@
+import type { TaskDto } from "@af/core/api-contract";
+
 /** What each pipeline step is called on screen. */
 export const STEP_LABEL: Record<string, string> = {
+  container: "Starting a container",
   resolve: "Finding the repository",
-  workspace: "Preparing the sandbox",
+  workspace: "Setting up the sandbox",
+  setup: "Installing dependencies",
   implement: "Writing the change",
   verify: "Running checks",
   review: "Reviewing",
   publish: "Opening the merge request",
 };
+
+/** Steps that get a task ready to work, before the author starts writing. */
+export const SETUP_STEPS: ReadonlySet<string> = new Set([
+  "container",
+  "resolve",
+  "workspace",
+  "setup",
+]);
+
+/**
+ * A queued task whose container is on its way: it is starting, not waiting.
+ * `step`: the step in progress, from the task's events.
+ */
+export function isStarting(task: Pick<TaskDto, "status">, step: string | undefined): boolean {
+  return task.status === "queued" && step === "container";
+}
+
+/** The one thing a queued or running task is doing now, in words. */
+export function nowDoing(task: Pick<TaskDto, "status">, step: string | undefined): string {
+  if (task.status === "queued") {
+    return isStarting(task, step) ? STEP_LABEL.container! : "Waiting for a free container";
+  }
+  // Its container took the task and has not begun a step of its own yet.
+  if (!step || step === "container") return "Starting";
+  return STEP_LABEL[step] ?? step;
+}

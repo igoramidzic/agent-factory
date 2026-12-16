@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Card } from "@/components/ui/card";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { formatDuration, taskElapsedMs, taskTarget } from "@/lib/format";
-import { STEP_LABEL } from "@/lib/steps";
+import { isStarting, nowDoing } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
 function oneLine(text: string): string {
@@ -27,17 +27,13 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
       : false;
 
   const headline =
-    task.status === "queued"
-      ? "Waiting for a worker"
-      : task.status === "awaiting_input"
-        ? `Waiting for ${task.mine ? "your" : `${task.requester?.displayName ?? "someone"}'s`} answer`
-        : activity.step
-          ? `${STEP_LABEL[activity.step] ?? activity.step}${
-              activity.step === "review" && round?.round !== undefined
-                ? ` · round ${round.round}${round.maxRounds !== undefined ? `/${round.maxRounds}` : ""}`
-                : ""
-            }`
-          : "Starting";
+    task.status === "awaiting_input"
+      ? `Waiting for ${task.mine ? "your" : `${task.requester?.displayName ?? "someone"}'s`} answer`
+      : `${nowDoing(task, activity.step)}${
+          working && activity.step === "review" && round?.round !== undefined
+            ? ` · round ${round.round}${round.maxRounds !== undefined ? `/${round.maxRounds}` : ""}`
+            : ""
+        }`;
 
   const detail =
     working && activity.tool
@@ -55,7 +51,7 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
       )}
     >
       <div className="flex items-center justify-between gap-3">
-        <StatusBadge status={task.status} />
+        <StatusBadge status={task.status} starting={isStarting(task, activity.step)} />
         {elapsed !== null && (
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             {formatDuration(elapsed)}
@@ -71,10 +67,11 @@ export function AgentCard({ task, now }: { task: TaskDto; now: number }) {
         </Link>
         <p className="truncate text-xs text-muted-foreground">
           {!task.mine && `${task.requester?.displayName ?? "Someone"} · `}
-          {target ?? "Finding repository…"}
+          {target ??
+            (task.startedAt === null ? "Repository not chosen yet" : "Finding repository…")}
         </p>
       </div>
-      <Pipeline task={task} compact />
+      <Pipeline task={task} step={loading ? undefined : activity.step} compact />
       <div className="grid gap-0.5 text-xs">
         <p className="flex items-center gap-2 font-medium">
           {headline}

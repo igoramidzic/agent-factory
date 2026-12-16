@@ -46,6 +46,7 @@ import { useNow } from "@/hooks/use-now";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { buildTimeline } from "@/lib/activity";
+import { isStarting, nowDoing } from "@/lib/steps";
 import { errorMessage, formatAge, formatDuration, taskElapsedMs, taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -197,7 +198,7 @@ export function TaskPage() {
           <div className="grid min-w-0 gap-2">
             <h1 className="text-xl leading-snug font-semibold tracking-tight">{data.title}</h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <StatusBadge status={data.status} />
+              <StatusBadge status={data.status} starting={isStarting(data, feed.activity.step)} />
               {target && <span>{target}</span>}
               {!mine && <span>Asked by {requester}</span>}
               {elapsed !== null && (
@@ -283,7 +284,12 @@ export function TaskPage() {
         </DialogContent>
       </Dialog>
 
-      <Pipeline task={data} className="max-w-xl" />
+      <div className="grid max-w-xl gap-2">
+        <Pipeline task={data} step={feed.loading ? undefined : feed.activity.step} />
+        {!feed.loading && (data.status === "queued" || working) && (
+          <p className="text-xs text-muted-foreground">{nowDoing(data, feed.activity.step)}</p>
+        )}
+      </div>
 
       {data.error && (
         <Alert variant="destructive">

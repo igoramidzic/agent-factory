@@ -15,13 +15,13 @@ const ctx = { ...defaultContext, width: 80 };
 describe("renderEvent", () => {
   it("renders steps", () => {
     expect(renderEvent(ev(1, "step.started", { step: "implement" }), ctx)).toEqual([
-      "-> implement",
+      "-> writing the change",
     ]);
     expect(
       renderEvent(ev(2, "step.finished", { step: "implement", ok: true, durationMs: 65_000 }), ctx),
-    ).toEqual(["ok implement (1m05s)"]);
+    ).toEqual(["ok writing the change (1m05s)"]);
     expect(renderEvent(ev(3, "step.finished", { step: "verify", ok: false }), ctx)).toEqual([
-      "!! verify",
+      "!! running checks",
     ]);
   });
 

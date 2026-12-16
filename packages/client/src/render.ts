@@ -304,8 +304,21 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
   }
 }
 
+/** What each pipeline step is called in the terminal; others show as the pipeline names them. */
+const STEP_NAMES: Record<string, string> = {
+  container: "starting a container",
+  resolve: "finding the repository",
+  workspace: "setting up the sandbox",
+  setup: "installing dependencies",
+  implement: "writing the change",
+  verify: "running checks",
+  review: "reviewing",
+  publish: "publishing",
+};
+
 function stepName(p: Payload): string {
-  return str(p, "step", "name", "title", "label") ?? "step";
+  const step = str(p, "step", "name", "title", "label") ?? "step";
+  return STEP_NAMES[step] ?? step;
 }
 
 function stepOk(p: Payload): boolean | undefined {
