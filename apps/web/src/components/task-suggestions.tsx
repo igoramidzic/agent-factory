@@ -110,6 +110,7 @@ export function TaskSuggestions() {
                 >
                   <Feedback suggestion={suggestion} />
                   <Button
+                    variant="secondary"
                     size="sm"
                     className="col-start-1 justify-self-start sm:col-start-2"
                     aria-label={`${action} to address feedback on ${project}!${number}`}
