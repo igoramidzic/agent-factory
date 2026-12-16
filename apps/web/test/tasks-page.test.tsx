@@ -160,6 +160,24 @@ it("offers task and dismissal actions above Mine and treats review text as plain
   );
 });
 
+it("shows the fourth suggestion inline and collapses only two or more extra suggestions", () => {
+  const suggestions = Array.from({ length: 5 }, (_, i) => ({
+    ...feedback,
+    number: i + 1,
+    title: `Review ${i + 1}`,
+  }));
+  query.setQueryData(suggestionKey, { suggestions: suggestions.slice(0, 4) });
+  const four = render();
+  expect(four).toContain("Review 4");
+  expect(four).not.toContain('aria-controls="suggested-tasks"');
+
+  query.setQueryData(suggestionKey, { suggestions });
+  const five = render();
+  expect(five).toContain("Review 3");
+  expect(five).not.toMatch(/Review [45]/);
+  expect(five).toContain("Show 2 more");
+});
+
 function renderAction<T>(useAction: () => T) {
   let result!: T;
   function Action() {

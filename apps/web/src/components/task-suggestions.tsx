@@ -52,6 +52,10 @@ export function TaskSuggestions() {
   const loadError = query.error && !gitlabUnavailable(query.error);
   if (!suggestions.length && !loadError && !start.error) return null;
 
+  const remaining = suggestions.length - PREVIEW;
+  const canExpand = remaining > 1;
+  const visible = canExpand && !expanded ? suggestions.slice(0, PREVIEW) : suggestions;
+
   return (
     <section
       className="grid min-w-0 animate-reveal gap-2.5 motion-reduce:animate-none"
@@ -91,7 +95,7 @@ export function TaskSuggestions() {
       {suggestions.length > 0 && (
         <Card className="gap-0 py-0">
           <ul id="suggested-tasks" className="divide-y">
-            {(expanded ? suggestions : suggestions.slice(0, PREVIEW)).map((suggestion, index) => {
+            {visible.map((suggestion, index) => {
               const { repoId, project, number, followUpId } = suggestion;
               const pending =
                 start.isPending &&
@@ -136,7 +140,7 @@ export function TaskSuggestions() {
               );
             })}
           </ul>
-          {suggestions.length > PREVIEW && (
+          {canExpand && (
             <Button
               variant="ghost"
               className="h-10 border-t-border text-muted-foreground"
@@ -144,7 +148,7 @@ export function TaskSuggestions() {
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
             >
-              {expanded ? "Show less" : `Show ${suggestions.length - PREVIEW} more`}
+              {expanded ? "Show less" : `Show ${remaining} more`}
             </Button>
           )}
         </Card>
