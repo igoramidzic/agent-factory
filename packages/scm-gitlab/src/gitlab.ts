@@ -29,6 +29,7 @@ import type {
 } from "@af/core";
 import { createGitScm } from "@af/scm-git";
 import { createGitLabApi, ScmError, type GitLabApi } from "./api";
+import { checkPipeline, type HeadPipeline, type PipelineSecurity } from "./pipeline-security";
 
 export interface GitLabScmOptions {
   /** The instance: `https://gitlab.com`, or a self-managed one, with its path if it has one. */
@@ -75,18 +76,30 @@ interface ListedMergeRequest extends MergeRequestPayload {
   references?: { full?: string };
   updated_at: string;
   user_notes_count?: number;
+  has_conflicts?: boolean;
+  detailed_merge_status?: string;
+  head_pipeline?: HeadPipeline | null;
 }
 
 export interface AuthoredMergeRequest extends PullRequestInfo {
   /** The full project path, including any subgroups. */
   project: string;
   updatedAt: string;
+  hasComments?: boolean;
+  hasConflicts?: boolean;
+}
+
+export interface MergeRequestChecks {
+  hasConflicts: boolean;
+  security?: PipelineSecurity;
 }
 
 export interface GitLabReviews {
-  /** Open merge requests with possible feedback, by the token owner or a named author. */
+  /** Open merge requests by the token owner or a named author. */
   listAuthored(authorLogin?: string): Promise<AuthoredMergeRequest[]>;
   listThreads(slug: string, number: number): Promise<ReviewThread[]>;
+  /** Null when the listed merge request is no longer current. */
+  inspect?(mr: AuthoredMergeRequest): Promise<MergeRequestChecks | null>;
 }
 
 interface NotePayload {
@@ -200,6 +213,9 @@ function mergeRequestProject(instance: string, mr: ListedMergeRequest): string |
   return project;
 }
 
+const hasConflicts = (mr: ListedMergeRequest) =>
+  mr.has_conflicts === true || mr.detailed_merge_status === "conflict";
+
 /** Keep both the global query and discussion reads bounded on large instances. */
 export function createGitLabReviews(gitlab: GitLabApi): GitLabReviews {
   return {
@@ -224,19 +240,67 @@ export function createGitLabReviews(gitlab: GitLabApi): GitLabReviews {
           `/merge_requests?${query.toString()}`,
         );
         for (const mr of data) {
-          if (!mr || mr.user_notes_count === 0 || typeof mr.updated_at !== "string") continue;
+          if (!mr || typeof mr.updated_at !== "string") continue;
           const info = toPullRequestInfo(mr);
           if (info.state !== "open" || !info.sameRepo) continue;
           if (typeof info.authorLogin !== "string" || !info.authorLogin.trim()) continue;
           if (authorLogin && info.authorLogin.toLowerCase() !== authorLogin.toLowerCase()) continue;
           const project = mergeRequestProject(gitlab.instance, mr);
-          if (project) results.set(info.url, { ...info, project, updatedAt: mr.updated_at });
+          if (!project) continue;
+          results.set(info.url, {
+            ...info,
+            project,
+            updatedAt: mr.updated_at,
+            hasComments: mr.user_notes_count !== 0,
+            hasConflicts: hasConflicts(mr),
+          });
         }
         if (data.length < 100) break;
       }
       return [...results.values()];
     },
     listThreads: (slug, number) => listThreads(gitlab, slug, number, 2),
+    async inspect(mr) {
+      // Reading one MR requests a mergeability check without forcing GitLab
+      // to recalculate it for every project in the global listing.
+      let current: ListedMergeRequest;
+      try {
+        current = await gitlab.request<ListedMergeRequest>(
+          "could not inspect merge request",
+          "GET",
+          mrRoute(mr.project, mr.number),
+        );
+      } catch (error) {
+        if (error instanceof ScmError && error.status === 404) return null;
+        throw error;
+      }
+      const info = toPullRequestInfo(current);
+      if (
+        info.state !== "open" ||
+        !info.sameRepo ||
+        info.number !== mr.number ||
+        info.url !== mr.url ||
+        mergeRequestProject(gitlab.instance, current) !== mr.project ||
+        info.authorLogin !== mr.authorLogin ||
+        info.headBranch !== mr.headBranch ||
+        info.baseBranch !== mr.baseBranch ||
+        !info.headSha ||
+        info.headSha !== mr.headSha
+      )
+        return null;
+
+      const checks: MergeRequestChecks = { hasConflicts: hasConflicts(current) };
+      const pipeline = current.head_pipeline;
+      if (
+        pipeline?.status === "failed" &&
+        pipeline.sha === info.headSha &&
+        (pipeline.project_id === undefined || pipeline.project_id === current.target_project_id)
+      ) {
+        const security = await checkPipeline(gitlab, mr.project, pipeline);
+        if (security) checks.security = security;
+      }
+      return checks;
+    },
   };
 }
 

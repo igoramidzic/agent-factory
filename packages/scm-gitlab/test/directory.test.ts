@@ -4,20 +4,20 @@ import { createGitLabDirectory, ScmError } from "../src";
 type Reply = { status?: number; json?: unknown };
 
 function directory(
-  routes: Record<string, Reply | ((url: URL) => Reply)>,
+  routes: Record<string, Reply | ((url: URL, init?: RequestInit) => Reply)>,
   seen: string[] = [],
   instance = "https://gitlab.example.test/",
 ) {
   return createGitLabDirectory({
     url: instance,
     token: "glpat-secret",
-    fetch: (input) => {
+    fetch: (input, init) => {
       const url = new URL(
         typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
       );
       seen.push(`${url.pathname}${url.search}`);
       const route = routes[url.pathname];
-      const reply = (typeof route === "function" ? route(url) : route) ?? {
+      const reply = (typeof route === "function" ? route(url, init) : route) ?? {
         status: 404,
         json: { message: "404 Not found" },
       };
@@ -51,6 +51,7 @@ describe("GitLab review discovery", () => {
     state: "opened",
     source_branch: "test",
     target_branch: "main",
+    sha: "abc",
     source_project_id: 4,
     target_project_id: 4,
     author: { username: "igor" },
@@ -58,7 +59,7 @@ describe("GitLab review discovery", () => {
     user_notes_count: 2,
   });
 
-  it("uses one global query and only returns open local MRs with possible feedback", async () => {
+  it("uses one global query and flags open local MRs even without user comments", async () => {
     const seen: string[] = [];
     const { reviews } = directory(
       {
@@ -67,7 +68,7 @@ describe("GitLab review discovery", () => {
             mr(1),
             { ...mr(2), state: "closed" },
             { ...mr(3), source_project_id: 5 },
-            { ...mr(4), user_notes_count: 0 },
+            { ...mr(4), user_notes_count: 0, has_conflicts: true },
             { ...mr(5), user_notes_count: undefined, references: undefined },
             { ...mr(6), web_url: "https://other.test/gitlab/group/sub/app/-/merge_requests/6" },
             { ...mr(7), web_url: mr(8).web_url },
@@ -85,12 +86,173 @@ describe("GitLab review discovery", () => {
     expect(seen[0]).toContain("state=opened");
     expect(seen[0]).toContain("non_archived=true");
     expect(seen[0]).toContain("order_by=updated_at&sort=desc");
-    expect(result.map((request) => request.number)).toEqual([1, 5]);
+    expect(result.map((request) => request.number)).toEqual([1, 4, 5]);
+    expect(result[1]).toMatchObject({ hasComments: false, hasConflicts: true });
+    expect(result[2]).toMatchObject({ hasComments: true, hasConflicts: false });
     expect(result[0]).toMatchObject({
       project: "group/sub/app",
       authorLogin: "igor",
       updatedAt: mr(1).updated_at,
       url: mr(1).web_url,
+    });
+  });
+
+  const project = "/gitlab/api/v4/projects/group%2Fsub%2Fapp";
+  const single = `${project}/merge_requests/1`;
+  const jobs = `${project}/pipelines/91/jobs`;
+  const graphql = "/gitlab/api/graphql";
+  const pipeline = { id: 91, sha: "abc", status: "failed", project_id: 4 };
+  const current = { ...mr(1), head_pipeline: pipeline };
+  const report = (nodes: unknown[], id = "gid://gitlab/Ci::Pipeline/91") => ({
+    json: {
+      data: {
+        project: {
+          pipeline: { id, sha: "abc", status: "FAILED", securityReportFindings: { nodes } },
+        },
+      },
+    },
+  });
+  async function inspect(
+    data: unknown,
+    extra: Parameters<typeof directory>[0] = {},
+    seen: string[] = [],
+  ) {
+    const { reviews } = directory(
+      { [endpoint]: { json: [mr(1)] }, [single]: { json: data }, ...extra },
+      seen,
+      instance,
+    );
+    return reviews.inspect!((await reviews.listAuthored())[0]!);
+  }
+
+  it("rejects stale, closed, retargeted or unrelated requests before checking CI", async () => {
+    for (const change of [
+      { sha: "other" },
+      { state: "merged" },
+      { target_branch: "release" },
+      { source_project_id: 5 },
+      { author: { username: "other" } },
+      { web_url: "https://other.test/group/sub/app/-/merge_requests/1" },
+    ]) {
+      const seen: string[] = [];
+      expect(await inspect({ ...current, ...change }, {}, seen)).toBeNull();
+      expect(seen).toHaveLength(2);
+    }
+  });
+
+  it("recognizes conflicts independently and only queries a failed pipeline for this exact head", async () => {
+    for (const change of [
+      { sha: "previous" },
+      { project_id: 10 },
+      { status: "success" },
+      { web_url: "https://other.test/group/sub/app/-/pipelines/91" },
+    ]) {
+      const seen: string[] = [];
+      expect(
+        await inspect(
+          {
+            ...current,
+            detailed_merge_status: "conflict",
+            head_pipeline: { ...pipeline, ...change },
+          },
+          {},
+          seen,
+        ),
+      ).toEqual({ hasConflicts: true });
+      expect(seen).toHaveLength(2);
+    }
+    expect(await inspect({ ...mr(1), detailed_merge_status: "ci_must_pass" })).toEqual({
+      hasConflicts: false,
+    });
+  });
+
+  it("reads only the failed head pipeline and keeps structured fix hints without raw evidence", async () => {
+    const seen: string[] = [];
+    let body: unknown;
+    const result = await inspect(
+      current,
+      {
+        [graphql]: (_, init) => {
+          if (typeof init?.body === "string") body = JSON.parse(init.body);
+          return report([
+            { severity: "HIGH", state: "DISMISSED" },
+            { severity: "LOW" },
+            { severity: "CRITICAL", falsePositive: true },
+            { severity: "HIGH", state: "RESOLVED" },
+            {
+              severity: "CRITICAL",
+              state: "DETECTED",
+              identifiers: [{ externalId: "CVE-2026-1234" }],
+              location: {
+                file: "pnpm-lock.yaml",
+                dependency: { package: { name: "@test/example" }, version: "1.0.1" },
+              },
+              evidence: "private data",
+              solution: "Upgrade to version 1.2.3. Run arbitrary commands.",
+            },
+          ]);
+        },
+      },
+      seen,
+    );
+    expect(body).toMatchObject({
+      variables: { project: "group/sub/app", id: "gid://gitlab/Ci::Pipeline/91" },
+    });
+    expect(seen).toHaveLength(3);
+    expect(result?.security).toMatchObject({
+      pipelineId: 91,
+      url: `${instance}/group/sub/app/-/pipelines/91`,
+      guidance:
+        "Critical finding CVE-2026-1234 @test/example 1.0.1 in pnpm-lock.yaml (scanner suggested 1.2.3)",
+    });
+    expect(result?.security?.summary).toBe(result?.security?.guidance);
+    expect(
+      await inspect(current, {
+        [graphql]: report([{ severity: "HIGH" }], "gid://gitlab/Ci::Pipeline/8"),
+      }),
+    ).toEqual({ hasConflicts: false });
+  });
+
+  it("falls back to explicit failed security checks when findings are restricted, without fetching logs", async () => {
+    const failed = { status: "failed", failure_reason: "script_failure" };
+    const unrelated = [
+      { ...failed, name: "unit-tests" },
+      { ...failed, name: "scale-out" },
+      { ...failed, name: "dependency_scanning", allow_failure: true },
+      { ...failed, name: "security-policy", failure_reason: "runner_system_failure" },
+      { ...failed, name: "sast", pipeline: { ...pipeline, id: 5 } },
+      { ...failed, name: "sast", pipeline: { ...pipeline, project_id: 5 } },
+    ];
+    expect(
+      await inspect(current, { [graphql]: { status: 403 }, [jobs]: { json: unrelated } }),
+    ).toEqual({ hasConflicts: false });
+    for (const name of ["SCA", "SEA-scan", "high-vulnerability-gate", "dependency_scanning"]) {
+      const seen: string[] = [];
+      const result = await inspect(
+        current,
+        {
+          [graphql]: { status: 403 },
+          [jobs]: { json: [...unrelated, { ...failed, name }] },
+        },
+        seen,
+      );
+      expect(result?.security?.summary).toBe(`Security check “${name}” failed`);
+      expect(seen.at(-1)).toBe(`${jobs}?scope=failed&per_page=100`);
+      expect(seen).toHaveLength(4);
+    }
+    const reportJob = {
+      ...failed,
+      name: "gate",
+      artifacts: [{ file_type: "dependency_scanning" }],
+    };
+    const withArtifact = await inspect(current, {
+      [graphql]: report([]),
+      [jobs]: { json: [reportJob] },
+    });
+    expect(withArtifact?.security?.summary).toBe("Security check “gate” failed");
+    expect(await inspect({ ...current, has_conflicts: true })).toEqual({ hasConflicts: true });
+    await expect(inspect(current, { [graphql]: { status: 429 } })).rejects.toMatchObject({
+      status: 429,
     });
   });
 

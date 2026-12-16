@@ -56,6 +56,41 @@ describe.skipIf(!hasTestDatabase)("review tasks", () => {
     expect(await list()).toEqual([another]);
   });
 
+  it("dismisses each check revision independently from feedback and other users", async () => {
+    const user = await seedUser(db, "checks@example.com");
+    const peer = await seedUser(db, "other-checks@example.com");
+    const mr = { project: "acme/app", number: 5 };
+    const note = { ...mr, noteId: 19 };
+    const conflict = { ...mr, kind: "conflict" as const, revision: "19" };
+    const security = { ...mr, kind: "security" as const, revision: "19" };
+    const previous = { ...security, revision: "18" };
+    const another = { ...security, number: 6 };
+    const list = () => db.store.dismissedSuggestions(user.id, ["Acme/App"]);
+    await db.store.setSuggestionDismissed(user.id, { ...note, kind: "comment", dismissed: true });
+    for (const check of [
+      security,
+      security,
+      conflict,
+      previous,
+      another,
+      { ...security, project: "acme/other" },
+    ]) {
+      await db.store.setSuggestionDismissed(user.id, { ...check, dismissed: true });
+    }
+    expect(await db.store.dismissedSuggestions(peer.id, [mr.project])).toEqual([]);
+    await db.store.setSuggestionDismissed(peer.id, { ...security, dismissed: false });
+    const all = await list();
+    expect(all).toHaveLength(5);
+    expect(all).toEqual(expect.arrayContaining([note, conflict, security, previous, another]));
+    const undo = { ...security, project: "ACME/app", dismissed: false };
+    await db.store.setSuggestionDismissed(user.id, undo);
+    await db.store.setSuggestionDismissed(user.id, undo);
+    await db.store.setSuggestionDismissed(user.id, { ...note, dismissed: false });
+    const remaining = await list();
+    expect(remaining).toHaveLength(3);
+    expect(remaining).toEqual(expect.arrayContaining([conflict, previous, another]));
+  });
+
   it("lists only this user's targeted tasks in the requested repositories, newest first", async () => {
     const user = await seedUser(db, "targets@example.com", true);
     const input = request(user.id, 1);
@@ -196,6 +231,34 @@ describe.skipIf(!hasTestDatabase)("review tasks", () => {
     expect(
       (await db.store.listEvents(original.id, 0, 10)).slice(-2).map((event) => event.type),
     ).toEqual(["user.message", "task.status"]);
+  });
+
+  it("replaces the previous turn's check context when another check starts", async () => {
+    const input = request((await seedUser(db, "revision@example.com", true)).id, 12);
+    const { url } = input.review;
+    const security = {
+      kind: "security" as const,
+      headSha: "aa",
+      baseBranch: "main",
+      guidance: "Prior finding",
+    };
+    const task = await db.store.startReviewTask({
+      ...input,
+      review: { url, noteIds: [], check: security },
+    });
+    expect(task.options.review).toEqual({ url, noteIds: [], turn: 1, check: security });
+    await db.store.updateTask(task.id, {
+      status: "completed",
+      phase: "done",
+      state: { turn: 1, pullRequest: { number: 12, url, owned: false } },
+    });
+    const conflict = { kind: "conflict" as const, headSha: "bb", baseBranch: "main" };
+    const updated = await db.store.startReviewTask({
+      ...input,
+      followUpId: task.id,
+      review: { url, noteIds: [], check: conflict },
+    });
+    expect(updated.options.review).toEqual({ url, noteIds: [], turn: 2, check: conflict });
   });
 
   it("does not exceed the user's last task slot across concurrent suggestions", async () => {

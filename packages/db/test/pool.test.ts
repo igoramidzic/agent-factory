@@ -108,6 +108,7 @@ describe("database connections", () => {
         expect(names).toContain("schema_migrations");
         expect(names).toContain("tasks");
         expect(names).toContain("suggestion_dismissals");
+        expect(names).toContain("suggestion_check_dismissals");
         const current = await pool.query<{ current_schema: string }>("SELECT current_schema()");
         expect(current.rows[0]?.current_schema).toBe(schema);
       } finally {

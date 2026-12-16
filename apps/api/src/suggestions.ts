@@ -6,6 +6,7 @@ import {
   type Repo,
   type ReviewTask,
   type ReviewTaskStore,
+  type StartReviewTaskInput,
   type StartSuggestionRequest,
   type SuggestionDismissal,
   type SuggestionDto,
@@ -16,6 +17,7 @@ import {
   ScmError,
   type AuthoredMergeRequest,
   type GitLabDirectory,
+  type MergeRequestChecks,
 } from "@af/scm-gitlab";
 import { HttpError } from "./errors";
 import type { GitLabConnect } from "./gitlab";
@@ -51,8 +53,29 @@ interface Target {
 
 interface Candidate {
   suggestion: SuggestionDto;
-  review: { url: string; noteIds: number[] };
+  review: StartReviewTaskInput["review"];
   repo: Repo | undefined;
+}
+
+function taskBrief({ kind, project, number }: SuggestionDto) {
+  const target = `${project}!${number}`;
+  switch (kind) {
+    case "conflict":
+      return {
+        title: `Resolve merge conflicts on ${target}`,
+        prompt: `Resolve the merge conflicts on merge request !${number} with its target branch. Preserve the intent of both changes, run the relevant tests and update the existing branch. Leave unrelated review threads alone.`,
+      };
+    case "security":
+      return {
+        title: `Fix the security check on ${target}`,
+        prompt: `Investigate the failed security check on merge request !${number}. Confirm the finding against the code and apply the smallest safe fix, including any necessary lockfile changes. Run the relevant checks. Keep security checks enabled and do not suppress findings. If the evidence is insufficient, explain what is missing. Leave unrelated review threads alone.`,
+      };
+    default:
+      return {
+        title: `Address review feedback on ${target}`,
+        prompt: `Address the outstanding review feedback on merge request !${number}. Check the suggestions against the code, make and test the relevant changes, and reply to each thread with what changed or why no change is needed.`,
+      };
+  }
 }
 
 // Share in-flight reads across tabs. Keep only short excerpts, never full discussions.
@@ -72,7 +95,7 @@ function cache<T>(ttl: number, size: number) {
   }
   return {
     readThrough,
-    has: (key: string) => (entries.get(key)?.expires ?? 0) > Date.now(),
+    expires: (key: string) => entries.get(key)?.expires ?? 0,
   };
 }
 
@@ -102,6 +125,8 @@ const stale = () =>
 export function createSuggestions({ store, directoryFor, shared, connect }: Options): Suggestions {
   const authored = cache<AuthoredMergeRequest[]>(60_000, 128);
   const feedback = cache<Feedback | null>(5 * 60_000, 512);
+  const checks = cache<MergeRequestChecks | null>(5 * 60_000, 512);
+  const writable = cache<boolean>(5 * 60_000, 512);
 
   async function discover(userId: string, selected?: StartSuggestionRequest): Promise<Candidate[]> {
     const directory = await directoryFor(userId);
@@ -136,9 +161,13 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
       store.listReviewTasks(userId, [...repos]),
       store.dismissedSuggestions(userId, [...paths]),
     ]);
-    const hidden = new Map(
-      dismissed.map(({ project, number, noteId }) => [`${project}!${number}`, noteId]),
-    );
+    const hidden = new Map<string, number>();
+    const hiddenChecks = new Set<string>();
+    for (const item of dismissed) {
+      const id = `${item.project}!${item.number}`;
+      if ("noteId" in item) hidden.set(id, item.noteId);
+      else hiddenChecks.add(`${id}:${item.kind}:${item.revision}`);
+    }
     const byNumber = new Map<number, ReviewTask[]>();
     for (const link of links) {
       const group = byNumber.get(link.number) ?? [];
@@ -168,66 +197,162 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
       candidates.push({ mr, repo, repoId, lastNoteId, followUpId: previous?.id ?? null });
     }
 
-    // Reuse unchanged discussions. On a later poll, a cached negative result
-    // costs no GitLab calls and lets us check farther down the author's list.
-    const key = ({ mr, repoId, lastNoteId }: Target) =>
-      JSON.stringify([userId, login, repoId, mr.url, mr.updatedAt, lastNoteId]);
-    const inspect = async (target: Target): Promise<Candidate | null> => {
+    // Fetch details only for authorized MRs. Pipeline state can change without a
+    // new comment, and dismissing a check must not evict a discussion preview.
+    const checkKey = ({ mr, repoId }: Target) =>
+      JSON.stringify([
+        userId,
+        login,
+        repoId,
+        mr.url,
+        mr.headSha,
+        mr.baseBranch,
+        mr.hasConflicts,
+        mr.updatedAt,
+      ]);
+    const commentKey = (target: Target) => `${checkKey(target)}:${target.lastNoteId}`;
+    const inspect = async (target: Target): Promise<Candidate[]> => {
       const { mr, repo, repoId, lastNoteId, followUpId } = target;
-      const preview = await feedback.readThrough(key(target), refresh, async () => {
-        const threads = await reviews.listThreads(mr.project, mr.number);
-        const pending = pendingFeedback(threads, [mr.authorLogin, login], lastNoteId);
-        const latest = pending.at(-1);
-        if (!latest) return null;
-        if (!repo) {
-          const project = await directory.getProject(mr.project);
-          if (!project?.canPush || !project.defaultBranch || project.archived) return null;
+      const { project, number, title, headSha, baseBranch } = mr;
+      const common = { repoId, project, number, title, followUpId };
+      const id = `${project.toLowerCase()}!${number}`;
+      const found: Candidate[] = [];
+      if (headSha && (!selected || "revision" in selected)) {
+        // A list response can already establish a conflict. Only the detailed
+        // MR includes its head pipeline. Don't let optional checks block comments.
+        const status: MergeRequestChecks | null = await checks
+          .readThrough(checkKey(target), refresh, async () =>
+            reviews.inspect ? reviews.inspect(mr) : { hasConflicts: !!mr.hasConflicts },
+          )
+          .catch((error: unknown) => {
+            if (refresh || (error instanceof ScmError && error.status === 429)) throw error;
+            return { hasConflicts: !!mr.hasConflicts };
+          });
+        if (!status) return [];
+        if (status.hasConflicts && !hiddenChecks.has(`${id}:conflict:${headSha}`)) {
+          found.push({
+            repo,
+            review: { url: mr.url, noteIds: [], check: { kind: "conflict", headSha, baseBranch } },
+            suggestion: {
+              ...common,
+              kind: "conflict",
+              url: mr.url,
+              revision: headSha,
+              summary: `Conflicts with ${baseBranch}`,
+            },
+          });
         }
-        return {
-          noteIds: pending.map((note) => note.id),
-          author: latest.author,
-          excerpt: latest.body.trim().replace(/\s+/g, " ").slice(0, 240),
-        };
-      });
-      if (!preview) return null;
-      const noteId = preview.noteIds.at(-1)!;
-      return {
-        repo,
-        review: { url: mr.url, noteIds: preview.noteIds },
-        suggestion: {
-          repoId,
-          project: mr.project,
-          number: mr.number,
-          title: mr.title,
-          url: `${mr.url}#note_${noteId}`,
-          noteId,
-          author: preview.author,
-          excerpt: preview.excerpt,
-          count: preview.noteIds.length,
-          followUpId,
-        },
-      };
+        const security = status.security;
+        if (security) {
+          const revision = `${security.pipelineId}:${headSha}`;
+          if (!hiddenChecks.has(`${id}:security:${revision}`)) {
+            found.push({
+              repo,
+              review: {
+                url: mr.url,
+                noteIds: [],
+                check: { kind: "security", headSha, baseBranch, guidance: security.guidance },
+              },
+              suggestion: {
+                ...common,
+                kind: "security",
+                revision,
+                url: security.url,
+                summary: security.summary,
+              },
+            });
+          }
+        }
+      }
+      if (mr.hasComments !== false && (!selected || "noteId" in selected)) {
+        const preview = await feedback
+          .readThrough(commentKey(target), refresh, async () => {
+            const threads = await reviews.listThreads(project, number);
+            const pending = pendingFeedback(threads, [mr.authorLogin, login], lastNoteId);
+            const latest = pending.at(-1);
+            if (!latest) return null;
+            const text = latest.body.trim().replace(/\s+/g, " ");
+            return {
+              noteIds: pending.map((note) => note.id),
+              author: latest.author,
+              excerpt: text.length > 240 ? text.slice(0, 239) + "…" : text,
+            };
+          })
+          .catch((error: unknown) => {
+            if (!found.length || (error instanceof ScmError && error.status === 429)) throw error;
+            return null;
+          });
+        if (preview) {
+          const noteId = preview.noteIds.at(-1)!;
+          found.push({
+            repo,
+            review: { url: mr.url, noteIds: preview.noteIds },
+            suggestion: {
+              ...common,
+              kind: "comment",
+              url: `${mr.url}#note_${noteId}`,
+              noteId,
+              author: preview.author,
+              excerpt: preview.excerpt,
+              count: preview.noteIds.length,
+            },
+          });
+        }
+      }
+      if (found.length && !repo) {
+        const canPush = await writable.readThrough(
+          JSON.stringify([userId, directory.url, project]),
+          refresh,
+          async () => {
+            const entry = await directory.getProject(project);
+            return !!(entry?.canPush && entry.defaultBranch && !entry.archived);
+          },
+        );
+        if (!canPush) return [];
+      }
+      return found;
     };
 
     if (selected) {
       const target = candidates[0];
       if (!target) return [];
-      const match = await inspect(target).catch(() => {
+      const items = await inspect(target).catch(() => {
         throw unavailable();
       });
-      return match ? [match] : [];
+      return items.filter(({ suggestion }) =>
+        "noteId" in selected
+          ? "noteId" in suggestion && suggestion.noteId === selected.noteId
+          : suggestion.kind === selected.kind && suggestion.revision === selected.revision,
+      );
     }
-    let budget = 12;
-    const recent = candidates
-      .sort((a, b) => b.mr.updatedAt.localeCompare(a.mr.updatedAt))
-      .filter((target) => feedback.has(key(target)) || budget-- > 0);
+    // Keep room for older MRs. Otherwise at a two-minute polling interval the
+    // first 36 can expire before a silent pipeline failure farther down is seen.
+    const now = Date.now();
+    const ordered = candidates.sort(
+      (a, b) =>
+        Number(!!b.mr.hasConflicts) - Number(!!a.mr.hasConflicts) ||
+        b.mr.updatedAt.localeCompare(a.mr.updatedAt),
+    );
+    const due = ordered
+      .map((target) => ({
+        target,
+        expires: Math.min(
+          target.mr.headSha ? checks.expires(checkKey(target)) : Infinity,
+          target.mr.hasComments === false ? Infinity : feedback.expires(commentKey(target)),
+        ),
+      }))
+      .filter(({ expires }) => expires <= now);
+    // Check the first six due and the six least recently inspected from the rest.
+    const remaining = due.slice(6).sort((a, b) => a.expires - b.expires);
+    const skip = new Set(remaining.slice(6).map(({ target }) => target));
+    const recent = ordered.filter((target) => !skip.has(target));
     const results: Candidate[] = [];
     let failures = 0;
     for (let i = 0; i < recent.length; i += 3) {
       const batch = await Promise.allSettled(recent.slice(i, i + 3).map(inspect));
       for (const item of batch) {
         if (item.status === "fulfilled") {
-          if (item.value) results.push(item.value);
+          results.push(...item.value);
         } else {
           if (item.reason instanceof ScmError && item.reason.status === 429) throw unavailable();
           failures++;
@@ -247,7 +372,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     },
     async start(userId, request, limit) {
       const [match] = await discover(userId, request);
-      if (!match || match.suggestion.noteId !== request.noteId) throw stale();
+      if (!match) throw stale();
       const { project, number, followUpId } = match.suggestion;
       let repo = match.repo;
       if (!repo && connect && !shared) {
@@ -264,8 +389,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
         number,
         followUpId,
         review: match.review,
-        title: `Address review feedback on ${project}!${number}`,
-        prompt: `Address the outstanding review feedback on merge request !${number}. Check the suggestions against the code, make and test the relevant changes, and reply to each thread with what changed or why no change is needed.`,
+        ...taskBrief(match.suggestion),
         ...(limit !== undefined && { maxActiveTasks: limit }),
       });
     },

@@ -128,7 +128,7 @@ export interface StartReviewTaskInput {
   requesterId: string;
   repo: Repo;
   number: number;
-  review: { url: string; noteIds: number[] };
+  review: Omit<NonNullable<Task["options"]["review"]>, "turn">;
   prompt: string;
   title: string;
   /** A completed task to continue, or null to start a task on the existing pull request. */
@@ -136,23 +136,25 @@ export interface StartReviewTaskInput {
   maxActiveTasks?: number;
 }
 
-export interface DismissedSuggestion {
+export type DismissedSuggestion = {
   project: string;
   number: number;
-  noteId: number;
-}
+} & (
+  | { kind?: "comment" | undefined; noteId: number }
+  | { kind: "conflict" | "security"; revision: string }
+);
 
 export interface ReviewTaskStore {
   /** The requester's conversations in these repositories, most recently updated first. */
   listReviewTasks(userId: string, repoIds: string[]): Promise<ReviewTask[]>;
   /** Check for active work and queue the new task or follow-up in one transaction. */
   startReviewTask(input: StartReviewTaskInput): Promise<Task>;
-  /** Dismiss or undo just this note, leaving earlier dismissals in place. */
+  /** Dismiss or undo just this note or check revision, leaving earlier dismissals in place. */
   setSuggestionDismissed(
     userId: string,
     input: DismissedSuggestion & { dismissed: boolean },
   ): Promise<void>;
-  /** Highest dismissed note id per project and merge request, for the requester alone. */
+  /** The requester's highest dismissed note id and individual check revisions per merge request. */
   dismissedSuggestions(userId: string, projects: string[]): Promise<DismissedSuggestion[]>;
 }
 

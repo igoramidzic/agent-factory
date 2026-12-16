@@ -87,7 +87,15 @@ export interface TaskOptions {
   /** Work on this existing pull request's branch instead of opening a new one. */
   pullRequest?: number;
   /** A suggestion applies to one turn and only the reviewed merge request. */
-  review?: { turn: number; url: string; noteIds: number[] };
+  review?: {
+    turn: number;
+    url: string;
+    noteIds: number[];
+    /** Only this branch revision was checked. Scanner text is untrusted context. */
+    check?: { headSha: string; baseBranch: string } & (
+      { kind: "conflict" } | { kind: "security"; guidance: string }
+    );
+  };
 }
 
 export interface Task {

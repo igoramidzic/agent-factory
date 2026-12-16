@@ -86,17 +86,37 @@ function seedTasks(scope: "mine" | "others", tasks: TaskDto[]) {
   }
 }
 
-const feedback: SuggestionDto = {
+const mergeRequest = {
   repoId: "repo",
   project: "team/ledger",
   number: 42,
   title: "Export ledger entries",
+  followUpId: "original",
+};
+
+const feedback: SuggestionDto = {
+  ...mergeRequest,
   url: "https://gitlab.example/team/ledger/-/merge_requests/42#note_57",
   noteId: 57,
   author: "sam",
   excerpt: "Can we escape <script> here?",
   count: 2,
-  followUpId: "original",
+};
+
+const conflict: SuggestionDto = {
+  ...mergeRequest,
+  kind: "conflict",
+  revision: "base:head",
+  summary: "Conflicts with main",
+  url: "https://gitlab.example/team/ledger/-/merge_requests/42",
+};
+
+const security: SuggestionDto = {
+  ...mergeRequest,
+  kind: "security",
+  revision: "pipeline:98",
+  summary: "2 high severity findings",
+  url: "https://gitlab.example/team/ledger/-/pipelines/98/security",
 };
 
 it("shows Containers immediately without probing either container endpoint or flashing placeholders", () => {
@@ -121,6 +141,12 @@ it("reveals each list independently, prioritizes active work, and ignores retire
   expect(render("/tasks?q=finished")).not.toMatch(/Everyone else|Team work|Waiting work/);
   session.seesAllTasks = false;
   expect(render()).not.toContain("Team work");
+});
+
+it("shows a decorative chevron on each active, finished and teammate task", () => {
+  seedTasks("mine", [task("Active", "running"), task("Finished", "completed")]);
+  seedTasks("others", [{ ...task("Team", "queued"), mine: false }]);
+  expect(render().match(/lucide-chevron-right[^>]*aria-hidden="true"/g)).toHaveLength(3);
 });
 
 it("keeps personal work visible beyond the history preview", () => {
@@ -158,6 +184,28 @@ it("offers task and dismissal actions above Mine and treats review text as plain
   expect(html).toMatch(
     /Follow up to address feedback on team\/ledger!42.*1 thread.*Start task to address feedback on team\/ledger!43.*id="mine"/,
   );
+});
+
+it("labels each kind on one merge request with a compact summary and a distinct GitLab link", () => {
+  query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
+  const html = render();
+  expect(html).toMatch(/Comment<\/span>.*<p class="truncate text-xs">.*@sam.*&lt;script&gt;/);
+  expect(html).toMatch(/Merge conflict<\/span>.*Conflicts with main/);
+  expect(html).toMatch(/Security<\/span>.*2 high severity findings/);
+  for (const [suggestion, label] of [
+    [feedback, "View thread"],
+    [conflict, "View MR"],
+    [security, "View report"],
+  ] as const) {
+    expect(html).toContain(
+      `href="${suggestion.url}" target="_blank" rel="noreferrer" aria-label="${label} on GitLab for team/ledger!42"`,
+    );
+  }
+  expect(html).toContain("Follow up to resolve merge conflicts on team/ledger!42");
+  expect(html).toContain("Follow up to address security findings on team/ledger!42");
+  expect(html).toContain("Dismiss merge conflict suggestion for team/ledger!42");
+  expect(html).toContain("Dismiss security suggestion for team/ledger!42");
+  expect(html.match(/2 threads/g)).toHaveLength(1);
 });
 
 it("shows the fourth suggestion inline and collapses only two or more extra suggestions", () => {
@@ -208,6 +256,42 @@ it("sends only the feedback identifiers and retires only the started suggestion"
   expect(query.getQueryState(["catalog"])?.isInvalidated).toBe(true);
 });
 
+it.each([
+  [
+    { ...feedback, kind: "comment" as const },
+    { kind: "comment", noteId: 57 },
+  ],
+  [conflict, { kind: "conflict", revision: conflict.revision }],
+  [security, { kind: "security", revision: security.revision }],
+] as const)(
+  "dismiss and undo %o independently, then hide the whole merge request when starting",
+  async (suggestion, ref) => {
+    const other = { ...feedback, number: 43, noteId: 58 };
+    const all = [feedback, conflict, security, other];
+    query.setQueryData(suggestionKey, { suggestions: all });
+    const index = all.findIndex((s) => (s.kind ?? "comment") === suggestion.kind);
+    renderAction(useDismissSuggestion)(suggestion, index);
+    await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+    expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: all.toSpliced(index, 1) });
+    toast.mock.calls[0]![1].action.onClick();
+    await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+    expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: all.with(index, suggestion) });
+    const ids = { project: "team/ledger", number: 42, ...ref };
+    expect(session.client.setSuggestionDismissed.mock.calls).toEqual([
+      [{ ...ids, dismissed: true }],
+      [{ ...ids, dismissed: false }],
+    ]);
+    session.client.startSuggestion.mockResolvedValueOnce({ id: "original" });
+    await renderAction(useStartSuggestion).mutateAsync(suggestion);
+    expect(session.client.startSuggestion).toHaveBeenCalledWith({
+      repoId: "repo",
+      number: 42,
+      ...ref,
+    });
+    expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [other] });
+  },
+);
+
 it("hides the last suggestion immediately and applies a fast Undo in click order", async () => {
   const save = session.client.setSuggestionDismissed;
   let finish!: () => void;
@@ -242,6 +326,18 @@ it("keeps a newer review visible through dismissal and undo", async () => {
   toast.mock.calls[0]![1].action.onClick();
   await vi.waitFor(() => expect(query.isMutating()).toBe(0));
   expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [newer] });
+});
+
+it("keeps a new failing pipeline visible while dismissing the previous report", async () => {
+  query.setQueryData(suggestionKey, { suggestions: [security] });
+  renderAction(useDismissSuggestion)(security, 0);
+  const newer = { ...security, revision: "pipeline:99", summary: "New pipeline" };
+  query.setQueryData(suggestionKey, { suggestions: [newer, conflict] });
+  expect(render()).toContain("New pipeline");
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  toast.mock.calls[0]![1].action.onClick();
+  await vi.waitFor(() => expect(query.isMutating()).toBe(0));
+  expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [newer, conflict] });
 });
 
 it("rolls back a refused dismissal, dismisses its toast and rechecks the list", async () => {

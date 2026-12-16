@@ -741,6 +741,7 @@ class TaskRun {
     const baseSha = this.requireBaseSha();
     const plan = this.state.plan ?? { setup: [], verify: [], source: "none" as const };
     const directive = this.state.directive;
+    const check = this.reviewRequest?.check;
     if (directive.kind === "follow_up" || directive.kind === "initial") await this.readThreads();
     const threads =
       this.state.threads.inboxTurn === this.state.turn ? this.state.threads.inbox : [];
@@ -797,6 +798,9 @@ class TaskRun {
         continued,
         restored: this.checkpointRestored,
         steering: unread.map((entry) => entry.text),
+        ...(check?.kind === "security" && (!continued || directive.kind === "follow_up")
+          ? { securityGuidance: check.guidance }
+          : {}),
         // A continued conversation has them from the turn's first pass.
         threads: continued && directive.kind !== "follow_up" ? [] : threads,
       });
@@ -1639,6 +1643,12 @@ class TaskRun {
     if (threads.inboxTurn === this.state.turn) return;
     threads.inboxTurn = this.state.turn;
     threads.inbox = [];
+    // Clear prior reply targets without reading or advancing the discussion
+    // cursor for a conflict or pipeline fix.
+    if (this.reviewRequest?.check) {
+      await this.save({});
+      return;
+    }
     const target = this.state.pullRequest;
     const repo = await this.repo();
     const scm = this.scm(repo);
@@ -2067,6 +2077,10 @@ class TaskRun {
       throw new PipelineFailure("The reviewed merge request is no longer open for updates.");
     }
     if (info?.state === "open" && info.sameRepo) {
+      const check = this.reviewRequest?.check;
+      if (check && (info.headSha !== check.headSha || info.baseBranch !== check.baseBranch)) {
+        throw new PipelineFailure("The merge request changed since GitLab reported this issue.");
+      }
       target.branch = info.headBranch;
       target.baseBranch = info.baseBranch;
       return;
@@ -2112,6 +2126,13 @@ class TaskRun {
       await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
       this.state.checkpointTurn = this.state.turn;
       return "";
+    }
+    const check = this.reviewRequest?.check;
+    if (check && merge.headSha !== check.headSha) {
+      throw new PipelineFailure("The branch changed since GitLab reported this issue.");
+    }
+    if (check?.kind === "conflict" && !merge.conflicts.length) {
+      throw new PipelineFailure("The merge no longer has conflicts. No update was published.");
     }
     const patch = await captureDiff(sandbox, baseSha);
     await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });

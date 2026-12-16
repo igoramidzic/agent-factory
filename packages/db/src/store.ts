@@ -768,22 +768,39 @@ export class PgStore
     userId: string,
     input: DismissedSuggestion & { dismissed: boolean },
   ): Promise<void> {
+    const target = [userId, input.project.toLowerCase(), input.number];
+    if ("revision" in input) {
+      await this.pool.query(
+        input.dismissed
+          ? `INSERT INTO suggestion_check_dismissals (user_id, project, mr_number, kind, revision)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`
+          : `DELETE FROM suggestion_check_dismissals
+             WHERE user_id = $1 AND project = $2 AND mr_number = $3 AND kind = $4 AND revision = $5`,
+        [...target, input.kind, input.revision],
+      );
+      return;
+    }
     await this.pool.query(
       input.dismissed
         ? `INSERT INTO suggestion_dismissals (user_id, project, mr_number, note_id)
            VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
         : `DELETE FROM suggestion_dismissals
            WHERE user_id = $1 AND project = $2 AND mr_number = $3 AND note_id = $4`,
-      [userId, input.project.toLowerCase(), input.number, input.noteId],
+      [...target, input.noteId],
     );
   }
 
   async dismissedSuggestions(userId: string, projects: string[]): Promise<DismissedSuggestion[]> {
     if (!projects.length) return [];
     const { rows } = await this.pool.query<DismissedSuggestionRow>(
-      `SELECT project, mr_number, max(note_id) AS note_id FROM suggestion_dismissals
+      `SELECT project, mr_number, 'comment' AS kind, max(note_id) AS note_id, NULL AS revision
+       FROM suggestion_dismissals
        WHERE user_id = $1 AND project = ANY($2::text[])
-       GROUP BY project, mr_number`,
+       GROUP BY project, mr_number
+       UNION ALL
+       SELECT project, mr_number, kind, NULL AS note_id, revision
+       FROM suggestion_check_dismissals
+       WHERE user_id = $1 AND project = ANY($2::text[])`,
       [userId, projects.map((project) => project.toLowerCase())],
     );
     return rows.map(mapDismissedSuggestion);

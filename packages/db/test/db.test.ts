@@ -42,23 +42,50 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0007_runner_samples",
       "0008_runner_history",
       "0009_suggestion_dismissals",
+      "0010_check_dismissals",
     ]);
   });
 
   it("adds suggestion dismissals to a populated 0008 database", async () => {
     const existing = await createTestDatabase();
     try {
-      // 0009 only creates this table. Remove it and its migration record to restore 0008.
+      // Both additions are independent tables. Remove them and their migration records.
       await existing.pool.query(
-        "DROP TABLE suggestion_dismissals; DELETE FROM schema_migrations WHERE version = '0009_suggestion_dismissals'",
+        `DROP TABLE suggestion_dismissals, suggestion_check_dismissals;
+         DELETE FROM schema_migrations WHERE version IN ('0009_suggestion_dismissals', '0010_check_dismissals')`,
       );
       const user = await seedUser(existing, "upgrade@example.com");
       const task = await seedTask(existing, user.id);
-      expect(await migrate(existing.pool)).toEqual(["0009_suggestion_dismissals"]);
+      expect(await migrate(existing.pool)).toEqual([
+        "0009_suggestion_dismissals",
+        "0010_check_dismissals",
+      ]);
       expect(await existing.store.getTaskForUser(task.id, user.id)).toEqual(task);
       const note = { project: "acme/app", number: 1, noteId: 18 };
       await existing.store.setSuggestionDismissed(user.id, { ...note, dismissed: true });
       expect(await existing.store.dismissedSuggestions(user.id, [note.project])).toEqual([note]);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("keeps existing comment dismissals when adding check dismissals to 0009", async () => {
+    const existing = await createTestDatabase();
+    try {
+      await existing.pool.query(
+        "DROP TABLE suggestion_check_dismissals; DELETE FROM schema_migrations WHERE version = '0010_check_dismissals'",
+      );
+      const user = await seedUser(existing, "check-upgrade@example.com");
+      const target = { project: "acme/app", number: 1 };
+      const note = { ...target, noteId: 18 };
+      await existing.store.setSuggestionDismissed(user.id, { ...note, dismissed: true });
+      expect(await migrate(existing.pool)).toEqual(["0010_check_dismissals"]);
+      const check = { ...target, kind: "security" as const, revision: "18" };
+      await existing.store.setSuggestionDismissed(user.id, { ...check, dismissed: true });
+      const list = () => existing.store.dismissedSuggestions(user.id, [target.project]);
+      expect(await list()).toEqual(expect.arrayContaining([note, check]));
+      await existing.store.setSuggestionDismissed(user.id, { ...check, dismissed: false });
+      expect(await list()).toEqual([note]);
     } finally {
       await existing.cleanup();
     }
@@ -105,6 +132,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0007_runner_samples",
         "0008_runner_history",
         "0009_suggestion_dismissals",
+        "0010_check_dismissals",
       ]);
     } finally {
       await fresh.cleanup();

@@ -1,4 +1,4 @@
-/** GitLab's REST API, version 4, with one access token. */
+/** GitLab's REST and GraphQL APIs with one access token. */
 
 export class ScmError extends Error {
   readonly status: number | undefined;
@@ -21,7 +21,8 @@ export interface GitLabApi {
   readonly instance: string;
   readonly apiBase: string;
   /**
-   * One call. `what` goes into the error: "getRepo failed for group/app". Throws
+   * One REST v4 call, or a POST to /graphql for a GraphQL query.
+   * `what` goes into the error: "getRepo failed for group/app". Throws
    * ScmError, with the HTTP status when GitLab answered.
    */
   request<T>(
@@ -66,7 +67,8 @@ export function createGitLabApi(options: GitLabApiOptions): GitLabApi {
     ): Promise<T> {
       let response: Response;
       try {
-        response = await doFetch(`${apiBase}${path}`, {
+        const base = path === "/graphql" ? `${instance}/api` : apiBase;
+        response = await doFetch(`${base}${path}`, {
           method,
           // A call GitLab never answers must not hold up the task, or the page, for good.
           signal: AbortSignal.timeout(60_000),

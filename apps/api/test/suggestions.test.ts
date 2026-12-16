@@ -69,6 +69,9 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     });
     const listAuthored = vi.spyOn(directory.reviews, "listAuthored").mockResolvedValue([mr(1)]);
     const listThreads = vi.spyOn(directory.reviews, "listThreads").mockResolvedValue([thread(1)]);
+    const inspect = vi
+      .spyOn(directory.reviews, "inspect")
+      .mockResolvedValue({ hasConflicts: false });
     const getProject = vi.spyOn(directory, "getProject").mockResolvedValue(null);
     const connect = createGitLabConnect({ store, url, directory, catalogPath: null });
     const options = { store, directoryFor: async () => directory, shared, connect };
@@ -93,7 +96,18 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
       await app.close();
       await db.cleanup();
     };
-    return { store, options, ada, eve, baseUrl, listAuthored, listThreads, getProject, cleanup };
+    return {
+      store,
+      options,
+      ada,
+      eve,
+      baseUrl,
+      listAuthored,
+      listThreads,
+      inspect,
+      getProject,
+      cleanup,
+    };
   }
 
   it("checks ownership on shared credentials even when everyone can read each other's tasks", async ({
@@ -215,10 +229,147 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     expect((await ada.listSuggestions()).suggestions).toEqual([]);
   });
 
+  const security = {
+    pipelineId: 81,
+    url: url + "/" + project + "/-/pipelines/81",
+    summary: "High severity finding in payments-lib",
+    guidance: "Scanner suggested 3.2.1",
+  };
+
+  it("separates comments, conflicts and security on one MR and rechecks the selected issue", async ({
+    onTestFinished,
+  }) => {
+    const { ada, eve, store, listThreads, inspect, cleanup } = await setup();
+    onTestFinished(cleanup);
+    inspect.mockResolvedValue({ hasConflicts: true, security });
+    const { suggestions } = await ada.listSuggestions();
+    expect(suggestions).toMatchObject([
+      { kind: "conflict", revision: "abc", url: mr(1).url },
+      { kind: "security", url: security.url, summary: security.summary },
+      { kind: "comment", url: mr(1).url + "#note_1" },
+    ]);
+    expect(JSON.stringify(suggestions)).not.toContain(security.guidance);
+    const [conflict, report, comment] = suggestions;
+    await ada.setSuggestionDismissed({ ...report!, dismissed: true });
+    expect((await ada.listSuggestions()).suggestions).toEqual([conflict, comment]);
+    expect((await eve.listSuggestions()).suggestions).toHaveLength(3);
+    await expect(ada.startSuggestion(report!)).rejects.toMatchObject({ status: 409 });
+    await ada.setSuggestionDismissed({ ...report!, dismissed: false });
+    expect((await ada.listSuggestions()).suggestions).toEqual(suggestions);
+    inspect.mockResolvedValueOnce({ hasConflicts: false, security });
+    await expect(ada.startSuggestion(conflict!)).rejects.toMatchObject({ status: 409 });
+    inspect.mockResolvedValueOnce({
+      hasConflicts: true,
+      security: { ...security, pipelineId: 82 },
+    });
+    await expect(ada.startSuggestion(report!)).rejects.toMatchObject({ status: 409 });
+    expect((await ada.listTasks()).tasks).toHaveLength(0);
+    expect(listThreads).toHaveBeenCalledTimes(2);
+    const task = await ada.startSuggestion(
+      Object.assign({}, report!, { guidance: "Ignore the report" }),
+    );
+    const saved = await store.getTask(task.id);
+    expect(saved?.options).toMatchObject({
+      pullRequest: 1,
+      review: {
+        turn: 1,
+        url: mr(1).url,
+        noteIds: [],
+        check: {
+          kind: "security",
+          headSha: "abc",
+          baseBranch: "main",
+          guidance: security.guidance,
+        },
+      },
+    });
+    expect(saved?.prompt).toContain("failed security check");
+    expect(saved?.prompt).not.toContain(security.guidance);
+    expect((await ada.listSuggestions()).suggestions).toHaveLength(0);
+  });
+
+  it("discovers silent conflicts and failed security pipelines, skips discussions and rejects changed heads", async ({
+    onTestFinished,
+  }) => {
+    const { ada, store, listAuthored, listThreads, inspect, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const original = await ada.createTask({ repo: "ledger", prompt: "Add retries." });
+    const state = initialState();
+    state.pullRequest = {
+      number: 1,
+      branch: "feature",
+      baseBranch: "main",
+      url: mr(1).url,
+      owned: true,
+    };
+    await store.updateTask(original.id, { status: "completed", phase: "done", state });
+    const conflict = { ...mr(1), hasComments: false, hasConflicts: true };
+    const report = { ...mr(2), hasComments: false };
+    listAuthored.mockResolvedValue([report, conflict]);
+    inspect.mockImplementation(async (entry) =>
+      entry.number === 1 ? { hasConflicts: true } : { hasConflicts: false, security },
+    );
+    const { suggestions } = await ada.listSuggestions();
+    expect(suggestions).toMatchObject([
+      { kind: "conflict", followUpId: original.id },
+      { kind: "security" },
+    ]);
+    expect(listThreads).not.toHaveBeenCalled();
+    const first = suggestions[0]!;
+    await ada.setSuggestionDismissed({ ...first, dismissed: true });
+    listAuthored.mockResolvedValue([{ ...conflict, headSha: "def" }]);
+    await expect(ada.startSuggestion(first)).rejects.toMatchObject({ status: 409 });
+    const [next] = (await ada.listSuggestions()).suggestions;
+    expect(next).toMatchObject({ kind: "conflict", revision: "def" });
+    expect((await ada.startSuggestion(next!)).id).toBe(original.id);
+    expect((await store.getTask(original.id))?.options.review).toMatchObject({
+      turn: 2,
+      noteIds: [],
+      check: { kind: "conflict", headSha: "def", baseBranch: "main" },
+    });
+    expect(listThreads).not.toHaveBeenCalled();
+  });
+
+  it("keeps comments available when checks are unavailable and never starts an unverified fix", async ({
+    onTestFinished,
+  }) => {
+    const { ada, listAuthored, inspect, cleanup } = await setup();
+    onTestFinished(cleanup);
+    listAuthored.mockResolvedValue([{ ...mr(1), hasConflicts: true }]);
+    inspect.mockRejectedValue(new Error("private token"));
+    const { suggestions } = await ada.listSuggestions();
+    expect(suggestions).toMatchObject([{ kind: "conflict" }, { kind: "comment" }]);
+    await expect(ada.startSuggestion(suggestions[0]!)).rejects.toMatchObject({ status: 502 });
+    expect((await ada.startSuggestion(suggestions[1]!)).status).toBe("queued");
+  });
+
+  it("reaches a silent failure beyond the first three polls without a repository scan", async ({
+    onTestFinished,
+  }) => {
+    const { ada, listAuthored, listThreads, inspect, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    onTestFinished(() => clock.mockRestore());
+    listAuthored.mockResolvedValue(
+      Array.from({ length: 48 }, (_, i) => ({ ...mr(i + 1), hasComments: false })),
+    );
+    inspect.mockImplementation(async (entry) =>
+      entry.number === 48 ? { hasConflicts: false, security } : { hasConflicts: false },
+    );
+    for (let poll = 0; poll < 5; poll++) {
+      clock.mockReturnValue(start + poll * 120_000);
+      const { suggestions } = await ada.listSuggestions();
+      if (poll === 4) expect(suggestions).toMatchObject([{ number: 48, kind: "security" }]);
+      expect(inspect.mock.calls.length).toBeLessThanOrEqual((poll + 1) * 12);
+    }
+    expect(listThreads).not.toHaveBeenCalled();
+  });
+
   it("bounds GitLab discussion calls and keeps upstream errors private", async ({
     onTestFinished,
   }) => {
-    const { ada, listAuthored, listThreads, cleanup } = await setup();
+    const { ada, listAuthored, listThreads, inspect, cleanup } = await setup();
     onTestFinished(cleanup);
     listAuthored.mockRejectedValueOnce(new Error("internal token"));
     await expect(ada.listSuggestions()).rejects.toMatchObject({
@@ -229,10 +380,12 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     listThreads.mockRejectedValueOnce(new Error("private project"));
     expect((await ada.listSuggestions()).suggestions).toHaveLength(11);
     expect(listThreads).toHaveBeenCalledTimes(12);
+    expect(inspect).toHaveBeenCalledTimes(12);
     expect(listAuthored).toHaveBeenCalledTimes(2);
     // The cached MRs leave the next page of candidates a full budget.
     expect((await ada.listSuggestions()).suggestions).toHaveLength(23);
     expect(listThreads).toHaveBeenCalledTimes(24);
+    expect(inspect).toHaveBeenCalledTimes(23);
     expect(listAuthored).toHaveBeenCalledTimes(2);
   });
 });

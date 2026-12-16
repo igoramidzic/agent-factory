@@ -107,37 +107,62 @@ export const listTasksQuerySchema = z.object({
 export const listTasksResponseSchema = z.object({ tasks: z.array(taskSchema) });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
 
-/** The server rechecks these identifiers against GitLab when starting work. */
-export const startSuggestionRequestSchema = z.object({
-  repoId: z.string().min(1).max(1024),
-  number: z.number().int().positive(),
+// Older clients omitted the kind for comments. A check has its own revision
+// because a failing pipeline or a conflicting branch need not have any notes.
+const commentKey = z.object({
+  kind: z.literal("comment").optional(),
   noteId: z.number().int().positive(),
 });
+const checkKey = z.object({
+  kind: z.enum(["conflict", "security"]),
+  revision: z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[a-zA-Z0-9._:-]+$/),
+});
+const suggestionTarget = z.object({
+  repoId: z.string().min(1).max(1024),
+  number: z.number().int().positive(),
+});
+/** The server rechecks these identifiers against GitLab when starting work. */
+export const startSuggestionRequestSchema = z.union([
+  suggestionTarget.extend(commentKey.shape),
+  suggestionTarget.extend(checkKey.shape),
+]);
 export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
 
-export const suggestionSchema = startSuggestionRequestSchema.extend({
+const suggestion = suggestionTarget.extend({
   project: z.string(),
   title: z.string(),
   /** A self-hosted GitLab may use an IP address or a single-label hostname. */
   url: z.url({ protocol: /^https?$/ }),
-  author: z.string(),
-  excerpt: z.string(),
-  count: z.number().int().positive(),
   followUpId: z.string().nullable(),
 });
+export const suggestionSchema = z.union([
+  suggestion.extend({
+    ...commentKey.shape,
+    author: z.string(),
+    excerpt: z.string(),
+    count: z.number().int().positive(),
+  }),
+  suggestion.extend({ ...checkKey.shape, summary: z.string() }),
+]);
 export type SuggestionDto = z.infer<typeof suggestionSchema>;
 export const listSuggestionsResponseSchema = z.object({ suggestions: z.array(suggestionSchema) });
 export type ListSuggestionsResponse = z.infer<typeof listSuggestionsResponseSchema>;
 
-export const suggestionDismissalSchema = startSuggestionRequestSchema
-  .omit({ repoId: true })
-  .extend({
-    project: z
-      .string()
-      .max(1024)
-      .regex(/^\w[\w.-]*(?:\/\w[\w.-]*)+$/),
-    dismissed: z.boolean(),
-  });
+const dismissal = suggestionTarget.omit({ repoId: true }).extend({
+  project: z
+    .string()
+    .max(1024)
+    .regex(/^\w[\w.-]*(?:\/\w[\w.-]*)+$/),
+  dismissed: z.boolean(),
+});
+export const suggestionDismissalSchema = z.union([
+  dismissal.extend(commentKey.shape),
+  dismissal.extend(checkKey.shape),
+]);
 export type SuggestionDismissal = z.infer<typeof suggestionDismissalSchema>;
 
 export const replyRequestSchema = z

@@ -1,5 +1,5 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { GitBranchIcon, GitPullRequestIcon, MemoryStickIcon } from "lucide-react";
+import { ChevronRightIcon, GitBranchIcon, GitPullRequestIcon, MemoryStickIcon } from "lucide-react";
 import { Link } from "react-router";
 import { Pipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
@@ -110,6 +110,11 @@ function Row({
             {time}
           </span>
         </div>
+        {/* Match the suggestion dismiss button's footprint and keep the whole row clickable. */}
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="pointer-events-none size-7 shrink-0 p-1.5 text-muted-foreground"
+        />
       </div>
       {children}
     </li>

@@ -21,6 +21,15 @@ interface Dismissal {
   toastId?: string | number;
 }
 
+/** Only send the identifiers. Legacy comment suggestions have no kind. */
+function suggestionRef(suggestion: StartSuggestionRequest) {
+  if ("noteId" in suggestion) {
+    const { kind, noteId } = suggestion;
+    return kind ? { kind, noteId } : { noteId };
+  }
+  return { kind: suggestion.kind, revision: suggestion.revision };
+}
+
 /** Apply one change without replacing other rows or masking newer feedback. */
 function applyDismissal(
   { suggestions }: ListSuggestionsResponse,
@@ -30,10 +39,19 @@ function applyDismissal(
     s.project === suggestion.project && s.number === suggestion.number;
   if (dismissed) {
     return {
-      suggestions: suggestions.filter((s) => !sameRequest(s) || s.noteId > suggestion.noteId),
+      suggestions: suggestions.filter((s) => {
+        if (!sameRequest(s)) return true;
+        if ("noteId" in suggestion) return !("noteId" in s) || s.noteId > suggestion.noteId;
+        return s.kind !== suggestion.kind || s.revision !== suggestion.revision;
+      }),
     };
   }
-  if (suggestions.some(sameRequest)) return { suggestions };
+  if (
+    suggestions.some(
+      (s) => sameRequest(s) && (s.kind ?? "comment") === (suggestion.kind ?? "comment"),
+    )
+  )
+    return { suggestions };
   return { suggestions: suggestions.toSpliced(index, 0, suggestion) };
 }
 
@@ -67,14 +85,22 @@ export function useDismissSuggestion() {
   const { mutate } = useMutation({
     mutationKey: dismissalKey(user.id),
     scope: suggestionScope(user.id),
-    mutationFn: ({ suggestion: { project, number, noteId }, dismissed }: Dismissal) =>
-      client.setSuggestionDismissed({ project, number, noteId, dismissed }),
+    mutationFn: ({ suggestion, dismissed }: Dismissal) =>
+      client.setSuggestionDismissed({
+        project: suggestion.project,
+        number: suggestion.number,
+        dismissed,
+        ...suggestionRef(suggestion),
+      }),
     onSuccess: async (_, change) => {
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<ListSuggestionsResponse>(
         queryKey,
         (data) => data && applyDismissal(data, change),
       );
+      // A task may have started from another suggestion for this MR while the
+      // Undo toast was open. Keep its restored row subject to the server's check.
+      if (!change.dismissed) void queryClient.invalidateQueries({ queryKey });
     },
     onError: (_, { dismissed, toastId, suggestion, index }) => {
       if (!queryClient.getQueryState(queryKey)) return;
@@ -107,8 +133,12 @@ export function useStartSuggestion() {
   const queryKey = suggestionsKey(user.id);
   return useMutation({
     scope: suggestionScope(user.id),
-    mutationFn: ({ repoId, number, noteId }: StartSuggestionRequest) =>
-      client.startSuggestion({ repoId, number, noteId }),
+    mutationFn: (suggestion: StartSuggestionRequest) =>
+      client.startSuggestion({
+        repoId: suggestion.repoId,
+        number: suggestion.number,
+        ...suggestionRef(suggestion),
+      }),
     onSuccess: async (_, { repoId, number }) => {
       // A poll already in flight could otherwise restore the suggestion.
       await queryClient.cancelQueries({ queryKey });
