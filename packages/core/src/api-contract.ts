@@ -4,7 +4,7 @@
  */
 
 import { z } from "zod";
-import { EVENT_TYPES, INPUT_KINDS, TASK_PHASES, TASK_STATUSES } from "./domain";
+import { AUTOMATION_KINDS, EVENT_TYPES, INPUT_KINDS, TASK_PHASES, TASK_STATUSES } from "./domain";
 
 export const API_PREFIX = "/v1";
 
@@ -73,6 +73,7 @@ export const eventSchema = z.object({
 });
 export type EventDto = z.infer<typeof eventSchema>;
 
+const automationKind = z.enum(AUTOMATION_KINDS);
 const taskSource = z.enum(["manual", "automatic"]);
 export const taskSchema = z.object({
   /** Latest activity for list rows, only when requested. */
@@ -82,6 +83,8 @@ export const taskSchema = z.object({
   /** Original request and most recent follow-up. Absent when unrecorded. */
   startSource: taskSource.optional(),
   followUpSource: taskSource.optional(),
+  startTrigger: automationKind.optional(),
+  followUpTrigger: automationKind.optional(),
   title: z.string(),
   prompt: z.string(),
   status: z.enum(TASK_STATUSES),
@@ -167,7 +170,6 @@ export const startSuggestionRequestSchema = z.union([
 ]);
 export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
 
-const automationKind = z.enum(["comment", "conflict", "security"]);
 export type AutomationKind = z.infer<typeof automationKind>;
 export const automationChangeSchema = z.strictObject({
   kind: automationKind,

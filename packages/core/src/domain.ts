@@ -79,10 +79,13 @@ export interface Principal {
   isAdmin: boolean;
 }
 
+export const AUTOMATION_KINDS = ["comment", "conflict", "security"] as const;
 export type TaskSource = "manual" | "automatic";
 export interface TaskOptions {
   /** Older tasks have no recorded source. Keep creation independent of later turns. */
   startSource?: TaskSource;
+  /** The review itself is replaced when another suggestion starts a follow-up. */
+  startTrigger?: (typeof AUTOMATION_KINDS)[number];
   followUpSource?: TaskSource;
   /** Legacy queued tasks only. New tasks store the selected repository ID. */
   tlaHint?: string;

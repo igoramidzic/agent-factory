@@ -1042,7 +1042,11 @@ export class PgStore
             repo,
             prompt,
             title,
-            options: { pullRequest: number, review: { ...review, turn: 1 } },
+            options: {
+              pullRequest: number,
+              review: { ...review, turn: 1 },
+              ...(input.trigger?.automatic && { startTrigger: input.trigger.kind }),
+            },
           },
           source,
         );

@@ -136,7 +136,10 @@ export function TaskView({
             <ArrowLeftIcon data-icon="inline-start" /> Tasks
           </Link>
         </Button>
-        <h1 className="text-xl leading-snug font-semibold tracking-tight wrap-anywhere">
+        <h1
+          title={task.title}
+          className="line-clamp-2 text-xl leading-snug font-semibold tracking-tight wrap-anywhere sm:truncate sm:block"
+        >
           {task.title}
         </h1>
       </div>

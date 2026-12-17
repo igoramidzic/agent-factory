@@ -60,6 +60,8 @@ it("blocks sending only while the worker is cancelling, then allows a restart wi
 
 it("keeps cancelled tasks read-only for other viewers", () => {
   const html = render({ mine: false });
+  expect(html).not.toContain("You can follow");
+  expect(html).not.toContain("can steer it");
   expect(html).not.toContain("Resume task");
   expect(html).not.toContain("<textarea");
 });

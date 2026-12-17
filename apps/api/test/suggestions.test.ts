@@ -364,6 +364,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     expect(await ada.getTask(task.id)).toMatchObject({
       startSource: "manual",
       followUpSource: "automatic",
+      followUpTrigger: "comment",
       status: "queued",
     });
     const events = await store.listEvents(task.id, 0, 100);
@@ -396,6 +397,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
       expect(warn).not.toHaveBeenCalled();
       const [task] = (await ada.listTasks()).tasks;
       expect(task?.startSource).toBe("automatic");
+      expect(task?.startTrigger).toBe(kind);
       expect((await ada.getTask(task!.id)).startSource).toBe("automatic");
       const review = (await store.getTask(task!.id))!.options.review!;
       expect(review.check?.kind ?? "comment").toBe(kind);

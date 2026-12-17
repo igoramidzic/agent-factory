@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import { useDismissSuggestion, useStartSuggestion } from "../src/hooks/use-suggestions";
 
 import { persistSuggestions, clearSuggestions, readSuggestions } from "../src/lib/suggestion-cache";
@@ -45,12 +46,14 @@ function render(path = "/tasks") {
   return renderToStaticMarkup(
     <QueryClientProvider client={query}>
       <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route element={<AppShell />}>
-            <Route path="/tasks" element={<TasksPage />} />
-            <Route path="/containers" element={<ContainersPage />} />
-          </Route>
-        </Routes>
+        <TooltipProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route path="/tasks" element={<TasksPage />} />
+              <Route path="/containers" element={<ContainersPage />} />
+            </Route>
+          </Routes>
+        </TooltipProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -577,15 +580,26 @@ it("keeps the suggestions section on the page when there are none", () => {
 
 it("distinguishes task creation from the latest follow-up without guessing older sources", () => {
   seedTasks("mine", [
-    { ...task("automatic", "queued"), startSource: "automatic", followUpSource: "manual" },
-    { ...task("manual", "completed"), startSource: "manual", followUpSource: "automatic" },
+    {
+      ...task("automatic", "queued"),
+      startSource: "automatic",
+      startTrigger: "security",
+      followUpSource: "manual",
+    },
+    {
+      ...task("manual", "completed"),
+      startSource: "manual",
+      followUpSource: "automatic",
+      followUpTrigger: "conflict",
+    },
     task("legacy", "completed"),
   ]);
   const html = render();
   expect(html.match(/Automatic/g)).toHaveLength(2);
-  expect(html.match(/Manual/g)).toHaveLength(2);
+  expect(html).not.toContain("Manual");
   expect(html).toContain("Automatic follow-up");
-  expect(html).toContain("Manual follow-up");
+  expect(html).toContain("A failed security check on the merge request");
+  expect(html).toContain("Merge conflicts on the merge request");
 });
 
 it("shares one personal list across the shell, composer and history and includes older active work", () => {

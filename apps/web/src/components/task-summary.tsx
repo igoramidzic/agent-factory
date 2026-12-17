@@ -105,7 +105,6 @@ export function TaskSummary({
       <Collapsible data-tour="heading" className="mb-4 min-w-0 text-xs">
         {/* Both rows keep their height as buttons come and go with the task's state. */}
         <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-          <TaskOrigin task={task} />
           {target && <RepositoryLink label={target} url={taskRepoUrl(task)} />}
           {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
             <div className="flex min-w-0 items-center gap-1.5 max-sm:order-last max-sm:w-full">
@@ -115,6 +114,7 @@ export function TaskSummary({
             </div>
           )}
           {!task.mine && <span>Asked by {task.requester?.displayName ?? "someone else"}</span>}
+          <TaskOrigin task={task} />
           {children !== null && (
             <CollapsibleTrigger className="ml-auto h-7 items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
               Task details

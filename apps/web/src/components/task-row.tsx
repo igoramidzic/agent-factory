@@ -117,9 +117,9 @@ function Row({
             {!task.mine && (
               <span className="truncate">{task.requester?.displayName ?? "Someone"}</span>
             )}
-            <TaskOrigin task={task} />
             {target && <RepositoryLink label={target} url={taskRepoUrl(task)} compact />}
             <Result task={task} />
+            <TaskOrigin task={task} />
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">

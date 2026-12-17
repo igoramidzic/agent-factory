@@ -176,11 +176,6 @@ function TaskDetail({ id }: { id: string }) {
           )}
         </>
       )}
-      {!mine && (
-        <p className="flex-1 py-2 text-xs text-muted-foreground">
-          You can follow this task. Only {requester} can steer it.
-        </p>
-      )}
     </TaskView>
   );
 }

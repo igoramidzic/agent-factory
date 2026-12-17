@@ -78,13 +78,20 @@ export function toTaskDto(
   viewerId: string,
   gitlabUrl?: string,
 ): TaskDto {
+  const { startSource, followUpSource, startTrigger, review } = task.options;
+  const reviewKind = review && (review.check?.kind ?? "comment");
   return {
     id: task.id,
     requester,
     mine: task.requesterId === viewerId,
     title: task.title,
-    startSource: task.options.startSource,
-    followUpSource: task.options.followUpSource,
+    startSource,
+    followUpSource,
+    startTrigger:
+      startSource === "automatic"
+        ? (startTrigger ?? (review?.turn === 1 ? reviewKind : undefined))
+        : undefined,
+    followUpTrigger: followUpSource === "automatic" ? reviewKind : undefined,
     prompt: task.prompt,
     status: task.status,
     phase: task.phase,
