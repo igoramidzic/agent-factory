@@ -82,3 +82,52 @@ it.each(["[NEW] Issue: Missing test", "Actionable Fix: Add coverage", "Please ad
     expect(pendingFeedback([report(1, clean + "\n" + request)], [], 0)).toHaveLength(1);
   },
 );
+
+const initial = `### 🛠 Code Review
+No critical correctness issues found. Code is logically sound.
+
+### 🔒 Security Review
+No security vulnerabilities or secret leaks detected.
+
+### 🧪 Conformance to Tests
+Test coverage and standards are fully compliant.`;
+const footer = `
+---
+*ID: \`123abc\`*
+*Need help or have feedback? Contact support@example.com*`;
+
+it.each([
+  initial + footer,
+  clean + footer,
+  "### Re-Review Summary\n- **[RESOLVED]** Issue: Missing test." + footer,
+  "[RESOLVED] Issue: Missing test.",
+])("skips standalone clean and resolved notifications: %s", (body) => {
+  expect(pendingFeedback([report(1, body)], [], 0)).toEqual([]);
+});
+
+it("clears earlier code reviews only on an explicit all-clear from that reviewer", () => {
+  const earlier = report(1, "### 🛠 Code Review\n[NEW] Issue: Missing test.");
+  const resolved = report(2, "### Re-Review Summary\n[RESOLVED] Issue: Size limit.");
+  expect(pendingFeedback([resolved, earlier], [], 0)).toEqual(earlier.notes);
+  expect(pendingFeedback([report(3, clean + footer), earlier], [], 0)).toEqual([]);
+});
+
+it.each([
+  initial.replace("fully compliant", "missing regression tests"),
+  initial + "\nAdd coverage." + footer,
+  initial + footer + "\nPlease check this.",
+  "### Re-Review Summary\n[RESOLVED] Issue: Size limit.\nAdd coverage.",
+  "[RESOLVED] Issue: Size limit.\n[OPEN] Issue: Missing test.",
+  "No issues here. Can you check the other file?",
+])("preserves actionable or ambiguous feedback: %s", (body) => {
+  expect(pendingFeedback([report(1, body)], [], 0)).toHaveLength(1);
+});
+
+it("ignores a clean report with a linked support address alongside a real request", () => {
+  const linked = footer.replace(
+    "support@example.com",
+    "[support@example.com](mailto:support@example.com)",
+  );
+  const request = report(2, "Please check the deployment.");
+  expect(pendingFeedback([report(1, initial + linked), request], [], 0)).toEqual(request.notes);
+});
