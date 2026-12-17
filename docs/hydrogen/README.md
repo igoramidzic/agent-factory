@@ -27,7 +27,6 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [07 · Repository links](07-repository-links.md)                                       | GitLab URL handling and task response consumers                         |
 | [08 · Cancellation and resume](08-task-cancellation.md)                               | Runner routes, cancellation state and follow-up controls                |
 | [10 · Kaniko job environment](10-kaniko-job-environment.md)                           | Project-level control of the Kaniko executor environment                |
-| [15 · Runner release tag](15-runner-release-tag.md)                                   | Registry destination on deployment, promotion and rollback              |
 | [16 · pytest in task images](16-pytest.md)                                            | Python interpreter, image packages and private package sources          |
 | [18 · Service task titles](18-service-task-titles.md)                                 | Main service model settings and access for early titles                 |
 | [20 · Warm runners](20-warm-runners.md)                                               | Private cleanup rules and runner call allowlists during idle windows    |
