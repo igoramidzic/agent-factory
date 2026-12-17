@@ -8,7 +8,6 @@ import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { Activity, StageTiming, TimelineItem } from "@/lib/activity";
-import { isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
@@ -119,7 +118,7 @@ export function TaskView({
   children: ReactNode;
 }) {
   const { mine } = task;
-  const live = isActive(task);
+  const live = !cancelling && !error && (task.status === "running" || task.status === "queued");
   const requester = task.requester?.displayName ?? "someone else";
   return (
     <div

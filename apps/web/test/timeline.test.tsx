@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
+import { buildTimeline } from "../src/lib/activity";
+import { practiceTask } from "../src/lib/practice-task";
 import { Timeline } from "../src/components/timeline";
 
 it("only makes checks with output collapsible", () => {
@@ -119,11 +121,11 @@ it("keeps a live tool in the collapsed header until it finishes", () => {
 
   const html = render(true, true);
   expect(html).toMatch(
-    /<button[^>]*aria-expanded="false"[^>]*>.*Ran 3 tools.*Running shell.*<\/button>/,
+    /<button[^>]*aria-expanded="false"[^>]*>.*shimmer.*Running tests.*<\/button>/,
   );
   expect(html).not.toContain("pnpm test");
-  expect(render(true, false)).not.toContain("Running shell");
-  expect(render(false, true)).not.toContain("Running shell");
+  expect(render(true, false)).toMatch(/Ran tests.*Thinking/);
+  expect(render(false, true)).not.toContain("shimmer");
 });
 
 it("attributes generated follow-ups to MR automation", () => {
@@ -144,4 +146,73 @@ it("attributes generated follow-ups to MR automation", () => {
   );
   expect(html).toContain("MR automation");
   expect(html).not.toContain("Sam");
+});
+
+it("keeps the conversation readable as setup, author and review progress arrive", () => {
+  function render(seconds: number) {
+    const { events, task } = practiceTask(0, seconds);
+    return renderToStaticMarkup(
+      <Timeline live={task.status !== "completed"} items={buildTimeline(events)} />,
+    );
+  }
+  expect(render(12)).toMatch(/aria-expanded="false".*shimmer.*Installing dependencies/);
+  expect(render(12)).not.toMatch(/Sandbox ready|Running setup|Thinking/);
+  expect(render(19)).toMatch(/Workspace setup.*Coding agent.*shimmer.*Thinking/);
+  expect(render(24)).toMatch(/shimmer.*Searching code/);
+  expect(render(24)).not.toContain("Thinking");
+  expect(render(53)).toMatch(/Searched code.*Every page shares.*shimmer.*Editing search-field.tsx/);
+  expect(render(90)).toMatch(/Edited 2 files.*Escape now clears.*Thinking/);
+  expect(render(95)).toMatch(/shimmer.*Running checks/);
+  expect(render(120)).toMatch(/2 checks passed.*Review agent.*shimmer.*Thinking/);
+  expect(render(123)).toMatch(/shimmer.*Checking changes/);
+  expect(render(135)).toMatch(/Checked changes.*The change is small.*Thinking/);
+  expect(render(147)).not.toMatch(/Thinking|shimmer/);
+  expect(render(152)).not.toMatch(/shimmer|Thinking|Installing dependencies|git diff|pnpm lint/);
+});
+
+it("keeps failed tools and checks visible without expanding or reviving interrupted calls", () => {
+  const at = "2026-12-01";
+  const html = renderToStaticMarkup(
+    <Timeline
+      live
+      items={[
+        {
+          kind: "tool",
+          at,
+          seq: 1,
+          role: "author",
+          name: "read_file",
+          summary: "a",
+          result: undefined,
+        },
+        { kind: "step", at, seq: 2, step: "verify", detail: undefined },
+        {
+          kind: "checks",
+          at,
+          seq: 3,
+          checks: [
+            {
+              command: "pnpm lint",
+              failedOnBase: false,
+              passed: false,
+              durationMs: 12,
+              output: "failed",
+            },
+          ],
+        },
+        { kind: "step", at, seq: 4, step: "review", detail: undefined },
+        {
+          kind: "tool",
+          at,
+          seq: 5,
+          role: "reviewer",
+          name: "bash",
+          summary: "pnpm test",
+          result: { failed: true, durationMs: 20, output: "failed", status: "error" },
+        },
+      ]}
+    />,
+  );
+  expect(html).toMatch(/1 check.*1 failed.*Review agent.*Ran tests.*1 failed.*Thinking/);
+  expect(html.match(/shimmer/g)).toHaveLength(1);
 });

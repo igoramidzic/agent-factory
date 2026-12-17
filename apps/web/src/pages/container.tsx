@@ -141,7 +141,7 @@ function TaskLogs({ taskId }: { taskId: string }) {
         </Alert>
       )}
       {logs.length ? (
-        <Timeline items={logs} live />
+        <Timeline items={logs} logs />
       ) : (
         !feed.error && (
           <p className="p-4 text-xs text-muted-foreground">

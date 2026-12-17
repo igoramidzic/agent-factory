@@ -1,6 +1,12 @@
 import type { EventDto } from "@af/core/api-contract";
 import { describe, expect, it } from "vitest";
-import { buildTimeline, stageTiming, summarize } from "../src/lib/activity";
+import {
+  buildTimeline,
+  stageTiming,
+  summarize,
+  threadEntries,
+  toolLabel,
+} from "../src/lib/activity";
 
 let seq = 0;
 function event(type: EventDto["type"], payload: Record<string, unknown> = {}): EventDto {
@@ -430,4 +436,68 @@ it("cleans up old option wording without rewriting a requester's own instruction
     { responses: [{ answer: "Use the subtotal." }] },
     { responses: [{ answer: "I want to allow coupons." }] },
   ]);
+});
+
+describe("chat activity", () => {
+  it("pairs parallel results by step and keeps the earlier call live across commentary", () => {
+    const tool = { role: "reviewer", tool: "view_file" };
+    const entries = buildTimeline([
+      event("step.started", { step: "review" }),
+      event("agent.tool", { ...tool, stepIndex: 0, summary: "/src/a.ts" }),
+      event("agent.tool", { ...tool, stepIndex: 1, summary: "/src/b.ts" }),
+      event("agent.tool", { ...tool, stepIndex: 1, phase: "finished", outputTail: "b" }),
+      event("agent.message", { role: "reviewer", text: "One file left." }),
+    ]);
+    const thread = threadEntries(entries);
+    expect(thread.thinking).toBe(false);
+    expect(thread.entries[1]).toMatchObject({
+      kind: "tools",
+      tools: [{ result: undefined }, { result: { output: "b" } }],
+    });
+    const group = thread.entries[1];
+    if (group?.kind !== "tools") throw new Error("Expected grouped tools");
+    expect(toolLabel(group.tools, true)).toBe("Reading 2 files");
+    expect(
+      toolLabel(
+        group.tools.filter((tool) => !tool.result),
+        true,
+      ),
+    ).toBe("Reading a.ts");
+    expect(
+      toolLabel([...group.tools, { ...group.tools[0]!, name: "run_command", summary: "ls" }], true),
+    ).toBe("Reading 2 files and running a command");
+  });
+
+  it("does not attach results to interrupted passes or shimmer after timing logs", () => {
+    const tool = { role: "author", tool: "bash" };
+    const items = buildTimeline([
+      event("agent.tool", tool),
+      event("step.started", { step: "implement" }),
+      event("agent.tool", tool),
+      event("agent.tool", { ...tool, phase: "finished", exitCode: 0 }),
+      event("task.log", { kind: "agent.timing", message: "The author took 3s." }),
+    ]);
+    expect(items[0]).toMatchObject({ result: undefined });
+    expect(items[2]).toMatchObject({ result: { status: "exit 0" } });
+    expect(threadEntries(items)).toMatchObject({ thinking: false });
+    expect(threadEntries(items).entries.map((entry) => entry.kind)).toEqual([
+      "tools",
+      "agent",
+      "tools",
+    ]);
+  });
+
+  it("shows the author's submitted work during review and keeps just one final reply", () => {
+    const summary = "Added retry coverage.";
+    const events = [
+      event("step.started", { step: "implement" }),
+      event("step.finished", { step: "implement", summary }),
+    ];
+    const history = buildTimeline(events);
+    expect(history.at(-1)).toMatchObject({ kind: "message", text: summary, role: "author" });
+    expect(threadEntries(history).thinking).toBe(false);
+    const complete = buildTimeline([...events, event("task.completed", { summary })]);
+    expect(complete.map((item) => item.kind)).toEqual(["step", "outcome"]);
+    expect(complete.at(-1)).toMatchObject({ text: summary });
+  });
 });

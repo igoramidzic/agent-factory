@@ -202,6 +202,12 @@ export function summarizeToolInput(input: unknown): string {
   const params = asRecord(input);
   if (!params) return typeof input === "string" ? firstLine(input) : "";
   for (const key of [
+    "CommandLine",
+    "AbsolutePath",
+    "TargetFile",
+    "DirectoryPath",
+    "SearchPath",
+    "Query",
     "command",
     "cmd",
     "file_path",
@@ -249,13 +255,19 @@ export function createCliOutputParser(
     said = `${said}${said ? "\n\n" : ""}${trimmed}`.slice(-MAX_TEXT);
     emit({ type: "message", role, text: trimmed });
   };
-  const toolStarted = (tool: string, input: unknown) => {
-    emit({ type: "tool", role, tool, summary: summarizeToolInput(input) });
+  const toolStarted = (tool: string, input: unknown, stepIndex: number) => {
+    emit({ type: "tool", role, tool, stepIndex, summary: summarizeToolInput(input) });
   };
-  const toolFinished = (tool: string, durationMs: number, isError: boolean, output: string) => {
+  const toolFinished = (
+    tool: string,
+    stepIndex: number,
+    durationMs: number,
+    isError: boolean,
+    output: string,
+  ) => {
     summary.toolMs += durationMs;
     summary.toolCalls += 1;
-    emit({ type: "tool_result", role, tool, durationMs, isError, output });
+    emit({ type: "tool_result", role, tool, stepIndex, durationMs, isError, output });
   };
   const setUsage = (usage: unknown) => {
     const record = asRecord(usage);
@@ -269,12 +281,13 @@ export function createCliOutputParser(
 
   // --- Antigravity: `init`, then `step_update` events, then one `result`. ---
   const steps = new Map<number, { text: string; tool: string | null; done: boolean }>();
-  let openStep: number | null = null;
-  const closeStep = (index: number | null) => {
-    const step = index === null ? undefined : steps.get(index);
+  let openResponse: number | null = null;
+  const closeResponse = () => {
+    const step = openResponse === null ? undefined : steps.get(openResponse);
+    openResponse = null;
     if (!step || step.done) return;
     step.done = true;
-    if (!step.tool) say(step.text);
+    say(step.text);
   };
   const antigravity = (event: Record<string, unknown>) => {
     const kind = event["event"];
@@ -288,8 +301,6 @@ export function createCliOutputParser(
       if (!update) return;
       summary.session = asString(update["conversation_id"]) ?? summary.session;
       const index = asNumber(update["step_index"]);
-      if (openStep !== null && openStep !== index) closeStep(openStep);
-      openStep = index;
       const info = asRecord(update["tool_info"]);
       const toolName =
         asString(update["tool_name"]) ??
@@ -297,29 +308,35 @@ export function createCliOutputParser(
         (update["step_type"] === "tool" ? "tool" : null);
       let step = steps.get(index);
       if (!step) {
+        if (!toolName && update["step_type"] !== "agent_response") return;
+        // A new step can end an unterminated response. Results from earlier
+        // parallel tools may arrive in the middle of a response and must not cut it off.
+        closeResponse();
         step = { text: "", tool: toolName, done: false };
         steps.set(index, step);
-        if (toolName) toolStarted(toolName, info?.["parameters"]);
+        if (toolName) toolStarted(toolName, info?.["parameters"], index);
+        else openResponse = index;
       }
-      step.text += typeof update["text_delta"] === "string" ? update["text_delta"] : "";
+      if (!step.tool && typeof update["text_delta"] === "string") step.text += update["text_delta"];
       if (update["state"] === "DONE" && !step.done) {
         if (step.tool) {
           step.done = true;
           const error = asRecord(info?.["error"]);
           toolFinished(
             step.tool,
+            index,
             Math.round(asNumber(update["duration_seconds"]) * 1000),
             error !== null,
             error ? (asString(error["message"]) ?? "failed") : plainText(info?.["output"]),
           );
         } else {
-          closeStep(index);
+          closeResponse();
         }
       }
       return;
     }
     if (kind === "result") {
-      closeStep(openStep);
+      closeResponse();
       const result = asRecord(event["result"]);
       if (!result) return;
       summary.session = asString(result["conversation_id"]) ?? summary.session;
@@ -370,7 +387,7 @@ export function createCliOutputParser(
     end() {
       line(buffer);
       buffer = "";
-      closeStep(openStep);
+      closeResponse();
       summary.text = (finalResponse ?? said).slice(-MAX_TEXT);
       return summary;
     },
@@ -396,7 +413,7 @@ export function describeResultFile<Result>(finish: FinishTool<Result>, file: str
     "The file must be valid JSON matching this schema, with every field present (use null or an empty list where you have nothing to say):",
     schema,
     "",
-    "Write the file last, when everything else is done, and write nothing else to that directory. The work counts as finished only once the file exists and is valid. Then stop: say in a sentence that you are done.",
+    "Write the file last, when everything else is done, and write nothing else to that directory. The work counts as finished only once the file exists and is valid. Then stop. The requester will see the submission, so skip any closing acknowledgment or recap.",
   ].join("\n");
 }
 

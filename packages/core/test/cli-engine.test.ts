@@ -187,20 +187,22 @@ describe("agent CLI output", () => {
 
     expect(events).toEqual([
       { type: "message", role: "author", text: "Looking around." },
-      { type: "tool", role: "author", tool: "run_command", summary: "ls -la" },
+      { type: "tool", role: "author", tool: "run_command", stepIndex: 1, summary: "ls -la" },
       {
         type: "tool_result",
         role: "author",
         tool: "run_command",
+        stepIndex: 1,
         durationMs: 1500,
         isError: false,
         output: "a.txt",
       },
-      { type: "tool", role: "author", tool: "edit_file", summary: "a.txt" },
+      { type: "tool", role: "author", tool: "edit_file", stepIndex: 2, summary: "a.txt" },
       {
         type: "tool_result",
         role: "author",
         tool: "edit_file",
+        stepIndex: 2,
         durationMs: 200,
         isError: true,
         output: "no such file",
@@ -216,6 +218,38 @@ describe("agent CLI output", () => {
       usage: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 3 },
       error: null,
     });
+  });
+
+  it("keeps overlapping AGY tools open and reports only agent responses between them", () => {
+    const { events, parser } = collect("antigravity");
+    const send = (step_update: Record<string, unknown>) =>
+      parser.feed(JSON.stringify({ event: "step_update", step_update }) + "\n");
+    const tool = { step_type: "tool", tool_name: "run_command" };
+    send({
+      ...tool,
+      step_index: 2,
+      state: "ACTIVE",
+      tool_info: { parameters: { CommandLine: "pnpm test" } },
+    });
+    send({
+      ...tool,
+      step_index: 3,
+      state: "ACTIVE",
+      tool_info: { parameters: { CommandLine: "pnpm lint" } },
+    });
+    send({ step_index: 4, step_type: "checkpoint", state: "DONE", text_delta: "internal" });
+    send({ step_index: 5, step_type: "agent_response", state: "ACTIVE", text_delta: "Lint " });
+    send({ ...tool, step_index: 3, state: "DONE", tool_info: { output: "Clean" } });
+    send({ step_index: 5, step_type: "agent_response", state: "DONE", text_delta: "passed." });
+    send({ ...tool, step_index: 2, state: "DONE", tool_info: { output: "Passed" } });
+    expect(parser.end().toolCalls).toBe(2);
+    expect(events).toMatchObject([
+      { type: "tool", stepIndex: 2, summary: "pnpm test" },
+      { type: "tool", stepIndex: 3, summary: "pnpm lint" },
+      { type: "tool_result", stepIndex: 3, output: "Clean" },
+      { type: "message", text: "Lint passed." },
+      { type: "tool_result", stepIndex: 2, output: "Passed" },
+    ]);
   });
 
   it("reports a run the CLI says failed", () => {
@@ -562,13 +596,28 @@ describe("pipeline with an agent CLI", () => {
           step_index: 0,
           state: "DONE",
           step_type: "agent_response",
-          text_delta: "TASK_TITLE: change greeting",
+          text_delta: "TASK_TITLE: change greeting\nI will check the greeting.",
         }),
         "echo hi > greet.txt",
       ),
     );
     await script("author-2", author("Say hi there", "echo 'hi there' > greet.txt"));
-    await script("reviewer", reviewer());
+    await script("reviewer", [
+      step({
+        step_index: 0,
+        state: "DONE",
+        step_type: "tool",
+        tool_name: "view_file",
+        tool_info: { parameters: { AbsolutePath: "/workspace/greet.txt" } },
+      }),
+      step({
+        step_index: 1,
+        state: "DONE",
+        step_type: "agent_response",
+        text_delta: "The greeting matches.",
+      }),
+      ...reviewer(),
+    ]);
     const task = submit("In PAY/greeter, change the greeting to say hi");
 
     expect(await runTask(deps(), task.id)).toBe("completed");
@@ -592,6 +641,16 @@ describe("pipeline with an agent CLI", () => {
       url: scm.reviewUrl,
     });
     // Both agents ran as the CLI, and their progress reached the event stream.
+    expect(store.eventsOf(task.id, "agent.message").map((event) => event.payload)).toEqual([
+      { role: "author", text: "I will check the greeting." },
+      { role: "reviewer", text: "The greeting matches." },
+    ]);
+    expect(store.eventsOf(task.id, "agent.tool").map((event) => event.payload)).toMatchObject([
+      { role: "reviewer", stepIndex: 0, summary: "/workspace/greet.txt" },
+      { role: "reviewer", stepIndex: 0, phase: "finished" },
+    ]);
+    for (const role of ["author", "reviewer"])
+      expect(await recorded(`${role}-1.prompt`)).toContain("Between groups of tool calls");
     expect(await recorded("author-1.prompt")).toContain("change the greeting to say hi");
     expect(await recorded("reviewer-1.prompt")).toContain("+hi");
     expect(parseState(first.state).usage.inputTokens).toBe(200);

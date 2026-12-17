@@ -360,7 +360,7 @@ interface AnsweredQuestion {
 export type TimelineItem = Base &
   (
     | { kind: "step"; step: string; detail: string | undefined }
-    | { kind: "message"; role: AgentRole | undefined; text: string }
+    | { kind: "message"; role: AgentRole | undefined; text: string; submitted?: boolean }
     | {
         kind: "tool";
         role: AgentRole | undefined;
@@ -376,7 +376,7 @@ export type TimelineItem = Base &
     | { kind: "repo"; target: string; reason: string | undefined }
     | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
     | { kind: "branch"; updated: boolean; branch: string; url: string | undefined }
-    | { kind: "log"; text: string }
+    | { kind: "log"; text: string; timing?: boolean }
     | {
         kind: "outcome";
         outcome: "completed" | "failed" | "cancelled";
@@ -465,9 +465,14 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   const prompts = new Map<string, DecisionPrompt>();
   let pending: { id: string; payload: Payload; index: number } | undefined;
   const items: TimelineItem[] = [];
+  let submission: number | undefined;
+  // AGY numbers steps within an invocation. Older histories have only the tool name.
+  const openTools = new Map<ToolItem, number | undefined>();
   for (const event of events) {
     const p = event.payload;
     const base = { seq: event.seq, at: event.createdAt };
+    if (event.type === "step.started" || (event.type === "task.status" && p["status"] === "queued"))
+      openTools.clear();
     switch (event.type) {
       case "step.started":
         items.push({
@@ -477,6 +482,15 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           detail: stepDetail(p),
         });
         break;
+      case "step.finished": {
+        const text = str(p, "summary");
+        if (p["step"] === "implement" && text) {
+          // Some agents submit without any progress messages. Show their work during review.
+          submission = items.length;
+          items.push({ ...base, kind: "message", role: "author", text, submitted: true });
+        }
+        break;
+      }
       case "agent.message": {
         const text = str(p, "text", "message", "content");
         if (text) items.push({ ...base, kind: "message", role: roleOf(p), text });
@@ -485,22 +499,25 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "agent.tool": {
         const role = roleOf(p);
         const name = str(p, "tool", "name") ?? "tool";
+        const index = num(p, "stepIndex");
         if (p["phase"] === "finished") {
-          // Calls can overlap: a result belongs to the oldest call of that tool still open.
-          const open = items.find(
-            (item) =>
-              item.kind === "tool" && !item.result && item.role === role && item.name === name,
-          );
-          if (open?.kind === "tool") open.result = toolResult(p);
+          for (const [tool, stepIndex] of openTools) {
+            if (tool.role !== role || tool.name !== name || stepIndex !== index) continue;
+            tool.result = toolResult(p);
+            openTools.delete(tool);
+            break;
+          }
         } else {
-          items.push({
+          const tool: ToolItem = {
             ...base,
             kind: "tool",
             role,
             name,
             summary: str(p, "summary", "command", "path") ?? "",
             result: undefined,
-          });
+          };
+          openTools.set(tool, index);
+          items.push(tool);
         }
         break;
       }
@@ -602,11 +619,17 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "task.log": {
         if (p["kind"] === "sandbox.stats") break;
         const text = str(p, "message", "text");
-        if (text) items.push({ ...base, kind: "log", text });
+        const timing = p["kind"] === "agent.timing" || p["kind"] === "task.timing";
+        if (text) items.push({ ...base, kind: "log", text, ...(timing && { timing }) });
         break;
       }
       case "task.completed": {
         const summary = str(p, "summary", "message", "reason");
+        // Move the last submission to the final reply when the pipeline repeats it.
+        const reply = submission !== undefined ? items[submission] : undefined;
+        if (submission !== undefined && reply?.kind === "message" && reply.text === summary)
+          items.splice(submission, 1);
+        submission = undefined;
         // A no-changes reason often repeats the reply. A patch reason can explain why it wasn't published.
         const reason = isRecord(p["result"]) ? str(p["result"], "reason") : undefined;
         items.push({
@@ -642,4 +665,164 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
     }
   }
   return items;
+}
+
+export type ToolItem = Extract<TimelineItem, { kind: "tool" }>;
+type SetupItem = Extract<TimelineItem, { kind: "step" | "repo" | "log" }>;
+
+export type ThreadEntry =
+  | TimelineItem
+  | (Base &
+      (
+        | { kind: "setup"; items: SetupItem[]; step: string }
+        | { kind: "tools"; tools: ToolItem[] }
+        | { kind: "agent"; role: AgentRole; detail: string | undefined }
+        | { kind: "verification"; checks: CheckResult[] }
+      ));
+
+/** Fold routine activity in the conversation only. Container logs keep the individual events. */
+export function threadEntries(items: readonly TimelineItem[]) {
+  const entries: ThreadEntry[] = [];
+  let agentStart: number | undefined;
+  for (const item of items) {
+    const last = entries.at(-1);
+    const base = { seq: item.seq, at: item.at };
+    if (item.kind === "log" && item.timing) {
+      agentStart = undefined;
+      continue;
+    }
+    if (
+      item.kind === "repo" ||
+      (item.kind === "step" && SETUP_STEPS.has(item.step)) ||
+      (last?.kind === "setup" && item.kind === "log")
+    ) {
+      agentStart = undefined;
+      if (last?.kind === "setup") {
+        last.items.push(item);
+        if (item.kind === "step") last.step = item.step;
+      } else {
+        entries.push({
+          ...base,
+          kind: "setup",
+          items: [item],
+          step: item.kind === "step" ? item.step : "resolve",
+        });
+      }
+      continue;
+    }
+    if (item.kind === "step") {
+      const role = STEP_AGENT[item.step];
+      agentStart = role ? entries.length : undefined;
+      if (role) entries.push({ ...base, kind: "agent", role, detail: item.detail });
+      else if (item.step === "verify") entries.push({ ...base, kind: "verification", checks: [] });
+      else entries.push(item);
+    } else if (item.kind === "tool") {
+      agentStart ??= entries.length;
+      if (last?.kind === "tools" && last.tools[0]?.role === item.role) last.tools.push(item);
+      else entries.push({ ...base, kind: "tools", tools: [item] });
+    } else if (item.kind === "checks" && last?.kind === "verification") {
+      last.checks.push(...item.checks);
+    } else {
+      if (item.kind === "message" && !item.submitted) agentStart ??= entries.length;
+      else if (item.kind === "user" && item.steer && agentStart !== undefined)
+        agentStart = entries.length;
+      else if (item.kind !== "log") agentStart = undefined;
+      entries.push(item);
+    }
+  }
+  const liveFrom = agentStart ?? items.length;
+  const thinking =
+    agentStart !== undefined &&
+    !entries
+      .slice(agentStart)
+      .some((entry) => entry.kind === "tools" && entry.tools.some((tool) => !tool.result));
+  return { entries, thinking, liveFrom };
+}
+
+function action(tool: ToolItem) {
+  switch (tool.name) {
+    case "bash":
+    case "shell":
+    case "run_command":
+      if (/^(rg|grep|git grep|find)\s/.test(tool.summary)) return "search";
+      if (
+        /^((npm|pnpm|yarn|bun) (run )?test|pytest|python3? -m pytest|go test|cargo test)\b/.test(
+          tool.summary,
+        )
+      )
+        return "test";
+      if (/^git diff\b/.test(tool.summary)) return "diff";
+      return "command";
+    case "view_file":
+    case "read_file":
+    case "read":
+      return "read";
+    case "edit":
+    case "edit_file":
+    case "replace_file_content":
+    case "multi_replace_file_content":
+      return "edit";
+    case "write_file":
+    case "write_to_file":
+      return "write";
+    case "grep_search":
+    case "find_by_name":
+      return "search";
+    case "list_dir":
+      return "list";
+    default:
+      return tool.name;
+  }
+}
+
+/** The expanded rows keep the raw command, parameters and output. */
+export function toolLabel(tools: ToolItem[], active: boolean): string {
+  const groups = new Map<string, ToolItem[]>();
+  for (const tool of tools) {
+    const key = action(tool);
+    const group = groups.get(key);
+    if (group) group.push(tool);
+    else groups.set(key, [tool]);
+  }
+  if (groups.size > 2 && !active) return `Used ${tools.length} tools`;
+  const labels = [...groups]
+    .slice(0, 2)
+    .map(([kind, group]) => actionLabel(kind, group[0]!, group.length, active));
+  const [first, second] = labels;
+  if (!second) return first ?? "";
+  const more = groups.size > 2 ? ` +${groups.size - 2} more` : "";
+  return `${first} and ${second[0]!.toLowerCase()}${second.slice(1)}${more}`;
+}
+
+function actionLabel(kind: string, first: ToolItem, count: number, active: boolean): string {
+  switch (kind) {
+    case "search":
+      return active ? "Searching code" : "Searched code";
+    case "test":
+      return active ? "Running tests" : "Ran tests";
+    case "diff":
+      return active ? "Checking changes" : "Checked changes";
+    case "command":
+      return `${active ? "Running" : "Ran"} ${count === 1 ? "a command" : count + " commands"}`;
+    case "list":
+      return `${active ? "Listing" : "Listed"} ${count === 1 ? "a directory" : count + " directories"}`;
+    case "read":
+    case "edit":
+    case "write": {
+      const verb = {
+        read: active ? "Reading" : "Read",
+        edit: active ? "Editing" : "Edited",
+        write: active ? "Writing" : "Wrote",
+      }[kind];
+      const file =
+        !first.summary.startsWith("{") &&
+        first.summary
+          .split("/")
+          .at(-1)
+          ?.replace(/ \+\d+ −\d+$/, "");
+      return `${verb} ${count > 1 ? count + " files" : file || "a file"}`;
+    }
+    default:
+      return `${active ? "Using" : "Used"} ${kind.replaceAll("_", " ")}${count > 1 ? ` × ${count}` : ""}`;
+  }
 }

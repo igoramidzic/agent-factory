@@ -2359,7 +2359,12 @@ class TaskRun {
       }
       if (text) await this.emit("agent.message", { role, text: text.slice(0, 4000) });
     } else if (event.type === "tool") {
-      await this.emit("agent.tool", { role, tool: event.tool, summary: event.summary });
+      await this.emit("agent.tool", {
+        role,
+        tool: event.tool,
+        summary: event.summary,
+        ...(event.stepIndex !== undefined && { stepIndex: event.stepIndex }),
+      });
     } else {
       // The same event type as the call, so clients that predate results still read
       // it: they show `summary`. Newer ones use `phase` and the fields beside it.
@@ -2376,6 +2381,7 @@ class TaskRun {
         role,
         tool: event.tool,
         phase: "finished",
+        ...(event.stepIndex !== undefined && { stepIndex: event.stepIndex }),
         summary: `-> ${status} in ${seconds(event.durationMs)}`,
         durationMs: event.durationMs,
         isError: event.isError,

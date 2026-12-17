@@ -64,7 +64,7 @@ function TaskDetail({ id }: { id: string }) {
   });
 
   const live = task.data ? isActive(task.data) : false;
-  const { showLatest, jumpToLatest } = useFollowLatest(items.length, live, waiting);
+  const { showLatest, jumpToLatest } = useFollowLatest(feed.events.length, live, waiting);
 
   if (task.error) {
     const missing = task.error instanceof ApiError && task.error.status === 404;

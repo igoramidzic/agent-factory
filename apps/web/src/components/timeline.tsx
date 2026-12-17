@@ -1,5 +1,9 @@
 import {
   BanIcon,
+  BoxIcon,
+  SquareTerminalIcon,
+  ListChecksIcon,
+  type LucideIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   CircleHelpIcon,
@@ -10,39 +14,21 @@ import {
 import { memo, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { AgentLabel } from "@/components/agents";
-import type { CheckResult, ReviewRound, TimelineItem } from "@/lib/activity";
+import {
+  threadEntries,
+  toolLabel,
+  type ToolItem,
+  type ThreadEntry as Entry,
+  type CheckResult,
+  type ReviewRound,
+  type TimelineItem,
+} from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatClock, formatDuration } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/components/markdown";
-
-type ToolItem = Extract<TimelineItem, { kind: "tool" }>;
-type Entry = TimelineItem | { kind: "tools"; seq: number; at: string; tools: ToolItem[] };
-
-/** Runs of tool calls shorter than this stay as they are; longer ones fold into one line. */
-const FOLD_AT = 3;
-
-function fold(items: TimelineItem[]): Entry[] {
-  const out: Entry[] = [];
-  let run: ToolItem[] = [];
-  const flush = () => {
-    if (run.length >= FOLD_AT)
-      out.push({ kind: "tools", seq: run[0]!.seq, at: run[0]!.at, tools: run });
-    else out.push(...run);
-    run = [];
-  };
-  for (const item of items) {
-    if (item.kind === "tool") run.push(item);
-    else {
-      flush();
-      out.push(item);
-    }
-  }
-  flush();
-  return out;
-}
 
 export function RequesterMessage({
   at,
@@ -80,7 +66,7 @@ function Row({
 }: {
   at: string | undefined;
   label?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
   className?: string;
 }) {
   return (
@@ -165,29 +151,62 @@ function ToolLine({ item }: { item: ToolItem }) {
   );
 }
 
+function ActivityLine({
+  icon: Icon,
+  label,
+  live,
+  warning,
+  children,
+}: {
+  icon: LucideIcon;
+  label: string;
+  live: boolean;
+  warning?: string | undefined;
+  children?: ReactNode;
+}) {
+  const summary = (
+    <>
+      <Icon className="size-4 shrink-0" />
+      <span
+        role={live ? "status" : undefined}
+        className={cn("min-w-0 truncate", live && "shimmer")}
+      >
+        {label}
+      </span>
+      {warning && <span className="shrink-0 text-negative">{warning}</span>}
+    </>
+  );
+  const style = "flex min-w-0 items-center gap-2 py-1 text-xs text-muted-foreground";
+  if (!children) return <div className={style}>{summary}</div>;
+  return (
+    <Collapsible>
+      <CollapsibleTrigger className={cn(style, "max-w-full hover:text-foreground")}>
+        {summary}
+        <ChevronRightIcon className="size-3.5 shrink-0 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="my-1 ml-2 grid grid-cols-1 gap-2 border-l border-input py-1 pl-3">
+          {children}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function ToolRun({ tools, live }: { tools: ToolItem[]; live: boolean }) {
   const failed = tools.filter((tool) => tool.result?.failed).length;
-  const last = tools.at(-1)!;
-  const running = live && !last.result;
+  const running = live ? tools.filter((tool) => !tool.result) : [];
   return (
-    <Disclosure
-      className="text-xs text-muted-foreground"
-      summary={
-        <>
-          <span className="shrink-0">
-            Ran {tools.length} tools
-            {failed > 0 && <span className="text-negative"> · {failed} failed</span>}
-          </span>
-          {running && <span className="truncate">Running {last.name}</span>}
-        </>
-      }
+    <ActivityLine
+      icon={SquareTerminalIcon}
+      label={toolLabel(running.length ? running : tools, !!running.length)}
+      live={!!running.length}
+      warning={failed ? `${failed} failed` : undefined}
     >
-      <div className="grid gap-1 pt-1">
-        {tools.map((tool) => (
-          <ToolLine key={tool.seq} item={tool} />
-        ))}
-      </div>
-    </Disclosure>
+      {tools.map((tool) => (
+        <ToolLine key={tool.seq} item={tool} />
+      ))}
+    </ActivityLine>
   );
 }
 
@@ -251,9 +270,7 @@ function Review({ review }: { review: ReviewRound }) {
         )}
         {review.advisory && <span className="font-normal text-muted-foreground">advisory</span>}
       </p>
-      {review.summary && (
-        <Markdown text={review.summary} className="line-clamp-4 text-muted-foreground" />
-      )}
+      {review.summary && <Markdown text={review.summary} className="text-[0.9375rem]/relaxed" />}
       {review.findings.length > 0 && (
         <ul className="grid gap-1">
           {review.findings.map((finding, index) => {
@@ -297,6 +314,69 @@ function Item({
   const at = sameMinute ? undefined : item.at;
 
   switch (item.kind) {
+    case "setup": {
+      const warning = item.items.some(
+        (entry) =>
+          entry.kind === "log" &&
+          /^(Setup command failed|Environment: .*could not be used)/.test(entry.text),
+      );
+      return (
+        <Row at={undefined}>
+          <ActivityLine
+            icon={BoxIcon}
+            label={live ? (STEP_LABEL[item.step] ?? "Preparing workspace") : "Workspace setup"}
+            live={live}
+            warning={warning ? "Setup issue" : undefined}
+          >
+            <ol>
+              {item.items.map((entry, index) => (
+                <Item
+                  key={entry.seq}
+                  item={entry}
+                  previous={item.items[index - 1]}
+                  live={false}
+                  requester={requester}
+                />
+              ))}
+            </ol>
+          </ActivityLine>
+        </Row>
+      );
+    }
+    case "agent":
+      return (
+        <Row
+          at={item.at}
+          className="mt-3 pb-0"
+          label={
+            <>
+              <AgentLabel role={item.role} />
+              {item.detail && <span className="text-xs text-muted-foreground">{item.detail}</span>}
+            </>
+          }
+        />
+      );
+    case "verification": {
+      const failed = item.checks.filter((check) => !check.passed).length;
+      const count = item.checks.length;
+      const label = count
+        ? `${count} ${count === 1 ? "check" : "checks"}${failed ? "" : " passed"}`
+        : live
+          ? "Running checks"
+          : "Checks";
+      return (
+        <Row at={undefined}>
+          <ActivityLine
+            icon={ListChecksIcon}
+            label={label}
+            live={live && !count}
+            warning={failed ? `${failed} failed` : undefined}
+          >
+            {count > 0 && <Checks checks={item.checks} />}
+          </ActivityLine>
+        </Row>
+      );
+    }
     case "step":
       return (
         <Row
@@ -316,12 +396,15 @@ function Item({
         </Row>
       );
     case "message": {
-      const continuation = sameMinute && previous.kind === "message" && previous.role === item.role;
+      const continuation =
+        (sameMinute && previous.kind === "message" && previous.role === item.role) ||
+        (previous?.kind === "agent" && previous.role === item.role) ||
+        (previous?.kind === "tools" && previous.tools[0]?.role === item.role);
       return (
         <Row
-          at={at}
+          at={continuation ? undefined : at}
           label={!continuation && item.role && <AgentLabel role={item.role} />}
-          className={continuation ? "pt-0 pb-3" : "py-3"}
+          className={continuation ? "py-2" : "py-3"}
         >
           <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
         </Row>
@@ -335,7 +418,7 @@ function Item({
       );
     case "tools":
       return (
-        <Row at={at}>
+        <Row at={undefined}>
           <ToolRun tools={item.tools} live={live} />
         </Row>
       );
@@ -476,24 +559,36 @@ function Item({
 export const Timeline = memo(function Timeline({
   items,
   live = false,
+  logs = false,
   requester,
 }: {
   items: TimelineItem[];
   live?: boolean;
+  logs?: boolean;
   /** Whose task it is, when not the reader's: their messages and answers are not "yours". */
   requester?: string | undefined;
 }) {
+  const { entries, thinking, liveFrom } = logs
+    ? { entries: items, thinking: false, liveFrom: items.length }
+    : threadEntries(items);
   return (
     <ol aria-label="Activity" className="animate-reveal">
-      {fold(items).map((item, index, entries) => (
+      {entries.map((item, index) => (
         <Item
           key={item.seq}
           item={item}
           previous={entries[index - 1]}
-          live={live}
+          live={live && (item.kind === "tools" ? index >= liveFrom : index === entries.length - 1)}
           requester={requester}
         />
       ))}
+      {live && thinking && (
+        <li className="py-2 text-xs text-muted-foreground">
+          <span className="shimmer inline-block" role="status">
+            Thinking
+          </span>
+        </li>
+      )}
     </ol>
   );
 });

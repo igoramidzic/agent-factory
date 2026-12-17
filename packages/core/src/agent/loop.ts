@@ -56,10 +56,11 @@ export interface FinishTool<Result> {
 
 export type AgentEvent =
   | { type: "message"; role: AgentRole; text: string }
-  | { type: "tool"; role: AgentRole; tool: string; summary: string }
+  | { type: "tool"; role: AgentRole; tool: string; summary: string; stepIndex?: number }
   /** A tool call ended. `output` is what the model was given back. */
   | {
       type: "tool_result";
+      stepIndex?: number;
       role: AgentRole;
       tool: string;
       durationMs: number;
