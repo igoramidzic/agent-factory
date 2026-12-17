@@ -189,6 +189,17 @@ describe("the git adapter", () => {
     }
   });
 
+  it("finishes a mirror an earlier attempt left without a remote", async () => {
+    const head = await git(origin, "rev-parse", "HEAD");
+    const reposDir = path.join(dataDir, "repos");
+    // Find the mirror's folder by letting the adapter make one, then undo its remote.
+    await scm().getBranchHead(origin, "trunk");
+    const [name] = (await run("ls", [reposDir])).stdout.trim().split("\n");
+    await run("git", ["--git-dir", path.join(reposDir, name!), "remote", "remove", "origin"]);
+
+    expect(await scm().getBranchHead(origin, "trunk")).toBe(head);
+  });
+
   it("hands the repository over as a bundle with every branch", async () => {
     await git(origin, "branch", "feature/x");
     const provider = scm();

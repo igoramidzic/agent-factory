@@ -266,10 +266,15 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     if (!exists) {
       await mkdir(entry.dir, { recursive: true });
       await must(entry, "Creating the mirror", ["init", "--quiet", "--bare"]);
-      await must(entry, "Creating the mirror", ["remote", "add", "origin", entry.url]);
-    } else {
-      await must(entry, "Updating the mirror", ["remote", "set-url", "origin", entry.url]);
     }
+    // An earlier attempt can stop between creating the mirror and adding its remote.
+    const hasOrigin = (await git(entry, ["remote", "get-url", "origin"])).exitCode === 0;
+    await must(entry, exists ? "Updating the mirror" : "Creating the mirror", [
+      "remote",
+      hasOrigin ? "set-url" : "add",
+      "origin",
+      entry.url,
+    ]);
     // Branches only: no tags, and none of the review refs a hosting service adds.
     await must(entry, "Configuring the mirror", [
       "config",

@@ -10,5 +10,6 @@ export const entry: ChangelogNote = {
   points: [
     "A worker whose git has `safe.bareRepository` set to `explicit` stopped every task with “Creating the mirror failed”.",
     "Plain git repositories now work there without changing the machine's git configuration.",
+    "A repository left half set up by one of those failures is repaired by the next task.",
   ],
 };
