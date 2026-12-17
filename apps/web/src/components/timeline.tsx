@@ -86,6 +86,11 @@ function Row({
   );
 }
 
+function setupIssue(text: string) {
+  if (/^Environment: .*could not be used/.test(text)) return "Sandbox image unavailable";
+  return /^Setup command failed(?: \(exit -?\d+\))?/.exec(text)?.[0];
+}
+
 function Output({ text }: { text: string }) {
   return (
     <pre className="mt-1.5 max-h-72 overflow-auto bg-card p-2.5 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap">
@@ -315,11 +320,7 @@ function Item({
 
   switch (item.kind) {
     case "setup": {
-      const warning = item.items.some(
-        (entry) =>
-          entry.kind === "log" &&
-          /^(Setup command failed|Environment: .*could not be used)/.test(entry.text),
-      );
+      const warning = item.items.some((entry) => entry.kind === "log" && setupIssue(entry.text));
       return (
         <Row at={undefined}>
           <ActivityLine
@@ -529,12 +530,34 @@ function Item({
           </p>
         </Row>
       );
-    case "log":
+    case "log": {
+      const issue = setupIssue(item.text);
+      if (issue) {
+        const reason = /^Error: (.+)$/m.exec(item.text)?.[1];
+        return (
+          <Row at={at}>
+            <Disclosure
+              className="text-xs font-medium text-negative"
+              summary={
+                <span className="wrap-anywhere">
+                  {issue}
+                  {reason && ` · ${reason}`}
+                </span>
+              }
+            >
+              <pre className="mt-1.5 bg-muted p-2.5 font-mono text-[0.6875rem] leading-relaxed whitespace-pre-wrap wrap-anywhere">
+                {item.text}
+              </pre>
+            </Disclosure>
+          </Row>
+        );
+      }
       return (
         <Row at={at}>
           <Markdown text={item.text} className="line-clamp-3 text-xs text-muted-foreground" />
         </Row>
       );
+    }
     case "outcome": {
       const completed = item.outcome === "completed";
       return (

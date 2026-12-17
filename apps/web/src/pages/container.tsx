@@ -139,20 +139,22 @@ function TaskLogs({ taskId }: { taskId: string }) {
       <CardHeader className="border-b py-3">
         <CardTitle>Task logs</CardTitle>
       </CardHeader>
-      {feed.error && (
-        <Alert variant="destructive">
-          <AlertDescription>{feed.error}</AlertDescription>
-        </Alert>
-      )}
-      {logs.length ? (
-        <Timeline items={logs} logs />
-      ) : (
-        !feed.error && (
-          <p className="p-4 text-xs text-muted-foreground">
-            {feed.loading ? "Loading logs…" : "No log entries yet."}
-          </p>
-        )
-      )}
+      <CardContent className="py-2">
+        {feed.error && (
+          <Alert variant="destructive">
+            <AlertDescription>{feed.error}</AlertDescription>
+          </Alert>
+        )}
+        {logs.length ? (
+          <Timeline items={logs} logs />
+        ) : (
+          !feed.error && (
+            <p className="py-2 text-xs text-muted-foreground">
+              {feed.loading ? "Loading logs…" : "No log entries yet."}
+            </p>
+          )
+        )}
+      </CardContent>
     </Card>
   );
 }

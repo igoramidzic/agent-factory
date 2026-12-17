@@ -146,6 +146,11 @@ it("shows step costs and the nearest usage sample when inspecting a lost runner"
 });
 
 it("keeps conversation messages out of a local container's logs", async () => {
+  const user = userEvent.setup();
+  const failure =
+    "Setup command failed (exit 1): pnpm install\n" +
+    "progress\n".repeat(20) +
+    "Error: ERR_PNPM_IGNORED_BUILDS\nIgnored build scripts: protobufjs@7.6.6";
   const event = { taskId: task.id, createdAt: at(0) };
   renderPage(<SandboxPage />, {
     path: "/containers/local/:id",
@@ -161,6 +166,7 @@ it("keeps conversation messages out of a local container's logs", async () => {
             type: "agent.message",
             payload: { role: "author", text: "Private discussion" },
           },
+          { ...event, seq: 3, type: "task.log", payload: { message: failure } },
         ],
       }),
       async *streamEvents() {
@@ -169,6 +175,15 @@ it("keeps conversation messages out of a local container's logs", async () => {
     },
   });
   await screen.findByText("Installing tools");
+  const toggle = screen.getByRole("button", { name: /Setup command failed \(exit 1\)/ });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await user.click(toggle);
+  expect(screen.getByText(/Ignored build scripts/).textContent).toBe(failure);
+  await user.keyboard("{Enter}");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(
+    screen.getByRole("list", { name: "Activity" }).closest('[data-slot="card-content"]'),
+  ).not.toBeNull();
   expect(screen.queryByText("Private discussion")).toBeNull();
   expect(screen.getByRole("link", { name: "View task" }).getAttribute("href")).toBe(
     `/tasks/${task.id}`,
