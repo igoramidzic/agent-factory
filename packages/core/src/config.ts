@@ -122,7 +122,7 @@ const flag = (fallback: boolean) =>
  *
  *   cloud  The deployed factory, and the default: API tokens and GitLab or OIDC sign-in,
  *          the model loop in the worker, sandboxes from AF_SANDBOX_PROVIDER.
- *   local  One machine: no sign-in, an agent CLI inside each sandbox, sandboxes
+ *   local  One machine: no sign-in, sandboxes
  *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
  *
  * Which SCM a TLA uses (`gitlab` opens merge requests, `git` pushes branches) is the catalog's `scmProvider`, so all can be in use at
@@ -132,7 +132,7 @@ export const PROFILES = {
   cloud: {},
   local: {
     AF_AUTH_PROVIDER: "local",
-    AF_AGENT_ENGINE: "cli",
+    AF_TITLE_MODEL: "off",
     AF_SANDBOX_PROVIDER: "docker",
     AF_SANDBOX_RUNTIME: "podman",
     AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
@@ -268,39 +268,7 @@ export const envSchema = z.object({
    */
   AF_SCM_GITLAB_GIT_URL_TEMPLATE: z.string().optional(),
 
-  // The agent.
-  /**
-   * `api`: the model loop runs in the worker and calls a model API directly, with
-   * the sandbox as its tools; needs the models and a provider key below. `cli`: an
-   * agent CLI runs inside the sandbox and does the work there.
-   */
-  AF_AGENT_ENGINE: z.enum(["cli", "api"]).default("api"),
-  /** Which CLI: a known one, or `custom` with AF_AGENT_COMMAND. */
-  AF_AGENT_CLI: z.enum(["antigravity", "custom"]).default("antigravity"),
-  /**
-   * Overrides the preset's command line. It runs in the repository, with the
-   * prompt in the file `$AF_PROMPT_FILE` and the model, if any, in `$AF_MODEL`.
-   */
-  AF_AGENT_COMMAND: z.string().optional(),
-  /** The command that continues conversation `$AF_SESSION`. Unset for `custom`: none. */
-  AF_AGENT_RESUME_COMMAND: z.string().optional(),
-  /** What the command prints: a known event stream, or plain `text`. Default: the preset's. */
-  AF_AGENT_OUTPUT: z.enum(["antigravity", "text"]).optional(),
-  /** Passed to the CLI as its model. Empty: the CLI's own default. */
-  AF_AGENT_MODEL: z.string().optional(),
-  AF_AGENT_REVIEWER_MODEL: z.string().optional(),
-  /**
-   * Environment for the agent's command only, comma-separated: `NAME` copies the
-   * worker's value, `NAME=value` sets one. This is where the CLI's model
-   * credential goes, e.g. `GEMINI_API_KEY`.
-   */
-  AF_AGENT_ENV: z.string().default(""),
-  /** One invocation of the agent is stopped after this long. */
-  AF_AGENT_TIMEOUT_MINUTES: int(60),
-  /** Run the agent under a pseudo-terminal, for a CLI that prints nothing without one. */
-  AF_AGENT_PTY: flag(false),
-
-  // Models for the API agent and service-side titles. A name is `provider:model`; a bare name
+  // Models for Pi and service-side titles. A name is `provider:model`; a bare name
   // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
   AF_MODEL_PROVIDER: z.string().default("vertex"),
   ANTHROPIC_API_KEY: z.string().optional(),
@@ -313,7 +281,7 @@ export const envSchema = z.object({
   GOOGLE_VERTEX_PROJECT: z.string().optional(),
   GOOGLE_VERTEX_LOCATION: z.string().default("global"),
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
-  /** Defaults to the TLA's author model with the API engine. CLI installs opt in. */
+  /** Defaults to the TLA's author model in cloud and off locally. */
   AF_TITLE_MODEL: z.string().optional(),
   AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
@@ -321,27 +289,24 @@ export const envSchema = z.object({
   // Sandbox: OCI containers
   /** The container CLI: `docker` or `podman`. */
   AF_SANDBOX_RUNTIME: z.string().default("docker"),
-  /** For the `cli` engine it must contain the agent CLI: see deploy/sandbox. */
   AF_SANDBOX_IMAGE: z.string().default("node:24-bookworm"),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
   /**
-   * Environment for every command in every sandbox, in the form of AF_AGENT_ENV:
+   * Environment for every command in every sandbox, comma-separated NAME or NAME=value pairs for
    * what this network needs, e.g. `HTTPS_PROXY,NO_PROXY`. Repository code can read
    * it, so no secrets.
    */
   AF_SANDBOX_ENV: z.string().default(""),
   /**
    * Host files or directories copied into each new sandbox, comma-separated
-   * `host-path:/container/path` pairs; `~` is the home directory. For the agent
-   * CLI's settings, cloud credentials file or a certificate bundle.
+   * `host-path:/container/path` pairs. Use only non-secret files such as a certificate bundle.
    */
   AF_SANDBOX_FILES: z.string().default(""),
   /**
    * Named volumes mounted into every container sandbox, comma-separated
-   * `name:/path/in/container` pairs. For an agent CLI that signs in interactively:
-   * `pnpm agent:login` signs in once into the volume and every task finds it there.
+   * `name:/path/in/container` pairs. Repository code can read and change them.
    */
   AF_SANDBOX_VOLUMES: z.string().default(""),
 
@@ -471,6 +436,14 @@ export type Env = z.infer<typeof envSchema>;
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
+  // Do not silently route prompts through a default provider on a stale deployment.
+  if (
+    Object.keys(cleaned).some((key) => key.startsWith("AF_AGENT_") && cleaned[key] !== undefined)
+  ) {
+    throw new Error(
+      "Remove retired AF_AGENT_* settings and configure worker model access with AF_AUTHOR_MODEL and AF_REVIEWER_MODEL. See docs/pi-sdk.md.",
+    );
+  }
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
   return envSchema.parse({ ...PROFILES[profile], ...cleaned });

@@ -100,20 +100,24 @@ describe("runAgent", () => {
             [
               { tool: "echo", input: { value: "a" } },
               { tool: "done", input: { answer: "first" } },
-              { tool: "echo", input: { value: "never" } },
             ],
+            [{ tool: "done", input: { answer: "first" } }],
           ]
         : [[{ tool: "done", input: { answer: "second" } }]],
     );
     const first = await runAgent({ ...base(model), tools: [echoTool(calls)] });
     expect(first.result).toEqual({ answer: "first" });
-    // Calls after the finish call are not run, but every call gets a result, so
-    // the conversation is valid to send again.
-    expect(calls).toEqual(["start:a", "end:a"]);
-    expect(first.messages.map((message) => message.role)).toEqual(["user", "assistant", "tool"]);
-    const closing = first.messages.at(-1)!;
-    expect(Array.isArray(closing.content) && closing.content.map((part) => part.type)).toEqual([
-      "tool-result",
+    // Pi rejects the mixed batch in full. Even blocked calls must have results.
+    expect(calls).toEqual([]);
+    expect(first.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "tool",
+      "assistant",
+      "tool",
+    ]);
+    const blocked = first.messages[2]!;
+    expect(Array.isArray(blocked.content) && blocked.content.map((part) => part.type)).toEqual([
       "tool-result",
       "tool-result",
     ]);
@@ -130,10 +134,12 @@ describe("runAgent", () => {
       "user",
       "assistant",
       "tool",
+      "assistant",
+      "tool",
       "user",
     ]);
-    expect(request.messages[3]!.content).toEqual([{ type: "text", text: "and now this" }]);
-    expect(second.messages).toHaveLength(6);
+    expect(request.messages[5]!.content).toEqual([{ type: "text", text: "and now this" }]);
+    expect(second.messages).toHaveLength(8);
   });
 
   it("runs tools one at a time, reports progress in order, and returns the finish input", async () => {
@@ -209,7 +215,7 @@ describe("runAgent", () => {
     const outputs = model.requests.slice(1).map((request) => lastToolOutputs(request)[0]);
     expect(outputs).toHaveLength(4);
     for (const output of outputs) expect(output?.type).toMatch(/^error-/);
-    expect(outputs[2]).toEqual({ type: "error-text", value: "Tool failed: boom" });
+    expect(outputs[2]).toEqual({ type: "error-text", value: "The sandbox operation failed." });
   });
 
   it("nudges a model that stops without submitting, then gives up", async () => {
@@ -240,11 +246,7 @@ describe("runAgent", () => {
     );
     expect(error).toBeInstanceOf(AgentError);
     expect(error).toMatchObject({ reason: "max_turns" });
-    // Three turns, then one more after each of the two reminders.
-    expect(model.requests).toHaveLength(5);
-    expect(JSON.stringify(model.requests[3]!.messages.at(-1))).toContain(
-      "You have used your turn budget.",
-    );
+    expect(model.requests).toHaveLength(3);
   });
 
   it("raises on refusal and on abort", async () => {
@@ -334,23 +336,27 @@ describe("inbox", () => {
 
   it("does not let the agent finish over a message it has not read", async () => {
     const model = new ScriptedModel(() => [
-      [
-        { tool: "look", input: {} },
-        { tool: "done", input: { answer: "red" } },
-      ],
+      [{ text: "finishing" }, { tool: "done", input: { answer: "red" } }],
       [{ tool: "done", input: { answer: "blue" } }],
     ]);
     const inbox = new AgentInbox();
     const outcomes: Promise<boolean>[] = [];
-    const run = await runAgent({ ...base(model), tools: [messenger(inbox, outcomes)], inbox });
+    const run = await runAgent({
+      ...base(model),
+      tools: [],
+      inbox,
+      onEvent: (event) => {
+        if (event.type === "message") outcomes.push(inbox.send("Use the blue one instead."));
+      },
+    });
     expect(run.result.answer).toBe("blue");
     expect(await outcomes[0]).toBe(true);
     // The tool results come just before the message.
     const messages = model.requests[1]!.messages;
     expect(messages.map((message) => message.role).slice(-2)).toEqual(["tool", "user"]);
     const refused = lastToolOutputs({ ...model.requests[1]!, messages: messages.slice(0, -1) });
-    expect(refused[1]).toMatchObject({ type: "error-text" });
-    expect(JSON.stringify(refused[1])).toContain("Not submitted");
+    expect(refused[0]).toMatchObject({ type: "error-text" });
+    expect(JSON.stringify(refused[0])).toContain("pending requester message");
   });
 
   it("carries a message over a reminder, and hands back one the run never reached", async () => {
@@ -361,11 +367,9 @@ describe("inbox", () => {
     ]);
     const inbox = new AgentInbox();
     const outcomes: Promise<boolean>[] = [];
-    // One turn of budget: the message cannot land in the first call, so it waits
-    // for the call after the reminder.
     const run = await runAgent({
       ...base(model),
-      maxTurns: 1,
+      maxTurns: 3,
       tools: [messenger(inbox, outcomes)],
       inbox,
     });
@@ -375,10 +379,11 @@ describe("inbox", () => {
 
     const never = new AgentInbox();
     const late: Promise<boolean>[] = [];
-    const ended = new ScriptedModel(() => [[{ tool: "done", input: { answer: "x" } }]]);
-    const finisher: AgentTool = { ...messenger(never, late), name: "unused" };
-    await runAgent({ ...base(ended), tools: [finisher], inbox: never });
-    expect(late).toEqual([]);
+    const ended = new ScriptedModel(() => [[{ tool: "look", input: {} }]]);
+    await expect(
+      runAgent({ ...base(ended), maxTurns: 1, tools: [messenger(never, late)], inbox: never }),
+    ).rejects.toMatchObject({ reason: "max_turns" });
+    expect(await late[0]).toBe(false);
     expect(await never.send("after")).toBe(false);
   });
 });

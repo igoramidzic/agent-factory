@@ -307,11 +307,7 @@ describe("pipeline", () => {
     )!;
     expect(reviewerRequest.model).toBe("reviewer-model");
     expect(reviewerRequest.messages).toHaveLength(1);
-    expect(reviewerRequest.tools.map((t) => t.name)).toEqual([
-      "bash",
-      "read_file",
-      "submit_review",
-    ]);
+    expect(reviewerRequest.tools.map((t) => t.name)).toEqual(["read_file", "submit_review"]);
     const reviewerPrompt = (reviewerRequest.messages[0]!.content[0] as { text: string }).text;
     expect(reviewerPrompt).toContain("+hi");
     expect(reviewerPrompt).not.toContain("Editing.");
@@ -852,6 +848,36 @@ describe("pipeline", () => {
       ),
     ).toBe("hi\n");
   });
+
+  it.each(["shutdown", "lease-lost"])(
+    "saves uncheckpointed author edits only on shutdown (%s)",
+    async (reason) => {
+      const task = submit("Change the greeting");
+      const controller = new AbortController();
+      const append = store.appendEvent.bind(store);
+      store.appendEvent = async (id, type, payload) => {
+        const event = await append(id, type, payload);
+        if (type === "agent.tool" && payload.phase === "finished") controller.abort(reason);
+        return event;
+      };
+      const first = deps(() => [
+        [write("greet.txt", "new greeting\n")],
+        [submitWork("Change greeting")],
+      ]);
+      expect(await runTask(first, task.id, { signal: controller.signal })).toBe("interrupted");
+      const checkpoint = await store.loadCheckpoint(task.id);
+      if (reason === "shutdown") {
+        expect(checkpoint?.patch).toContain("+new greeting");
+        const resumed = deps((agent) =>
+          agent === "author" ? [[submitWork("Change greeting")]] : [[approve()]],
+        );
+        expect(await runTask(resumed, task.id)).toBe("completed");
+        expect(scm.published).toHaveLength(1);
+      } else {
+        expect(checkpoint?.patch ?? "").not.toContain("+new greeting");
+      }
+    },
+  );
 
   it("continues an author's pass a restart cut off, from its saved progress", async () => {
     const task = submit("In PAY/greeter, say hi");

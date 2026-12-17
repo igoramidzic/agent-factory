@@ -30,14 +30,11 @@ export type DockerSandboxOptions = {
   env?: Record<string, string>;
   /**
    * Host files or directories copied into each sandbox when it is created, e.g. a
-   * certificate bundle or an agent CLI's settings. Copies, not mounts: a sandbox
-   * cannot change the original.
+   * certificate bundle. Changes in the sandbox leave the original intact.
    */
   files?: readonly { source: string; target: string }[];
   /**
-   * Named volumes mounted into every sandbox, as `name:/path/in/container`: where
-   * an agent CLI keeps a sign-in made once with `pnpm agent:login`. Never a host
-   * path. Whatever is in a volume can be read by repository code a task runs.
+   * Named volumes in `name:/path/in/container` form. Task code can read and write their contents.
    */
   volumes?: readonly string[];
   /** Per-stream cap kept in memory; the tail is kept. */
@@ -143,21 +140,10 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         const pidFile = `/tmp/af-exec-${randomUUID()}.pid`;
         args.push(name, "bash", "-c", EXEC_WRAPPER, "af-exec", pidFile, command);
 
-        const onOutput = execOptions.onOutput;
-        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
         const result = await cli(args, {
           env,
           stdin: execOptions.stdin,
           maxOutputBytes,
-          ...(onOutput
-            ? {
-                onOutput: (chunk: Buffer, stream: "stdout" | "stderr") => {
-                  // Streaming decode: a character split across chunks arrives whole.
-                  const piece = decoders[stream].decode(chunk, { stream: true });
-                  if (piece) onOutput(piece, stream);
-                },
-              }
-            : {}),
           signal: execOptions.signal,
           timeoutMs: execOptions.timeoutMs,
           onInterrupt: async () => {

@@ -11,7 +11,6 @@ export * from "./ports/store";
 export * from "./runner-contract";
 export * from "./machine";
 export * from "./agent/loop";
-export * from "./agent/cli";
 export * from "./agent/tools";
 export * from "./review/protocol";
 export * from "./review/feedback";

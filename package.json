@@ -2,7 +2,7 @@
   "name": "agent-factory",
   "version": "0.1.0",
   "private": true,
-  "description": "Multi-TLA background coding agent factory: task intake, sandboxed execution, adversarial review, merge request. Runs deployed (GitLab, Cloud Run) or on one machine (Podman, an agent CLI, plain git).",
+  "description": "Multi-TLA background coding agent factory: task intake, sandboxed execution, adversarial review, merge request. Runs deployed (GitLab, Cloud Run) or on one machine (Podman, Pi, plain git).",
   "type": "module",
   "packageManager": "pnpm@12.4.1",
   "engines": {
@@ -22,7 +22,6 @@
     "demo:decision": "pnpm --filter @af/web build && tsx apps/worker/test/decision-demo.ts",
     "dev:stop": "node scripts/dev.mjs stop",
     "sandbox:build": "node scripts/dev.mjs build-image",
-    "agent:login": "node scripts/dev.mjs login",
     "db:migrate": "pnpm --filter @af/db run migrate",
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:worker": "pnpm --filter @af/worker run dev",

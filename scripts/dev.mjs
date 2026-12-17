@@ -7,20 +7,19 @@
  *   2. container runtime podman for a local factory (docker only when asked for);
  *                        for the cloud profile, whichever of the two is installed
  *   3. PostgreSQL        in a container (af-postgres), unless DATABASE_URL already answers
- *   4. sandbox image     with the agent CLI engine: built from deploy/sandbox/Containerfile
+ *   4. sandbox image     local toolchains built from deploy/sandbox/Containerfile
  *                        the first time
  *   5. API, worker, web  started together; the web app opens in the browser
  *
- * What runs follows AF_PROFILE and the rest of .env: `local` (an agent CLI in
- * Podman, plain git, no sign-in) or `cloud` (GitLab and a model API, as deployed).
+ * Both profiles run Pi in the worker. The local profile defaults to Podman,
+ * plain git and loopback access without sign-in.
  *
  * Ctrl-C stops the three programs; tasks in flight go back in the queue and carry
  * on at the next start. PostgreSQL keeps running: `pnpm dev:stop` stops it and
  * removes any sandbox container left behind.
  *
  * Other commands: `node scripts/dev.mjs build-image` (also `pnpm sandbox:build`),
- * `node scripts/dev.mjs login` (also `pnpm agent:login`: sign an agent CLI in once,
- * into the volume AF_SANDBOX_VOLUMES names), `node scripts/dev.mjs stop`.
+ * `node scripts/dev.mjs stop`.
  *
  * Plain Node, no dependencies, so that it also runs where a shell script would not.
  */
@@ -63,7 +62,7 @@ if (process.env.AF_PROFILE === "cloud") {
   ensureFile(
     ".env",
     ".env.local.example",
-    "the local profile; edit it to give the agent its credentials. (For GitLab and a model API instead, start from .env.example.)",
+    "the local profile. Configure model access for the worker.",
   );
 }
 // Variables already in the environment win over the file.
@@ -78,7 +77,6 @@ const profile = setting("AF_PROFILE", "cloud");
 if (!["cloud", "local"].includes(profile)) fail(`AF_PROFILE is "${profile}". Known: cloud, local.`);
 const local = profile === "local";
 const DEFAULT_IMAGE = "agent-factory-sandbox:latest";
-const engine = setting("AF_AGENT_ENGINE", local ? "cli" : "api");
 const sandboxImage = setting("AF_SANDBOX_IMAGE", local ? DEFAULT_IMAGE : "node:24-bookworm");
 const sandboxProvider = setting("AF_SANDBOX_PROVIDER", "docker");
 
@@ -230,7 +228,6 @@ function buildImage(runtime, image) {
   // e.g. "host", when the way out of this network is a proxy on this machine.
   if (env.AF_SANDBOX_BUILD_NETWORK) args.push("--network", env.AF_SANDBOX_BUILD_NETWORK);
   pass("BASE_IMAGE", env.AF_SANDBOX_BASE_IMAGE);
-  pass("AGENT_INSTALL", env.AF_AGENT_INSTALL);
   // What the build needs to get out of this network, if anything.
   for (const name of [
     "HTTP_PROXY",
@@ -401,36 +398,7 @@ if (command === "stop") {
   process.exit(0);
 }
 
-if (command === "login") {
-  // Signs an agent CLI in once, into the named volume every sandbox mounts.
-  const volumes = setting("AF_SANDBOX_VOLUMES", "")
-    .split(",")
-    .map((volume) => volume.trim())
-    .filter(Boolean);
-  if (volumes.length === 0) {
-    fail(
-      "Nowhere to keep the sign-in: set AF_SANDBOX_VOLUMES in .env first, for Antigravity\n        AF_SANDBOX_VOLUMES=agent-factory-agent-home:/root/.gemini",
-    );
-  }
-  const cli = setting("AF_AGENT_CLI", "antigravity");
-  const binary = process.argv[3] ?? { antigravity: "agy" }[cli];
-  if (!binary) fail("Say which command signs in: `pnpm agent:login <command>`.");
-  const runtime = pickRuntime();
-  const image = setting("AF_SANDBOX_IMAGE", DEFAULT_IMAGE);
-  if (!run(runtime, ["image", "inspect", image]).ok && !buildImage(runtime, image)) process.exit(1);
-  say(`Starting ${binary} in a container. Sign in when it asks, then quit it.`);
-  const args = ["run", "--rm", "-it", "--network", setting("AF_SANDBOX_NETWORK", "bridge")];
-  for (const volume of volumes) args.push("--volume", volume);
-  // A login shell, as tasks use: the image puts the agent on its PATH there.
-  args.push(image, "bash", "-lc", `exec ${binary}`);
-  const session = spawnSync(runtime, args, { stdio: "inherit" });
-  if (session.status === 0)
-    say("Kept in the volume: every task's container finds the sign-in there.");
-  process.exit(session.status ?? 1);
-}
-
-if (command !== "start")
-  fail(`Unknown command "${command}". Known: start, stop, build-image, login.`);
+if (command !== "start") fail(`Unknown command "${command}". Known: start, stop, build-image.`);
 
 if (!existsSync(join(root, "node_modules", "tsx")))
   fail("Dependencies are not installed. Run `pnpm install` first.");
@@ -446,11 +414,10 @@ const createdCatalog =
 
 const runtime = pickRuntime();
 say(
-  `Profile ${profile}: ${engine === "cli" ? "an agent CLI in each sandbox" : "the model loop in the worker"}, sandboxes in ${sandboxProvider === "docker" ? runtime : sandboxProvider}.`,
+  `Profile ${profile}: Pi in the worker, sandboxes in ${sandboxProvider === "docker" ? runtime : sandboxProvider}.`,
 );
 await ensurePostgres(runtime);
-// The agent CLI lives in the sandbox image, so that image has to be there.
-if (sandboxProvider === "docker" && engine === "cli") ensureImage(runtime);
+if (sandboxProvider === "docker") ensureImage(runtime);
 
 const apiPort = Number(setting("AF_API_PORT", "8080"));
 const shared = { AF_SANDBOX_RUNTIME: runtime };

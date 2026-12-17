@@ -27,12 +27,7 @@ import { currentGitLabToken } from "@af/scm-gitlab";
 import pino from "pino";
 import { Dispatcher } from "./dispatcher";
 import { createModelRegistry } from "@af/models";
-import {
-  cliAgentConfig,
-  createSandboxProvider,
-  createScmRegistry,
-  pipelineConfig,
-} from "./providers";
+import { createSandboxProvider, createScmRegistry, pipelineConfig } from "./providers";
 import { RemoteStore } from "./remote-store";
 import { startReporter } from "./reporter";
 import { createRunnerLauncher } from "./runners";
@@ -158,14 +153,14 @@ if (once) {
 
 const concurrency = once ? 1 : env.AF_WORKER_CONCURRENCY;
 const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);
-// The agent is either a CLI inside each sandbox, or the model loop in this process.
-const cli = cliAgentConfig(env);
-const models = cli ? undefined : createModelRegistry(env);
-if (models) {
-  // Fail at start, not on the first task, if a configured model has no provider or key.
-  for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL])) {
-    models.languageModel(name);
-  }
+if (env.AF_SANDBOX_PROVIDER === "process") {
+  log.warn(
+    "Task commands share the worker identity. Use isolated containers for untrusted repositories.",
+  );
+}
+const models = createModelRegistry(env);
+for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL])) {
+  models.languageModel(name);
 }
 
 const warmWorkspace =
@@ -177,7 +172,6 @@ const deps: PipelineDeps = {
   store,
   scm: createScmRegistry(env),
   models,
-  cli,
   sandboxes,
   config: pipelineConfig(env),
 };
@@ -275,17 +269,15 @@ log.info(
     workerId,
     mode: env.AF_WORKER_MODE,
     concurrency,
-    ...(cli
-      ? { agent: { cli: cli.name, model: cli.model ?? "the CLI's default" } }
-      : { models: { author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL } }),
+    models: { author: env.AF_AUTHOR_MODEL, reviewer: env.AF_REVIEWER_MODEL },
     sandbox: sandboxes.id,
   },
   "worker started",
 );
 
 // The platform stops the worker with SIGTERM and kills it some seconds later;
-// locally the same happens on Ctrl-C. Running tasks are interrupted (an
-// agent CLI's work so far is saved with its task), their sandboxes destroyed and
+// locally the same happens on Ctrl-C. Running tasks are interrupted (the
+// author's work so far is saved with its task), their sandboxes destroyed and
 // the tasks put back in the queue well within that. If something hangs, exit
 // anyway: lease recovery and the sandbox sweep cover what is left.
 const SHUTDOWN_DEADLINE_MS = 40_000;

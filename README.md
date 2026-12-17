@@ -35,15 +35,15 @@ A service where engineers hand coding tasks to background agents. The requester 
 
 The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of defaults; every setting can still be set on its own.
 
-|                | `AF_PROFILE=cloud` (the default, and what is deployed)               | `AF_PROFILE=local`                                       |
-| -------------- | -------------------------------------------------------------------- | -------------------------------------------------------- |
-| The agent      | A model loop in the worker, calling a model API                      | An agent CLI (Antigravity by default) inside the sandbox |
-| Sandboxes      | Docker containers                                                    | Podman (or Docker) containers on this machine            |
-| Sign-in        | API tokens, GitLab or OIDC sign-in                                   | None: the API listens on this machine only               |
-| Source control | GitLab: opens merge requests                                         | Plain git with your own credentials: pushes a branch     |
-| Start it       | [Local setup](#local-setup) below, or [Cloud Run](docs/cloud-run.md) | `pnpm dev`: see [docs/local.md](docs/local.md)           |
+|                | `AF_PROFILE=cloud` (the default, and what is deployed)               | `AF_PROFILE=local`                                   |
+| -------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
+| The agent      | [Embedded Pi](docs/pi-sdk.md) in the worker                          | [Embedded Pi](docs/pi-sdk.md) in the worker          |
+| Sandboxes      | Docker containers                                                    | Podman (or Docker) containers on this machine        |
+| Sign-in        | API tokens, GitLab or OIDC sign-in                                   | None: the API listens on this machine only           |
+| Source control | GitLab: opens merge requests                                         | Plain git with your own credentials: pushes a branch |
+| Start it       | [Local setup](#local-setup) below, or [Cloud Run](docs/cloud-run.md) | `pnpm dev`: see [docs/local.md](docs/local.md)       |
 
-With no `AF_PROFILE` set, nothing changes from before profiles existed. Source control is chosen per TLA in the catalog (`scmProvider: gitlab` or `git`), so one factory can do both at once.
+The cloud profile applies when `AF_PROFILE` is unset. Source control is chosen per TLA in the catalog (`scmProvider: gitlab` or `git`), so one factory can do both at once.
 
 Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
 
@@ -59,7 +59,7 @@ On GitLab, people can sign in with GitLab itself and need no access token: see `
 | `apps/mcp-server`          | A stdio MCP server, usable from any MCP host.                                                                                                     |
 | `apps/web`                 | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by the API itself (`AF_WEB_DIR`).                         |
 | `packages/models`          | AI SDK providers shared by the API for task titles and the worker for agent runs.                                                                 |
-| `packages/core`            | Domain model, ports, API contract, config layer, agent loop (on the AI SDK), repo resolution, review protocol, pipeline.                          |
+| `packages/core`            | Domain model, ports, API contract, config layer, Pi adapter and sandbox tools, repo resolution, review protocol, pipeline.                        |
 | `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                                        |
 | `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                                            |
 | `packages/scm-git`         | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                                              |
@@ -68,12 +68,12 @@ On GitLab, people can sign in with GitLab itself and need no access token: see `
 | `packages/sandbox-process` | Sandbox port without a container runtime: directories and child processes in the worker's own container ([docs/cloud-run.md](docs/cloud-run.md)). |
 | `config/`                  | The catalog: TLAs, repos, members. `factory.example.yaml` is committed; `factory.yaml` is yours and git-ignored.                                  |
 | `deploy/docker/`           | `sandbox.Dockerfile`: a sandbox image with the common toolchains.                                                                                 |
-| `deploy/sandbox/`          | The sandbox image for the agent CLI engine: a base image plus the CLI, and extra root certificates.                                               |
+| `deploy/sandbox/`          | Local toolchain image with optional extra root certificates.                                                                                      |
 | `scripts/dev.mjs`          | `pnpm dev`: PostgreSQL, the sandbox image, API, worker and web app in one terminal. `pnpm dev:stop`, `pnpm sandbox:build`.                        |
 
 ## Local setup
 
-This is the `cloud` profile on your own machine: GitLab and a model API, with Docker for the sandboxes. For local Podman with Antigravity or [Claude via the Anthropic API](docs/local.md#claude-with-podman), see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
+This is the `cloud` profile on your own machine: GitLab and a model API, with Docker for the sandboxes. For Pi with local Podman, see [docs/local.md](docs/local.md). Either way, `pnpm dev` starts PostgreSQL, the API, the worker and the web app together and replaces steps 2, 5 and 6 below.
 
 Prerequisites:
 
@@ -213,7 +213,7 @@ pnpm admin token revoke <email>
 
 3. **Execution.** The worker creates a fresh container, clones the repository at the base branch, and reads the verification plan from the base commit. The author agent edits files and runs commands in the container through tools; the agent loop itself runs in the worker. When the author says it is done, the pipeline (not the agent) runs the repository's checks and reports what they printed. Checks that already fail on the base commit are marked as such and do not count against the change.
 
-4. **Adversarial review.** A separate reviewer agent starts with a fresh context: it gets the task, the diff and the check results, never the author's conversation. It can read files and run commands, and returns structured findings with a severity. `blocker` and `major` findings block; `minor` and `nit` do not. The author must answer each blocking finding by fixing it or disputing it with a reason, and the reviewer rules on each answer in the next round. A ledger of findings decides whether there is agreement, not the reviewer's verdict word. The loop ends when no blocking finding is open, when the two sides are deadlocked on a finding, or at the round limit (3 by default; configurable per TLA and per task).
+4. **Adversarial review.** A separate reviewer agent starts with a fresh context: it gets the task, the diff and the check results, never the author's conversation. The reviewer can read files and submit a review. It has no shell or write tool. The reviewer returns structured findings with a severity. `blocker` and `major` findings block; `minor` and `nit` do not. The author must answer each blocking finding by fixing it or disputing it with a reason, and the reviewer rules on each answer in the next round. A ledger of findings decides whether there is agreement, not the reviewer's verdict word. The loop ends when no blocking finding is open, when the two sides are deadlocked on a finding, or at the round limit (3 by default; configurable per TLA and per task).
 
 5. **Escalation.** Unresolved disagreements go to the requester and the task waits in `awaiting_input`. Nothing is held while it waits: the change is stored as a patch in PostgreSQL and the container is destroyed. The requester sees each disputed finding with both positions and answers with one of:
 
@@ -297,7 +297,7 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_SANDBOX_PROVIDER`                                                     | `docker`                                        | Which sandbox adapter the worker uses: `docker` or `process`.                                                                                                    |
 | `AF_SCM_GITLAB_URL`, `AF_SCM_GITLAB_MODE`                                 | `https://gitlab.com`, `read-write`              | The GitLab instance. `read-only` never pushes: tasks end with a patch instead of a PR.                                                                           |
 | `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`                                    | `gemini-3-pro`                                  | Model per role, as `provider:model` (e.g. `google:gemini-3-pro`) or bare.                                                                                        |
-| `AF_TITLE_MODEL`                                                          | Team author model in API mode, off with CLI     | Model for [task titles during startup](docs/runners.md#task-titles-during-startup). Set `off` to skip the service call.                                          |
+| `AF_TITLE_MODEL`                                                          | Author model, off locally and in the root image | Model for [task titles during startup](docs/runners.md#task-titles-during-startup). Set `off` to skip the service call.                                          |
 | `AF_MODEL_EFFORT`                                                         | `medium`                                        | `low`, `medium` or `high`.                                                                                                                                       |
 | `AF_SANDBOX_RUNTIME`                                                      | `docker`                                        | The container CLI: `docker` or `podman`.                                                                                                                         |
 | `AF_SANDBOX_IMAGE`                                                        | `node:24-bookworm`                              | Default sandbox image. Overridable per TLA and per repo.                                                                                                         |
@@ -399,7 +399,7 @@ The order of precedence is: `setup`/`verify` in the catalog, then this file, the
 ## Security model
 
 - The SCM write credential never enters a sandbox. The worker reads the changed files out of the container and publishes the branch through the SCM API.
-- The model key never enters a sandbox. The agent loop runs in the worker; the container only executes the tool calls. (With `AF_AGENT_ENGINE=cli` the agent CLI runs in the sandbox and holds its own credentials there: see [docs/local.md](docs/local.md).)
+- Pi calls models through the worker. Keep model credentials out of task containers. Process sandboxes share the worker identity and filesystem. See [isolation and migration](docs/pi-sdk.md#security-boundaries).
 - The clone credential is passed only in the environment of the single `git clone` command, not written to the container's git config. Git hooks are disabled in the workspace.
 - The verification plan comes from the base commit, and the pipeline runs the checks itself rather than trusting the agent's account of them.
 - Sandboxes are ephemeral: one container per run, destroyed when the run ends or waits on a human.
@@ -410,7 +410,7 @@ Container isolation is weaker than a microVM.
 
 ## Extending
 
-The core depends on four ports and knows no vendor. Each adapter is its own package, and the wiring lives in two files: `apps/worker/src/providers.ts` and `apps/api/src/auth.ts`.
+The pipeline calls one [agent contract](packages/core/src/agent/loop.ts). All Pi SDK imports live in [the adapter](packages/core/src/agent/pi/). Replacing Pi is a code change at that boundary. SCM, model, sandbox and auth implementations have their own ports and packages.
 
 ### Add an SCM adapter
 
@@ -424,7 +424,7 @@ Providers are created on first use, so a deployment with only plain-git TLAs doe
 
 ### Use another model provider
 
-The agent loop runs on the [AI SDK](https://ai-sdk.dev), so models are configuration, not code. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+The Pi adapter uses the [AI SDK](https://ai-sdk.dev) model registry. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
 
 To add a provider the SDK supports, install its `@ai-sdk/*` package in `packages/models` and add an entry to `factories` in `packages/models/src/models.ts`, with any provider defaults it should always get. Add its settings to the env schema in `packages/core/src/config.ts`.
 

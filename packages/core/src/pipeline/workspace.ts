@@ -13,8 +13,6 @@ import { shellQuote, tail } from "./shell";
 
 // Inside .git: private to this workspace, never part of the tree, untouched by `git clean`.
 const PATCH_FILE = ".git/agent-factory.patch";
-const PROGRESS_PATCH_FILE = ".git/agent-factory.progress.patch";
-const SCRATCH_INDEX = ".git/agent-factory.index";
 // Outside the (still empty) work directory, which the clone must find empty. Named
 // after the sandbox: sandboxes that are directories on one machine share /tmp.
 const bundleFile = (sandbox: Sandbox): string =>
@@ -153,27 +151,14 @@ export async function cloneRepository(
   );
 }
 
-/**
- * Stage everything and return the change as a binary patch against `baseSha`.
- *
- * `scratchIndex`: stage into a copy of the index, for a snapshot taken while an
- * agent is at work in the tree. Its own git commands then never meet a locked index.
- */
-export async function captureDiff(
-  sandbox: Sandbox,
-  baseSha: string,
-  options: { scratchIndex?: boolean } = {},
-): Promise<string> {
-  const file = options.scratchIndex ? PROGRESS_PATCH_FILE : PATCH_FILE;
-  const diff = `git add -A . && git diff --cached --binary --full-index --no-color ${shellQuote(baseSha)} > ${file}`;
+/** Stage everything and return the change as a binary patch against the base. */
+export async function captureDiff(sandbox: Sandbox, baseSha: string): Promise<string> {
   await git(
     sandbox,
-    options.scratchIndex
-      ? `cp .git/index ${SCRATCH_INDEX} 2>/dev/null; export GIT_INDEX_FILE=${SCRATCH_INDEX}; ${diff}; status=$?; rm -f ${SCRATCH_INDEX}; exit $status`
-      : diff,
+    `git add -A . && git diff --cached --binary --full-index --no-color ${shellQuote(baseSha)} > ${PATCH_FILE}`,
     "Capturing the change",
   );
-  const bytes = await sandbox.readFile(file);
+  const bytes = await sandbox.readFile(PATCH_FILE);
   if (bytes.byteLength > MAX_PATCH_BYTES) {
     throw new WorkspaceError(
       `The change is ${Math.round(bytes.byteLength / 1024 / 1024)} MB, over the ${MAX_PATCH_BYTES / 1024 / 1024} MB limit.`,

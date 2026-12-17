@@ -15,9 +15,7 @@
  * from the branch already published (with the base merged in if it has moved),
  * and the result is a new commit on that branch and pull request.
  *
- * The two agent steps run on one of two engines. With `deps.cli` set, each is an
- * agent CLI started inside the sandbox (see ../agent/cli.ts); otherwise it is the
- * model loop in this process, with the sandbox as its tools (../agent/loop.ts).
+ * Both agent roles run in the worker with role-specific sandbox tools.
  *
  * Where the source-control adapter has no pull requests, publishing means pushing
  * the branch: follow-ups add commits to it, and a person opens the merge request.
@@ -41,10 +39,10 @@ import {
   errorMessage,
   type AgentEvent,
   type AgentTiming,
+  type AgentRun,
   type ModelUsage,
 } from "../agent/loop";
 import { authorTools, reviewerTools, truncateMiddle } from "../agent/tools";
-import { CliInbox, runCliAgent, type CliAgentConfig } from "../agent/cli";
 import {
   applyRepoConfirmation,
   buildRepoConfirmation,
@@ -91,13 +89,7 @@ import {
   type Finding,
   type ReviewSubmission,
 } from "../review/protocol";
-import {
-  authorSubmissionFromText,
-  normalizeAuthorSubmission,
-  normalizeReviewSubmission,
-  submitReview,
-  submitWork,
-} from "../review/tools";
+import { submitReview, submitWork } from "../review/tools";
 import { z } from "zod";
 import {
   assessApproval,
@@ -177,10 +169,7 @@ export interface PipelineConfig {
 export interface PipelineDeps {
   store: PipelineStore;
   scm: ScmRegistry;
-  /** Model access for the in-process agent loop. Not needed when `cli` is set. */
-  models?: ModelRegistry | undefined;
-  /** Run the author and the reviewer as this agent CLI, inside the sandbox. */
-  cli?: CliAgentConfig | undefined;
+  models: ModelRegistry;
   sandboxes: SandboxProvider;
   warmWorkspace?: WarmWorkspace;
   config: PipelineConfig;
@@ -209,15 +198,6 @@ export class PipelineFailure extends Error {
 type Step = "continue" | "wait" | "cancelled";
 
 type PullRequestTarget = NonNullable<PipelineState["pullRequest"]>;
-
-/** What an agent run reports, whichever engine ran it. */
-interface AgentOutcome<Result> {
-  result: Result;
-  turns: number;
-  usage: ModelUsage;
-  model: string;
-  timing: AgentTiming;
-}
 
 /**
  * An author conversation longer than this (as JSON) is not continued: the next
@@ -281,8 +261,6 @@ class TaskRun {
   private seedTree: string | null = null;
   /** True once this run's sandbox holds the work saved earlier in this turn. */
   private checkpointRestored = false;
-  /** The author CLI's conversation, which lives in one sandbox and ends with it. */
-  private authorSession: { sandbox: Sandbox; id: string } | null = null;
 
   constructor(
     private readonly deps: PipelineDeps,
@@ -304,7 +282,7 @@ class TaskRun {
   }
 
   async execute(): Promise<RunOutcome> {
-    // Shutdown still needs git to capture the final checkpoint of an interrupted CLI.
+    // Shutdown still needs git to capture the final checkpoint of an interrupted author.
     const stopCommands = () => {
       if (this.signal?.reason !== SHUTDOWN_REASON) this.commands.abort(this.signal?.reason);
     };
@@ -538,10 +516,7 @@ class TaskRun {
    * While the author works, look for new messages and hand them over. Returns a
    * function that stops looking and gives the seqs of the messages the author got.
    */
-  private relayMessages(inbox: {
-    send(text: string): Promise<boolean>;
-    close(): void;
-  }): () => Promise<number[]> {
+  private relayMessages(inbox: AgentInbox): () => Promise<number[]> {
     const delivered: number[] = [];
     const handovers: Promise<void>[] = [];
     let looking = Promise.resolve();
@@ -772,13 +747,16 @@ class TaskRun {
     const progressEvery = this.deps.config.authorProgressMs ?? 30_000;
     let lastProgress = Date.now();
     let progressFailed = false;
-    const saveProgress = async (messages: ModelMessage[]) => {
-      if (Date.now() - lastProgress < progressEvery) return;
+    let latest: ModelMessage[] | undefined;
+    const saveProgress = async (messages?: ModelMessage[], force = false) => {
+      latest = messages;
+      if (!force && Date.now() - lastProgress < progressEvery) return;
       lastProgress = Date.now();
       try {
         // The tree first: a conversation must never be ahead of the work it describes.
         const patch = await captureDiff(sandbox, baseSha);
         await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+        if (!messages) return;
         await this.deps.store.saveTranscript(this.task.id, "author.partial", {
           ...progressKey,
           savedAt: new Date().toISOString(),
@@ -792,8 +770,7 @@ class TaskRun {
       }
     };
 
-    // The brief, the same for both engines. `restored`: the work of a pass a
-    // restart cut off is back in the tree, which a fresh conversation must be told.
+    // A fresh conversation must know when interrupted work is already on disk.
     const authorPrompt = (unread: PipelineState["steering"], continued: boolean) =>
       buildAuthorPrompt({
         task: this.task.prompt,
@@ -822,130 +799,51 @@ class TaskRun {
       (this.needsOpeningTitle()
         ? "\n\nBefore your first tool call, start your first progress message with a line of the form TASK_TITLE: Fix upload retries. Write a short imperative title for the request, under 60 characters, without a ticket, commit prefix or trailing punctuation. Continue working in the same response."
         : "");
-    const attempt = async (history: ModelMessage[], resumed = false) => {
-      const unread = this.unreadSteering();
-      const inbox = new AgentInbox();
-      const stopRelay = this.relayMessages(inbox);
-      try {
-        const run = await runAgent<AuthorSubmission>({
-          role: "author",
-          model: this.models().languageModel(
-            tla.settings.authorModel ?? this.deps.config.authorModel,
-          ),
-          system,
-          prompt: resumed
-            ? buildResumePrompt({ directive, steering: unread.map((entry) => entry.text) })
-            : authorPrompt(unread, history.length > 0),
-          history,
-          tools: authorTools(sandbox),
-          finish: submitWork,
-          onProgress: saveProgress,
-          maxTurns: this.deps.config.authorMaxTurns,
-          effort: this.deps.config.effort,
-          onEvent: (event) => this.onAgentEvent(event),
-          inbox,
-          ...(this.signal ? { signal: this.signal } : {}),
-        });
-        for (const entry of unread) read.add(entry.seq);
-        return run;
-      } finally {
-        for (const seq of await stopRelay()) read.add(seq);
-      }
-    };
-
-    // The same pass with the agent as a CLI in the sandbox. Its conversation is
-    // the CLI's own, kept in the sandbox: a later pass in the same sandbox resumes
-    // it, and a pass in a new sandbox starts from the brief and the working tree.
-    const attemptCli = async (cli: CliAgentConfig): Promise<AgentOutcome<AuthorSubmission>> => {
-      const unread = this.unreadSteering();
-      const inbox = new CliInbox();
-      const stopRelay = this.relayMessages(inbox);
-      // The work so far is saved as the agent goes: a worker that dies mid-pass
-      // costs the next one the conversation, never the files.
-      let saving: Promise<void> = Promise.resolve();
-      const saveWork = async () => {
-        try {
-          const patch = await captureDiff(sandbox, baseSha, { scratchIndex: true });
-          await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
-        } catch (error) {
-          if (progressFailed) return;
-          progressFailed = true;
-          // Runs on a timer, with nobody awaiting it: it must not reject.
-          await this.log(`Could not save the author's progress: ${errorMessage(error)}`).catch(
-            () => undefined,
-          );
-        }
-      };
-      const timer = setInterval(() => {
-        saving = saving.then(saveWork);
-      }, progressEvery);
-      try {
-        const run = await runCliAgent<AuthorSubmission>({
-          role: "author",
-          cli,
-          sandbox,
-          model: tla.settings.authorModel,
-          system,
-          prompt: authorPrompt(unread, false),
-          finish: submitWork,
-          normalize: normalizeAuthorSubmission,
-          fallback: authorSubmissionFromText,
-          session: this.authorSession?.sandbox === sandbox ? this.authorSession.id : null,
-          onEvent: (event) => this.onAgentEvent(event),
-          inbox,
-          ...(this.signal ? { signal: this.signal } : {}),
-        });
-        this.authorSession = run.session ? { sandbox, id: run.session } : null;
-        for (const entry of unread) read.add(entry.seq);
-        return run;
-      } catch (error) {
-        // The worker is stopping: what the agent has written so far goes with the task.
-        if (this.signal?.aborted && this.signal.reason === SHUTDOWN_REASON) {
-          clearInterval(timer);
-          await saving;
-          await saveWork();
-        }
-        throw error;
-      } finally {
-        clearInterval(timer);
-        await saving;
-        for (const seq of await stopRelay()) read.add(seq);
-      }
-    };
-
-    let run: AgentOutcome<AuthorSubmission>;
-    if (this.deps.cli) {
-      run = await attemptCli(this.deps.cli);
-      this.addUsage(run.usage);
-      await this.addAgentTiming("author", run);
-    } else {
-      // The author keeps one conversation for the whole task: across fix passes,
-      // review rounds and the requester's follow-ups, on whichever worker runs it.
-      const partial = this.checkpointRestored ? await this.authorProgress(progressKey) : null;
-      const earlier = partial ? partial.messages : await this.authorTranscript();
-      if (partial) {
-        await this.log(
-          `Continuing the author's pass from its progress saved at ${partial.savedAt.slice(11, 19)} UTC, instead of starting it over.`,
-        );
-      }
-      let looped: Awaited<ReturnType<typeof attempt>>;
-      try {
-        looped = await attempt(earlier, partial !== null);
-      } catch (error) {
-        if (earlier.length === 0 || this.signal?.aborted || error instanceof AgentError) {
-          throw error;
-        }
-        await this.log(
-          `The author's earlier conversation could not be continued (${errorMessage(error)}); starting it afresh.`,
-        );
-        looped = await attempt([]);
-      }
-      this.addUsage(looped.usage);
-      await this.addAgentTiming("author", looped);
-      await this.deps.store.saveTranscript(this.task.id, "author", looped.messages);
-      await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
-      run = looped;
+    const partial = this.checkpointRestored ? await this.authorProgress(progressKey) : null;
+    const history = partial ? partial.messages : await this.authorTranscript();
+    if (partial) {
+      await this.log(
+        `Continuing the author's pass from its progress saved at ${partial.savedAt.slice(11, 19)} UTC.`,
+      );
     }
+    let run: AgentRun<AuthorSubmission>;
+    const unread = this.unreadSteering();
+    const inbox = new AgentInbox();
+    const stopRelay = this.relayMessages(inbox);
+    try {
+      run = await runAgent<AuthorSubmission>({
+        role: "author",
+        model: this.deps.models.languageModel(
+          tla.settings.authorModel ?? this.deps.config.authorModel,
+        ),
+        system,
+        prompt: partial
+          ? buildResumePrompt({ directive, steering: unread.map((entry) => entry.text) })
+          : authorPrompt(unread, history.length > 0),
+        history,
+        tools: authorTools(sandbox),
+        finish: submitWork,
+        onProgress: saveProgress,
+        maxTurns: this.deps.config.authorMaxTurns,
+        effort: this.deps.config.effort,
+        onEvent: (event) => this.onAgentEvent(event),
+        inbox,
+        ...(this.signal ? { signal: this.signal } : {}),
+      });
+      for (const entry of unread) read.add(entry.seq);
+    } catch (error) {
+      // Only a graceful shutdown retains ownership for a final checkpoint.
+      if (this.signal?.aborted && this.signal.reason === SHUTDOWN_REASON) {
+        await saveProgress(latest, true);
+      }
+      throw error;
+    } finally {
+      for (const seq of await stopRelay()) read.add(seq);
+    }
+    this.addUsage(run.usage);
+    await this.addAgentTiming("author", run);
+    await this.deps.store.saveTranscript(this.task.id, "author", run.messages);
+    await this.deps.store.saveTranscript(this.task.id, "author.partial", null);
     for (const entry of this.state.steering) if (read.has(entry.seq)) entry.seen = true;
     const submission = run.result;
 
@@ -1229,33 +1127,20 @@ class TaskRun {
       conversation: this.conversation(),
       turnDiff: this.seedTree ? await diffAgainst(sandbox, this.seedTree) : null,
     });
-    const run: AgentOutcome<ReviewSubmission> = this.deps.cli
-      ? await runCliAgent<ReviewSubmission>({
-          role: "reviewer",
-          cli: this.deps.cli,
-          sandbox,
-          model: tla.settings.reviewerModel,
-          system: reviewerSystem(this.scm(repo).opensPullRequests),
-          prompt,
-          finish: submitReview,
-          normalize: normalizeReviewSubmission,
-          onEvent: (event) => this.onAgentEvent(event),
-          ...(this.signal ? { signal: this.signal } : {}),
-        })
-      : await runAgent<ReviewSubmission>({
-          role: "reviewer",
-          model: this.models().languageModel(
-            tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
-          ),
-          system: reviewerSystem(this.scm(repo).opensPullRequests),
-          prompt,
-          tools: reviewerTools(sandbox),
-          finish: submitReview,
-          maxTurns: this.deps.config.reviewerMaxTurns,
-          effort: this.deps.config.effort,
-          onEvent: (event) => this.onAgentEvent(event),
-          ...(this.signal ? { signal: this.signal } : {}),
-        });
+    const run = await runAgent<ReviewSubmission>({
+      role: "reviewer",
+      model: this.deps.models.languageModel(
+        tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
+      ),
+      system: reviewerSystem(this.scm(repo).opensPullRequests),
+      prompt,
+      tools: reviewerTools(sandbox),
+      finish: submitReview,
+      maxTurns: this.deps.config.reviewerMaxTurns,
+      effort: this.deps.config.effort,
+      onEvent: (event) => this.onAgentEvent(event),
+      ...(this.signal ? { signal: this.signal } : {}),
+    });
     this.addUsage(run.usage);
     await this.addAgentTiming("reviewer", run);
     // Whatever the reviewer did to the tree while experimenting is discarded.
@@ -1929,7 +1814,6 @@ class TaskRun {
           throw new WorkspaceError(`The image ${image} has no git, and it could not be installed.`);
         }
         await cloneRepository(sandbox, access, baseSha);
-        await this.checkAgentCli(sandbox, image);
         if (this.deps.warmWorkspace) this.reusable = { key, raw, baseSha };
       } catch (error) {
         this.sandbox = null;
@@ -1944,10 +1828,7 @@ class TaskRun {
       return open(catalogImage);
     }
 
-    if (this.deps.cli || this.deps.sandboxes.ignoresImages) {
-      // The agent CLI is part of the image, so the image is this deployment's to
-      // choose: an environment the repository declares would not have the agent.
-      // And where there are no images, a declared one would only cost a second clone.
+    if (this.deps.sandboxes.ignoresImages) {
       this.state.environment ??= { source: "default", notes: [] };
       return open(this.deps.config.sandboxImage);
     }
@@ -1970,17 +1851,6 @@ class TaskRun {
       );
       return open(this.deps.config.sandboxImage);
     }
-  }
-
-  /** With the CLI engine: fail now, and clearly, in an image that lacks the agent. */
-  private async checkAgentCli(sandbox: Sandbox, image: string): Promise<void> {
-    const cli = this.deps.cli;
-    if (!cli?.check) return;
-    const check = await sandbox.exec(cli.check, { env: cli.env, timeoutMs: 60_000 });
-    if (check.exitCode === 0) return;
-    throw new PipelineFailure(
-      `The sandbox image ${image} cannot run ${cli.name}: \`${cli.check}\` exited with ${check.exitCode}${check.stderr.trim() ? ` (${check.stderr.trim().slice(-300)})` : ""}. Build the agent image with \`pnpm sandbox:build\`, or point AF_SANDBOX_IMAGE at an image that has the agent installed.`,
-    );
   }
 
   /** Create the sandbox on first use and bring it to the latest checkpoint. */
@@ -2245,11 +2115,6 @@ class TaskRun {
     return this.deps.scm.get(repo.scmProvider);
   }
 
-  private models(): ModelRegistry {
-    if (this.deps.models) return this.deps.models;
-    throw new Error("No model provider is configured for the in-process agent loop.");
-  }
-
   private addUsage(usage: ModelUsage): void {
     this.state.usage.inputTokens += usage.inputTokens;
     this.state.usage.outputTokens += usage.outputTokens;
@@ -2410,7 +2275,6 @@ class TaskRun {
         role,
         tool: event.tool,
         summary: event.summary,
-        ...(event.stepIndex !== undefined && { stepIndex: event.stepIndex }),
       });
     } else {
       // The same event type as the call, so clients that predate results still read
@@ -2428,7 +2292,6 @@ class TaskRun {
         role,
         tool: event.tool,
         phase: "finished",
-        ...(event.stepIndex !== undefined && { stepIndex: event.stepIndex }),
         summary: `-> ${status} in ${seconds(event.durationMs)}`,
         durationMs: event.durationMs,
         isError: event.isError,

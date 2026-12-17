@@ -49,9 +49,9 @@ export function bashTool(
       "Run a shell command in the repository workspace and return its exit code and output. Each call is a fresh shell: `cd` and exported variables do not carry over. Use it to explore (ls, grep, git log), build, and run tests. Long output is truncated in the middle.",
     schema: bashInput,
     describe: (input) => input.command.split("\n")[0]?.slice(0, 200) ?? "",
-    async run(input) {
+    async run(input, signal) {
       const seconds = Math.min(Math.max(input.timeout_seconds ?? 120, 1), maxTimeout);
-      const result = await sandbox.exec(input.command, { timeoutMs: seconds * 1000 });
+      const result = await sandbox.exec(input.command, { timeoutMs: seconds * 1000, signal });
       const parts = [
         `exit code: ${result.exitCode}${result.timedOut ? ` (timed out after ${seconds}s)` : ""}`,
       ];
@@ -159,7 +159,7 @@ export function authorTools(sandbox: Sandbox): AgentTool[] {
   return [bashTool(sandbox), readFileTool(sandbox), writeFileTool(sandbox), editFileTool(sandbox)];
 }
 
-/** The reviewer may read and run, not edit. The pipeline restores the workspace afterwards. */
+/** An unrestricted shell would bypass the reviewer's lack of write tools. */
 export function reviewerTools(sandbox: Sandbox): AgentTool[] {
-  return [bashTool(sandbox), readFileTool(sandbox)];
+  return [readFileTool(sandbox)];
 }

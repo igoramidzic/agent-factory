@@ -29,16 +29,20 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
   describe.skipIf(options.skip)(`sandbox contract: ${name}`, () => {
     let provider: SandboxProvider;
     let sandbox: Sandbox;
+    // Other worktrees and live workers may be using this same container runtime.
+    const labels = { suite: "contract-" + randomBytes(12).toString("hex") };
+    const onlyThisSuite = (candidate: Readonly<Record<string, string>>) =>
+      candidate.suite === labels.suite ? undefined : false;
 
     beforeAll(async () => {
       provider = options.provider();
-      sandbox = await provider.create({ labels: { suite: "contract" } });
+      sandbox = await provider.create({ labels });
     }, createTimeoutMs);
 
     afterAll(async () => {
       await sandbox?.destroy();
       // Sweep anything this suite leaked.
-      await provider?.cleanup(0);
+      await provider?.cleanup(0, onlyThisSuite);
     }, 120_000);
 
     it("returns stdout, stderr and the exit code without throwing", async () => {
@@ -138,7 +142,7 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
     it(
       "destroy is idempotent",
       async () => {
-        const extra = await provider.create({});
+        const extra = await provider.create({ labels });
         await extra.destroy();
         await extra.destroy();
         await expect(extra.destroy()).resolves.toBeUndefined();
@@ -149,11 +153,11 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
     it(
       "cleanup removes old sandboxes and leaves young ones",
       async () => {
-        const extra = await provider.create({});
-        expect(await provider.cleanup(60 * 60_000)).toBe(0);
+        const extra = await provider.create({ labels });
+        expect(await provider.cleanup(60 * 60_000, onlyThisSuite)).toBe(0);
         expect((await extra.exec("echo alive")).stdout).toBe("alive\n");
         // The suite's own sandbox is swept too, so this runs last.
-        expect(await provider.cleanup(0)).toBeGreaterThanOrEqual(2);
+        expect(await provider.cleanup(0, onlyThisSuite)).toBe(2);
       },
       createTimeoutMs,
     );

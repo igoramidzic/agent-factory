@@ -28,10 +28,13 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [08 · Cancellation and resume](08-task-cancellation.md)                               | Runner routes, cancellation state and follow-up controls                |
 | [10 · Kaniko job environment](10-kaniko-job-environment.md)                           | Project-level control of the Kaniko executor environment                |
 | [16 · pytest in task images](16-pytest.md)                                            | Python interpreter, image packages and private package sources          |
+| [17 · Agent harness](17-agent-harness.md)                                             | Private runner dependencies on AGY and direct Vertex compatibility      |
 | [18 · Service task titles](18-service-task-titles.md)                                 | Main service model settings and access for early titles                 |
+| [19 · Embedded Pi SDK](19-pi-sdk.md)                                                  | Private AI SDK controls and transcript consumers                        |
 | [20 · Warm runners](20-warm-runners.md)                                               | Private cleanup rules and runner call allowlists during idle windows    |
 | [21 · Workspace release](21-workspace-release.md)                                     | Private task detail projections and release route restrictions          |
 | [22 · Workspace extensions](22-workspace-extensions.md)                               | Private idle limits and extension route filters                         |
+| [23 · Pi runner settings](23-pi-runner-settings.md)                                   | Private image defaults, credential mounts and runner overrides          |
 
 ## Report
 

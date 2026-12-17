@@ -1,0 +1,147 @@
+/**
+ * Pi schedules turns. Only the factory's injected LanguageModel can send a
+ * request, including summaries. Keep original AI SDK assistant messages intact
+ * for provider metadata (e.g. signed reasoning) and task recovery.
+ */
+import { AgentError, type ModelUsage, type RunAgentOptions } from "../loop";
+import {
+  createAssistantMessageEventStream,
+  getOverflowPatterns,
+  type AssistantMessage,
+  type Model,
+} from "@earendil-works/pi-ai";
+import { streamText, type ModelMessage, type ToolSet } from "ai";
+import { z } from "zod";
+
+// No routable URL or credential. Pi's provider catalog is never consulted.
+const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+export const descriptor: Model<string> = {
+  api: "factory",
+  provider: "factory",
+  id: "factory",
+  name: "factory",
+  baseUrl: "",
+  reasoning: false,
+  input: ["text"],
+  cost,
+  contextWindow: 100_000,
+  maxTokens: 32_000,
+};
+
+export class ContextOverflow extends AgentError {
+  constructor() {
+    super("no_result", "The model's context window is too small for this request.");
+  }
+}
+
+const args = z.record(z.string(), z.json());
+
+/** A single model step. Tools have schemas but no execute callback here. */
+export async function request(
+  options: RunAgentOptions<unknown>,
+  instructions: string,
+  messages: ModelMessage[],
+  usage: ModelUsage,
+  tools?: ToolSet,
+) {
+  options.signal?.throwIfAborted();
+  const timestamp = Date.now();
+  const result = streamText({
+    model: options.model,
+    instructions,
+    messages,
+    tools,
+    abortSignal: options.signal,
+    maxRetries: 4,
+    streamRetries: 2,
+    reasoning: options.effort,
+    maxOutputTokens: tools ? options.maxOutputTokens : 4096,
+    // Provider errors may include request headers, bodies and model input.
+    onError: () => {},
+  });
+  const text = new Map<string, string>();
+  for await (const part of result.stream) {
+    if (part.type === "abort") throw new AgentError("aborted", "The run was cancelled.");
+    if (part.type === "error") {
+      const error = part.error;
+      if (error instanceof Error && getOverflowPatterns().some((re) => re.test(error.message))) {
+        throw new ContextOverflow();
+      }
+      throw new AgentError("no_result", "The model request failed.");
+    }
+    if (!tools) continue;
+    if (part.type === "text-delta") text.set(part.id, (text.get(part.id) ?? "") + part.text);
+    if (part.type === "text-end") {
+      const block = text.get(part.id)?.trim();
+      text.delete(part.id);
+      if (block) await options.onEvent?.({ type: "message", role: options.role, text: block });
+    }
+  }
+  options.signal?.throwIfAborted();
+  const reason = await result.finishReason;
+  if (reason === "content-filter")
+    throw new AgentError("refusal", "The model declined to continue.");
+  if (reason === "error") throw new AgentError("no_result", "The model request failed.");
+  const totals = await result.totalUsage;
+  const input = totals.inputTokens ?? 0;
+  const output = totals.outputTokens ?? 0;
+  const cacheRead = totals.inputTokenDetails.cacheReadTokens ?? 0;
+  usage.inputTokens += input;
+  usage.outputTokens += output;
+  usage.cachedInputTokens += cacheRead;
+
+  const response = await result.response;
+  const content: AssistantMessage["content"] = [];
+  const ids = new Set<string>();
+  for (const message of response.messages) {
+    if (message.role !== "assistant") continue;
+    if (typeof message.content === "string") {
+      content.push({ type: "text", text: message.content });
+      continue;
+    }
+    for (const part of message.content) {
+      if (part.type === "text") content.push({ type: "text", text: part.text });
+      if (part.type !== "tool-call") continue;
+      if (!tools || part.providerExecuted || ids.has(part.toolCallId)) {
+        throw new AgentError("no_result", "Unexpected or duplicate model tool call.");
+      }
+      ids.add(part.toolCallId);
+      // Bound side effects of any one model response, before dispatching the batch.
+      if (ids.size > 32)
+        throw new AgentError("no_result", "Too many tool calls in one model turn.");
+      const parsed = args.safeParse(part.input);
+      content.push({
+        type: "toolCall",
+        name: part.toolName,
+        id: part.toolCallId,
+        arguments: parsed.success ? parsed.data : {},
+        ...(!parsed.success && { argumentsError: "Expected a JSON object." }),
+      });
+    }
+  }
+  // The AI SDK can generate its own error result for an unknown tool.
+  // Pi owns dispatch and produces exactly one result per call below.
+  if (tools) messages.push(...response.messages.filter((m) => m.role === "assistant"));
+  const stopReason = reason === "length" ? "length" : ids.size ? "toolUse" : "stop";
+  const message: AssistantMessage = {
+    role: "assistant",
+    content,
+    timestamp,
+    api: descriptor.api,
+    provider: descriptor.provider,
+    model: response.modelId,
+    usage: {
+      input: Math.max(0, input - cacheRead),
+      output,
+      cacheRead,
+      cacheWrite: 0,
+      totalTokens: input + output,
+      cost: { ...cost, total: 0 },
+    },
+    stopReason,
+  };
+  const stream = createAssistantMessageEventStream();
+  stream.push({ type: "start", partial: { ...message, content: [], stopReason: "pending" } });
+  stream.push({ type: "done", reason: stopReason, message });
+  return stream;
+}

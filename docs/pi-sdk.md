@@ -1,0 +1,42 @@
+# Embedded Pi runtime
+
+Both profiles use one coding runtime. The worker embeds the [Pi SDK](https://docs.pi.dev/latest/sdk) for the author and the independent reviewer. Pi schedules turns, handles steering, dispatches tools and summarizes longer conversations. The factory keeps the model gateway, sandbox, verification, review decisions, recovery and publication.
+
+## Configure the worker
+
+For an installation authorized to use Vertex, supply the following through trusted deployment configuration. Replace the placeholders with the approved project, location and model IDs. The worker needs Application Default Credentials for that project.
+
+```dotenv
+AF_AUTHOR_MODEL=vertex:<author-id>
+AF_REVIEWER_MODEL=vertex:<reviewer-id>
+GOOGLE_VERTEX_PROJECT=<project>
+GOOGLE_VERTEX_LOCATION=<region>
+```
+
+Check team model overrides too. The registry also supports Google and Anthropic. Supply credentials only for approved providers and restrict outbound routes. A working AGY login says nothing about whether the worker identity can call Vertex. The local profile and root image disable separate service-side title requests by default. Set `AF_TITLE_MODEL` on the service to opt in.
+
+## Migration
+
+1. Remove nonempty `AF_AGENT_*` variables, including the former engine selector, from environment files, service and job templates. Configuration loading rejects them to prevent silent model routing changes. Replace CLI model aliases with approved provider IDs and configure worker access.
+2. Remove installer build arguments, login volumes, credential copies and model keys from task environments. Rebuild previously cached local toolchain images with `pnpm sandbox:build`. Pin trusted catalog images if repositories must not choose an image. See [environment selection](environments.md).
+3. Upgrade workers together. Earlier factory transcripts remain AI SDK messages, including provider metadata. The pipeline can restore a saved patch without an AGY session. Pi adds no database migration. Rollback means restoring the previous release and its configuration.
+
+## Security boundaries
+
+- The [adapter](../packages/core/src/agent/pi/index.ts) calls Pi's low-level loop with an explicit list of tools and a factory model callback. It never creates a Pi CLI session or loads repository extensions, custom providers, built-in host tools or user login settings.
+- [Factory tools](../packages/core/src/agent/tools.ts) operate on the task sandbox. Authors receive shell, read, write, edit and submission tools. Reviewers can only read files and submit a review. Verification evidence comes from the pipeline.
+- Pi validates uncoerced arguments against factory schemas and executes tools serially. A submission must be the only call in its batch. A pending requester message blocks acceptance. Role turn limits are hard limits in Pi. Tool calls are capped at 32 per response. Cancellation reaches the provider and shell commands.
+- For untrusted tasks, use separate disposable containers or pods with restricted egress and no worker identity, service metadata access, shared credentials or privileged mounts. The process provider shares the worker's user and filesystem. It cannot isolate worker secrets from shell commands, symlinks or repository scripts. A separate runner job alone still shares its identity with its child processes.
+- The [worker](../apps/worker/src/providers.ts) rejects common credential environment names and credential mounts. These checks cannot classify arbitrary files or values. Protect task logs, patches, tool outputs, summaries and transcripts as source data. Keep access, retention and redaction policies in force.
+
+## Context and replacement
+
+The [model adapter](../packages/core/src/agent/pi/model.ts) runs a single AI SDK step per Pi request. Only the injected factory model can send a request. The AI SDK tool declarations have no execution callbacks. Pi owns dispatch.
+
+To replace Pi, implement the existing [runAgent contract](../packages/core/src/agent/loop.ts) and remove the Pi adapter and its dependencies. Preserve the durable transcript, progress callbacks, cancellation, tool policies and usage reporting. There is no runtime selector or second implementation.
+
+[Compaction](../packages/core/src/agent/pi/compact.ts) uses Pi's summarizer with a tool-free call to the same model. At 280,000 serialized characters it keeps the opening brief and roughly 72,000 recent characters, cutting only after complete tool batches. This is a size estimate. On a recognized context error Pi attempts one smaller summary and retry within the turn budget. A single oversized prompt or a failed summary can still stop a run. Summary usage is included in token totals. The model can omit details, so the pipeline keeps checks, findings and approvals separately.
+
+## Verification
+
+The scripted tests exercise the actual Pi runtime, tool dispatch with both sandbox providers, direct-provider error handling, compaction, cancellation and transcript recovery. PostgreSQL end-to-end tests run Pi through review and publication using a fixture repository. They do not establish coding quality, provider approval or real gateway behavior. Compare accepted diffs, missed instructions, review findings, wall time and total model spend on identical tasks before expanding a rollout.

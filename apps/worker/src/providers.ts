@@ -1,17 +1,15 @@
 /**
  * The only place that knows which adapter implements which port. Adding a
  * provider means adding a case to one of these functions; nothing else changes.
- * Model providers, for the in-process agent loop, live in @af/models.
+ * Model providers, for the worker, live in @af/models.
  */
 
 import { join } from "node:path";
 import {
-  CLI_AGENT_PRESETS,
   parseEnvList,
   parseFileList,
   projectRoot,
   resolveDataDir,
-  type CliAgentConfig,
   type Env,
   type PipelineConfig,
   type SandboxProvider,
@@ -91,6 +89,46 @@ export function createSandboxProvider(
   env: Env,
   source: Record<string, string | undefined> = process.env,
 ): SandboxProvider {
+  const sandboxEnv = parseEnvList(env.AF_SANDBOX_ENV, source);
+  const files = parseFileList(env.AF_SANDBOX_FILES, projectRoot());
+  // Reject common credential mounts. Trusted operators still control file contents.
+  const credentials =
+    /(?:^|[/\\])(?:application_default_credentials\.json|\.gcloud|\.config[/\\]gcloud|\.gemini|\.pi|\.aws|\.ssh|\.netrc)(?:[/\\]|$)/i;
+  if (
+    files.some(
+      (f) =>
+        credentials.test(f.source) ||
+        credentials.test(f.target) ||
+        f.source === source.GOOGLE_APPLICATION_CREDENTIALS,
+    ) ||
+    env.AF_SANDBOX_VOLUMES.split(",").some((v) => credentials.test(v.split(":")[1] ?? ""))
+  ) {
+    throw new Error(
+      "Remove credential mounts from AF_SANDBOX_FILES and AF_SANDBOX_VOLUMES before running a worker model.",
+    );
+  }
+  for (const key of [
+    "GOOGLE_OAUTH_ACCESS_TOKEN",
+    "CLOUDSDK_AUTH_ACCESS_TOKEN",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_API_KEY",
+    "GOOGLE_CLOUD_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "GEMINI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "AF_RUNNER_TOKEN",
+    "GITLAB_TOKEN",
+    "AF_SECRET_KEY",
+    "DATABASE_URL",
+    "AF_BOOTSTRAP_TOKEN",
+  ]) {
+    if (Object.hasOwn(sandboxEnv, key))
+      throw new Error(
+        `Remove ${key} from AF_SANDBOX_ENV. Worker credentials must stay out of task commands.`,
+      );
+  }
   switch (env.AF_SANDBOX_PROVIDER) {
     case "docker":
       return createDockerSandboxProvider({
@@ -99,8 +137,8 @@ export function createSandboxProvider(
         network: env.AF_SANDBOX_NETWORK,
         memory: env.AF_SANDBOX_MEMORY,
         cpus: env.AF_SANDBOX_CPUS,
-        env: parseEnvList(env.AF_SANDBOX_ENV, source),
-        files: parseFileList(env.AF_SANDBOX_FILES, projectRoot()),
+        env: sandboxEnv,
+        files,
         volumes: env.AF_SANDBOX_VOLUMES.split(",")
           .map((volume) => volume.trim())
           .filter(Boolean),
@@ -113,8 +151,8 @@ export function createSandboxProvider(
       }
       return createProcessSandboxProvider({
         root: join(resolveDataDir(env), "sandboxes"),
-        env: parseEnvList(env.AF_SANDBOX_ENV, source),
-        files: parseFileList(env.AF_SANDBOX_FILES, projectRoot()),
+        env: sandboxEnv,
+        files,
       });
     }
     default:
@@ -122,34 +160,6 @@ export function createSandboxProvider(
         `Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, process.`,
       );
   }
-}
-
-/**
- * The agent CLI the pipeline runs inside the sandbox, or undefined when the
- * agent is the in-process model loop (AF_AGENT_ENGINE=api).
- */
-export function cliAgentConfig(
-  env: Env,
-  source: Record<string, string | undefined> = process.env,
-): CliAgentConfig | undefined {
-  if (env.AF_AGENT_ENGINE !== "cli") return undefined;
-  const preset = env.AF_AGENT_CLI === "custom" ? undefined : CLI_AGENT_PRESETS[env.AF_AGENT_CLI];
-  const command = env.AF_AGENT_COMMAND ?? preset?.command;
-  if (!command) throw new Error("AF_AGENT_CLI=custom needs AF_AGENT_COMMAND.");
-  return {
-    name: preset?.name ?? "the agent CLI",
-    command,
-    // A command of one's own says nothing about how to resume: only its own resume command does.
-    resumeCommand:
-      env.AF_AGENT_RESUME_COMMAND ?? (env.AF_AGENT_COMMAND ? undefined : preset?.resumeCommand),
-    format: env.AF_AGENT_OUTPUT ?? preset?.format ?? "text",
-    check: env.AF_AGENT_COMMAND ? undefined : preset?.check,
-    model: env.AF_AGENT_MODEL,
-    reviewerModel: env.AF_AGENT_REVIEWER_MODEL,
-    env: parseEnvList(env.AF_AGENT_ENV, source),
-    timeoutMs: env.AF_AGENT_TIMEOUT_MINUTES * 60_000,
-    pty: env.AF_AGENT_PTY,
-  };
 }
 
 export function pipelineConfig(env: Env): PipelineConfig {

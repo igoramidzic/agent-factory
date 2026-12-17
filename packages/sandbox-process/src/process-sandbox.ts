@@ -172,21 +172,10 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
           return child;
         };
 
-        const onOutput = execOptions.onOutput;
-        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
         try {
           const result = await run(spawn, "bash", ["-lc", LOGIN_COMMAND + command], {
             stdin: execOptions.stdin,
             maxOutputBytes,
-            ...(onOutput
-              ? {
-                  onOutput: (chunk: Buffer, stream: "stdout" | "stderr") => {
-                    // Streaming decode: a character split across chunks arrives whole.
-                    const piece = decoders[stream].decode(chunk, { stream: true });
-                    if (piece) onOutput(piece, stream);
-                  },
-                }
-              : {}),
             signal: execOptions.signal,
             timeoutMs: execOptions.timeoutMs,
             onInterrupt: async () => killGroup(pid),

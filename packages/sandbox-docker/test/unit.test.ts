@@ -450,8 +450,8 @@ describe("container environment and files", () => {
   });
 });
 
-describe("exec output streaming", () => {
-  it("hands output to onOutput as it arrives, split by stream", async () => {
+describe("exec output", () => {
+  it("keeps streams separate and decodes characters split between chunks", async () => {
     const { sandbox } = await newSandbox((call, child) => {
       if (!call.args.includes("af-exec")) return child.finish(0);
       child.stdout.write("one\n");
@@ -462,19 +462,9 @@ describe("exec output streaming", () => {
       child.stdout.write(euro.subarray(1));
       child.finish(0);
     });
-    const seen: [string, string][] = [];
-    const result = await sandbox.exec("run", {
-      onOutput: (chunk, stream) => seen.push([stream, chunk]),
-    });
+    const result = await sandbox.exec("run");
     expect(result.stdout).toBe("one\n€\n");
-    expect(
-      seen
-        .filter(([stream]) => stream === "stdout")
-        .map(([, chunk]) => chunk)
-        .join(""),
-    ).toBe("one\n€\n");
-    expect(seen).toContainEqual(["stderr", "warn\n"]);
-    expect(seen.every(([, chunk]) => !chunk.includes("\uFFFD"))).toBe(true);
+    expect(result.stderr).toBe("warn\n");
   });
 });
 

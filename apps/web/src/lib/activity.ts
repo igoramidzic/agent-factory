@@ -466,7 +466,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   let pending: { id: string; payload: Payload; index: number } | undefined;
   const items: TimelineItem[] = [];
   let submission: number | undefined;
-  // AGY numbers steps within an invocation. Older histories have only the tool name.
+  // Some historical tool events have a step number to distinguish concurrent calls.
   const openTools = new Map<ToolItem, number | undefined>();
   for (const event of events) {
     const p = event.payload;

@@ -168,8 +168,7 @@ const suggestions =
     : undefined;
 
 const models = createModelRegistry(env);
-const titlesEnabled =
-  env.AF_TITLE_MODEL !== "off" && (env.AF_AGENT_ENGINE === "api" || !!env.AF_TITLE_MODEL);
+const titlesEnabled = env.AF_TITLE_MODEL !== "off";
 const app = await buildApp({
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
   ...(titlesEnabled && {

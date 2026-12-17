@@ -20,8 +20,8 @@ tlas:
     description: Repositories I work on
     # Optional per-TLA overrides:
     # maxReviewRounds: 4
-    # authorModel: gemini-4-hydrogen-medium   # passed to the agent CLI as its model
-    # reviewerModel: gemini-4-hydrogen-medium
+    # authorModel: vertex:gemini-3-pro
+    # reviewerModel: vertex:gemini-3-pro
     # With GITLAB_TOKEN in .env you do not have to list repositories here: pick them
     # in the repository picker on Tasks. It also shows the repositories listed here.
     repos: []

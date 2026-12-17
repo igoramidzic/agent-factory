@@ -184,7 +184,6 @@ describe("model registry", () => {
     };
     const env = loadEnv({
       AF_PROFILE: "local",
-      AF_AGENT_ENGINE: "api",
       AF_MODEL_PROVIDER: "anthropic",
       AF_AUTHOR_MODEL: "anthropic:claude-opus-5-5",
       AF_REVIEWER_MODEL: "claude-opus-5-5",

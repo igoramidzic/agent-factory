@@ -16,7 +16,7 @@ ENV APP_HOME=/app
 WORKDIR $APP_HOME
 
 # git and bash: the pipeline's own needs. procps and util-linux: stopping a command
-# with everything it started, and `script` for AF_AGENT_PTY.
+# with everything it started.
 RUN apt-get update && \
     apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
@@ -110,15 +110,9 @@ USER node
 ENV HOME=/home/node \
     PATH=/home/node/.local/bin:$PATH
 
-# SITE 3: the agent CLI that does the coding, installed for the user above. The
-# default is the Antigravity CLI's own installer; give another command where that
-# address cannot be reached from the build, or `true` to install nothing.
-ARG AGENT_INSTALL="curl -fsSL https://antigravity.google/cli/install.sh | bash"
-
 # Fail the build, not a task, if a tool is missing: asked the way a task asks, as its
 # user, in a login shell with a clean environment.
-RUN bash -c "set -o pipefail; ${AGENT_INSTALL}" && \
-    env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
+RUN env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
     node --version; npm --version; git --version; gcc --version; make --version; \
     go version; rustc --version; cargo --version; rustfmt --version; cargo clippy --version; \
     python --version; python -m pytest --version; python3 -m pytest --version; pytest --version; python3 -m pip --version; \
@@ -148,8 +142,7 @@ ENV NODE_ENV=production \
     PORT=8080 \
     AF_API_HOST=0.0.0.0 \
     AF_AUTH_PROVIDER=token \
-    AF_AGENT_ENGINE=cli \
-    AF_AGENT_CLI=antigravity \
+    AF_TITLE_MODEL=off \
     AF_SANDBOX_PROVIDER=process \
     AF_WEB_DIR=apps/web/dist \
     AF_DATA_DIR=/tmp/agent-factory \

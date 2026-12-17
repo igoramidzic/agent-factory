@@ -12,11 +12,6 @@ export interface ExecOptions {
   timeoutMs?: number;
   stdin?: string | Uint8Array;
   signal?: AbortSignal;
-  /**
-   * Called with output as the command produces it, for commands worth watching
-   * live (an agent CLI's event stream). The result still carries all of it.
-   */
-  onOutput?: (chunk: string, stream: "stdout" | "stderr") => void;
 }
 
 export interface ExecResult {

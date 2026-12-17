@@ -1,18 +1,17 @@
 # Running on one machine: the local profile
 
-`AF_PROFILE=local` runs the whole factory on one laptop with no cloud service: tasks run in Podman (or Docker) containers on this machine, an agent CLI inside the container does the coding, and the result is a branch pushed with your own git credentials. There is no sign-in.
+`AF_PROFILE=local` runs [Pi](pi-sdk.md) in the worker on your laptop. Tasks use local Podman or Docker containers. The worker needs access to a configured model and can push a branch with your own git credentials. There is no local sign-in.
 
 It is the same code as the deployed factory. A profile is only a set of defaults (`PROFILES` in `packages/core/src/config.ts`), and every setting can still be set on its own:
 
 | Setting                        | `cloud` (default, what is deployed) | `local`                                             |
 | ------------------------------ | ----------------------------------- | --------------------------------------------------- |
 | `AF_AUTH_PROVIDER`             | `token`: API tokens, GitLab sign-in | `local`: no sign-in, you are the one user           |
-| `AF_AGENT_ENGINE`              | `api`: the model loop in the worker | `cli`: an agent CLI inside each sandbox             |
 | `AF_SANDBOX_RUNTIME`           | `docker`                            | `podman`                                            |
-| `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest` (has the CLI)        |
+| `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest`                      |
 | `scmProvider` (in the catalog) | `gitlab`: opens merge requests      | `git` in the local catalog example: pushes a branch |
 
-Switching is one line in `.env`, `AF_PROFILE=local` or `AF_PROFILE=cloud`, plus the credentials that profile needs. The pieces also mix: an agent CLI with GitLab merge requests is `AF_PROFILE=local` with `scmProvider: gitlab` in the catalog and a `GITLAB_TOKEN`; one catalog can have TLAs on `gitlab` and TLAs on `git` at the same time.
+Both profiles accept the same model settings. To open GitLab merge requests locally, use `scmProvider: gitlab` in the catalog and configure `GITLAB_TOKEN`. One catalog can include teams on plain git and on GitLab.
 
 ## Quick start
 
@@ -20,6 +19,8 @@ You need Node.js 24, pnpm (`corepack enable`), git, and Podman. Docker is not ne
 
 ```sh
 pnpm install
+# For a new checkout, create .env and configure worker model access first.
+test -f .env || cp .env.local.example .env
 pnpm dev
 ```
 
@@ -28,22 +29,12 @@ pnpm dev
 1. Creates `.env` and `config/factory.yaml` from the local examples (`.env.local.example`, `config/factory.local.example.yaml`), if they are not there.
 2. Checks the container runtime: Podman. (It does not fall back to Docker; only `AF_SANDBOX_RUNTIME=docker` selects it.)
 3. Starts PostgreSQL in a container (`af-postgres`), unless `DATABASE_URL` already answers.
-4. Builds the sandbox image (`agent-factory-sandbox:latest`) with the Antigravity CLI in it, the first time.
+4. Builds the sandbox image (`agent-factory-sandbox:latest`) on first use.
 5. Starts the API, the worker and the web app, and opens the web app in your browser.
 
 Ctrl-C stops the three programs; tasks in flight go back in the queue and carry on at the next start. `pnpm dev:stop` also stops PostgreSQL (its data is kept) and removes any sandbox container left behind.
 
-Then two things need your input, both in files `pnpm dev` created:
-
-**1. Give the agent its credentials** in `.env`. For Claude, follow [Claude with Podman](#claude-with-podman). For Antigravity with a Gemini API key:
-
-```sh
-AF_AGENT_ENV=GEMINI_API_KEY
-GEMINI_API_KEY=...
-AF_SANDBOX_FILES=config/agy-settings.gemini.json:/root/.gemini/antigravity-cli/settings.json
-```
-
-For Google Cloud credentials, another agent, or a different model, see [The agent](#the-agent).
+**1. Configure the worker model** in `.env` before starting the worker. Use the [Vertex example](pi-sdk.md#configure-the-worker) with an approved identity and location, or see [Claude with Podman](#claude-with-podman) for the Anthropic provider. The default Vertex provider requires `GOOGLE_VERTEX_PROJECT`.
 
 **2. List your repositories** in `config/factory.yaml`:
 
@@ -74,51 +65,17 @@ On **Tasks**, type a request, choose a repository and press Enter. Shift+Enter a
 - **Containers** lists local sandboxes. Click a container’s status here or on its task to see the full name, image, resource usage and task logs. **Kill** removes the container and cancels its task.
 - Open the profile menu to change **Notifications** or **Theme**.
 - **Talking to a task.** The box at the bottom of a task's page sends it a message:
-  - While it is working, the message **steers** it. The agent is stopped in the middle of its step, given your message, and carries on in the same conversation and the same container.
+  - While it is working, the message **steers** it. The author receives it between steps and continues in the same conversation.
   - After cancellation, choose **Resume task** to send “Continue where you left off.” Or type new instructions and choose **Send and resume**. The box is disabled while the worker stops.
-  - A **follow-up** after completion, failure or cancellation starts a new turn in the same conversation. A new container can use saved work or the branch already pushed. Changes made since the last checkpoint may be lost. The agent gets the earlier requests and outcomes. The agent CLI's own memory ends with its container. With `AF_AGENT_ENGINE=api` the full conversation is kept.
+  - A **follow-up** after completion, failure or cancellation starts a new turn in the same conversation. A new container can use saved work or the branch already pushed. Changes made since the last checkpoint may be lost. The worker saves the conversation. [Pi](pi-sdk.md) summarizes older exchanges as it grows.
 
 The same is available from a terminal (`pnpm af`, see [CLI](../README.md#cli-reference)) and over MCP.
 
 ## The agent
 
-With `AF_AGENT_ENGINE=cli` (the default) the agent is a command-line program inside the container. The factory writes it a brief (the task, the rules, how to hand in the result), runs it in the repository, shows its output in the task's history as it arrives, and reads the result it leaves in a file. The reviewer is the same program, started fresh with a different brief.
+The author can read, write, edit and run commands through sandbox tools. The independent reviewer can read files and sees the verification results. Only the pipeline can publish. The local API leaves title generation to the author unless you set `AF_TITLE_MODEL`.
 
-### Antigravity (`AF_AGENT_CLI=antigravity`, the default)
-
-The sandbox image installs `agy` with Google's installer. The factory runs it as:
-
-```sh
-agy -p "<brief>" --dangerously-skip-permissions --output-format stream-json [--model <AF_AGENT_MODEL>]
-```
-
-and continues a conversation with `--conversation <id>`. Permission prompts are skipped because nobody is there to answer them; the container is the boundary.
-
-Credentials, one of:
-
-| How                      | `.env`                                                                                                                                                                                                                                                                                             |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gemini API key           | `AF_AGENT_ENV=GEMINI_API_KEY`, `GEMINI_API_KEY=...`, and `AF_SANDBOX_FILES=config/agy-settings.gemini.json:/root/.gemini/antigravity-cli/settings.json` (the CLI uses the key only with `"modelProvider": "gemini"` in its settings)                                                               |
-| Google Cloud credentials | Run `gcloud auth application-default login` once, then `AF_AGENT_ENV=AGY_ADC_AUTH=true,GOOGLE_CLOUD_QUOTA_PROJECT=<project>,GOOGLE_CLOUD_LOCATION=<region>` and `AF_SANDBOX_FILES=~/.config/gcloud/application_default_credentials.json:/root/.config/gcloud/application_default_credentials.json` |
-
-Or sign in yourself, with no key at all: set `AF_SANDBOX_VOLUMES=agent-factory-agent-home:/root/.gemini` and run `pnpm agent:login` once. It starts `agy` in a container with that volume; sign in when it asks, then quit. The sign-in stays in the volume on this machine and every task's container mounts it. Repository code a task runs can read it there, as it can with the other two.
-
-`AF_AGENT_ENV` is a comma-separated list: `NAME` copies the value from `.env` or your shell, `NAME=value` sets one. These variables go to the agent's own command and to nothing else in the container. `AF_SANDBOX_FILES` copies files from this machine into each new container (`host-path:/container/path`, comma-separated).
-
-`AF_AGENT_MODEL` and `AF_AGENT_REVIEWER_MODEL` choose the model (`agy models` lists them); a TLA's `authorModel` and `reviewerModel` in the catalog override them. Empty means the CLI's own default.
-
-If `agy` prints nothing when run this way on your machine, set `AF_AGENT_PTY=true` to give it a pseudo-terminal. What has and has not been run is at the end of this page.
-
-### Another agent
-
-Any other CLI that can run without a person works with `AF_AGENT_CLI=custom`:
-
-```sh
-AF_AGENT_COMMAND=my-agent --prompt-file "$AF_PROMPT_FILE" --yes
-AF_AGENT_INSTALL=<how to install it in the image>
-```
-
-The command runs in the repository. It gets `AF_PROMPT_FILE` (the brief), `AF_RESULT_FILE` (where the brief tells it to write its result), `AF_ROLE` (`author` or `reviewer`) and `AF_MODEL`. Optional: `AF_AGENT_RESUME_COMMAND` to continue conversation `$AF_SESSION`, and `AF_AGENT_OUTPUT` (`antigravity` or `text`) for how to read what it prints. Without a resume command, a steered or nudged agent starts a new conversation and is told to look at the working tree.
+Upgrading an older checkout requires removing retired settings, rebuilding the task image with `pnpm sandbox:build` and moving model access to the worker. See [migration](pi-sdk.md#migration). Repository image declarations now apply locally. Pin a trusted `sandboxImage` in the catalog where the repository must use a specific image.
 
 ### Claude with Podman
 
@@ -128,14 +85,13 @@ For the Anthropic API, set these values in `.env` before running `pnpm dev`. Sup
 
 ```dotenv
 AF_PROFILE=local
-AF_AGENT_ENGINE=api
 AF_SANDBOX_RUNTIME=podman
 AF_SANDBOX_IMAGE=docker.io/library/node:24-bookworm
 AF_AUTHOR_MODEL=anthropic:claude-opus-5-5
 AF_REVIEWER_MODEL=anthropic:claude-opus-5-5
 ```
 
-The worker calls Claude directly. Podman runs the repository commands, so the image needs the project's tools and no agent CLI. Keep the API key out of `AF_SANDBOX_ENV` and `AF_AGENT_ENV`.
+Keep the API key out of `AF_SANDBOX_ENV` and sandbox files.
 
 Choose a model available to your account for each role. An explicit prefix selects the provider even when `AF_MODEL_PROVIDER` defaults to Vertex. Check for `authorModel` and `reviewerModel` overrides in your catalog. You can also use `google:` or `vertex:` for Gemini with the corresponding credentials.
 
@@ -180,17 +136,17 @@ No token allowed? Stay on `scmProvider: git` and set `AF_SCM_GIT_PUSH_OPTIONS=me
 
 Everything the laptop has to reach, and the setting for when it cannot:
 
-| What                                 | Reached by                   | When it is blocked                                                                                                                                                                                                      |
-| ------------------------------------ | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Base image `node:24-bookworm`        | the image build              | `AF_SANDBOX_BASE_IMAGE=<your registry>/node:24-bookworm` (any Debian or Ubuntu based image)                                                                                                                             |
-| `postgres:16-alpine`                 | `pnpm dev`                   | `AF_POSTGRES_IMAGE=<your registry>/postgres:16`, or point `DATABASE_URL` at a PostgreSQL you already have                                                                                                               |
-| Debian packages, the `agy` installer | the image build              | Proxy variables in your shell (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are passed to the build. `AF_SANDBOX_BUILD_NETWORK=host` if the proxy listens on this machine. `AF_AGENT_INSTALL` replaces the install command. |
-| A TLS-inspecting proxy               | the build and every sandbox  | Put the organisation's root certificates (`*.crt`, PEM) in `deploy/sandbox/certs/` and rebuild. They are trusted by the system, Node and git.                                                                           |
-| The model API                        | the agent, in the container  | `AF_SANDBOX_ENV=HTTPS_PROXY,HTTP_PROXY,NO_PROXY` gives every sandbox the proxy; `AF_SANDBOX_NETWORK=host` if it listens on this machine                                                                                 |
-| Package registries                   | the repository's setup steps | The same `AF_SANDBOX_ENV`; registry settings (`.npmrc` and the like) with `AF_SANDBOX_FILES`                                                                                                                            |
-| Your git remote                      | the worker, on the host      | Nothing to set: it is your own `git`                                                                                                                                                                                    |
+| What                          | Reached by                  | When it is blocked                                                                                                                                                     |
+| ----------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Base image `node:24-bookworm` | the image build             | `AF_SANDBOX_BASE_IMAGE=<your registry>/node:24-bookworm` (any Debian or Ubuntu based image)                                                                            |
+| `postgres:16-alpine`          | `pnpm dev`                  | `AF_POSTGRES_IMAGE=<your registry>/postgres:16`, or point `DATABASE_URL` at a PostgreSQL you already have                                                              |
+| Debian packages               | the image build             | Proxy variables in your shell (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are passed to the build. `AF_SANDBOX_BUILD_NETWORK=host` if the proxy listens on this machine. |
+| A TLS-inspecting proxy        | the build and every sandbox | Put the organisation's root certificates (`*.crt`, PEM) in `deploy/sandbox/certs/` and rebuild. They are trusted by the system, Node and git.                          |
+| The model API                 | the worker on the host      | Configure the approved provider, certificates and network route on the worker.                                                                                         |
+| Package registries            | setup and checks            | `AF_SANDBOX_ENV=HTTPS_PROXY,HTTP_PROXY,NO_PROXY` for a proxy and `AF_SANDBOX_FILES` for non-secret settings.                                                           |
+| Your git remote               | the worker, on the host     | Nothing to set: it is your own `git`                                                                                                                                   |
 
-The default CLI sandbox includes Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads missing toolchains from `go.dev`, `sh.rustup.rs` and `static.rust-lang.org`.
+The default local sandbox includes Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads missing toolchains from `go.dev`, `sh.rustup.rs` and `static.rust-lang.org`.
 
 `pnpm sandbox:build` rebuilds the image after any of these change. If the build fails, the web app still starts and says why tasks cannot run.
 
@@ -198,12 +154,5 @@ This was developed and run on Linux with Docker; the code paths for Podman are t
 
 ## What differs from the cloud profile
 
-- **The agent's credentials are in the container.** With the model loop (`AF_AGENT_ENGINE=api`) the model key stays in the worker. An agent CLI has to hold its own key where it runs. It is passed to the agent's own command, not to the repository's setup or checks, but the agent runs with permission prompts off and can read its own environment. Use a key scoped to this purpose. The push credential still never enters a container.
 - **No sign-in.** The API refuses to start with local auth on anything but a loopback address. Any program on this machine that can reach `127.0.0.1:8080` can submit tasks as you. Requests from web pages elsewhere are refused: the API answers only when addressed as `localhost` or `127.0.0.1`, and only to pages served from this machine.
-- **Follow-ups get a summary, not the transcript.** The agent CLI's own conversation is gone with its container, so a follow-up is told what was asked and what was done in the earlier turns. Steering a running task keeps the conversation.
-- **The repository does not choose its environment.** The agent is part of the image, so every task runs in `AF_SANDBOX_IMAGE` (or a `sandboxImage` from the catalog that also has the agent). A repository's `.agent-factory.yml` image, Dockerfile, dev container and version files are not used; its `setup` and `verify` commands are. See [environments.md](environments.md).
 - **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: gitlab`).
-
-## What has been run
-
-The complete pipeline was run through `pnpm dev` with Docker and a local git remote: submit, steer mid-run, failed checks sent back for a fix, review, branch pushed, follow-up, Kill from the web app, Ctrl-C shutdown. The agent in that run was a scripted stand-in that prints the same event stream as `agy`. The real `agy` (1.5.29) was installed in the image and run through the pipeline up to the point where Google refused a made-up key. Not yet run: a task with real agent credentials, and `pnpm dev` against Podman, macOS or Windows (on Windows, WSL 2 is the route most likely to work unchanged).

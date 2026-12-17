@@ -18,7 +18,7 @@ import type {
   LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
-import { isInboxMessage, isNudge } from "../agent/loop";
+import { isInboxMessage, SUBMIT_REMINDER } from "../agent/loop";
 import type {
   InputAnswer,
   InputKind,
@@ -102,11 +102,9 @@ class LocalSandbox implements Sandbox {
       options.signal?.addEventListener("abort", onAbort, { once: true });
       child.stdout.on("data", (chunk: Buffer) => {
         stdout += chunk.toString();
-        options.onOutput?.(chunk.toString(), "stdout");
       });
       child.stderr.on("data", (chunk: Buffer) => {
         stderr += chunk.toString();
-        options.onOutput?.(chunk.toString(), "stderr");
       });
       child.on("error", reject);
       child.on("close", (code) => {
@@ -651,7 +649,9 @@ export class ScriptedModel implements ModelRegistry {
 function textOf(message: ScriptedRequest["messages"][number]): string[] {
   if (message.role !== "user") return [];
   return message.content.flatMap((part) =>
-    part.type === "text" && !isNudge(part.text) && !isInboxMessage(part.text) ? [part.text] : [],
+    part.type === "text" && !part.text.startsWith(SUBMIT_REMINDER) && !isInboxMessage(part.text)
+      ? [part.text]
+      : [],
   );
 }
 

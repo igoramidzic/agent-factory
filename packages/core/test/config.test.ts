@@ -7,7 +7,6 @@ describe("profiles", () => {
     expect(env).toMatchObject({
       AF_PROFILE: "cloud",
       AF_AUTH_PROVIDER: "token",
-      AF_AGENT_ENGINE: "api",
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "docker",
       AF_SANDBOX_IMAGE: "node:24-bookworm",
@@ -15,11 +14,11 @@ describe("profiles", () => {
     expect(PROFILES.cloud).toEqual({});
   });
 
-  it("the local profile runs an agent CLI in Podman with no sign-in", () => {
+  it("the local profile uses Podman with no sign-in", () => {
     expect(loadEnv({ AF_PROFILE: "local" })).toMatchObject({
       AF_PROFILE: "local",
       AF_AUTH_PROVIDER: "local",
-      AF_AGENT_ENGINE: "cli",
+      AF_TITLE_MODEL: "off",
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "podman",
       AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
@@ -41,16 +40,25 @@ describe("profiles", () => {
     const env = loadEnv({
       AF_PROFILE: "local",
       AF_SANDBOX_RUNTIME: "docker",
-      AF_AGENT_ENGINE: "api",
+      AF_TITLE_MODEL: "vertex:fast",
     });
+    expect(env.AF_TITLE_MODEL).toBe("vertex:fast");
     expect(env.AF_SANDBOX_RUNTIME).toBe("docker");
-    expect(env.AF_AGENT_ENGINE).toBe("api");
     expect(env.AF_AUTH_PROVIDER).toBe("local");
   });
 
   it("an empty variable counts as unset", () => {
     expect(loadEnv({ AF_PROFILE: "", AF_AUTH_PROVIDER: "" }).AF_AUTH_PROVIDER).toBe("token");
     expect(loadEnv({ AF_PROFILE: "local", AF_AUTH_PROVIDER: "" }).AF_AUTH_PROVIDER).toBe("local");
+  });
+
+  it("rejects retired settings without printing their contents or changing providers silently", () => {
+    for (const AF_PROFILE of ["cloud", "local"]) {
+      expect(() => loadEnv({ AF_PROFILE, AF_AGENT_ENV: "TOKEN=secret" })).toThrow(
+        /^Remove retired AF_AGENT_.*docs\/pi-sdk\.md\.$/,
+      );
+      expect(() => loadEnv({ AF_PROFILE, AF_AGENT_ENGINE: "cli" })).toThrow(/retired/);
+    }
   });
 
   it("refuses a profile it does not know", () => {
