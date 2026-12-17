@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronRightIcon, RotateCcwIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, RotateCcwIcon, ZapIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -127,11 +127,19 @@ function ModelSlider({
         side="top"
         collisionPadding={10}
         ref={content}
-        className="w-72 max-w-[calc(100vw-1.25rem)] gap-1 p-1.5"
+        onOpenAutoFocus={(event) => {
+          // Start on the slider, so the arrow keys move it straight away.
+          const slider = content.current?.querySelector<HTMLElement>("[role=slider]");
+          if (slider) {
+            event.preventDefault();
+            slider.focus();
+          }
+        }}
+        className="w-80 max-w-[calc(100vw-1.25rem)] gap-2 rounded-[16px] p-3 shadow-lg"
       >
         {listing ? (
           <div role="listbox" aria-label="Select model" className="flex flex-col">
-            <p className="px-2 py-1.5 text-muted-foreground">Select model</p>
+            <p className="px-2 py-1.5 text-sm text-muted-foreground">Select model</p>
             <ListOption
               selected={!value.pinned}
               onSelect={() => {
@@ -156,25 +164,26 @@ function ModelSlider({
           </div>
         ) : (
           <>
-            <div className="relative flex items-center">
+            <div className="relative flex min-h-12 items-center">
+              <ZapIcon aria-hidden className="absolute left-1 size-4 text-muted-foreground" />
               <button
                 type="button"
                 aria-label="Choose a model"
                 onClick={() => setListing(true)}
-                className="flex min-w-0 flex-1 flex-col items-center px-8 py-1.5 outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring"
+                className="mx-8 flex min-w-0 flex-1 flex-col items-center rounded-[10px] px-2 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-info/40"
               >
                 {value.pinned ? (
-                  <span className="flex max-w-full items-center gap-1 text-sm">
-                    <span className="truncate">{name(value.model)}</span>
+                  <span className="flex max-w-full items-center gap-1 text-base">
+                    <span className="truncate font-medium">{name(value.model)}</span>
                     <span className="shrink-0 text-muted-foreground">{effort}</span>
-                    <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
                   </span>
                 ) : (
                   <>
-                    <span className="text-sm font-medium">{effort}</span>
-                    <span className="flex max-w-full items-center gap-0.5 text-muted-foreground">
+                    <span className="text-base font-semibold text-info">{effort}</span>
+                    <span className="flex max-w-full items-center gap-0.5 text-sm text-muted-foreground">
                       <span className="truncate">{name(value.model)}</span>
-                      <ChevronRightIcon className="size-3.5 shrink-0" />
+                      <ChevronRightIcon className="size-4 shrink-0" />
                     </span>
                   </>
                 )}
@@ -186,7 +195,7 @@ function ModelSlider({
                   size="icon-sm"
                   aria-label="Reset to default"
                   title="Reset to default"
-                  className="absolute right-0"
+                  className="absolute right-0 rounded-full text-muted-foreground"
                   onClick={() => {
                     onChange(fallback);
                     // The button goes away at the default, so keep focus in the popover.
@@ -197,7 +206,7 @@ function ModelSlider({
                 </Button>
               )}
             </div>
-            <div className="px-2 pb-1.5">
+            <div className="px-1 pb-1">
               <Slider
                 label={value.pinned ? "Thinking" : "Model and thinking"}
                 min={0}
@@ -242,7 +251,7 @@ function ListOption({
       aria-selected={selected}
       title={title}
       onClick={onSelect}
-      className="flex items-center gap-2 px-2 py-1.5 text-left outline-none hover:bg-muted focus-visible:bg-muted"
+      className="flex items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="wrap-anywhere">{label}</span>
