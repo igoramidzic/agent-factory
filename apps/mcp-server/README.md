@@ -11,17 +11,17 @@ Copy the command and run it in Bash or Zsh. On a shared factory, create a named 
 With local auth, the command for the default API is shorter. Use the port shown in the dialog.
 
 ```sh
-agy mcp add --type http agent-factory http://127.0.0.1:8080/v1/mcp
+agy mcp add --type http codi-boxes http://127.0.0.1:8080/v1/mcp
 ```
 
 ### JSON snippet
 
-On the **mcp_config.json** tab, copy the snippet into `~/.gemini/config/mcp_config.json`. If the file already contains `mcpServers`, merge only the `agent-factory` entry to preserve the others. On a shared factory, **Copy JSON with token** includes the token you just created. The preview keeps it hidden. Keep the file private and out of source control.
+On the **mcp_config.json** tab, copy the snippet into `~/.gemini/config/mcp_config.json`. If the file already contains `mcpServers`, merge only the `codi-boxes` entry to preserve the others. On a shared factory, **Copy JSON with token** includes the token you just created. The preview keeps it hidden. Keep the file private and out of source control.
 
 ```json
 {
   "mcpServers": {
-    "agent-factory": {
+    "codi-boxes": {
       "serverUrl": "https://factory.example.com/v1/mcp",
       "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
     }
@@ -67,7 +67,7 @@ The stdio server provides the same four tools plus events, waiting, replies, fol
 ```json
 {
   "mcpServers": {
-    "agent-factory": {
+    "codi-boxes": {
       "command": "pnpm",
       "args": ["--silent", "--dir", "/path/to/agent-factory", "--filter", "@af/mcp-server", "start"]
     }

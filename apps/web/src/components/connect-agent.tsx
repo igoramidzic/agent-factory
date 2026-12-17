@@ -185,7 +185,7 @@ export function ConnectAgent({
   // Keep the one-time credential out of caches. Closing the dialog forgets it.
   const [issued, setIssued] = useState<IssuedMcpToken>();
   const url = window.location.origin + API_BASE_URL + API_PREFIX + ROUTES.mcp;
-  const target = "agent-factory '" + url.replaceAll("'", "'\\''") + "'";
+  const target = "codi-boxes '" + url.replaceAll("'", "'\\''") + "'";
   const header = signOut ? ' --header "Authorization: Bearer $AF_MCP_TOKEN"' : "";
   const command = "agy mcp add --type http" + header + " " + target;
   const setup = signOut
@@ -195,7 +195,7 @@ export function ConnectAgent({
     JSON.stringify(
       {
         mcpServers: {
-          "agent-factory": {
+          "codi-boxes": {
             serverUrl: url,
             ...(signOut && { headers: { Authorization: `Bearer ${token}` } }),
           },
@@ -245,7 +245,7 @@ export function ConnectAgent({
           <TabsContent value="json" className="space-y-2">
             <p>
               Add this to <code className="wrap-anywhere">~/.gemini/config/mcp_config.json</code>.
-              If you already have <code>mcpServers</code>, merge only the <code>agent-factory</code>{" "}
+              If you already have <code>mcpServers</code>, merge only the <code>codi-boxes</code>{" "}
               entry.
             </p>
             <pre className={codeClass}>{config()}</pre>

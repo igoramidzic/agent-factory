@@ -18,12 +18,12 @@ it("offers the Antigravity command and JSON without credentials on a local facto
   ]);
   await user.click(screen.getByRole("button", { name: "Copy command" }));
   expect(await navigator.clipboard.readText()).toBe(
-    `agy mcp add --type http agent-factory '${location.origin}/v1/mcp'`,
+    `agy mcp add --type http codi-boxes '${location.origin}/v1/mcp'`,
   );
   await user.click(screen.getByRole("tab", { name: "mcp_config.json" }));
   await user.click(screen.getByRole("button", { name: "Copy JSON" }));
   expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
-    mcpServers: { "agent-factory": { serverUrl: location.origin + "/v1/mcp" } },
+    mcpServers: { "codi-boxes": { serverUrl: location.origin + "/v1/mcp" } },
   });
   expect(screen.queryByText("Create token")).toBeNull();
 });
@@ -66,7 +66,7 @@ it("shows a secret only at creation, keeps it out of commands, and revokes by ID
   await user.click(screen.getByRole("button", { name: "Copy command" }));
   const command = await navigator.clipboard.readText();
   expect(command).toContain(
-    'agy mcp add --type http --header "Authorization: Bearer $AF_MCP_TOKEN" agent-factory',
+    'agy mcp add --type http --header "Authorization: Bearer $AF_MCP_TOKEN" codi-boxes',
   );
   expect(command).not.toContain("afm_example");
   await user.click(screen.getByRole("tab", { name: "mcp_config.json" }));
@@ -74,7 +74,7 @@ it("shows a secret only at creation, keeps it out of commands, and revokes by ID
   await user.click(screen.getByRole("button", { name: "Copy JSON with token" }));
   expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
     mcpServers: {
-      "agent-factory": {
+      "codi-boxes": {
         serverUrl: location.origin + "/v1/mcp",
         headers: { Authorization: "Bearer afm_example" },
       },

@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { createServer } from "./server";
 
 // stdout carries JSON-RPC frames; anything else written there corrupts the protocol.
-const log = (message: string) => process.stderr.write(`agent-factory-mcp: ${message}\n`);
+const log = (message: string) => process.stderr.write(`codi-boxes-mcp: ${message}\n`);
 
 async function main(): Promise<void> {
   const credentials = await resolveConnection();

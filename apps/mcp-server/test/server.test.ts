@@ -15,6 +15,7 @@ describe("MCP wiring", () => {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const mcp = new Client({ name: "test", version: "0" });
     await Promise.all([server.connect(serverSide), mcp.connect(clientSide)]);
+    expect(mcp.getServerVersion()?.name).toBe("codi-boxes");
 
     const { tools } = await mcp.listTools();
     expect(tools.map((t) => t.name)).toContain("wait_for_task");

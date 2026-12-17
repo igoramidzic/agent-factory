@@ -58,7 +58,7 @@ export const entry: ChangelogNote = {
   title: "Start tasks from your own agent",
   summary: "Connect Antigravity or another MCP client and hand work over without leaving it.",
   points: [
-    "Ask it to start a task or tell you which ones are running.",
+    "Look for codi-boxes in your MCP client. Ask it to start a task or list running tasks.",
     "Name a GitLab project by its path. If you can access it, it’s connected for you.",
     "Tasks started this way are labelled MCP in your list.",
   ],

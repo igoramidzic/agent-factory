@@ -7,7 +7,7 @@ export function createServer(client: AgentFactoryClient): McpServer {
 }
 
 export function serverWithTools(tools: Tool[]): McpServer {
-  const server = new McpServer({ name: "agent-factory", version: "0.1.0" });
+  const server = new McpServer({ name: "codi-boxes", version: "0.1.0" });
   for (const tool of tools) {
     server.registerTool(
       tool.name,
