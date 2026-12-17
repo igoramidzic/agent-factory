@@ -91,6 +91,8 @@ scripts/debug-runners.sh all > runners-debug.txt
 
 Secrets are not printed: a setting named like a token, key or password shows only `(set)`.
 
+**A runner exits successfully without a worker log.** If the execution reports only task start, completion and exit code 0, compare its image digest with the service's and check the [runner command](#settings). A placeholder image can exit successfully without ever asking for work. If a previously working job changed, look for `DeleteJob` followed by `CreateJob` in the Cloud Run audit logs. A recreated job takes its image from the creation configuration. A manual edit to the old job is lost. Make sure the creation path selects the deployed service image even when no application deployment follows.
+
 **Runners that keep ending with "Found nothing to do".** The dispatcher starts a runner for each queued task, and another when the task is still queued `AF_RUNNER_START_SECONDS` (180) later. A steady beat at that interval means a task that stays queued but that no runner takes. In order:
 
 1. `who`: every execution should come from the service's own account. Anything else is a second dispatcher, with its own database: stop that one.
