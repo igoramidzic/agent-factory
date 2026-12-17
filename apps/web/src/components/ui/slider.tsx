@@ -15,7 +15,7 @@ const KEY_STEPS: Record<string, number> = {
 };
 
 /**
- * A thick slider over the whole steps 0 to `max`, with a dot at each. The thumb
+ * A thick, square-cornered slider over the whole steps 0 to `max`, with a dot at each. The thumb
  * follows the pointer freely while dragging and snaps to the nearest step on
  * release. The value changes as soon as the nearest step does.
  */
@@ -92,7 +92,7 @@ function Slider({
         className,
       )}
     >
-      <SliderPrimitive.Track className="relative h-8 grow overflow-hidden rounded-full bg-muted ring-1 ring-foreground/10">
+      <SliderPrimitive.Track className="relative h-8 grow overflow-hidden bg-muted ring-1 ring-foreground/10">
         {/* Ends at the thumb's centre, which Radix keeps inside the track. */}
         <span
           className="absolute inset-y-0 left-0 bg-info group-data-animate/slider:transition-[width] group-data-animate/slider:duration-150"
@@ -110,7 +110,7 @@ function Slider({
               key={index}
               style={{ left: `${(index / max) * 100}%` }}
               className={cn(
-                "absolute size-1.5 -translate-x-1/2 rounded-full",
+                "absolute size-1.5 -translate-x-1/2",
                 index <= shown ? "bg-white/70" : "bg-muted-foreground/60",
               )}
             />
@@ -121,7 +121,7 @@ function Slider({
         aria-label={label}
         aria-valuetext={valueText}
         aria-valuenow={Math.round(shown)}
-        className="block size-9 cursor-grab rounded-full border border-foreground/10 bg-white shadow-md outline-none focus-visible:ring-3 focus-visible:ring-info/40 active:cursor-grabbing disabled:pointer-events-none"
+        className="block size-9 cursor-grab border border-foreground/25 bg-white shadow-md outline-none focus-visible:ring-3 focus-visible:ring-info/40 active:cursor-grabbing disabled:pointer-events-none"
       />
     </SliderPrimitive.Root>
   );
