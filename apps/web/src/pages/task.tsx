@@ -16,6 +16,7 @@ import { ChatComposer } from "@/components/chat-composer";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
+import { useWorkspaceExtension } from "@/hooks/use-workspace-extension";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { buildTimeline, stageTiming } from "@/lib/activity";
@@ -45,6 +46,7 @@ function TaskDetail({ id }: { id: string }) {
   }, [feed.events, pendingInput]);
   const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
 
+  useWorkspaceExtension(task.data);
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),

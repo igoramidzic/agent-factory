@@ -35,6 +35,8 @@ export interface Sandbox {
   /** Paths are absolute, or relative to `workdir`. */
   readFile(path: string): Promise<Uint8Array>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  /** Stop command groups before retaining a process workspace between turns. */
+  quiesce?(): void;
   /** Idempotent. */
   destroy(): Promise<void>;
 }

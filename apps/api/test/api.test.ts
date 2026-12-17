@@ -383,6 +383,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         expect(await status(person.reply(task.id, { choice: "1" }))).toBe(403);
         expect(await status(person.sendMessage(task.id, { text: "do it my way" }))).toBe(403);
         expect(await status(person.cancel(task.id))).toBe(403);
+        expect(await status(person.extendWorkspace(task.id, new Date().toISOString()))).toBe(403);
+        expect(await status(person.releaseWorkspace(task.id, new Date().toISOString()))).toBe(403);
         expect(await status(person.deleteTask(task.id))).toBe(403);
       }
       expect((await owner.cancel(task.id)).status).toBe("cancelled");
@@ -570,6 +572,46 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       details: {},
     });
     expect(await status(ada.sendMessage(task.id, { text: "and another" }))).toBe(409);
+  });
+
+  it("releases only the current idle checkout, preserving the task and follow-ups", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Reuse the workspace" });
+    await db.pool.query(
+      `UPDATE tasks SET status='running', locked_by='warm', warm_worker='warm',
+      lease_expires_at=now()+interval '1 minute' WHERE id=$1`,
+      [task.id],
+    );
+    await db.store.updateTask(task.id, { status: "completed" });
+    expect((await ada.getTask(task.id)).warmExpiresAt).toBeUndefined();
+    await db.store.pollWarmTask(task.id, "warm", 5000, 300000, true);
+    const deadline = (await ada.getTask(task.id)).warmExpiresAt!;
+    expect(Date.parse(deadline)).toBeGreaterThan(Date.now() + 290000);
+    await db.store.pollWarmTask(task.id, "warm", 5000, 299000, true);
+    expect((await ada.getTask(task.id)).warmExpiresAt).toBe(deadline);
+    expect(await status(eve.releaseWorkspace(task.id, deadline))).toBe(404);
+    expect(await status(eve.extendWorkspace(task.id, deadline))).toBe(404);
+    expect(await status(ada.extendWorkspace(task.id, deadline))).toBe(409); // too early
+    await ada.sendMessage(task.id, { text: "again" });
+    expect(await status(ada.releaseWorkspace(task.id, deadline))).toBe(409);
+    await db.store.grantWarmTask(task.id);
+    expect(await db.store.pollWarmTask(task.id, "warm", 5000, 295000, true)).toBe("claimed");
+    expect(await status(ada.releaseWorkspace(task.id, deadline))).toBe(409);
+    await db.store.updateTask(task.id, { status: "failed" });
+    await db.store.pollWarmTask(task.id, "warm", 5000, 12000, true);
+    const before = (await ada.getTask(task.id)).warmExpiresAt!;
+    const extended = await ada.extendWorkspace(task.id, before);
+    expect(Date.parse(extended.warmExpiresAt!)).toBe(Date.parse(before) + 60000);
+    expect(extended.canExtendWorkspace).toBe(true);
+    expect(await status(ada.extendWorkspace(task.id, before))).toBe(409);
+    const next = (await ada.getTask(task.id)).warmExpiresAt!;
+    expect(await status(ada.releaseWorkspace(task.id, deadline))).toBe(409);
+    const released = await ada.releaseWorkspace(task.id, next);
+    expect(released.status).toBe("failed");
+    expect(released.warmExpiresAt).toBeUndefined();
+    expect(await status(ada.extendWorkspace(task.id, next))).toBe(409);
+    expect(await db.store.pollWarmTask(task.id, "warm", 5000, 55000, true)).toBe("gone");
+    expect((await ada.sendMessage(task.id, { text: "try again" })).status).toBe("queued");
+    await ada.deleteTask(task.id);
   });
 
   it("cancels a waiting task and is idempotent about it", async () => {

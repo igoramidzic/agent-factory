@@ -107,6 +107,9 @@ export const taskSchema = z.object({
 export type TaskDto = z.infer<typeof taskSchema>;
 
 export const taskDetailSchema = taskSchema.extend({
+  /** Visible only while the runner has an idle checkout for this task. */
+  warmExpiresAt: z.iso.datetime().optional(),
+  canExtendWorkspace: z.boolean().optional(),
   /** The worker is stopping. Omitted when no cancellation is pending. */
   cancelling: z.boolean().optional(),
   /** The question the task is blocked on, when status is `awaiting_input`. */
@@ -233,6 +236,9 @@ export const replyRequestSchema = z
   });
 export type ReplyRequest = z.infer<typeof replyRequestSchema>;
 
+/** A stale extension or release must never affect a later turn. */
+export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
+
 /** A follow-up message on a task that has stopped. Starts a new turn. */
 export const sendMessageRequestSchema = z.object({
   text: z.string().trim().min(1).max(20_000),
@@ -322,6 +328,8 @@ const usageFields = {
 
 /** A machine that was started to work on a task: on Cloud Run, one execution of the job. */
 export const runnerSchema = z.object({
+  /** Only the live runner holding the idle checkout can release it. */
+  warmExpiresAt: z.iso.datetime().optional(),
   id: z.string(),
   /**
    * `starting`: asked for, not heard from yet. `running`. `ended`: it left by itself.
@@ -603,6 +611,8 @@ export const ROUTES = {
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
+  extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
+  releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
   authGitlab: "/auth/gitlab",
   authGitlabOAuth: "/auth/gitlab/oauth",

@@ -140,6 +140,10 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
     const resolvePath = (path: string): string => resolve(workdir, path);
     const pids = new Set<number>();
     running.set(id, pids);
+    const quiesce = () => {
+      for (const pid of pids) killGroup(pid);
+      pids.clear();
+    };
     let destroyed: Promise<void> | undefined;
 
     return {
@@ -194,7 +198,14 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
             timedOut: result.timedOut,
           };
         } finally {
-          if (pid !== undefined) pids.delete(pid);
+          // A command may leave a server behind after its shell exits.
+          if (pid !== undefined) {
+            try {
+              process.kill(-pid, 0);
+            } catch {
+              pids.delete(pid);
+            }
+          }
         }
       },
 
@@ -223,9 +234,10 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         }
       },
 
+      quiesce,
       destroy(): Promise<void> {
         destroyed ??= (async () => {
-          for (const pid of pids) killGroup(pid);
+          quiesce();
           running.delete(id);
           await rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
         })();

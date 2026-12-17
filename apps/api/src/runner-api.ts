@@ -56,6 +56,7 @@ const OWNERS_KEPT = 5000;
 /** Calls that must not happen twice when they are sent twice. The rest only read, or overwrite. */
 const ONCE: ReadonlySet<RunnerCall> = new Set([
   "claimNextTask",
+  "pollWarmTask",
   "updateTask",
   "appendEvent",
   "requestInput",
@@ -119,13 +120,14 @@ export function createRunnerCalls(
 
     // The calls that are not about a task the worker already holds.
     if (call === "claimNextTask") {
-      const task = await store.claimNextTask(workerId, as(call).leaseMs);
+      const task = await store.claimNextTask(workerId, as(call).leaseMs, as(call).warm);
       if (task) {
         remember(owners, task.id, { workerId, requesterId: task.requesterId }, OWNERS_KEPT);
       }
       return task;
     }
-    if (call === "holdsLease") return store.holdsLease(as(call).taskId, as(call).workerId);
+    if (call === "holdsLease")
+      return store.holdsLease(as(call).taskId, as(call).workerId, as(call).includeWarm);
     if (call === "heartbeat") {
       if (!taskId) throw new HttpError(400, "invalid_request", "This call needs a task.");
       // Says itself whether the worker still has the task.
@@ -148,6 +150,15 @@ export function createRunnerCalls(
       throw new HttpError(403, "forbidden", "A runner may ask only about its task's requester.");
     };
     switch (call) {
+      case "pollWarmTask":
+        return store.pollWarmTask(
+          own.taskId,
+          workerId,
+          as(call).leaseMs,
+          as(call).remainingMs,
+          as(call).workspaceReady,
+          as(call).runnerId,
+        );
       case "waitForCancel":
         return store.waitForCancel(
           own.taskId,

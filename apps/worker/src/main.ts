@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import {
   RUNNER_AUDIENCE,
+  WarmWorkspace,
   createMachineMonitor,
   createSecretBox,
   errorMessage,
@@ -80,6 +81,7 @@ if (database && env.AF_WORKER_MODE === "dispatch") {
     store: database.store,
     launch: createRunnerLauncher(env, (line) => log.info({}, line)),
     maxRunners: env.AF_RUNNER_MAX,
+    maxWarm: env.AF_RUNNER_MAX_WARM,
     maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
     startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
     log,
@@ -166,7 +168,12 @@ if (models) {
   }
 }
 
+const warmWorkspace =
+  once && sandboxes.id === "process" && env.AF_RUNNER_IDLE_SECONDS > 0
+    ? new WarmWorkspace()
+    : undefined;
 const deps: PipelineDeps = {
+  ...(warmWorkspace && { warmWorkspace }),
   store,
   scm: createScmRegistry(env),
   models,
@@ -221,7 +228,9 @@ async function depsFor(taskId: string): Promise<PipelineDeps> {
   return { ...deps, scm: entry.scm };
 }
 
+const runnerId = env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId;
 const worker = new Worker({
+  runnerId,
   store,
   run: async (taskId, signal) => runTask(await depsFor(taskId), taskId, { signal }),
   workerId,
@@ -229,12 +238,16 @@ const worker = new Worker({
   leaseMs: env.AF_WORKER_LEASE_SECONDS * 1000,
   maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
   log,
-  // A runner leaves when there is nothing left to do; its machine goes with it.
+  ...(warmWorkspace && {
+    idleMs: env.AF_RUNNER_IDLE_SECONDS * 1000,
+    pollMs: 1000,
+    workspaceReady: () => warmWorkspace.ready,
+  }),
   ...(once && { onIdle: () => void shutdown("queue empty") }),
 });
 
 // Sandboxes of workers that are gone (any worker, this one's predecessors
-// included) go once their task has no lease from them; unlabelled ones by age.
+// included) go once their task has no lease or warm reservation.
 const abandoned = abandonedWhenUnleased(store, 2 * 60_000);
 const sweep = async () => {
   try {
@@ -249,10 +262,10 @@ const sweeper = setInterval(() => void sweep(), 2 * 60_000);
 
 const reporter = once
   ? startReporter({
-      id: env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId,
+      id: runnerId,
       store,
       usage: createMachineMonitor(),
-      task: () => worker.currentTask,
+      task: () => worker.assignedTask,
       log,
     })
   : undefined;
@@ -288,6 +301,7 @@ const shutdown = async (signal: string) => {
   }, SHUTDOWN_DEADLINE_MS).unref();
   try {
     await worker.stop();
+    await warmWorkspace?.close();
     await reporter?.stop();
     await database?.close();
   } catch (error) {

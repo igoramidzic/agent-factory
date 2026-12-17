@@ -213,8 +213,8 @@ export class RemoteStore implements ReportingRunnerStore {
 
   // ---- The queue ------------------------------------------------------------
 
-  async claimNextTask(_workerId: string, leaseMs: number): Promise<Task | null> {
-    const task = (await this.call("claimNextTask", null, { leaseMs })) as Task | null;
+  async claimNextTask(_workerId: string, leaseMs: number, warm?: boolean): Promise<Task | null> {
+    const task = (await this.call("claimNextTask", null, { leaseMs, warm })) as Task | null;
     if (!task) return null;
     this.current = task.id;
     return reviveTask(task);
@@ -237,8 +237,24 @@ export class RemoteStore implements ReportingRunnerStore {
     return false;
   }
 
-  holdsLease(taskId: string, workerId: string): Promise<boolean> {
-    return this.call("holdsLease", null, { taskId, workerId }) as Promise<boolean>;
+  pollWarmTask(
+    taskId: string,
+    _workerId: string,
+    leaseMs: number,
+    remainingMs: number,
+    workspaceReady?: boolean,
+    runnerId?: string,
+  ) {
+    return this.call("pollWarmTask", taskId, {
+      leaseMs,
+      remainingMs,
+      workspaceReady,
+      runnerId,
+    }) as Promise<"idle" | "claimed" | "gone">;
+  }
+
+  holdsLease(taskId: string, workerId: string, includeWarm?: boolean): Promise<boolean> {
+    return this.call("holdsLease", null, { taskId, workerId, includeWarm }) as Promise<boolean>;
   }
 
   /** The service's own worker does this. */
@@ -246,7 +262,7 @@ export class RemoteStore implements ReportingRunnerStore {
     return Promise.resolve(0);
   }
 
-  /** New work is not announced over HTTP. The runner leaves when there is no work. */
+  /** HTTP runners poll for follow-ups during their idle window. */
   onTaskQueued(): Promise<() => Promise<void>> {
     return Promise.resolve(() => Promise.resolve());
   }

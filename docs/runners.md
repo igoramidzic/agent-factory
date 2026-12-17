@@ -5,13 +5,13 @@ In [the one-container deployment](cloud-run.md) the service that shows the web a
 With runners, the two are apart:
 
 - the **service** keeps the API, the web app and a **dispatcher**: a worker that runs no task. It can be small;
-- every task runs on a **runner**: the same image, started as a job with its own CPUs and memory, which takes work from the queue, does it and exits. Nothing is paid for a runner that is not running.
+- every task runs on a **runner**: the same image, started as a job with its own CPUs and memory, which takes work from the queue, does it and can wait briefly for a follow-up. Idle time is billed until the runner exits.
 
 ```
  browser ──► service (small, always on)            runner (2 CPUs, 4 GiB, one per task)
              ├─ API + web app                      └─ node scripts/start.mjs runner
              └─ worker, AF_WORKER_MODE=dispatch         claims the oldest queued task,
-                   │  sees a queued task                runs the pipeline, exits
+                   │  sees a queued task                runs the pipeline, waits briefly for follow-ups
                    └─ starts a job execution ─────────►
                               both use the same PostgreSQL database
 ```
@@ -28,25 +28,39 @@ With `AF_AGENT_ENGINE=api` on the service, the default is the team's author mode
 
 The queue is the `tasks` table, as before. Three things are new, and all of them are in `apps/worker`:
 
-| Setting                   | What the worker does                                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AF_WORKER_MODE=run`      | The default, and what there was before: it runs tasks itself for as long as it lives                                                        |
-| `AF_WORKER_MODE=dispatch` | It runs none. For each queued task it starts one runner (`AF_RUNNER`), and it recovers tasks whose runner died                              |
-| `AF_WORKER_MODE=once`     | It is a runner: one task at a time until the queue is empty on two looks in a row, then it exits. `node scripts/start.mjs runner` sets this |
+| Setting                   | What the worker does                                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AF_WORKER_MODE=run`      | The default, and what there was before: it runs tasks itself for as long as it lives                                |
+| `AF_WORKER_MODE=dispatch` | It runs none. For each queued task it starts one runner (`AF_RUNNER`), and it recovers tasks whose runner died      |
+| `AF_WORKER_MODE=once`     | It is a runner: works on one task at a time and can wait for a follow-up. `node scripts/start.mjs runner` sets this |
 
-A runner is not told which task is its own. It claims the oldest queued task, like any worker, so nothing has to be passed to it and the dispatcher needs no more than the right to run the job. One runner is started per queued task; one that finds the queue empty exits within a second.
+A new runner claims the oldest queued task without a warm reservation, so nothing has to be passed to it and the dispatcher needs no more than the right to run the job. One runner is started per unreserved queued task; one that finds the queue empty exits within a second.
 
 What the dispatcher takes care of:
 
-- **A limit.** At most `AF_RUNNER_MAX` runners at once (tasks running, plus runners started that have not claimed yet). The rest of the queue waits.
+- **A limit.** At most `AF_RUNNER_MAX` slots for running tasks, pending starts and granted follow-ups. The rest of the queue waits.
 - **A runner that never arrives.** A task still queued `AF_RUNNER_START_SECONDS` after its runner was started gets another, and the task's page says so, once.
-- **A task that comes back.** A task that waited for a person and was answered is queued again, and gets a new runner. The pipeline continues from its checkpoint, as it does after any restart.
+- **A task that comes back.** A task that waited for a person and was answered is queued again and can reuse its runner. The pipeline continues from its checkpoint, as it does after any restart.
 - **A runner that dies.** Its lease on the task runs out, the dispatcher puts the task back in the queue (up to `AF_WORKER_MAX_ATTEMPTS`), and a new runner takes it.
 - **A runner that cannot be started.** The error is written on the task, once ("Could not start a runner for this task"), with what to fix, and it is tried again every 30 s.
 
 Cancel wakes the worker through PostgreSQL. A runner using `AF_STORE_URL` keeps one authenticated `waitForCancel` call open while it works. The service answers on cancellation or after 25 seconds, and checks for a pending cancellation on each reconnect. Heartbeats still catch missed notifications. The worker interrupts the agent and sandbox commands, then confirms cancellation. A push or merge request already sent to source control cannot be recalled.
 
 A runner also checks the database before it takes a task. The service owns the schema and applies migrations when it starts; a runner never does. If the database lacks a migration the runner's code has, the runner takes nothing and exits with 1, saying which: its image is newer than the service's, or it looks at another database. If the database has one the runner does not know, the runner's image is older: it says so in its log and works on, as an older service would.
+
+## Warm follow-ups
+
+The Cloud Run image uses `AF_SANDBOX_PROVIDER=process`. After completion, failure, cancellation or a pause for input, a `once` runner stops command groups, releases the task lease and keeps its checkout for five minutes by default, subject to capacity. The window restarts after each turn. A runner that found no work exits promptly. Long-running workers and Docker or Podman sandboxes retain their existing behavior.
+
+A follow-up goes through the normal queue. The dispatcher grants a slot to the waiting runner, which polls once a second and takes a fresh lease on the same task. Each checkout is scoped to its task, requester, repository and image. The runner cleans the worktree, including ignored files, refreshes published branches, reruns setup and restores the saved work. A failed refresh falls back to a fresh clone. The task log records a successful reuse as **Warm workspace refreshed**.
+
+If the requester has the task page visible in the last 15 seconds, the browser requests one more minute. This covers reading and composing without sending draft text. Hidden tabs and other viewers cannot extend the window through the UI. The server allows three extensions per idle window across all tabs, for a maximum of eight minutes with the default settings.
+
+To release early, the requester can open **Containers**, choose the idle container and select **Release workspace**. The runner exits on its next poll. The task, pending question, saved checkpoint and draft stay available. The next follow-up uses a fresh runner.
+
+Idle runners consume no dispatch slots. The dispatcher keeps up to two, evicting older workspaces first when new jobs need room. A new job can start while an evicted runner is exiting. A reservation expires within ten seconds of a lost runner's last renewal. The dispatcher then starts a fresh runner on its next queue check.
+
+Set `AF_RUNNER_IDLE_SECONDS=0` on the **job** to disable retention. Set `AF_RUNNER_MAX_WARM` on the **dispatcher** to limit idle runners. The idle window counts toward the job timeout and the compute bill. At the example rates below a full five minutes costs about $0.013 per runner. Deploy the service with migrations through `0016_workspace_extensions` before updating the runner image.
 
 ## Without a shared database
 
@@ -68,7 +82,7 @@ The database still lives and dies with the service's container. A restart emptie
 
 ## Watching them
 
-With `AF_WORKER_MODE=dispatch`, the web app has a **Containers** page: how many runners are up and how many may be, how many tasks wait, and for each runner its task, what it is doing right now, its CPU and memory, and how long it has been up. Below are the last ones that ended, with the most memory each used, which is what to size the job by. "Stop" cancels the runner's task; the runner then exits by itself.
+With `AF_WORKER_MODE=dispatch`, the web app has a **Containers** page: how many runners are up and how many may be, how many tasks wait, and for each runner its task, what it is doing right now, its CPU and memory, and how long it has been up. Below are the last ones that ended, with the most memory each used, which is what to size the job by. "Stop" cancels the runner's task; the runner can then wait for a follow-up.
 
 A runner reports every 5 seconds (into the `runners` table), read from its container's own accounting (cgroups), or the machine's where there is none. One that has been silent for 45 seconds is shown as no longer responding. Nothing decides anything by these reports: the queue and its leases do. `GET /v1/runners` has the same figures.
 
@@ -117,6 +131,8 @@ Secrets are not printed: a setting named like a token, key or password shows onl
 | `AF_RUNNER_CLOUD_RUN_JOB`   |                              | The job: `projects/<project>/locations/<region>/jobs/<name>`                                                 |
 | `AF_RUNNER_CLOUD_RUN_API`   | `https://run.googleapis.com` | The Cloud Run Admin API, where the network reaches it at another address                                     |
 | `AF_RUNNER_MAX`             | `4`                          | Runners at once                                                                                              |
+| `AF_RUNNER_IDLE_SECONDS`    | `300`                        | On the job, seconds to wait after a turn. Zero disables retention.                                           |
+| `AF_RUNNER_MAX_WARM`        | `2`                          | On the dispatcher, maximum idle runners after making room for queued work.                                   |
 | `AF_RUNNER_START_SECONDS`   | `180`                        | How long a started runner is waited for                                                                      |
 | `AF_RUNNER_API`             | `false`                      | On the service: answer runners that have no database                                                         |
 | `AF_STORE_URL`              |                              | On the runner: the service's address, path prefix included. It then uses no database                         |

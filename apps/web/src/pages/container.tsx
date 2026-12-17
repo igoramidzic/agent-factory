@@ -1,3 +1,7 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { useSession } from "@/lib/session";
+import { applyTaskChange } from "@/lib/task-updates";
 import { ApiError } from "@af/client/browser";
 import type { RunnerDetailResponse, RunnerDto } from "@af/core/api-contract";
 import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from "lucide-react";
@@ -179,6 +183,24 @@ export function ContainerPage() {
 function Detail({ data }: { data: RunnerDetailResponse }) {
   const now = useNow();
   const { runner, samples, tasks, logsUrl } = data;
+  const { client } = useSession();
+  const cache = useQueryClient();
+  const release = useMutation({
+    mutationFn: ({ taskId, deadline }: { taskId: string; deadline: string }) =>
+      client.releaseWorkspace(taskId, deadline),
+    onSuccess: (task) => {
+      applyTaskChange(cache, { kind: "upsert", task });
+      toast.success("Workspace released. You can still follow up anytime.");
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+    onSettled: () => cache.invalidateQueries({ queryKey: ["runners"] }),
+  });
+  const idle =
+    runner.state === "running" && runner.warmExpiresAt && Date.parse(runner.warmExpiresAt) > now;
+  const reservation =
+    idle && runner.task?.mine && runner.warmExpiresAt
+      ? { taskId: runner.task.id, deadline: runner.warmExpiresAt }
+      : null;
   const up = isUp(runner);
   const start = new Date(runner.startedAt).getTime();
   const lastSeen = runner.endedAt ?? runner.seenAt;
@@ -198,20 +220,33 @@ function Detail({ data }: { data: RunnerDetailResponse }) {
           <>
             <span className="block font-mono break-all select-all">{runner.id}</span>
             <span className={cn(["lost", "missing"].includes(runner.state) && "text-negative")}>
-              {STATE[runner.state]} · started {formatClock(runner.startedAt)} (
+              {idle ? "Idle" : STATE[runner.state]} · started {formatClock(runner.startedAt)} (
               {formatAge(runner.startedAt, now)})
               {lastSeen && !up && <> · ended {formatClock(lastSeen)}</>}
             </span>
           </>
         }
         actions={
-          logsUrl && (
-            <Button variant="outline" size="sm" asChild>
-              <a href={logsUrl} target="_blank" rel="noreferrer">
-                Container logs <ExternalLinkIcon data-icon="inline-end" />
-              </a>
-            </Button>
-          )
+          <>
+            {reservation && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={release.isPending}
+                onClick={() => release.mutate(reservation)}
+              >
+                {release.isPending ? "Releasing…" : "Release workspace"}
+              </Button>
+            )}
+            {logsUrl && (
+              <Button variant="outline" size="sm" asChild>
+                <a href={logsUrl} target="_blank" rel="noreferrer">
+                  Container logs <ExternalLinkIcon data-icon="inline-end" />
+                </a>
+              </Button>
+            )}
+          </>
         }
       />
 

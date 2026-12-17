@@ -46,6 +46,10 @@ export interface TaskRow {
   result: TaskResult | null;
   error: string | null;
   cancel_requested: boolean;
+  warm_until: Date | null;
+  warm_expires_at: Date | null;
+  warm_extensions: number;
+  warm_runner_id: string | null;
   attempts: number;
   created_at: Date;
   updated_at: Date;
@@ -54,7 +58,18 @@ export interface TaskRow {
 }
 
 export function mapTask(row: TaskRow): Task {
+  const now = Date.now();
   return {
+    ...(row.status !== "running" &&
+      row.status !== "queued" &&
+      row.warm_until &&
+      row.warm_until.getTime() > now &&
+      row.warm_expires_at &&
+      row.warm_expires_at.getTime() > now && {
+        warmExpiresAt: row.warm_expires_at.toISOString(),
+        warmExtensions: row.warm_extensions,
+        ...(row.warm_runner_id && { warmRunnerId: row.warm_runner_id }),
+      }),
     id: row.id,
     requesterId: row.requester_id,
     tlaId: row.tla_id,

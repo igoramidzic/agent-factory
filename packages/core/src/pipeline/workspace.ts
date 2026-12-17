@@ -38,6 +38,71 @@ async function git(sandbox: Sandbox, command: string, what: string): Promise<str
   return result.stdout;
 }
 
+/** A single runner can retain one raw sandbox. Never retain a turn's abort
+ * signal, monitor, agent session or credentials. */
+export class WarmWorkspace {
+  private entry?: { key: string; sandbox: Sandbox; baseSha: string };
+
+  get ready(): boolean {
+    return this.entry !== undefined;
+  }
+
+  async take(key: string) {
+    const entry = this.entry;
+    delete this.entry;
+    if (entry?.key === key) return entry;
+    await entry?.sandbox.destroy();
+    return undefined;
+  }
+
+  keep(key: string, sandbox: Sandbox, baseSha: string) {
+    sandbox.quiesce?.();
+    this.entry = { key, sandbox, baseSha };
+  }
+
+  async close() {
+    const entry = this.entry;
+    delete this.entry;
+    await entry?.sandbox.destroy();
+  }
+}
+
+/** Reset to trusted inputs before planning checks. Never inject fresh Git
+ * credentials into a checkout that has already run repository code. */
+export async function refreshWorkspace(
+  sandbox: Sandbox,
+  access: CloneAccess,
+  baseSha: string,
+  refreshRefs: boolean,
+) {
+  // Never walk up into an enclosing checkout if a command removed .git.
+  await git(
+    sandbox,
+    'test -d .git && test ! -L .git && test "$(git rev-parse --show-toplevel)" = "$(pwd -P)"',
+    "Checking retained workspace",
+  );
+  if (refreshRefs) {
+    if (!access.bundle && Object.keys(access.headers).length)
+      throw new WorkspaceError("Fresh clone required");
+    const source = access.bundle ? bundleFile(sandbox) : access.url;
+    if (access.bundle) await sandbox.writeFile(source, await access.bundle());
+    try {
+      await git(
+        sandbox,
+        `git -c core.hooksPath=/dev/null fetch --quiet --prune --no-tags -- ${shellQuote(source)} '+refs/heads/*:refs/remotes/origin/*'`,
+        "Refreshing branches",
+      );
+    } finally {
+      if (access.bundle) await sandbox.exec(`rm -f ${shellQuote(source)}`);
+    }
+  }
+  await git(
+    sandbox,
+    `git config core.hooksPath /dev/null && git reset --quiet --hard && git clean -qffdx && git checkout --quiet -f -B agent-factory-work ${shellQuote(baseSha)}`,
+    "Preparing retained workspace",
+  );
+}
+
 /** Clone into the (empty) workdir and check out `baseSha` on a local work branch. */
 export async function cloneRepository(
   sandbox: Sandbox,

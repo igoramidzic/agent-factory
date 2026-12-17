@@ -30,6 +30,9 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [15 · Runner release tag](15-runner-release-tag.md)                                   | Registry destination on deployment, promotion and rollback              |
 | [16 · pytest in task images](16-pytest.md)                                            | Python interpreter, image packages and private package sources          |
 | [18 · Service task titles](18-service-task-titles.md)                                 | Main service model settings and access for early titles                 |
+| [20 · Warm runners](20-warm-runners.md)                                               | Private cleanup rules and runner call allowlists during idle windows    |
+| [21 · Workspace release](21-workspace-release.md)                                     | Private task detail projections and release route restrictions          |
+| [22 · Workspace extensions](22-workspace-extensions.md)                               | Private idle limits and extension route filters                         |
 
 ## Report
 

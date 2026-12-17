@@ -106,6 +106,8 @@ export interface AgentFactoryClient {
    * and PR; on a queued or running one it steers the turn in progress.
    */
   sendMessage(id: string, request: SendMessageRequest): Promise<TaskDetailDto>;
+  extendWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
+  releaseWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
@@ -321,6 +323,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
     sendMessage: (taskId, body) =>
       request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),
+    extendWorkspace: (taskId, expiresAt) =>
+      request("POST", ROUTES.extendWorkspace(taskId), taskDetailSchema, { body: { expiresAt } }),
+    releaseWorkspace: (taskId, expiresAt) =>
+      request("POST", ROUTES.releaseWorkspace(taskId), taskDetailSchema, { body: { expiresAt } }),
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
     deleteTask: async (taskId) => {
       await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));

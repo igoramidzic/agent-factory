@@ -121,6 +121,10 @@ export interface Task {
   result: TaskResult | null;
   error: string | null;
   cancelRequested: boolean;
+  /** Idle checkout confirmed by its runner. */
+  warmExpiresAt?: string;
+  warmRunnerId?: string;
+  warmExtensions?: number;
   attempts: number;
   createdAt: Date;
   updatedAt: Date;

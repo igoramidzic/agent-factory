@@ -31,6 +31,7 @@ export const stepLabel = (step: string): string =>
 /** Each step its own colour, the same on every page; status colours stay for status. */
 const STEP_COLOR: Record<string, string> = {
   [STARTING]: "var(--muted-foreground)",
+  idle: "var(--muted-foreground)",
   container: "var(--muted-foreground)",
   resolve: "var(--chart-3)",
   workspace: "var(--chart-4)",

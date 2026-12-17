@@ -2,6 +2,7 @@ import type { TaskDto } from "@af/core/api-contract";
 
 /** What each pipeline step is called on screen. */
 export const STEP_LABEL: Record<string, string> = {
+  idle: "Idle",
   container: "Starting a container",
   resolve: "Checking the repository",
   workspace: "Setting up the sandbox",

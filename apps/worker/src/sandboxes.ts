@@ -23,10 +23,9 @@ export function labelledByWorker(provider: SandboxProvider, workerId: string): S
 }
 
 /**
- * A sandbox is abandoned once the worker that made it no longer holds its task:
- * the task finished, failed, waits on a person, or went to another worker after
- * this one stopped answering. While it holds the task the sandbox stays, however
- * long that takes. Sandboxes without both labels are left to the age limit. `graceMs` covers a pipeline that has just let go of its
+ * A sandbox stays while its worker holds a lease or a warm reservation.
+ * Sandboxes without both labels are left to the age limit.
+ * `graceMs` covers a pipeline that has just let go of its
  * task and is still destroying the sandbox itself.
  */
 export function abandonedWhenUnleased(
@@ -38,6 +37,6 @@ export function abandonedWhenUnleased(
     const worker = labels[WORKER_LABEL];
     if (!task || !worker) return undefined;
     if (ageMs < graceMs) return false;
-    return !(await store.holdsLease(task, worker));
+    return !(await store.holdsLease(task, worker, true));
   };
 }

@@ -348,9 +348,8 @@ export const envSchema = z.object({
   // Where tasks run.
   /**
    * `run`: this worker runs tasks itself, for as long as it lives. `dispatch`: it
-   * runs none; for every queued task it starts a runner (AF_RUNNER), so the machine
-   * a task needs exists only while the task runs. `once`: it is such a runner: it
-   * works until the queue is empty, then exits.
+   * runs none and assigns queued work to new or warm runners. A `once` worker
+   * is a runner that exits after its work and any idle window.
    */
   AF_WORKER_MODE: z.enum(["run", "dispatch", "once"]).default("run"),
   /**
@@ -377,6 +376,10 @@ export const envSchema = z.object({
   AF_RUNNER_CLOUD_RUN_API: z.string().url().default("https://run.googleapis.com"),
   /** Runners at once. Queued tasks beyond that wait for one to finish. */
   AF_RUNNER_MAX: int(4),
+  /** Process runners keep a workspace for follow-ups. Zero disables retention. */
+  AF_RUNNER_IDLE_SECONDS: z.coerce.number().int().nonnegative().default(300),
+  /** Dispatcher limit for idle workspaces. Active and starting work takes priority. */
+  AF_RUNNER_MAX_WARM: z.coerce.number().int().nonnegative().default(2),
   /** A runner that has not taken a task this long after it was started is started again. */
   AF_RUNNER_START_SECONDS: int(180),
 

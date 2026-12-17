@@ -22,6 +22,7 @@ import {
   oidcLoginRequestSchema,
   gitlabRepoRequestSchema,
   replyRequestSchema,
+  workspaceWindowSchema,
   sendMessageRequestSchema,
   automationChangeSchema,
   completeOnboardingSchema,
@@ -363,6 +364,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         viewerId,
         options.gitlabUrl,
       ),
+      ...(task.warmExpiresAt && {
+        warmExpiresAt: task.warmExpiresAt,
+        canExtendWorkspace: (task.warmExtensions ?? 0) < 3,
+      }),
       ...(task.status === "running" && task.cancelRequested && { cancelling: true }),
       pendingInput: pending ? toInputDto(pending) : null,
     };
@@ -716,6 +721,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return detail(await store.postMessage(task.id, body.text), request);
       });
 
+      api.post("/tasks/:id/workspace/extend", async (request) => {
+        const task = await ownTask(request);
+        const { expiresAt } = parse(workspaceWindowSchema, request.body);
+        return detail(await store.extendWorkspace(task.id, expiresAt), request);
+      });
+
+      api.post("/tasks/:id/workspace/release", async (request) => {
+        const task = await ownTask(request);
+        const { expiresAt } = parse(workspaceWindowSchema, request.body);
+        return detail(await store.releaseWorkspace(task.id, expiresAt), request);
+      });
+
       api.post("/tasks/:id/cancel", async (request) => {
         const task = await ownTask(request);
         return detail(await store.requestCancel(task.id), request);
@@ -740,9 +757,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           task?.status === "running"
             ? await store.currentWork(task.id)
             : { step: null, tool: null };
+        const state = runnerState(runner, startGraceMs);
         return {
           id: runner.id,
-          state: runnerState(runner, startGraceMs),
+          state,
+          ...(state === "running" &&
+            task?.warmRunnerId === runner.id &&
+            task.warmExpiresAt && { warmExpiresAt: task.warmExpiresAt }),
           task: task
             ? {
                 id: task.id,

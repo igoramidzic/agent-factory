@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CANCEL_REASON,
@@ -7,6 +9,7 @@ import {
   type PipelineConfig,
   type PipelineDeps,
 } from "../src/pipeline/orchestrator";
+import { WarmWorkspace } from "../src/pipeline/workspace";
 import { initialState, parseState } from "../src/pipeline/state";
 import {
   FakeScm,
@@ -1065,6 +1068,61 @@ describe("pipeline", () => {
       const branch = scm.published[0]!.input.branch;
       return { task, d, branch, firstCommit: scm.published[0]!.commitSha };
     }
+
+    it("refreshes a warm checkout from the published branch and drops stale files", async () => {
+      const task = submit("In PAY/greeter, change the greeting");
+      const d = deps((agent, run) =>
+        agent === "reviewer"
+          ? [[approve()]]
+          : [[write(run === 1 ? "one.txt" : "two.txt", "hi")], [submitWork("Add file")]],
+      );
+      // GitLab delivers branches as a bundle, without credentials in the sandbox.
+      scm.getCloneAccess = async () => ({
+        url: fixture.path,
+        headers: {},
+        bundle: async () =>
+          (
+            await promisify(execFile)("git", ["bundle", "create", "-", "--branches"], {
+              cwd: fixture.path,
+              encoding: "buffer",
+            })
+          ).stdout,
+      });
+      d.warmWorkspace = new WarmWorkspace();
+      expect(await runTask(d, task.id)).toBe("completed");
+      const retained = sandboxes.created[0]!;
+      expect(retained.destroyed).toBe(false);
+      await retained.writeFile("ignored/stale", "bad");
+      await retained.writeFile("stale.txt", "bad");
+      await store.postMessage(task.id, "add another");
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(sandboxes.created).toHaveLength(1);
+      expect(scm.published[1]!.input.parents).toEqual([scm.published[0]!.commitSha]);
+      expect((await retained.exec("test ! -e ignored/stale && test ! -e stale.txt")).exitCode).toBe(
+        0,
+      );
+      await d.warmWorkspace.close();
+      expect(retained.destroyed).toBe(true);
+    });
+
+    it("falls back to a fresh checkout if the retained repo was damaged", async () => {
+      const task = submit("In PAY/greeter, change the greeting");
+      const d = deps((agent, run) =>
+        agent === "reviewer"
+          ? [[approve()]]
+          : [[write("one.txt", String(run))], [submitWork("Change file")]],
+      );
+      d.warmWorkspace = new WarmWorkspace();
+      expect(await runTask(d, task.id)).toBe("completed");
+      const old = sandboxes.created[0]!;
+      await old.exec("mv .git .damaged");
+      await store.postMessage(task.id, "change it again");
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(old.destroyed).toBe(true);
+      expect(sandboxes.created).toHaveLength(2);
+      expect(scm.published[1]!.input.parents).toEqual([scm.published[0]!.commitSha]);
+      await d.warmWorkspace.close();
+    });
 
     it("takes a follow-up on the same branch and pull request, with the author's context", async () => {
       const { task, d, branch, firstCommit } = await firstTurn((agent) =>

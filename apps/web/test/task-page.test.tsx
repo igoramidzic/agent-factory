@@ -45,6 +45,17 @@ function render(overrides: Partial<TaskDetailDto>) {
   );
 }
 
+it("keeps the warm workspace and its timer out of the task conversation", () => {
+  const warm = render({
+    warmExpiresAt: new Date(Date.now() + 125000).toISOString(),
+    canExtendWorkspace: true,
+  });
+  expect(warm).not.toMatch(
+    /Workspace warm|role="timer"|Release workspace|Time until workspace release/,
+  );
+  expect(warm).toContain("Resume task");
+});
+
 it("blocks sending only while the worker is cancelling, then allows a restart without typing", () => {
   const stopping = render({ status: "running", cancelling: true, finishedAt: null });
   expect(stopping).toMatch(/<textarea[^>]* disabled=/);

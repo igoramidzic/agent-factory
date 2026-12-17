@@ -30,6 +30,7 @@ export type RunnerStore = PipelineStore &
   Pick<
     TaskStore,
     | "claimNextTask"
+    | "pollWarmTask"
     | "heartbeat"
     | "waitForCancel"
     | "holdsLease"
@@ -49,10 +50,16 @@ const leaseMs = z.number().positive();
  * call carries them, and the service checks one against the other.
  */
 export const RUNNER_CALLS = {
-  claimNextTask: z.object({ leaseMs }),
+  claimNextTask: z.object({ leaseMs, warm: z.boolean().optional() }),
+  pollWarmTask: z.object({
+    leaseMs,
+    remainingMs: z.number().nonnegative(),
+    workspaceReady: z.boolean().optional(),
+    runnerId: text.min(1).max(300).optional(),
+  }),
   heartbeat: z.object({ leaseMs }),
   waitForCancel: z.object({}),
-  holdsLease: z.object({ taskId: text, workerId: text }),
+  holdsLease: z.object({ taskId: text, workerId: text, includeWarm: z.boolean().optional() }),
   getTask: z.object({}),
   updateTask: z.object({
     patch: z.object({

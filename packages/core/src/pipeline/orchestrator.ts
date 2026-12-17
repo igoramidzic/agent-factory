@@ -127,6 +127,8 @@ import {
   applyPatch,
   captureDiff,
   cloneRepository,
+  refreshWorkspace,
+  type WarmWorkspace,
   WorkspaceError,
   conflictMarkerCheck,
   diffAgainst,
@@ -180,6 +182,7 @@ export interface PipelineDeps {
   /** Run the author and the reviewer as this agent CLI, inside the sandbox. */
   cli?: CliAgentConfig | undefined;
   sandboxes: SandboxProvider;
+  warmWorkspace?: WarmWorkspace;
   config: PipelineConfig;
 }
 
@@ -269,6 +272,8 @@ export async function runTask(
 class TaskRun {
   private state: PipelineState;
   private sandbox: Sandbox | null = null;
+  private reusedWorkspace = false;
+  private reusable?: { key: string; raw: Sandbox; baseSha: string };
   private readonly commands = new AbortController();
   private repoCache: Repo | null = null;
   private tlaCache: Tla | null = null;
@@ -365,7 +370,14 @@ class TaskRun {
       return "failed";
     } finally {
       this.signal?.removeEventListener("abort", stopCommands);
-      await this.sandbox?.destroy().catch(() => undefined);
+      if (
+        this.reusable &&
+        this.deps.warmWorkspace &&
+        (!this.signal?.aborted || this.signal.reason === CANCEL_REASON)
+      ) {
+        const { key, raw, baseSha } = this.reusable;
+        this.deps.warmWorkspace.keep(key, raw, baseSha);
+      } else await this.sandbox?.destroy().catch(() => undefined);
     }
   }
 
@@ -1876,11 +1888,41 @@ class TaskRun {
     const labels = { [TASK_LABEL]: this.task.id };
     const open = async (image: string): Promise<Sandbox> => {
       this.throwIfStopped();
-      const sandbox = monitorSandbox(await this.deps.sandboxes.create({ image, labels }), {
-        signal: this.commands.signal,
-        // Live CPU and memory while a long command runs, so a slow task says why.
-        report: (stats) => this.log(describeStats(stats), { kind: "sandbox.stats", ...stats }),
-      });
+      const key = JSON.stringify([
+        this.task.id,
+        this.task.requesterId,
+        this.task.repoId,
+        access.url,
+        image,
+      ]);
+      const monitor = (raw: Sandbox) =>
+        monitorSandbox(raw, {
+          signal: this.commands.signal,
+          // Live CPU and memory while a long command runs, so a slow task says why.
+          report: (stats) => this.log(describeStats(stats), { kind: "sandbox.stats", ...stats }),
+        });
+      const retained = await this.deps.warmWorkspace?.take(key);
+      if (retained) {
+        const sandbox = monitor(retained.sandbox);
+        try {
+          await refreshWorkspace(
+            sandbox,
+            access,
+            baseSha,
+            retained.baseSha !== baseSha || Boolean(this.state.pullRequest),
+          );
+          this.reusedWorkspace = true;
+          this.sandbox = sandbox;
+          this.reusable = { key, raw: retained.sandbox, baseSha };
+          return sandbox;
+        } catch {
+          await sandbox.destroy().catch(() => undefined);
+          this.throwIfStopped();
+          await this.log("Could not refresh the warm workspace. Creating a fresh one.");
+        }
+      }
+      const raw = await this.deps.sandboxes.create({ image, labels });
+      const sandbox = monitor(raw);
       this.sandbox = sandbox;
       try {
         if (!(await ensureGit(sandbox))) {
@@ -1888,6 +1930,7 @@ class TaskRun {
         }
         await cloneRepository(sandbox, access, baseSha);
         await this.checkAgentCli(sandbox, image);
+        if (this.deps.warmWorkspace) this.reusable = { key, raw, baseSha };
       } catch (error) {
         this.sandbox = null;
         await sandbox.destroy().catch(() => undefined);
@@ -1917,6 +1960,7 @@ class TaskRun {
     if (!plan.image) return first;
 
     this.sandbox = null;
+    delete this.reusable;
     await first.destroy().catch(() => undefined);
     try {
       return await open(plan.image);
@@ -1977,7 +2021,10 @@ class TaskRun {
       baseSha,
     );
     this.state.timing.sandbox += Date.now() - creating;
-    await this.log(`Sandbox ready, repository cloned (${seconds(Date.now() - creating)}).`);
+    const ready = this.reusedWorkspace
+      ? "Warm workspace refreshed"
+      : "Sandbox ready, repository cloned";
+    await this.log(`${ready} (${seconds(Date.now() - creating)}).`);
 
     // Plan the checks from the base commit: a change cannot edit its own gate.
     this.state.plan ??= await planVerification(sandbox, repo);
@@ -2234,7 +2281,7 @@ class TaskRun {
       ["pipeline checks", timing.verify],
       ["base-commit checks", timing.baseline],
       ["setup", timing.setup],
-      ["sandbox and clone", timing.sandbox],
+      [this.reusedWorkspace ? "workspace refresh" : "sandbox and clone", timing.sandbox],
     ];
     await this.log(
       `Time this turn: ${parts

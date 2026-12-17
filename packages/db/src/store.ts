@@ -702,7 +702,7 @@ export class PgStore
       [taskId],
     );
     const { rows } = await db.query<TaskRow>(
-      `UPDATE tasks SET status = 'cancelled', cancel_requested = false, finished_at = now(), updated_at = now(),
+      `UPDATE tasks SET status = 'cancelled', warm_granted = false, cancel_requested = false, finished_at = now(), updated_at = now(),
                           locked_by = NULL, lease_expires_at = NULL
          WHERE id = $1 RETURNING *`,
       [taskId],
@@ -727,10 +727,13 @@ export class PgStore
 
   // ---- Work queue ---------------------------------------------------------
 
-  async claimNextTask(workerId: string, leaseMs: number): Promise<Task | null> {
+  async claimNextTask(workerId: string, leaseMs: number, warm = false): Promise<Task | null> {
     return this.tx(async (db) => {
       const { rows } = await db.query<TaskRow>(
         `UPDATE tasks SET status = 'running', locked_by = $1,
+                          warm_worker = CASE WHEN $3 THEN $1 ELSE NULL END,
+                          warm_runner_id = NULL, warm_extensions = 0,
+                          warm_until = NULL, warm_expires_at = NULL, warm_granted = false,
                           lease_expires_at = now() + $2::double precision * interval '1 millisecond',
                           started_at = COALESCE(started_at, now()), updated_at = now()
          WHERE id = (
@@ -740,17 +743,125 @@ export class PgStore
            -- very task would then take another or find the queue empty and leave.
            SELECT id FROM tasks
            WHERE status = 'queued' AND NOT cancel_requested
+             AND (warm_until IS NULL OR warm_until <= now())
            ORDER BY created_at, id
            FOR NO KEY UPDATE SKIP LOCKED
            LIMIT 1
          )
          RETURNING *`,
-        [workerId, leaseMs],
+        [workerId, leaseMs, warm],
       );
       const task = rows[0];
       if (!task) return null;
       await this.insertEvent(db, task.id, "task.status", { status: "running" });
       return mapTask(task);
+    });
+  }
+
+  async grantWarmTask(taskId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE tasks SET warm_granted = true
+       WHERE id = $1 AND status = 'queued' AND warm_until > now()`,
+      [taskId],
+    );
+    return result.rowCount === 1;
+  }
+
+  async extendWorkspace(taskId: string, expiresAt: string): Promise<Task> {
+    // Compare and advance in one write. Multiple tabs cannot spend two minutes
+    // on the same deadline or revive an expired or evicted workspace.
+    const { rows } = await this.pool.query<TaskRow>(
+      `UPDATE tasks SET warm_expires_at = warm_expires_at + interval '1 minute',
+         warm_extensions = warm_extensions + 1,
+         warm_until = greatest(warm_until, now() + interval '2 seconds')
+       WHERE id = $1 AND status IN ('completed','failed','cancelled','awaiting_input')
+         AND warm_until > now() AND warm_expires_at = $2::timestamptz
+         AND warm_expires_at > now() AND warm_expires_at <= now() + interval '20 seconds'
+         AND warm_extensions < 3 AND NOT warm_granted
+       RETURNING *`,
+      [taskId, expiresAt],
+    );
+    if (!rows[0]) throw new StoreError("conflict", "This workspace cannot be extended.");
+    return mapTask(rows[0]);
+  }
+
+  async releaseWorkspace(taskId: string, expiresAt: string): Promise<Task> {
+    const { rows } = await this.pool.query<TaskRow>(
+      `UPDATE tasks SET warm_until = NULL, warm_expires_at = NULL
+       WHERE id = $1 AND status IN ('completed','failed','cancelled','awaiting_input')
+         AND warm_until > now() AND warm_expires_at = $2::timestamptz
+         AND warm_expires_at > now() AND NOT warm_granted
+       RETURNING *`,
+      [taskId, expiresAt],
+    );
+    if (!rows[0]) throw new StoreError("conflict", "This workspace is no longer idle.");
+    return mapTask(rows[0]);
+  }
+
+  async trimWarmRunners(maxWarm: number, maxRunners: number): Promise<void> {
+    // Recount here: a fast runner may have finished since the dispatch snapshot.
+    // Granted follow-ups and cold launches take priority over idle workspaces.
+    await this.pool.query(
+      `UPDATE tasks SET warm_until = NULL, warm_expires_at = NULL, warm_granted = false
+       WHERE (warm_until <= now() AND warm_expires_at IS NOT NULL)
+          OR (id IN (
+         SELECT id FROM tasks WHERE warm_until > now() AND NOT warm_granted
+         ORDER BY (status = 'queued') DESC, updated_at DESC, id
+         OFFSET (SELECT greatest(0, least($1::int, $2::int - count(*))) FROM tasks
+           WHERE status = 'running' OR (status = 'queued' AND
+             (warm_granted OR warm_until IS NULL OR warm_until <= now())))
+       ) AND warm_until > now() AND NOT warm_granted)`,
+      [maxWarm, maxRunners],
+    );
+  }
+
+  async pollWarmTask(
+    taskId: string,
+    workerId: string,
+    leaseMs: number,
+    remainingMs: number,
+    workspaceReady = false,
+    runnerId = workerId,
+  ): Promise<"idle" | "claimed" | "gone"> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<{ status: string; warm_granted: boolean }>(
+        `SELECT status, warm_granted FROM tasks WHERE id = $1 AND warm_worker = $2
+         AND warm_until > now() FOR NO KEY UPDATE`,
+        [taskId, workerId],
+      );
+      const row = rows[0];
+      if (!row) return "gone";
+      if (remainingMs <= 0) {
+        await db.query(
+          "UPDATE tasks SET warm_until = NULL, warm_expires_at = NULL, warm_granted = false WHERE id = $1",
+          [taskId],
+        );
+        if (row.status === "queued") await this.notifyQueued(db);
+        return "gone";
+      }
+      if (row.status !== "queued" || !row.warm_granted) {
+        await db.query(
+          `UPDATE tasks SET warm_until = least(now() + interval '10 seconds',
+             coalesce(warm_expires_at, now() + $2::double precision * interval '1 millisecond')),
+             warm_runner_id = $4,
+             warm_expires_at = CASE WHEN $3 THEN coalesce(warm_expires_at,
+               date_trunc('milliseconds', now() + $2::double precision * interval '1 millisecond')) END
+           WHERE id = $1 AND (warm_until < now() + interval '5 seconds'
+             OR (warm_expires_at IS NULL AND ($3 OR $2 < 5000)))`,
+          [taskId, remainingMs, workspaceReady, runnerId],
+        );
+        return "idle";
+      }
+      await db.query(
+        `UPDATE tasks SET status = 'running', locked_by = $2, updated_at = now(),
+           warm_until = NULL, warm_expires_at = NULL, warm_granted = false,
+           warm_extensions = 0, warm_runner_id = NULL,
+           lease_expires_at = now() + $3::double precision * interval '1 millisecond'
+         WHERE id = $1`,
+        [taskId, workerId, leaseMs],
+      );
+      await this.insertEvent(db, taskId, "task.status", { status: "running" });
+      return "claimed";
     });
   }
 
@@ -797,13 +908,14 @@ export class PgStore
     }
   }
 
-  async holdsLease(taskId: string, workerId: string): Promise<boolean> {
+  async holdsLease(taskId: string, workerId: string, includeWarm = false): Promise<boolean> {
     // Labels come from outside the database; anything that is not a task id holds nothing.
     if (!UUID.test(taskId)) return false;
     const { rows } = await this.pool.query(
       `SELECT 1 FROM tasks
-       WHERE id = $1 AND locked_by = $2 AND status = 'running' AND lease_expires_at > now()`,
-      [taskId, workerId],
+       WHERE id = $1 AND ((locked_by = $2 AND status = 'running' AND lease_expires_at > now())
+         OR ($3 AND warm_worker = $2 AND warm_until > now()))`,
+      [taskId, workerId, includeWarm],
     );
     return rows.length > 0;
   }
@@ -823,11 +935,13 @@ export class PgStore
       running: string;
       id: string | null;
       updated_at: Date | null;
+      warm: boolean | null;
+      warm_granted: boolean;
     }>(
-      `SELECT r.running, q.id, q.updated_at
+      `SELECT r.running, q.id, q.updated_at, q.warm, q.warm_granted
        FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running') r
        LEFT JOIN LATERAL (
-         SELECT id, updated_at, created_at FROM tasks
+         SELECT id, updated_at, created_at, warm_granted, warm_until > now() AS warm FROM tasks
          WHERE status = 'queued' AND NOT cancel_requested
          ORDER BY created_at, id LIMIT $1
        ) q ON true
@@ -836,7 +950,15 @@ export class PgStore
     );
     return {
       queued: rows.flatMap((row) =>
-        row.id && row.updated_at ? [{ id: row.id, queuedAt: row.updated_at }] : [],
+        row.id && row.updated_at
+          ? [
+              {
+                id: row.id,
+                queuedAt: row.updated_at,
+                ...(row.warm && { warm: true, granted: row.warm_granted }),
+              },
+            ]
+          : [],
       ),
       running: Number(rows[0]?.running ?? 0),
     };
@@ -1460,9 +1582,11 @@ export class PgStore
   ): Promise<StepStart[]> {
     if (taskIds.length === 0) return [];
     const { rows } = await this.pool.query<{ task_id: string; step: string; created_at: Date }>(
-      `SELECT task_id, payload->>'step' AS step, created_at FROM task_events
-       WHERE task_id = ANY($1::uuid[]) AND type = 'step.started'
-         AND payload->>'step' IS NOT NULL
+      `SELECT task_id, CASE WHEN type = 'step.started' THEN payload->>'step' ELSE 'idle' END AS step,
+              created_at FROM task_events
+       WHERE task_id = ANY($1::uuid[])
+         AND ((type = 'step.started' AND payload->>'step' IS NOT NULL)
+              OR type IN ('task.completed','task.failed','task.cancelled','input.requested'))
          AND created_at >= $2 AND ($3::timestamptz IS NULL OR created_at <= $3)
        ORDER BY created_at, seq`,
       [taskIds, from, to],

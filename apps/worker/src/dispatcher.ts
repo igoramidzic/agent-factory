@@ -1,12 +1,6 @@
 /**
- * The dispatcher: a worker that runs no task itself. For every task in the queue
- * it starts a runner, a `once` worker on a machine of its own, which claims work
- * from the same queue, does it and exits. So the machine a task needs is paid for
- * only while the task runs, and what stays on is small.
- *
- * A runner is not told which task is its own: it takes the oldest one, like any
- * worker. One runner per queued task keeps the numbers equal, and a runner that
- * finds the queue empty simply exits.
+ * The dispatcher assigns a slot to each queued task. A warm runner can claim
+ * only its own follow-up. New runners take the oldest unreserved work.
  */
 
 import { errorMessage, type RunnerRegistry, type TaskStore } from "@af/core";
@@ -19,11 +13,20 @@ import type { WorkerLogger } from "./worker";
 export type RunnerLauncher = () => Promise<string | null>;
 
 export interface DispatcherOptions {
-  store: Pick<TaskStore, "queueSnapshot" | "recoverExpired" | "onTaskQueued" | "appendEvent"> &
+  store: Pick<
+    TaskStore,
+    | "queueSnapshot"
+    | "grantWarmTask"
+    | "trimWarmRunners"
+    | "recoverExpired"
+    | "onTaskQueued"
+    | "appendEvent"
+  > &
     Partial<Pick<RunnerRegistry, "runnerStarted">>;
   launch: RunnerLauncher;
   /** Runners at once: tasks running, plus runners started that have not taken a task yet. */
   maxRunners: number;
+  maxWarm?: number;
   maxAttempts: number;
   /**
    * A task still queued this long after a runner was started for it gets another:
@@ -125,23 +128,32 @@ export class Dispatcher {
     const now = Date.now();
 
     // Forget runners whose task was taken (by them or by another), or queued anew since.
-    const waiting = new Map(queued.map((task) => [task.id, task.queuedAt.getTime()]));
+    const waiting = new Map(queued.map((task) => [task.id, task]));
     for (const [taskId, entry] of this.launched) {
-      if (waiting.get(taskId) !== entry.queuedAt) this.launched.delete(taskId);
+      const task = waiting.get(taskId);
+      if (task?.queuedAt.getTime() !== entry.queuedAt) this.launched.delete(taskId);
     }
     for (const taskId of this.told.keys()) {
       if (!waiting.has(taskId)) this.told.delete(taskId);
     }
 
+    // Grants survive a dispatcher restart until claimed or expired.
+    let granted = queued.filter((task) => task.granted).length;
+    const pending = () => [...this.launched.values()].filter((entry) => now < entry.until).length;
     for (const task of queued) {
       if (this.stopping) return;
       const entry = this.launched.get(task.id);
-      if (entry && now < entry.until) continue;
+      if (task.granted || (entry && now < entry.until)) continue;
       // Runners still awaited count as running: each is about to take a task.
-      const awaited = [...this.launched.values()].filter((other) => now < other.until).length;
-      if (running + awaited >= maxRunners) return;
+      if (running + granted + pending() >= maxRunners) break;
 
       const queuedAt = task.queuedAt.getTime();
+      if (task.warm) {
+        if (await store.grantWarmTask(task.id)) {
+          granted++;
+        } else this.lookAgain = true;
+        continue;
+      }
       try {
         const runner = await this.options.launch();
         this.launched.set(task.id, { queuedAt, until: Date.now() + startGraceMs, started: true });
@@ -180,6 +192,8 @@ export class Dispatcher {
         );
       }
     }
+    // Never wait for an idle machine to exit before starting queued work.
+    await store.trimWarmRunners(this.options.maxWarm ?? 2, maxRunners);
   }
 
   /** Writes a line on the task, unless it is the last one written there. */

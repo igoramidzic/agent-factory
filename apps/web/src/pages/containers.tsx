@@ -42,7 +42,7 @@ function Runners({ data, error }: { data: RunnersResponse; error: Error | null }
     <Page>
       <PageHeader
         title="Containers"
-        description={`Each task gets a container of its own, which is gone when the task stops. Up to ${data.max} at once.`}
+        description={`Up to ${data.max} tasks can run at once. Idle containers are available for follow-ups.`}
       />
       {error && (
         <Alert variant="destructive">
@@ -65,9 +65,7 @@ function Runners({ data, error }: { data: RunnersResponse; error: Error | null }
                   <ContainerIcon />
                 </EmptyMedia>
                 <EmptyTitle>No containers running</EmptyTitle>
-                <EmptyDescription>
-                  One is started when a task needs it, and ends with the task.
-                </EmptyDescription>
+                <EmptyDescription>A container starts when a task needs it.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           </CardContent>

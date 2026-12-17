@@ -67,7 +67,130 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0011_suggestion_automation",
       "0012_task_updates",
       "0013_onboarding",
+      "0014_warm_runners",
+      "0015_workspace_deadline",
+      "0016_workspace_extensions",
     ]);
+  });
+
+  it("upgrades idle workspaces from 0015 and gives each new turn its own extension budget", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      await pool.query(`ALTER TABLE tasks DROP COLUMN warm_extensions,DROP COLUMN warm_runner_id;
+        DELETE FROM schema_migrations WHERE version='0016_workspace_extensions'`);
+      const user = await seedUser(existing, "warm16@example.com");
+      const task = await seedTask(existing, user.id);
+      await pool.query(
+        `UPDATE tasks SET status='completed',warm_worker='original',
+        warm_until=now()+interval '5 seconds',warm_expires_at=date_trunc('milliseconds',now()+interval '10 seconds') WHERE id=$1`,
+        [task.id],
+      );
+      expect(await migrate(pool)).toEqual(["0016_workspace_extensions"]);
+      for (let i = 1; i <= 3; i++) {
+        const deadline = (await store.getTask(task.id))!.warmExpiresAt!;
+        const results = await Promise.allSettled([
+          store.extendWorkspace(task.id, deadline),
+          store.extendWorkspace(task.id, deadline),
+        ]);
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        const extended = await store.getTask(task.id);
+        expect(extended?.warmExtensions).toBe(i);
+        expect(Date.parse(extended!.warmExpiresAt!)).toBe(Date.parse(deadline) + 60000);
+        await pool.query(
+          `UPDATE tasks SET warm_expires_at=date_trunc('milliseconds',now()+interval '10 seconds') WHERE id=$1`,
+          [task.id],
+        );
+      }
+      const last = (await store.getTask(task.id))!.warmExpiresAt!;
+      await expect(store.extendWorkspace(task.id, last)).rejects.toMatchObject({
+        code: "conflict",
+      });
+      await store.postMessage(task.id, "another turn");
+      await store.grantWarmTask(task.id);
+      expect(await store.pollWarmTask(task.id, "original", 5000, 1, true)).toBe("claimed");
+      await store.updateTask(task.id, { status: "completed" });
+      await store.pollWarmTask(task.id, "original", 5000, 300000, true, "container-id");
+      expect(await store.getTask(task.id)).toMatchObject({
+        warmExtensions: 0,
+        warmRunnerId: "container-id",
+      });
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("adds the display deadline to an existing reservation from 0014", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      await pool.query(`ALTER TABLE tasks DROP COLUMN warm_expires_at CASCADE;
+        DELETE FROM schema_migrations WHERE version='0015_workspace_deadline'`);
+      const user = await seedUser(existing, "warm15@example.com");
+      const task = await seedTask(existing, user.id);
+      await pool.query(
+        `UPDATE tasks SET status='completed',warm_worker='original',
+        warm_until=now()+interval '10 seconds' WHERE id=$1`,
+        [task.id],
+      );
+      expect(await migrate(pool)).toEqual(["0015_workspace_deadline"]);
+      expect((await store.getTask(task.id))?.warmExpiresAt).toBeUndefined();
+      expect(await store.pollWarmTask(task.id, "original", 5000, 60000, true)).toBe("idle");
+      expect((await store.getTask(task.id))?.warmExpiresAt).toBeDefined();
+      await store.trimWarmRunners(0, 1);
+      expect((await store.getTask(task.id))?.warmExpiresAt).toBeUndefined();
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("upgrades queued tasks from 0013 and falls back when a warm runner disappears", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      await pool.query(`DROP FUNCTION reserve_warm_runner() CASCADE;
+        ALTER TABLE tasks DROP COLUMN warm_worker, DROP COLUMN warm_until, DROP COLUMN warm_granted;
+        DELETE FROM schema_migrations WHERE version='0014_warm_runners'`);
+      const user = await seedUser(existing, "warm@example.com");
+      const task = await seedTask(existing, user.id);
+      expect(await migrate(pool)).toEqual(["0014_warm_runners"]);
+      expect((await store.claimNextTask("warm", 5000, true))?.id).toBe(task.id);
+      await store.updateTask(task.id, { status: "failed" });
+      expect(await store.holdsLease(task.id, "warm")).toBe(false);
+      expect(await store.holdsLease(task.id, "warm", true)).toBe(true);
+      await store.postMessage(task.id, "try again");
+      expect(await store.claimNextTask("cold", 5000)).toBeNull();
+      expect(await store.pollWarmTask(task.id, "other", 5000, 5000)).toBe("gone");
+      expect(await store.grantWarmTask(task.id)).toBe(true);
+      await pool.query("UPDATE tasks SET warm_until = now() - interval '1 second'");
+      expect(await store.pollWarmTask(task.id, "warm", 5000, 5000)).toBe("gone");
+      expect((await store.claimNextTask("cold", 5000))?.id).toBe(task.id);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("caps idle workspaces and never evicts a follow-up with an allocated slot", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "retention@example.com");
+    const park = async (worker: string) => {
+      const task = await seedTask(db, user.id);
+      expect((await db.store.claimNextTask(worker, 5000, true))?.id).toBe(task.id);
+      await db.store.updateTask(task.id, { status: "completed" });
+      return task.id;
+    };
+    const first = await park("first");
+    const second = await park("second");
+    await db.store.trimWarmRunners(1, 4);
+    expect(await db.store.holdsLease(first, "first", true)).toBe(false);
+    expect(await db.store.holdsLease(second, "second", true)).toBe(true);
+    await db.store.postMessage(second, "continue");
+    expect(await db.store.grantWarmTask(second)).toBe(true);
+    await db.store.trimWarmRunners(0, 1);
+    expect(await db.store.pollWarmTask(second, "second", 5000, 5000)).toBe("claimed");
+    await db.store.updateTask(second, { status: "completed" });
+    await db.store.trimWarmRunners(0, 1);
+    expect(await db.store.pollWarmTask(second, "second", 5000, 5000)).toBe("gone");
   });
 
   it("upgrades users from 0012 and keeps completion across account updates", async () => {
@@ -226,6 +349,9 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0011_suggestion_automation",
         "0012_task_updates",
         "0013_onboarding",
+        "0014_warm_runners",
+        "0015_workspace_deadline",
+        "0016_workspace_extensions",
       ]);
     } finally {
       await fresh.cleanup();

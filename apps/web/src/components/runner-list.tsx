@@ -101,7 +101,10 @@ export function RunnerSummary({ data }: { data: RunnersResponse }) {
   return (
     <div className="grid gap-x-6 gap-y-5 sm:grid-cols-[3fr_2fr]">
       <dl className="m-0 grid grid-cols-3 gap-x-6">
-        <Figure label="Running" value={count("running")}>
+        <Figure
+          label="Running"
+          value={data.runners.filter((r) => r.state === "running" && !r.warmExpiresAt).length}
+        >
           of {data.max}
         </Figure>
         <Figure label="Starting" value={count("starting")}>
@@ -160,7 +163,7 @@ function Work({ runner }: { runner: RunnerDto }) {
       ) : runner.task.status === "running" ? (
         <Doing task={runner.task} />
       ) : (
-        muted("Finishing")
+        muted(runner.warmExpiresAt ? "Ready for follow-ups" : "Finishing")
       )}
     </div>
   );
@@ -174,7 +177,7 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
     if (!target) return;
     setTarget(null);
     stop.mutate(target.id, {
-      onSuccess: () => toast.success("Stopping. The container goes within a few seconds."),
+      onSuccess: () => toast.success("Stopping the task."),
       onError: (error) => toast.error(`Could not stop it: ${errorMessage(error)}`),
     });
   };
@@ -195,7 +198,10 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
           {runners.map((runner) => (
             <TableRow key={runner.id} className="relative">
               <TableCell className="w-0 pl-4">
-                <ContainerLink id={runner.id} status={runner.state} />
+                <ContainerLink
+                  id={runner.id}
+                  status={runner.warmExpiresAt ? "idle" : runner.state}
+                />
               </TableCell>
               <TableCell className="w-full max-w-0">
                 <Work runner={runner} />
@@ -221,7 +227,7 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
                     variant="outline"
                     size="xs"
                     className="relative z-10"
-                    aria-label="Stop container"
+                    aria-label="Stop task"
                     disabled={stop.isPending && stop.variables === runner.task.id}
                     onClick={() => setTarget(runner.task)}
                   >
@@ -237,9 +243,9 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
       <Dialog open={target !== null} onOpenChange={(open) => !open && setTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Stop this container?</DialogTitle>
+            <DialogTitle>Stop this task?</DialogTitle>
             <DialogDescription>
-              {`"${target?.title}" is cancelled, and its container ends with it. Work it has not published is lost; send the task a message afterwards to start it again.`}
+              {`Cancel "${target?.title}"? You can resume it later from its last saved work.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

@@ -21,8 +21,7 @@ const usage = (cpu: number | null, memMb: number | null) =>
     .join(" · ");
 
 /**
- * The containers a task ran in: one per turn, a new one each time it is steered or
- * followed up after stopping. Each links to its own page, for what it took.
+ * A container may serve several turns. Each links to its own details.
  */
 export function TaskContainers({
   taskId,

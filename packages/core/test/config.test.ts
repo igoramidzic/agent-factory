@@ -26,6 +26,17 @@ describe("profiles", () => {
     });
   });
 
+  it.each(["cloud", "local"])("configures retention on the %s profile", (AF_PROFILE) => {
+    expect(loadEnv({ AF_PROFILE })).toMatchObject({
+      AF_RUNNER_IDLE_SECONDS: 300,
+      AF_RUNNER_MAX_WARM: 2,
+    });
+    expect(
+      loadEnv({ AF_PROFILE, AF_RUNNER_IDLE_SECONDS: "0", AF_RUNNER_MAX_WARM: "1" }),
+    ).toMatchObject({ AF_RUNNER_IDLE_SECONDS: 0, AF_RUNNER_MAX_WARM: 1 });
+    expect(() => loadEnv({ AF_PROFILE, AF_RUNNER_IDLE_SECONDS: "-1" })).toThrow();
+  });
+
   it("a variable set by hand wins over the profile", () => {
     const env = loadEnv({
       AF_PROFILE: "local",

@@ -205,7 +205,7 @@ export interface QueueSnapshot {
    * Tasks waiting for a worker, oldest first. `queuedAt` changes every time a task
    * goes back in the queue, so the same task queued twice can be told apart.
    */
-  queued: { id: string; queuedAt: Date }[];
+  queued: { id: string; queuedAt: Date; warm?: boolean; granted?: boolean }[];
   /** How many tasks a worker holds right now. */
   running: number;
 }
@@ -266,12 +266,28 @@ export interface TaskStore extends PipelineStore {
 
   // Work queue: the tasks table is the queue.
   /** Claim the oldest `queued` task (FOR NO KEY UPDATE SKIP LOCKED), mark it `running`, take a lease. */
-  claimNextTask(workerId: string, leaseMs: number): Promise<Task | null>;
+  claimNextTask(workerId: string, leaseMs: number, warm?: boolean): Promise<Task | null>;
+  /** Only the dispatcher can allocate a running slot to an idle runner. */
+  grantWarmTask(taskId: string): Promise<boolean>;
+  /** Extend only the current idle window, once per observed deadline. */
+  extendWorkspace(taskId: string, expiresAt: string): Promise<Task>;
+  /** Release only the selected idle window, never a later turn. */
+  releaseWorkspace(taskId: string, expiresAt: string): Promise<Task>;
+  trimWarmRunners(maxWarm: number, maxRunners: number): Promise<void>;
+  /** Renew an idle reservation, release it (zero), or claim a granted follow-up. */
+  pollWarmTask(
+    taskId: string,
+    workerId: string,
+    leaseMs: number,
+    remainingMs: number,
+    workspaceReady?: boolean,
+    runnerId?: string,
+  ): Promise<"idle" | "claimed" | "gone">;
   heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat>;
   /** Wait for cancellation of this lease. Returns false when the caller stops waiting. */
   waitForCancel(taskId: string, workerId: string, signal: AbortSignal): Promise<boolean>;
-  /** Whether `workerId` holds an unexpired lease on `taskId`, which is running. */
-  holdsLease(taskId: string, workerId: string): Promise<boolean>;
+  /** Check the active lease. Only the sandbox sweeper includes idle reservations. */
+  holdsLease(taskId: string, workerId: string, includeWarm?: boolean): Promise<boolean>;
   /** Drop the lease without changing status (the pipeline already set it). */
   releaseTask(taskId: string, workerId: string): Promise<void>;
   /**

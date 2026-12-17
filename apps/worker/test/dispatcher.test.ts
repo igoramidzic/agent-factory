@@ -89,6 +89,105 @@ describe.skipIf(!hasTestDatabase)("dispatcher", () => {
     return "completed";
   };
 
+  it("reuses the same runner for a follow-up and yields the only slot to a new job", async () => {
+    const tasks: string[] = [];
+    let launches = 0;
+    let exits = 0;
+    await dispatch(
+      async () => {
+        const workerId = `warm-${++launches}`;
+        const worker = new Worker({
+          store: db.store,
+          workerId,
+          concurrency: 1,
+          leaseMs: 5000,
+          maxAttempts: 3,
+          log: quiet,
+          idleMs: 60_000,
+          pollMs: 20,
+          run: async (id) => {
+            tasks.push(workerId + id);
+            return complete(id);
+          },
+          onIdle: () => {
+            exits++;
+            void worker.stop();
+          },
+        });
+        runners.push(worker);
+        await worker.start();
+        return workerId;
+      },
+      { maxRunners: 1 },
+    );
+    const first = await submit("first");
+    await expect.poll(() => statusOf(first.id)).toBe("completed");
+    await db.store.postMessage(first.id, "change it");
+    await expect.poll(() => statusOf(first.id)).toBe("completed");
+    expect(launches).toBe(1);
+    const second = await submit("second");
+    await expect.poll(() => statusOf(second.id)).toBe("completed");
+    await expect.poll(() => exits).toBeGreaterThanOrEqual(1);
+    expect(tasks).toEqual(["warm-1" + first.id, "warm-1" + first.id, "warm-2" + second.id]);
+  });
+
+  it("keeps a visible checkout past its original timeout and releases it on request", async () => {
+    const task = await submit("extended");
+    let exited = false;
+    const worker = new Worker({
+      store: db.store,
+      workerId: "extended",
+      runnerId: "execution",
+      concurrency: 1,
+      leaseMs: 5000,
+      maxAttempts: 3,
+      log: quiet,
+      idleMs: 1000,
+      pollMs: 25,
+      workspaceReady: () => true,
+      run: complete,
+      onIdle: () => {
+        exited = true;
+        void worker.stop();
+      },
+    });
+    runners.push(worker);
+    await worker.start();
+    await expect.poll(async () => (await db.store.getTask(task.id))?.warmExpiresAt).toBeDefined();
+    const deadline = (await db.store.getTask(task.id))!.warmExpiresAt!;
+    const extended = await db.store.extendWorkspace(task.id, deadline);
+    await new Promise((resolve) => setTimeout(resolve, 1150));
+    expect(exited).toBe(false);
+    expect(worker.assignedTask).toBe(task.id);
+    await db.store.releaseWorkspace(task.id, extended.warmExpiresAt!);
+    await expect.poll(() => exited).toBe(true);
+  });
+
+  it("expires a warm runner without taking another task", async () => {
+    const task = await submit("short window");
+    let exited = false;
+    const worker = new Worker({
+      store: db.store,
+      workerId: "short",
+      concurrency: 1,
+      leaseMs: 5000,
+      maxAttempts: 3,
+      log: quiet,
+      idleMs: 100,
+      pollMs: 20,
+      run: complete,
+      onIdle: () => {
+        exited = true;
+        void worker.stop();
+      },
+    });
+    runners.push(worker);
+    await worker.start();
+    await expect.poll(() => exited).toBe(true);
+    expect(await statusOf(task.id)).toBe("completed");
+    expect(await db.store.holdsLease(task.id, "short", true)).toBe(false);
+  });
+
   it("starts one runner per queued task, and the runners do the work and leave", async () => {
     let launched = 0;
     const ended: Promise<void>[] = [];

@@ -43,6 +43,32 @@ describe.skipIf(!posix)("process sandbox", () => {
     }
   });
 
+  it("stops background work while retaining the workspace", async () => {
+    const sandbox = await createProcessSandboxProvider({ root }).create({});
+    try {
+      const result = await sandbox.exec(
+        "echo kept > file; sleep 30 </dev/null >/dev/null 2>&1 & echo $!",
+      );
+      const pid = Number(result.stdout.trim());
+      expect(pid).toBeGreaterThan(0);
+      process.kill(pid, 0);
+      sandbox.quiesce!();
+      await expect
+        .poll(() => {
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        })
+        .toBe(false);
+      expect((await sandbox.exec("cat file")).stdout.trim()).toBe("kept");
+    } finally {
+      await sandbox.destroy();
+    }
+  });
+
   it("kills the whole process group on timeout", async () => {
     const sandbox = await createProcessSandboxProvider({ root }).create({});
     try {

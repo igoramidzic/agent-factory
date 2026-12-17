@@ -140,6 +140,7 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
   });
 
   afterEach(async () => {
+    await db.pool.query("DELETE FROM runners");
     await db.pool.query(
       "UPDATE tasks SET status = 'cancelled', locked_by = NULL WHERE status IN ('queued', 'running', 'awaiting_input')",
     );
@@ -149,6 +150,44 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     await app.close();
     await fixture.cleanup();
     await db.cleanup();
+  });
+
+  it("only resumes the reserved task after a dispatcher grant", async () => {
+    const task = await submit("warm");
+    const runner = remote();
+    expect((await runner.claimNextTask("", 5000, true))?.id).toBe(task.id);
+    await runner.updateTask(task.id, { status: "cancelled" });
+    expect(await runner.pollWarmTask(task.id, "", 5000, 12000, true, "execution-a")).toBe("idle");
+    const warm = await db.store.getTask(task.id);
+    expect(warm?.warmRunnerId).toBe("execution-a");
+    const extension = await db.store.extendWorkspace(task.id, warm!.warmExpiresAt!);
+    const token = generateToken();
+    await db.store.createApiToken({ userId, name: "warm", tokenHash: hashToken(token) });
+    const viewer = createClient({ baseUrl: url, token });
+    for (const id of ["execution-a", "execution-b"]) {
+      await db.store.reportRunner({
+        id,
+        taskId: task.id,
+        startedAt: new Date(),
+        ended: false,
+        usage: { cpus: 2, cpuPercent: 0, memUsedMb: 100, memLimitMb: 4096 },
+      });
+    }
+    await db.store.appendEvent(task.id, "task.cancelled", {});
+    const detail = await viewer.getRunner("execution-a");
+    expect(detail.runner.warmExpiresAt).toBe(extension.warmExpiresAt);
+    expect(detail.steps.at(-1)?.step).toBe("idle");
+    expect((await viewer.getRunner("execution-b")).runner.warmExpiresAt).toBeUndefined();
+    await db.store.postMessage(task.id, "continue");
+    expect(await runner.pollWarmTask(task.id, "", 5000, 3000)).toBe("idle");
+    await expect(remote().pollWarmTask(task.id, "", 5000, 3000)).rejects.toMatchObject({
+      code: "conflict",
+    });
+    expect(await db.store.grantWarmTask(task.id)).toBe(true);
+    expect(await runner.pollWarmTask(task.id, "", 5000, 3000)).toBe("claimed");
+    expect((await runner.heartbeat(task.id, "", 5000)).owned).toBe(true);
+    await runner.updateTask(task.id, { status: "completed" });
+    expect(await runner.pollWarmTask(task.id, "", 5000, 0)).toBe("gone");
   });
 
   it("does a whole task, question included, each time leaving when the queue is empty", async () => {

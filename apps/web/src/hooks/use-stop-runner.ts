@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
-/** Stop a runner by cancelling the task it is on: with nothing left to do, it exits. */
+/** Cancel the active task. The idle workspace can be released separately. */
 export function useStopRunner() {
   const { client } = useSession();
   const queryClient = useQueryClient();

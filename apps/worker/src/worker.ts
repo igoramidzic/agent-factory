@@ -1,8 +1,8 @@
 /**
  * The work loop. PostgreSQL is the queue: a worker claims a task with a lease,
  * keeps the lease alive while the pipeline runs, and lets go when the pipeline
- * stops. Workers hold no state of their own, so any number can run, and one that
- * dies is covered by lease expiry.
+ * stops. A warm runner holds only a disposable workspace.
+ * Every follow-up still requires a new lease.
  */
 
 import {
@@ -33,6 +33,10 @@ export interface WorkerOptions {
   log: WorkerLogger;
   /** Fallback poll for new work; notifications make the common case immediate. */
   pollMs?: number;
+  /** Single-task runners only. After a turn, only accept the same task. */
+  idleMs?: number;
+  workspaceReady?: () => boolean;
+  runnerId?: string;
   heartbeatMs?: number;
   /** How often expired leases are recovered. */
   recoverMs?: number;
@@ -47,6 +51,7 @@ export interface WorkerOptions {
 
 export class Worker {
   private readonly active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private warm: { taskId: string; until: number } | null = null;
   private timers: NodeJS.Timeout[] = [];
   private unsubscribe: (() => Promise<void>) | null = null;
   private stopping = false;
@@ -60,6 +65,11 @@ export class Worker {
 
   get activeCount(): number {
     return this.active.size;
+  }
+
+  /** Keep the reporter attached even when a short turn fell between samples. */
+  get assignedTask(): string | null {
+    return this.currentTask ?? this.warm?.taskId ?? null;
   }
 
   /** A task being worked on, if any. */
@@ -92,6 +102,7 @@ export class Worker {
     await this.pumped;
     for (const { controller } of this.active.values()) controller.abort(SHUTDOWN_REASON);
     await Promise.all([...this.active.values()].map((entry) => entry.done));
+    if (this.warm) await this.pollWarm(0);
   }
 
   private async recover(): Promise<void> {
@@ -106,6 +117,28 @@ export class Worker {
     }
   }
 
+  private async pollWarm(remainingMs: number): Promise<void> {
+    const { store, workerId, leaseMs, log } = this.options;
+    const taskId = this.warm!.taskId;
+    let result;
+    try {
+      result = await store.pollWarmTask(
+        taskId,
+        workerId,
+        leaseMs,
+        remainingMs,
+        this.options.workspaceReady?.(),
+        this.options.runnerId ?? workerId,
+      );
+    } catch (error) {
+      log.warn({ taskId, error: errorMessage(error) }, "warm reservation lost");
+    }
+    if (result === "idle") return;
+    this.warm = null;
+    if (result === "claimed") this.launch(taskId);
+    else if (!this.stopping) this.options.onIdle?.();
+  }
+
   /** Claim tasks until at capacity or the queue is empty. Safe to call at any time. */
   private pump(settling = false): void {
     if (this.pumping) {
@@ -118,10 +151,18 @@ export class Worker {
       try {
         do {
           this.pumpAgain = false;
+          if (this.warm && !this.stopping) {
+            // A retained checkout follows the database deadline, which the
+            // requester may have extended. Reserve zero for explicit shutdown.
+            const floor = this.options.workspaceReady?.() ? 1 : 0;
+            await this.pollWarm(Math.max(floor, this.warm.until - Date.now()));
+            return;
+          }
           while (!this.stopping && this.active.size < this.options.concurrency) {
             const task = await this.options.store.claimNextTask(
               this.options.workerId,
               this.options.leaseMs,
+              Boolean(this.options.idleMs),
             );
             if (!task) {
               sawEmpty = true;
@@ -200,6 +241,9 @@ export class Worker {
     try {
       const outcome = await this.options.run(taskId, controller.signal);
       log.info({ taskId, outcome }, "task run ended");
+      if (this.options.idleMs && outcome !== "interrupted") {
+        this.warm = { taskId, until: Date.now() + this.options.idleMs };
+      }
       if (outcome === "interrupted" && controller.signal.reason === SHUTDOWN_REASON) {
         // Hand it straight back instead of making the next worker wait out the lease.
         const task = await store.updateTask(taskId, { status: "queued" });
