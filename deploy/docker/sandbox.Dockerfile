@@ -11,7 +11,7 @@ ARG TARGETARCH=amd64
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     build-essential pkg-config libssl-dev cmake \
-    python3 python3-pip python3-venv python-is-python3 \
+    python3 python3-pip python3-pytest python3-venv python-is-python3 \
     jq ripgrep unzip zip xz-utils libicu72 \
   && rm -rf /var/lib/apt/lists/* \
   && corepack enable
@@ -59,6 +59,6 @@ RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh \
 
 # Fail the build, not a task, if a toolchain is broken or a pinned version is not honoured.
 RUN bash -lc 'set -e; node --version; cargo --version; cargo clippy --version; rustfmt --version; \
-    go version; dotnet --version; python --version; uv --version; mise --version; \
+    go version; dotnet --version; python --version; python -m pytest --version; python3 -m pytest --version; pytest --version; uv --version; mise --version; \
     mkdir /tmp/pin; cd /tmp/pin; echo 20 > .nvmrc; mise install; node --version | grep -q "^v20\."; \
     cd /; rm -rf /tmp/pin; mise uninstall --all node >/dev/null 2>&1 || true; rm -rf /usr/local/share/mise/shims/* /var/cache/mise/*'

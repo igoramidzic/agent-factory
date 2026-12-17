@@ -29,28 +29,23 @@ async function readText(sandbox: Sandbox, file: string): Promise<string | null> 
 }
 
 export async function planVerification(sandbox: Sandbox, repo: Repo): Promise<VerifyPlan> {
-  const detected = await detect(sandbox);
-
-  if (repo.verify || repo.setup) {
-    return {
-      setup: repo.setup ?? detected.setup,
-      verify: repo.verify ?? detected.verify,
-      source: "catalog",
-    };
-  }
-
-  const raw = await readText(sandbox, REPO_CONFIG_FILE);
-  if (raw !== null) {
-    const parsed = repoFileSchema.safeParse(parseYaml(raw));
-    if (parsed.success && (parsed.data.setup || parsed.data.verify)) {
-      return {
-        setup: parsed.data.setup ?? detected.setup,
-        verify: parsed.data.verify ?? detected.verify,
-        source: "repo-file",
-      };
+  let overrides: z.infer<typeof repoFileSchema> = repo;
+  let source: VerifyPlan["source"] = "catalog";
+  if (!repo.verify && !repo.setup) {
+    const raw = await readText(sandbox, REPO_CONFIG_FILE);
+    const parsed = raw === null ? null : repoFileSchema.safeParse(parseYaml(raw));
+    if (!parsed?.success || (!parsed.data.setup && !parsed.data.verify)) {
+      return detect(sandbox);
     }
+    overrides = parsed.data;
+    source = "repo-file";
   }
-  return detected;
+  const detected = await detect(sandbox, overrides.verify === undefined);
+  return {
+    setup: overrides.setup ?? detected.setup,
+    verify: overrides.verify ?? detected.verify,
+    source,
+  };
 }
 
 /** Files that pin tool versions, which mise reads. */
@@ -109,7 +104,7 @@ async function toolchainSetup(sandbox: Sandbox): Promise<string[]> {
   return setup;
 }
 
-async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
+async function detect(sandbox: Sandbox, autoVerify = true): Promise<VerifyPlan> {
   const setup: string[] = await toolchainSetup(sandbox);
   const verify: string[] = [];
 
@@ -168,7 +163,13 @@ async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
   const pyproject = await readText(sandbox, "pyproject.toml");
   const python =
     pyproject !== null ||
-    (await existsAny(sandbox, ["requirements.txt", "setup.py", "uv.lock", "poetry.lock"]));
+    (await existsAny(sandbox, [
+      "requirements.txt",
+      "requirements-dev.txt",
+      "setup.py",
+      "uv.lock",
+      "poetry.lock",
+    ]));
   // Python commands go through `run`, so they use the project's own environment.
   let run = "";
   if (await exists(sandbox, "uv.lock")) {
@@ -189,13 +190,13 @@ async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
     }
     if (pyproject !== null || (await exists(sandbox, "setup.py"))) {
       installs.push(
-        `(${venv}/bin/pip install -q -e '.[dev]' || ${venv}/bin/pip install -q -e '.[test]' || ${venv}/bin/pip install -q -e .)`,
+        `(${venv}/bin/pip install -q -e '.[dev,test]' || ${venv}/bin/pip install -q -e '.[dev]' || ${venv}/bin/pip install -q -e '.[test]' || ${venv}/bin/pip install -q -e .)`,
       );
     }
     setup.push(installs.join(" && "));
     run = `${venv}/bin/`;
   }
-  if (python) {
+  if (python && autoVerify) {
     const config = `${pyproject ?? ""}\n${(await readText(sandbox, "requirements-dev.txt")) ?? ""}\n${(await readText(sandbox, "requirements.txt")) ?? ""}`;
     if (/\[tool\.ruff|\bruff\b/.test(config) || (await exists(sandbox, "ruff.toml"))) {
       verify.push(`${run}ruff check .`);
@@ -204,7 +205,12 @@ async function detect(sandbox: Sandbox): Promise<VerifyPlan> {
       /pytest/.test(config) ||
       (await existsAny(sandbox, ["pytest.ini", "tests", "test", "conftest.py"]))
     ) {
-      verify.push(run === "" ? "python -m pytest -q" : `${run}python -m pytest -q`);
+      // The image's pytest is invisible inside isolated environments. Keep any
+      // version installed by the project, including pins from transitive dependencies.
+      const install =
+        run === "uv run " ? "uv pip install pytest" : `${run}python -m pip install -q pytest`;
+      setup.push(`${run}python -I -c 'import pytest' >/dev/null 2>&1 || ${install}`);
+      verify.push(`${run}python -m pytest -q`);
     }
   }
 

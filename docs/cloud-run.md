@@ -43,7 +43,7 @@ Allow enough request concurrency for one open task stream per signed-in browser 
 
 Tasks run inside this container, so they have the tools of the root `Dockerfile` and no others:
 
-- Node.js with npm, Python 3 with pip and venv, git, a C and C++ toolchain, `curl`, `jq`, `ripgrep`, `zip` and `unzip`;
+- Node.js with npm, Python 3 with pip, venv and pytest, git, a C and C++ toolchain, `curl`, `jq`, `ripgrep`, `zip` and `unzip`;
 - Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads Go from `go.dev` and Rust from `sh.rustup.rs` and `static.rust-lang.org`.
 - the .NET 10 SDK by default. Set `DOTNET_CHANNELS="8.0 10.0"` at build time if tasks also need the .NET 8 SDK or runtime preinstalled. The SDK a `global.json` pins is added during the task if it is missing and Microsoft's download address can be reached.
 

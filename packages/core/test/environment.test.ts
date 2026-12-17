@@ -137,7 +137,42 @@ describe("planVerification", () => {
       }),
       repo,
     );
-    expect(python.setup).toEqual(["uv sync --all-extras --dev"]);
+    expect(python.setup).toEqual([
+      "uv sync --all-extras --dev",
+      "uv run python -I -c 'import pytest' >/dev/null 2>&1 || uv pip install pytest",
+    ]);
     expect(python.verify).toEqual(["uv run ruff check .", "uv run python -m pytest -q"]);
+  });
+
+  it("installs test extras and fills in missing pytest in the same virtual environment", async () => {
+    const sandbox = await repoWith({
+      "pyproject.toml": '[project.optional-dependencies]\ntest = ["pytest==8.3.5"]',
+    });
+    const plan = await planVerification(sandbox, repo);
+    const python = '"$HOME/.af-venv"/bin/python';
+    expect(plan.setup[0]).toContain("-e '.[dev,test]'");
+    expect(plan.setup.at(-1)).toBe(
+      `${python} -I -c 'import pytest' >/dev/null 2>&1 || ${python} -m pip install -q pytest`,
+    );
+    expect(plan.verify).toEqual([`${python} -m pytest -q`]);
+  });
+
+  it("uses Poetry for a tests directory even without a declared pytest dependency", async () => {
+    const sandbox = await repoWith({ "poetry.lock": "", "tests/test_example.py": "" });
+    const plan = await planVerification(sandbox, repo);
+    expect(plan.setup.at(-1)).toContain("|| poetry run python -m pip install -q pytest");
+    expect(plan.verify).toEqual(["poetry run python -m pytest -q"]);
+  });
+
+  it("respects explicit setup and verification overrides", async () => {
+    const sandbox = await repoWith({
+      "requirements-dev.txt": "pytest",
+      ".agent-factory.yml": "verify: [make test]",
+    });
+    const plan = await planVerification(sandbox, repo);
+    expect(plan.setup).toHaveLength(1);
+    expect(plan.setup[0]).toContain("-r requirements-dev.txt");
+    expect(plan.verify).toEqual(["make test"]);
+    expect((await planVerification(sandbox, { ...repo, setup: [] })).setup).toEqual([]);
   });
 });

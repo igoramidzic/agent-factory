@@ -38,7 +38,7 @@ RUN mkdir -p /etc/postgresql-common/createcluster.d && \
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       build-essential pkg-config libssl-dev unzip xz-utils zip \
-      python-is-python3 python3 python3-dev python3-pip python3-venv \
+      python-is-python3 python3 python3-dev python3-pip python3-pytest python3-venv \
       libicu-dev && \
     rm -rf /var/lib/apt/lists/*
 
@@ -121,7 +121,7 @@ RUN bash -c "set -o pipefail; ${AGENT_INSTALL}" && \
     env -i HOME="$HOME" CHANNELS="$DOTNET_CHANNELS" bash -lc 'set -e; \
     node --version; npm --version; git --version; gcc --version; make --version; \
     go version; rustc --version; cargo --version; rustfmt --version; cargo clippy --version; \
-    python --version; python3 -m pip --version; \
+    python --version; python -m pytest --version; python3 -m pytest --version; pytest --version; python3 -m pip --version; \
     python3 -m venv /tmp/check-venv; /tmp/check-venv/bin/pip --version; rm -rf /tmp/check-venv; \
     test -w "$DOTNET_ROOT"; \
     for channel in $CHANNELS; do \

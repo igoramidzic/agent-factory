@@ -34,7 +34,7 @@ A repository with several toolchains needs nothing special: the default image ha
 
 ## The default image
 
-`deploy/docker/sandbox.Dockerfile`. It has Node, Rust (with rustfmt and clippy), Go, the .NET SDK, Python with uv, a C toolchain, and rustup and mise for other versions and tools. Its build ends with a self-test, so a broken toolchain fails the build and not a task.
+`deploy/docker/sandbox.Dockerfile`. It has Node, Rust (with rustfmt and clippy), Go, the .NET SDK, Python with uv and pytest, a C toolchain, and rustup and mise for other versions and tools. Its build ends with a self-test, so a broken toolchain fails the build and not a task.
 
 For local runs with Docker or Podman, build it and name it in `.env`:
 
@@ -56,11 +56,13 @@ If a declared image cannot be started, the task log says why and the task contin
 
 Chosen separately, in this order: `setup` and `verify` in the catalog, then in `.agent-factory.yml`, then detection from the repository's files:
 
-| Found                                                          | Setup                                                     | Checks                                                                  |
-| -------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `package.json`                                                 | install with npm, pnpm or yarn                            | the `lint`, `typecheck` and `test` scripts that exist                   |
-| `Cargo.toml`                                                   | `cargo fetch`                                             | `cargo fmt --all --check`, `cargo clippy ... -D warnings`, `cargo test` |
-| `go.mod`                                                       |                                                           | `go vet ./...`, `go test ./...`                                         |
-| `*.sln`, `*.csproj`, `global.json`                             | `dotnet restore`                                          | `dotnet build`, `dotnet test`                                           |
-| `uv.lock`, `poetry.lock`, `pyproject.toml`, `requirements.txt` | uv, poetry, or a virtual environment outside the checkout | `ruff check` and `pytest` when the project uses them                    |
-| `Makefile` (when nothing else matched)                         |                                                           | `make lint`, `make test`                                                |
+| Found                                                                                              | Setup                                                     | Checks                                                                  |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `package.json`                                                                                     | install with npm, pnpm or yarn                            | the `lint`, `typecheck` and `test` scripts that exist                   |
+| `Cargo.toml`                                                                                       | `cargo fetch`                                             | `cargo fmt --all --check`, `cargo clippy ... -D warnings`, `cargo test` |
+| `go.mod`                                                                                           |                                                           | `go vet ./...`, `go test ./...`                                         |
+| `*.sln`, `*.csproj`, `global.json`                                                                 | `dotnet restore`                                          | `dotnet build`, `dotnet test`                                           |
+| `uv.lock`, `poetry.lock`, `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`, `setup.py` | uv, poetry, or a virtual environment outside the checkout | `ruff check` and `pytest` when the project uses them                    |
+| `Makefile` (when nothing else matched)                                                             |                                                           | `make lint`, `make test`                                                |
+
+The bundled images include pytest for commands such as `python3 -m pytest`. A project's virtual environment normally hides system packages. When setup and checks are both detected, the factory tries to import pytest in the environment that will run the tests. If the import fails, it installs pytest there using the configured package source. Declare pytest in the project's test dependencies to pin its version. Custom setup commands must provide any tools their checks need.
