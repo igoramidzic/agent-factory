@@ -4,8 +4,18 @@
  */
 
 import { authorTools, loadEnv, runAgent, submitWork, type Sandbox } from "@af/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createModelRegistry, parseModelName } from "../src/models";
+
+// Keep Vertex request serialization real without looking up local Google credentials.
+vi.mock(import("@ai-sdk/google-vertex/anthropic"), async (load) => {
+  const sdk = await load();
+  return {
+    ...sdk,
+    createVertexAnthropic: (options) =>
+      sdk.createVertexAnthropic({ ...options, generateAuthToken: async () => "test-token" }),
+  };
+});
 
 /** One Gemini turn that calls a single tool, as the API streams it. */
 function toolTurn(name: string, args: object): Response {
@@ -112,6 +122,57 @@ describe("model registry", () => {
         "google:gemini-3-pro",
       ),
     ).toBeDefined();
+  });
+
+  it("switches publishers per Vertex model and runs Claude with Google credentials", async () => {
+    const requests: Request[] = [];
+    const models = createModelRegistry(
+      loadEnv({ GOOGLE_VERTEX_PROJECT: "my-project", GOOGLE_VERTEX_LOCATION: "us-east5" }),
+      {
+        fetch: async (url, init) => {
+          requests.push(new Request(url, init));
+          return anthropicTurn("1", "submit_work", {
+            title: "T",
+            summary: "S",
+            testing: "ran",
+            responses: [],
+          });
+        },
+      },
+    );
+    expect(models.languageModel("gemini-3-pro")).toMatchObject({ provider: "google.vertex.chat" });
+    const id = "claude-sonnet-4-5@20250929";
+    const model = models.languageModel(id);
+    expect(model).toMatchObject({ provider: "googleVertex.anthropic.messages" });
+    expect(models.languageModel(`vertex:${id}`)).toMatchObject({
+      provider: "googleVertex.anthropic.messages",
+    });
+    expect(models.languageModel("vertex:gemini-3-pro")).toMatchObject({
+      provider: "google.vertex.chat",
+    });
+
+    const run = await runAgent({
+      role: "author",
+      model,
+      system: "You are the author.",
+      prompt: "Do the task.",
+      tools: authorTools(sandbox),
+      finish: submitWork,
+      maxTurns: 2,
+      effort: "medium",
+    });
+    expect(run.result.title).toBe("T");
+    expect(requests).toHaveLength(1);
+    const request = requests[0]!;
+    expect(request.url).toBe(
+      `https://us-east5-aiplatform.googleapis.com/v1/projects/my-project/locations/us-east5/publishers/anthropic/models/${id}:streamRawPredict`,
+    );
+    expect(request.headers.get("authorization")).toBe("Bearer test-token");
+    const body = (await request.json()) as { tools: object[] };
+    expect(body).toMatchObject({ anthropic_version: "vertex-2023-10-16", stream: true });
+    expect(body).not.toHaveProperty("fallbacks");
+    expect(body.tools).toContainEqual(expect.objectContaining({ name: "submit_work" }));
+    expect(JSON.stringify(body.tools)).not.toContain('"strict"');
   });
 
   it("runs the agent loop on Gemini with its tools and effort", async () => {

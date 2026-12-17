@@ -275,7 +275,7 @@ export const envSchema = z.object({
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   /**
-   * For `vertex:` models (Gemini on Vertex AI): the Google Cloud project and the
+   * For `vertex:` models (Gemini or Claude on Vertex AI): the Google Cloud project and the
    * location, e.g. `global` or `us-central1`. No key: the worker authenticates as
    * the service account it runs as (Application Default Credentials).
    */

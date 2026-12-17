@@ -13,6 +13,8 @@ GOOGLE_VERTEX_PROJECT=<project>
 GOOGLE_VERTEX_LOCATION=<region>
 ```
 
+With the default `vertex` provider, set either role to a bare Vertex model ID or keep the `vertex:` prefix. For example, `AF_AUTHOR_MODEL=claude-sonnet-4-5@20250929` selects Claude while `AF_REVIEWER_MODEL=vertex:gemini-3-pro` keeps Gemini for review. Use IDs available to the worker in the configured project and location. The registry routes `claude-*` IDs to Anthropic on Vertex and other Vertex IDs to Google. Both use Google credentials. The `anthropic:` prefix calls Anthropic directly and requires `ANTHROPIC_API_KEY`.
+
 Check team model overrides too. The registry also supports Google and Anthropic. Supply credentials only for approved providers and restrict outbound routes. A working AGY login says nothing about whether the worker identity can call Vertex. The local profile and root image disable separate service-side title requests by default. Set `AF_TITLE_MODEL` on the service to opt in.
 
 ## Migration

@@ -12,6 +12,7 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogle } from "@ai-sdk/google";
 import { createVertex } from "@ai-sdk/google-vertex";
+import { createVertexAnthropic } from "@ai-sdk/google-vertex/anthropic";
 import type { Env, LanguageModel, ModelRegistry } from "@af/core";
 import { defaultSettingsMiddleware, wrapLanguageModel } from "ai";
 
@@ -57,12 +58,29 @@ function factories(env: Env, options: ModelRegistryOptions): Record<string, () =
       return (modelId) => provider(modelId);
     },
     vertex: () => {
-      const provider = createVertex({
+      const settings = {
         project: requireKey(env.GOOGLE_VERTEX_PROJECT, "vertex", "GOOGLE_VERTEX_PROJECT"),
         location: env.GOOGLE_VERTEX_LOCATION,
         ...http,
-      });
-      return (modelId) => provider(modelId);
+      };
+      const google = createVertex(settings);
+      const anthropic = createVertexAnthropic(settings);
+      return (modelId) => {
+        if (!modelId.startsWith("claude-")) return google(modelId);
+        return wrapLanguageModel({
+          model: anthropic(modelId),
+          middleware: {
+            specificationVersion: "v4",
+            // Vertex Claude ignores strict tools. Pi still validates every call locally.
+            transformParams: async ({ params }) => ({
+              ...params,
+              tools: params.tools?.map((tool) =>
+                tool.type === "function" ? { ...tool, strict: undefined } : tool,
+              ),
+            }),
+          },
+        });
+      };
     },
   };
 }

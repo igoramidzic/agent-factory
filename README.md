@@ -416,7 +416,9 @@ Providers are created on first use, so a deployment with only plain-git TLAs doe
 
 ### Use another model provider
 
-The Pi adapter uses the [AI SDK](https://ai-sdk.dev) model registry. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and set that provider's key. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+The Pi adapter uses the [AI SDK](https://ai-sdk.dev) model registry. Name a model as `provider:model` in `AF_AUTHOR_MODEL`, `AF_REVIEWER_MODEL`, or a TLA's `authorModel` and `reviewerModel`, and configure credentials for that provider. The worker supports `vertex`, `google` and `anthropic`. A bare name such as `gemini-3-pro` belongs to `AF_MODEL_PROVIDER`. Author and reviewer can be on different providers.
+
+With `AF_MODEL_PROVIDER=vertex`, switch either role to Claude by setting its model to a Vertex ID starting with `claude-`. You can also use `vertex:claude-...` with any default provider. Both Gemini and Claude use the configured Vertex project, location and Google credentials. See [worker configuration](docs/pi-sdk.md#configure-the-worker).
 
 To add a provider the SDK supports, install its `@ai-sdk/*` package in `packages/models` and add an entry to `factories` in `packages/models/src/models.ts`, with any provider defaults it should always get. Add its settings to the env schema in `packages/core/src/config.ts`.
 
