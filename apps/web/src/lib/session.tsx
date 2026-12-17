@@ -37,6 +37,7 @@ export interface Session {
   user: MeResponse["user"];
   /** Other people's tasks can be looked at here. */
   seesAllTasks: boolean;
+  jiraDemo?: boolean | undefined;
   suggestionsAvailable?: boolean | undefined;
   client: AgentFactoryClient;
   account: AccountClient;

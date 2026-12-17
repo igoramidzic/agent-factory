@@ -1,0 +1,995 @@
+.jira {
+  --paper: var(--card);
+  --soft: #f1f2f4;
+  --line: #dcdfe4;
+  --ink: #172b4d;
+  --sub: #526079;
+  --blue: #0c66e4;
+  --highlight: #e9f2ff;
+  --hover: #e9ebee;
+  font:
+    14px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: light;
+}
+:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai) .jira {
+  --soft: color-mix(in srgb, var(--paper), white 5%);
+  --line: var(--border);
+  --ink: var(--foreground);
+  --sub: var(--muted-foreground);
+  --blue: #85b8ff;
+  --highlight: #1c355a;
+  --hover: color-mix(in srgb, var(--paper), white 10%);
+  color-scheme: dark;
+}
+.jira :is(button, a) {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+}
+.jira button {
+  padding: 7px 10px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.jira button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.jira button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.jira :focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.jira :is(input, .j-select, textarea),
+.j-search {
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 7px 9px;
+  background: var(--paper);
+  border-radius: 5px;
+  color: var(--ink);
+  font-weight: 400;
+}
+.jira :is(input, textarea)::placeholder {
+  color: var(--sub);
+  opacity: 0.85;
+}
+.jira :is(input, .j-select, textarea):hover:not(:disabled, :focus) {
+  border-color: color-mix(in srgb, var(--line), var(--ink) 25%);
+}
+.jira :is(input, .j-select, textarea):focus-visible {
+  outline-offset: -1px;
+}
+.jira .j-select {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.j-selected {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.jira .j-select[aria-expanded="true"] {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+.jira .j-select[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
+}
+.jira.j-options {
+  z-index: 80;
+  min-width: max(176px, var(--radix-select-trigger-width));
+  max-width: min(410px, calc(100vw - 24px));
+  max-height: min(322px, var(--radix-select-content-available-height));
+  border-radius: 7px;
+  box-shadow:
+    0 4px 16px #091e4226,
+    0 0 0 1px var(--line);
+  padding: 4px;
+}
+.j-options [data-slot="select-item"] {
+  cursor: pointer;
+  font-size: 14px;
+  border-radius: 4px;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.j-options [data-slot="select-item"][data-state="checked"] {
+  color: var(--blue);
+  background: var(--highlight);
+}
+.j-options [data-slot="select-item"][data-highlighted] {
+  outline: none;
+  background: var(--hover);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.j-options [data-slot="select-item"][data-highlighted][data-state="checked"] {
+  background: var(--highlight);
+  color: var(--blue);
+}
+.j-options .j-option-icon {
+  display: inline-flex;
+  align-items: center;
+}
+.j-options .j-option-icon:empty {
+  display: none;
+}
+.j-options .j-avatar {
+  width: 23px;
+  height: 23px;
+  font-size: 10px;
+}
+.j-options .j-kind svg {
+  width: 12px;
+  height: 12px;
+}
+.j-status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone, var(--sub));
+}
+.j-dialog label .j-select,
+.j-warning .j-select {
+  width: 100%;
+}
+.jira .j-status {
+  --tone: var(--sub);
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--tone) 16%, var(--paper));
+  color: color-mix(in srgb, var(--tone) 60%, var(--ink));
+  font-weight: 600;
+}
+.jira :is(.j-status, .j-status-dot)[data-status^="In "] {
+  --tone: #0c66e4;
+}
+.jira :is(.j-status, .j-status-dot)[data-status="Done"] {
+  --tone: #1f845a;
+}
+.jira textarea {
+  resize: vertical;
+  width: 100%;
+  display: block;
+}
+.jira .j-primary {
+  background: #0c66e4;
+  color: white;
+  justify-content: center;
+  font-weight: 600;
+  padding: 7px 13px;
+}
+.jira button.j-primary:hover:not(:disabled) {
+  background: #0055cc;
+}
+.j-page {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.j-bar,
+.j-project,
+.j-title,
+.j-global,
+.j-filters,
+.j-meta,
+.j-buttons,
+.j-row,
+.j-arrows,
+.j-faces,
+.j-loading,
+.j-search,
+.j-dialog-title,
+.j-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.j-loading {
+  justify-content: center;
+  min-height: 100svh;
+}
+.j-bar {
+  height: 57px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 20px 0 9px;
+  flex-shrink: 0;
+}
+.jira .j-brand {
+  font-size: 22px;
+  letter-spacing: -0.7px;
+  font-weight: 600;
+  gap: 5px;
+}
+.j-demo,
+.j-label {
+  background: var(--highlight);
+  color: var(--blue);
+  border-radius: 3px;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.35px;
+  font-weight: 650;
+  padding: 2px 6px;
+}
+.j-global {
+  width: min(620px, 57%);
+  margin: auto;
+}
+.j-search {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  color: var(--sub);
+  gap: 6px;
+}
+.j-search:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+.jira .j-search input {
+  padding: 6px 0;
+  border: none;
+  outline: none !important;
+  width: 100%;
+  background: transparent;
+}
+.j-user {
+  display: flex;
+  justify-content: flex-end;
+  width: 124px;
+}
+.j-work {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.j-work aside {
+  display: flex;
+  flex-direction: column;
+  padding: 24px 12px 18px;
+  flex: 0 0 215px;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  overflow: auto;
+}
+.j-project {
+  font-weight: 600;
+  margin: 0 8px 13px;
+}
+.j-project > span {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(140deg, #6e5dc6, #2846a0);
+  color: white;
+  border-radius: 7px;
+  width: 35px;
+  height: 35px;
+}
+.j-project small {
+  display: block;
+  font-weight: 400;
+  color: var(--sub);
+  font-size: 12px;
+}
+.j-work aside :is(button, a) {
+  padding: 10px 12px;
+  gap: 12px;
+  border-radius: 4px;
+}
+.j-work aside :is(button, a):hover {
+  background: var(--hover);
+}
+.j-work aside :is([aria-current], [aria-pressed="true"]) {
+  color: var(--blue);
+  background: var(--highlight);
+  box-shadow: inset 3px 0 var(--blue);
+}
+.j-work aside a {
+  margin-top: auto;
+  color: var(--sub);
+}
+.j-work aside hr {
+  margin: 16px 6px 0;
+  border-color: var(--line);
+}
+.j-work h3,
+.j-board h2 {
+  font-size: 11.5px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.45px;
+  color: var(--sub);
+}
+.j-work h3 {
+  padding: 15px 12px 7px;
+}
+.j-work main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 24px 0 15px 30px;
+}
+.j-crumb {
+  color: var(--sub);
+  font-size: 14px;
+}
+.j-crumb span,
+.j-dialog-title span:not(.j-kind) {
+  margin: 0 6px;
+  color: var(--sub);
+}
+.j-title,
+.j-filters {
+  padding-right: 28px;
+}
+.j-title {
+  justify-content: space-between;
+  margin: 4px 0 16px;
+}
+.jira h1 {
+  font-size: 24px;
+  letter-spacing: -0.3px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+@media (min-width: 1810px) {
+  .j-board section[aria-label] {
+    flex-basis: calc((100% - 60px) / 7);
+  }
+}
+.j-arrows {
+  gap: 4px;
+}
+.j-arrows button {
+  border: 1px solid var(--line);
+  padding: 6px;
+}
+.j-filters {
+  gap: 8px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+.j-filters .j-select {
+  max-width: 170px;
+  font-weight: 500;
+  padding: 5px 8px 5px 10px;
+}
+.j-filters .j-select[data-active] {
+  border-color: var(--blue);
+  background-color: var(--highlight);
+  color: var(--blue);
+}
+.j-faces {
+  margin-right: 8px;
+  gap: 0;
+}
+.j-faces button {
+  border-radius: 50%;
+  padding: 0;
+  border: 2px solid var(--paper);
+  margin-right: -5px;
+  position: relative;
+}
+.j-faces button:hover,
+.j-faces button[aria-pressed="true"] {
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--blue);
+}
+.j-avatar,
+.j-kind {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.j-avatar {
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--sub);
+  font-size: 11px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+aside .j-avatar {
+  width: 18px;
+  height: 18px;
+  font-size: 8px;
+}
+.j-avatar.tone-0 {
+  color: white;
+  background: #1868db;
+}
+.j-avatar.tone-1 {
+  color: #502a05;
+  background: #fec666;
+}
+.j-avatar.tone-2 {
+  color: white;
+  background: #7e57b9;
+}
+.j-avatar.tone-3 {
+  color: white;
+  background: #227d72;
+}
+.j-avatar.tone-4 {
+  color: #542103;
+  background: #ffae9d;
+}
+.j-avatar.tone-5 {
+  color: #12345e;
+  background: #9dd9fe;
+}
+.j-spacer {
+  flex: 1;
+}
+.j-count {
+  font-size: 13px;
+  color: var(--sub);
+}
+.j-board {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+  overflow: auto;
+  padding: 0 28px 12px 1px;
+  overscroll-behavior-x: contain;
+}
+.j-board section {
+  background: var(--soft);
+  border-radius: 7px;
+  flex: 1 0 max(220px, calc((100% - 40px) / 5));
+  padding: 0 6px 18px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.j-board h2,
+.j-list h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.j-board h2 {
+  padding: 10px 4px 8px 8px;
+  background: inherit;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.j-board h2 span,
+.j-list h2 span {
+  background: var(--hover);
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.j-board h2 button {
+  margin-left: auto;
+  padding: 4px;
+}
+.j-board .j-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  position: relative;
+  padding: 11px 12px 9px;
+  background: var(--paper);
+  margin: 0 0 6px;
+  box-shadow:
+    0 1px 2px #091e4233,
+    0 0 1px #091e4229;
+  gap: 8px;
+  font-weight: 400;
+  cursor: grab;
+}
+.j-board .j-card:active {
+  cursor: grabbing;
+}
+:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai) .j-board .j-card {
+  background: color-mix(in srgb, var(--paper), white 9%);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.jira .j-board .j-card:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--paper), var(--ink) 5%);
+}
+:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai)
+  .jira
+  .j-board
+  .j-card:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--paper), white 14%);
+}
+.j-summary {
+  line-height: 20px;
+  font-size: 14px;
+}
+.j-label {
+  --tone: #0c66e4;
+  background: color-mix(in srgb, var(--tone) 16%, var(--paper));
+  color: color-mix(in srgb, var(--tone) 60%, var(--ink));
+  max-width: 100%;
+  letter-spacing: 0.2px;
+  line-height: 16px;
+  padding: 0 5px;
+}
+.j-label[data-label="Experience"] {
+  --tone: #8250be;
+}
+.j-label[data-label="Reporting"] {
+  --tone: #1d8a7a;
+}
+.j-label[data-label="Notifications"] {
+  --tone: #cf7500;
+}
+.j-label[data-label="Platform"] {
+  --tone: #d3452b;
+}
+.j-meta {
+  width: 100%;
+  gap: 6px;
+  color: var(--sub);
+  font-weight: 500;
+  font-size: 12px;
+}
+.j-meta .j-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+  margin-left: 3px;
+}
+.j-kind {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  background: #388bff;
+  color: white;
+}
+.j-kind.Bug {
+  background: #ef5c48;
+}
+.j-kind.Story {
+  background: #22a06b;
+}
+.j-priority.High {
+  color: #e34935;
+}
+.j-priority.Medium {
+  color: #ef8c00;
+}
+.j-priority.Low {
+  color: #3984f5;
+}
+.j-board section[data-drop] {
+  background: var(--highlight);
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+.j-board .j-card[data-drop]::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: -4px 0 auto;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--blue);
+}
+.j-board .j-card.dragging {
+  opacity: 0.45;
+  box-shadow: none;
+  outline: 1px dashed var(--sub);
+  outline-offset: -1px;
+}
+.j-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 0;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.j-list {
+  overflow: auto;
+  padding-right: 30px;
+}
+.j-list section {
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.j-list h2 {
+  background: var(--soft);
+  padding: 10px 14px;
+  font-weight: 600;
+}
+.j-list section > button {
+  width: 100%;
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--sub);
+}
+.j-list button:focus-visible {
+  outline-offset: -2px;
+}
+.j-row {
+  min-height: 42px;
+  padding: 2px 12px 2px 2px;
+  border-top: 1px solid var(--line);
+}
+.j-row:hover {
+  background: var(--soft);
+}
+.j-row .j-label {
+  flex-shrink: 0;
+  max-width: 24%;
+  overflow-wrap: anywhere;
+}
+.j-row .j-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+.jira .j-row button:hover {
+  background: none;
+}
+.j-row button:hover span:last-child {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.j-row button {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  text-align: left;
+  font-weight: 400;
+}
+.j-row small {
+  color: var(--sub);
+  min-width: 74px;
+}
+.j-row button span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.j-row .j-select {
+  font-size: 12px;
+  padding: 3px 7px 3px 8px;
+  width: 150px;
+}
+.j-dialog {
+  width: 920px;
+  max-width: 94vw;
+  max-height: 91dvh;
+  overflow: auto;
+  display: block;
+  padding: 22px 28px 26px;
+  border-radius: 8px;
+  box-shadow: 0 10px 50px #091e4233;
+}
+.j-dialog.j-form {
+  width: 680px;
+}
+/* Keep the issue in place when an editor or a new comment changes its height. */
+.j-dialog:not(.j-form) {
+  top: min(9dvh, 96px);
+  translate: -50% 0;
+  max-height: 86dvh;
+}
+.jira .j-dialog-title {
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 500;
+  gap: 6px;
+  margin: 0 32px 16px 0;
+}
+.jira.j-form .j-dialog-title {
+  color: var(--ink);
+  font-size: 18px;
+  font-weight: 600;
+}
+.j-dialog h1,
+.j-dialog .j-inline-editor[data-field="summary"] textarea {
+  font-size: clamp(21px, 4vw, 24px);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: inherit;
+}
+.jira .j-inline-value {
+  display: block;
+  width: calc(100% + 12px);
+  margin: -4px -6px;
+  padding: 4px 6px;
+  min-height: 32px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  text-align: left;
+}
+.jira .j-inline-value:disabled {
+  opacity: 1;
+}
+.j-inline-value > span:not(.j-label) {
+  color: var(--sub);
+}
+.j-inline-editor,
+.j-inline-editor input {
+  width: 100%;
+}
+.jira .j-inline-editor textarea {
+  field-sizing: content;
+  width: calc(100% + 12px);
+  padding: 3px 5px;
+  margin: -4px -6px 0;
+  max-height: 45dvh;
+}
+.j-inline-editor[data-field="summary"] textarea {
+  resize: none;
+}
+.j-inline-editor[data-field="description"] textarea {
+  min-height: 8rem;
+}
+.j-inline-editor .j-buttons {
+  gap: 4px;
+  margin-top: 6px;
+}
+.j-inline-editor[data-field="description"] .j-buttons {
+  justify-content: flex-start;
+}
+.j-inline-editor:not([data-field="description"]) button {
+  padding: 7px;
+  box-shadow: 0 1px 3px #091e4226;
+  border: 1px solid var(--line);
+}
+.j-detail,
+.j-edit,
+.j-fields,
+.j-detail label,
+.j-edit label {
+  display: grid;
+  gap: 18px;
+}
+.j-detail {
+  grid-template-columns: minmax(0, 1fr) 262px;
+  gap: 32px;
+  overflow-wrap: anywhere;
+}
+.j-dialog h2 {
+  font-weight: 600;
+  font-size: 15px;
+  margin: 22px 0 8px;
+}
+.j-detail p {
+  white-space: pre-wrap;
+}
+.j-detail section {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  align-self: start;
+  padding: 16px;
+}
+.j-detail dl {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+.j-detail dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.j-detail dd .j-select {
+  width: 100%;
+  padding: 5px 6px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.j-detail dd .j-selected {
+  margin-right: auto;
+}
+.j-detail .j-link {
+  margin-top: 4px;
+  padding: 4px 6px;
+}
+.j-detail .j-suggest {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 12px #091e4226;
+}
+.j-detail dt,
+.j-dialog time {
+  color: var(--sub);
+}
+.j-dialog time {
+  font-size: 12px;
+}
+.j-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.j-detail label,
+.j-edit label {
+  gap: 5px;
+  font-weight: 600;
+  min-width: 0;
+}
+.j-buttons {
+  justify-content: flex-end;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.j-buttons .j-bot {
+  margin-right: auto;
+  padding-left: 4px;
+  color: var(--blue);
+}
+.j-comment {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 22px;
+}
+.j-comment p {
+  margin: 4px 0;
+}
+.j-links,
+.j-detail .j-link,
+.j-suggest,
+.j-loading a {
+  color: var(--blue);
+}
+.j-links {
+  flex-wrap: wrap;
+}
+.j-warning,
+.j-dialog [role="alert"] {
+  font-size: 13px;
+  padding: 10px;
+  margin: 8px 0;
+  background: var(--highlight);
+  border-radius: 5px;
+}
+.j-warning .j-select {
+  margin-top: 7px;
+}
+@media (max-width: 849px) {
+  .j-work aside {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 3;
+    box-shadow: 0 5px 18px #091e4233;
+    width: 220px;
+  }
+  .j-work main {
+    padding: 16px 0 10px 15px;
+  }
+  .j-title,
+  .j-filters,
+  .j-list {
+    padding-right: 14px;
+  }
+  .j-title {
+    margin-bottom: 14px;
+  }
+  .j-board section {
+    flex-basis: min(77vw, 280px);
+  }
+  .j-user,
+  .j-count,
+  .j-demo {
+    display: none;
+  }
+  .j-global {
+    flex: 1;
+    min-width: 0;
+  }
+  .j-bar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .j-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .j-dialog {
+    padding: 24px 18px;
+  }
+  .j-dialog:not(.j-form) {
+    top: 4.5dvh;
+    max-height: 91dvh;
+  }
+  .j-faces {
+    display: none;
+  }
+  .j-filters .j-select {
+    font-size: 13px;
+    max-width: 125px;
+    padding: 6px 6px 6px 8px;
+  }
+  .jira :is(input, textarea),
+  .j-dialog .j-select {
+    font-size: 16px;
+  }
+  .j-row .j-label {
+    display: none;
+  }
+  .j-row {
+    gap: 4px;
+    padding-right: 5px;
+  }
+  .j-row .j-select {
+    width: 150px;
+    min-height: 32px;
+  }
+  .j-row .j-avatar,
+  .j-row .j-priority {
+    display: none;
+  }
+  .j-row small {
+    min-width: auto;
+  }
+  .j-row button {
+    display: grid;
+    grid-template-columns: 16px auto;
+  }
+  .j-row button span:last-child {
+    grid-column: 1/-1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 520px) {
+  .jira .j-brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .j-search {
+    padding: 0 6px;
+  }
+  .j-edit,
+  .j-fields {
+    gap: 12px;
+  }
+  .j-fields label:has([name="assignee"]) {
+    grid-column: 1 / -1;
+  }
+  .j-edit textarea {
+    height: 116px;
+  }
+  .j-edit .j-buttons {
+    position: sticky;
+    bottom: -24px;
+    background: var(--paper);
+    padding: 10px 0 16px;
+    margin-top: 0;
+  }
+  .j-dialog .j-buttons {
+    gap: 4px;
+  }
+}

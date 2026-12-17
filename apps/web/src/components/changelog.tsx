@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
+import { useSession } from "@/lib/session";
 import { useMatch } from "react-router";
 import { CHANGELOG, type ChangelogEntry, type ChangelogTarget } from "@/changelog";
 import { Button } from "@/components/ui/button";
@@ -183,6 +184,7 @@ function Detail({
   changelog: Changelog;
   onAction: (to: ChangelogTarget) => void;
 }) {
+  const { jiraDemo } = useSession();
   const { kind, date, icon: Icon, title, summary, points, Demo, action } = entry;
   const index = CHANGELOG.indexOf(entry);
   const newer = CHANGELOG[index - 1];
@@ -221,7 +223,7 @@ function Detail({
             </li>
           ))}
         </ul>
-        {action && (
+        {action && (action.to !== "/jira" || jiraDemo) && (
           <Button className="justify-self-start" onClick={() => onAction(action.to)}>
             {action.label} <ArrowRightIcon data-icon="inline-end" />
           </Button>

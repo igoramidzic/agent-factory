@@ -172,6 +172,21 @@ describe("pipeline", () => {
           : [[approve()]],
       );
 
+    it("ignores existing PRs and branch hints in Jira tickets", async () => {
+      const task = submit("Branch off feature/Checkout and update PR #99", {
+        jiraIssue: "CODI-42",
+      });
+      expect(await runTask(receipt(), task.id)).toBe("completed");
+      expect(scm.pullRequests[0]?.input.base).toBe(fixture.branch);
+    });
+
+    it("rejects a shared GitLab provider for Jira starts", async () => {
+      const task = submit("Add receipt", { jiraIssue: "CODI-42" });
+      store.repos[0]!.scmProvider = "gitlab";
+      expect(await runTask(receipt(), task.id)).toBe("failed");
+      expect((await store.getTask(task.id))?.error).toContain("personal GitLab");
+    });
+
     it("checks out the named branch and targets it with a new PR", async () => {
       const task = submit(`Branch off of \`${base}\` and add a receipt.`);
       expect(await runTask(receipt(), task.id)).toBe("completed");

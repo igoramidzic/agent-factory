@@ -87,6 +87,24 @@ it("previews every unseen change until it is dismissed, then stays quiet", async
   expect(readSeen(KEY)).toEqual(ALL);
 });
 
+it("features Jira ahead of MCP and delays its mark until the first crate opens", () => {
+  const jira = CHANGELOG.find((entry) => entry.action?.to === "/jira")!;
+  const mcp = CHANGELOG.find((entry) => entry.action?.to === "connect")!;
+  writeSeen(
+    KEY,
+    ALL.filter((id) => id !== jira.id && id !== mcp.id),
+  );
+  setup();
+  const corner = preview()!;
+  within(corner).getByRole("heading", { name: jira.title });
+  within(corner).getByRole("button", { name: mcp.title });
+  const belt = corner.querySelector('[class~="motion-safe:animate-ride"]')!;
+  const box = belt.querySelector<SVGElement>('[class~="motion-safe:animate-unbox"]')!;
+  const logo = belt.querySelector<SVGElement>('[class~="motion-safe:animate-pop"]')!;
+  expect(logo.style.animationDelay).toBe("2200ms");
+  expect(box.style.animationDelay).toBe("2100ms");
+});
+
 it("previews only what landed since the last visit and opens straight to it", async () => {
   writeSeen(KEY, ALL.slice(1));
   const { user } = setup();

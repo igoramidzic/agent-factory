@@ -84,6 +84,8 @@ export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
 export type FollowUpSource = Exclude<TaskSource, "mcp">;
 export interface TaskOptions {
+  /** Jira ticket text must never select a target branch or existing MR. */
+  jiraIssue?: string;
   /** Older tasks have no recorded source. Keep creation independent of later turns. */
   startSource?: TaskSource;
   /** The review itself is replaced when another suggestion starts a follow-up. */

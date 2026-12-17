@@ -4,6 +4,10 @@
  */
 
 import {
+  jiraChangeSchema,
+  type JiraDemoStore,
+  type Repo,
+  type CreateTaskRequest,
   API_PREFIX,
   ROUTES,
   catalogQuerySchema,
@@ -82,9 +86,12 @@ import { HttpError, publicError } from "./errors";
 import { taskActivity, NameLookup, toMcpTokenDto, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
 import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
+import { registerJiraDemo } from "./jira";
 import type { WebApp } from "./web";
 
 export interface AppOptions {
+  jiraDemo?: JiraDemoStore;
+  jiraPersonalGitLab?: (user: string) => Promise<boolean>;
   store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
   ticketPattern?: string;
@@ -452,11 +459,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
       );
     }
+    return queueTask(principal, body, repo);
+  }
+
+  async function queueTask(
+    principal: Principal,
+    body: CreateTaskRequest,
+    repo: Repo,
+    jira?: { comment: string; key: string },
+  ) {
     const ticket = findTicket([body.prompt], options.ticketPattern);
     const model = await options.titleModel?.(repo.tlaId).catch(() => {
       app.log.warn("Title model unavailable. The author will name the task.");
     });
     const task = await store.createTask({
+      ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
       requestId: body.requestId,
       maxActiveTasks: principal.isAdmin ? undefined : options.maxActiveTasks,
@@ -466,6 +483,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // Reserve the name before the queue wakes a runner, even on a fast local worker.
       ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
       options: {
+        ...(jira && { jiraIssue: jira.key }),
         ...(body.via && { startSource: body.via }),
         ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
         ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
@@ -480,6 +498,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
     return { task: await projectDetail(task, principal.userId), created: !task.replayed };
   }
+
+  const demo = options.jiraDemo;
+  const deliver =
+    demo &&
+    registerJiraDemo(app, demo, {
+      store,
+      local: auth.id === "local",
+      personalGitLab: options.jiraPersonalGitLab,
+      submit: async (principal, repo, prompt, comment, key) => {
+        await queueTask(principal, { repo: repo.name, prompt, requestId: comment }, repo, {
+          comment,
+          key,
+        });
+      },
+    });
 
   async function listTasks(principal: Principal, input: unknown): Promise<ListTasksResponse> {
     const query = parse(listTasksQuerySchema, input);
@@ -631,6 +664,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
       });
 
+      if (demo && deliver) {
+        api.get(ROUTES.jira, async (request, reply) => {
+          reply.header("cache-control", "private, no-store");
+          return demo.board(principalOf(request).userId, options.tasksVisibleToEveryone ?? false);
+        });
+        api.post(ROUTES.jira, async (request) => {
+          const change = parse(jiraChangeSchema, request.body);
+          const result = await demo.change(principalOf(request).userId, change);
+          if (
+            result.commentId &&
+            change.action === "comment" &&
+            /^@Codi-Integration\b/i.test(change.body)
+          )
+            await deliver(result.commentId);
+          return { id: result.id };
+        });
+      }
+
       api.get("/me", async (request, reply): Promise<MeResponse> => {
         reply.header("cache-control", "private, no-store");
         const principal = principalOf(request);
@@ -645,6 +696,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             isAdmin: principal.isAdmin,
             onboardingCompleted: user.onboardingCompleted,
           },
+          ...(demo && { jiraDemo: true }),
           seesAllTasks: options.tasksVisibleToEveryone ?? false,
           suggestionsAvailable: !!options.suggestions,
         };

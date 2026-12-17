@@ -71,7 +71,26 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0015_workspace_deadline",
       "0016_workspace_extensions",
       "0017_agent_intake",
+      "0018_jira_demo",
     ]);
+  });
+
+  it("backfills Jira people and one assigned issue when upgrading from 0017", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool } = existing;
+      await pool.query(`DROP FUNCTION jira_add_person() CASCADE;
+        DROP TABLE jira_comments, jira_issues, jira_people;
+        DELETE FROM schema_migrations WHERE version='0018_jira_demo'`);
+      const user = await seedUser(existing, "old@example.com");
+      expect(await migrate(pool)).toEqual(["0018_jira_demo"]);
+      await seedUser(existing, "old@example.com");
+      expect(
+        (await pool.query("SELECT status FROM jira_issues WHERE assignee=$1", [user.id])).rows,
+      ).toEqual([{ status: "Ready" }]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("keeps existing sign-ins and tasks when upgrading from 0016", async () => {
@@ -374,6 +393,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0015_workspace_deadline",
         "0016_workspace_extensions",
         "0017_agent_intake",
+        "0018_jira_demo",
       ]);
     } finally {
       await fresh.cleanup();

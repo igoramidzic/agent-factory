@@ -44,6 +44,7 @@ import {
   type WorkspaceRepo,
 } from "@af/core";
 import type pg from "pg";
+import { acknowledgeJira } from "./jira";
 import { ChannelListener } from "./listener";
 import {
   mapDismissedSuggestion,
@@ -458,6 +459,7 @@ export class PgStore
         checkCapacity(await this.countActiveTasks(requesterId, db), maxActiveTasks);
       }
       const task = await this.insertTask(db, input);
+      if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
       if (requestId) {
         await db.query(
           "INSERT INTO task_submissions (requester_id, request_id, task_id, fingerprint) VALUES ($1,$2,$3,$4)",

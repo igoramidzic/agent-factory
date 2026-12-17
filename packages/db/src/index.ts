@@ -1,3 +1,4 @@
+export { PgJiraDemo } from "./jira";
 export { PgStore, type PgStoreOptions } from "./store";
 export { syncCatalog, type SyncResult } from "./catalog-sync";
 export { resolveSecretKey } from "./secret-key";

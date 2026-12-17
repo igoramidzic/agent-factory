@@ -1,6 +1,10 @@
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
+  jiraBoardSchema,
+  jiraResultSchema,
+  type JiraBoard,
+  type JiraChange,
   API_PREFIX,
   ROUTES,
   catalogResponseSchema,
@@ -90,6 +94,8 @@ export interface StreamOptions {
 }
 
 export interface AgentFactoryClient {
+  jiraBoard(): Promise<JiraBoard>;
+  changeJira(change: JiraChange): Promise<{ id: number }>;
   me(): Promise<MeResponse>;
   completeOnboarding(): Promise<void>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
@@ -289,6 +295,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   }
 
   return {
+    jiraBoard: () => request("GET", ROUTES.jira, jiraBoardSchema),
+    changeJira: (body) => request("POST", ROUTES.jira, jiraResultSchema, { body }),
     me: () => request("GET", ROUTES.me, meResponseSchema),
     completeOnboarding: async () => {
       await request("PUT", ROUTES.onboarding, z.object({ ok: z.literal(true) }), {

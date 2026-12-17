@@ -1,4 +1,5 @@
 import {
+  Columns3Icon,
   CompassIcon,
   ContainerIcon,
   ListIcon,
@@ -162,6 +163,7 @@ export function AppShell() {
 function Shell() {
   const [connectTrigger, setConnectTrigger] = useState<HTMLElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const { jiraDemo } = useSession();
   const tour = useTaskTour();
   const changelog = useChangelog();
   const navigate = useNavigate();
@@ -202,7 +204,11 @@ function Shell() {
               <BrandMark />
             </Link>
             <nav aria-label="Main" className={cn("flex items-center gap-1", chrome)}>
-              {[TASKS, CONTAINERS].map(({ to, label, icon: Icon }) => (
+              {[
+                TASKS,
+                CONTAINERS,
+                ...(jiraDemo ? [{ label: "Jira", to: "/jira", icon: Columns3Icon }] : []),
+              ].map(({ to, label, icon: Icon }) => (
                 <NavLink
                   key={to}
                   to={to}

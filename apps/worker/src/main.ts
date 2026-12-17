@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import process from "node:process";
 import {
   RUNNER_AUDIENCE,
+  jiraPersonalGitLab,
   WarmWorkspace,
   createMachineMonitor,
   createSecretBox,
@@ -220,7 +221,7 @@ async function depsFor(taskId: string): Promise<PipelineDeps> {
     };
     personal.set(cacheKey, entry);
   }
-  return { ...deps, scm: entry.scm };
+  return { ...deps, scm: entry.scm, personalGitLab: !!token && jiraPersonalGitLab(env) };
 }
 
 const runnerId = env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId;

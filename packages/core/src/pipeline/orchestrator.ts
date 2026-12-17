@@ -167,6 +167,8 @@ export interface PipelineConfig {
 }
 
 export interface PipelineDeps {
+  /** True only when the SCM registry was built with this requester's token. */
+  personalGitLab?: boolean;
   store: PipelineStore;
   scm: ScmRegistry;
   models: ModelRegistry;
@@ -639,7 +641,7 @@ class TaskRun {
    * the requester in one step.
    */
   private async resolveTarget(): Promise<Step> {
-    if (this.state.pullRequest) {
+    if (this.state.pullRequest || this.task.options.jiraIssue) {
       await this.save({ phase: "implement" });
       return "continue";
     }
@@ -2112,6 +2114,9 @@ class TaskRun {
   }
 
   private scm(repo: Repo): ScmProvider {
+    if (this.task.options.jiraIssue && repo.scmProvider === "gitlab" && !this.deps.personalGitLab) {
+      throw new PipelineFailure("Jira tasks require the requester's personal GitLab connection.");
+    }
     return this.deps.scm.get(repo.scmProvider);
   }
 

@@ -4,6 +4,7 @@ import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import {
   createMachineMonitor,
+  jiraPersonalGitLab,
   loadDotEnv,
   loadEnv,
   projectRoot,
@@ -11,6 +12,7 @@ import {
 } from "@af/core";
 import {
   PgStore,
+  PgJiraDemo,
   appliedMigrations,
   createPool,
   gcpServiceAccountEmail,
@@ -201,6 +203,13 @@ const app = await buildApp({
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),
   ...(runners && { runners }),
+  ...(env.AF_JIRA_DEMO && {
+    jiraDemo: new PgJiraDemo(pool),
+    ...(gitlabSignIn &&
+      jiraPersonalGitLab(env) && {
+        jiraPersonalGitLab: async (user: string) => !!(await gitlabSignIn.directoryForUser(user)),
+      }),
+  }),
   tasksVisibleToEveryone: env.AF_TASKS_VISIBLE_TO === "everyone",
   ...(env.AF_WORKER_MODE === "dispatch" && {
     dispatch: {

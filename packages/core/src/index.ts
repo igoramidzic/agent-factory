@@ -1,4 +1,5 @@
 export * from "./domain";
+export * from "./jira";
 export * from "./config";
 export * from "./secrets";
 export * from "./api-contract";

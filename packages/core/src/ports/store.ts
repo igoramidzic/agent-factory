@@ -105,6 +105,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  /** Atomically acknowledge an authorized demo comment with the new task. */
+  jiraCommentId?: string;
   requestId?: string;
   maxActiveTasks?: number;
   /** Seed the checkpoint before the task becomes claimable. */

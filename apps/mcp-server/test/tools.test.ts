@@ -10,6 +10,8 @@ type Fake = { [K in keyof AgentFactoryClient]: ReturnType<typeof vi.fn> };
 
 function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>> = {}) {
   const fake: Fake = {
+    jiraBoard: vi.fn(),
+    changeJira: vi.fn(),
     me: vi.fn(),
     completeOnboarding: vi.fn(),
     catalog: vi.fn(() => Promise.resolve({ tlas: [] })),

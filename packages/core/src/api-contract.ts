@@ -298,6 +298,7 @@ export const meResponseSchema = z.object({
   /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
   seesAllTasks: z.boolean().default(false),
   suggestionsAvailable: z.boolean().optional(),
+  jiraDemo: z.boolean().optional(),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 
@@ -693,6 +694,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  * 429 `too_many_tasks` from POST /tasks.
  */
 export const ROUTES = {
+  jira: "/jira",
   me: "/me",
   mcp: "/mcp",
   mcpTokens: "/me/mcp-tokens",
@@ -725,3 +727,69 @@ export const ROUTES = {
   sandboxes: "/sandboxes",
   sandbox: (id: string) => `/sandboxes/${encodeURIComponent(id)}`,
 } as const;
+
+export const JIRA_STATUSES = [
+  "New",
+  "Refinement ready",
+  "In refinement",
+  "Ready",
+  "In progress",
+  "In review",
+  "In validation",
+  "Done",
+] as const;
+export const JIRA_KINDS = ["Story", "Task", "Bug"] as const;
+export const JIRA_PRIORITIES = ["High", "Medium", "Low"] as const;
+export const JIRA_BOT = "@Codi-Integration";
+const jiraFields = z.strictObject({
+  label: z.string().trim().max(32),
+  summary: z.string().trim().min(1).max(240),
+  description: z.string().trim().max(12000),
+  status: z.enum(JIRA_STATUSES),
+  kind: z.enum(JIRA_KINDS),
+  priority: z.enum(JIRA_PRIORITIES),
+  assignee: z.uuid().nullable(),
+});
+const issueId = z.int().positive();
+const target = { id: issueId, revision: z.int().positive() };
+export const jiraChangeSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("create"), fields: jiraFields }),
+  z.strictObject({
+    action: z.literal("update"),
+    ...target,
+    fields: jiraFields.partial(),
+    before: issueId.optional(),
+  }),
+  z.strictObject({
+    action: z.literal("comment"),
+    ...target,
+    body: z.string().trim().min(1).max(4000),
+    nonce: z.uuid(),
+  }),
+]);
+export const jiraResultSchema = z.object({ id: issueId });
+export const jiraIssueSchema = jiraFields.extend({ ...target, reporter: z.uuid().nullable() });
+export const jiraBoardSchema = z.object({
+  people: z.array(z.object({ id: z.uuid(), name: z.string(), sample: z.boolean() })),
+  issues: z.array(jiraIssueSchema),
+  comments: z.array(
+    z.object({
+      id: z.uuid(),
+      issueId,
+      body: z.string(),
+      author: z.uuid().nullable(),
+      bot: z.boolean(),
+      createdAt: z.string(),
+      task: z
+        .object({ id: z.uuid(), status: z.enum(TASK_STATUSES), mr: z.string().nullable() })
+        .nullable(),
+    }),
+  ),
+});
+export type JiraChange = z.infer<typeof jiraChangeSchema>;
+export type JiraFields = z.infer<typeof jiraFields>;
+export type JiraBoard = z.infer<typeof jiraBoardSchema>;
+export type JiraIssue = z.infer<typeof jiraIssueSchema>;
+
+export const jiraCommand =
+  /^@Codi-Integration\b[:,]?\s+(?:please\s+)?(?:implement|start|kick off|build|fix|run)\b/i;

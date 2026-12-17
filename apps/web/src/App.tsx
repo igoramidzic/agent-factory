@@ -1,7 +1,7 @@
 import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
@@ -26,6 +26,7 @@ import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
 
+const JiraPage = lazy(() => import("@/pages/jira"));
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -67,6 +68,7 @@ function Signed({
         ? {
             user: me.data.user,
             seesAllTasks: me.data.seesAllTasks,
+            jiraDemo: me.data.jiraDemo,
             suggestionsAvailable: me.data.suggestionsAvailable,
             ...clients,
             signOut: token
@@ -102,6 +104,16 @@ function Signed({
     <SessionContext.Provider value={session}>
       <BrowserRouter basename={API_BASE_URL || "/"}>
         <Routes>
+          {session.jiraDemo && (
+            <Route
+              path="jira"
+              element={
+                <Suspense fallback={<LoaderIcon className="m-auto animate-spin" />}>
+                  <JiraPage />
+                </Suspense>
+              }
+            />
+          )}
           <Route element={<AppShell />}>
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/practice" element={<PracticePage />} />

@@ -20,7 +20,7 @@ import {
   type GitFixture,
   type ScriptedTurn,
 } from "@af/core/testing";
-import { syncCatalog } from "@af/db";
+import { PgJiraDemo, syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decisionScript, file, prompt } from "./decision-model";
@@ -144,13 +144,20 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     scm = new FakeScm({ "acme/greeter": fixture });
     sandboxes = new LocalSandboxProvider();
 
-    app = await buildApp({ store: db.store, auth: createTokenAuth(db.store) });
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      jiraDemo: new PgJiraDemo(db.pool),
+      jiraPersonalGitLab: async (id) =>
+        id === (await db.store.findUserByEmail("dev@example.com"))?.id,
+    });
     await app.listen({ host: "127.0.0.1", port: 0 });
     baseUrl = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     token = await tokenFor("dev@example.com");
     otherToken = await tokenFor("other@example.com");
 
     const deps = {
+      personalGitLab: true,
       store: db.store,
       scm,
       sandboxes,
@@ -525,5 +532,45 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     expect(await readFromFixture(fixture, scm.pullRequests.at(-1)!.input.head, "greet.txt")).toBe(
       "welcome",
     );
+  });
+
+  it("takes a Jira mention through review and links the result only for the requester", async () => {
+    script = (agent) =>
+      agent === "author"
+        ? [[write("greet.txt", "good morning\n")], [submitWork("Greet early visitors")]]
+        : [[review("approve")]];
+    const dev = connect();
+    const assignee = (await dev.me()).user.id;
+    const { id } = await dev.changeJira({
+      action: "create",
+      fields: {
+        summary: "Morning greeting",
+        description: "Use a morning greeting. See MR !985.",
+        status: "Ready",
+        assignee,
+        kind: "Task",
+        priority: "Medium",
+        label: "",
+      },
+    });
+    const command = {
+      action: "comment",
+      id,
+      revision: 1,
+      nonce: crypto.randomUUID(),
+      body: "@Codi-Integration implement this in greeter",
+    } as const;
+    await dev.changeJira(command);
+    const linked = async (client: AgentFactoryClient) =>
+      (await client.jiraBoard()).comments.find((c) => c.issueId === id && c.bot)?.task;
+    const task = await linked(dev);
+    expect(task).toBeTruthy();
+    const done = await followTask(dev, task!.id, { onEvent: () => undefined });
+    expect(done.status).toBe("completed");
+    if (done.result?.kind !== "pull_request") throw new Error("Expected a new MR");
+    expect(done.result.branch).toContain("CODI-" + id);
+    expect(await linked(dev)).toEqual({ id: task!.id, status: "completed", mr: done.result.url });
+    expect(await linked(connect(otherToken))).toBeNull();
+    expect(await readFromFixture(fixture, done.result.branch, "greet.txt")).toBe("good morning");
   });
 });

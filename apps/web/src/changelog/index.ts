@@ -9,6 +9,8 @@ export type ChangelogTarget = "palette" | "connect" | `/${string}`;
 /** What a file in `entries` exports as `entry`. */
 export interface ChangelogNote {
   kind: (typeof KINDS)[number];
+  /** Later releases of the same kind on the same day come first. Defaults to 1. */
+  sequence?: number;
   icon: LucideIcon;
   /** What changed for the person, in a few words. */
   title: string;
@@ -34,6 +36,7 @@ export function sortEntries(entries: readonly ChangelogEntry[]): ChangelogEntry[
     (a, b) =>
       b.date.localeCompare(a.date) ||
       KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) ||
+      (b.sequence ?? 1) - (a.sequence ?? 1) ||
       a.id.localeCompare(b.id),
   );
 }

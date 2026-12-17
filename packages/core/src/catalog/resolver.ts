@@ -1,11 +1,16 @@
 import type { InputOption, Repo } from "../domain";
 
-export function label(repo: Repo): string {
+export type RepoName = Pick<Repo, "name" | "tlaKey" | "slug" | "aliases">;
+export function label(repo: RepoName): string {
   return `${repo.tlaKey}/${repo.name}`;
 }
 
 /** Look up an explicit selection in the requester's catalog. Never inspect task text. */
-export function resolveRepo(repos: readonly Repo[], selection: string, tla?: string): Repo | null {
+export function resolveRepo<T extends RepoName>(
+  repos: readonly T[],
+  selection: string,
+  tla?: string,
+): T | null {
   const wanted = selection.trim().toLowerCase();
   if (!wanted) return null;
   const area = tla?.trim().toLowerCase();

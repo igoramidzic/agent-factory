@@ -132,6 +132,7 @@ export const PROFILES = {
   cloud: {},
   local: {
     AF_AUTH_PROVIDER: "local",
+    AF_JIRA_DEMO: "true",
     AF_TITLE_MODEL: "off",
     AF_SANDBOX_PROVIDER: "docker",
     AF_SANDBOX_RUNTIME: "podman",
@@ -426,6 +427,7 @@ export const envSchema = z.object({
 
   /** Apply pending migrations and sync the catalog file when the API starts. */
   AF_AUTO_MIGRATE: flag(true),
+  AF_JIRA_DEMO: flag(false),
   /** Remove sandboxes left behind by crashed workers once they are this old. */
   AF_SANDBOX_ORPHAN_MINUTES: int(120),
 
