@@ -184,6 +184,7 @@ export interface UserRow {
   email: string;
   display_name: string;
   is_admin: boolean;
+  onboarding_completed: boolean;
   scm_logins: Record<string, string>;
 }
 
@@ -193,6 +194,7 @@ export function mapUser(row: UserRow): User {
     email: row.email,
     displayName: row.display_name,
     isAdmin: row.is_admin,
+    onboardingCompleted: row.onboarding_completed,
     scmLogins: row.scm_logins,
   };
 }

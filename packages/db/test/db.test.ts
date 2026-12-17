@@ -45,7 +45,24 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0010_check_dismissals",
       "0011_suggestion_automation",
       "0012_task_updates",
+      "0013_onboarding",
     ]);
+  });
+
+  it("upgrades users from 0012 and keeps completion across account updates", async () => {
+    const existing = await createTestDatabase();
+    try {
+      await existing.pool.query(`ALTER TABLE users DROP COLUMN onboarding_completed;
+        DELETE FROM schema_migrations WHERE version='0013_onboarding'`);
+      const email = "tour@example.com";
+      const user = await seedUser(existing, email);
+      expect(await migrate(existing.pool)).toEqual(["0013_onboarding"]);
+      expect((await existing.store.getUser(user.id))?.onboardingCompleted).toBe(false);
+      await existing.store.completeOnboarding(user.id);
+      expect((await seedUser(existing, email)).onboardingCompleted).toBe(true);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("upgrades existing tasks from 0011 and reads only the latest row activity", async () => {
@@ -187,6 +204,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0010_check_dismissals",
         "0011_suggestion_automation",
         "0012_task_updates",
+        "0013_onboarding",
       ]);
     } finally {
       await fresh.cleanup();

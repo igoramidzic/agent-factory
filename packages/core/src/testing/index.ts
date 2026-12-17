@@ -723,7 +723,14 @@ export class InMemoryStore implements PipelineStore {
   }
 
   addUser(email: string, scmLogins: Record<string, string> = {}): User {
-    const user: User = { id: randomUUID(), email, displayName: email, isAdmin: false, scmLogins };
+    const user: User = {
+      id: randomUUID(),
+      email,
+      displayName: email,
+      isAdmin: false,
+      onboardingCompleted: false,
+      scmLogins,
+    };
     this.users.push(user);
     return user;
   }

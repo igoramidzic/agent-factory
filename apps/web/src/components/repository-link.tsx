@@ -1,4 +1,5 @@
 import { ArrowUpRightIcon } from "lucide-react";
+import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
 
 export function RepositoryLink({
@@ -10,7 +11,15 @@ export function RepositoryLink({
   url: string | null | undefined;
   compact?: boolean;
 }) {
-  const text = <span className={compact ? "truncate" : "min-w-0 wrap-anywhere"}>{label}</span>;
+  const short = useRepoLabel()(label);
+  const text = (
+    <span
+      className={compact ? "truncate" : "min-w-0 wrap-anywhere"}
+      title={short === label ? undefined : label}
+    >
+      {short}
+    </span>
+  );
   if (!url || !/^https?:\/\//i.test(url)) return text;
   return (
     <a

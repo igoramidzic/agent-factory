@@ -12,7 +12,7 @@ import { GitlabIcon } from "@/components/gitlab-icon";
 import {
   isGitLabRequest,
   formatAge,
-  formatDuration,
+  formatElapsed,
   taskElapsedMs,
   taskRepoUrl,
   taskTarget,
@@ -170,7 +170,7 @@ function ActiveRow({ task }: { task: TaskDto }) {
     <Row
       task={task}
       starting={isStarting(task, step)}
-      time={elapsed === null ? formatAge(task.createdAt, now) : formatDuration(elapsed)}
+      time={elapsed === null ? formatAge(task.createdAt, now) : formatElapsed(elapsed)}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <Pipeline task={task} step={step} className="w-24 shrink-0" />

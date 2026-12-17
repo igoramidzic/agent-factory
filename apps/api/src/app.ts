@@ -20,6 +20,7 @@ import {
   replyRequestSchema,
   sendMessageRequestSchema,
   automationChangeSchema,
+  completeOnboardingSchema,
   startSuggestionRequestSchema,
   suggestionDismissalSchema,
   validateEscalationAnswer,
@@ -376,18 +377,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         principals.set(request, principal);
       });
 
-      api.get("/me", (request): MeResponse => {
+      api.get("/me", async (request, reply): Promise<MeResponse> => {
+        reply.header("cache-control", "private, no-store");
         const principal = principalOf(request);
+        // Local auth caches the principal, so read mutable preferences from the store.
+        const user = await store.getUser(principal.userId);
+        if (!user) throw new HttpError(401, "unauthorized", "Unknown account.");
         return {
           user: {
             id: principal.userId,
             email: principal.email,
             displayName: principal.displayName,
             isAdmin: principal.isAdmin,
+            onboardingCompleted: user.onboardingCompleted,
           },
           seesAllTasks: options.tasksVisibleToEveryone ?? false,
           suggestionsAvailable: !!options.suggestions,
         };
+      });
+
+      api.put("/me/onboarding", async (request) => {
+        parse(completeOnboardingSchema, request.body);
+        await store.completeOnboarding(principalOf(request).userId);
+        return { ok: true };
       });
 
       api.get("/catalog", async (request): Promise<CatalogResponse> => {

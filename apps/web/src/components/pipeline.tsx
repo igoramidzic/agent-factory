@@ -7,7 +7,7 @@ import {
   LoaderCircleIcon,
 } from "lucide-react";
 import type { StageTiming } from "@/lib/activity";
-import { formatDuration } from "@/lib/format";
+import { formatElapsed } from "@/lib/format";
 import { SETUP_STEPS } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 
@@ -130,10 +130,11 @@ export function TimedPipeline({
               : waiting
                 ? CirclePauseIcon
                 : LoaderCircleIcon;
-        const duration = ms === undefined ? "" : formatDuration(ms);
+        const duration = ms === undefined ? "" : formatElapsed(ms);
         return (
           <li
             key={key}
+            data-tour={`stage-${key}`}
             aria-current={current ? "step" : undefined}
             style={{ flexGrow: started ? (ms ?? 0) : 1 }}
             className="@container grid min-w-[2.875rem] basis-0 grid-cols-1 gap-1 motion-safe:transition-[flex-grow] motion-safe:duration-500 sm:min-w-24"
@@ -185,9 +186,7 @@ export function TimedPipeline({
               {ms !== undefined && (
                 <>
                   <span className="hidden @min-[5.5rem]:inline">{duration}</span>
-                  <span className="@min-[5.5rem]:hidden">
-                    {ms < 1000 ? "<1s" : duration.split(" ")[0]}
-                  </span>
+                  <span className="@min-[5.5rem]:hidden">{duration.split(" ")[0]}</span>
                 </>
               )}
               {(here || done) && (

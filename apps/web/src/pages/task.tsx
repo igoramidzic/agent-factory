@@ -1,15 +1,14 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeftIcon } from "lucide-react";
+import { useMemo } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput } from "@/components/pending-input";
-import { TaskSummary } from "@/components/task-summary";
 import { TaskContainers } from "@/components/task-containers";
-import { RequesterMessage, Timeline } from "@/components/timeline";
+import { TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,43 +22,6 @@ import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
-import { cn } from "@/lib/utils";
-
-/** The request as asked: a few lines, the rest a click away. */
-function Request({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const paragraph = useRef<HTMLParagraphElement>(null);
-  const [clipped, setClipped] = useState(false);
-
-  useEffect(() => {
-    const element = paragraph.current;
-    if (!element || open) return;
-
-    const measure = () => setClipped(element.scrollHeight > element.clientHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [text, open]);
-
-  return (
-    <div className="grid grid-cols-1 gap-1.5">
-      <p ref={paragraph} className={cn("whitespace-pre-wrap", !open && "line-clamp-5")}>
-        {text}
-      </p>
-      {(open || clipped) && (
-        <button
-          type="button"
-          aria-expanded={open}
-          className="justify-self-start text-muted-foreground underline underline-offset-4 hover:text-foreground"
-          onClick={() => setOpen(!open)}
-        >
-          {open ? "Show less" : "Show more"}
-        </button>
-      )}
-    </div>
-  );
-}
 
 export function TaskPage() {
   const { id = "" } = useParams();
@@ -88,12 +50,6 @@ function TaskDetail({ id }: { id: string }) {
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
     onError: (error) => toast.error(errorMessage(error)),
   });
-  const pinned = useRef(true);
-  const [showLatest, setShowLatest] = useState(false);
-  const jumpToLatest = () => {
-    pinned.current = true;
-    window.scrollTo({ top: document.documentElement.scrollHeight });
-  };
   const send = useMutation({
     mutationFn: (text: string) => client.sendMessage(id, { text }),
     onMutate: () => task.data?.status,
@@ -107,29 +63,8 @@ function TaskDetail({ id }: { id: string }) {
     },
   });
 
-  // Follow the newest event while the reader is at the bottom; leave them alone otherwise.
   const live = task.data ? isActive(task.data) : false;
-  useEffect(() => {
-    const onScroll = () => {
-      pinned.current =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48;
-      setShowLatest(!pinned.current);
-    };
-    const observer = new ResizeObserver(onScroll);
-    observer.observe(document.body);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, []);
-  const wasLive = useRef(false);
-  useLayoutEffect(() => {
-    if ((live || wasLive.current) && pinned.current) jumpToLatest();
-    wasLive.current = live;
-  }, [items.length, live, waiting]);
+  const { showLatest, jumpToLatest } = useFollowLatest(items.length, live, waiting);
 
   if (task.error) {
     const missing = task.error instanceof ApiError && task.error.status === 404;
@@ -177,36 +112,19 @@ function TaskDetail({ id }: { id: string }) {
     send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
 
   return (
-    <div
-      data-slot="task-page"
-      className="mx-auto flex min-h-[calc(100dvh-var(--header-height))] w-full max-w-5xl flex-col px-4 pt-5 wrap-anywhere [--thread-bg:color-mix(in_oklch,var(--muted)_75%,var(--card))] md:px-6 dark:[--thread-bg:var(--background)]"
-    >
-      <div className="mb-2 grid grid-cols-1 gap-2">
-        <Button
-          asChild
-          variant="ghost"
-          size="xs"
-          className="-ml-2 justify-self-start text-muted-foreground"
-        >
-          <Link to="/tasks">
-            <ArrowLeftIcon data-icon="inline-start" /> Tasks
-          </Link>
-        </Button>
-        <h1 className="text-xl leading-snug font-semibold tracking-tight wrap-anywhere">
-          {data.title}
-        </h1>
-      </div>
-
-      <TaskSummary
-        task={data}
-        now={now}
-        step={step}
-        timing={timing}
-        activity={feed.activity}
-        loading={feed.loading}
-        cancelling={cancelling}
-        onCancel={() => cancel.mutate()}
-      >
+    <TaskView
+      task={data}
+      now={now}
+      step={step}
+      timing={timing}
+      activity={feed.activity}
+      items={items}
+      loading={feed.loading}
+      error={feed.error}
+      cancelling={cancelling}
+      onCancel={() => cancel.mutate()}
+      onLatest={showLatest ? jumpToLatest : undefined}
+      details={
         <TaskContainers
           taskId={data.id}
           now={now}
@@ -219,41 +137,10 @@ function TaskDetail({ id }: { id: string }) {
             </section>
           )}
         </TaskContainers>
-      </TaskSummary>
-
-      <div
-        data-slot="task-history"
-        className="grid flex-1 grid-cols-1 content-start gap-3 bg-(--thread-bg) px-4 pt-3 pb-5 max-md:-mx-4 md:border-x md:border-input md:px-5 [&_:is(button,a,textarea)]:scroll-mt-56 [&_:is(button,a,textarea)]:scroll-mb-40"
-      >
-        <RequesterMessage
-          at={data.createdAt}
-          requester={
-            data.startSource === "automatic" ? "MR automation" : mine ? undefined : requester
-          }
-        >
-          <Request text={data.prompt} />
-        </RequesterMessage>
-        {feed.error && (
-          <Alert variant="destructive">
-            <AlertDescription>{feed.error}</AlertDescription>
-          </Alert>
-        )}
-        {feed.loading ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            Loading activity…
-          </p>
-        ) : items.length === 0 && !feed.error ? (
-          <p className="text-xs text-muted-foreground">No activity yet.</p>
-        ) : (
-          <Timeline items={items} live={live} requester={mine ? undefined : requester} />
-        )}
-        {data.error &&
-          !items.some((item) => item.kind === "outcome" && item.text === data.error) && (
-            <Alert variant="destructive">
-              <AlertDescription className="whitespace-pre-wrap">{data.error}</AlertDescription>
-            </Alert>
-          )}
-        {pendingInput && !mine && (
+      }
+      question={
+        pendingInput &&
+        !mine && (
           <Card>
             <CardHeader>
               <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
@@ -262,60 +149,38 @@ function TaskDetail({ id }: { id: string }) {
               <Markdown text={pendingInput.question} />
             </CardContent>
           </Card>
-        )}
-      </div>
-
-      <div className="sticky bottom-0 z-10 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mx-4 md:border-x md:border-input md:px-5">
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-x-0 bottom-full bg-(--thread-bg) mask-[linear-gradient(transparent,black_100%)] motion-safe:transition-[height]",
-            showLatest ? "h-12" : "h-5",
+        )
+      }
+    >
+      {pendingInput && mine && (
+        <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
+      )}
+      {mine && !pendingInput && (
+        <>
+          <ChatComposer
+            value={message}
+            onChange={setMessage}
+            label="Message the agents"
+            placeholder={placeholder}
+            busy={send.isPending}
+            disabled={waiting || cancelling}
+            resume={cancelled}
+            onSend={() => {
+              if (canSend) send.mutate(text || "Continue where you left off.");
+            }}
+          />
+          {send.error && !staleConflict && (
+            <p role="alert" className="mt-1.5 text-xs text-negative">
+              {errorMessage(send.error)}
+            </p>
           )}
-        />
-        {showLatest && (
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            className="absolute bottom-[calc(100%+0.625rem)] left-1/2 -translate-x-1/2 border-input bg-card shadow-md dark:bg-card dark:hover:bg-muted"
-            aria-label="Jump to latest"
-            title="Jump to latest"
-            onClick={jumpToLatest}
-          >
-            <ArrowDownIcon />
-          </Button>
-        )}
-        {pendingInput && mine && (
-          <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
-        )}
-        {mine && !pendingInput && (
-          <>
-            <ChatComposer
-              value={message}
-              onChange={setMessage}
-              label="Message the agents"
-              placeholder={placeholder}
-              busy={send.isPending}
-              disabled={waiting || cancelling}
-              resume={cancelled}
-              onSend={() => {
-                if (canSend) send.mutate(text || "Continue where you left off.");
-              }}
-            />
-            {send.error && !staleConflict && (
-              <p role="alert" className="mt-1.5 text-xs text-negative">
-                {errorMessage(send.error)}
-              </p>
-            )}
-          </>
-        )}
-        {!mine && (
-          <p className="flex-1 py-2 text-xs text-muted-foreground">
-            You can follow this task. Only {requester} can steer it.
-          </p>
-        )}
-      </div>
-    </div>
+        </>
+      )}
+      {!mine && (
+        <p className="flex-1 py-2 text-xs text-muted-foreground">
+          You can follow this task. Only {requester} can steer it.
+        </p>
+      )}
+    </TaskView>
   );
 }

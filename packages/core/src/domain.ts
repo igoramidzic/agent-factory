@@ -66,6 +66,7 @@ export interface User {
   email: string;
   displayName: string;
   isAdmin: boolean;
+  onboardingCompleted: boolean;
   /** Login per SCM provider, used to request the requester as PR reviewer. */
   scmLogins: Record<string, string>;
 }

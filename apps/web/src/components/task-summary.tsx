@@ -18,7 +18,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import type { Activity, StageTiming } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
-import { isGitLabRequest, formatAge, formatDuration, taskRepoUrl, taskTarget } from "@/lib/format";
+import { isGitLabRequest, formatAge, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 
@@ -61,8 +61,8 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
   const action = result.kind === "branch" ? "Open" : result.draft ? "View draft" : "View";
   const label = `${action} ${request}${number}`;
   return (
-    <Button asChild>
-      <a href={result.url} target="_blank" rel="noreferrer" aria-label={label}>
+    <Button asChild size="sm">
+      <a href={result.url} target="_blank" rel="noreferrer" aria-label={label} data-tour="result">
         <RequestIcon data-icon="inline-start" />
         <span className="hidden sm:inline">{label}</span>
         <span className="sm:hidden">
@@ -93,7 +93,8 @@ export function TaskSummary({
   activity: Pick<Activity, "agent" | "toolCalls">;
   loading: boolean;
   cancelling: boolean;
-  onCancel: () => void;
+  onCancel?: (() => void) | undefined;
+  /** Under Task details. Null leaves the details out. */
   children?: ReactNode;
 }) {
   const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
@@ -101,8 +102,9 @@ export function TaskSummary({
   const target = taskTarget(task);
   return (
     <>
-      <Collapsible className="mb-4 min-w-0 text-xs">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+      <Collapsible data-tour="heading" className="mb-4 min-w-0 text-xs">
+        {/* Both rows keep their height as buttons come and go with the task's state. */}
+        <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           <TaskOrigin task={task} />
           {target && <RepositoryLink label={target} url={taskRepoUrl(task)} />}
           {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
@@ -113,10 +115,12 @@ export function TaskSummary({
             </div>
           )}
           {!task.mine && <span>Asked by {task.requester?.displayName ?? "someone else"}</span>}
-          <CollapsibleTrigger className="ml-auto h-7 items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
-            Task details
-            <ChevronDownIcon className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-180" />
-          </CollapsibleTrigger>
+          {children !== null && (
+            <CollapsibleTrigger className="ml-auto h-7 items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
+              Task details
+              <ChevronDownIcon className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-180" />
+            </CollapsibleTrigger>
+          )}
         </div>
         <CollapsibleContent>
           <div className="mt-2 grid gap-4 border bg-card p-4">
@@ -150,9 +154,10 @@ export function TaskSummary({
 
       <section
         aria-label="Task progress"
+        data-tour="progress"
         className="sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
       >
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-3">
+        <div className="flex min-h-7 flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-3">
           {cancelling ? (
             <span
               role="status"
@@ -181,9 +186,9 @@ export function TaskSummary({
             </div>
           )}
           <span className="ml-auto font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
-            {loading ? "…" : formatDuration(elapsed)}
+            {loading ? "…" : formatElapsed(elapsed)}
           </span>
-          {task.mine && active && !cancelling && (
+          {onCancel && task.mine && active && !cancelling && (
             <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
               <SquareIcon data-icon="inline-start" />{" "}
               <span className={task.result ? "max-sm:sr-only" : "max-[380px]:sr-only"}>

@@ -1,4 +1,5 @@
 import {
+  CompassIcon,
   ContainerIcon,
   FlowerIcon,
   ListIcon,
@@ -11,10 +12,13 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Link, NavLink, Outlet } from "react-router";
+import { useHomeRepoLabel } from "@/hooks/use-repo-label";
+import { RepoLabelContext } from "@/lib/repo-label";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { TaskSearch } from "@/components/task-search";
+import { TourGuide } from "@/components/task-tour";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -31,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TasksReady, useTaskUpdates } from "@/hooks/use-task-updates";
+import { useTaskTour } from "@/hooks/use-task-tour";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
@@ -97,7 +102,7 @@ function ThemeMenu() {
   );
 }
 
-function UserMenu() {
+function UserMenu({ onTour }: { onTour: () => void }) {
   const { user, signOut } = useSession();
   return (
     <DropdownMenu>
@@ -119,6 +124,9 @@ function UserMenu() {
         <DropdownMenuSeparator />
         <NotificationsMenu />
         <ThemeMenu />
+        <DropdownMenuItem onSelect={onTour}>
+          <CompassIcon /> Take the tour
+        </DropdownMenuItem>
         {signOut ? <DropdownMenuSeparator /> : null}
         {signOut && (
           <DropdownMenuItem onSelect={signOut}>
@@ -132,14 +140,18 @@ function UserMenu() {
 
 export function AppShell() {
   const ready = useTaskUpdates();
+  const repoLabel = useHomeRepoLabel();
   return (
     <TasksReady.Provider value={ready}>
-      <Shell />
+      <RepoLabelContext.Provider value={repoLabel}>
+        <Shell />
+      </RepoLabelContext.Provider>
     </TasksReady.Provider>
   );
 }
 
 function Shell() {
+  const tour = useTaskTour();
   const { needsYou, hasUnread } = useTaskNotifications();
   const tasksLabel = [
     TASKS.label,
@@ -148,40 +160,62 @@ function Shell() {
   ]
     .filter(Boolean)
     .join(", ");
+  // Hidden in place, so nothing moves when the tour gets to it.
+  const chrome = cn(
+    "motion-safe:transition-opacity motion-safe:duration-500",
+    !tour.shows("tasks") && !tour.leaving && "invisible opacity-0",
+  );
   return (
-    <div className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]">
-      <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
-          <Link to="/tasks" aria-label="Agent Factory" className="mr-1 flex shrink-0 items-center">
-            <BrandMark />
-          </Link>
-          <nav aria-label="Main" className="flex items-center gap-1">
-            {[TASKS, CONTAINERS].map(({ to, label, icon: Icon }) => (
-              <NavLink key={to} to={to} aria-label={to === TASKS.to ? tasksLabel : label}>
-                {({ isActive }) => (
-                  <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
-                    <span>
-                      <Icon data-icon="inline-start" />
-                      <span className="hidden sm:inline">{label}</span>
-                      {to === TASKS.to && hasUnread && (
-                        <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
-                      )}
-                      {to === TASKS.to && <NeedsYouCount count={needsYou} />}
-                    </span>
-                  </Button>
-                )}
-              </NavLink>
-            ))}
-          </nav>
-          <div className="ml-auto flex min-w-0 items-center gap-1 sm:gap-2">
-            <TaskSearch />
-            <UserMenu />
+    <>
+      <div
+        // The tour drives: only the steps done by hand leave the page live.
+        // At the very end the composer takes the focus as the tour fades out.
+        inert={!!tour.step && !tour.step.manual && !tour.finishing}
+        className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]"
+      >
+        <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
+          <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
+            <Link
+              to="/tasks"
+              aria-label="Agent Factory"
+              className="mr-1 flex shrink-0 items-center"
+            >
+              <BrandMark />
+            </Link>
+            <nav aria-label="Main" className={cn("flex items-center gap-1", chrome)}>
+              {[TASKS, CONTAINERS].map(({ to, label, icon: Icon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  data-tour={`nav${to}`}
+                  aria-label={to === TASKS.to ? tasksLabel : label}
+                >
+                  {({ isActive }) => (
+                    <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
+                      <span>
+                        <Icon data-icon="inline-start" />
+                        <span className="hidden sm:inline">{label}</span>
+                        {to === TASKS.to && hasUnread && (
+                          <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
+                        )}
+                        {to === TASKS.to && <NeedsYouCount count={needsYou} />}
+                      </span>
+                    </Button>
+                  )}
+                </NavLink>
+              ))}
+            </nav>
+            <div className={cn("ml-auto flex min-w-0 items-center gap-1 sm:gap-2", chrome)}>
+              <TaskSearch />
+              <UserMenu onTour={tour.restart} />
+            </div>
           </div>
-        </div>
-      </header>
-      <main className="flex-1 pb-[20svh] has-[[data-slot=task-page]]:pb-0">
-        <Outlet />
-      </main>
-    </div>
+        </header>
+        <main className="flex-1 pb-[20svh] has-[[data-slot=task-page]]:pb-0">
+          <Outlet context={tour} />
+        </main>
+      </div>
+      <TourGuide tour={tour} />
+    </>
   );
 }

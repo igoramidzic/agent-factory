@@ -22,6 +22,7 @@ import { clearSuggestions, persistSuggestions } from "@/lib/suggestion-cache";
 import { THEMES } from "@/lib/theme";
 import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
+import { PracticePage } from "@/pages/practice";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
@@ -107,6 +108,7 @@ function Signed({
         <Routes>
           <Route element={<AppShell />}>
             <Route path="tasks" element={<TasksPage />} />
+            <Route path="tasks/practice" element={<PracticePage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/local/:id" element={<SandboxPage />} />

@@ -247,6 +247,41 @@
     }
   }
 
+  /* Click here: an outline that spreads out from the edge and fades. */
+  --animate-beacon: beacon 1.6s ease-out infinite;
+
+  @keyframes beacon {
+    from {
+      outline-offset: 0;
+      opacity: 0.6;
+    }
+    70%,
+    to {
+      outline-offset: 12px;
+      opacity: 0;
+    }
+  }
+
+  /* A part of a drawing that arrives in its turn; set animation-delay. */
+  --animate-arrive: arrive 500ms ease-out both;
+
+  @keyframes arrive {
+    from {
+      opacity: 0.25;
+      transform: translateY(2px);
+    }
+  }
+
+  /* The first thing on an empty page rises into place; set animation-delay. */
+  --animate-enter: enter-page 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes enter-page {
+    from {
+      opacity: 0;
+      transform: translateY(16px) scale(0.985);
+    }
+  }
+
   /* A bar emptying over the time something stays; set animation-duration. */
   --animate-countdown: countdown linear forwards;
 

@@ -339,7 +339,11 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-The web app opens on **Tasks**. Describe a change in the box at the top, choose a repository, then press Enter to send. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
+The web app opens on **Tasks**. A first visit starts a tour on the app itself: the composer arrives on an empty page, and the rest of the page appears as each step introduces it. You click it to write a practice request and send it, then watch it set up a container, write the change, go through review and open a merge request. The practice task is scripted in the browser, so nothing runs and your own draft is untouched. The task list and its GitLab suggestion are examples too, and your own work replaces them when the tour ends. Choose **Account → Take the tour** to replay it.
+
+Finishing the tour saves completion to your account and this browser. If the database resets, signing back in with the same email at the same deployment restores completion from local storage. Skipping leaves the account incomplete.
+
+Describe a change in the box at the top, choose a repository, then press Enter to send. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
 
 **Suggestions** appears below the composer when an open GitLab merge request needs attention. Each row has a tag and a link to GitLab.
 

@@ -14,6 +14,7 @@ import type { CheckResult, ReviewRound, TimelineItem } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatClock, formatDuration } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
+import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/components/markdown";
 
@@ -55,7 +56,10 @@ export function RequesterMessage({
   answer?: boolean;
 }) {
   return (
-    <div className="ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 py-3 sm:max-w-[80%]">
+    <div
+      data-tour={answer ? undefined : "asked"}
+      className="ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 py-3 sm:max-w-[80%]"
+    >
       <div className="flex items-baseline justify-end gap-2 text-xs font-medium text-muted-foreground">
         {requester ?? "You"}
         {answer && " answered"}
@@ -395,7 +399,7 @@ function Item({
         <Row at={at}>
           <p className="flex items-center gap-1.5 text-xs" title={item.reason}>
             <GitBranchIcon className="size-3.5 text-muted-foreground" />
-            <span className="font-medium">{item.target}</span>
+            <RepoName path={item.target} />
           </p>
         </Row>
       );
@@ -493,3 +497,12 @@ export const Timeline = memo(function Timeline({
     </ol>
   );
 });
+
+function RepoName({ path }: { path: string }) {
+  const short = useRepoLabel()(path);
+  return (
+    <span className="font-medium" title={short === path ? undefined : path}>
+      {short}
+    </span>
+  );
+}

@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { RepositoryLink } from "../src/components/repository-link";
-import { taskRepoUrl, taskTarget } from "../src/lib/format";
+import { RepoLabelContext } from "../src/lib/repo-label";
+import { homeGroup, shortRepoPath, taskRepoUrl, taskTarget } from "../src/lib/format";
 
 it("uses the picker path and opens the project in a separate tab", () => {
   const label = taskTarget({ tla: "gitlab-12345678", repo: "tools", repoSlug: "org/Team/tools" });
@@ -30,4 +31,23 @@ it("uses a clean project link for HTTPS clone URLs on older servers", () => {
   expect(taskTarget(task)).toBe("org/tools");
   expect(taskRepoUrl(task)).toBe("https://git.example.test/org/tools");
   expect(taskRepoUrl({ ...task, repoUrl: null })).toBeNull();
+});
+
+it("leaves out the group every catalog repository shares", () => {
+  const home = homeGroup(["acme/WEB/shop", "acme/API/orders", "https://git.example.test/x.git"]);
+  expect(home).toBe("acme");
+  expect(shortRepoPath("acme/WEB/shop", home)).toBe("WEB/shop");
+  expect(shortRepoPath("ACME/web/shop", home)).toBe("web/shop");
+  expect(shortRepoPath("other/WEB/shop", home)).toBe("other/WEB/shop");
+  expect(shortRepoPath("acme", home)).toBe("acme");
+  expect(homeGroup(["acme/WEB/shop", "other/API/orders"])).toBeNull();
+  expect(homeGroup(["shop"])).toBeNull();
+  expect(homeGroup([])).toBeNull();
+
+  const html = renderToStaticMarkup(
+    <RepoLabelContext.Provider value={(path) => shortRepoPath(path, "acme")}>
+      <RepositoryLink label="acme/WEB/shop" url={undefined} />
+    </RepoLabelContext.Provider>,
+  );
+  expect(html).toContain('title="acme/WEB/shop">WEB/shop<');
 });

@@ -33,6 +33,11 @@ export function formatDuration(ms: number): string {
   return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
+/** For a time that counts up on screen: whole seconds from 0s, without racing through milliseconds. */
+export function formatElapsed(ms: number): string {
+  return ms < 1000 ? "0s" : formatDuration(ms);
+}
+
 export function formatMemory(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
@@ -90,4 +95,28 @@ export function errorMessage(error: unknown): string {
 
 export function isGitLabRequest(url: string) {
   return url.includes("/merge_requests/");
+}
+
+/**
+ * The top-level group every catalog repository sits in, when there is just one:
+ * naming it on every repository says nothing.
+ */
+export function homeGroup(slugs: readonly string[]): string | null {
+  let home: string | null = null;
+  for (const slug of slugs) {
+    if (/^https?:\/\//i.test(slug)) continue;
+    const [group, ...rest] = slug.split("/");
+    if (!group || !rest.length) return null;
+    if (home === null) home = group;
+    else if (home.toLowerCase() !== group.toLowerCase()) return null;
+  }
+  return home;
+}
+
+/** A repository path without the home group, which every other path shares. */
+export function shortRepoPath(path: string, home: string | null): string {
+  if (!home || path.length <= home.length + 1) return path;
+  return path.slice(0, home.length + 1).toLowerCase() === `${home.toLowerCase()}/`
+    ? path.slice(home.length + 1)
+    : path;
 }

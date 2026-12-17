@@ -89,6 +89,7 @@ export interface StreamOptions {
 
 export interface AgentFactoryClient {
   me(): Promise<MeResponse>;
+  completeOnboarding(): Promise<void>;
   catalog(): Promise<CatalogResponse>;
   suggestionAutomation(): Promise<SuggestionAutomation>;
   setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
@@ -285,6 +286,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
 
   return {
     me: () => request("GET", ROUTES.me, meResponseSchema),
+    completeOnboarding: async () => {
+      await request("PUT", ROUTES.onboarding, z.object({ ok: z.literal(true) }), {
+        body: { completed: true },
+      });
+    },
     catalog: () => request("GET", ROUTES.catalog, catalogResponseSchema),
     suggestionAutomation: () =>
       request("GET", ROUTES.suggestionAutomation, suggestionAutomationSchema),

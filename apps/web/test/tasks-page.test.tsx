@@ -3,16 +3,17 @@ import type { SuggestionDto, TaskDto } from "@af/core/api-contract";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { useDismissSuggestion, useStartSuggestion } from "../src/hooks/use-suggestions";
 
 import { persistSuggestions, clearSuggestions, readSuggestions } from "../src/lib/suggestion-cache";
+import { tourKey, remember, readProgress } from "../src/lib/task-tour";
 import { ContainersPage } from "../src/pages/containers";
 import { TasksPage } from "../src/pages/tasks";
 
 const session = {
-  user: { id: "me", displayName: "Pat", email: "pat@example.com" },
+  user: { id: "me", displayName: "Pat", email: "pat@example.com", onboardingCompleted: true },
   seesAllTasks: true,
   client: { startSuggestion: vi.fn(), setSuggestionDismissed: vi.fn() },
 };
@@ -36,6 +37,7 @@ const suggestionKey = ["suggestions", "me"];
 beforeEach(() => {
   vi.clearAllMocks();
   session.seesAllTasks = true;
+  session.user.onboardingCompleted = true;
   query = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
 });
 
@@ -114,12 +116,105 @@ const security: SuggestionDto = {
   url: "https://gitlab.example/team/ledger/-/pipelines/98/security",
 };
 
+function firstVisit() {
+  session.user.onboardingCompleted = false;
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  });
+  return tourKey("", session.user.email);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("opens the tour on the composer alone and adds the rest of the page as it goes", () => {
+  const key = firstVisit();
+  seedTasks("mine", [task("My task", "running")]);
+  seedTasks("others", [{ ...task("Team task", "completed"), mine: false }]);
+  query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
+  query.setQueryData(["suggestion-automation", "me"], { enabled: ["security"] });
+
+  const first = render();
+  expect(first).toContain("Describe a task");
+  expect(first).toMatch(/<nav[^>]*invisible/);
+  // The request is only written once the box is clicked.
+  expect(first).not.toMatch(
+    /Clear the search field|Choose repository|Start task|My task|Suggestions|Team task/,
+  );
+  remember(key, "repo");
+  expect(render()).toContain("Choose repository");
+  remember(key, "send");
+  expect(render()).toMatch(/Repository: practice\/storefront.*aria-label="Start task"/);
+
+  remember(key, "tasks");
+  const tasks = render();
+  // Nothing real is on the page until the tour is over.
+  expect(tasks).toMatch(/Improve keyboard navigation.*Clear the search field with Escape/);
+  expect(tasks).not.toMatch(
+    /<nav[^>]*invisible|My task|Team task|Export ledger entries|Automatic MR tasks/,
+  );
+
+  expect(render("/tasks?q=team")).toContain("Team task");
+  remember(key, "done");
+  expect(render()).toMatch(/Automatic MR tasks.*Merge conflict.*My task.*Team task/);
+  expect(render()).not.toMatch(/Clear the search field with Escape|Improve keyboard navigation/);
+});
+
+it("keeps real work out of reach while the tour explains it", () => {
+  const key = firstVisit();
+  remember(key, "gitlab");
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  expect(render()).toContain("inert");
+  // Only pretend controls are on the page in the steps done by hand.
+  remember(key, "send");
+  expect(render()).not.toContain("inert");
+});
+
+it("explains one suggestion, even without GitLab, and keeps it through the last step", () => {
+  const key = firstVisit();
+  query.setQueryData(suggestionKey, { suggestions: [] });
+  for (const step of ["tasks", "gitlab", "ready"] as const) {
+    remember(key, step);
+    expect(render().match(/>Start task</g)).toHaveLength(1);
+  }
+  expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [] });
+});
+
+it("remembers completion across a database reset without crossing accounts or deployments", () => {
+  const key = firstVisit();
+  remember(key, "done");
+  remember(key, "repo");
+  expect(readProgress(tourKey("", "PAT@example.com"))).toBe("done");
+  expect(readProgress(tourKey("/other", session.user.email))).toBe("request");
+  expect(readProgress(tourKey("", "other@example.com"))).toBe("request");
+  const original = session.user;
+  session.user = { ...original, id: "new-uuid" };
+  try {
+    expect(render()).not.toContain("invisible opacity-0");
+  } finally {
+    session.user = original;
+  }
+});
+
+it("lets the account remember completion when storage is blocked", () => {
+  vi.stubGlobal("localStorage", {
+    getItem() {
+      throw new Error("denied");
+    },
+  });
+  expect(() => remember("key", "done")).not.toThrow();
+  expect(render()).not.toContain("invisible opacity-0");
+  session.user.onboardingCompleted = false;
+  expect(render()).toContain("invisible opacity-0");
+});
+
 it("shows Containers immediately without probing either container endpoint or flashing placeholders", () => {
   const html = render();
   expect(html).toContain('href="/containers"');
   expect(html).toContain("Describe a task");
   expect(html).not.toMatch(
-    /Loading tasks|skeleton|Everyone else|>Mine<|Suggestions|Filter tasks|tablist/,
+    /Loading tasks|skeleton|Everyone else|>Mine<|Nothing to pick up|Filter tasks|tablist/,
   );
   expect(query.getQueryState(["sandboxes"])).toBeUndefined();
   expect(query.getQueryState(["runners"])).toBeUndefined();
@@ -155,13 +250,14 @@ it("keeps personal work visible beyond the history preview", () => {
   expect(html).toContain("Show more");
 });
 
-it("omits empty team and suggestions sections", () => {
+it("omits an empty team section but keeps an empty suggestions box", () => {
   seedTasks("mine", []);
   seedTasks("others", []);
   query.setQueryData(suggestionKey, { suggestions: [] });
   const html = render();
   expect(html).toContain("No tasks yet");
-  expect(html).not.toMatch(/Everyone else|Suggestions/);
+  expect(html).not.toContain("Everyone else");
+  expect(html).toMatch(/Suggestions.*border-dashed.*Nothing to pick up/);
 });
 
 it("offers task and dismissal actions above Mine and escapes raw HTML in review text", () => {
@@ -334,7 +430,7 @@ it("hides the last suggestion immediately and applies a fast Undo in click order
   );
   query.setQueryData(suggestionKey, { suggestions: [feedback] });
   renderAction(useDismissSuggestion)(feedback, 0);
-  expect(render()).not.toContain("Suggestions");
+  expect(render()).toContain("Nothing to pick up");
   const [message, { action }] = toast.mock.calls[0]!;
   expect(message).toBe("Suggestion dismissed");
   expect(action.label).toBe("Undo");
@@ -390,7 +486,7 @@ it("offers another chance to undo if saving the restore fails", async () => {
   session.client.setSuggestionDismissed.mockRejectedValueOnce(new Error("Offline"));
   toast.mock.calls[0]![1].action.onClick();
   await vi.waitFor(() => expect(query.isMutating()).toBe(0));
-  expect(render()).not.toContain("Suggestions");
+  expect(render()).toContain("Nothing to pick up");
   const [message, options] = toast.error.mock.calls[0]!;
   expect(message).toBe("Could not undo dismissal.");
   expect(options?.action.label).toBe("Try again");
@@ -413,7 +509,7 @@ it("ignores a stale Undo after sign-out without recreating the prior user's cach
   expect(query.getQueryData(["suggestions", "next-user"])).toEqual({ suggestions: [] });
 });
 
-it("offers a retry for GitLab failures and stays quiet if suggestions are unsupported", async () => {
+it("offers a retry for GitLab failures and keeps an empty box without GitLab", async () => {
   const fail = (status: number) =>
     query.prefetchQuery({
       queryKey: suggestionKey,
@@ -422,7 +518,9 @@ it("offers a retry for GitLab failures and stays quiet if suggestions are unsupp
   await fail(503);
   expect(render()).toMatch(/GitLab.*Try again/);
   await fail(404);
-  expect(render()).not.toMatch(/Suggestions|Try again/);
+  const html = render();
+  expect(html).not.toContain("Try again");
+  expect(html).toMatch(/Suggestions.*border-dashed.*once GitLab is connected/);
 });
 
 it("reveals local containers after a runner 404 and reports real failures without an empty state", async () => {
@@ -443,14 +541,22 @@ it("reveals local containers after a runner 404 and reports real failures withou
   expect(render("/containers")).toMatch(/animate-reveal.*0 sandboxes in podman.*No containers/);
 });
 
-it("offers automatic tasks even with no current suggestions", () => {
+it("offers automatic tasks in a dialog even with no current suggestions", () => {
   query.setQueryData(suggestionKey, { suggestions: [] });
   query.setQueryData(["suggestion-automation", "me"], { enabled: ["security"] });
   const html = render();
-  expect(html).toContain("1 of 3 on");
-  expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*>.*Automatic MR tasks/);
-  expect(html).toContain('data-slot="collapsible-content"');
+  expect(html).toMatch(/Suggestions.*Automatic MR tasks.*1 of 3 on/);
+  expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*Automatic MR tasks/);
+  expect(html).toContain("Nothing to pick up from your merge requests right now.");
+  expect(html).not.toContain("collapsible");
+  // The options live in the closed dialog, which has no save button.
   expect(html).not.toContain("Failed security checks");
+});
+
+it("keeps the suggestions section on the page when there are none", () => {
+  query.setQueryData(suggestionKey, { suggestions: [] });
+  const html = render();
+  expect(html).toMatch(/Suggestions.*border-dashed.*Nothing to pick up from your merge requests/);
 });
 
 it("distinguishes task creation from the latest follow-up without guessing older sources", () => {

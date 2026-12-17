@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useRepoLabel } from "@/lib/repo-label";
 import type { SelectedRepo } from "@/lib/drafts";
 import { cn } from "@/lib/utils";
 
@@ -145,6 +146,7 @@ export function RepoPicker({
   problem: string | null;
 }) {
   const picked = useRef(false);
+  const label = useRepoLabel();
   return (
     <Popover
       open={open}
@@ -167,7 +169,7 @@ export function RepoPicker({
         >
           <GitBranchIcon className="text-muted-foreground" />
           <span className={cn("wrap-anywhere whitespace-normal", value && "font-mono")}>
-            {value?.slug ?? "Choose repository"}
+            {value ? label(value.slug) : "Choose repository"}
           </span>
           <ChevronDownIcon className="text-muted-foreground" />
         </Button>
@@ -239,7 +241,9 @@ export function RepoPicker({
                     className={cn(value?.slug.toLowerCase() !== choice.key && "invisible")}
                   />
                   <span className="grid min-w-0 gap-0.5">
-                    <span className="wrap-anywhere whitespace-normal font-mono">{choice.slug}</span>
+                    <span className="wrap-anywhere whitespace-normal font-mono" title={choice.slug}>
+                      {label(choice.slug)}
+                    </span>
                     {(choice.blocked ?? choice.description) && (
                       <span className="truncate text-[0.6875rem] text-muted-foreground">
                         {choice.blocked ?? choice.description}

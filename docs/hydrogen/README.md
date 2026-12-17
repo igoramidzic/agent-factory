@@ -16,17 +16,17 @@ After the update, the review is read-only. Compare source files, including versi
 
 Each review is independent. Read only the assigned task and use the [source comparison guide](update-the-code.md).
 
-| Task                                                                                  | Company code to review                                        |
-| ------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| [01 · Python and .NET](01-python-and-dotnet.md)                                       | Image overrides, .NET 8 requirements and package sources      |
-| [02 · Service scaling](02-one-copy-of-the-service.md)                                 | Revision minimums and concurrency limits for task streams     |
-| [03 · Container history and notifications](03-container-history-and-notifications.md) | Retention rules, history consumers and notification overrides |
-| [04 · Task stages and timeline](04-clearer-task-stages.md)                            | Custom navigation, task views and event handling              |
-| [05 · Merge requests](05-merge-request-names-and-threads.md)                          | Publishing, feedback, security checks and automatic tasks     |
-| [06 · Task composer](06-task-composer.md)                                             | Submission clients, repository selection, drafts and search   |
-| [07 · Repository links](07-repository-links.md)                                       | GitLab URL handling and task response consumers               |
-| [08 · Cancellation and resume](08-task-cancellation.md)                               | Runner routes, cancellation state and follow-up controls      |
-| [10 · Kaniko job environment](10-kaniko-job-environment.md)                           | Project-level control of the Kaniko executor environment      |
+| Task                                                                                  | Company code to review                                                  |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| [01 · Python and .NET](01-python-and-dotnet.md)                                       | Image overrides, .NET 8 requirements and package sources                |
+| [02 · Service scaling](02-one-copy-of-the-service.md)                                 | Revision minimums and concurrency limits for task streams               |
+| [03 · Container history and notifications](03-container-history-and-notifications.md) | Retention rules, history consumers and notification overrides           |
+| [04 · Task stages and timeline](04-clearer-task-stages.md)                            | Custom navigation, task views and event handling                        |
+| [05 · Merge requests](05-merge-request-names-and-threads.md)                          | Publishing, feedback, security checks and automatic tasks               |
+| [06 · Task composer](06-task-composer.md)                                             | Submission clients, repository selection, drafts, search and onboarding |
+| [07 · Repository links](07-repository-links.md)                                       | GitLab URL handling and task response consumers                         |
+| [08 · Cancellation and resume](08-task-cancellation.md)                               | Runner routes, cancellation state and follow-up controls                |
+| [10 · Kaniko job environment](10-kaniko-job-environment.md)                           | Project-level control of the Kaniko executor environment                |
 
 ## Report
 

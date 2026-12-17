@@ -163,6 +163,25 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     ({ client: root } = await clientFor("root@example.com"));
   });
 
+  it("only records onboarding for the caller, including repeated browser restores", async () => {
+    const url = "/v1/me/onboarding";
+    const payload = { completed: true };
+    expect((await app.inject({ method: "PUT", url, payload })).statusCode).toBe(401);
+    const headers = { authorization: `Bearer ${adaToken}` };
+    const attempt = await app.inject({
+      method: "PUT",
+      url,
+      headers,
+      payload: { ...payload, userId: (await eve.me()).user.id },
+    });
+    expect(attempt.statusCode).toBe(400);
+    expect((await ada.me()).user.onboardingCompleted).toBe(false);
+    await ada.completeOnboarding();
+    await ada.completeOnboarding();
+    expect((await ada.me()).user.onboardingCompleted).toBe(true);
+    expect((await eve.me()).user.onboardingCompleted).toBe(false);
+  });
+
   it("scopes the catalog to the caller's TLAs", async () => {
     expect((await ada.catalog()).tlas.map((tla) => tla.key)).toEqual(["PAY"]);
     expect((await eve.catalog()).tlas).toEqual([]);
@@ -730,6 +749,12 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     expect(rows).toHaveLength(1);
     // Without a sandbox provider the routes are simply not there.
     expect(await status(client.listSandboxes())).toBe(404);
+  });
+
+  it("reads completion even when local auth reuses the same principal", async () => {
+    expect((await client.me()).user.onboardingCompleted).toBe(false);
+    await client.completeOnboarding();
+    expect((await client.me()).user.onboardingCompleted).toBe(true);
   });
 
   it("answers only requests addressed to this machine, from pages on this machine", async () => {

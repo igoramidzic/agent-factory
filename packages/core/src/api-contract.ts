@@ -244,12 +244,15 @@ export const eventsQuerySchema = z.object({
 export const eventsResponseSchema = z.object({ events: z.array(eventSchema) });
 export type EventsResponse = z.infer<typeof eventsResponseSchema>;
 
+export const completeOnboardingSchema = z.strictObject({ completed: z.literal(true) });
+
 export const meResponseSchema = z.object({
   user: z.object({
     id: z.string(),
     email: z.string(),
     displayName: z.string(),
     isAdmin: z.boolean(),
+    onboardingCompleted: z.boolean().optional(),
   }),
   /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
   seesAllTasks: z.boolean().default(false),
@@ -585,6 +588,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  */
 export const ROUTES = {
   me: "/me",
+  onboarding: "/me/onboarding",
   catalog: "/catalog",
   suggestions: "/suggestions",
   suggestionAutomation: "/suggestions/automation",

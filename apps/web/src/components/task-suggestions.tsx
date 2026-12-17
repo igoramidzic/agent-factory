@@ -1,12 +1,12 @@
 import type { SuggestionDto } from "@af/core/api-contract";
 import {
-  ChevronRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
   CornerDownRightIcon,
   GitMergeConflictIcon,
   LoaderIcon,
   MessageSquareTextIcon,
+  Settings2Icon,
   ShieldAlertIcon,
   XIcon,
 } from "lucide-react";
@@ -17,8 +17,16 @@ import { Markdown } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { gitlabUnavailable } from "@/hooks/use-gitlab";
+import { useRepoLabel } from "@/lib/repo-label";
 import {
   useSuggestionAutomation,
   useDismissSuggestion,
@@ -26,6 +34,7 @@ import {
   useSuggestions,
 } from "@/hooks/use-suggestions";
 import { errorMessage } from "@/lib/format";
+import { useSession } from "@/lib/session";
 
 const PREVIEW = 3;
 const TYPES = {
@@ -52,9 +61,20 @@ const TYPES = {
   },
 };
 
+export function SuggestionBadge({ kind }: { kind: keyof typeof TYPES }) {
+  const { label, icon: Icon, badge } = TYPES[kind];
+  return (
+    <span
+      className={`inline-flex h-5 shrink-0 items-center gap-1 px-1.5 font-medium ring-1 ring-inset ${badge}`}
+    >
+      <Icon aria-hidden="true" className="size-3" /> {label}
+    </span>
+  );
+}
+
 function SuggestionDetails({ suggestion }: { suggestion: SuggestionDto }) {
   const { title, project, number, followUpId } = suggestion;
-  const { label, icon: Icon, badge } = TYPES[suggestion.kind ?? "comment"];
+  const label = useRepoLabel();
   return (
     <div className="grid min-w-0 grid-cols-1 gap-1">
       <h3
@@ -64,14 +84,10 @@ function SuggestionDetails({ suggestion }: { suggestion: SuggestionDto }) {
         {title}
       </h3>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span
-          className={`inline-flex h-5 shrink-0 items-center gap-1 px-1.5 font-medium ring-1 ring-inset ${badge}`}
-        >
-          <Icon aria-hidden="true" className="size-3" /> {label}
-        </span>
+        <SuggestionBadge kind={suggestion.kind ?? "comment"} />
         <span className="inline-flex min-w-0 items-center" title={`${project}!${number}`}>
           <GitlabIcon className="mr-1 size-3.5 shrink-0 text-orange-600 dark:text-orange-400" />
-          <span className="truncate">{project}</span>!{number}
+          <span className="truncate">{label(project)}</span>!{number}
         </span>
         {"count" in suggestion && (
           <span>{suggestion.count === 1 ? "1 thread" : `${suggestion.count} threads`}</span>
@@ -94,15 +110,39 @@ function SuggestionDetails({ suggestion }: { suggestion: SuggestionDto }) {
   );
 }
 
-export function TaskSuggestions() {
+/** The suggestion the tour explains, whatever GitLab has for this person. */
+const EXAMPLE: SuggestionDto = {
+  project: "practice/storefront",
+  repoId: "practice",
+  followUpId: null,
+  url: "",
+  number: 42,
+  title: "Improve keyboard navigation",
+  noteId: 1,
+  author: "sam",
+  count: 1,
+  excerpt: "Can Escape close the filter menu too?",
+};
+
+/** `example`: show the tour's own suggestion. The tour keeps the page from being clicked. */
+export function TaskSuggestions({ example = false }: { example?: boolean }) {
   const query = useSuggestions();
   const start = useStartSuggestion();
   const dismiss = useDismissSuggestion();
   const navigate = useNavigate();
+  const automation = useSuggestionAutomation();
+  const { suggestionsAvailable } = useSession();
   const [expanded, setExpanded] = useState(false);
-  const suggestions = gitlabUnavailable(query.error) ? [] : (query.data?.suggestions ?? []);
-  const loadError = query.error && !gitlabUnavailable(query.error);
-  if (!suggestions.length && !loadError && !start.error) return null;
+  const found = gitlabUnavailable(query.error) ? [] : (query.data?.suggestions ?? []);
+  const suggestions = example ? [EXAMPLE] : found;
+  const loadError = !example && query.error && !gitlabUnavailable(query.error);
+  // The tour shows its own suggestion and keeps real settings out of reach.
+  const settings =
+    !example &&
+    (automation.query.data !== undefined ||
+      (automation.query.error && !gitlabUnavailable(automation.query.error)));
+  // Always on the page, even empty or with no GitLab to check.
+  const noGitLab = suggestionsAvailable === false || gitlabUnavailable(query.error);
 
   const remaining = suggestions.length - PREVIEW;
   const canExpand = remaining > 1;
@@ -112,10 +152,22 @@ export function TaskSuggestions() {
     <section
       className="grid min-w-0 animate-reveal gap-2.5 motion-reduce:animate-none"
       aria-labelledby="suggestions"
+      data-tour={example ? "suggestion" : undefined}
     >
-      <h2 id="suggestions" className="text-sm font-medium">
-        Suggestions
-      </h2>
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <h2 id="suggestions" className="text-sm font-medium">
+          Suggestions
+        </h2>
+        {settings && <AutomaticTasks {...automation} />}
+      </div>
+      {!suggestions.length && !loadError && (
+        <div className="grid min-h-20 place-items-center border border-dashed border-foreground/20 px-4 py-6 text-center text-xs text-muted-foreground">
+          {/* Blank until GitLab answers, so nothing flashes. */}
+          {noGitLab
+            ? "Suggestions from your merge requests appear here once GitLab is connected."
+            : query.data !== undefined && "Nothing to pick up from your merge requests right now."}
+        </div>
+      )}
       {loadError && (
         <Alert variant="destructive" className="flex items-center justify-between gap-2">
           <AlertDescription>Couldn’t check GitLab for suggestions.</AlertDescription>
@@ -222,70 +274,96 @@ export function TaskSuggestions() {
   );
 }
 
-export function AutomaticTasks() {
-  const { query, change } = useSuggestionAutomation();
-  if (!query.data) {
-    if (query.error && !gitlabUnavailable(query.error))
-      return (
-        <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>
-          Retry loading automatic task settings
-        </Button>
-      );
-    return null;
-  }
-  const { enabled } = query.data;
+const AUTOMATIC = [
+  {
+    kind: "conflict",
+    label: "Merge conflicts",
+    detail: "Rebase the branch and resolve conflicts with the target branch.",
+  },
+  {
+    kind: "security",
+    label: "Failed security checks",
+    detail: "Fix the findings from failed security pipeline jobs.",
+  },
+  {
+    kind: "comment",
+    label: "Review comments",
+    detail: "Address unresolved feedback from reviewers.",
+  },
+] as const;
+
+/** Opens the automatic MR task settings. Each change saves as soon as it is made. */
+function AutomaticTasks({ query, change }: ReturnType<typeof useSuggestionAutomation>) {
+  const enabled = query.data?.enabled ?? [];
   return (
-    <Collapsible className="min-w-0 text-xs">
-      <CollapsibleTrigger className="w-fit items-center gap-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2">
-        <ChevronRightIcon
-          aria-hidden="true"
-          className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
-        />
-        Automatic MR tasks
-        <span className={enabled.length ? "text-foreground" : ""}>
-          {enabled.length ? enabled.length + " of 3 on" : "Off"}
-        </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="mt-3 grid gap-3 border-l pl-4">
-          <p className="leading-relaxed text-muted-foreground">
-            Automatically check your merge requests every two minutes and start tasks for the issues
-            you select, even when signed out.
-          </p>
-          <fieldset
-            disabled={change.isPending}
-            className="flex flex-wrap gap-x-5 gap-y-2 disabled:opacity-60"
-          >
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground hover:text-foreground"
+          title="Automatic MR task settings"
+        >
+          <Settings2Icon />
+          Automatic MR tasks
+          {query.data && (
+            <span className={enabled.length ? "text-foreground" : ""}>
+              {enabled.length ? enabled.length + " of 3 on" : "Off"}
+            </span>
+          )}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Automatic MR tasks</DialogTitle>
+          <DialogDescription>
+            Check your merge requests every two minutes and start tasks for the issues you select,
+            even when signed out. Changes save automatically.
+          </DialogDescription>
+        </DialogHeader>
+        {query.data ? (
+          <fieldset disabled={change.isPending} className="grid gap-1 disabled:opacity-60">
             <legend className="sr-only">Automatically start tasks for</legend>
-            {(["conflict", "security", "comment"] as const).map((kind) => {
+            {AUTOMATIC.map(({ kind, label, detail }) => {
               const Icon = TYPES[kind].icon;
               return (
                 <label
                   key={kind}
-                  className="flex cursor-pointer items-center gap-2 py-1 select-none"
+                  className="flex cursor-pointer items-start gap-3 p-2 select-none hover:bg-muted"
                 >
                   <input
                     type="checkbox"
-                    className="size-4 accent-primary"
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
                     checked={enabled.includes(kind)}
                     onChange={(event) =>
                       change.mutate({ kind, enabled: event.currentTarget.checked })
                     }
                   />
-                  <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
-                  {
-                    {
-                      conflict: "Merge conflicts",
-                      security: "Failed security checks",
-                      comment: "Review comments",
-                    }[kind]
-                  }
+                  <span className="grid gap-0.5">
+                    <span className="flex items-center gap-2 font-medium">
+                      <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
+                      {label}
+                    </span>
+                    <span className="text-muted-foreground">{detail}</span>
+                  </span>
                 </label>
               );
             })}
           </fieldset>
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+        ) : (
+          <Alert variant="destructive" className="flex items-center justify-between gap-2">
+            <AlertDescription>Couldn’t load automatic task settings.</AlertDescription>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              Try again
+            </Button>
+          </Alert>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1140,6 +1140,13 @@ export class PgStore
     return mapUser(rows[0]!);
   }
 
+  async completeOnboarding(userId: string): Promise<void> {
+    await this.pool.query(
+      "UPDATE users SET onboarding_completed = true WHERE id = $1 AND NOT onboarding_completed",
+      [userId],
+    );
+  }
+
   async createApiToken(input: {
     userId: string;
     name: string;
