@@ -1,13 +1,9 @@
 import {
   CompassIcon,
   ContainerIcon,
-  FlowerIcon,
   ListIcon,
+  PaletteIcon,
   LogOutIcon,
-  MonitorIcon,
-  MoonIcon,
-  MoonStarIcon,
-  SunIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -17,7 +13,8 @@ import { RepoLabelContext } from "@/lib/repo-label";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { NotificationsMenu } from "@/components/notifications-menu";
-import { TaskSearch } from "@/components/task-search";
+import { CommandPalette } from "@/components/command-palette";
+import { ThemeSwatch } from "@/components/themes";
 import { TourGuide } from "@/components/task-tour";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,7 +35,7 @@ import { TasksReady, useTaskUpdates } from "@/hooks/use-task-updates";
 import { useTaskTour } from "@/hooks/use-task-tour";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
-import { THEMES } from "@/lib/theme";
+import { isTheme, THEME_LABELS, THEME_OPTIONS } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -64,37 +61,26 @@ function initials(name: string): string {
   return letters.toUpperCase();
 }
 
-const THEME_ICONS = {
-  light: SunIcon,
-  dark: MoonIcon,
-  midnight: MoonStarIcon,
-  pink: FlowerIcon,
-  system: MonitorIcon,
-};
-
 function ThemeMenu() {
   const { theme = "system", setTheme } = useTheme();
-  const Icon = THEME_ICONS[theme as keyof typeof THEME_ICONS] ?? MonitorIcon;
+  const current = isTheme(theme) ? theme : "system";
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-0">
-        <Icon /> Theme
-        <span className="ml-auto text-muted-foreground capitalize">{theme}</span>
+        <PaletteIcon /> Theme
+        <span className="ml-auto text-muted-foreground">{THEME_LABELS[current]}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
         <DropdownMenuSubContent
-          className="w-40 max-sm:w-60 max-sm:data-[side=left]:translate-x-full max-sm:data-[side=right]:-translate-x-full max-sm:translate-y-9"
+          className="max-h-[min(26rem,100dvh-1rem)] w-48 overflow-y-auto overscroll-contain max-sm:max-h-[calc(100dvh-12rem)] max-sm:w-60 max-sm:data-[side=left]:translate-x-full max-sm:data-[side=right]:-translate-x-full max-sm:translate-y-9"
           collisionPadding={8}
         >
-          <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
-            {([...THEMES, "system"] as const).map((value) => {
-              const ThemeIcon = THEME_ICONS[value];
-              return (
-                <DropdownMenuRadioItem key={value} value={value} className="capitalize">
-                  <ThemeIcon /> {value}
-                </DropdownMenuRadioItem>
-              );
-            })}
+          <DropdownMenuRadioGroup value={current} onValueChange={setTheme}>
+            {THEME_OPTIONS.map((value) => (
+              <DropdownMenuRadioItem key={value} value={value}>
+                <ThemeSwatch theme={value} /> {THEME_LABELS[value]}
+              </DropdownMenuRadioItem>
+            ))}
           </DropdownMenuRadioGroup>
         </DropdownMenuSubContent>
       </DropdownMenuPortal>
@@ -206,7 +192,7 @@ function Shell() {
               ))}
             </nav>
             <div className={cn("ml-auto flex min-w-0 items-center gap-1 sm:gap-2", chrome)}>
-              <TaskSearch />
+              <CommandPalette onTour={tour.restart} disabled={!!tour.step} />
               <UserMenu onTour={tour.restart} />
             </div>
           </div>

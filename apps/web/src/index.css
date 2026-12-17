@@ -4,19 +4,14 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-@custom-variant dark (&:is(.dark *, .midnight *));
+@custom-variant dark (&:is(.dark *, .nord *, .dracula *, .gruvbox *, .tokyo-night *, .everforest *, .monokai *));
 
 /*
  * Agent Factory design tokens.
  *
  * Hard edges: every radius token resolves to 0, so shadcn components and
- * custom UI stay square. Neutrals are true grays with a near-black primary;
- * color is reserved for data, good and bad (positive / negative), and
- * status.
- *
- * `.light` and `.dark` can also scope a subtree to one mode. `.midnight` is a
- * dark scheme tinted deep blue; it counts as dark for the `dark:` variant.
- * `.pink` is a light scheme tinted rose, with a pink primary.
+ * custom UI stay square. The default themes use true grays. Editor themes
+ * tint surfaces and controls while sharing chart colors by color scheme.
  */
 :root,
 .light {
@@ -86,7 +81,16 @@
   --negative: oklch(0.7 0.14 25);
   --warning: oklch(0.78 0.12 75);
   --info: oklch(0.7 0.11 252);
+}
 
+.dark,
+.nord,
+.dracula,
+.gruvbox,
+.tokyo-night,
+.everforest,
+.monokai {
+  color-scheme: dark;
   --chart-1: oklch(0.66 0.12 252);
   --chart-2: oklch(0.66 0.12 78);
   --chart-3: oklch(0.62 0.1 190);
@@ -98,74 +102,203 @@
   --chart-8: oklch(0.68 0.12 122);
 }
 
-.midnight {
-  --background: oklch(0.16 0.03 262);
-  --foreground: oklch(0.94 0.01 255);
-  --card: oklch(0.195 0.035 262);
-  --card-foreground: oklch(0.94 0.01 255);
-  --popover: oklch(0.215 0.04 262);
-  --popover-foreground: oklch(0.94 0.01 255);
-  --primary: oklch(0.92 0.02 255);
-  --primary-foreground: oklch(0.2 0.035 262);
-  --secondary: oklch(0.25 0.04 262);
-  --secondary-foreground: oklch(0.94 0.01 255);
-  --muted: oklch(0.25 0.04 262);
-  --muted-foreground: oklch(0.72 0.03 255);
-  --accent: oklch(0.27 0.045 262);
-  --accent-foreground: oklch(0.94 0.01 255);
-  --destructive: oklch(0.7 0.14 25);
-  --border: oklch(0.29 0.04 262);
-  --input: oklch(0.33 0.045 262);
-  --ring: oklch(0.62 0.06 258);
-
-  --positive: oklch(0.75 0.12 152);
-  --negative: oklch(0.7 0.14 25);
-  --warning: oklch(0.78 0.12 75);
-  --info: oklch(0.72 0.11 245);
-
-  --chart-1: oklch(0.68 0.12 245);
-  --chart-2: oklch(0.66 0.12 78);
-  --chart-3: oklch(0.62 0.1 190);
-  --chart-4: oklch(0.62 0.12 300);
-  --chart-5: oklch(0.62 0.13 35);
-  --chart-6: oklch(0.64 0.13 345);
-  --chart-7: oklch(0.75 0.09 212);
-  --chart-8: oklch(0.68 0.12 122);
+.solarized,
+.mint,
+.github-light,
+.lavender,
+.nord,
+.dracula,
+.gruvbox,
+.tokyo-night,
+.everforest,
+.monokai {
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --destructive: var(--negative);
+  --ring: var(--primary);
 }
 
-.pink {
-  --background: oklch(0.975 0.012 350);
-  --foreground: oklch(0.24 0.04 350);
-  --card: oklch(0.993 0.005 350);
-  --card-foreground: oklch(0.24 0.04 350);
-  --popover: oklch(0.993 0.005 350);
-  --popover-foreground: oklch(0.24 0.04 350);
-  --primary: oklch(0.52 0.17 352);
-  --primary-foreground: oklch(0.985 0.01 350);
-  --secondary: oklch(0.945 0.025 350);
-  --secondary-foreground: oklch(0.24 0.04 350);
-  --muted: oklch(0.945 0.025 350);
-  --muted-foreground: oklch(0.5 0.05 350);
-  --accent: oklch(0.925 0.035 350);
-  --accent-foreground: oklch(0.24 0.04 350);
-  --destructive: oklch(0.52 0.16 27);
-  --border: oklch(0.9 0.03 350);
-  --input: oklch(0.86 0.04 350);
-  --ring: oklch(0.6 0.12 352);
+.solarized {
+  --background: #f8f1dc;
+  --foreground: #354e56;
+  --card: #fff9e8;
+  --popover: #fffbed;
+  --primary: #126ba0;
+  --primary-foreground: #fffdf4;
+  --muted: #ede5cc;
+  --muted-foreground: #55686b;
+  --accent: #e3dcc0;
+  --border: #ded6bb;
+  --input: #cbc2a7;
+  --positive: #487220;
+  --negative: #ba322f;
+  --warning: #8d5f02;
+  --info: #166ba0;
+}
 
-  --positive: oklch(0.5 0.11 152);
-  --negative: oklch(0.52 0.16 27);
-  --warning: oklch(0.55 0.12 70);
-  --info: oklch(0.52 0.12 255);
+.mint {
+  --background: #eff7f4;
+  --foreground: #193932;
+  --card: #fbfffd;
+  --popover: #ffffff;
+  --primary: #00735f;
+  --primary-foreground: #ffffff;
+  --muted: #dfeee8;
+  --muted-foreground: #4c6b63;
+  --accent: #cde7dd;
+  --border: #cfe1da;
+  --input: #b6d1c7;
+  --positive: #297135;
+  --negative: #b43650;
+  --warning: #945912;
+  --info: #3864ad;
+}
 
-  --chart-1: oklch(0.52 0.12 255);
-  --chart-2: oklch(0.64 0.13 72);
-  --chart-3: oklch(0.58 0.1 190);
-  --chart-4: oklch(0.53 0.12 300);
-  --chart-5: oklch(0.6 0.13 35);
-  --chart-6: oklch(0.55 0.14 345);
-  --chart-7: oklch(0.66 0.11 228);
-  --chart-8: oklch(0.6 0.12 115);
+.github-light {
+  --background: #f6f8fa;
+  --foreground: #1f2328;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #0969da;
+  --primary-foreground: #ffffff;
+  --muted: #eaeef2;
+  --muted-foreground: #53606e;
+  --accent: #ddedff;
+  --border: #d8dee4;
+  --input: #c1cad4;
+  --positive: #1a7f37;
+  --negative: #cf222e;
+  --warning: #8a5900;
+  --info: #6639ba;
+}
+
+.lavender {
+  --background: #f3f1fc;
+  --foreground: #30264a;
+  --card: #fdfcff;
+  --popover: #ffffff;
+  --primary: #6743ba;
+  --primary-foreground: #ffffff;
+  --muted: #eae5fa;
+  --muted-foreground: #665c81;
+  --accent: #e1d9f9;
+  --border: #ddd7ed;
+  --input: #c8bde5;
+  --positive: #14705a;
+  --negative: #bb3455;
+  --warning: #905912;
+  --info: #325fb0;
+}
+
+.nord {
+  --background: #272e39;
+  --foreground: #eceff4;
+  --card: #2e3440;
+  --popover: #343c4b;
+  --primary: #88c0d0;
+  --primary-foreground: #202735;
+  --muted: #3b4556;
+  --muted-foreground: #b0bccf;
+  --accent: #465369;
+  --border: #424c5e;
+  --input: #54617a;
+  --positive: #a3be8c;
+  --negative: #ef9099;
+  --warning: #ebcb8b;
+  --info: #9cbceb;
+}
+
+.dracula {
+  --background: #21222c;
+  --foreground: #f8f8f2;
+  --card: #282a36;
+  --popover: #30313f;
+  --primary: #bd93f9;
+  --primary-foreground: #201a30;
+  --muted: #37394b;
+  --muted-foreground: #b4b6d2;
+  --accent: #44475a;
+  --border: #404252;
+  --input: #595b75;
+  --positive: #50fa7b;
+  --negative: #ff7979;
+  --warning: #ffb86c;
+  --info: #8be9fd;
+}
+
+.gruvbox {
+  --background: #222222;
+  --foreground: #ebdbb2;
+  --card: #2b2927;
+  --popover: #32302f;
+  --primary: #fabd2f;
+  --primary-foreground: #282828;
+  --muted: #3c3836;
+  --muted-foreground: #bdae93;
+  --accent: #504945;
+  --border: #48423d;
+  --input: #665c54;
+  --positive: #b8bb26;
+  --negative: #ff8070;
+  --warning: #feaa50;
+  --info: #83c1b0;
+}
+
+.tokyo-night {
+  --background: #16161e;
+  --foreground: #cdd6ff;
+  --card: #1a1b26;
+  --popover: #202337;
+  --primary: #7aa2f7;
+  --primary-foreground: #151629;
+  --muted: #292e42;
+  --muted-foreground: #9da9d2;
+  --accent: #333d5e;
+  --border: #303653;
+  --input: #454f78;
+  --positive: #9ece6a;
+  --negative: #f7768e;
+  --warning: #e0af68;
+  --info: #7dcfff;
+}
+
+.everforest {
+  --background: #232a2e;
+  --foreground: #e1dac3;
+  --card: #2d353b;
+  --popover: #323e41;
+  --primary: #a7c080;
+  --primary-foreground: #1e2c26;
+  --muted: #394649;
+  --muted-foreground: #afc2b5;
+  --accent: #43554e;
+  --border: #445050;
+  --input: #576961;
+  --positive: #83d3a4;
+  --negative: #ed888a;
+  --warning: #dbbc7f;
+  --info: #83c8c0;
+}
+
+.monokai {
+  --background: #20211c;
+  --foreground: #f8f8f2;
+  --card: #272822;
+  --popover: #30312a;
+  --primary: #a6e22e;
+  --primary-foreground: #232619;
+  --muted: #393a31;
+  --muted-foreground: #bcbca5;
+  --accent: #4a4b3e;
+  --border: #434438;
+  --input: #5d5e50;
+  --positive: #b1df64;
+  --negative: #ff6994;
+  --warning: #fdab52;
+  --info: #66d9ef;
 }
 
 @theme inline {
@@ -323,11 +456,6 @@
    * already holds that space, so the padding would shift content instead. */
   html body[data-scroll-locked] {
     margin-right: 0 !important;
-  }
-
-  html.dark,
-  html.midnight {
-    color-scheme: dark;
   }
 
   /* The viewport covers the whole screen (viewport-fit=cover), so Safari's

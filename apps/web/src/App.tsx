@@ -1,11 +1,11 @@
 import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
-import { ThemeProvider } from "next-themes";
 import { useCallback, useMemo, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
+import { AppThemes } from "@/components/themes";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -19,16 +19,12 @@ import {
   type Session,
 } from "@/lib/session";
 import { clearSuggestions, persistSuggestions } from "@/lib/suggestion-cache";
-import { THEMES } from "@/lib/theme";
 import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
 import { PracticePage } from "@/pages/practice";
 import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
-
-/** next-themes wants a mutable list; keep one stable reference. */
-const THEME_NAMES: string[] = [...THEMES];
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -149,13 +145,7 @@ export function App() {
   }, []);
 
   return (
-    <ThemeProvider
-      attribute="class"
-      themes={THEME_NAMES}
-      defaultTheme="system"
-      enableSystem
-      disableTransitionOnChange
-    >
+    <AppThemes>
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
           {token || !mustSignIn ? (
@@ -166,6 +156,6 @@ export function App() {
           <Toaster position="bottom-right" />
         </TooltipProvider>
       </QueryClientProvider>
-    </ThemeProvider>
+    </AppThemes>
   );
 }

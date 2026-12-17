@@ -1,10 +1,53 @@
-/** Color schemes offered in the theme picker, besides "system". */
-export const THEMES = ["light", "dark", "midnight", "pink"] as const;
+const DARK_PRESETS = [
+  "nord",
+  "dracula",
+  "gruvbox",
+  "tokyo-night",
+  "everforest",
+  "monokai",
+] as const;
+export const THEMES = [
+  "light",
+  "dark",
+  "solarized",
+  "mint",
+  "github-light",
+  "lavender",
+  ...DARK_PRESETS,
+] as const;
+export const THEME_OPTIONS = ["system", ...THEMES] as const;
+export type Theme = (typeof THEME_OPTIONS)[number];
 
-/** Schemes built on dark surfaces; they also turn on the `dark:` variant. */
-const DARK_THEMES: readonly string[] = ["dark", "midnight"];
+export const THEME_LABELS: Record<Theme, string> = {
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+  solarized: "Solarized Light",
+  mint: "Mint",
+  "github-light": "GitHub Light",
+  lavender: "Lavender",
+  nord: "Nord",
+  dracula: "Dracula",
+  gruvbox: "Gruvbox",
+  "tokyo-night": "Tokyo Night",
+  everforest: "Everforest",
+  monokai: "Monokai",
+};
 
-/** Whether a resolved theme name draws on dark surfaces. */
+export function isTheme(value: string | undefined): value is Theme {
+  return THEME_OPTIONS.some((theme) => theme === value);
+}
+
+/** Drop retired choices before next-themes applies a class to the document. */
+export function restoreTheme() {
+  try {
+    const saved = localStorage.getItem("theme");
+    if (saved !== null && !isTheme(saved)) localStorage.removeItem("theme");
+  } catch {
+    // System mode also works without storage.
+  }
+}
+
 export function isDarkTheme(theme: string | undefined): boolean {
-  return theme !== undefined && DARK_THEMES.includes(theme);
+  return theme === "dark" || DARK_PRESETS.some((name) => name === theme);
 }

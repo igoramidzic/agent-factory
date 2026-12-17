@@ -1,24 +1,41 @@
-import { describe, expect, it } from "vitest";
-import { isDarkTheme, THEMES } from "../src/lib/theme";
+import { afterEach, expect, it, vi } from "vitest";
+import { isDarkTheme, restoreTheme, THEME_OPTIONS } from "../src/lib/theme";
 
-describe("isDarkTheme", () => {
-  it("treats dark and midnight as dark", () => {
-    expect(isDarkTheme("dark")).toBe(true);
-    expect(isDarkTheme("midnight")).toBe(true);
-  });
+afterEach(() => vi.unstubAllGlobals());
 
-  it("treats light and unknown themes as light", () => {
-    expect(isDarkTheme("light")).toBe(false);
-    expect(isDarkTheme(undefined)).toBe(false);
-    expect(isDarkTheme("system")).toBe(false);
-    expect(isDarkTheme("pink")).toBe(false);
-  });
+it("uses dark styling for all dark surfaces", () => {
+  expect(THEME_OPTIONS.filter(isDarkTheme)).toEqual([
+    "dark",
+    "nord",
+    "dracula",
+    "gruvbox",
+    "tokyo-night",
+    "everforest",
+    "monokai",
+  ]);
+  expect(THEME_OPTIONS.filter((name) => !isDarkTheme(name))).toEqual([
+    "system",
+    "light",
+    "solarized",
+    "mint",
+    "github-light",
+    "lavender",
+  ]);
+  expect(isDarkTheme(undefined)).toBe(false);
+});
 
-  it("offers midnight in the picker", () => {
-    expect(THEMES).toContain("midnight");
-  });
+it.each(["midnight", "pink"])("falls back to system for a saved %s theme", (saved) => {
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem: () => saved, removeItem });
+  restoreTheme();
+  expect(removeItem).toHaveBeenCalledWith("theme");
+});
 
-  it("offers pink in the picker", () => {
-    expect(THEMES).toContain("pink");
-  });
+it("keeps supported choices and works without storage", () => {
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem: () => "nord", removeItem });
+  restoreTheme();
+  expect(removeItem).not.toHaveBeenCalled();
+  vi.stubGlobal("localStorage", undefined);
+  expect(restoreTheme).not.toThrow();
 });
