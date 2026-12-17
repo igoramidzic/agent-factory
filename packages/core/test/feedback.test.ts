@@ -42,3 +42,43 @@ it("batches threads without losing the older requests behind a high note id", ()
   expect(batch).toHaveLength(30);
   expect(pendingFeedback(threads, [], batch.at(-1)!.id)).toEqual([note(31)]);
 });
+
+const clean = `### 🔄 Re-Review Summary
+All previous findings are **resolved** (or rendered obsolete by feature removal),
+and no new correctness or security regressions were introduced.
+
+### 🛠 Code Review & Finding Resolutions
+All previous correctness findings resolved. Code is logically sound.
+- **Robust caching:** Storage access is safely wrapped in try-catch blocks.`;
+const mixed = `### 🔄 Re-Review Summary
+- [RESOLVED] Issue: The size limit issue is resolved.
+- [NEW] Issue: The error message is unreachable.
+  Actionable Fix: Remove the redundant condition.`;
+const report = (id: number, body: string, author = "reviewer") => ({
+  ...thread(note(id, author, body)),
+  resolvable: false,
+});
+
+it("ignores repeated clean re-reviews and superseded standalone reports regardless of order", () => {
+  expect(pendingFeedback([report(4, clean), report(1, mixed), report(3, clean)], [], 0)).toEqual(
+    [],
+  );
+});
+
+it("keeps other reviewers, ordinary comments, open discussions and later findings", () => {
+  const threads = [
+    report(1, mixed, "other"),
+    report(2, "Add a retry test"),
+    thread(note(3, "reviewer", mixed)),
+    report(4, clean),
+    report(5, mixed),
+  ];
+  expect(pendingFeedback(threads, [], 0).map((n) => n.id)).toEqual([1, 2, 3, 5]);
+});
+
+it.each(["[NEW] Issue: Missing test", "Actionable Fix: Add coverage", "Please add coverage."])(
+  "keeps requests even after a positive summary: %s",
+  (request) => {
+    expect(pendingFeedback([report(1, clean + "\n" + request)], [], 0)).toHaveLength(1);
+  },
+);
