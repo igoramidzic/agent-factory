@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState, type ComponentProps } from "react";
 import { useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
 import { CommandPalette } from "../src/components/command-palette";
@@ -18,13 +19,19 @@ function Location() {
   );
 }
 
+function Palette(props: Omit<ComponentProps<typeof CommandPalette>, "open" | "onOpenChange">) {
+  const [open, setOpen] = useState(false);
+  return <CommandPalette open={open} onOpenChange={setOpen} {...props} />;
+}
+
 function setup(route = "/tasks", signOut: null | (() => void) = null) {
   const onTour = vi.fn();
   const onConnect = vi.fn();
+  const onChangelog = vi.fn();
   renderPage(
     <AppThemes>
       <input aria-label="Draft" />
-      <CommandPalette onConnect={onConnect} disabled={false} onTour={onTour} />
+      <Palette onConnect={onConnect} disabled={false} onTour={onTour} onChangelog={onChangelog} />
       <Location />
     </AppThemes>,
     {
@@ -34,7 +41,7 @@ function setup(route = "/tasks", signOut: null | (() => void) = null) {
       client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
     },
   );
-  return { user: userEvent.setup(), onTour, onConnect };
+  return { user: userEvent.setup(), onTour, onConnect, onChangelog };
 }
 
 it.each(["/tasks", "/tasks/123", "/containers"])(
@@ -121,5 +128,16 @@ it.each(["connect an agent", "antigravity", "agy", "mcp"])(
     await user.keyboard("{Enter}");
     expect(onConnect).toHaveBeenCalledWith(draft);
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  },
+);
+
+it.each(["what's new", "changelog", "release notes"])(
+  "finds the changelog with %s",
+  async (term) => {
+    const { user, onChangelog } = setup();
+    await user.keyboard("{Control>}k{/Control}" + term);
+    await screen.findByRole("option", { name: "What’s new" });
+    await user.keyboard("{Enter}");
+    expect(onChangelog).toHaveBeenCalledOnce();
   },
 );

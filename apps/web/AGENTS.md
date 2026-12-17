@@ -3,5 +3,17 @@
 - Use `@af/client/browser` for API access and `@af/core/api-contract` for shared types. Reuse the session in `src/lib/session.tsx` and query keys in `src/hooks`.
 - For new task events, check history replay and live updates in `src/hooks/use-task-events.ts`. Update `TASK_CHANGED` if the event changes the task row. Keep activity calculations in `src/lib/activity.ts` and test them in `test/activity.test.ts`.
 - Compose pages from `src/components` and the primitives in `src/components/ui`. Reuse theme variables in `src/index.css`. Check narrow and wide layouts, light and dark themes, keyboard focus and long task names.
+- Announce what people will notice. See [Changelog](#changelog).
 - For interactions, use `// @vitest-environment jsdom`, `renderPage` from `test/render.tsx` and Testing Library. Query by role and accessible name, drive controls with `userEvent` and stub only the client calls the scenario needs.
 - Run `pnpm --filter @af/web test` and `pnpm --filter @af/web build`. For interactive changes, use `pnpm dev:web` with the API running. Check loading, empty and error states as well as populated data.
+
+## Changelog
+
+The app shows its own changelog: a preview in the corner the first time someone opens it after an update, and a window behind it (also in the command palette as "What's new"). Whenever a change adds a feature or visibly changes how something works, add an entry in the same commit, without being asked. This covers changes outside `apps/web` too, such as a new agent capability. A notable bug fix gets one if people will have run into the bug. Skip refactors, tests, docs, builds, deployment and small polish.
+
+- Add one file, `src/changelog/entries/YYYY-MM-DD-short-name.tsx`, exporting `entry: ChangelogNote`. The folder is read at build time, so there is no list to update. Use today's date. Never rename a published file: browsers remember the name as seen.
+- If today's entries already cover the same feature, extend that entry instead. Combine small related changes into one. Aim for what someone would mention to a colleague, not one entry per commit.
+- Write for the people using the app: what they can do now, in plain words. Keep `title` under 50 characters, `summary` to one sentence under 100, and `points` to two or three. Leave out internals, package names and company values, since the repository is public.
+- Add a `Demo` when the feature can be seen or tried. Make it a small working piece built from the app's own components with made-up data, so it follows every theme and never goes stale like a screenshot. It must not call the API or change anything real without saying so.
+- Add an `action` when there is somewhere to go and use it.
+- Check the entry in the corner window, expanded, and on a narrow screen. `test/changelog.test.tsx` checks every entry's format and renders its demo.

@@ -8,6 +8,7 @@ import {
   ContainerIcon,
   CornerDownLeftIcon,
   ListIcon,
+  PackageOpenIcon,
   LogOutIcon,
   PaletteIcon,
   PlugIcon,
@@ -84,11 +85,12 @@ interface ActionsProps {
   current: Theme;
   onTheme: () => void;
   onTour: () => void;
+  onChangelog: () => void;
   onConnect: () => void;
   close: () => void;
 }
 
-function Actions({ current, onTheme, onTour, onConnect, close }: ActionsProps) {
+function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: ActionsProps) {
   const { signOut } = useSession();
   const navigate = useNavigate();
   const onList = useMatch("/tasks");
@@ -123,6 +125,12 @@ function Actions({ current, onTheme, onTour, onConnect, close }: ActionsProps) {
       icon: PlugIcon,
       keywords: ["antigravity", "agy", "mcp", "connector"],
       run: () => finish(onConnect),
+    },
+    {
+      label: "What’s new",
+      icon: PackageOpenIcon,
+      keywords: ["what's new", "changelog", "changes", "updates", "release notes", "features"],
+      run: () => finish(onChangelog),
     },
     {
       label: "Restart onboarding",
@@ -200,21 +208,28 @@ function Actions({ current, onTheme, onTour, onConnect, close }: ActionsProps) {
 }
 
 export function CommandPalette({
+  open,
+  onOpenChange: setOpen,
   onTour,
+  onChangelog,
   onConnect,
   disabled,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   onTour: () => void;
+  onChangelog: () => void;
   onConnect: (trigger: HTMLElement | null) => void;
   disabled: boolean;
 }) {
   const searchButton = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
   // Keep the current level while the dialog is closed, until Back or a fresh session.
   const [themes, setThemes] = useState(false);
   const { theme } = useTheme();
   const current = isTheme(theme) ? theme : "system";
   const previousFocus = useRef<HTMLElement | null>(null);
+  /** A command whose window takes the focus, run once the palette has let go of it. */
+  const next = useRef<(() => void) | null>(null);
   const onList = useMatch("/tasks");
   const [params, setParams] = useSearchParams();
   const search = onList && params.get("q");
@@ -249,7 +264,7 @@ export function CommandPalette({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [open, disabled]);
+  }, [open, setOpen, disabled]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -295,11 +310,15 @@ export function CommandPalette({
           }
         }}
         onCloseAutoFocus={(event) => {
-          if (previousFocus.current?.isConnected) {
+          if (next.current) {
+            event.preventDefault();
+            next.current();
+          } else if (previousFocus.current?.isConnected) {
             event.preventDefault();
             previousFocus.current.focus({ preventScroll: true });
           }
           previousFocus.current = null;
+          next.current = null;
         }}
       >
         <DialogTitle className="sr-only">{themes ? "Change theme" : "Command palette"}</DialogTitle>
@@ -370,6 +389,9 @@ export function CommandPalette({
                 current={current}
                 onTheme={() => setThemes(true)}
                 onTour={onTour}
+                onChangelog={() => {
+                  next.current = onChangelog;
+                }}
                 onConnect={() => {
                   const prior = previousFocus.current;
                   previousFocus.current = null;

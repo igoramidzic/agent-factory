@@ -415,6 +415,39 @@
     }
   }
 
+  /* The changelog preview: crates ride in on a belt that slows to a stop. The two
+   * share a distance and a curve, so the crates look carried. */
+  --animate-ride: ride 1.3s cubic-bezier(0.16, 1, 0.3, 1) 900ms both;
+  --animate-belt: belt 1.3s cubic-bezier(0.16, 1, 0.3, 1) 900ms both;
+
+  @keyframes ride {
+    from {
+      transform: translateX(24rem);
+    }
+  }
+  @keyframes belt {
+    from {
+      background-position-x: 24rem;
+    }
+  }
+
+  /* Each crate then opens and shows what is in it; set animation-delay. */
+  --animate-unbox: unbox 160ms ease-in both;
+  --animate-pop: pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+
+  @keyframes unbox {
+    to {
+      opacity: 0;
+      transform: scale(1.4);
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.4);
+    }
+  }
+
   /* A bar emptying over the time something stays; set animation-duration. */
   --animate-countdown: countdown linear forwards;
 

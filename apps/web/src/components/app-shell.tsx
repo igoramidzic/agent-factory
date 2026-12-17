@@ -2,6 +2,7 @@ import {
   CompassIcon,
   ContainerIcon,
   ListIcon,
+  PackageOpenIcon,
   PaletteIcon,
   PlugIcon,
   LogOutIcon,
@@ -9,9 +10,11 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useRef, useState } from "react";
-import { Link, NavLink, Outlet } from "react-router";
+import { Link, NavLink, Outlet, useNavigate } from "react-router";
 import { useHomeRepoLabel } from "@/hooks/use-repo-label";
 import { RepoLabelContext } from "@/lib/repo-label";
+import type { ChangelogTarget } from "@/changelog";
+import { ChangelogCorner } from "@/components/changelog";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { NotificationsMenu } from "@/components/notifications-menu";
@@ -35,6 +38,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TasksReady, useTaskUpdates } from "@/hooks/use-task-updates";
+import { useChangelog } from "@/hooks/use-changelog";
 import { useTaskTour } from "@/hooks/use-task-tour";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
@@ -93,9 +97,11 @@ function ThemeMenu() {
 
 function UserMenu({
   onTour,
+  onChangelog,
   onConnect,
 }: {
   onTour: () => void;
+  onChangelog: () => void;
   onConnect: (trigger: HTMLElement | null) => void;
 }) {
   const { user, signOut } = useSession();
@@ -123,6 +129,9 @@ function UserMenu({
         <ThemeMenu />
         <DropdownMenuItem onSelect={() => onConnect(accountButton.current)}>
           <PlugIcon /> Connect an agent
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onChangelog}>
+          <PackageOpenIcon /> What’s new
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onTour}>
           <CompassIcon /> Take the tour
@@ -152,7 +161,10 @@ export function AppShell() {
 
 function Shell() {
   const [connectTrigger, setConnectTrigger] = useState<HTMLElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const tour = useTaskTour();
+  const changelog = useChangelog();
+  const navigate = useNavigate();
   const { needsYou, hasUnread } = useTaskNotifications();
   const tasksLabel = [
     TASKS.label,
@@ -161,6 +173,11 @@ function Shell() {
   ]
     .filter(Boolean)
     .join(", ");
+  function followChangelog(to: ChangelogTarget) {
+    if (to === "palette") setPaletteOpen(true);
+    else if (to === "connect") setConnectTrigger(document.body);
+    else void navigate(to);
+  }
   // Hidden in place, so nothing moves when the tour gets to it.
   const chrome = cn(
     "motion-safe:transition-opacity motion-safe:duration-500",
@@ -171,7 +188,8 @@ function Shell() {
       <div
         // The tour drives: only the steps done by hand leave the page live.
         // At the very end the composer takes the focus as the tour fades out.
-        inert={!!tour.step && !tour.step.manual && !tour.finishing}
+        // The expanded changelog covers the page.
+        inert={(!!tour.step && !tour.step.manual && !tour.finishing) || changelog.expanded}
         className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]"
       >
         <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
@@ -208,11 +226,18 @@ function Shell() {
             </nav>
             <div className={cn("ml-auto flex min-w-0 items-center gap-1 sm:gap-2", chrome)}>
               <CommandPalette
+                open={paletteOpen}
+                onOpenChange={setPaletteOpen}
+                onChangelog={() => changelog.show()}
                 onConnect={setConnectTrigger}
                 onTour={tour.restart}
                 disabled={!!tour.step}
               />
-              <UserMenu onConnect={setConnectTrigger} onTour={tour.restart} />
+              <UserMenu
+                onConnect={setConnectTrigger}
+                onChangelog={() => changelog.show()}
+                onTour={tour.restart}
+              />
             </div>
           </div>
         </header>
@@ -226,6 +251,7 @@ function Shell() {
           restoreFocus={() => connectTrigger.focus({ preventScroll: true })}
         />
       )}
+      {!tour.step && <ChangelogCorner changelog={changelog} onAction={followChangelog} />}
       <TourGuide tour={tour} />
     </>
   );
