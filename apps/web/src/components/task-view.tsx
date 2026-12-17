@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Link } from "react-router";
 import type { TaskDto } from "@af/core/api-contract";
 import { TaskSummary } from "@/components/task-summary";
+import { TaskTitle } from "@/components/task-title";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -138,9 +139,13 @@ export function TaskView({
         </Button>
         <h1
           title={task.title}
-          className="line-clamp-2 text-xl leading-snug font-semibold tracking-tight wrap-anywhere sm:truncate sm:block"
+          className="min-w-0 text-xl leading-snug font-semibold tracking-tight wrap-anywhere"
         >
-          {task.title}
+          <TaskTitle
+            key={task.id}
+            title={task.title}
+            className="line-clamp-2 sm:truncate sm:block"
+          />
         </h1>
       </div>
 

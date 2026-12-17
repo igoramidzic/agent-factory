@@ -300,7 +300,7 @@ export const envSchema = z.object({
   /** Run the agent under a pseudo-terminal, for a CLI that prints nothing without one. */
   AF_AGENT_PTY: flag(false),
 
-  // Models, for AF_AGENT_ENGINE=api. A model name is `provider:model`; a bare name
+  // Models for the API agent and service-side titles. A name is `provider:model`; a bare name
   // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
   AF_MODEL_PROVIDER: z.string().default("vertex"),
   ANTHROPIC_API_KEY: z.string().optional(),
@@ -313,6 +313,8 @@ export const envSchema = z.object({
   GOOGLE_VERTEX_PROJECT: z.string().optional(),
   GOOGLE_VERTEX_LOCATION: z.string().default("global"),
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
+  /** Defaults to the TLA's author model with the API engine. CLI installs opt in. */
+  AF_TITLE_MODEL: z.string().optional(),
   AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
 

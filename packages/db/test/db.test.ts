@@ -1,4 +1,4 @@
-import { StoreError, type FactoryConfig } from "@af/core";
+import { initialState, StoreError, type FactoryConfig } from "@af/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { compareSchema, migrate, syncCatalog } from "../src/index";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "../src/testing";
@@ -26,6 +26,27 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
   const drainQueue = async () => {
     await db.pool.query("UPDATE tasks SET status = 'cancelled' WHERE status = 'queued'");
   };
+
+  it("only replaces the provisional title and leaves a fast runner's checkpoint alone", async () => {
+    const user = await seedUser(db, "titles@example.com");
+    const state = { ...initialState(), hasOpeningTitle: true };
+    const task = await db.store.createTask({
+      requesterId: user.id,
+      prompt: "please help",
+      title: "Help",
+      options: {},
+      state,
+    });
+    const running = { ...state, baseBranch: "main" };
+    await db.store.updateTask(task.id, { status: "running", state: running });
+    await db.store.finishOpeningTitle(task.id, "Help", null);
+    await db.store.finishOpeningTitle(task.id, "Help", "Fix retries");
+    await db.store.finishOpeningTitle(task.id, "Help", "Stale");
+    expect(await db.store.getTask(task.id)).toMatchObject({ title: "Fix retries", state: running });
+    await db.store.updateTask(task.id, { status: "cancelled" });
+    await db.store.finishOpeningTitle(task.id, "Fix retries", "Too late");
+    expect((await db.store.getTask(task.id))?.title).toBe("Fix retries");
+  });
 
   it("migrations are idempotent", async () => {
     expect(await migrate(db.pool)).toEqual([]);

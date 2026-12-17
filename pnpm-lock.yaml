@@ -218,6 +218,9 @@ importers:
       '@af/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@af/models':
+        specifier: workspace:*
+        version: link:../../packages/models
       '@af/sandbox-docker':
         specifier: workspace:*
         version: link:../../packages/sandbox-docker
@@ -355,6 +358,9 @@ importers:
       '@af/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@af/models':
+        specifier: workspace:*
+        version: link:../../packages/models
       '@af/sandbox-docker':
         specifier: workspace:*
         version: link:../../packages/sandbox-docker
@@ -367,18 +373,6 @@ importers:
       '@af/scm-gitlab':
         specifier: workspace:*
         version: link:../../packages/scm-gitlab
-      '@ai-sdk/anthropic':
-        specifier: ^4.0.120
-        version: 4.0.120(zod@4.6.7)
-      '@ai-sdk/google':
-        specifier: ^4.0.132
-        version: 4.0.132(zod@4.6.7)
-      '@ai-sdk/google-vertex':
-        specifier: ^5.0.161
-        version: 5.0.161(supports-color@10.2.2)(zod@4.6.7)
-      ai:
-        specifier: ^7.1.0
-        version: 7.1.0(zod@4.6.7)
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -432,6 +426,24 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+
+  packages/models:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ai-sdk/anthropic':
+        specifier: ^4.0.120
+        version: 4.0.120(zod@4.6.7)
+      '@ai-sdk/google':
+        specifier: ^4.0.132
+        version: 4.0.132(zod@4.6.7)
+      '@ai-sdk/google-vertex':
+        specifier: ^5.0.161
+        version: 5.0.161(supports-color@10.2.2)(zod@4.6.7)
+      ai:
+        specifier: ^7.1.0
+        version: 7.1.0(zod@4.6.7)
 
   packages/sandbox-docker:
     dependencies:

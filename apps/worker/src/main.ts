@@ -25,7 +25,7 @@ import {
 import { currentGitLabToken } from "@af/scm-gitlab";
 import pino from "pino";
 import { Dispatcher } from "./dispatcher";
-import { createModelRegistry } from "./models";
+import { createModelRegistry } from "@af/models";
 import {
   cliAgentConfig,
   createSandboxProvider,

@@ -408,14 +408,37 @@ export class PgStore
     return this.tx((db) => this.insertTask(db, input));
   }
 
+  async finishOpeningTitle(
+    taskId: string,
+    provisional: string,
+    title: string | null,
+  ): Promise<void> {
+    if (title === null) {
+      // Never edit a checkpoint once a runner could have read it.
+      await this.pool.query(
+        `UPDATE tasks SET state = state - 'hasOpeningTitle'
+         WHERE id = $1 AND title = $2 AND status = 'queued' AND started_at IS NULL`,
+        [taskId, provisional],
+      );
+      return;
+    }
+    // A runner may already be saving checkpoints. Only touch the display name.
+    await this.pool.query(
+      `UPDATE tasks SET title = $3, updated_at = now()
+       WHERE id = $1 AND title = $2 AND status IN ('queued', 'running')
+         AND NOT cancel_requested AND state->>'turn' = '1'`,
+      [taskId, provisional, title],
+    );
+  }
+
   private async insertTask(
     db: Queryable,
     input: NewTask,
     startSource: TaskSource = "manual",
   ): Promise<Task> {
     const { rows } = await db.query<TaskRow>(
-      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
       [
         input.requesterId,
         input.prompt,
@@ -423,6 +446,7 @@ export class PgStore
         JSON.stringify({ ...input.options, startSource }),
         input.repo?.tlaId,
         input.repo?.id,
+        toJson(input.state),
       ],
     );
     const task = rows[0]!;

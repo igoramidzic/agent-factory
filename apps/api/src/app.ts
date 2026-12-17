@@ -9,6 +9,10 @@ import {
   TASK_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
+  findTicket,
+  generateTaskTitle,
+  initialState,
+  taskTitle,
   resolveRepo,
   eventsQuerySchema,
   listTasksQuerySchema,
@@ -39,6 +43,7 @@ import {
   type InputAnswer,
   type InputRequest,
   type ListTasksResponse,
+  type LanguageModel,
   type MeResponse,
   type Principal,
   type MachineUsage,
@@ -76,6 +81,8 @@ import type { WebApp } from "./web";
 export interface AppOptions {
   store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks"> & RunnerRegistry;
   auth: AuthProvider;
+  ticketPattern?: string;
+  titleModel?: (tlaId: string) => Promise<LanguageModel>;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
   /**
@@ -124,7 +131,6 @@ const STREAM_HEADERS = {
   "x-accel-buffering": "no",
 };
 const STREAM_BATCH = 500;
-const TITLE_LENGTH = 80;
 const idParams = z.object({ id: z.uuid() });
 const sandboxParams = z.object({ id: z.string().min(1).max(200) });
 /** A runner reports every 5 s; this long without one, something happened to it. */
@@ -165,11 +171,6 @@ function runnerState(runner: RunnerRecord, startGraceMs: number): RunnerDto["sta
 }
 
 const ACTIVE: readonly string[] = ["queued", "running", "awaiting_input"];
-
-function titleOf(prompt: string): string {
-  const firstLine = prompt.trim().split("\n", 1)[0]!.trim();
-  return firstLine.length <= TITLE_LENGTH ? firstLine : `${firstLine.slice(0, TITLE_LENGTH - 1)}…`;
-}
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -260,10 +261,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const loginStarts = new RateLimiter(20, 10 * 60_000);
 
   const openStreams = new Set<() => void>();
+  const closing = new AbortController();
+  const naming = new Set<Promise<void>>();
   app.addHook("onClose", async () => {
+    closing.abort();
     for (const close of openStreams) close();
     await hub.stop();
+    await Promise.all(naming);
   });
+
+  async function nameTask(task: Task, model: LanguageModel, ticket: string | null) {
+    const title = await generateTaskTitle(model, task.prompt, ticket, closing.signal).catch(
+      () => "",
+    );
+    if (!title) app.log.warn({ taskId: task.id }, "Could not generate task title");
+    if (title !== task.title) await store.finishOpeningTitle(task.id, task.title, title || null);
+  }
 
   const principals = new WeakMap<FastifyRequest, Principal>();
   const principalOf = (request: FastifyRequest): Principal => {
@@ -483,17 +496,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
           );
         }
+        const ticket = findTicket([body.prompt], options.ticketPattern);
+        const model = await options.titleModel?.(repo.tlaId).catch(() => {
+          app.log.warn("Title model unavailable. The author will name the task.");
+        });
         const task = await store.createTask({
           requesterId: principal.userId,
           repo,
           prompt: body.prompt,
-          title: titleOf(body.prompt),
+          title: taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
+          // Reserve the name before the queue wakes a runner, even on a fast local worker.
+          ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
           options: {
             ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
             ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
             ...(body.pr !== undefined && { pullRequest: body.pr }),
           },
         });
+        if (model) {
+          const pending = nameTask(task, model, ticket)
+            .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
+            .finally(() => naming.delete(pending));
+          naming.add(pending);
+        }
         return reply.status(201).send(await detail(task, request));
       });
 

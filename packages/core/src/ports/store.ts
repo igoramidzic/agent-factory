@@ -1,4 +1,5 @@
 import type { AutomationChange, AutomationKind } from "../api-contract";
+import type { PipelineState } from "../pipeline/state";
 import type {
   AgentRole,
   InputAnswer,
@@ -104,6 +105,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  /** Seed the checkpoint before the task becomes claimable. */
+  state?: PipelineState;
   /** Absent for legacy tasks created before repository selection was required. */
   repo?: Repo;
   requesterId: string;
@@ -220,6 +223,8 @@ export class StoreError extends Error {
 export interface TaskStore extends PipelineStore {
   /** Inserts the task as `queued` in phase `resolve` and appends `task.created`. */
   createTask(input: NewTask): Promise<Task>;
+  /** Replace the provisional name, or let an unstarted author try if generation failed. */
+  finishOpeningTitle(taskId: string, provisional: string, title: string | null): Promise<void>;
   /** Null when the task does not exist or belongs to someone else. */
   getTaskForUser(taskId: string, userId: string): Promise<Task | null>;
   /** Newest first. */

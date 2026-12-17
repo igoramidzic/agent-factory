@@ -233,7 +233,7 @@ export const pipelineStateSchema = z.object({
     .default(null),
   /** The ticket the requester named (AIC-1234), shared by the task and publication. */
   ticket: z.string().nullable().default(null),
-  /** Keep the author’s opening title across retries and later passes. */
+  /** The service or the first author pass owns the title. Later passes keep it. */
   hasOpeningTitle: z.boolean().default(false),
   /** Comment threads on the pull request, where the provider has them. */
   threads: threadsSchema.default(() => emptyThreads()),

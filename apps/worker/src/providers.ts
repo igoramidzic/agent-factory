@@ -1,7 +1,7 @@
 /**
  * The only place that knows which adapter implements which port. Adding a
  * provider means adding a case to one of these functions; nothing else changes.
- * Model providers, for the in-process agent loop, live in ./models.
+ * Model providers, for the in-process agent loop, live in @af/models.
  */
 
 import { join } from "node:path";

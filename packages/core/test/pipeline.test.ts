@@ -7,7 +7,7 @@ import {
   type PipelineConfig,
   type PipelineDeps,
 } from "../src/pipeline/orchestrator";
-import { parseState } from "../src/pipeline/state";
+import { initialState, parseState } from "../src/pipeline/state";
 import {
   FakeScm,
   InMemoryStore,
@@ -241,6 +241,19 @@ describe("pipeline", () => {
     expect(titles).toEqual(["AIC-42 - Change the greeting", "AIC-42 - Update greeting"]);
     expect(store.tasks.get(task.id)!.title).toBe("AIC-42 - Update greeting");
     expect(store.eventsOf(task.id, "agent.message")[0]?.payload.text).toBe("Editing.");
+  });
+
+  it("keeps a service title through startup and publication without asking the author again", async () => {
+    const task = submit("Please change the greeting for #42");
+    task.title = "#42 - Welcome visitors";
+    task.state = { ...initialState(), ticket: "#42", hasOpeningTitle: true };
+    const d = deps((agent) =>
+      agent === "author" ? [[write("greet.txt", "hi\n")], [submitWork("say hi")]] : [[approve()]],
+    );
+    expect(await runTask(d, task.id)).toBe("completed");
+    expect(d.models.startsOf("author")[0]?.system).not.toContain("TASK_TITLE");
+    expect(store.tasks.get(task.id)?.title).toBe("#42 - Welcome visitors");
+    expect(scm.pullRequests[0]?.input.title).toBe("feat: #42 - say hi");
   });
 
   it("goes from an explicit request to a reviewed pull request", async () => {

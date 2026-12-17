@@ -16,6 +16,14 @@ With runners, the two are apart:
                               both use the same PostgreSQL database
 ```
 
+## Task titles during startup
+
+The API saves a title from the prompt and ticket as soon as it queues a new request. It can also ask a model for a shorter title while the job starts. This adds one tool-free request using up to the first 4,000 characters of the prompt, with a ten-second timeout. The task list and detail page receive the result through the live task feed.
+
+Set `AF_TITLE_MODEL` on the **service** to a fast approved model, for example `vertex:<model>`. Configure its provider there too. Vertex uses `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` and the service identity. Runner credentials and CLI login settings do not configure the API.
+
+With `AF_AGENT_ENGINE=api` on the service, the default is the team's author model. The CLI image needs an explicit title model to opt in. With `AF_TITLE_MODEL=off` or missing provider configuration, the author can still refine the initial title. If generation fails before pickup, the author gets the same fallback. If the runner already started, the prompt title stays in place.
+
 ## How it works
 
 The queue is the `tasks` table, as before. Three things are new, and all of them are in `apps/worker`:

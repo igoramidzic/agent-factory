@@ -19,6 +19,7 @@ import {
   resolveSecretKey,
 } from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
+import { createModelRegistry } from "@af/models";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
@@ -166,7 +167,19 @@ const suggestions =
       })
     : undefined;
 
+const models = createModelRegistry(env);
+const titlesEnabled =
+  env.AF_TITLE_MODEL !== "off" && (env.AF_AGENT_ENGINE === "api" || !!env.AF_TITLE_MODEL);
 const app = await buildApp({
+  ticketPattern: env.AF_TICKET_PATTERN || undefined,
+  ...(titlesEnabled && {
+    titleModel: async (tlaId: string) =>
+      models.languageModel(
+        env.AF_TITLE_MODEL ??
+          (await store.getTla(tlaId))?.settings.authorModel ??
+          env.AF_AUTHOR_MODEL,
+      ),
+  }),
   gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),

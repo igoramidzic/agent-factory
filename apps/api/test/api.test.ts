@@ -2,6 +2,8 @@ import type { AddressInfo } from "node:net";
 import { ApiError, createClient, type AgentFactoryClient } from "@af/client";
 import {
   buildEscalation,
+  loadEnv,
+  parseState,
   type EventDto,
   taskUpdateSchema,
   type FactoryConfig,
@@ -9,6 +11,7 @@ import {
   type SandboxInfo,
 } from "@af/core";
 import { syncCatalog } from "@af/db";
+import { createModelRegistry } from "@af/models";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -191,6 +194,87 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       slug: "acme/ledger",
       aliases: ["books"],
     });
+  });
+
+  it("streams the service title while still queued without blocking creation or exposing it to others", async () => {
+    let respond!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => {
+      respond = resolve;
+    });
+    const models = createModelRegistry(loadEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "test" }), {
+      fetch: () => response,
+    });
+    const service = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      ticketPattern: "#\\d+",
+      titleModel: async () => models.languageModel("google:gemini-3-pro"),
+    });
+    const abort = new AbortController();
+    try {
+      const url = await service.listen({ host: "127.0.0.1", port: 0 });
+      const client = createClient({ baseUrl: url, token: adaToken });
+      const feed = client.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
+      expect((await feed.next()).value).toEqual({ kind: "sync" });
+      const task = await client.createTask({
+        repo: "books",
+        prompt: "#42\nPlease fix the rounding bug.",
+      });
+      expect(task.title).toBe("#42 - Fix the rounding bug");
+      expect((await feed.next()).value).toMatchObject({ task: { title: task.title } });
+      respond(
+        Response.json({
+          candidates: [
+            {
+              content: { role: "model", parts: [{ text: "fix: #42 - round payments correctly." }] },
+              finishReason: "STOP",
+            },
+          ],
+        }),
+      );
+      expect((await feed.next()).value).toMatchObject({
+        kind: "upsert",
+        task: { id: task.id, status: "queued", title: "#42 - Round payments correctly" },
+      });
+      expect((await db.store.getTask(task.id))?.state).toMatchObject({
+        hasOpeningTitle: true,
+        ticket: "#42",
+      });
+      expect(await status(eve.getTask(task.id))).toBe(404);
+      await ada.deleteTask(task.id);
+    } finally {
+      respond(new Response(null, { status: 503 }));
+      abort.abort();
+      await service.close();
+    }
+  });
+
+  it("falls back to the author when the title provider fails before pickup", async () => {
+    let calls = 0;
+    const models = createModelRegistry(loadEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "test" }), {
+      fetch: async () => {
+        calls++;
+        return new Response("unavailable", { status: 503 });
+      },
+    });
+    const service = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      titleModel: async () => models.languageModel("google:gemini-3-pro"),
+    });
+    const result = await service.inject({
+      method: "POST",
+      url: "/v1/tasks",
+      headers: { authorization: `Bearer ${adaToken}` },
+      payload: { repo: "books", prompt: "PAY-77\n### Please fix rounding." },
+    });
+    await service.close();
+    expect(result.statusCode).toBe(201);
+    expect(calls).toBe(1);
+    const task = await db.store.getTask(result.json<{ id: string }>().id);
+    expect(task).toMatchObject({ title: "PAY-77 - Fix rounding", status: "queued" });
+    expect(parseState(task?.state)).toMatchObject({ ticket: "PAY-77", hasOpeningTitle: false });
+    await ada.deleteTask(task!.id);
   });
 
   it("creates, lists and shows a task for its owner only", async () => {

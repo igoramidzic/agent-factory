@@ -3,7 +3,7 @@
  * already speaks every major provider (Google, Vertex AI and
  * more). The only thing the core needs from the outside is a way to turn a
  * configured model name into one of the SDK's language models; which provider
- * packages exist, and their credentials and defaults, are the worker's business.
+ * packages exist, and their credentials and defaults, live in @af/models.
  */
 
 import type { LanguageModel } from "ai";

@@ -20,6 +20,7 @@
   "dependencies": {
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
+    "@af/models": "workspace:*",
     "@af/sandbox-docker": "workspace:*",
     "@af/scm-git": "workspace:*",
     "@af/scm-gitlab": "workspace:*",

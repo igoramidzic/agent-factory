@@ -1,0 +1,21 @@
+{
+  "name": "@af/models",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/models.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@af/core": "workspace:*",
+    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/google": "^4.0.132",
+    "@ai-sdk/google-vertex": "^5.0.161",
+    "ai": "^7.1.0"
+  }
+}

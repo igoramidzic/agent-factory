@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { Pipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
+import { TaskTitle } from "@/components/task-title";
 import { StatusBadge } from "@/components/status-badge";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
@@ -109,9 +110,9 @@ function Row({
           <Link
             to={`/tasks/${task.id}`}
             title={task.title}
-            className="line-clamp-2 text-xs font-medium wrap-anywhere outline-none after:absolute after:inset-0 sm:line-clamp-1 sm:text-sm"
+            className="min-w-0 text-xs font-medium wrap-anywhere outline-none after:absolute after:inset-0 sm:text-sm"
           >
-            {task.title}
+            <TaskTitle key={task.id} title={task.title} className="line-clamp-2 sm:line-clamp-1" />
           </Link>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
             {!task.mine && (
