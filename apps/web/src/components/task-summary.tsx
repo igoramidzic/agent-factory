@@ -17,7 +17,8 @@ import { TaskOrigin } from "@/components/task-origin";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import type { Activity, StageTiming } from "@/lib/activity";
-import { formatAge, formatDuration, taskRepoUrl, taskTarget } from "@/lib/format";
+import { GitlabIcon } from "@/components/gitlab-icon";
+import { isGitLabRequest, formatAge, formatDuration, taskRepoUrl, taskTarget } from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 
@@ -53,7 +54,8 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
     );
   }
   if (!result.url) return null;
-  const gitlab = result.url.includes("/merge_requests/");
+  const gitlab = isGitLabRequest(result.url);
+  const RequestIcon = gitlab ? GitlabIcon : GitPullRequestIcon;
   const request = gitlab ? "merge request" : "pull request";
   const number = result.kind === "pull_request" ? ` ${gitlab ? "!" : "#"}${result.number}` : "";
   const action = result.kind === "branch" ? "Open" : result.draft ? "View draft" : "View";
@@ -61,7 +63,7 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
   return (
     <Button asChild>
       <a href={result.url} target="_blank" rel="noreferrer" aria-label={label}>
-        <GitPullRequestIcon data-icon="inline-start" />
+        <RequestIcon data-icon="inline-start" />
         <span className="hidden sm:inline">{label}</span>
         <span className="sm:hidden">
           {gitlab ? "MR" : "PR"}

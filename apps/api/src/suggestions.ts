@@ -283,7 +283,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
             const pending = pendingFeedback(threads, [mr.authorLogin, login], lastNoteId);
             const latest = pending.at(-1);
             if (!latest) return null;
-            const text = latest.body.trim().replace(/\s+/g, " ");
+            const text = latest.body.trim();
             return {
               noteIds: pending.map((note) => note.id),
               author: latest.author,

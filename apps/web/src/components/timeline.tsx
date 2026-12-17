@@ -11,7 +11,8 @@ import { memo, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { AgentLabel } from "@/components/agents";
 import type { CheckResult, ReviewRound, TimelineItem } from "@/lib/activity";
-import { formatClock, formatDuration } from "@/lib/format";
+import { GitlabIcon } from "@/components/gitlab-icon";
+import { isGitLabRequest, formatClock, formatDuration } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { cn } from "@/lib/utils";
 import { Markdown } from "@/components/markdown";
@@ -398,11 +399,13 @@ function Item({
           </p>
         </Row>
       );
-    case "pr":
+    case "pr": {
+      const gitlab = item.url && isGitLabRequest(item.url);
+      const RequestIcon = gitlab ? GitlabIcon : GitPullRequestIcon;
       return (
         <Row at={at}>
           <p className="flex items-center gap-1.5 text-xs font-medium">
-            <GitPullRequestIcon className="size-3.5 text-positive" />
+            <RequestIcon className="size-3.5 text-positive" />
             Merge request {item.updated ? "updated" : "opened"}
             {item.url && (
               <a
@@ -411,12 +414,13 @@ function Item({
                 rel="noreferrer"
                 className="font-normal underline underline-offset-4"
               >
-                {item.number !== undefined ? `#${item.number}` : "link"}
+                {item.number !== undefined ? `${gitlab ? "!" : "#"}${item.number}` : "link"}
               </a>
             )}
           </p>
         </Row>
       );
+    }
     case "branch":
       return (
         <Row at={at}>
@@ -431,6 +435,7 @@ function Item({
                 rel="noreferrer"
                 className="font-normal underline underline-offset-4"
               >
+                {isGitLabRequest(item.url) && <GitlabIcon className="mr-1 inline size-3.5" />}
                 open a merge request
               </a>
             )}

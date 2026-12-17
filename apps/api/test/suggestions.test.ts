@@ -136,7 +136,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     );
     listThreads.mockResolvedValue([
       thread(8),
-      thread(12),
+      thread(12, "pat", "### Coverage\nPlease cover retries."),
       thread(14, "ada"),
       thread(15, "factory", markNote("Done")),
     ]);
@@ -144,7 +144,14 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     await expect(anonymous.listSuggestions()).rejects.toMatchObject({ status: 401 });
     const { suggestions } = await ada.listSuggestions();
     expect(suggestions).toMatchObject([
-      { number: 4, count: 2, author: "pat", noteId: 12, followUpId: null },
+      {
+        number: 4,
+        count: 2,
+        author: "pat",
+        excerpt: "### Coverage\nPlease cover retries.",
+        noteId: 12,
+        followUpId: null,
+      },
       { number: 5, count: 1, url: mr(5).url + "#note_12", followUpId: original.id },
     ]);
     expect(listThreads).toHaveBeenCalledTimes(2);

@@ -8,7 +8,15 @@ import { StatusBadge } from "@/components/status-badge";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { summarize } from "@/lib/activity";
-import { formatAge, formatDuration, taskElapsedMs, taskRepoUrl, taskTarget } from "@/lib/format";
+import { GitlabIcon } from "@/components/gitlab-icon";
+import {
+  isGitLabRequest,
+  formatAge,
+  formatDuration,
+  taskElapsedMs,
+  taskRepoUrl,
+  taskTarget,
+} from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
@@ -20,6 +28,8 @@ function oneLine(text: string): string {
 function Result({ task }: { task: TaskDto }) {
   const result = task.result;
   if (result?.kind === "pull_request") {
+    const gitlab = isGitLabRequest(result.url);
+    const RequestIcon = gitlab ? GitlabIcon : GitPullRequestIcon;
     return (
       <a
         href={result.url}
@@ -27,7 +37,9 @@ function Result({ task }: { task: TaskDto }) {
         rel="noreferrer"
         className="relative inline-flex min-w-0 items-center gap-1 font-medium hover:underline"
       >
-        <GitPullRequestIcon className="size-3.5" />#{result.number}
+        <RequestIcon className="size-3.5 shrink-0" />
+        {gitlab ? "!" : "#"}
+        {result.number}
         {result.draft && <span className="font-normal text-muted-foreground">draft</span>}
       </a>
     );
@@ -35,7 +47,11 @@ function Result({ task }: { task: TaskDto }) {
   if (result?.kind === "branch") {
     const label = (
       <>
-        <GitBranchIcon className="size-3.5 shrink-0" />
+        {result.url && isGitLabRequest(result.url) ? (
+          <GitlabIcon className="size-3.5 shrink-0" />
+        ) : (
+          <GitBranchIcon className="size-3.5 shrink-0" />
+        )}
         <span className="max-w-36 truncate font-mono text-xs">{result.branch}</span>
       </>
     );

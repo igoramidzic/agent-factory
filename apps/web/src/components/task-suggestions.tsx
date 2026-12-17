@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { GitlabIcon } from "@/components/gitlab-icon";
+import { Markdown } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -67,7 +69,8 @@ function SuggestionDetails({ suggestion }: { suggestion: SuggestionDto }) {
         >
           <Icon aria-hidden="true" className="size-3" /> {label}
         </span>
-        <span className="inline-flex min-w-0" title={`${project}!${number}`}>
+        <span className="inline-flex min-w-0 items-center" title={`${project}!${number}`}>
+          <GitlabIcon className="mr-1 size-3.5 shrink-0 text-orange-600 dark:text-orange-400" />
           <span className="truncate">{project}</span>!{number}
         </span>
         {"count" in suggestion && (
@@ -79,18 +82,14 @@ function SuggestionDetails({ suggestion }: { suggestion: SuggestionDto }) {
           </Link>
         )}
       </div>
-      <p className="truncate text-xs">
-        {"excerpt" in suggestion ? (
-          <>
-            <span className="inline-block max-w-1/3 truncate align-bottom font-medium">
-              @{suggestion.author}
-            </span>{" "}
-            {suggestion.excerpt}
-          </>
-        ) : (
-          suggestion.summary
-        )}
-      </p>
+      {"excerpt" in suggestion ? (
+        <div className="flex min-w-0 items-start gap-1.5 text-xs">
+          <span className="max-w-1/3 shrink-0 truncate font-medium">@{suggestion.author}</span>
+          <Markdown text={suggestion.excerpt} compact className="max-h-20 overflow-auto" />
+        </div>
+      ) : (
+        <p className="truncate text-xs">{suggestion.summary}</p>
+      )}
     </div>
   );
 }

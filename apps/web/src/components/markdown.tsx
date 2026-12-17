@@ -47,15 +47,45 @@ const components: Components = {
   td: ({ node: _node, ...props }) => <td className="border px-2 py-1 align-top" {...props} />,
 };
 
+const compactHeading: Components["h1"] = ({ children }) => (
+  <p className="font-medium">{children}</p>
+);
+const compactComponents: Components = {
+  ...components,
+  h1: compactHeading,
+  h2: compactHeading,
+  h3: compactHeading,
+  h4: compactHeading,
+  h5: compactHeading,
+  h6: compactHeading,
+};
+
 /**
- * Text from the agents and the worker, shown as the markdown it usually is. Plain
+ * Agent output and review comments are rendered as Markdown. Plain
  * text comes out as it was, line breaks included. Raw HTML in it is shown as text, and
  * images as links.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  compact,
+}: {
+  text: string;
+  className?: string;
+  compact?: boolean;
+}) {
   return (
-    <div className={cn("grid min-w-0 gap-2 wrap-anywhere", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <div
+      className={cn(
+        "grid min-w-0 grid-cols-1 wrap-anywhere",
+        compact ? "gap-1" : "gap-2",
+        className,
+      )}
+    >
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={compact ? compactComponents : components}
+      >
         {text}
       </ReactMarkdown>
     </div>

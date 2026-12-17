@@ -164,7 +164,7 @@ it("omits empty team and suggestions sections", () => {
   expect(html).not.toMatch(/Everyone else|Suggestions/);
 });
 
-it("offers task and dismissal actions above Mine and treats review text as plain text", () => {
+it("offers task and dismissal actions above Mine and escapes raw HTML in review text", () => {
   seedTasks("mine", []);
   query.setQueryData(suggestionKey, {
     suggestions: [feedback, { ...feedback, number: 43, noteId: 58, count: 1, followUpId: null }],
@@ -183,10 +183,44 @@ it("offers task and dismissal actions above Mine and treats review text as plain
   );
 });
 
+it("distinguishes GitLab merge requests from GitHub pull requests in task rows", () => {
+  const result = {
+    kind: "pull_request",
+    branch: "docs",
+    draft: false,
+    reviewerRequested: null,
+  } as const;
+  seedTasks("mine", [
+    {
+      ...task("gitlab", "completed"),
+      result: { ...result, url: "https://gitlab.example/team/docs/-/merge_requests/9", number: 9 },
+    },
+    {
+      ...task("github", "completed"),
+      result: { ...result, url: "https://github.com/team/docs/pull/25", number: 25 },
+    },
+  ]);
+  const html = render();
+  expect(html).toContain("</svg>!9");
+  expect(html).toContain("</svg>#25");
+});
+
+it("renders GitLab comments with body-sized labels and inline formatting", () => {
+  seedTasks("mine", []);
+  query.setQueryData(suggestionKey, {
+    suggestions: [{ ...feedback, excerpt: "### Coverage\nPlease **test** `retry()`." }],
+  });
+  const html = render();
+  expect(html).toContain('<p class="font-medium">Coverage</p>');
+  expect(html).toContain("<strong>test</strong>");
+  expect(html).toContain("retry()</code>");
+  expect(html).not.toContain("###");
+});
+
 it("labels each kind on one merge request with a compact summary and a distinct GitLab link", () => {
   query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
   const html = render();
-  expect(html).toMatch(/Comment<\/span>.*<p class="truncate text-xs">.*@sam.*&lt;script&gt;/);
+  expect(html).toMatch(/Comment<\/span>.*@sam.*&lt;script&gt;/);
   expect(html).not.toContain("Update the existing merge request.");
   expect(html).toMatch(/Merge conflict<\/span>.*Conflicts with main/);
   expect(html).toMatch(/Security<\/span>.*2 high severity findings/);

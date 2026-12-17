@@ -87,3 +87,7 @@ export function taskElapsedMs(
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+export function isGitLabRequest(url: string) {
+  return url.includes("/merge_requests/");
+}
