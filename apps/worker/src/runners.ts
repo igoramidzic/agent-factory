@@ -4,9 +4,9 @@
  */
 
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { gcpAccessToken } from "@af/db";
+import { gcpAccessToken, type PgStore } from "@af/db";
 import type { Env } from "@af/core";
 import type { RunnerLauncher } from "./dispatcher";
 
@@ -17,24 +17,28 @@ export interface CloudRunJobOptions {
   /** The service account's access token. */
   token: () => Promise<string>;
   fetch?: typeof globalThis.fetch;
+  assignment?: { store: Pick<PgStore, "reserveRunner" | "bindRunner">; graceMs: number };
 }
 
-/**
- * Starts one execution of a Cloud Run job, with nothing overridden: the job is
- * deployed with the runner's command, size and settings, and the caller needs only
- * `run.jobs.run` on it (roles/run.jobsExecutor or roles/run.invoker).
- */
-export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher {
+/** Cloud SQL jobs get one random grant, never the service's DB settings. */
+export function cloudRunJobLauncher(options: CloudRunJobOptions) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const url = `${options.apiUrl.replace(/\/+$/, "")}/v2/${options.job}:run`;
-  return async () => {
+  async function launch(grant?: string): Promise<string | null> {
     const token = await options.token();
     let response: Response;
     try {
       response = await fetchImpl(url, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        body: "{}",
+        redirect: "error",
+        body: grant
+          ? JSON.stringify({
+              overrides: {
+                containerOverrides: [{ env: [{ name: "AF_RUNNER_GRANT", value: grant }] }],
+              },
+            })
+          : "{}",
         signal: AbortSignal.timeout(30_000),
       });
     } catch (error) {
@@ -47,23 +51,45 @@ export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher
     if (!response.ok) {
       const hint =
         response.status === 403
-          ? " The service account needs roles/run.jobsExecutor (or roles/run.invoker) on the job."
+          ? grant
+            ? " The dispatcher needs roles/run.jobsExecutorWithOverrides on the job."
+            : " The service account needs roles/run.jobsExecutor (or roles/run.invoker) on the job."
           : response.status === 404
             ? " Check AF_RUNNER_CLOUD_RUN_JOB: project, region and job name."
             : "";
       throw new Error(
-        `Cloud Run refused to run ${options.job}: HTTP ${response.status} ${text.slice(0, 500)}.${hint}`,
+        `Cloud Run refused to run ${options.job}: HTTP ${response.status} ${grant ? "" : text.slice(0, 500)}.${hint}`,
       );
     }
     try {
       // A long-running operation; its metadata is the execution being created.
       const body = JSON.parse(text) as { name?: unknown; metadata?: { name?: unknown } };
       const execution = body.metadata?.name ?? body.name;
+      if (grant && (typeof execution !== "string" || !execution.includes("/executions/")))
+        return null;
       if (typeof execution === "string" && execution) return execution.split("/").pop() || null;
     } catch {
       // Started all the same.
     }
     return null;
+  }
+  return async (taskId?: string) => {
+    const assignment = options.assignment;
+    if (!assignment) return launch();
+    if (!taskId) throw new Error("A Cloud SQL runner must be assigned a task.");
+    const grant = randomBytes(32).toString("base64url");
+    const hash = createHash("sha256").update(grant).digest("hex");
+    if (!(await assignment.store.reserveRunner(taskId, hash, assignment.graceMs)))
+      return false as const;
+    try {
+      const execution = await launch(grant);
+      if (!execution) throw new Error("Cloud Run did not identify the execution.");
+      await assignment.store.bindRunner(hash, execution);
+      return execution;
+    } catch (error) {
+      await assignment.store.bindRunner(hash, null);
+      throw error;
+    }
   };
 }
 
@@ -83,7 +109,11 @@ export function processLauncher(log: (line: string) => void): RunnerLauncher {
     });
 }
 
-export function createRunnerLauncher(env: Env, log: (line: string) => void): RunnerLauncher {
+export function createRunnerLauncher(
+  env: Env,
+  store: PgStore,
+  log: (line: string) => void,
+): RunnerLauncher {
   if (env.AF_RUNNER === "process") return processLauncher(log);
   if (!env.AF_RUNNER_CLOUD_RUN_JOB) {
     throw new Error(
@@ -94,5 +124,8 @@ export function createRunnerLauncher(env: Env, log: (line: string) => void): Run
     job: env.AF_RUNNER_CLOUD_RUN_JOB,
     apiUrl: env.AF_RUNNER_CLOUD_RUN_API,
     token: gcpAccessToken(),
+    ...(env.AF_CLOUD_SQL_INSTANCE && {
+      assignment: { store, graceMs: env.AF_RUNNER_START_SECONDS * 1000 },
+    }),
   });
 }

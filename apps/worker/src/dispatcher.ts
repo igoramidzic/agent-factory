@@ -4,9 +4,8 @@
  * from the same queue, does it and exits. So the machine a task needs is paid for
  * only while the task runs, and what stays on is small.
  *
- * A runner is not told which task is its own: it takes the oldest one, like any
- * worker. One runner per queued task keeps the numbers equal, and a runner that
- * finds the queue empty simply exits.
+ * Cloud SQL dispatchers reserve exactly one task per execution. Other workers
+ * take the oldest available task.
  */
 
 import { errorMessage, type RunnerRegistry, type TaskStore } from "@af/core";
@@ -14,9 +13,9 @@ import type { WorkerLogger } from "./worker";
 
 /**
  * Starts one runner. Resolves once it is on its way, with the name it will report
- * itself under; null when the platform did not say.
+ * itself under, null for an unnamed launch, false when already reserved.
  */
-export type RunnerLauncher = () => Promise<string | null>;
+export type RunnerLauncher = (taskId: string) => Promise<string | null | false>;
 
 export interface DispatcherOptions {
   store: Pick<TaskStore, "queueSnapshot" | "recoverExpired" | "onTaskQueued" | "appendEvent"> &
@@ -143,7 +142,17 @@ export class Dispatcher {
 
       const queuedAt = task.queuedAt.getTime();
       try {
-        const runner = await this.options.launch();
+        const runner = await this.options.launch(task.id);
+        if (runner === false) {
+          // Another revision reserved this task. Count its pending execution
+          // without announcing a launch or delaying recovery a full grace period.
+          this.launched.set(task.id, {
+            queuedAt,
+            until: Date.now() + (this.options.pollMs ?? 5000),
+            started: false,
+          });
+          continue;
+        }
         this.launched.set(task.id, { queuedAt, until: Date.now() + startGraceMs, started: true });
         if (runner) {
           await store.runnerStarted?.(runner, task.id).catch((error: unknown) => {

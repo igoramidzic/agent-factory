@@ -17,3 +17,4 @@ export {
   parseDatabaseUrl,
   type PoolOptions,
 } from "./pool";
+export { openDatabase } from "./cloud-sql";

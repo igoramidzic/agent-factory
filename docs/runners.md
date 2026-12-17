@@ -1,5 +1,7 @@
 # A machine per task: runners
 
+For GCP, start with [Cloud SQL and one-task jobs](cloud-sql.md). Only the service and release migrator connect to the database.
+
 In [the one-container deployment](cloud-run.md) the service that shows the web app is also the machine every task runs on. It is sized for a task (2 CPUs, 4 GiB) and it is on all day, whether or not anyone has asked for anything.
 
 With runners, the two are apart:
@@ -10,10 +12,10 @@ With runners, the two are apart:
 ```
  browser ──► service (small, always on)            runner (2 CPUs, 4 GiB, one per task)
              ├─ API + web app                      └─ node scripts/start.mjs runner
-             └─ worker, AF_WORKER_MODE=dispatch         claims the oldest queued task,
+             └─ worker, AF_WORKER_MODE=dispatch         claims through the API,
                    │  sees a queued task                runs the pipeline, exits
                    └─ starts a job execution ─────────►
-                              both use the same PostgreSQL database
+                              service persists state in PostgreSQL
 ```
 
 ## How it works
@@ -26,7 +28,7 @@ The queue is the `tasks` table, as before. Three things are new, and all of them
 | `AF_WORKER_MODE=dispatch` | It runs none. For each queued task it starts one runner (`AF_RUNNER`), and it recovers tasks whose runner died                              |
 | `AF_WORKER_MODE=once`     | It is a runner: one task at a time until the queue is empty on two looks in a row, then it exits. `node scripts/start.mjs runner` sets this |
 
-A runner is not told which task is its own. It claims the oldest queued task, like any worker, so nothing has to be passed to it and the dispatcher needs no more than the right to run the job. One runner is started per queued task; one that finds the queue empty exits within a second.
+With `AF_CLOUD_SQL_INSTANCE`, the dispatcher reserves the queued task in PostgreSQL before launching the job. A one-time assignment limits the job to that task. Once the turn ends the job exits. In the legacy shared queue mode, workers take the oldest available task and continue until the queue is empty.
 
 What the dispatcher takes care of:
 
@@ -38,11 +40,11 @@ What the dispatcher takes care of:
 
 Cancel wakes the worker through PostgreSQL. A runner using `AF_STORE_URL` keeps one authenticated `waitForCancel` call open while it works. The service answers on cancellation or after 25 seconds, and checks for a pending cancellation on each reconnect. Heartbeats still catch missed notifications. The worker interrupts the agent and sandbox commands, then confirms cancellation. A push or merge request already sent to source control cannot be recalled.
 
-A runner also checks the database before it takes a task. The service owns the schema and applies migrations when it starts; a runner never does. If the database lacks a migration the runner's code has, the runner takes nothing and exits with 1, saying which: its image is newer than the service's, or it looks at another database. If the database has one the runner does not know, the runner's image is older: it says so in its log and works on, as an older service would.
+A remote runner checks the migration list through the API before taking a task. Cloud SQL uses a separate migration job. Other deployments can migrate at API startup. If the database lacks a migration the runner's code has, the runner takes nothing and exits with 1, saying which: its image is newer than the service's, or it looks at another database. If the database has one the runner does not know, the runner's image is older: it says so in its log and works on, as an older service would.
 
-## Without a shared database
+## Without a shared database connection
 
-A runner normally uses the service's database. While that database is inside the service's own container (`AF_DB_EMBEDDED`, see [cloud-run.md](cloud-run.md)), a runner cannot reach it. Then it can ask the service instead:
+On Cloud Run the runner always uses HTTPS for store operations. This works with persistent PostgreSQL and with a disposable service database.
 
 ```
  service                                            runner
@@ -52,11 +54,9 @@ A runner normally uses the service's database. While that database is inside the
 ```
 
 - **On the service:** `AF_RUNNER_API=true`. **On the runner:** `AF_STORE_URL`, the service's address with its path prefix. Nothing else in the pipeline knows the difference.
-- **Who may ask.** On Google Cloud the runner sends an identity token of its service account, made for this purpose only, and the service checks its signature and that the account is its own (or `AF_RUNNER_SERVICE_ACCOUNT`). Elsewhere, or where the service cannot reach Google's public keys: one secret of at least 24 characters in `AF_RUNNER_TOKEN` on both. People's API tokens are not accepted there, nor the other way round.
-- **What it may touch.** Only the task it claimed last, while it holds it. It gets the GitLab token of that task's requester, and nobody else's.
-- **When the network fails.** Calls are repeated for about half a minute, and a repeated write is done once. A runner that cannot reach the service for longer loses its task, which goes back in the queue.
-
-The database still lives and dies with the service's container. A restart empties it, and a runner working at that moment stops, because its task no longer exists. The service must stay at exactly one instance. To leave this arrangement, give both the same real database and remove the two settings, in any order: the runner API works with any database.
+- **Identity.** Cloud SQL deployments require the configured Google runner service account, a separate Cloud Run invocation token and a dispatcher assignment. Ordinary API tokens are rejected. Shared-secret mode is for trusted legacy deployments outside this configuration.
+- **Scope.** The runner reads its assigned task and requester. It can resolve a legacy task with no selected repository from the requester's authorized choices. After selection, the API filters results to that repository.
+- **Recovery.** The runner retries transient failures. A lost lease cannot be renewed. The dispatcher recovers the work and issues a fresh assignment. With embedded PostgreSQL only, a service restart erases all state.
 
 ## Watching them
 
@@ -110,7 +110,8 @@ Secrets are not printed: a setting named like a token, key or password shows onl
 | `AF_RUNNER_START_SECONDS`   | `180`                        | How long a started runner is waited for                                                                      |
 | `AF_RUNNER_API`             | `false`                      | On the service: answer runners that have no database                                                         |
 | `AF_STORE_URL`              |                              | On the runner: the service's address, path prefix included. It then uses no database                         |
-| `AF_RUNNER_TOKEN`           |                              | On both: a shared secret instead of Google identity tokens                                                   |
+| `AF_RUNNER_AUDIENCE`        |                              | Canonical HTTPS service URL for invoking a private Cloud Run service                                         |
+| `AF_RUNNER_TOKEN`           |                              | Shared secret for legacy deployments only                                                                    |
 | `AF_RUNNER_SERVICE_ACCOUNT` | the service's own            | On the service: the account runners run as, if it is another one                                             |
 | `AF_RUNNER_ID`              | the execution's name         | What a runner is called on the Containers page                                                               |
 | `AF_RUNNER_LOGS_URL`        | the execution's console logs | On the service: where a runner's own output is read, `{id}` for its name; `none` for no link                 |
@@ -119,21 +120,19 @@ Secrets are not printed: a setting named like a token, key or password shows onl
 
 **The job.** The same image as the service, with:
 
-| Setting            | Value                                                                                                                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Command            | `node scripts/start.mjs runner`, or the image's own command with `AF_START_ROLES=runner` in the environment               |
-| CPU and memory     | 2 CPUs, 4 GiB. This is now the size of one task, not of all of them                                                       |
-| Tasks, parallelism | 1 and 1. Each execution is one runner                                                                                     |
-| Retries            | 0. The factory requeues a task itself; a retried execution would only find the queue empty                                |
-| Task timeout       | Long: 4 hours. The platform's default (10 minutes) would kill every task                                                  |
-| Service account    | The service's own, so the database, the model and the code host know it already                                           |
-| Environment        | Everything the service has, plus `AF_DB_EMBEDDED=false`. The same database connection and network settings as the service |
+| Setting            | Value                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Command            | `node scripts/start.mjs runner`, or the image's own command with `AF_START_ROLES=runner` in the environment |
+| CPU and memory     | 2 CPUs, 4 GiB. This is now the size of one task, not of all of them                                         |
+| Tasks, parallelism | 1 and 1. Each execution is one runner                                                                       |
+| Retries            | 0. The factory requeues a task itself; a retried execution would only find the queue empty                  |
+| Task timeout       | Long: 4 hours. The platform's default (10 minutes) would kill every task                                    |
+| Service account    | Separate job identity with no database access                                                               |
+| Environment        | [Runner settings](../deploy/cloud-sql/runner.example.env) and required model and SCM configuration          |
 
-**The service** gets `AF_WORKER_MODE=dispatch` and `AF_RUNNER_CLOUD_RUN_JOB`, and its service account gets `roles/run.jobsExecutor` on the job (`roles/run.invoker` works too: the permission is `run.jobs.run`, and nothing is overridden per execution, so no more is needed). Then it can shrink: 1 CPU and 1 GiB hold the API and the dispatcher. It still needs its CPU always allocated and one instance: the dispatcher watches the queue between requests.
+The service runs the dispatcher with always allocated CPU. For Cloud SQL it needs permission to run the specified job with overrides. See the [IAM and release instructions](cloud-sql.md). The job gets no database credentials or network path to Cloud SQL.
 
-**One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so either `AF_DB_EMBEDDED` is off, or the runners ask the service ("Without a shared database" above). With neither, `scripts/start.mjs` refuses to start a dispatcher.
-
-**The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so every deploy must update both, the service first: it migrates the database. Where each application must have a repository and a pipeline of its own, the runner's pipeline should deploy the service's image rather than build one: [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) is that pipeline, started by the service's with the version to deploy.
+**The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so every deploy must update both after migrations. Where each application must have a repository and a pipeline of its own, the runner's pipeline should deploy the service's image rather than build one: [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) is that pipeline, started by the service's with the version to deploy.
 
 **What a task still shares.** Inside its runner a task is as in [cloud-run.md](cloud-run.md): a directory and child processes (`AF_SANDBOX_PROVIDER=process`), with the runner's service account within reach of the code it runs. What changes is that tasks no longer share a machine with each other or with the API, and that a task that runs out of memory takes only itself down.
 

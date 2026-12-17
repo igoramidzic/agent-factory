@@ -22,6 +22,8 @@ import {
   type RunnerHistoryPage,
   type RunnerRecord,
   type RunnerRegistry,
+  type RunnerCall,
+  type PipelineStore,
   type RunnerReport,
   type RunnerSample,
   type ScmAccount,
@@ -135,6 +137,7 @@ export class PgStore
   constructor(
     private readonly pool: pg.Pool,
     private readonly options: PgStoreOptions = {},
+    private readonly transaction?: pg.PoolClient,
   ) {
     this.listener = new ChannelListener(
       pool,
@@ -155,6 +158,7 @@ export class PgStore
   }
 
   private async tx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    if (this.transaction) return fn(this.transaction);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -204,10 +208,170 @@ export class PgStore
     return rows[0];
   }
 
+  // ---- Cloud Run assignments ----------------------------------------------
+
+  /** Reserve before calling jobs.run. Competing dispatchers cannot issue two live grants. */
+  async reserveRunner(taskId: string, hash: string, graceMs: number): Promise<boolean> {
+    const result = await this.pool.query(
+      `INSERT INTO runner_assignments (task_id, grant_hash, valid_until)
+       SELECT id, $2, clock_timestamp() + $3 * interval '1 millisecond'
+       FROM tasks WHERE id = $1 AND status = 'queued' AND NOT cancel_requested
+       FOR NO KEY UPDATE
+       ON CONFLICT (task_id) DO UPDATE SET grant_hash = EXCLUDED.grant_hash,
+         execution = NULL, claim_request = NULL, valid_until = EXCLUDED.valid_until
+       WHERE runner_assignments.valid_until <= clock_timestamp()`,
+      [taskId, hash, graceMs],
+    );
+    return result.rowCount === 1;
+  }
+
+  async bindRunner(hash: string, execution: string | null): Promise<void> {
+    if (!execution) {
+      await this.pool.query(
+        "DELETE FROM runner_assignments WHERE grant_hash = $1 AND claim_request IS NULL",
+        [hash],
+      );
+      return;
+    }
+    await this.pool.query("UPDATE runner_assignments SET execution = $2 WHERE grant_hash = $1", [
+      hash,
+      execution,
+    ]);
+  }
+
+  /** Retrying a lost response may recover the same live claim, never another task. */
+  async claimAssignedTask(
+    hash: string,
+    sessionHash: string,
+    requestId: string,
+    leaseMs: number,
+  ): Promise<Task | null> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<{ task_id: string; claim_request: string | null }>(
+        `SELECT a.task_id, a.claim_request FROM tasks t JOIN runner_assignments a ON a.task_id = t.id
+         WHERE a.grant_hash = $1 AND a.execution IS NOT NULL AND
+           ((a.claim_request IS NULL AND a.valid_until > clock_timestamp() AND t.status = 'queued' AND NOT t.cancel_requested)
+            OR (a.claim_request = $2 AND a.session_hash = $3 AND t.status = 'running' AND t.locked_by = $3 AND t.lease_expires_at > clock_timestamp()))
+         FOR NO KEY UPDATE OF t, a`,
+        [hash, requestId, sessionHash],
+      );
+      const assignment = rows[0];
+      if (!assignment) return null;
+      if (assignment.claim_request) return mapTask(await this.lockTask(db, assignment.task_id));
+      await db.query(
+        "UPDATE runner_assignments SET claim_request = $2, session_hash = $3, valid_until = now() WHERE grant_hash = $1",
+        [hash, requestId, sessionHash],
+      );
+      const claimed = await db.query<TaskRow>(
+        `UPDATE tasks SET status = 'running', locked_by = $2,
+          lease_expires_at = clock_timestamp() + $3 * interval '1 millisecond',
+          started_at = COALESCE(started_at, now()), updated_at = now()
+         WHERE id = $1 RETURNING *`,
+        [assignment.task_id, sessionHash, leaseMs],
+      );
+      await this.insertEvent(db, assignment.task_id, "task.status", { status: "running" });
+      return mapTask(claimed.rows[0]!);
+    });
+  }
+
+  /** Authorize and use the same row under one lock. Never hold it during a long poll or SCM request. */
+  async withRunnerTask(
+    hash: string,
+    taskId: string,
+    call: RunnerCall,
+    requestId: string,
+    use: (
+      store: PipelineStore,
+      task: Pick<Task, "requesterId" | "repoId" | "tlaId" | "status">,
+    ) => Promise<unknown>,
+  ): Promise<unknown> {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<
+        Pick<Task, "requesterId" | "repoId" | "tlaId" | "status"> & {
+          last_update: string | null;
+          input_request: string | null;
+        }
+      >(
+        `SELECT a.last_update, a.input_request, t.requester_id AS "requesterId", t.repo_id AS "repoId", t.tla_id AS "tlaId", t.status
+         FROM tasks t JOIN runner_assignments a ON a.task_id = t.id
+         WHERE t.id = $1 AND a.session_hash = $2 AND a.claim_request IS NOT NULL AND (
+           (t.status = 'running' AND t.locked_by = $2 AND t.lease_expires_at > clock_timestamp())
+           OR (a.valid_until > clock_timestamp() AND (
+             (t.status = 'awaiting_input' AND $3 = 'requestInput' AND a.input_request = $4)
+             OR (t.status IN ('completed','failed','cancelled') AND (
+               ($3 = 'appendEvent' AND (a.final_event IS NULL OR a.final_event = $4))
+               OR ($3 = 'updateTask' AND a.last_update = $4)
+               OR $3 = 'requeueForMessages')))))
+         FOR NO KEY UPDATE OF t, a`,
+        [taskId, hash, call, requestId],
+      );
+      const task = rows[0];
+      if (!task) throw new StoreError("conflict", "This runner does not hold the task.");
+      const scoped = new PgStore(this.pool, {}, db);
+      // Replays still require a current assignment, including on another API replica.
+      if (call === "updateTask" && task.last_update === requestId) return scoped.getTask(taskId);
+      if (call === "requestInput" && task.input_request === requestId)
+        return scoped.getPendingInput(taskId);
+      if (call === "appendEvent") {
+        const before = await db.query<EventRow>(
+          `SELECT e.* FROM runner_event_requests r JOIN task_events e ON e.seq = r.seq
+           WHERE r.task_id = $1 AND r.request_id = $2 AND e.task_id = $1`,
+          [taskId, requestId],
+        );
+        if (before.rows[0]) return mapEvent(before.rows[0]);
+      }
+      const result = await use(scoped, task);
+      if (call === "updateTask" || call === "requestInput") {
+        // A short grace period only for the release response, final event and
+        // the pipeline's check for messages sent while it was finishing.
+        await db.query(
+          `UPDATE runner_assignments a SET
+            last_update = CASE WHEN $2 = 'updateTask' THEN $3 ELSE NULL END,
+            input_request = CASE WHEN $2 = 'requestInput' THEN $3 ELSE NULL END,
+            valid_until = CASE WHEN t.status = 'running' THEN now() ELSE clock_timestamp() + interval '60 seconds' END
+          FROM tasks t WHERE t.id = a.task_id AND a.session_hash = $1`,
+          [hash, call, requestId],
+        );
+      } else if (call === "appendEvent") {
+        await db.query(
+          "INSERT INTO runner_event_requests (task_id, request_id, seq) VALUES ($1, $2, $3)",
+          [taskId, requestId, (result as TaskEvent).seq],
+        );
+        if (task.status !== "running") {
+          await db.query("UPDATE runner_assignments SET final_event = $2 WHERE session_hash = $1", [
+            hash,
+            requestId,
+          ]);
+        }
+      }
+      return result;
+    });
+  }
+
+  async reportAssignedRunner(hash: string, report: RunnerReport): Promise<void> {
+    await this.tx(async (db) => {
+      const { rows } = await db.query<{ task_id: string }>(
+        `SELECT a.task_id FROM runner_assignments a JOIN tasks t ON t.id = a.task_id
+       WHERE COALESCE(a.session_hash, a.grant_hash) = $1 AND a.execution = $2 AND
+         ((t.status = 'running' AND t.locked_by = $1 AND t.lease_expires_at > now())
+         OR (t.status <> 'running' AND a.valid_until > now())) FOR NO KEY UPDATE OF t, a`,
+        [hash, report.id],
+      );
+      if (!rows[0] || (report.taskId && report.taskId !== rows[0].task_id)) {
+        throw new StoreError("conflict", "This runner does not hold the assignment.");
+      }
+      await new PgStore(this.pool, {}, db).reportRunner(report);
+    });
+  }
+
+  private get db(): Queryable {
+    return this.transaction ?? this.pool;
+  }
+
   // ---- PipelineStore ------------------------------------------------------
 
   async getTask(taskId: string): Promise<Task | null> {
-    const { rows } = await this.pool.query<TaskRow>("SELECT * FROM tasks WHERE id = $1", [taskId]);
+    const { rows } = await this.db.query<TaskRow>("SELECT * FROM tasks WHERE id = $1", [taskId]);
     return rows[0] ? mapTask(rows[0]) : null;
   }
 
@@ -256,12 +420,12 @@ export class PgStore
     type: TaskEventType,
     payload: Record<string, unknown>,
   ): Promise<TaskEvent> {
-    return this.insertEvent(this.pool, taskId, type, payload);
+    return this.insertEvent(this.db, taskId, type, payload);
   }
 
   async saveCheckpoint(taskId: string, checkpoint: Checkpoint): Promise<void> {
     try {
-      await this.pool.query(
+      await this.db.query(
         `INSERT INTO task_checkpoints (task_id, base_sha, patch) VALUES ($1, $2, $3)
          ON CONFLICT (task_id) DO UPDATE
            SET base_sha = EXCLUDED.base_sha, patch = EXCLUDED.patch, updated_at = now()`,
@@ -274,7 +438,7 @@ export class PgStore
   }
 
   async loadCheckpoint(taskId: string): Promise<Checkpoint | null> {
-    const { rows } = await this.pool.query<{ base_sha: string; patch: string }>(
+    const { rows } = await this.db.query<{ base_sha: string; patch: string }>(
       "SELECT base_sha, patch FROM task_checkpoints WHERE task_id = $1",
       [taskId],
     );
@@ -282,7 +446,7 @@ export class PgStore
   }
 
   async listMessages(taskId: string, afterSeq: number): Promise<UserMessage[]> {
-    const { rows } = await this.pool.query<EventRow>(
+    const { rows } = await this.db.query<EventRow>(
       "SELECT * FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 ORDER BY seq",
       [taskId, afterSeq],
     );
@@ -296,7 +460,7 @@ export class PgStore
 
   async saveTranscript(taskId: string, role: TranscriptKey, messages: unknown): Promise<void> {
     try {
-      await this.pool.query(
+      await this.db.query(
         `INSERT INTO task_transcripts (task_id, role, messages) VALUES ($1, $2, $3)
          ON CONFLICT (task_id, role) DO UPDATE
            SET messages = EXCLUDED.messages, updated_at = now()`,
@@ -309,7 +473,7 @@ export class PgStore
   }
 
   async loadTranscript(taskId: string, role: TranscriptKey): Promise<unknown> {
-    const { rows } = await this.pool.query<{ messages: unknown }>(
+    const { rows } = await this.db.query<{ messages: unknown }>(
       "SELECT messages FROM task_transcripts WHERE task_id = $1 AND role = $2",
       [taskId, role],
     );
@@ -363,7 +527,7 @@ export class PgStore
     taskId: string,
     kind: InputKind,
   ): Promise<(InputRequest & { answer: InputAnswer }) | null> {
-    const { rows } = await this.pool.query<InputRow>(
+    const { rows } = await this.db.query<InputRow>(
       `SELECT * FROM input_requests
        WHERE task_id = $1 AND kind = $2 AND status = 'answered' AND answer IS NOT NULL
        ORDER BY answered_at DESC, created_at DESC LIMIT 1`,
@@ -375,7 +539,7 @@ export class PgStore
   }
 
   async getRepo(repoId: string): Promise<Repo | null> {
-    const { rows } = await this.pool.query<RepoRow>(
+    const { rows } = await this.db.query<RepoRow>(
       `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id WHERE r.id = $1`,
       [repoId],
     );
@@ -383,17 +547,17 @@ export class PgStore
   }
 
   async getTla(tlaId: string): Promise<Tla | null> {
-    const { rows } = await this.pool.query<TlaRow>("SELECT * FROM tlas WHERE id = $1", [tlaId]);
+    const { rows } = await this.db.query<TlaRow>("SELECT * FROM tlas WHERE id = $1", [tlaId]);
     return rows[0] ? mapTla(rows[0]) : null;
   }
 
   async getUser(userId: string): Promise<User | null> {
-    const { rows } = await this.pool.query<UserRow>("SELECT * FROM users WHERE id = $1", [userId]);
+    const { rows } = await this.db.query<UserRow>("SELECT * FROM users WHERE id = $1", [userId]);
     return rows[0] ? mapUser(rows[0]) : null;
   }
 
   async listReposForUser(userId: string): Promise<Repo[]> {
-    const { rows } = await this.pool.query<RepoRow>(
+    const { rows } = await this.db.query<RepoRow>(
       `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id
        WHERE r.active AND t.active AND ${USER_MAY_USE_TLA}
        ORDER BY (t.owner_user_id IS NOT NULL), t.key, lower(r.name)`,
@@ -535,7 +699,7 @@ export class PgStore
   }
 
   async getPendingInput(taskId: string): Promise<InputRequest | null> {
-    const { rows } = await this.pool.query<InputRow>(
+    const { rows } = await this.db.query<InputRow>(
       "SELECT * FROM input_requests WHERE task_id = $1 AND status = 'pending'",
       [taskId],
     );
@@ -733,7 +897,7 @@ export class PgStore
   async heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat> {
     const { rows } = await this.pool.query<{ cancel_requested: boolean }>(
       `UPDATE tasks SET lease_expires_at = now() + $3::double precision * interval '1 millisecond'
-       WHERE id = $1 AND locked_by = $2 AND status = 'running'
+       WHERE id = $1 AND locked_by = $2 AND status = 'running' AND lease_expires_at > clock_timestamp()
        RETURNING cancel_requested`,
       [taskId, workerId, leaseMs],
     );
@@ -1327,12 +1491,16 @@ export class PgStore
        ON CONFLICT (id) DO UPDATE SET task_id = COALESCE(runners.task_id, EXCLUDED.task_id)`,
       [id, taskId],
     );
+    // An assignment owns all its retry receipts. Expired terminal assignments
+    // can go without touching task history or active leases.
+    await this.pool.query(`DELETE FROM runner_assignments a USING tasks t
+      WHERE t.id = a.task_id AND t.status <> 'running' AND a.valid_until < now() - interval '1 hour'`);
     // Runners are kept for good; their reports, one each 5 s, are the bulk and go after 30 days.
     await this.pool.query("DELETE FROM runner_samples WHERE at < now() - interval '30 days'");
   }
 
   async reportRunner({ id, taskId, startedAt, usage, ended }: RunnerReport): Promise<void> {
-    await this.pool.query(
+    await this.db.query(
       `INSERT INTO runners (id, task_id, started_at, seen_at, ended_at,
                             cpus, cpu_percent, mem_used_mb, mem_limit_mb, mem_peak_mb,
                             cpu_peak_percent)
@@ -1359,7 +1527,7 @@ export class PgStore
       ],
     );
     // Two reports in the same instant (a retry) keep the first.
-    await this.pool.query(
+    await this.db.query(
       `INSERT INTO runner_samples (runner_id, task_id, cpu_percent, mem_used_mb)
        VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
       [id, taskId, usage.cpuPercent, usage.memUsedMb],

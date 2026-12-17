@@ -202,11 +202,12 @@ export class Worker {
       log.info({ taskId, outcome }, "task run ended");
       if (outcome === "interrupted" && controller.signal.reason === SHUTDOWN_REASON) {
         // Hand it straight back instead of making the next worker wait out the lease.
-        const task = await store.updateTask(taskId, { status: "queued" });
-        if (task.status === "cancelled") return;
-        await store.appendEvent(taskId, "task.log", {
-          message: "Worker shutting down; task returned to the queue.",
-        });
+        await store
+          .appendEvent(taskId, "task.log", {
+            message: "Worker shutting down; returning task to the queue.",
+          })
+          .catch(() => undefined);
+        await store.updateTask(taskId, { status: "queued" });
       }
     } catch (error) {
       // The pipeline records its own failures; reaching here means it could not even

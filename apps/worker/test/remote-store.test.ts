@@ -30,6 +30,7 @@ import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/t
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { RemoteStore, type RemoteStoreOptions } from "../src/remote-store";
 import { startReporter } from "../src/reporter";
+import { cloudRunJobLauncher } from "../src/runners";
 import { Worker } from "../src/worker";
 
 const SECRET = "a-shared-secret-for-the-tests";
@@ -151,82 +152,225 @@ describe.skipIf(!hasTestDatabase)("a runner without a database", () => {
     await db.cleanup();
   });
 
-  it("does a whole task, question included, each time leaving when the queue is empty", async () => {
-    const scm = new FakeScm({ "acme/greeter": fixture });
-    const sandboxes = new LocalSandboxProvider();
-    const models = new ScriptedModel((agent) => {
-      return agent === "author"
-        ? [
-            [{ tool: "write_file", input: { path: "greet.txt", content: "hi there\n" } }],
-            [
-              {
-                tool: "submit_work",
-                input: {
-                  title: "Friendlier greeting",
-                  summary: "Said hi.",
-                  testing: "ran checks",
-                  responses: [],
-                },
-              },
-            ],
-          ]
-        : [
-            [
-              {
-                tool: "submit_review",
-                input: {
-                  verdict: "approve",
-                  summary: "Looks right.",
-                  findings: [],
-                  prior_findings: [],
-                },
-              },
-            ],
-          ];
+  const assignedApp = async () => {
+    const server = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      runners: {
+        auth: createSecretRunnerAuth(SECRET),
+        assigned: { store: db.store, leaseMs: 30_000 },
+        migrations: () => appliedMigrations(db.pool),
+        gitlabToken: async (id) => "token of " + id,
+      },
     });
+    await server.listen({ host: "127.0.0.1", port: 0 });
+    return { server, url: "http://127.0.0.1:" + (server.server.address() as AddressInfo).port };
+  };
 
-    /** One execution of the job. */
-    const execution = async () => {
-      const store = remote();
-      const deps: PipelineDeps = { store, scm, sandboxes, models, config: pipeline };
-      await new Promise<void>((resolve, reject) => {
-        const worker = new Worker({
-          store,
-          run: (taskId, signal) => runTask(deps, taskId, { signal }),
-          workerId: "ignored: the store has it",
-          concurrency: 1,
-          leaseMs: 30_000,
-          maxAttempts: 3,
-          log: quiet,
-          pollMs: 60_000,
-          settleMs: 5,
-          onIdle: () => void worker.stop().then(resolve, reject),
-        });
-        worker.start().catch(reject);
+  const dispatch = async (taskId: string) => {
+    const job = "projects/p/locations/us-east4/jobs/runner";
+    const execution = "run-" + randomUUID();
+    let grant = "";
+    const launch = cloudRunJobLauncher({
+      job,
+      apiUrl: "https://run.example",
+      token: async () => "dispatcher",
+      assignment: { store: db.store, graceMs: 60_000 },
+      fetch: async (_, init) => {
+        const body = JSON.parse(init?.body as string) as {
+          overrides: { containerOverrides: [{ env: [{ value: string }] }] };
+        };
+        const env = body.overrides.containerOverrides[0].env;
+        expect(env).toEqual([{ name: "AF_RUNNER_GRANT", value: env[0].value }]);
+        grant = env[0].value;
+        expect(grant).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        return Response.json({ metadata: { name: job + "/executions/" + execution } });
+      },
+    });
+    expect(await launch(taskId)).toBe(execution);
+    expect(await launch(taskId)).toBe(false);
+    return grant;
+  };
+
+  it("binds a Cloud Run execution to one task across replicas and refuses stale or forged calls", async () => {
+    const first = await assignedApp();
+    const second = await assignedApp();
+    try {
+      const unrelated = await submit("oldest in queue");
+      const [repo, other] = await db.store.listReposForUser(userId);
+      const task = await db.store.createTask({
+        requesterId: userId,
+        repo: repo!,
+        prompt: "mine",
+        title: "mine",
+        options: {},
       });
-    };
-
-    const task = await submit("make the greeting friendlier");
-    await execution();
-    const waiting = await db.store.getTask(task.id);
-    expect(waiting).toMatchObject({ status: "awaiting_input", error: null });
-    const question = (await db.store.getPendingInput(task.id))!;
-    expect(question.options[0]).toMatchObject({ label: "PAY/greeter" });
-
-    await db.store.answerInput(task.id, question.id, { choice: "1" });
-    await execution();
-    expect(await db.store.getTask(task.id)).toMatchObject({
-      status: "completed",
-      phase: "done",
-      title: "Friendlier greeting",
-      error: null,
-    });
-    expect(scm.pullRequests).toHaveLength(1);
-    const types = (await db.store.listEvents(task.id, 0, 1000)).map((event) => event.type);
-    expect(types).toContain("review.round");
-    expect(types).toContain("task.completed");
-    await Promise.all(sandboxes.created.map((sandbox) => sandbox.destroy()));
+      const grant = await dispatch(task.id);
+      const opts = { url: first.url, workerId: "same-label", grant };
+      const impostor = remote({ ...opts, grant: "a".repeat(43) });
+      await expect(remote({ url: first.url }).claimNextTask("", 1000)).rejects.toThrow(
+        "Missing runner assignment",
+      );
+      expect(await impostor.claimNextTask("", 1000)).toBeNull();
+      let lose = true;
+      let replica = first.url;
+      const mine = remote({
+        ...opts,
+        fetch: async (...args) => {
+          const result = await fetch((args[0] as string).replace(first.url, replica), args[1]);
+          if (lose) {
+            lose = false;
+            await result.text();
+            throw new Error("lost response");
+          }
+          return result;
+        },
+      });
+      expect(await mine.claimNextTask("", 1)).toMatchObject({ id: task.id, status: "running" });
+      expect(await remote(opts).claimNextTask("", 60_000)).toBeNull();
+      expect((await db.store.getTask(unrelated.id))?.status).toBe("queued");
+      expect(await mine.listReposForUser(userId)).toEqual([repo]);
+      await expect(
+        mine.reportRunner({
+          id: "other-execution",
+          taskId: task.id,
+          startedAt: new Date(),
+          ended: false,
+          usage: { cpus: 1, cpuPercent: 0, memUsedMb: 0, memLimitMb: 512 },
+        }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      await expect(mine.getUser(strangerId)).rejects.toThrow("only about its task's requester");
+      expect(await mine.holdsLease(task.id, "same-label")).toBe(true);
+      expect(await impostor.holdsLease(task.id, "same-label")).toBe(false);
+      expect(await mine.getRepo(other!.id)).toBeNull();
+      await expect(
+        mine.updateTask(task.id, { repoId: other!.id, tlaId: other!.tlaId }),
+      ).rejects.toThrow("Invalid repository");
+      await expect(mine.appendEvent(task.id, "user.message", { text: "forged" })).rejects.toThrow();
+      await expect(mine.getTask(unrelated.id)).rejects.toMatchObject({ code: "conflict" });
+      await expect(impostor.gitlabToken(task.id)).rejects.toMatchObject({ code: "conflict" });
+      expect(await impostor.heartbeat(task.id, "same-label", 999_999)).toMatchObject({
+        owned: false,
+      });
+      lose = true;
+      const event = await mine.appendEvent(task.id, "task.log", { message: "once" });
+      expect(
+        (await db.store.listEvents(task.id, 0, 50)).filter((e) => e.type === "task.log"),
+      ).toEqual([event]);
+      await expect(remote(opts).gitlabToken(task.id)).rejects.toMatchObject({ code: "conflict" });
+      replica = second.url;
+      expect(await mine.gitlabToken(task.id)).toBe("token of " + userId);
+      await mine.saveCheckpoint(task.id, { baseSha: "sha", patch: "data" });
+      expect(await mine.loadCheckpoint(task.id)).toMatchObject({ patch: "data" });
+      await db.pool.query(
+        "UPDATE tasks SET lease_expires_at = now() - interval '1 second' WHERE id = $1",
+        [task.id],
+      );
+      expect(await mine.heartbeat(task.id, "", 60_000)).toMatchObject({ owned: false });
+      await expect(mine.loadCheckpoint(task.id)).rejects.toMatchObject({ code: "conflict" });
+      await expect(mine.saveTranscript(task.id, "author", [])).rejects.toMatchObject({
+        code: "conflict",
+      });
+      await db.store.recoverExpired(3);
+      const replacement = remote({ url: second.url, grant: await dispatch(task.id) });
+      expect((await replacement.claimNextTask("", 1000))?.id).toBe(task.id);
+      await expect(mine.updateTask(task.id, { title: "stale" })).rejects.toMatchObject({
+        code: "conflict",
+      });
+      await replacement.updateTask(task.id, { status: "completed" });
+      await expect(replacement.gitlabToken(task.id)).rejects.toMatchObject({ code: "conflict" });
+      await replacement.appendEvent(task.id, "task.completed", {});
+      await expect(replacement.appendEvent(task.id, "task.completed", {})).rejects.toMatchObject({
+        code: "conflict",
+      });
+    } finally {
+      await first.server.close();
+      await second.server.close();
+    }
   });
+
+  it.each([true, false])(
+    "does a whole task, question included (assigned: %s)",
+    async (assigned) => {
+      const scm = new FakeScm({ "acme/greeter": fixture });
+      const sandboxes = new LocalSandboxProvider();
+      const models = new ScriptedModel((agent) => {
+        return agent === "author"
+          ? [
+              [{ tool: "write_file", input: { path: "greet.txt", content: "hi there\n" } }],
+              [
+                {
+                  tool: "submit_work",
+                  input: {
+                    title: "Friendlier greeting",
+                    summary: "Said hi.",
+                    testing: "ran checks",
+                    responses: [],
+                  },
+                },
+              ],
+            ]
+          : [
+              [
+                {
+                  tool: "submit_review",
+                  input: {
+                    verdict: "approve",
+                    summary: "Looks right.",
+                    findings: [],
+                    prior_findings: [],
+                  },
+                },
+              ],
+            ];
+      });
+
+      /** One execution of the job. */
+      const execution = async () => {
+        const target = assigned ? await assignedApp() : undefined;
+        const store = target
+          ? remote({ url: target.url, grant: await dispatch(task.id) })
+          : remote();
+        const deps: PipelineDeps = { store, scm, sandboxes, models, config: pipeline };
+        await new Promise<void>((resolve, reject) => {
+          const worker = new Worker({
+            store,
+            run: (taskId, signal) => runTask(deps, taskId, { signal }),
+            workerId: "ignored: the store has it",
+            concurrency: 1,
+            leaseMs: 30_000,
+            maxAttempts: 3,
+            log: quiet,
+            pollMs: 60_000,
+            settleMs: 5,
+            onIdle: () => void worker.stop().then(resolve, reject),
+          });
+          worker.start().catch(reject);
+        }).finally(() => target?.server.close());
+      };
+
+      const task = await submit("make the greeting friendlier");
+      await execution();
+      const waiting = await db.store.getTask(task.id);
+      expect(waiting).toMatchObject({ status: "awaiting_input", error: null });
+      const question = (await db.store.getPendingInput(task.id))!;
+      expect(question.options[0]).toMatchObject({ label: "PAY/greeter" });
+
+      await db.store.answerInput(task.id, question.id, { choice: "1" });
+      await execution();
+      expect(await db.store.getTask(task.id)).toMatchObject({
+        status: "completed",
+        phase: "done",
+        title: "Friendlier greeting",
+        error: null,
+      });
+      expect(scm.pullRequests).toHaveLength(1);
+      const types = (await db.store.listEvents(task.id, 0, 1000)).map((event) => event.type);
+      expect(types).toContain("review.round");
+      expect(types).toContain("task.completed");
+      await Promise.all(sandboxes.created.map((sandbox) => sandbox.destroy()));
+    },
+  );
 
   it("gives back what the database gives, dates included", async () => {
     const store = remote();

@@ -16,9 +16,8 @@ import {
   PgStore,
   compareMigrations,
   compareSchema,
-  createPool,
+  openDatabase,
   gcpIdentityToken,
-  poolOptions,
   resolveSecretKey,
   type SchemaDifference,
 } from "@af/db";
@@ -34,6 +33,7 @@ import {
 } from "./providers";
 import { RemoteStore } from "./remote-store";
 import { startReporter } from "./reporter";
+import { runnerCredentials } from "./runner-credentials";
 import { createRunnerLauncher } from "./runners";
 import { abandonedWhenUnleased, labelledByWorker } from "./sandboxes";
 import { Worker } from "./worker";
@@ -48,29 +48,31 @@ const workerId = `${hostname()}-${process.pid}-${randomBytes(3).toString("hex")}
 const once = env.AF_WORKER_MODE === "once";
 
 /** The database, for every worker but a runner that asks the service instead. */
-function openDatabase() {
-  const pool = createPool(env.DATABASE_URL, poolOptions(env));
+async function connectStore() {
+  const { pool, close } = await openDatabase(env, "service");
   const store = new PgStore(pool);
   return {
     pool,
     store,
     close: async () => {
       await store.close();
-      await pool.end();
+      await close();
     },
   };
 }
+const credentials = runnerCredentials(env, process.env);
 const remote =
   once && env.AF_STORE_URL
     ? new RemoteStore({
         url: env.AF_STORE_URL,
+        ...credentials,
         workerId,
         token: env.AF_RUNNER_TOKEN
           ? () => Promise.resolve(env.AF_RUNNER_TOKEN ?? "")
           : gcpIdentityToken(RUNNER_AUDIENCE),
       })
     : undefined;
-const database = remote ? undefined : openDatabase();
+const database = remote ? undefined : await connectStore();
 const store: ReportingRunnerStore = remote ?? database!.store;
 
 // A dispatcher runs no task: it starts a runner for each one and needs none of
@@ -78,7 +80,7 @@ const store: ReportingRunnerStore = remote ?? database!.store;
 if (database && env.AF_WORKER_MODE === "dispatch") {
   const dispatcher = new Dispatcher({
     store: database.store,
-    launch: createRunnerLauncher(env, (line) => log.info({}, line)),
+    launch: createRunnerLauncher(env, database.store, (line) => log.info({}, line)),
     maxRunners: env.AF_RUNNER_MAX,
     maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
     startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,

@@ -477,4 +477,4 @@ The container sandbox adapter has integration tests that run against a real runt
 AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
 ```
 
-Services run from TypeScript source with `tsx`; there is no compile step for them. To run the factory always-on in the cloud, see [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).
+Services run from TypeScript source with `tsx`; there is no compile step for them. For persistent Codi Boxes deployments, see [Cloud SQL with isolated jobs](docs/cloud-sql.md). General image settings are in [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).

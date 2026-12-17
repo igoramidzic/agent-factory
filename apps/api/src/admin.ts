@@ -11,7 +11,7 @@
 
 import { parseArgs } from "node:util";
 import { loadDotEnv, loadEnv } from "@af/core";
-import { PgStore, createPool, poolOptions, migrate } from "@af/db";
+import { PgStore, openDatabase, migrate } from "@af/db";
 import { generateToken, hashToken } from "./auth";
 import { syncCatalogFile } from "./bootstrap";
 
@@ -36,7 +36,7 @@ const { positionals, values } = parseArgs({
   },
 });
 
-const pool = createPool(env.DATABASE_URL, poolOptions(env));
+const { pool, close } = await openDatabase(env, "operator");
 const store = new PgStore(pool);
 
 async function userByEmail(email: string | undefined) {
@@ -112,5 +112,5 @@ try {
   }
 } finally {
   await store.close();
-  await pool.end();
+  await close();
 }

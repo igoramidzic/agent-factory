@@ -1,11 +1,11 @@
 import { loadDotEnv, loadEnv } from "@af/core";
-import { createPool, poolOptions } from "./pool";
+import { openDatabase } from "./cloud-sql";
 import { migrate } from "./migrate";
 
 // The same database, schema and sign-in as the API's, so that this migrates what it uses.
 loadDotEnv();
 const env = loadEnv();
-const pool = createPool(env.DATABASE_URL, poolOptions(env));
+const { pool, close } = await openDatabase(env, "operator");
 try {
   const applied = await migrate(pool);
   console.log(applied.length ? `applied: ${applied.join(", ")}` : "database is up to date");
@@ -13,5 +13,5 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
-  await pool.end();
+  await close();
 }

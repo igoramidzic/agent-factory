@@ -278,6 +278,13 @@ async function startDatabase() {
 process.on("SIGTERM", () => stop(0));
 process.on("SIGINT", () => stop(0));
 
+if (
+  isOn(env.AF_DB_EMBEDDED) &&
+  (env.AF_CLOUD_SQL_INSTANCE || env.DATABASE_URL || env.AF_DB_HOST || env.AF_DB_AUTH === "gcp-iam")
+) {
+  console.error("[start] Refusing AF_DB_EMBEDDED with external database settings.");
+  process.exit(2);
+}
 const mode = env.AF_WORKER_MODE ?? "run";
 if (runner) {
   // The image may turn the embedded database on for the service. A runner is

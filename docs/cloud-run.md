@@ -1,5 +1,7 @@
 # One container on one port: Cloud Run and the like
 
+For persistent Codi Boxes deployments on Google Cloud, use the [Cloud SQL and isolated runner setup](cloud-sql.md). The rest of this page describes the general image and the optional single-container layout.
+
 Some platforms run one container per service, route one port to it, and give it no way to start another container. The root `Dockerfile` is the factory in that shape:
 
 - the **API** listens on `PORT` (8080) and also serves the **web app** (`AF_WEB_DIR`);
@@ -23,19 +25,19 @@ The service does not have to be the machine tasks run on. With [runners](runners
 
 ## What the platform has to provide
 
-| Setting               | Value                                                                                                                                                                                           |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kind                  | A **service**, not a job: it listens on a port and never finishes                                                                                                                               |
-| Container port        | `8080`                                                                                                                                                                                          |
-| CPU allocation        | **Always allocated** (Cloud Run: "instance-based billing", annotation `run.googleapis.com/cpu-throttling: "false"`). The worker works when no request is open; throttled, it stalls             |
-| Instances             | Minimum **1**, maximum **1**. Each instance has its own worker and its own files; more than one is untested here                                                                                |
-| CPU and memory        | 2 CPUs and 4 GiB to start (1 CPU and 1 GiB with [runners](runners.md)). The repository checkout, its dependencies and `/tmp` all count as memory                                                |
-| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                                            |
-| Execution environment | Second generation on Cloud Run: full Linux, which agent CLIs and toolchains expect                                                                                                              |
-| Health check          | `GET /health` answers `{"ok":true}`                                                                                                                                                             |
-| Stop                  | `SIGTERM`, then at least 60 s: the worker hands its tasks back before it exits                                                                                                                  |
-| Database              | None while `AF_DB_EMBEDDED` is on (the image's default; see below). Otherwise PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY) |
-| Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                                         |
+| Setting               | Value                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind                  | A **service**, not a job: it listens on a port and never finishes                                                                                                                   |
+| Container port        | `8080`                                                                                                                                                                              |
+| CPU allocation        | **Always allocated** (Cloud Run: "instance-based billing", annotation `run.googleapis.com/cpu-throttling: "false"`). The worker works when no request is open; throttled, it stalls |
+| Instances             | Minimum **1**, maximum **1**. Each instance has its own worker and its own files; more than one is untested here                                                                    |
+| CPU and memory        | 2 CPUs and 4 GiB to start (1 CPU and 1 GiB with [runners](runners.md)). The repository checkout, its dependencies and `/tmp` all count as memory                                    |
+| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                                |
+| Execution environment | Second generation on Cloud Run: full Linux, which agent CLIs and toolchains expect                                                                                                  |
+| Health check          | `GET /health` answers `{"ok":true}`                                                                                                                                                 |
+| Stop                  | `SIGTERM`, then at least 60 s: the worker hands its tasks back before it exits                                                                                                      |
+| Database              | PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY)                                                                   |
+| Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                             |
 
 Allow enough request concurrency for one open task stream per signed-in browser tab, one additional event stream per open task detail or log view, and regular API requests. For example, 100 tabs with 30 detail pages use 130 simultaneous streams before ordinary requests. Forward `/v1/tasks/stream` without buffering, just like the per-task event stream.
 
@@ -57,7 +59,7 @@ Where the build cannot reach Microsoft, set `DOTNET_INSTALL_URL` and `DOTNET_FEE
 
 ## A database inside the container
 
-With `AF_DB_EMBEDDED=true`, which the image sets, `scripts/start.mjs` starts a PostgreSQL server inside the container before the API and the worker, empty, on `127.0.0.1`, with a password made up at every start. Both programs use it; `DATABASE_URL` and the `AF_DB_*` settings are ignored, and the log says so in a line that starts with `[start] AF_DB_EMBEDDED`.
+Only with explicit `AF_DB_EMBEDDED=true`, `scripts/start.mjs` starts a PostgreSQL server inside the container before the API and the worker, empty, on `127.0.0.1`, with a password made up at every start. Both programs use it. Startup refuses conflicting external connection settings.
 
 It is for the time before the deployment's own database can be used:
 
@@ -84,7 +86,7 @@ Set by the image (change only with a reason):
 | `AF_DATA_DIR`           | `/tmp/agent-factory`            |
 | `AF_CONFIG_PATH`        | `deploy/cloud-run/factory.yaml` |
 | `AF_WORKER_CONCURRENCY` | `1`                             |
-| `AF_DB_EMBEDDED`        | `true`                          |
+| `AF_DB_EMBEDDED`        | `false`                         |
 
 Set by the platform:
 

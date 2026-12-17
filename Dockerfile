@@ -156,11 +156,8 @@ ENV NODE_ENV=production \
     AF_CONFIG_PATH=deploy/cloud-run/factory.yaml \
     AF_WORKER_CONCURRENCY=1
 
-# The database: a PostgreSQL server started inside this container, empty, at every
-# start (scripts/start.mjs). Everything the factory stored is lost when the container
-# stops, and DATABASE_URL and the AF_DB_* settings are not used. Set AF_DB_EMBEDDED
-# to false on the platform to use the database those settings name.
-ENV AF_DB_EMBEDDED=true
+# Never silently replace a persistent database with a disposable cluster.
+ENV AF_DB_EMBEDDED=false
 
 # SITE 4: the proxy this container reaches the outside through, if there is one.
 # Uncomment and fill in. NO_PROXY must keep the metadata server and internal hosts direct.

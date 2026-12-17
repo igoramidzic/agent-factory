@@ -9,26 +9,28 @@
  * claim it.
  */
 
+import { createHash } from "node:crypto";
+import type { PgStore } from "@af/db";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import {
   RUNNER_API_PATH,
   RUNNER_CALLS,
   RUNNER_GZIP_BYTES,
+  RUNNER_GRANT_HEADER,
   RUNNER_PROTOCOL,
   RUNNER_TOKEN_HEADER,
   StoreError,
   runnerRequestSchema,
-  type InputKind,
+  type Task,
+  type PipelineStore,
   type NewInputRequest,
   type RunnerCall,
   type RunnerHello,
   type RunnerRegistry,
   type RunnerRequest,
-  type TaskEventType,
   type TaskPatch,
   type TaskStore,
-  type TranscriptKey,
 } from "@af/core";
 import type { FastifyInstance } from "fastify";
 import type { z } from "zod";
@@ -37,6 +39,8 @@ import type { RunnerAuth } from "./runner-auth";
 
 export interface RunnerApiOptions {
   auth: RunnerAuth;
+  /** On Cloud SQL, only dispatcher-issued grants can claim work. */
+  assigned?: { store: PgStore; leaseMs: number };
   /** The migrations applied to the database behind the store. */
   migrations: () => Promise<string[]>;
   /** The GitLab token of the person a task is for, refreshed if need be; null when there is none. */
@@ -62,11 +66,6 @@ const ONCE: ReadonlySet<RunnerCall> = new Set([
   "requeueForMessages",
 ]);
 
-interface Owner {
-  workerId: string;
-  requesterId: string;
-}
-
 /** Puts a value last, and drops the first ones beyond `keep`. */
 function remember<K, V>(map: Map<K, V>, key: K, value: V, keep: number): void {
   map.delete(key);
@@ -83,32 +82,30 @@ export function createRunnerCalls(
   store: TaskStore & Pick<RunnerRegistry, "reportRunner">,
   options: RunnerApiOptions,
 ) {
-  /** Who claimed each task last. A task that is done stays its worker's: it still writes to it. */
-  const owners = new Map<string, Owner>();
+  const assigned = options.assigned;
+  // Legacy shared-queue runners only. Assigned runners use PostgreSQL for both
+  // ownership and retry receipts, so neither map is trusted by Cloud SQL.
+  const owners = new Map<string, string>();
   const answers = new Map<string, Map<string, Promise<unknown>>>();
 
   async function owned(taskId: string | null, workerId: string) {
     if (!taskId) throw new HttpError(400, "invalid_request", "This call needs a task.");
-    let owner = owners.get(taskId);
-    if (owner?.workerId !== workerId && (await store.holdsLease(taskId, workerId))) {
-      // Claimed before this process started.
-      const task = await store.getTask(taskId);
-      if (task) {
-        owner = { workerId, requesterId: task.requesterId };
-        remember(owners, taskId, owner, OWNERS_KEPT);
-      }
-    }
-    if (owner?.workerId !== workerId) {
+    const owner = owners.get(taskId);
+    const task = await store.getTask(taskId);
+    const active = task && (await store.holdsLease(taskId, workerId));
+    const finishing =
+      task && owner === workerId && ["completed", "failed", "cancelled"].includes(task.status);
+    if (!task || (!active && !finishing)) {
       throw new StoreError(
         "conflict",
         `This runner does not hold task ${taskId}: another one took it over, or the service restarted and lost it.`,
       );
     }
-    return { taskId, requesterId: owner.requesterId };
+    return task;
   }
 
   async function run(
-    { call, workerId, taskId, args: raw }: RunnerRequest,
+    { call, requestId, workerId, taskId, args: raw }: RunnerRequest,
     signal?: AbortSignal,
   ): Promise<unknown> {
     const parsed = RUNNER_CALLS[call].safeParse(raw ?? {});
@@ -119,21 +116,32 @@ export function createRunnerCalls(
 
     // The calls that are not about a task the worker already holds.
     if (call === "claimNextTask") {
-      const task = await store.claimNextTask(workerId, as(call).leaseMs);
-      if (task) {
-        remember(owners, task.id, { workerId, requesterId: task.requesterId }, OWNERS_KEPT);
+      if (assigned) {
+        const { sessionHash } = as(call);
+        if (!sessionHash || sessionHash === workerId)
+          throw new HttpError(400, "invalid_request", "A fresh runner session is required.");
+        return assigned.store.claimAssignedTask(workerId, sessionHash, requestId, assigned.leaseMs);
       }
+      const task = await store.claimNextTask(workerId, as(call).leaseMs);
+      if (task) remember(owners, task.id, workerId, OWNERS_KEPT);
       return task;
     }
-    if (call === "holdsLease") return store.holdsLease(as(call).taskId, as(call).workerId);
+    if (call === "holdsLease") {
+      return store.holdsLease(as(call).taskId, assigned ? workerId : as(call).workerId);
+    }
     if (call === "heartbeat") {
       if (!taskId) throw new HttpError(400, "invalid_request", "This call needs a task.");
-      // Says itself whether the worker still has the task.
-      return store.heartbeat(taskId, workerId, as(call).leaseMs);
+      const beat = await store.heartbeat(taskId, workerId, assigned?.leaseMs ?? as(call).leaseMs);
+      return beat.owned ? beat : { owned: false, cancelRequested: false };
     }
     if (call === "reportRunner") {
       const { startedAt, ...report } = as(call);
-      // About a task it no longer has, the rest of the report is still good.
+      if (assigned)
+        return assigned.store.reportAssignedRunner(workerId, {
+          ...report,
+          startedAt: new Date(startedAt),
+          taskId,
+        });
       const mine = taskId !== null && (await owned(taskId, workerId).catch(() => null)) !== null;
       return store.reportRunner({
         ...report,
@@ -141,61 +149,107 @@ export function createRunnerCalls(
         taskId: mine ? taskId : null,
       });
     }
-
-    const own = await owned(taskId, workerId);
-    const requester = (userId: string): string => {
-      if (userId === own.requesterId) return userId;
-      throw new HttpError(403, "forbidden", "A runner may ask only about its task's requester.");
-    };
-    switch (call) {
-      case "waitForCancel":
-        return store.waitForCancel(
-          own.taskId,
-          workerId,
-          AbortSignal.any([AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]),
-        );
-      case "getTask":
-        return store.getTask(own.taskId);
-      case "updateTask":
-        return store.updateTask(own.taskId, as(call).patch as TaskPatch);
-      case "appendEvent":
-        return store.appendEvent(own.taskId, as(call).type as TaskEventType, as(call).payload);
-      case "saveCheckpoint":
-        return store.saveCheckpoint(own.taskId, as(call).checkpoint);
-      case "loadCheckpoint":
-        return store.loadCheckpoint(own.taskId);
-      case "requestInput":
-        return store.requestInput(own.taskId, as(call).request as NewInputRequest);
-      case "latestAnswer":
-        return store.latestAnswer(own.taskId, as(call).kind as InputKind);
-      case "getRepo":
-        return store.getRepo(as(call).repoId);
-      case "getTla":
-        return store.getTla(as(call).tlaId);
-      case "getUser":
-        return store.getUser(requester(as(call).userId));
-      case "listReposForUser":
-        return store.listReposForUser(requester(as(call).userId));
-      case "listMessages":
-        return store.listMessages(own.taskId, as(call).afterSeq);
-      case "requeueForMessages":
-        return store.requeueForMessages(own.taskId, as(call).afterSeq);
-      case "saveTranscript":
-        return store.saveTranscript(
-          own.taskId,
-          as(call).role as TranscriptKey,
-          as(call).messages ?? null,
-        );
-      case "loadTranscript":
-        return store.loadTranscript(own.taskId, as(call).role as TranscriptKey);
-      case "gitlabToken":
-        return (await options.gitlabToken?.(own.requesterId)) ?? null;
+    if (!taskId) throw new HttpError(400, "invalid_request", "This call needs a task.");
+    if (call === "waitForCancel") {
+      if (!assigned) await owned(taskId, workerId);
+      return store.waitForCancel(
+        taskId,
+        workerId,
+        AbortSignal.any([AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]),
+      );
     }
+    if (call === "gitlabToken") {
+      // OAuth refresh can involve another service. Never pin a connection while waiting.
+      const requesterId = assigned
+        ? ((await assigned.store.withRunnerTask(
+            workerId,
+            taskId,
+            call,
+            requestId,
+            async (_, task) => task.requesterId,
+          )) as string)
+        : (await owned(taskId, workerId)).requesterId;
+      const token = await options.gitlabToken?.(requesterId);
+      if (assigned && !(await store.holdsLease(taskId, workerId))) {
+        throw new StoreError("conflict", "This runner no longer holds the task.");
+      }
+      return token ?? null;
+    }
+
+    const perform = async (
+      db: PipelineStore,
+      task: Pick<Task, "requesterId" | "repoId" | "tlaId" | "status">,
+    ) => {
+      const requester = (userId: string): string => {
+        if (userId === task.requesterId) return userId;
+        throw new HttpError(403, "forbidden", "A runner may ask only about its task's requester.");
+      };
+      // Legacy tasks with no selection need the requester's choices for resolution.
+      const choices = async () =>
+        (await db.listReposForUser(task.requesterId)).filter(
+          (repo) => !task.repoId || repo.id === task.repoId,
+        );
+      switch (call) {
+        case "getTask":
+          return db.getTask(taskId);
+        case "updateTask": {
+          const patch = as(call).patch as TaskPatch;
+          if (patch.repoId !== undefined || patch.tlaId !== undefined) {
+            const allowed = (await choices()).some(
+              (repo) => repo.id === patch.repoId && repo.tlaId === patch.tlaId,
+            );
+            if (!allowed) throw new HttpError(403, "forbidden", "Invalid repository selection.");
+          }
+          return db.updateTask(taskId, patch);
+        }
+        case "appendEvent": {
+          const { type, payload } = as(call);
+          if (
+            assigned &&
+            (task.status === "running"
+              ? ["task.completed", "task.failed", "task.cancelled"].includes(type)
+              : type !== "task." + task.status)
+          ) {
+            throw new HttpError(403, "forbidden", "Event does not match the task status.");
+          }
+          return db.appendEvent(taskId, type, payload);
+        }
+        case "saveCheckpoint":
+          return db.saveCheckpoint(taskId, as(call).checkpoint);
+        case "loadCheckpoint":
+          return db.loadCheckpoint(taskId);
+        case "requestInput":
+          return db.requestInput(taskId, as(call).request as NewInputRequest);
+        case "latestAnswer":
+          return db.latestAnswer(taskId, as(call).kind);
+        case "getRepo":
+          return (await choices()).find((repo) => repo.id === as(call).repoId) ?? null;
+        case "getTla":
+          return (await choices()).some((repo) => repo.tlaId === as(call).tlaId)
+            ? db.getTla(as(call).tlaId)
+            : null;
+        case "getUser":
+          return db.getUser(requester(as(call).userId));
+        case "listReposForUser":
+          requester(as(call).userId);
+          return choices();
+        case "listMessages":
+          return db.listMessages(taskId, as(call).afterSeq);
+        case "requeueForMessages":
+          return db.requeueForMessages(taskId, as(call).afterSeq);
+        case "saveTranscript":
+          return db.saveTranscript(taskId, as(call).role, as(call).messages ?? null);
+        case "loadTranscript":
+          return db.loadTranscript(taskId, as(call).role);
+      }
+    };
+    if (assigned) return assigned.store.withRunnerTask(workerId, taskId, call, requestId, perform);
+    return perform(store, await owned(taskId, workerId));
   }
 
   /** Runs a call, or gives the answer again to one that was already run. */
   return (request: RunnerRequest, signal?: AbortSignal): Promise<unknown> => {
-    if (!ONCE.has(request.call)) return run(request, signal);
+    if (assigned || !ONCE.has(request.call)) return run(request, signal);
     const known = answers.get(request.workerId) ?? new Map<string, Promise<unknown>>();
     remember(answers, request.workerId, known, WORKERS_KEPT);
     const before = known.get(request.requestId);
@@ -245,13 +299,26 @@ export async function registerRunnerApi(
       );
 
       api.get("/hello", async (): Promise<RunnerHello> => {
-        return { protocol: RUNNER_PROTOCOL, migrations: await options.migrations() };
+        return {
+          protocol: RUNNER_PROTOCOL,
+          migrations: await options.migrations(),
+          ...(options.assigned && { assigned: true }),
+        };
       });
 
       api.post("/call", async (request, reply) => {
         const parsed = runnerRequestSchema.safeParse(request.body);
         if (!parsed.success) {
           throw new HttpError(400, "invalid_request", parsed.error.message);
+        }
+        if (options.assigned) {
+          // Ignore the caller's worker label. A shared Google identity alone must
+          // not let one execution impersonate another, even across API restarts.
+          const grant = request.headers[RUNNER_GRANT_HEADER];
+          if (typeof grant !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(grant)) {
+            throw new HttpError(403, "forbidden", "Missing runner assignment.");
+          }
+          parsed.data.workerId = createHash("sha256").update(grant).digest("hex");
         }
         let signal: AbortSignal | undefined;
         if (parsed.data.call === "waitForCancel") {

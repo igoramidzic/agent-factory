@@ -12,10 +12,9 @@ import {
 import {
   PgStore,
   appliedMigrations,
-  createPool,
+  openDatabase,
   gcpServiceAccountEmail,
   migrate,
-  poolOptions,
   resolveSecretKey,
 } from "@af/db";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
@@ -37,7 +36,7 @@ import { createWebApp } from "./web";
 
 loadDotEnv();
 const env = loadEnv();
-const pool = createPool(env.DATABASE_URL, poolOptions(env));
+const { pool, close } = await openDatabase(env, "service");
 const store = new PgStore(pool);
 
 /** Who the local user is: configured, or whoever commits on this machine. */
@@ -107,6 +106,9 @@ let runners: RunnerApiOptions | undefined;
 if (env.AF_RUNNER_API) {
   const { AF_RUNNER_SERVICE_ACCOUNT: account } = env;
   runners = {
+    ...(env.AF_CLOUD_SQL_INSTANCE && {
+      assigned: { store, leaseMs: env.AF_WORKER_LEASE_SECONDS * 1000 },
+    }),
     auth: env.AF_RUNNER_TOKEN
       ? createSecretRunnerAuth(env.AF_RUNNER_TOKEN)
       : createGoogleRunnerAuth({
@@ -218,6 +220,8 @@ const syncCatalog = async (): Promise<void> => {
     );
 };
 
+// Cloud SQL migrations run under a different identity, catalog sync is ordinary DML.
+if (env.AF_CLOUD_SQL_INSTANCE) await syncCatalog();
 let watcher: ReturnType<typeof watch> | undefined;
 if (env.AF_AUTO_MIGRATE) {
   const applied = await migrate(pool);
@@ -307,7 +311,7 @@ const shutdown = async () => {
   await app.close();
   await scanning;
   await store.close();
-  await pool.end();
+  await close();
 };
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());

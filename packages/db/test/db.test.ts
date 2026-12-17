@@ -46,6 +46,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0011_suggestion_automation",
       "0012_task_updates",
       "0013_onboarding",
+      "0014_runner_assignments",
     ]);
   });
 
@@ -205,6 +206,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0011_suggestion_automation",
         "0012_task_updates",
         "0013_onboarding",
+        "0014_runner_assignments",
       ]);
     } finally {
       await fresh.cleanup();

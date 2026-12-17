@@ -154,6 +154,12 @@ export const envSchema = z.object({
    * directory), AF_DB_USER and AF_DB_NAME.
    */
   AF_DB_AUTH: z.enum(["password", "gcp-iam"]).default("password"),
+  /** Private IP and automatic IAM auth via Google's Cloud SQL connector. */
+  AF_CLOUD_SQL_INSTANCE: z
+    .string()
+    .regex(/^[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]+$/)
+    .optional(),
+  AF_DB_POOL_MAX: z.coerce.number().int().min(2).max(50).default(8),
   AF_DB_HOST: z.string().optional(),
   AF_DB_USER: z.string().optional(),
   AF_DB_NAME: z.string().optional(),
@@ -378,8 +384,7 @@ export const envSchema = z.object({
   /** A runner that has not taken a task this long after it was started is started again. */
   AF_RUNNER_START_SECONDS: int(180),
 
-  // Runners without a database: they ask the service for everything instead. For
-  // while the service's database is inside its own container (AF_DB_EMBEDDED).
+  // Runners without a database ask the service for everything.
   /**
    * On a runner: the service's address, path prefix included, e.g.
    * `https://apps.example.com/agent-factory`. The runner then uses no database
@@ -395,6 +400,8 @@ export const envSchema = z.object({
    */
   AF_RUNNER_TOKEN: z.string().min(24).optional(),
   AF_RUNNER_SERVICE_ACCOUNT: z.string().optional(),
+  /** Cloud Run service URL used as the identity token audience for invoking the service. */
+  AF_RUNNER_AUDIENCE: z.string().url().optional(),
 
   /**
    * What a runner is called on the Containers page. Cloud Run names each execution
@@ -468,7 +475,57 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
-  return envSchema.parse({ ...PROFILES[profile], ...cleaned });
+  const cloudSql = cleaned["AF_CLOUD_SQL_INSTANCE"];
+  const env = envSchema.parse({
+    ...PROFILES[profile],
+    ...(cloudSql && {
+      AF_DB_NAME: "codi_boxes",
+      AF_DB_AUTH: "gcp-iam",
+      AF_AUTO_MIGRATE: "false",
+      AF_WORKER_MODE: "dispatch",
+      AF_RUNNER_API: "true",
+    }),
+    ...cleaned,
+  });
+  if (cloudSql) {
+    if (
+      env.AF_DB_AUTH !== "gcp-iam" ||
+      cleaned["DATABASE_URL"] ||
+      env.AF_DB_HOST ||
+      !/^(false|0)$/i.test(cleaned["AF_DB_EMBEDDED"] ?? "false")
+    ) {
+      throw new Error(
+        "AF_CLOUD_SQL_INSTANCE requires IAM, no DATABASE_URL or AF_DB_HOST, and AF_DB_EMBEDDED=false.",
+      );
+    }
+    if (
+      !env.AF_DB_USER?.match(/^[a-z0-9-]+@[a-z0-9-]+[.]iam$/) ||
+      !env.AF_DB_NAME?.match(/^[a-z_][a-z0-9_]{0,62}$/)
+    ) {
+      throw new Error(
+        "Set AF_DB_USER to the IAM database user (account@project.iam) and AF_DB_NAME to the database.",
+      );
+    }
+    if (!env.AF_DB_SCHEMA?.match(/^(?!public$|pg_|information_schema$)[a-z_][a-z0-9_]{0,62}$/)) {
+      throw new Error("Set AF_DB_SCHEMA to a dedicated, non-system schema for Cloud SQL.");
+    }
+    if (
+      env.AF_AUTO_MIGRATE ||
+      env.AF_WORKER_MODE !== "dispatch" ||
+      !env.AF_RUNNER_API ||
+      env.AF_RUNNER !== "cloud-run-job" ||
+      new URL(env.AF_RUNNER_CLOUD_RUN_API).protocol !== "https:" ||
+      env.AF_RUNNER_TOKEN ||
+      env.AF_STORE_URL ||
+      env.AF_AUTH_PROVIDER !== "token" ||
+      env.AF_TASKS_VISIBLE_TO !== "requester"
+    ) {
+      throw new Error(
+        "Cloud SQL requires separate migrations, token auth, requester visibility and dispatch to Cloud Run jobs using Google identity.",
+      );
+    }
+  }
+  return env;
 }
 
 /** `NAME` (copied from `source`) and `NAME=value` entries, comma-separated, as a record. */

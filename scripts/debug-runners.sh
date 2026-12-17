@@ -89,7 +89,7 @@ print_env() {
       const ours = env.filter((v) => v.name.startsWith("AF_") || v.name === "DATABASE_URL");
       if (!ours.length) return console.log("  (no AF_ settings)");
       for (const v of ours.sort((a, b) => a.name.localeCompare(b.name))) {
-        const secret = /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL/.test(v.name);
+        const secret = /TOKEN|SECRET|PASSWORD|KEY|GRANT|DATABASE_URL/.test(v.name);
         const value = v.valueFrom ? "(from a secret)" : secret ? "(set)" : v.value;
         console.log(`  ${v.name}=${value}`);
       }

@@ -4,12 +4,13 @@
  * the API's runner-api.ts.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import {
   RUNNER_API_PATH,
+  RUNNER_GRANT_HEADER,
   RUNNER_GZIP_BYTES,
   RUNNER_PROTOCOL,
   RUNNER_TOKEN_HEADER,
@@ -47,6 +48,8 @@ export interface RemoteStoreOptions {
   /** What the runner proves itself with. */
   token: () => Promise<string>;
   workerId: string;
+  grant?: string;
+  invocationToken?: () => Promise<string>;
   fetch?: typeof globalThis.fetch;
   /** Waits between attempts when the service cannot be reached; one more attempt than waits. */
   retryMs?: readonly number[];
@@ -78,6 +81,9 @@ export class RemoteStore implements ReportingRunnerStore {
   private readonly base: string;
   /** The task claimed last: what calls that name no task are about. */
   private current: string | null = null;
+  // The job override is only a bootstrap credential. After claim, even a reader
+  // of execution metadata lacks the in-memory secret needed for the lease.
+  private readonly session = randomBytes(32).toString("base64url");
 
   constructor(private readonly options: RemoteStoreOptions) {
     this.base = `${options.url.replace(/\/+$/, "")}${RUNNER_API_PATH}`;
@@ -89,6 +95,11 @@ export class RemoteStore implements ReportingRunnerStore {
     if (hello?.protocol !== RUNNER_PROTOCOL || !Array.isArray(hello.migrations)) {
       throw new Error(
         `The service at ${this.options.url} speaks version ${String(hello?.protocol)} of the runner protocol and this runner version ${RUNNER_PROTOCOL}. Deploy the same image to both.`,
+      );
+    }
+    if (Boolean(hello.assigned) !== Boolean(this.options.grant)) {
+      throw new Error(
+        "Runner assignment mode does not match the service. Check the job and dispatcher images.",
       );
     }
     return hello;
@@ -120,7 +131,10 @@ export class RemoteStore implements ReportingRunnerStore {
     signal?: AbortSignal,
   ): Promise<unknown> {
     const url = `${this.base}${path}`;
-    const token = await this.options.token();
+    const [token, invocation] = await Promise.all([
+      this.options.token(),
+      this.options.invocationToken?.(),
+    ]);
     let response: Response;
     let text: string;
     try {
@@ -128,6 +142,10 @@ export class RemoteStore implements ReportingRunnerStore {
         method,
         headers: {
           [RUNNER_TOKEN_HEADER]: token,
+          ...(invocation && { "X-Serverless-Authorization": "Bearer " + invocation }),
+          ...(this.options.grant && {
+            [RUNNER_GRANT_HEADER]: this.current ? this.session : this.options.grant,
+          }),
           ...(body !== undefined && { "content-type": "application/json" }),
           ...(typeof body === "object" && { "content-encoding": "gzip" }),
         },
@@ -214,7 +232,13 @@ export class RemoteStore implements ReportingRunnerStore {
   // ---- The queue ------------------------------------------------------------
 
   async claimNextTask(_workerId: string, leaseMs: number): Promise<Task | null> {
-    const task = (await this.call("claimNextTask", null, { leaseMs })) as Task | null;
+    if (this.options.grant && this.current) return null;
+    const task = (await this.call("claimNextTask", null, {
+      leaseMs,
+      ...(this.options.grant && {
+        sessionHash: createHash("sha256").update(this.session).digest("hex"),
+      }),
+    })) as Task | null;
     if (!task) return null;
     this.current = task.id;
     return reviveTask(task);
