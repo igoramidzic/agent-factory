@@ -153,8 +153,9 @@ it("slides through the recommended set, then through one chosen model's thinking
   expect(readDraft(draft)).toMatchObject({ model: "argon-3", effort: "low" });
   await user.click(screen.getByRole("button", { name: "Reset to default" }));
   expect(slider.getAttribute("aria-valuetext")).toBe("Neon 2, Medium");
+  // The six steps skip some pairs: one below Neon 2 Medium is Hydrogen 1 High.
   await user.keyboard("{ArrowLeft}");
-  expect(picker.textContent).toBe("Neon 2Light");
+  expect(picker.textContent).toBe("Hydrogen 1High");
 
   await user.click(screen.getByRole("button", { name: "Choose a model" }));
   const list = screen.getByRole("listbox", { name: "Select model" });

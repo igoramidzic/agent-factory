@@ -24,18 +24,51 @@ it("adds the provider only where two names collide", () => {
 
 const models = { available: ["a", "b", "c"], default: "b", effort: "high" as const };
 
-it("steps through every model from light to high thinking", () => {
-  expect(ladder(models).map((stop) => `${stop.model}:${stop.effort}`)).toEqual([
+const pairs = (stops: { model: string; effort: string }[]) =>
+  stops.map((stop) => `${stop.model}:${stop.effort}`);
+
+it("offers every pair while there are six or fewer", () => {
+  expect(pairs(ladder({ available: ["a", "b"], default: "a" }))).toEqual([
     "a:low",
     "a:medium",
     "a:high",
     "b:low",
     "b:medium",
     "b:high",
+  ]);
+});
+
+it("spreads at most six steps from lightest to strongest, keeping the default", () => {
+  expect(pairs(ladder(models))).toEqual(["a:low", "a:high", "b:low", "b:high", "c:low", "c:high"]);
+  expect(pairs(ladder({ ...models, effort: "medium" }))).toEqual([
+    "a:low",
+    "a:high",
+    "b:medium",
+    "b:high",
     "c:low",
-    "c:medium",
     "c:high",
   ]);
+  const many = {
+    available: ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"],
+    default: "m4",
+    effort: "low" as const,
+  };
+  const stops = pairs(ladder(many));
+  expect(stops).toHaveLength(6);
+  expect(stops[0]).toBe("m1:low");
+  expect(stops.at(-1)).toBe("m8:high");
+  expect(stops).toContain("m4:low");
+});
+
+it("moves a recommended choice that left the slider to its nearest step", () => {
+  expect(currentChoice(models, { model: "b", effort: "medium" })).toEqual({
+    model: "b",
+    effort: "low",
+    pinned: false,
+  });
+  expect(currentChoice(models, { model: "b", effort: "medium", pinned: true }).effort).toBe(
+    "medium",
+  );
 });
 
 it("keeps a saved choice only while its model is offered", () => {
@@ -50,5 +83,7 @@ it("keeps a saved choice only while its model is offered", () => {
     effort: "high",
     pinned: false,
   });
-  expect(currentChoice({ ...models, effort: undefined }, { model: "a" }).effort).toBe("medium");
+  expect(currentChoice({ ...models, effort: undefined }, { model: "a", pinned: true }).effort).toBe(
+    "medium",
+  );
 });
