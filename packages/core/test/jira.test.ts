@@ -81,3 +81,28 @@ it("requires an explicit start, current assignment and one writable match", () =
     ]),
   ).toHaveProperty("repo", repo);
 });
+
+it("allows only an assigned commenter's explicit GitLab path to opt into discovery", () => {
+  const body = "@Codi-Integration implement this ticket\nRepo: gitlab:group/sub/portal";
+  expect(jiraRequest({ ...event, body }, [])).toMatchObject({ gitlab: "group/sub/portal" });
+  expect(
+    jiraRequest(
+      { ...event, body: "@Codi-Integration implement this ticket in repo group/sub/portal" },
+      [],
+    ),
+  ).toMatchObject({ gitlab: "group/sub/portal" });
+  const typed = { ...event, body: "@Codi-Integration implement this, repo: group/portal" };
+  expect(jiraRequest(typed, [])).toMatchObject({ gitlab: "group/portal" });
+  const saved = { ...repo, slug: "group/portal" };
+  expect(jiraRequest(typed, [saved])).toHaveProperty("repo", saved);
+  expect(jiraRequest(typed, [saved, { ...saved, tlaKey: "OPS" }])).toHaveProperty("reply");
+  for (const input of [
+    { ...event, body, author: "eve" },
+    { ...event, body, revision: 2 },
+    { ...event, issue: { ...issue, description: body } },
+    { ...event, body: body + "\nRepo: PAY/ledger" },
+    { ...event, body: body.replace("sub", "..") },
+    { ...event, body: body + "@branch" },
+  ])
+    expect(jiraRequest(input, [])).toHaveProperty("reply");
+});

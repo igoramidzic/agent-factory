@@ -1,5 +1,6 @@
 import { JiraSelect, kinds, priorities, statuses, assignees } from "@/components/jira-select";
-import { jiraRepository } from "@af/core/jira";
+import { RepositorySearch } from "@/components/repository-search";
+import { jiraGitLabPath, jiraRepository, withJiraRepository } from "@af/core/jira";
 import {
   JIRA_BOT,
   jiraCommand,
@@ -8,7 +9,7 @@ import {
   type JiraChange,
   type JiraFields,
 } from "@af/core/api-contract";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, ArrowUpRight, AtSign } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router";
@@ -47,7 +48,10 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
   });
   const repos =
     catalog.data?.tlas.flatMap((t) => t.repos.map((r) => ({ ...r, tlaKey: t.key }))) ?? [];
-  const target = issue && command && jiraRepository(issue, text, repos);
+  const queryClient = useQueryClient();
+  const gitlab = command ? jiraGitLabPath(text.trim(), repos) : null;
+  const target = issue && command && !gitlab ? jiraRepository(issue, text, repos) : null;
+  const destination = gitlab ?? (target && target.tlaKey + "/" + target.name);
   const person = (id: string | null) => board.people.find((p) => p.id === id);
   const comments = board.comments.filter((c) => c.issueId === issue?.id);
   const send = async (change: JiraChange) => {
@@ -55,6 +59,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
     try {
       await save(change);
       if (change.action === "comment") {
+        if (gitlab) void queryClient.invalidateQueries({ queryKey: ["catalog"] });
         setText("");
         setNonce(crypto.randomUUID());
       }
@@ -240,29 +245,23 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
                   <div className="j-warning">
                     {issue.assignee !== user.id
                       ? "Assign this issue to yourself to start work."
-                      : target
-                        ? "Start a real Codi Box as " +
-                          user.displayName +
-                          " in " +
-                          target.tlaKey +
-                          "/" +
-                          target.name +
-                          "? It can publish changes."
-                        : "This can start a real Codi Box. Name one repository here or in the ticket. Codi will ask if the target is unclear."}
-                    {repos.length > 0 && (
-                      <JiraSelect
-                        label="Insert repository"
-                        placeholder="Insert repository name…"
-                        value=""
-                        options={repos.map((r) => ({
-                          value: r.tlaKey + "/" + r.name,
-                          label: r.tlaKey + "/" + r.name,
-                        }))}
-                        onChange={(v) =>
-                          compose(text.replace(/\n?Repo: [^\n]+$/i, "").trimEnd() + "\nRepo: " + v)
-                        }
+                      : destination
+                        ? `Start a real Codi Box as ${user.displayName} in ${destination}? It can publish changes.`
+                        : "Choose a repository or name one in the command. Sending a command can start a real Codi Box."}
+                    <div className="mt-2">
+                      <RepositorySearch
+                        catalog={catalog.data}
+                        catalogError={catalog.error}
+                        loading={catalog.isPending}
+                        disabled={locked}
+                        invalid={false}
+                        value={gitlab ? { slug: gitlab } : target}
+                        onChange={({ slug, ref }) => {
+                          const name = ref ? ref.tla + "/" + ref.repo : "gitlab:" + slug;
+                          compose(withJiraRepository(text, name));
+                        }}
                       />
-                    )}
+                    </div>
                   </div>
                 )}
                 <div className="j-buttons">

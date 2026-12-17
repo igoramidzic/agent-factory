@@ -15,6 +15,7 @@ import { HttpError, publicError } from "./errors";
 interface Intake {
   store: Pick<TaskStore, "getUser" | "listReposForUser">;
   local: boolean;
+  selectGitLab: ((user: string, slug: string) => Promise<Repo>) | undefined;
   personalGitLab?: (user: string) => Promise<boolean>;
   submit: (
     principal: Principal,
@@ -33,19 +34,32 @@ async function receive(jira: JiraService, id: string, intake: Intake) {
   const request = jiraRequest(event, await intake.store.listReposForUser(user.id));
   if (!request) return;
   if ("reply" in request) return jira.reply(id, request.reply);
-  const { repo, prompt } = request;
-  if (repo.scmProvider === "gitlab") {
+  const { prompt } = request;
+  if ("gitlab" in request || request.repo.scmProvider === "gitlab") {
     if (!(await intake.personalGitLab?.(user.id)))
       return jira.reply(
         id,
         "This requires personal GitLab sign-in in Agent Factory. Connect your account and try again.",
       );
-  } else if (!intake.local || repo.scmProvider !== "git") {
+  } else if (!intake.local || request.repo.scmProvider !== "git") {
     return jira.reply(
       id,
       "Choose a GitLab repository connected to your account. Machine Git credentials are only available in single-user local mode.",
     );
   }
+  let repo: Repo | undefined;
+  if ("gitlab" in request) {
+    try {
+      repo = await intake.selectGitLab?.(user.id, request.gitlab);
+    } catch (error) {
+      if (!publicError(error)) throw error;
+    }
+    if (!repo || repo.readOnly || repo.scmProvider !== "gitlab")
+      return jira.reply(
+        id,
+        "I couldn't verify a writable GitLab project. Use Choose repository and send the command again.",
+      );
+  } else repo = request.repo;
   try {
     await intake.submit(
       { userId: user.id, email: user.email, displayName: user.displayName, isAdmin: user.isAdmin },

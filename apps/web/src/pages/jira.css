@@ -144,8 +144,7 @@
   border-radius: 50%;
   background: var(--tone, var(--sub));
 }
-.j-dialog label .j-select,
-.j-warning .j-select {
+.j-dialog label .j-select {
   width: 100%;
 }
 .jira .j-status {
@@ -874,8 +873,11 @@ aside .j-avatar {
   background: var(--highlight);
   border-radius: 5px;
 }
-.j-warning .j-select {
-  margin-top: 7px;
+.j-warning {
+  overflow-wrap: anywhere;
+}
+.j-warning button {
+  max-width: 100%;
 }
 @media (max-width: 849px) {
   .j-work aside {

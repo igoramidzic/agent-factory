@@ -513,6 +513,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       store,
       local: auth.id === "local",
       personalGitLab: options.jiraPersonalGitLab,
+      selectGitLab: taskGitLab?.select.bind(taskGitLab),
       submit: async (principal, repo, prompt, comment, key) => {
         await queueTask(principal, { repo: repo.name, prompt, requestId: comment }, repo, {
           comment,

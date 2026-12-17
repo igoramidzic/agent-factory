@@ -6,7 +6,7 @@ import type { JiraBoard, JiraChange } from "@af/core/api-contract";
 import JiraPage from "../src/pages/jira";
 import { renderPage } from "./render";
 
-function setup() {
+function setup(empty = false) {
   const board: JiraBoard = {
     people: [
       { id: "me", name: "Pat", sample: false },
@@ -88,15 +88,43 @@ function setup() {
     client: {
       jiraBoard,
       changeJira,
+      listTasks: async () => ({ tasks: [] }),
+      gitlabStatus: async ({ search } = {}) => ({
+        projects:
+          search === "portal"
+            ? [
+                {
+                  slug: "group/sub/portal",
+                  description: "",
+                  url: "https://gitlab.example/group/sub/portal",
+                  defaultBranch: "main",
+                  role: "developer",
+                  archived: false,
+                  canPush: true,
+                  state: "available",
+                },
+              ]
+            : [],
+        url: "https://gitlab.example",
+        hasToken: true,
+        account: null,
+        token: null,
+        problem: null,
+        warnings: [],
+        repos: [],
+        catalogPath: null,
+      }),
       catalog: async () => ({
-        tlas: [
-          {
-            key: "PAY",
-            name: "Payments",
-            description: "",
-            repos: [{ name: "ledger", slug: "org/ledger", aliases: [], description: "" }],
-          },
-        ],
+        tlas: empty
+          ? []
+          : [
+              {
+                key: "PAY",
+                name: "Payments",
+                description: "",
+                repos: [{ name: "ledger", slug: "org/ledger", aliases: [], description: "" }],
+              },
+            ],
       }),
     },
   });
@@ -193,7 +221,8 @@ it("creates an issue, edits it and submits a command with a repository preview a
   await choose(user, "Status", "In progress");
   await user.type(screen.getByLabelText("Add a comment"), "@cod");
   await user.click(button("@Codi-Integration"));
-  await choose(user, "Insert repository", "PAY/ledger");
+  await user.click(button("Repository: org/ledger"));
+  await user.click(await screen.findByRole("button", { name: "org/ledger" }));
   await screen.findByText(/real Codi Box as Pat in PAY\/ledger/);
   changeJira.mockRejectedValueOnce(new Error("Retry delivery"));
   await user.click(button("Send command"));
@@ -296,4 +325,21 @@ it("opens a floating status menu with the keyboard and saves the selected field"
     action: "create",
     fields: { kind: "Bug", priority: "High", assignee: "other", status: "In progress" },
   });
+});
+
+it("searches GitLab with no saved repositories and sends the selected path only on submit", async () => {
+  const { user, changeJira } = setup(true);
+  await user.click(await screen.findByRole("button", { name: /Design search/ }));
+  await user.click(button("Codi-Integration"));
+  await user.click(button("Choose repository"));
+  await user.type(await screen.findByLabelText("Search repositories"), "portal");
+  await user.click(await screen.findByRole("button", { name: "group/sub/portal" }));
+  expect(changeJira).not.toHaveBeenCalled();
+  await screen.findByText(/real Codi Box as Pat in group\/sub\/portal/);
+  await user.click(button("Send command"));
+  expect(changeJira).toHaveBeenCalledWith(
+    expect.objectContaining({
+      body: "@Codi-Integration implement this ticket\nRepo: gitlab:group/sub/portal",
+    }),
+  );
 });

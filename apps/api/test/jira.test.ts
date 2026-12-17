@@ -1,3 +1,4 @@
+import { createGitLabConnect } from "../src/gitlab";
 import { createClient } from "@af/client";
 import { PgJiraDemo, syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -237,6 +238,85 @@ it.skipIf(!hasTestDatabase)(
     } finally {
       await local.close();
       await shared.close();
+      await db.cleanup();
+    }
+  },
+);
+
+it.skipIf(!hasTestDatabase)(
+  "discovers an unsaved project as the assigned author and rejects blocked projects",
+  async () => {
+    const db = await createTestDatabase();
+    const { store } = db;
+    const lookups: string[] = [];
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      jiraDemo: new PgJiraDemo(db.pool),
+      jiraPersonalGitLab: async () => true,
+      gitlab: createGitLabConnect({
+        store,
+        url: "https://gitlab.example",
+        catalogPath: null,
+        directory: async (user) => ({
+          url: "https://gitlab.example",
+          whoami: async () => ({ id: user, login: "pat", name: "Pat", email: null }),
+          tokenInfo: async () => null,
+          listProjects: async () => [],
+          getProject: async (path, options) => {
+            lookups.push(user);
+            expect(options?.verifyDeveloper).toBe(true);
+            return {
+              path,
+              description: "",
+              url: "https://gitlab.example/" + path,
+              defaultBranch: "main",
+              role: "developer",
+              canPush: !path.endsWith("blocked"),
+              archived: false,
+            };
+          },
+        }),
+      }),
+    });
+    try {
+      const baseUrl = await app.listen({ port: 0, host: "127.0.0.1" });
+      async function login(name: string) {
+        const user = await store.upsertUser({
+          email: name + "@example.com",
+          displayName: name,
+          isAdmin: false,
+          scmLogins: {},
+        });
+        const token = generateToken();
+        await store.createApiToken({ userId: user.id, name: "test", tokenHash: hashToken(token) });
+        return { client: createClient({ baseUrl, token }), id: user.id };
+      }
+      const { client, id } = await login("Pat");
+      const other = await login("Other");
+      const issue = (await client.jiraBoard()).issues.find((i) => i.assignee === id)!;
+      const command = (project: string) =>
+        ({
+          action: "comment",
+          id: issue.id,
+          revision: issue.revision,
+          nonce: crypto.randomUUID(),
+          body: "@Codi-Integration implement this ticket\nRepo: gitlab:group/sub/" + project,
+        }) as const;
+      await other.client.changeJira(command("portal"));
+      expect(lookups).toEqual([]);
+      await client.changeJira(command("blocked"));
+      expect((await client.jiraBoard()).comments.at(-1)?.body).toContain("writable");
+      expect((await client.listTasks()).tasks).toEqual([]);
+      expect((await client.catalog()).tlas).toEqual([]);
+      await client.changeJira(command("portal"));
+      expect(lookups).toEqual([id, id]);
+      expect((await client.listTasks()).tasks).toMatchObject([
+        { repo: "portal", status: "queued" },
+      ]);
+      expect((await other.client.catalog()).tlas).toEqual([]);
+    } finally {
+      await app.close();
       await db.cleanup();
     }
   },
