@@ -1,4 +1,5 @@
-import { CheckIcon, ChevronRightIcon, RotateCcwIcon, ZapIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, RotateCcwIcon } from "lucide-react";
+import { cn } from "cn";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -124,7 +125,7 @@ function ModelSlider({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        side="top"
+        side="bottom"
         collisionPadding={10}
         ref={content}
         onOpenAutoFocus={(event) => {
@@ -135,7 +136,7 @@ function ModelSlider({
             slider.focus();
           }
         }}
-        className="w-80 max-w-[calc(100vw-1.25rem)] gap-2 rounded-[16px] p-3 shadow-lg"
+        className="w-72 max-w-[calc(100vw-1.25rem)] gap-2 p-2.5 shadow-lg"
       >
         {listing ? (
           <div role="listbox" aria-label="Select model" className="flex flex-col">
@@ -164,26 +165,29 @@ function ModelSlider({
           </div>
         ) : (
           <>
-            <div className="relative flex min-h-12 items-center">
-              <ZapIcon aria-hidden className="absolute left-1 size-4 text-muted-foreground" />
+            <div className="relative flex min-h-11 items-center">
               <button
                 type="button"
                 aria-label="Choose a model"
                 onClick={() => setListing(true)}
-                className="mx-8 flex min-w-0 flex-1 flex-col items-center rounded-[10px] px-2 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-info/40"
+                className={cn(
+                  "flex min-w-0 flex-1 flex-col items-center px-2 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-info/40",
+                  // Leave room for the reset button while keeping the text centred.
+                  !value.pinned && "mx-8",
+                )}
               >
                 {value.pinned ? (
-                  <span className="flex max-w-full items-center gap-1 text-base">
+                  <span className="flex max-w-full items-center gap-1 text-sm">
                     <span className="truncate font-medium">{name(value.model)}</span>
                     <span className="shrink-0 text-muted-foreground">{effort}</span>
-                    <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+                    <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
                   </span>
                 ) : (
                   <>
                     <span className="text-base font-semibold text-info">{effort}</span>
-                    <span className="flex max-w-full items-center gap-0.5 text-sm text-muted-foreground">
+                    <span className="flex max-w-full items-center gap-0.5 text-xs text-muted-foreground">
                       <span className="truncate">{name(value.model)}</span>
-                      <ChevronRightIcon className="size-4 shrink-0" />
+                      <ChevronRightIcon className="size-3.5 shrink-0" />
                     </span>
                   </>
                 )}
@@ -195,7 +199,7 @@ function ModelSlider({
                   size="icon-sm"
                   aria-label="Reset to default"
                   title="Reset to default"
-                  className="absolute right-0 rounded-full text-muted-foreground"
+                  className="absolute right-0 text-muted-foreground"
                   onClick={() => {
                     onChange(fallback);
                     // The button goes away at the default, so keep focus in the popover.
@@ -206,15 +210,13 @@ function ModelSlider({
                 </Button>
               )}
             </div>
-            <div className="px-1 pb-1">
+            <div className="pb-0.5">
               <Slider
                 label={value.pinned ? "Thinking" : "Model and thinking"}
-                min={0}
                 max={value.pinned ? EFFORTS.length - 1 : stops.length - 1}
-                step={1}
-                value={[position]}
+                value={position}
                 valueText={`${name(value.model)}, ${effort}`}
-                onValueChange={([index = 0]) => {
+                onChange={(index) => {
                   if (value.pinned) {
                     onChange({ ...value, effort: EFFORTS[index] ?? value.effort });
                   } else {
@@ -251,7 +253,7 @@ function ListOption({
       aria-selected={selected}
       title={title}
       onClick={onSelect}
-      className="flex items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
+      className="flex items-center gap-2 px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted"
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="wrap-anywhere">{label}</span>
