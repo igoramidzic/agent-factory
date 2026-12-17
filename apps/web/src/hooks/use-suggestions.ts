@@ -8,6 +8,7 @@ import { useMutation, useMutationState, useQuery, useQueryClient } from "@tansta
 import { toast } from "sonner";
 import { gitlabUnavailable } from "@/hooks/use-gitlab";
 import { useSession } from "@/lib/session";
+import { applyTaskChange } from "@/lib/task-updates";
 
 import { readSuggestions } from "@/lib/suggestion-cache";
 
@@ -15,7 +16,8 @@ const suggestionsKey = (userId: string) => ["suggestions", userId];
 const dismissalKey = (userId: string) => ["dismiss-suggestion", userId];
 // Send rapid dismiss, undo and start clicks to the server in order.
 const suggestionScope = (userId: string) => ({ id: `suggestions:${userId}` });
-const REFRESH_MS = 120_000;
+// Spread checks from browsers opened together across a 20-second window.
+const REFRESH_MS = 110_000 + Math.floor(Math.random() * 20_000);
 
 interface Dismissal {
   suggestion: SuggestionDto;
@@ -58,13 +60,14 @@ function applyDismissal(
   return { suggestions: suggestions.toSpliced(index, 0, suggestion) };
 }
 
-/** Check GitLab only while the task list is visible, well outside the task polling loop. */
+/** GitLab feedback can arrive independently of task activity. */
 export function useSuggestions() {
-  const { client, user } = useSession();
+  const { client, user, suggestionsAvailable } = useSession();
   const query = useQuery({
+    enabled: suggestionsAvailable !== false,
     queryKey: suggestionsKey(user.id),
     queryFn: () => client.listSuggestions(),
-    initialData: () => readSuggestions(user.id),
+    initialData: () => (suggestionsAvailable === false ? undefined : readSuggestions(user.id)),
     initialDataUpdatedAt: 0,
     retry: false,
     staleTime: REFRESH_MS,
@@ -144,7 +147,7 @@ export function useStartSuggestion() {
         number: suggestion.number,
         ...suggestionRef(suggestion),
       }),
-    onSuccess: async (_, { repoId, number }) => {
+    onSuccess: async (task, { repoId, number }) => {
       // A poll already in flight could otherwise restore the suggestion.
       await queryClient.cancelQueries({ queryKey });
       queryClient.setQueryData<ListSuggestionsResponse>(
@@ -154,7 +157,7 @@ export function useStartSuggestion() {
             suggestions: data.suggestions.filter((s) => s.repoId !== repoId || s.number !== number),
           },
       );
-      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      applyTaskChange(queryClient, { kind: "upsert", task });
       // Starting from GitLab can also add a project to the repository picker.
       void queryClient.invalidateQueries({ queryKey: ["catalog"] });
     },
@@ -166,10 +169,15 @@ export function useStartSuggestion() {
 }
 
 export function useSuggestionAutomation() {
-  const { client, user } = useSession();
+  const { client, user, suggestionsAvailable } = useSession();
   const cache = useQueryClient();
   const queryKey = ["suggestion-automation", user.id];
-  const query = useQuery({ queryKey, queryFn: () => client.suggestionAutomation(), retry: false });
+  const query = useQuery({
+    enabled: suggestionsAvailable !== false,
+    queryKey,
+    queryFn: () => client.suggestionAutomation(),
+    retry: false,
+  });
   const change = useMutation({
     mutationFn: (input: AutomationChange) => client.setSuggestionAutomation(input),
     onSuccess: async (data) => {

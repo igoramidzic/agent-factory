@@ -6,6 +6,8 @@ import {
   catalogResponseSchema,
   errorResponseSchema,
   eventSchema,
+  taskUpdateSchema,
+  type TaskUpdate,
   eventsResponseSchema,
   suggestionAutomationSchema,
   type SuggestionAutomation,
@@ -61,6 +63,7 @@ export interface ListTasksOptions {
   scope?: "mine" | "everyone" | "others" | undefined;
   /** Supplement the unfiltered first page with older active tasks. */
   includeActive?: boolean;
+  includeActivity?: boolean;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
@@ -121,6 +124,8 @@ export interface AgentFactoryClient {
   removeSandbox(id: string): Promise<void>;
   /** Yields events until the caller aborts; reconnects from the last seen `seq` on drops. */
   streamEvents(id: string, options?: StreamOptions): AsyncIterable<EventDto>;
+  /** Subscribe first, then read a snapshot on each sync, including after reconnects. */
+  streamTaskUpdates(signal?: AbortSignal): AsyncIterable<TaskUpdate>;
 }
 
 const DEFAULT_TUNING: StreamTuning = {
@@ -201,17 +206,23 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     return parsed.data;
   }
 
-  async function* streamEvents(id: string, opts: StreamOptions = {}): AsyncGenerator<EventDto> {
-    const { signal } = opts;
-    let last = opts.after ?? 0;
+  async function* stream<T>(
+    target: () => string,
+    schema: z.ZodType<T>,
+    signal?: AbortSignal,
+  ): AsyncGenerator<T> {
     let failures = 0;
 
     while (!signal?.aborted) {
       // One controller per connection so an idle timeout can kill just this attempt.
       const attempt = new AbortController();
-      const onAbort = () => attempt.abort();
-      signal?.addEventListener("abort", onAbort, { once: true });
       let idle: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => {
+        // A subscriber may be paused at yield and never call next() again.
+        clearTimeout(idle);
+        attempt.abort();
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       const armIdle = () => {
         clearTimeout(idle);
         idle = setTimeout(() => attempt.abort(), tuning.idleTimeoutMs);
@@ -219,14 +230,14 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
 
       try {
         armIdle();
-        const response = await send(url(ROUTES.eventStream(id), { after: last }), {
+        const response = await send(target(), {
           method: "GET",
           headers: headers({ accept: "text/event-stream" }),
           signal: attempt.signal,
         });
         if (!response.body) throw new Error("empty stream body");
 
-        const pending: EventDto[] = [];
+        const pending: T[] = [];
         const parser = createParser({
           onEvent: (message) => {
             let data: unknown;
@@ -236,7 +247,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
               return;
             }
             // Unknown event types from a newer server are skipped, not fatal.
-            const parsed = eventSchema.safeParse(data);
+            const parsed = schema.safeParse(data);
             if (parsed.success) pending.push(parsed.data);
           },
         });
@@ -248,8 +259,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           armIdle();
           parser.feed(value);
           for (const event of pending.splice(0)) {
-            if (event.seq <= last) continue;
-            last = event.seq;
+            if (signal?.aborted) return;
             failures = 0;
             yield event;
           }
@@ -294,6 +304,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           before: opts.before,
           scope: opts.scope,
           includeActive: opts.includeActive ? "true" : undefined,
+          includeActivity: opts.includeActivity ? "true" : undefined,
         },
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
@@ -325,7 +336,19 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     removeSandbox: async (sandboxId) => {
       await request("DELETE", ROUTES.sandbox(sandboxId), z.object({ ok: z.literal(true) }));
     },
-    streamEvents,
+    streamTaskUpdates: (signal) => stream(() => url(ROUTES.taskUpdates), taskUpdateSchema, signal),
+    async *streamEvents(id, opts = {}) {
+      let last = opts.after ?? 0;
+      for await (const event of stream(
+        () => url(ROUTES.eventStream(id), { after: last }),
+        eventSchema,
+        opts.signal,
+      )) {
+        if (event.seq <= last) continue;
+        last = event.seq;
+        yield event;
+      }
+    },
   };
 }
 

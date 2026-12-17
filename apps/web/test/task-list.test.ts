@@ -1,4 +1,6 @@
 import type { TaskDto } from "@af/core/api-contract";
+import { QueryClient, type InfiniteData } from "@tanstack/react-query";
+import { applyTaskChange, PAGE_SIZE, patchPages, type TaskPage } from "../src/lib/task-updates";
 import { describe, expect, it } from "vitest";
 import { taskList } from "../src/lib/task-list";
 import { isStarting, nowDoing } from "../src/lib/steps";
@@ -68,5 +70,69 @@ describe("task list", () => {
     expect(nowDoing(pending, "container")).toBe("Starting a container");
     expect(isStarting(pending, undefined)).toBe(false);
     expect(nowDoing(pending, undefined)).toBe("Waiting for a free container");
+  });
+});
+
+describe("live task cache", () => {
+  const mine = ["tasks", "all", "mine"];
+  const team = ["tasks", "all", "others"];
+  const row = { ...task("a", "running"), pendingInput: null };
+  const done = { ...row, status: "completed" as const, updatedAt: "2026-11-03" };
+  const initial = {
+    pages: [{ tasks: [row], beforeNext: "cursor" }, { tasks: [task("older", "failed")] }],
+    pageParams: ["", "cursor"],
+  };
+
+  it("patches only matching lists and details, without refetching history", () => {
+    const cache = new QueryClient();
+    const detail = ["tasks", "detail", row.id];
+    cache.setQueryData(mine, initial);
+    cache.setQueryData(team, { pages: [{ tasks: [] }], pageParams: [""] });
+    cache.setQueryData(detail, row);
+    applyTaskChange(cache, { kind: "upsert", task: done });
+    applyTaskChange(cache, { kind: "upsert", task: row });
+    expect(cache.getQueryData(detail)).toEqual(done);
+    const data = cache.getQueryData<InfiniteData<TaskPage>>(mine)!;
+    expect(data.pages[0]?.tasks).toEqual([done]);
+    expect(data.pages[1]).toBe(initial.pages[1]);
+    expect(cache.getQueryState(mine)?.isInvalidated).toBe(false);
+    expect(cache.getQueryData(team)).toEqual({ pages: [{ tasks: [] }], pageParams: [""] });
+    applyTaskChange(cache, { kind: "deleted", id: row.id, mine: true });
+    expect(cache.getQueryState(detail)?.isInvalidated).toBe(true);
+    expect(cache.getQueryData<InfiniteData<TaskPage>>(mine)?.pages[0]).toEqual({
+      tasks: [],
+      beforeNext: "cursor",
+    });
+  });
+
+  it("replays a change arriving during the snapshot and ignores old sessions", async () => {
+    const cache = new QueryClient();
+    const fetching = cache.fetchQuery({ queryKey: mine, queryFn: async () => initial });
+    applyTaskChange(cache, { kind: "upsert", task: done });
+    await fetching;
+    expect(cache.getQueryData<InfiniteData<TaskPage>>(mine)?.pages[0]?.tasks).toEqual([done]);
+    cache.clear();
+    applyTaskChange(cache, { kind: "upsert", task: done });
+    expect(cache.getQueryData(mine)).toBeUndefined();
+  });
+
+  it("keeps activity, older follow-ups and cursors through new arrivals", () => {
+    const tasks = Array.from({ length: PAGE_SIZE }, (_, i) => ({
+      ...task(String(i), "completed"),
+      createdAt: new Date(100000 - i * 1000).toISOString(),
+    }));
+    const data = patchPages(
+      { pages: [{ tasks }], pageParams: [""] },
+      { kind: "upsert", task: row },
+    );
+    expect(data.pages[0]?.tasks).toHaveLength(PAGE_SIZE);
+    expect(data.pages[0]?.beforeNext).toBe(tasks.at(-2)?.createdAt);
+    const older = { ...row, id: "old", createdAt: "1960-01-01" };
+    const follow = patchPages(data, { kind: "upsert", task: older });
+    const activity = patchPages(follow, { kind: "activity", id: "old", mine: true, activity: [] });
+    expect(activity.pages[0]?.olderActive).toEqual([{ ...older, activity: [] }]);
+    expect(
+      patchPages(activity, { kind: "deleted", id: "old", mine: true }).pages[0]?.olderActive,
+    ).toEqual([]);
   });
 });

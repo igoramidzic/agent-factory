@@ -168,6 +168,19 @@ export interface ReviewTaskStore {
   ): Promise<DismissedSuggestion[]>;
 }
 
+/** A wakeup, or null when the listener has reconnected and changes may be missing. */
+export type TaskNotice =
+  { id: string; activity?: boolean; deletedByOwner?: string } | { reauthenticate: string } | null;
+
+export interface TaskNames {
+  requester: { displayName: string } | null;
+  repo: Pick<Repo, "name" | "slug" | "scmProvider"> | null;
+  tla: string | null;
+}
+export interface ListedTask extends Task {
+  names: TaskNames;
+}
+
 export interface TaskListFilter {
   /** Defaults to this user's tasks. The caller authorizes shared views. */
   scope?: "mine" | "everyone" | "others";
@@ -210,7 +223,9 @@ export interface TaskStore extends PipelineStore {
   /** Null when the task does not exist or belongs to someone else. */
   getTaskForUser(taskId: string, userId: string): Promise<Task | null>;
   /** Newest first. */
-  listTasksForUser(userId: string, filter: TaskListFilter): Promise<Task[]>;
+  listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]>;
+  /** Current rows for a batch of wakeups. The caller filters viewers by requesterId. */
+  listTasksById(ids: string[]): Promise<ListedTask[]>;
   /** Events with `seq > afterSeq`, oldest first. */
   listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]>;
   getPendingInput(taskId: string): Promise<InputRequest | null>;
@@ -262,7 +277,11 @@ export interface TaskStore extends PipelineStore {
   /** At most `limit` queued tasks, and the number running. Claims nothing. */
   queueSnapshot(limit: number): Promise<QueueSnapshot>;
 
-  // Notifications (LISTEN/NOTIFY on PostgreSQL). Both return an unsubscribe function.
+  /** Latest row activity for the given, already authorized tasks. */
+  listTaskActivity(ids: string[]): Promise<TaskEvent[]>;
+
+  // Notifications (LISTEN/NOTIFY on PostgreSQL).
+  onTaskChange(listener: (notice: TaskNotice) => void): Promise<() => Promise<void>>;
   onEvent(
     listener: (notice: { taskId: string; seq: number }) => void,
   ): Promise<() => Promise<void>>;

@@ -44,7 +44,43 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0009_suggestion_dismissals",
       "0010_check_dismissals",
       "0011_suggestion_automation",
+      "0012_task_updates",
     ]);
+  });
+
+  it("upgrades existing tasks from 0011 and reads only the latest row activity", async () => {
+    const existing = await createTestDatabase();
+    try {
+      await existing.pool.query(`DROP FUNCTION notify_task_update() CASCADE;
+        DROP INDEX task_activity_idx,tasks_recent_idx,tasks_active_idx;
+        DELETE FROM schema_migrations WHERE version='0012_task_updates'`);
+      const user = await seedUser(existing, "upgrade12@example.com");
+      const task = await seedTask(existing, user.id);
+      const add = existing.store.appendEvent.bind(existing.store, task.id);
+      await add("step.started", { step: "implement" });
+      await add("step.started", { step: "review" });
+      await add("agent.tool", { tool: "test" });
+      await add("agent.tool", { phase: "finished", outputTail: "ignored" });
+      await add("task.log", { kind: "sandbox.stats", memUsedMb: 50 });
+      await add("task.log", { message: "ignored" });
+      expect(await migrate(existing.pool)).toEqual(["0012_task_updates"]);
+      expect((await existing.store.listTaskActivity([task.id])).map((e) => e.payload)).toEqual([
+        { step: "review" },
+        { tool: "test" },
+        { kind: "sandbox.stats", memUsedMb: 50 },
+      ]);
+      const seen: string[] = [];
+      const off = await existing.store.onTaskChange((n) => {
+        if (n && "id" in n) seen.push(n.id);
+      });
+      await existing.pool.query("BEGIN; UPDATE tasks SET status='running'; ROLLBACK");
+      await existing.store.deleteTask(task.id);
+      await waitFor(() => seen.length > 0);
+      await off();
+      expect(seen).toEqual([task.id]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("upgrades 0010 without opting existing accounts into automation", async () => {
@@ -150,6 +186,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0009_suggestion_dismissals",
         "0010_check_dismissals",
         "0011_suggestion_automation",
+        "0012_task_updates",
       ]);
     } finally {
       await fresh.cleanup();

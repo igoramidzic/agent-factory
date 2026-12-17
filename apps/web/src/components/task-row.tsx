@@ -7,7 +7,7 @@ import { TaskOrigin } from "@/components/task-origin";
 import { StatusBadge } from "@/components/status-badge";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
-import { useTaskEvents } from "@/hooks/use-task-events";
+import { summarize } from "@/lib/activity";
 import { formatAge, formatDuration, taskElapsedMs, taskRepoUrl, taskTarget } from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
@@ -125,7 +125,7 @@ function Row({
 
 function ActiveRow({ task }: { task: TaskDto }) {
   const now = useNow();
-  const { activity, loading } = useTaskEvents(task.id, { poll: true });
+  const activity = summarize(task.activity ?? []);
   const step = useTaskStep(task, activity.step);
   const working = task.status === "running";
   const elapsed = taskElapsedMs(task, now);
@@ -137,15 +137,13 @@ function ActiveRow({ task }: { task: TaskDto }) {
       : false;
 
   const headline =
-    loading && !step
-      ? "Loading activity…"
-      : task.status === "awaiting_input"
-        ? `Waiting for ${task.mine ? "your" : `${task.requester?.displayName ?? "someone"}'s`} answer`
-        : `${nowDoing(task, step)}${
-            working && step === "review" && round?.round !== undefined
-              ? ` · round ${round.round}${round.maxRounds !== undefined ? `/${round.maxRounds}` : ""}`
-              : ""
-          }`;
+    task.status === "awaiting_input"
+      ? `Waiting for ${task.mine ? "your" : `${task.requester?.displayName ?? "someone"}'s`} answer`
+      : `${nowDoing(task, step)}${
+          working && step === "review" && round?.round !== undefined
+            ? ` · round ${round.round}${round.maxRounds !== undefined ? `/${round.maxRounds}` : ""}`
+            : ""
+        }`;
 
   const detail =
     working && activity.tool
@@ -155,7 +153,7 @@ function ActiveRow({ task }: { task: TaskDto }) {
   return (
     <Row
       task={task}
-      starting={loading || isStarting(task, step)}
+      starting={isStarting(task, step)}
       time={elapsed === null ? formatAge(task.createdAt, now) : formatDuration(elapsed)}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
@@ -166,7 +164,7 @@ function ActiveRow({ task }: { task: TaskDto }) {
             <MemoryStickIcon className="size-3.5" /> Memory high
           </span>
         )}
-        {!loading && detail && (
+        {detail && (
           <span
             className="min-w-24 flex-1 truncate font-mono text-[0.8125rem] text-muted-foreground"
             title={detail}

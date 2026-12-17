@@ -56,7 +56,7 @@ export function useTaskNotifications() {
   const onList = !!useMatch("/tasks");
   const openTaskId = useMatch("/tasks/:id")?.params.id;
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
-  const tasks = useRecentTasks(true);
+  const tasks = useRecentTasks();
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   const previous = useRef<Map<string, TaskDto["status"]> | null>(null);

@@ -22,6 +22,7 @@ import { isActive, useTask } from "@/hooks/use-tasks";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { applyTaskChange } from "@/lib/task-updates";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
@@ -82,10 +83,9 @@ function TaskDetail({ id }: { id: string }) {
   }, [feed.events, pendingInput]);
   const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["tasks"] });
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
-    onSuccess: refresh,
+    onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
     onError: (error) => toast.error(errorMessage(error)),
   });
   const pinned = useRef(true);
@@ -98,12 +98,12 @@ function TaskDetail({ id }: { id: string }) {
     mutationFn: (text: string) => client.sendMessage(id, { text }),
     onMutate: () => task.data?.status,
     onError: async (error) => {
-      if (error instanceof ApiError && error.status === 409) await refresh();
+      if (error instanceof ApiError && error.status === 409) await task.refetch();
     },
-    onSuccess: () => {
+    onSuccess: (task) => {
       clearMessage();
       jumpToLatest();
-      return refresh();
+      applyTaskChange(queryClient, { kind: "upsert", task });
     },
   });
 
@@ -207,7 +207,11 @@ function TaskDetail({ id }: { id: string }) {
         cancelling={cancelling}
         onCancel={() => cancel.mutate()}
       >
-        <TaskContainers taskId={data.id} now={now}>
+        <TaskContainers
+          taskId={data.id}
+          now={now}
+          working={data.status === "queued" || data.status === "running"}
+        >
           {(list) => (
             <section className="grid grid-cols-1 gap-2 border-t pt-3">
               <h2 className="font-medium text-muted-foreground">Containers</h2>

@@ -37,6 +37,8 @@ The service does not have to be the machine tasks run on. With [runners](runners
 | Database              | None while `AF_DB_EMBEDDED` is on (the image's default; see below). Otherwise PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY) |
 | Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                                         |
 
+Allow enough request concurrency for one open task stream per signed-in browser tab, one additional event stream per open task detail or log view, and regular API requests. For example, 100 tabs with 30 detail pages use 130 simultaneous streams before ordinary requests. Forward `/v1/tasks/stream` without buffering, just like the per-task event stream.
+
 ## What tasks can use
 
 Tasks run inside this container, so they have the tools of the root `Dockerfile` and no others:

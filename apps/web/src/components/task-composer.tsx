@@ -12,6 +12,7 @@ import { gitlabUnavailable, useGitLab } from "@/hooks/use-gitlab";
 import { prepareTask, selectedRef, type SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { applyTaskChange } from "@/lib/task-updates";
 
 export function TaskComposer() {
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -61,7 +62,7 @@ export function TaskComposer() {
     },
     onSuccess: async (task) => {
       clear();
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      applyTaskChange(queryClient, { kind: "upsert", task });
       await queryClient.invalidateQueries({ queryKey: ["catalog"] });
       await navigate(`/tasks/${task.id}`);
     },

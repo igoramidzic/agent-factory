@@ -30,6 +30,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TasksReady, useTaskUpdates } from "@/hooks/use-task-updates";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
 import { useSession } from "@/lib/session";
 import { THEMES } from "@/lib/theme";
@@ -130,6 +131,15 @@ function UserMenu() {
 }
 
 export function AppShell() {
+  const ready = useTaskUpdates();
+  return (
+    <TasksReady.Provider value={ready}>
+      <Shell />
+    </TasksReady.Provider>
+  );
+}
+
+function Shell() {
   const { needsYou, hasUnread } = useTaskNotifications();
   const tasksLabel = [
     TASKS.label,

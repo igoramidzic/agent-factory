@@ -1,42 +1,49 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useMatch } from "react-router";
+import { useContext, useMemo } from "react";
+import { TasksReady } from "@/hooks/use-task-updates";
 import { useSession } from "@/lib/session";
+import { PAGE_SIZE, type TaskPage } from "@/lib/task-updates";
 
 export { isActive } from "@/lib/task-list";
 
-const REFRESH_MS = 5000;
-const PAGE_SIZE = 100;
-
-export function useAllTasks(scope: "mine" | "others", poll = scope === "others") {
+export function useAllTasks(scope: "mine" | "others") {
   const { client } = useSession();
-  // Outside the list, notifications should never poll expanded history.
-  const onList = !!useMatch("/tasks");
+  const enabled = useContext(TasksReady);
   return useInfiniteQuery({
-    queryKey: ["tasks", onList ? "all" : "recent", scope],
-    queryFn: ({ pageParam }) =>
-      client.listTasks({
+    queryKey: ["tasks", "all", scope],
+    enabled,
+    queryFn: async ({ pageParam }): Promise<TaskPage> => {
+      const page = await client.listTasks({
         limit: PAGE_SIZE,
         scope,
-        ...(pageParam ? { before: pageParam } : { includeActive: onList }),
-      }),
+        includeActivity: true,
+        ...(pageParam ? { before: pageParam } : { includeActive: true }),
+      });
+      const last = page.tasks.at(-1);
+      return {
+        ...page,
+        ...(last && page.tasks.length === PAGE_SIZE && { beforeNext: last.createdAt }),
+      };
+    },
     initialPageParam: "",
-    getNextPageParam: (page) =>
-      page.tasks.length < PAGE_SIZE ? undefined : page.tasks.at(-1)?.createdAt,
-    staleTime: REFRESH_MS,
-    refetchInterval: poll ? REFRESH_MS : false,
+    getNextPageParam: (page) => page.beforeNext,
+    staleTime: Infinity,
   });
 }
 
-/** The shell owns the personal polling timer. The composer shares its first page. */
-export function useRecentTasks(poll = false) {
-  return useAllTasks("mine", poll).data?.pages[0]?.tasks;
+/** The composer and notifications share the list's first page. */
+export function useRecentTasks() {
+  const first = useAllTasks("mine").data?.pages[0];
+  return useMemo(() => first && [...first.tasks, ...(first.olderActive ?? [])], [first]);
 }
 
 export function useTask(id: string) {
   const { client } = useSession();
+  const enabled = useContext(TasksReady);
   return useQuery({
     queryKey: ["tasks", "detail", id],
     queryFn: () => client.getTask(id),
-    refetchInterval: REFRESH_MS,
+    enabled,
+    staleTime: Infinity,
   });
 }

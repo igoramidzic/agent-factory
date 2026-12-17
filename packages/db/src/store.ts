@@ -31,6 +31,8 @@ import {
   type TaskEvent,
   type TaskEventType,
   type TaskListFilter,
+  type ListedTask,
+  type TaskNotice,
   type TaskPatch,
   type TaskStore,
   type TaskSource,
@@ -127,20 +129,27 @@ export class PgStore
   implements TaskStore, ReviewTaskStore, DirectoryStore, AccountStore, RunnerRegistry
 {
   private readonly listener: ChannelListener;
+  private readonly taskListeners = new Set<(notice: TaskNotice) => void>();
   private readonly queueListeners = new Set<() => void>();
 
   constructor(
     private readonly pool: pg.Pool,
     private readonly options: PgStoreOptions = {},
   ) {
-    this.listener = new ChannelListener(pool, ["af_events", "af_queue", "af_cancel"], () => {
-      // Wake-ups missed while disconnected: let queue consumers re-poll.
-      this.queueListeners.forEach((listener) => listener());
-    });
+    this.listener = new ChannelListener(
+      pool,
+      ["af_events", "af_queue", "af_cancel", "af_tasks"],
+      () => {
+        this.taskListeners.forEach((listener) => listener(null));
+        // Wake-ups missed while disconnected: let queue consumers re-poll.
+        this.queueListeners.forEach((listener) => listener());
+      },
+    );
   }
 
   async close(): Promise<void> {
     await this.listener.close();
+    this.taskListeners.clear();
     this.queueListeners.clear();
     if (this.options.ownsPool) await this.pool.end();
   }
@@ -438,7 +447,7 @@ export class PgStore
     return rows[0] ? mapTask(rows[0]) : null;
   }
 
-  async listTasksForUser(userId: string, filter: TaskListFilter): Promise<Task[]> {
+  async listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]> {
     const values: unknown[] = [];
     const where = ["true"];
     if (filter.scope !== "everyone") {
@@ -454,12 +463,67 @@ export class PgStore
       where.push(`created_at < $${values.length}`);
     }
     values.push(filter.limit);
-    const { rows } = await this.pool.query<TaskRow>(
+    return this.listWithNames(
       `SELECT * FROM tasks WHERE ${where.join(" AND ")}
-       ORDER BY created_at DESC, id DESC LIMIT $${values.length}`,
+         ORDER BY created_at DESC, id DESC LIMIT $${values.length}`,
       values,
     );
-    return rows.map(mapTask);
+  }
+
+  async listTasksById(ids: string[]): Promise<ListedTask[]> {
+    if (!ids.length) return [];
+    return this.listWithNames("SELECT * FROM tasks WHERE id=ANY($1::uuid[])", [ids]);
+  }
+
+  private async listWithNames(select: string, values: unknown[]): Promise<ListedTask[]> {
+    // Limit before joining. A shared page can have a different author and
+    // repository on every row.
+    const { rows } = await this.pool.query<
+      TaskRow & {
+        display_name: string;
+        repo_name: string | null;
+        slug: string;
+        scm_provider: string;
+        tla_key: string | null;
+      }
+    >(
+      `SELECT page.*, u.display_name, r.name AS repo_name, r.slug, r.scm_provider, t.key AS tla_key
+       FROM (${select}) page
+       JOIN users u ON u.id=page.requester_id
+       LEFT JOIN repos r ON r.id=page.repo_id
+       LEFT JOIN tlas t ON t.id=COALESCE(r.tla_id,page.tla_id)
+       ORDER BY page.created_at DESC,page.id DESC`,
+      values,
+    );
+    return rows.map((row) => ({
+      ...mapTask(row),
+      names: {
+        requester: { displayName: row.display_name },
+        repo:
+          row.repo_name === null
+            ? null
+            : { name: row.repo_name, slug: row.slug, scmProvider: row.scm_provider },
+        tla: row.tla_key,
+      },
+    }));
+  }
+
+  async listTaskActivity(ids: string[]): Promise<TaskEvent[]> {
+    if (!ids.length) return [];
+    const { rows } = await this.pool.query<EventRow>(
+      `SELECT e.* FROM unnest($1::uuid[]) AS t(id)
+       CROSS JOIN (VALUES ('step.started'),('agent.tool'),('task.log'),('task.completed'),
+                          ('task.failed'),('task.cancelled'),('input.requested')) AS k(kind)
+       CROSS JOIN LATERAL (
+         SELECT * FROM task_events WHERE task_id=t.id AND type=k.kind AND (
+           type IN ('step.started','task.completed','task.failed','task.cancelled','input.requested')
+           OR (type='agent.tool' AND payload->>'phase' IS DISTINCT FROM 'finished')
+           OR (type='task.log' AND payload->>'kind'='sandbox.stats'))
+         ORDER BY seq DESC LIMIT 1
+       ) e ORDER BY e.seq`,
+      [ids],
+    );
+    return rows.map(mapEvent);
   }
 
   async listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]> {
@@ -991,6 +1055,25 @@ export class PgStore
   }
 
   // ---- Notifications ------------------------------------------------------
+
+  async onTaskChange(listener: (notice: TaskNotice) => void): Promise<() => Promise<void>> {
+    // PostgreSQL channels are database-wide, even with a private search path.
+    const { rows } = await this.pool.query<{ name: string }>("SELECT current_schema() AS name");
+    const unsubscribe = await this.listener.subscribe("af_tasks", (payload) => {
+      const notice = JSON.parse(payload) as NonNullable<TaskNotice> & { schema: string };
+      if (
+        notice.schema !== rows[0]?.name ||
+        !UUID.test("reauthenticate" in notice ? notice.reauthenticate : notice.id)
+      )
+        return;
+      listener(notice);
+    });
+    this.taskListeners.add(listener);
+    return async () => {
+      unsubscribe();
+      this.taskListeners.delete(listener);
+    };
+  }
 
   async onEvent(
     listener: (notice: { taskId: string; seq: number }) => void,

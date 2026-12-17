@@ -64,8 +64,19 @@ const ownerFields = {
   mine: z.boolean().default(true),
 };
 
+export const eventSchema = z.object({
+  seq: z.number(),
+  taskId: z.string(),
+  type: z.enum(EVENT_TYPES),
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string(),
+});
+export type EventDto = z.infer<typeof eventSchema>;
+
 const taskSource = z.enum(["manual", "automatic"]);
 export const taskSchema = z.object({
+  /** Latest activity for list rows, only when requested. */
+  activity: z.array(eventSchema).optional(),
   id: z.string(),
   ...ownerFields,
   /** Original request and most recent follow-up. Absent when unrecorded. */
@@ -100,9 +111,24 @@ export const taskDetailSchema = taskSchema.extend({
 });
 export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 
+/** Subscribe before reading a snapshot. A sync after a gap calls for a fresh snapshot. */
+export const taskUpdateSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("sync") }),
+  z.object({ kind: z.literal("upsert"), task: taskDetailSchema }),
+  z.object({ kind: z.literal("deleted"), id: z.string(), mine: z.boolean() }),
+  z.object({
+    kind: z.literal("activity"),
+    id: z.string(),
+    mine: z.boolean(),
+    activity: z.array(eventSchema),
+  }),
+]);
+export type TaskUpdate = z.infer<typeof taskUpdateSchema>;
+
 export const listTasksQuerySchema = z.object({
   /** Shared views include or exclude the viewer's tasks only where `seesAllTasks` is enabled. */
   scope: z.enum(["mine", "everyone", "others"]).default("mine"),
+  includeActivity: z.literal("true").optional(),
   includeActive: z.literal("true").optional(),
   status: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -211,15 +237,6 @@ export const sendMessageRequestSchema = z.object({
 });
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 
-export const eventSchema = z.object({
-  seq: z.number(),
-  taskId: z.string(),
-  type: z.enum(EVENT_TYPES),
-  payload: z.record(z.string(), z.unknown()),
-  createdAt: z.string(),
-});
-export type EventDto = z.infer<typeof eventSchema>;
-
 export const eventsQuerySchema = z.object({
   after: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).max(1000).default(500),
@@ -236,6 +253,7 @@ export const meResponseSchema = z.object({
   }),
   /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
   seesAllTasks: z.boolean().default(false),
+  suggestionsAvailable: z.boolean().optional(),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 
@@ -573,6 +591,7 @@ export const ROUTES = {
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",
   tasks: "/tasks",
+  taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,
   events: (id: string) => `/tasks/${encodeURIComponent(id)}/events`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,

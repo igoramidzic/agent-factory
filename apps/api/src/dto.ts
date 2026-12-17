@@ -8,6 +8,8 @@ import {
   type Task,
   type TaskDto,
   type TaskEvent,
+  type TaskStore,
+  type TaskNames,
 } from "@af/core";
 import { projectPath } from "@af/scm-gitlab";
 
@@ -36,11 +38,8 @@ export function repositoryUrl(
   }
 }
 
-/** Resolves TLA and repo names for tasks, remembering each lookup for one request. */
+/** Resolve names for details and reuse requester lookups within a runner list. */
 export class NameLookup {
-  private readonly repos = new Map<string, Promise<Repo | null>>();
-  private readonly tlas = new Map<string, Promise<string | null>>();
-
   private readonly people = new Map<string, Promise<{ displayName: string } | null>>();
 
   constructor(private readonly store: Pick<PipelineStore, "getRepo" | "getTla" | "getUser">) {}
@@ -56,22 +55,11 @@ export class NameLookup {
     return found;
   }
 
-  repo(id: string) {
-    let found = this.repos.get(id);
-    if (!found) {
-      found = this.store.getRepo(id);
-      this.repos.set(id, found);
-    }
-    return found;
-  }
-
-  tla(id: string) {
-    let found = this.tlas.get(id);
-    if (!found) {
-      found = this.store.getTla(id).then((tla) => tla?.key ?? null);
-      this.tlas.set(id, found);
-    }
-    return found;
+  async forTask(task: Task): Promise<TaskNames> {
+    const repo = task.repoId ? await this.store.getRepo(task.repoId) : null;
+    const tla =
+      repo?.tlaKey ?? (task.tlaId ? ((await this.store.getTla(task.tlaId))?.key ?? null) : null);
+    return { repo, tla, requester: await this.person(task.requesterId) };
   }
 }
 
@@ -84,17 +72,15 @@ function progress(state: unknown): { reviewRounds: number; turns: number } {
 }
 
 /** `viewerId`: who is looking, which decides whether it is theirs. */
-export async function toTaskDto(
+export function toTaskDto(
   task: Task,
-  names: NameLookup,
+  { repo, tla, requester }: TaskNames,
   viewerId: string,
   gitlabUrl?: string,
-): Promise<TaskDto> {
-  const repo = task.repoId ? await names.repo(task.repoId) : null;
-  const tla = repo?.tlaKey ?? (task.tlaId ? await names.tla(task.tlaId) : null);
+): TaskDto {
   return {
     id: task.id,
-    requester: await names.person(task.requesterId),
+    requester,
     mine: task.requesterId === viewerId,
     title: task.title,
     startSource: task.options.startSource,
@@ -136,4 +122,32 @@ export function toEventDto(event: TaskEvent): EventDto {
     payload: event.payload,
     createdAt: event.createdAt.toISOString(),
   };
+}
+
+/** Only fields used by a list row. Stop events delimit previous turns. */
+export async function taskActivity(store: TaskStore, ids: string[]) {
+  const result = new Map<string, EventDto[]>();
+  for (const event of await store.listTaskActivity(ids)) {
+    const fields =
+      event.type === "step.started"
+        ? ["step", "name", "round", "maxRounds"]
+        : event.type === "agent.tool"
+          ? ["tool", "name", "summary", "command", "path"]
+          : event.type === "task.log"
+            ? ["kind", "memUsedMb", "memTotalMb", "oomKills"]
+            : null;
+    if (!fields) {
+      result.delete(event.taskId);
+      continue;
+    }
+    const events = result.get(event.taskId) ?? [];
+    events.push({
+      ...toEventDto(event),
+      payload: Object.fromEntries(
+        fields.filter((k) => k in event.payload).map((k) => [k, event.payload[k]]),
+      ),
+    });
+    result.set(event.taskId, events);
+  }
+  return result;
 }

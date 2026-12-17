@@ -39,6 +39,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     removeSandbox: vi.fn(() => Promise.resolve()),
     gitlabStatus: vi.fn(),
     setGitLabRepo: vi.fn(() => Promise.resolve()),
+    streamTaskUpdates: vi.fn(async function* () {}),
     streamEvents: vi.fn(async function* () {}),
   };
   Object.assign(fake, overrides);

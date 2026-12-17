@@ -3,6 +3,7 @@ import { ApiError, createClient, type AgentFactoryClient } from "@af/client";
 import {
   buildEscalation,
   type EventDto,
+  taskUpdateSchema,
   type FactoryConfig,
   type Finding,
   type SandboxInfo,
@@ -230,7 +231,15 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         await as("eve@example.com"),
         await as("root@example.com"),
       ];
+      const abort = new AbortController();
+      const feed = other.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
+      expect((await feed.next()).value).toEqual({ kind: "sync" });
       const task = await owner.createTask({ repo: "PAY/ledger", prompt: "Seen by all" });
+      expect((await feed.next()).value).toMatchObject({
+        kind: "upsert",
+        task: { id: task.id, mine: false },
+      });
+      abort.abort();
       expect(task).toMatchObject({ mine: true });
       expect(
         (await owner.listTasks({ scope: "others" })).tasks.map((entry) => entry.id),
@@ -549,6 +558,62 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(text).toContain(`id: ${seen[3]!.seq}\nevent: agent.message\n`);
     expect(text).not.toContain("event: task.log");
     expect(text).not.toContain("event: task.created");
+  });
+
+  it("streams only authorized changes, including activity, changes without events and deletion", async () => {
+    expect((await fetch(`${baseUrl}/v1/tasks/stream`)).status).toBe(401);
+    const abort = new AbortController();
+    const feed = ada.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
+    try {
+      expect((await feed.next()).value).toEqual({ kind: "sync" });
+      const hidden = await root.createTask({ repo: "PAY/ledger", prompt: "private" });
+      await root.deleteTask(hidden.id);
+      const task = await ada.createTask({ repo: "PAY/ledger", prompt: "live" });
+      expect((await feed.next()).value).toMatchObject({
+        kind: "upsert",
+        task: { id: task.id, mine: true, status: "queued" },
+      });
+      await db.store.updateTask(task.id, { status: "running" });
+      expect((await feed.next()).value).toMatchObject({
+        kind: "upsert",
+        task: { id: task.id, status: "running" },
+      });
+      await db.store.appendEvent(task.id, "step.started", { step: "implement", extra: "omitted" });
+      const update = taskUpdateSchema.parse((await feed.next()).value);
+      if (update.kind !== "activity") throw new Error("expected row activity");
+      expect(update).toMatchObject({
+        kind: "activity",
+        id: task.id,
+        activity: [{ type: "step.started", payload: { step: "implement" } }],
+      });
+      expect(JSON.stringify(update)).not.toContain("omitted");
+      expect(
+        (await ada.listTasks({ includeActivity: true })).tasks.find((t) => t.id === task.id)
+          ?.activity,
+      ).toEqual(update.activity);
+      await db.store.updateTask(task.id, { status: "completed" });
+      expect((await feed.next()).value).toMatchObject({
+        kind: "upsert",
+        task: { status: "completed" },
+      });
+      await ada.deleteTask(task.id);
+      expect((await feed.next()).value).toEqual({ kind: "deleted", id: task.id, mine: true });
+    } finally {
+      abort.abort();
+    }
+  });
+
+  it("requires a fresh sign-in after revoking an open stream's credential", async () => {
+    const { client, token } = await clientFor("eve@example.com");
+    const abort = new AbortController();
+    const feed = client.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
+    try {
+      expect((await feed.next()).value).toEqual({ kind: "sync" });
+      await db.store.revokeApiToken(hashToken(token));
+      await expect(feed.next()).rejects.toMatchObject({ status: 401 });
+    } finally {
+      abort.abort();
+    }
   });
 
   it("keeps an idle stream alive with pings", async () => {

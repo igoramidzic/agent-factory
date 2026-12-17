@@ -26,17 +26,19 @@ const usage = (cpu: number | null, memMb: number | null) =>
  */
 export function TaskContainers({
   taskId,
+  working,
   now,
   children,
 }: {
   taskId: string;
+  working: boolean;
   now: number;
   /** Wraps the list, so a heading shows only when there is something under it. */
   children: (list: ReactNode) => ReactNode;
 }) {
-  const dispatch = useRunners().data !== undefined;
-  const runners = useTaskRunners(taskId, dispatch).data ?? [];
-  const sandbox = useSandboxes().data?.sandboxes.find((entry) => entry.task?.id === taskId);
+  const dispatch = useRunners(true, false).data !== undefined;
+  const runners = useTaskRunners(taskId, dispatch, working).data ?? [];
+  const sandbox = useSandboxes(working).data?.sandboxes.find((entry) => entry.task?.id === taskId);
 
   if (runners.length > 0) {
     return children(
@@ -54,7 +56,7 @@ export function TaskContainers({
       </ul>,
     );
   }
-  if (sandbox) return children(<SandboxRow sandbox={sandbox} now={now} />);
+  if (working && sandbox) return children(<SandboxRow sandbox={sandbox} now={now} />);
   return null;
 }
 

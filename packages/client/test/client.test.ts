@@ -129,6 +129,27 @@ describe("errors", () => {
 describe("streamEvents", () => {
   const tuning = { initialDelayMs: 5, maxDelayMs: 20 };
 
+  it("starts a new snapshot on task stream reconnect and stops on abort", async () => {
+    let connections = 0;
+    server = await startServer((_req, res) => {
+      connections++;
+      sse(res);
+      res.write('data: {"kind":"sync"}\n\n');
+      if (connections === 1) res.end();
+      else res.write(`data: ${JSON.stringify({ kind: "upsert", task: task() })}\n\n`);
+    });
+    const client = createClient({ baseUrl: server.url, token: "t", stream: tuning });
+    const controller = new AbortController();
+    const seen = [];
+    for await (const update of client.streamTaskUpdates(controller.signal)) {
+      seen.push(update.kind);
+      if (update.kind === "upsert") controller.abort();
+    }
+    expect(seen).toEqual(["sync", "sync", "upsert"]);
+    expect(server.requests.map((r) => r.path)).toEqual(["/v1/tasks/stream", "/v1/tasks/stream"]);
+    expect(server.requests[1]?.headers.authorization).toBe("Bearer t");
+  });
+
   it("parses SSE messages, including ones split across chunks", async () => {
     server = await startServer((_req, res) => {
       sse(res);

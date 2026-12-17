@@ -70,6 +70,7 @@ function Signed({
         ? {
             user: me.data.user,
             seesAllTasks: me.data.seesAllTasks,
+            suggestionsAvailable: me.data.suggestionsAvailable,
             ...clients,
             signOut: token
               ? () => {

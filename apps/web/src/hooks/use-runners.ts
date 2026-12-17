@@ -10,13 +10,15 @@ export const runnersUnavailable = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;
 
 /** The machines tasks run on, where each task has its own, kept fresh. */
-export function useRunners() {
+export function useRunners(enabled = true, poll = true) {
   const { client } = useSession();
   return useQuery({
     queryKey: ["runners"],
+    enabled,
     queryFn: () => client.listRunners(),
     retry: (failures, error) => !runnersUnavailable(error) && failures < 1,
-    refetchInterval: (query) => (runnersUnavailable(query.state.error) ? false : REFRESH_MS),
+    refetchInterval: (query) =>
+      !poll || runnersUnavailable(query.state.error) ? false : REFRESH_MS,
     // As with the sandboxes: "not here" is asked once per page load.
     refetchOnMount: (query) => !runnersUnavailable(query.state.error),
     refetchOnWindowFocus: (query) => !runnersUnavailable(query.state.error),
@@ -30,7 +32,7 @@ export const isUp = (runner: RunnerDto): boolean =>
 
 /** The runner can be visible before the task's startup event arrives. */
 export function useTaskStep(task: TaskDto | undefined, step: string | undefined) {
-  const runners = useRunners().data?.runners;
+  const runners = useRunners(task?.status === "queued").data?.runners;
   if (
     task?.status === "queued" &&
     runners?.some((runner) => runner.task?.id === task.id && isUp(runner))
@@ -70,7 +72,7 @@ export function useRunnerHistory() {
 }
 
 /** The runners that worked on one task, newest first, kept fresh while one is up. */
-export function useTaskRunners(taskId: string, enabled: boolean) {
+export function useTaskRunners(taskId: string, enabled: boolean, working: boolean) {
   const { client } = useSession();
   return useQuery({
     queryKey: ["runners", "task", taskId],
@@ -79,6 +81,12 @@ export function useTaskRunners(taskId: string, enabled: boolean) {
     select: (data) => data.runners,
     retry: (failures, error) => !runnersUnavailable(error) && failures < 1,
     refetchInterval: (query) =>
-      query.state.error ? false : query.state.data?.runners.some(isUp) ? REFRESH_MS : 10_000,
+      query.state.error
+        ? false
+        : query.state.data?.runners.some(isUp)
+          ? REFRESH_MS
+          : working
+            ? 10_000
+            : false,
   });
 }

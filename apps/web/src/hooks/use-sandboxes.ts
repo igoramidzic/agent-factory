@@ -12,13 +12,14 @@ export const containersUnavailable = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;
 
 /** The factory's containers on the API's machine, kept fresh. */
-export function useSandboxes() {
+export function useSandboxes(poll = true) {
   const { client } = useSession();
   return useQuery({
     queryKey: ["sandboxes"],
     queryFn: () => client.listSandboxes(),
     retry: (failures, error) => !containersUnavailable(error) && failures < 1,
-    refetchInterval: (query) => (containersUnavailable(query.state.error) ? false : REFRESH_MS),
+    refetchInterval: (query) =>
+      !poll || containersUnavailable(query.state.error) ? false : REFRESH_MS,
     // "Not here" is asked once per page load, not again on every visit and focus.
     refetchOnMount: (query) => !containersUnavailable(query.state.error),
     refetchOnWindowFocus: (query) => !containersUnavailable(query.state.error),
@@ -34,7 +35,6 @@ export function useKillSandbox() {
     mutationFn: (id: string) => client.removeSandbox(id),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["sandboxes"] });
-      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
 }

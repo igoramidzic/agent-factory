@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { applyTaskChange } from "@/lib/task-updates";
 
 interface Disagreement {
   findingId: string;
@@ -98,7 +99,7 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
   const reply = useMutation({
     mutationFn: (answer: Omit<ReplyRequest, "inputId">) =>
       client.reply(taskId, { inputId: input.id, ...answer }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+    onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
   });
   const busy = reply.isPending || reply.isSuccess;
   const issues = disagreementsOf(input);

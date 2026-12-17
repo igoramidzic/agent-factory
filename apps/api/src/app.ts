@@ -54,6 +54,8 @@ import {
   type SandboxesResponse,
   type Task,
   type TaskDetailDto,
+  type TaskUpdate,
+  type TaskNames,
   type TaskStatus,
   type TaskStore,
 } from "@af/core";
@@ -65,7 +67,7 @@ import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
 import { hashToken } from "./auth";
 import { HttpError } from "./errors";
-import { NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
+import { taskActivity, NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
 import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
 import type { WebApp } from "./web";
@@ -114,6 +116,12 @@ export interface AppOptions {
   pingIntervalMs?: number;
 }
 
+const STREAM_HEADERS = {
+  "content-type": "text/event-stream; charset=utf-8",
+  "cache-control": "no-cache, no-transform",
+  connection: "keep-alive",
+  "x-accel-buffering": "no",
+};
 const STREAM_BATCH = 500;
 const TITLE_LENGTH = 80;
 const idParams = z.object({ id: z.uuid() });
@@ -249,8 +257,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     trustProxy: true,
   });
   const loginStarts = new RateLimiter(20, 10 * 60_000);
-  const hub = new EventHub();
-  await hub.start(store);
+
   const openStreams = new Set<() => void>();
   app.addHook("onClose", async () => {
     for (const close of openStreams) close();
@@ -329,19 +336,33 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return task;
   };
 
-  const detail = async (task: Task, request: FastifyRequest): Promise<TaskDetailDto> => {
+  const projectDetail = async (
+    task: Task,
+    viewerId: string,
+    names?: TaskNames,
+  ): Promise<TaskDetailDto> => {
     const pending = task.status === "awaiting_input" ? await store.getPendingInput(task.id) : null;
     return {
-      ...(await toTaskDto(
+      ...toTaskDto(
         task,
-        new NameLookup(store),
-        principalOf(request).userId,
+        names ?? (await new NameLookup(store).forTask(task)),
+        viewerId,
         options.gitlabUrl,
-      )),
+      ),
       ...(task.status === "running" && task.cancelRequested && { cancelling: true }),
       pendingInput: pending ? toInputDto(pending) : null,
     };
   };
+
+  const detail = (task: Task, request: FastifyRequest) =>
+    projectDetail(task, principalOf(request).userId);
+  const hub = new EventHub(
+    store,
+    options.tasksVisibleToEveryone ?? false,
+    (task) => projectDetail(task, task.requesterId, task.names),
+    (error) => app.log.error(error, "task updates failed"),
+  );
+  await hub.start();
 
   await app.register(
     async (api) => {
@@ -365,6 +386,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             isAdmin: principal.isAdmin,
           },
           seesAllTasks: options.tasksVisibleToEveryone ?? false,
+          suggestionsAvailable: !!options.suggestions,
         };
       });
 
@@ -482,23 +504,58 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           ...(statuses && { statuses }),
           ...(before && { before }),
         });
-        const names = new NameLookup(store);
-        const project = (task: (typeof tasks)[number]) =>
-          toTaskDto(task, names, principal.userId, options.gitlabUrl);
         const last = tasks.at(-1);
-        if (query.includeActive && !statuses && !before && last && tasks.length === query.limit) {
-          const older = await store.listTasksForUser(principal.userId, {
-            scope,
-            before: last.createdAt,
-            limit: query.limit,
-            statuses: ["queued", "running", "awaiting_input"],
-          });
-          return {
-            tasks: await Promise.all(tasks.map(project)),
-            olderActive: await Promise.all(older.map(project)),
-          };
-        }
-        return { tasks: await Promise.all(tasks.map(project)) };
+        const older =
+          query.includeActive && !statuses && !before && last && tasks.length === query.limit
+            ? await store.listTasksForUser(principal.userId, {
+                scope,
+                before: last.createdAt,
+                limit: query.limit,
+                statuses: ["queued", "running", "awaiting_input"],
+              })
+            : undefined;
+        const all = [...tasks, ...(older ?? [])];
+        const activity = await taskActivity(
+          store,
+          query.includeActivity
+            ? all
+                .filter((task) => task.status === "running" || task.status === "queued")
+                .map((task) => task.id)
+            : [],
+        );
+        const project = (task: (typeof tasks)[number]) => {
+          const row = toTaskDto(task, task.names, principal.userId, options.gitlabUrl);
+          if (activity.has(task.id)) row.activity = activity.get(task.id);
+          return row;
+        };
+        return { tasks: tasks.map(project), ...(older && { olderActive: older.map(project) }) };
+      });
+
+      api.get("/tasks/stream", async (request, reply) => {
+        const { userId } = principalOf(request);
+        reply.hijack();
+        const response = reply.raw;
+        response.writeHead(200, STREAM_HEADERS);
+        const send = (update: TaskUpdate) => {
+          if (!response.write(`data: ${JSON.stringify(update)}\n\n`)) {
+            // Bound buffering for slow consumers. Reconnection starts with a snapshot.
+            if (response.writableLength > 1024 * 1024) response.destroy();
+          }
+        };
+        const off = hub.watch({ userId, send, close: () => close() });
+        const ping = setInterval(() => {
+          response.write(": ping\n\n");
+        }, pingIntervalMs);
+        const close = () => {
+          clearInterval(ping);
+          off();
+          openStreams.delete(close);
+          response.end();
+        };
+        openStreams.add(close);
+        response.once("close", close);
+        if (response.destroyed) close();
+        else send({ kind: "sync" });
       });
 
       api.get("/tasks/:id", async (request) => detail(await visibleTask(request), request));
@@ -524,12 +581,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
         reply.hijack();
         const response = reply.raw;
-        response.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache, no-transform",
-          connection: "keep-alive",
-          "x-accel-buffering": "no",
-        });
+        response.writeHead(200, STREAM_HEADERS);
         response.write(": connected\n\n");
 
         // Mutated from callbacks while the loop below is suspended.
@@ -543,11 +595,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           poke();
         };
         const unsubscribe = hub.subscribe(task.id, poke);
-        // The ping doubles as a safety net: it re-reads from the cursor, so an event
-        // whose notification was lost (listener reconnect) is delayed, never dropped.
+        // EventHub wakes every cursor after a database listener reconnect.
         const ping = setInterval(() => {
           response.write(": ping\n\n");
-          poke();
         }, pingIntervalMs);
         openStreams.add(close);
         request.raw.on("close", close);
