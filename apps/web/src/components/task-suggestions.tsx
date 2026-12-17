@@ -13,7 +13,7 @@ import {
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { GitlabIcon } from "@/components/gitlab-icon";
-import { Markdown } from "@/components/markdown";
+import { MarkdownPreview } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -101,7 +101,7 @@ function SuggestionDetails({ suggestion }: { suggestion: SuggestionDto }) {
       {"excerpt" in suggestion ? (
         <div className="flex min-w-0 items-start gap-1.5 text-xs">
           <span className="max-w-1/3 shrink-0 truncate font-medium">@{suggestion.author}</span>
-          <Markdown text={suggestion.excerpt} compact className="max-h-20 overflow-auto" />
+          <MarkdownPreview text={suggestion.excerpt} />
         </div>
       ) : (
         <p className="truncate text-xs">{suggestion.summary}</p>

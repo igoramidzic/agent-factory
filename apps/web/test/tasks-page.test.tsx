@@ -96,7 +96,7 @@ const feedback: SuggestionDto = {
   url: "https://gitlab.example/team/ledger/-/merge_requests/42#note_57",
   noteId: 57,
   author: "sam",
-  excerpt: "Can we escape <script> here?",
+  excerpt: "Can we escape `x < y` here?",
   count: 2,
 };
 
@@ -281,7 +281,7 @@ it("offers task and dismissal actions above Mine and escapes raw HTML in review 
   expect(html).not.toMatch(/existing merge request|suggestion-action/);
   expect(html).toContain('aria-label="Dismiss suggestion for team/ledger!42"');
   expect(html).toMatch(
-    /Suggestions.*Export ledger entries.*2 threads.*href="\/tasks\/original".*@sam.*&lt;script&gt;/,
+    /Suggestions.*Export ledger entries.*2 threads.*href="\/tasks\/original".*@sam.*x &lt; y/,
   );
   expect(html).toMatch(
     /Follow up to address feedback on team\/ledger!42.*1 thread.*Start task to address feedback on team\/ledger!43.*id="mine"/,
@@ -310,13 +310,20 @@ it("distinguishes GitLab merge requests from GitHub pull requests in task rows",
   expect(html).toContain("</svg>#25");
 });
 
-it("renders GitLab comments with body-sized labels and inline formatting", () => {
+it("renders GitLab comments on one line without HTML or hidden metadata", () => {
   seedTasks("mine", []);
   query.setQueryData(suggestionKey, {
-    suggestions: [{ ...feedback, excerpt: "### Coverage\nPlease **test** `retry()`." }],
+    suggestions: [
+      {
+        ...feedback,
+        excerpt:
+          "<!-- hidden marker -->\n### <b>Coverage</b>\nPlease **test** `retry()`.<!-- cut off",
+      },
+    ],
   });
   const html = render();
-  expect(html).toContain('<p class="font-medium">Coverage</p>');
+  expect(html).toContain('<span class="min-w-0 truncate">Coverage');
+  expect(html).not.toMatch(/hidden marker|cut off|&lt;b&gt;|max-h-20 overflow-auto/);
   expect(html).toContain("<strong>test</strong>");
   expect(html).toContain("retry()</code>");
   expect(html).not.toContain("###");
@@ -325,7 +332,7 @@ it("renders GitLab comments with body-sized labels and inline formatting", () =>
 it("labels each kind on one merge request with a compact summary and a distinct GitLab link", () => {
   query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
   const html = render();
-  expect(html).toMatch(/Comment<\/span>.*@sam.*&lt;script&gt;/);
+  expect(html).toMatch(/Comment<\/span>.*@sam.*x &lt; y/);
   expect(html).not.toContain("Update the existing merge request.");
   expect(html).toMatch(/Merge conflict<\/span>.*Conflicts with main/);
   expect(html).toMatch(/Security<\/span>.*2 high severity findings/);

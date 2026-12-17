@@ -47,45 +47,37 @@ const components: Components = {
   td: ({ node: _node, ...props }) => <td className="border px-2 py-1 align-top" {...props} />,
 };
 
-const compactHeading: Components["h1"] = ({ children }) => (
-  <p className="font-medium">{children}</p>
-);
-const compactComponents: Components = {
-  ...components,
-  h1: compactHeading,
-  h2: compactHeading,
-  h3: compactHeading,
-  h4: compactHeading,
-  h5: compactHeading,
-  h6: compactHeading,
-};
+export function MarkdownPreview({ text }: { text: string }) {
+  // GitLab excerpts can end in the middle of a hidden comment.
+  const visible = text
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/<\/?[a-z][\w-]*(?:\s[^<>]*)?\/?\s*>/gi, " ")
+    .trim();
+  if (!visible) return null;
+
+  return (
+    <span className="min-w-0 truncate">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        allowedElements={["strong", "em", "del", "code", "br"]}
+        unwrapDisallowed
+        components={{ code: components.code, br: () => " " }}
+      >
+        {visible}
+      </ReactMarkdown>
+    </span>
+  );
+}
 
 /**
  * Agent output and review comments are rendered as Markdown. Plain
  * text comes out as it was, line breaks included. Raw HTML in it is shown as text, and
  * images as links.
  */
-export function Markdown({
-  text,
-  className,
-  compact,
-}: {
-  text: string;
-  className?: string;
-  compact?: boolean;
-}) {
+export function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div
-      className={cn(
-        "grid min-w-0 grid-cols-1 wrap-anywhere",
-        compact ? "gap-1" : "gap-2",
-        className,
-      )}
-    >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={compact ? compactComponents : components}
-      >
+    <div className={cn("grid min-w-0 grid-cols-1 wrap-anywhere", "gap-2", className)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {text}
       </ReactMarkdown>
     </div>
