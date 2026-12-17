@@ -1,24 +1,29 @@
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
+import { ChangesButton, ChangesPanel, type ChangesTarget } from "@/components/changes-panel";
+import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput } from "@/components/pending-input";
 import { TaskContainers } from "@/components/task-containers";
+import { TaskSplit } from "@/components/task-split";
 import { TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ChatComposer } from "@/components/chat-composer";
+import { useChangesPanel, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { useWorkspaceExtension } from "@/hooks/use-workspace-extension";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
+import { countChanges } from "@/lib/changes";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -66,7 +71,51 @@ function TaskDetail({ id }: { id: string }) {
   });
 
   const live = task.data ? isActive(task.data) : false;
+  const saved = feed.activity.changes;
+  const writing =
+    !feed.loading && task.data?.status === "running" && saved !== undefined && saved.files > 0;
+  const [panel, setPanel] = useChangesPanel(id, writing);
+  // Every save says what it holds. Tasks from before that are asked once.
+  const unknown = !feed.loading && saved === undefined;
+  // Once it stops, the conversation ends with the files it changed.
+  const ended = !feed.loading && task.data !== undefined && !live;
+  const changes = useTaskChanges(id, panel !== "closed" || unknown || ended, saved);
+  const counts = saved ?? (changes.data && countChanges(changes.data.files));
+  // Without changes there is nothing to offer, whatever was chosen before.
+  const changed = counts !== undefined && counts.files > 0;
+  const shown = changed ? panel : "closed";
+  const beside = shown !== "closed";
   const { showLatest, jumpToLatest } = useFollowLatest(feed.events.length, live, waiting);
+
+  const changesButton = useRef<HTMLButtonElement>(null);
+  // The conversation gets narrower and so longer. Keep its end in view if it was.
+  const atLatest = useRef(true);
+  useEffect(() => {
+    atLatest.current = !showLatest;
+  });
+  const edited = ended && changed ? changes.data?.files : undefined;
+  const listsFiles = edited !== undefined && edited.length > 0;
+  const wasLive = useRef(false);
+  useLayoutEffect(() => {
+    if (live) wasLive.current = true;
+    else if (listsFiles && wasLive.current) {
+      wasLive.current = false;
+      if (atLatest.current) jumpToLatest();
+    }
+  }, [live, listsFiles]);
+  const [target, setTarget] = useState<ChangesTarget>();
+  const wasBeside = useRef(beside);
+  useEffect(() => {
+    if (wasBeside.current === beside) return;
+    wasBeside.current = beside;
+    if (!atLatest.current) return;
+    const until = performance.now() + 300;
+    let frame = requestAnimationFrame(function follow() {
+      jumpToLatest();
+      if (performance.now() < until) frame = requestAnimationFrame(follow);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [beside]);
 
   if (task.error) {
     const missing = task.error instanceof ApiError && task.error.status === 404;
@@ -114,70 +163,109 @@ function TaskDetail({ id }: { id: string }) {
     send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
 
   return (
-    <TaskView
-      task={data}
-      now={now}
-      step={step}
-      timing={timing}
-      activity={feed.activity}
-      items={items}
-      loading={feed.loading}
-      error={feed.error}
-      cancelling={cancelling}
-      onCancel={() => cancel.mutate()}
-      onLatest={showLatest ? jumpToLatest : undefined}
-      details={
-        <TaskContainers
-          taskId={data.id}
-          now={now}
-          working={data.status === "queued" || data.status === "running"}
-        >
-          {(list) => (
-            <section className="grid grid-cols-1 gap-2 border-t pt-3">
-              <h2 className="font-medium text-muted-foreground">Containers</h2>
-              {list}
-            </section>
-          )}
-        </TaskContainers>
-      }
-      question={
-        pendingInput &&
-        !mine && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Markdown text={pendingInput.question} />
-            </CardContent>
-          </Card>
-        )
+    <TaskSplit
+      state={shown}
+      panel={
+        <ChangesPanel
+          changes={changes.data}
+          error={changes.error ? errorMessage(changes.error) : undefined}
+          target={target}
+          full={shown === "full"}
+          onFull={(full) => setPanel(full ? "full" : "open")}
+          onClose={() => {
+            setPanel("closed");
+            // Once the conversation can take the focus again.
+            requestAnimationFrame(() => changesButton.current?.focus({ preventScroll: true }));
+          }}
+        />
       }
     >
-      {pendingInput && mine && (
-        <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
-      )}
-      {mine && !pendingInput && (
-        <>
-          <ChatComposer
-            value={message}
-            onChange={setMessage}
-            label="Message the agents"
-            placeholder={placeholder}
-            busy={send.isPending}
-            disabled={waiting || cancelling}
-            resume={cancelled}
-            onSend={() => {
-              if (canSend) send.mutate(text || "Continue where you left off.");
-            }}
-          />
-          {send.error && !staleConflict && (
-            <p role="alert" className="mt-1.5 text-xs text-negative">
-              {errorMessage(send.error)}
-            </p>
-          )}
-        </>
-      )}
-    </TaskView>
+      <TaskView
+        task={data}
+        now={now}
+        step={step}
+        timing={timing}
+        activity={feed.activity}
+        items={items}
+        loading={feed.loading}
+        error={feed.error}
+        cancelling={cancelling}
+        onCancel={() => cancel.mutate()}
+        onLatest={showLatest ? jumpToLatest : undefined}
+        actions={
+          changed && (
+            <ChangesButton
+              ref={changesButton}
+              open={beside}
+              counts={counts}
+              onClick={() => setPanel(beside ? "closed" : "open")}
+            />
+          )
+        }
+        details={
+          <TaskContainers
+            taskId={data.id}
+            now={now}
+            working={data.status === "queued" || data.status === "running"}
+          >
+            {(list) => (
+              <section className="grid grid-cols-1 gap-2 border-t pt-3">
+                <h2 className="font-medium text-muted-foreground">Containers</h2>
+                {list}
+              </section>
+            )}
+          </TaskContainers>
+        }
+        changes={
+          listsFiles && (
+            <EditedFiles
+              files={edited}
+              onOpen={(path) => {
+                if (path) setTarget({ path });
+                setPanel("open");
+              }}
+            />
+          )
+        }
+        question={
+          pendingInput &&
+          !mine && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Markdown text={pendingInput.question} />
+              </CardContent>
+            </Card>
+          )
+        }
+      >
+        {pendingInput && mine && (
+          <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
+        )}
+        {mine && !pendingInput && (
+          <>
+            <ChatComposer
+              value={message}
+              onChange={setMessage}
+              label="Message the agents"
+              placeholder={placeholder}
+              busy={send.isPending}
+              disabled={waiting || cancelling}
+              resume={cancelled}
+              onSend={() => {
+                if (canSend) send.mutate(text || "Continue where you left off.");
+              }}
+            />
+            {send.error && !staleConflict && (
+              <p role="alert" className="mt-1.5 text-xs text-negative">
+                {errorMessage(send.error)}
+              </p>
+            )}
+          </>
+        )}
+      </TaskView>
+    </TaskSplit>
   );
 }

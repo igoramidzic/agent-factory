@@ -144,6 +144,20 @@ function sandboxStats(p: Payload): SandboxStats | undefined {
   };
 }
 
+export interface ChangeCounts {
+  files: number;
+  additions: number;
+  deletions: number;
+}
+
+function changeCounts(p: Payload): ChangeCounts {
+  return {
+    files: num(p, "files") ?? 0,
+    additions: num(p, "additions") ?? 0,
+    deletions: num(p, "deletions") ?? 0,
+  };
+}
+
 type Stage = "setup" | "implement" | "review" | "publish";
 export interface StageTiming {
   stage: Stage;
@@ -250,6 +264,8 @@ export interface Activity {
   rounds: ReviewRound[];
   reviewRound: { round: number | undefined; maxRounds: number | undefined } | undefined;
   sandbox: SandboxStats | undefined;
+  /** The size of the change as last saved. A new object each time it is saved. */
+  changes: ChangeCounts | undefined;
   lastEventAt: string | undefined;
 }
 
@@ -265,6 +281,7 @@ export function emptyActivity(): Activity {
     rounds: [],
     reviewRound: undefined,
     sandbox: undefined,
+    changes: undefined,
     lastEventAt: undefined,
   };
 }
@@ -320,6 +337,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
       break;
     case "task.log": {
       if (p["kind"] === "sandbox.stats") next.sandbox = sandboxStats(p) ?? previous.sandbox;
+      else if (p["kind"] === "changes") next.changes = changeCounts(p);
       break;
     }
     case "input.requested":
@@ -617,7 +635,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         });
         break;
       case "task.log": {
-        if (p["kind"] === "sandbox.stats") break;
+        if (p["kind"] === "sandbox.stats" || p["kind"] === "changes") break;
         const text = str(p, "message", "text");
         const timing = p["kind"] === "agent.timing" || p["kind"] === "task.timing";
         if (text) items.push({ ...base, kind: "log", text, ...(timing && { timing }) });

@@ -24,6 +24,7 @@ import {
   runnerHistoryResponseSchema,
   runnersResponseSchema,
   sandboxesResponseSchema,
+  taskChangesSchema,
   taskDetailSchema,
   type CatalogQuery,
   type CatalogResponse,
@@ -42,6 +43,7 @@ import {
   type RunnersResponse,
   type SandboxesResponse,
   type SendMessageRequest,
+  type TaskChanges,
   type TaskDetailDto,
 } from "@af/core/api-contract";
 import { ApiError, isAbortError } from "./errors";
@@ -108,6 +110,8 @@ export interface AgentFactoryClient {
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
+  /** The files the task has changed so far, with their diffs. */
+  taskChanges(id: string): Promise<TaskChanges>;
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
   /**
    * A message to a task. On a stopped task it starts a new turn on the same branch
@@ -331,6 +335,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.events(taskId), eventsResponseSchema, {
         query: { after: opts.after, limit: opts.limit },
       }),
+    taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
     sendMessage: (taskId, body) =>
       request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),

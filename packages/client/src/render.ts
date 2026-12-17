@@ -195,6 +195,8 @@ function eventLines(event: EventDto, ctx: RenderContext): string[] {
     }
     case "task.log":
       if (p["kind"] === "sandbox.stats") return [sandboxStatsLine(p, ctx)];
+      // A signal for clients that show the diff. The log has the edits themselves.
+      if (p["kind"] === "changes") return [];
       // In full: these are what the task says it is doing, or why something broke.
       return wrap(str(p, "message", "text") ?? compactJson(p), room).map((line) => style.dim(line));
     case "repo.resolved": {

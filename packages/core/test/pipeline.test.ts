@@ -975,6 +975,36 @@ describe("pipeline", () => {
     expect(await store.loadTranscript(task.id, "author.partial")).toBeNull();
   });
 
+  it("shows the change while the author is still writing, and only when it changes", async () => {
+    const task = submit("In PAY/greeter, say hi");
+    const saved = () => store.events.filter((e) => e.payload.kind === "changes");
+    let early: { events: number; patch: string | undefined } | undefined;
+    const saveCheckpoint = store.saveCheckpoint.bind(store);
+    store.saveCheckpoint = async (taskId, checkpoint) => {
+      await saveCheckpoint(taskId, checkpoint);
+      const working = !store.events.some(
+        (e) => e.type === "step.finished" && e.payload.step === "implement",
+      );
+      if (working && checkpoint.patch)
+        early ??= { events: saved().length, patch: checkpoint.patch };
+    };
+    // The default pace, not the tests' own: the first edit does not wait for it.
+    const d = deps((agent) =>
+      agent === "author"
+        ? [[write("greet.txt", "hi\n")], [bash("ls")], [submitWork("Say hi")]]
+        : [[approve()]],
+    );
+    expect(await runTask(d, task.id)).toBe("completed");
+    expect(early?.patch).toContain("+hi");
+
+    const order = store.events.map((e) =>
+      e.payload.kind === "changes" ? "changes" : `${e.type}:${JSON.stringify(e.payload.step)}`,
+    );
+    expect(order.indexOf("changes")).toBeLessThan(order.indexOf('step.finished:"implement"'));
+    expect(saved()).toHaveLength(1);
+    expect(saved()[0]?.payload).toMatchObject({ files: 1, additions: 1 });
+  });
+
   it("tells the author about restored work when its saved conversation cannot be continued", async () => {
     const task = submit("In PAY/greeter, say hi");
     const controller = new AbortController();

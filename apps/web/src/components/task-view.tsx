@@ -94,7 +94,9 @@ export function TaskView({
   cancelling,
   onCancel,
   onLatest,
+  actions,
   details,
+  changes,
   question,
   children,
 }: {
@@ -111,8 +113,12 @@ export function TaskView({
   onCancel?: (() => void) | undefined;
   /** Scrolls to the newest activity. Absent while it is in view. */
   onLatest?: (() => void) | undefined;
+  /** More buttons for the progress bar. */
+  actions?: ReactNode;
   /** Under Task details. Null leaves the details out. */
   details: ReactNode;
+  /** What came of it, after the last activity. */
+  changes?: ReactNode;
   question?: ReactNode;
   /** The bar at the bottom. */
   children: ReactNode;
@@ -158,6 +164,7 @@ export function TaskView({
         loading={loading}
         cancelling={cancelling}
         onCancel={onCancel}
+        actions={actions}
       >
         {details}
       </TaskSummary>
@@ -198,6 +205,7 @@ export function TaskView({
               <AlertDescription className="whitespace-pre-wrap">{task.error}</AlertDescription>
             </Alert>
           )}
+        {changes}
         {question}
       </div>
 

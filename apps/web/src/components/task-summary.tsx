@@ -22,6 +22,7 @@ import { isGitLabRequest, formatAge, formatElapsed, taskRepoUrl, taskTarget } fr
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
+import { cn } from "@/lib/utils";
 
 function CopyButton({ label, value }: { label: "Task ID" | "Branch"; value: string }) {
   const action = label === "Task ID" ? "Copy task ID" : "Copy branch";
@@ -85,6 +86,7 @@ export function TaskSummary({
   loading,
   cancelling,
   onCancel,
+  actions,
   children,
 }: {
   task: TaskDto;
@@ -95,6 +97,8 @@ export function TaskSummary({
   loading: boolean;
   cancelling: boolean;
   onCancel?: (() => void) | undefined;
+  /** More buttons for the progress bar, which stays in view. */
+  actions?: ReactNode;
   /** Under Task details. Null leaves the details out. */
   children?: ReactNode;
 }) {
@@ -161,10 +165,12 @@ export function TaskSummary({
 
       <section
         aria-label="Task progress"
+        data-slot="task-progress"
         data-tour="progress"
-        className="sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
+        className="@container sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
       >
-        <div className="flex min-h-7 flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-3">
+        {/* Beside an open panel there is less room: the step is cut short, not the buttons moved. */}
+        <div className="flex min-h-7 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap sm:gap-x-3">
           {cancelling ? (
             <span
               role="status"
@@ -180,11 +186,11 @@ export function TaskSummary({
             />
           )}
           {active && !cancelling && !loading && task.status !== "awaiting_input" && (
-            <div className="flex min-w-0 items-center gap-2 text-muted-foreground max-sm:order-last max-sm:w-full">
+            <div className="flex min-w-0 items-center gap-2 overflow-hidden text-muted-foreground max-sm:order-last max-sm:w-full">
               {task.status === "running" && (
                 <AgentLabel
                   role={activity.agent}
-                  className="shrink-0 text-foreground max-sm:hidden"
+                  className="shrink-0 text-foreground @max-lg:hidden"
                 />
               )}
               <span className={activity.agent === "reviewer" ? "truncate sm:hidden" : "truncate"}>
@@ -192,13 +198,19 @@ export function TaskSummary({
               </span>
             </div>
           )}
-          <span className="ml-auto font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
+          <span className="ml-auto shrink-0 font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
             {loading ? "…" : formatElapsed(elapsed)}
           </span>
+          {actions}
           {onCancel && task.mine && active && !cancelling && (
             <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
               <SquareIcon data-icon="inline-start" />{" "}
-              <span className={task.result ? "max-sm:sr-only" : "max-[380px]:sr-only"}>
+              <span
+                className={cn(
+                  "sm:@max-md:sr-only",
+                  task.result ? "max-sm:sr-only" : "max-[380px]:sr-only",
+                )}
+              >
                 Cancel task
               </span>
             </Button>

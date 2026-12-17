@@ -6,6 +6,19 @@
 
 @custom-variant dark (&:is(.dark *, .nord *, .dracula *, .gruvbox *, .tokyo-night *, .everforest *, .monokai *));
 
+/* How far the panel beside a task is open, and how far it fills the window. Registered
+ * so that they can ease; everything that moves with the panel is worked out from them. */
+@property --panel-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --panel-full {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 /*
  * Agent Factory design tokens.
  *

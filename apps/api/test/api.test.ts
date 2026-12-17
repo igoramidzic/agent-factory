@@ -191,6 +191,50 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect((await eve.me()).user.onboardingCompleted).toBe(false);
   });
 
+  it("shows what a task has changed and against which branch, to those who may see it", async () => {
+    const task = await ada.createTask({ prompt: "Round up", repo: "ledger" });
+    expect(await ada.taskChanges(task.id)).toEqual({
+      baseBranch: null,
+      baseSha: null,
+      branch: null,
+      files: [],
+    });
+
+    const stored = await db.store.getTask(task.id);
+    await db.store.updateTask(task.id, {
+      state: { ...parseState(stored!.state), baseBranch: "main", baseSha: "a".repeat(40) },
+    });
+    const diff = "@@ -1 +1,2 @@\n-old\n+new\n+newer";
+    await db.store.saveCheckpoint(task.id, {
+      baseSha: "a".repeat(40),
+      patch: `diff --git a/src/x.ts b/src/x.ts\nindex 1..2 100644\n--- a/src/x.ts\n+++ b/src/x.ts\n${diff}\n`,
+    });
+    const changes = {
+      baseBranch: "main",
+      baseSha: "a".repeat(40),
+      branch: null,
+      files: [
+        {
+          path: "src/x.ts",
+          oldPath: null,
+          status: "modified",
+          binary: false,
+          additions: 2,
+          deletions: 1,
+          diff,
+        },
+      ],
+    };
+    expect(await ada.taskChanges(task.id)).toEqual(changes);
+    expect(await status(eve.taskChanges(task.id))).toBe(404);
+
+    await db.store.updateTask(task.id, {
+      result: { kind: "branch", branch: "codi-boxes/round-up", commit: "b".repeat(40), url: null },
+    });
+    expect((await ada.taskChanges(task.id)).branch).toBe("codi-boxes/round-up");
+    await ada.cancel(task.id);
+  });
+
   it("scopes the catalog to the caller's TLAs", async () => {
     expect((await ada.catalog()).tlas.map((tla) => tla.key)).toEqual(["PAY"]);
     expect((await eve.catalog()).tlas).toEqual([]);

@@ -194,7 +194,7 @@ function Shell() {
         inert={(!!tour.step && !tour.step.manual && !tour.finishing) || changelog.expanded}
         className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]"
       >
-        <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)]">
+        <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)] pr-(--scrollbar)">
           <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
             <Link
               to="/tasks"

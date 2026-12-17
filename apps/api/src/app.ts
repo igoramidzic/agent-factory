@@ -19,6 +19,8 @@ import {
   findTicket,
   generateTaskTitle,
   initialState,
+  parseChanges,
+  parseState,
   taskTitle,
   resolveRepo,
   eventsQuerySchema,
@@ -67,6 +69,7 @@ import {
   type SandboxProvider,
   type SandboxesResponse,
   type Task,
+  type TaskChanges,
   type TaskDetailDto,
   type TaskUpdate,
   type TaskNames,
@@ -802,6 +805,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const query = parse(eventsQuerySchema, request.query);
         const events = await store.listEvents(task.id, query.after, query.limit);
         return { events: events.map(toEventDto) };
+      });
+
+      api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
+        const task = await visibleTask(request);
+        const checkpoint = await store.loadCheckpoint(task.id);
+        const { baseBranch, baseSha, pullRequest, branch } = parseState(task.state);
+        return {
+          baseBranch,
+          baseSha: checkpoint?.baseSha ?? baseSha,
+          branch:
+            task.result && "branch" in task.result
+              ? task.result.branch
+              : (pullRequest?.branch ?? branch),
+          files: parseChanges(checkpoint?.patch ?? ""),
+        };
       });
 
       api.get("/tasks/:id/events/stream", async (request, reply) => {

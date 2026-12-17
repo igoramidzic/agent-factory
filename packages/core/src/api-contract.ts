@@ -292,6 +292,31 @@ export const eventsQuerySchema = z.object({
 export const eventsResponseSchema = z.object({ events: z.array(eventSchema) });
 export type EventsResponse = z.infer<typeof eventsResponseSchema>;
 
+/** One file of a task's change. */
+export const fileDiffSchema = z.object({
+  path: z.string(),
+  /** Where a renamed file was before. */
+  oldPath: z.string().nullable(),
+  status: z.enum(["added", "modified", "deleted", "renamed"]),
+  binary: z.boolean(),
+  additions: z.number(),
+  deletions: z.number(),
+  /** The hunks, as git writes them: empty when no line changed, null when too long to send. */
+  diff: z.string().nullable(),
+});
+export type FileDiff = z.infer<typeof fileDiffSchema>;
+
+/** What a task has changed so far, as last saved by its worker. */
+export const taskChangesSchema = z.object({
+  /** The branch and commit the change is against. Null before work has started. */
+  baseBranch: z.string().nullable(),
+  baseSha: z.string().nullable(),
+  /** The branch the work is on, once there is one. */
+  branch: z.string().nullable(),
+  files: z.array(fileDiffSchema),
+});
+export type TaskChanges = z.infer<typeof taskChangesSchema>;
+
 export const completeOnboardingSchema = z.strictObject({ completed: z.literal(true) });
 
 export const meResponseSchema = z.object({
@@ -725,6 +750,7 @@ export const ROUTES = {
   taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,
   events: (id: string) => `/tasks/${encodeURIComponent(id)}/events`,
+  changes: (id: string) => `/tasks/${encodeURIComponent(id)}/changes`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,

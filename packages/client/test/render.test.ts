@@ -143,6 +143,12 @@ describe("renderEvent", () => {
     ]);
   });
 
+  it("leaves out the signal that the diff changed", () => {
+    expect(
+      renderEvent(ev(1, "task.log", { kind: "changes", files: 1, message: "The change is now…" })),
+    ).toEqual([]);
+  });
+
   it("renders a live sandbox sample on one line", () => {
     const sample = ev(1, "task.log", {
       kind: "sandbox.stats",

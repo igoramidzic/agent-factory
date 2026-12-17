@@ -1,0 +1,243 @@
+// @vitest-environment jsdom
+import { ApiError, type AgentFactoryClient } from "@af/client/browser";
+import type { EventDto, FileDiff, TaskChanges, TaskDetailDto } from "@af/core/api-contract";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { TaskPage } from "../src/pages/task";
+import { renderPage } from "./render";
+import { taskDetail } from "./task-detail";
+
+const running = taskDetail({ status: "running", finishedAt: null });
+const file = (path: string, overrides: Partial<FileDiff> = {}): FileDiff => ({
+  path,
+  oldPath: null,
+  status: "modified",
+  binary: false,
+  additions: 1,
+  deletions: 1,
+  diff: `@@ -1 +1 @@\n-old ${path}\n+new ${path}`,
+  ...overrides,
+});
+const changes = (files: FileDiff[], overrides: Partial<TaskChanges> = {}): TaskChanges => ({
+  baseBranch: "main",
+  baseSha: "abcdef0123",
+  branch: null,
+  files,
+  ...overrides,
+});
+const saved = (seq: number, files = 1): EventDto => ({
+  taskId: running.id,
+  seq,
+  type: "task.log",
+  createdAt: running.createdAt,
+  payload: { kind: "changes", files, additions: files, deletions: files },
+});
+
+function open(
+  task: TaskDetailDto,
+  {
+    wide = true,
+    events = [],
+    ...client
+  }: Partial<AgentFactoryClient> & {
+    wide?: boolean;
+    events?: EventDto[];
+  } = {},
+) {
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: wide && media.includes("min-width"),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  return renderPage(<TaskPage />, {
+    path: "/tasks/:id",
+    route: `/tasks/${task.id}`,
+    client: {
+      getTask: async () => task,
+      listEvents: async () => ({ events }),
+      async *streamEvents() {
+        yield* [];
+      },
+      taskChanges: async () => changes([file("src/a.ts"), file("src/b.ts")]),
+      ...client,
+    },
+  });
+}
+const panel = () => screen.findByRole("complementary", { name: "Changes" });
+const toggle = () => screen.findByRole("button", { name: /^Changes/ });
+
+it("slides in when the running task first changes a file, and follows later saves", async () => {
+  let emit!: (event: EventDto) => void;
+  const queue: Promise<EventDto>[] = [0, 1].map(() => undefined as unknown as Promise<EventDto>);
+  const next = () => new Promise<EventDto>((resolve) => (emit = resolve));
+  queue[0] = next();
+  const taskChanges = vi
+    .fn<AgentFactoryClient["taskChanges"]>()
+    .mockResolvedValueOnce(changes([]))
+    .mockResolvedValueOnce(changes([file("src/a.ts")]))
+    .mockResolvedValue(changes([file("src/a.ts"), file("src/late.ts")]));
+  open(running, {
+    taskChanges,
+    async *streamEvents() {
+      yield await queue[0]!;
+      yield await next();
+    },
+  });
+  await waitFor(() => expect(taskChanges).toHaveBeenCalledOnce());
+  await screen.findByRole("textbox", { name: "Message the agents" });
+  expect(screen.queryByRole("button", { name: /^Changes/ })).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
+
+  emit(saved(1));
+  const region = await panel();
+  expect(await within(region).findByText("new src/a.ts")).toBeDefined();
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
+
+  emit(saved(2, 2));
+  expect(await within(region).findByText("new src/late.ts")).toBeDefined();
+});
+
+it("stays closed once someone closes it, also after a reload", async () => {
+  const user = userEvent.setup();
+  const page = open(running, { events: [saved(1)] });
+  await user.click(within(await panel()).getByRole("button", { name: "Close changes" }));
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
+  expect(document.activeElement).toBe(await toggle());
+
+  page.unmount();
+  open(running, { events: [saved(1)] });
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await user.click(await toggle());
+  await panel();
+});
+
+it.each([
+  ["on a narrow screen", running, false],
+  ["for a finished task", taskDetail({ status: "completed" }), true],
+])("does not open by itself %s", async (_, task, wide) => {
+  open(task, { events: [saved(1)], wide });
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await screen.findByText("+1");
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("fills the window and comes back with Escape", async () => {
+  const user = userEvent.setup();
+  open(running, { events: [saved(1)] });
+  const region = within(await panel());
+  const conversation = screen.getByText("Update docs", { selector: "p" }).closest("[inert]");
+  expect(conversation).toBeNull();
+  await user.click(region.getByRole("button", { name: "Maximize changes" }));
+  // The page behind it has no scrollbar until it is back.
+  expect(document.documentElement.style.overflow).toBe("hidden");
+  expect(screen.getByText("Update docs", { selector: "p" }).closest("[inert]")).not.toBeNull();
+  await user.keyboard("{Escape}");
+  expect(screen.getByText("Update docs", { selector: "p" }).closest("[inert]")).toBeNull();
+  expect(document.documentElement.style.overflow).toBe("");
+  region.getByRole("button", { name: "Maximize changes" });
+
+  // Someone writing a message keeps the panel. Elsewhere, Escape closes it.
+  await user.click(screen.getByRole("textbox", { name: "Message the agents" }));
+  await user.keyboard("{Escape}");
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
+  await user.click(region.getByRole("heading", { name: "Changes" }));
+  await user.keyboard("{Escape}");
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("finds files in the explorer, jumps to them and says what they are compared with", async () => {
+  const user = userEvent.setup();
+  open(taskDetail({ status: "completed" }), {
+    taskChanges: async () =>
+      changes(
+        [
+          file("src/a.ts"),
+          file("src/big.ts", { additions: 900 }),
+          file("logo.png", { binary: true, additions: 0, deletions: 0, diff: "" }),
+          file("huge.ts", { diff: null }),
+        ],
+        { branch: "codi-boxes/fix" },
+      ),
+  });
+  await user.click(await toggle());
+  const region = within(await panel());
+  await region.findByText("codi-boxes/fix");
+  region.getByText("main");
+  region.getByText("@ abcdef0");
+  region.getByText(/Binary file/);
+  region.getByText(/too long to show/);
+
+  // Long ones start folded. Choosing one in the explorer unfolds it.
+  expect(region.queryByText("new src/big.ts")).toBeNull();
+  const explorer = within(region.getByRole("navigation", { name: "Changed files" }));
+  const section = region.getByRole("region", { name: "src/big.ts" });
+  section.getBoundingClientRect = () => new DOMRect(0, 300, 0, 0);
+  await user.click(explorer.getByRole("button", { name: /big\.ts/ }));
+  region.getByText("new src/big.ts");
+  expect(section.parentElement!.scrollTop).toBe(300);
+
+  await user.click(explorer.getByRole("button", { name: "src" }));
+  expect(explorer.queryByRole("button", { name: /big\.ts/ })).toBeNull();
+  await user.type(explorer.getByRole("searchbox"), "BIG");
+  explorer.getByRole("button", { name: /big\.ts/ });
+  expect(region.queryByText("new src/a.ts")).toBeNull();
+  await user.type(explorer.getByRole("searchbox"), "zzz");
+  region.getByText(/No changed files match/);
+
+  await user.click(region.getByRole("button", { name: "File explorer" }));
+  expect(region.queryByRole("navigation")).toBeNull();
+});
+
+it("ends a finished conversation with the files it edited, each opening its diff", async () => {
+  const user = userEvent.setup();
+  const files = Array.from({ length: 9 }, (_, index) => file(`src/f${index}.ts`));
+  files[8] = file("src/f8.ts", { additions: 900, deletions: 0 });
+  open(taskDetail({ status: "completed" }), {
+    events: [saved(1, 9)],
+    taskChanges: async () => changes(files),
+  });
+  const card = within(await screen.findByRole("region", { name: "Edited 9 files" }));
+  expect(card.queryByRole("button", { name: /f8\.ts/ })).toBeNull();
+  await user.click(card.getByRole("button", { name: "Show 3 more files" }));
+
+  // It is long enough to start folded, but someone asked for it.
+  await user.click(card.getByRole("button", { name: /f8\.ts/ }));
+  const region = within(await panel());
+  await region.findByText("new src/f8.ts");
+  await user.click(region.getByRole("button", { name: "Close changes" }));
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await user.click(card.getByRole("button", { name: /^View changes/ }));
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
+});
+
+it("waits for the task to stop before listing its files", async () => {
+  open(running, { events: [saved(1)] });
+  await within(await panel()).findByText("new src/a.ts");
+  expect(screen.queryByRole("region", { name: /^Edited/ })).toBeNull();
+});
+
+it.each([
+  ["that never changed a file", [], []],
+  ["whose edits were all undone", [saved(1), saved(2, 0)], []],
+])("offers nothing for a task %s", async (_, events, files) => {
+  sessionStorage.setItem(`agent-factory.changes-panel:${running.id}`, "open");
+  const taskChanges = vi.fn(async () => changes(files));
+  open(running, { events, taskChanges });
+  await screen.findByRole("textbox", { name: "Message the agents" });
+  await waitFor(() => expect(taskChanges).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
+  expect(screen.queryByRole("button", { name: /^Changes/ })).toBeNull();
+});
+
+it("says why the changes could not be read", async () => {
+  const user = userEvent.setup();
+  open(taskDetail({ status: "completed" }), {
+    events: [saved(1)],
+    taskChanges: async () => Promise.reject(new ApiError(500, "internal", "Could not read it.")),
+  });
+  await user.click(await toggle());
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not read it.");
+});

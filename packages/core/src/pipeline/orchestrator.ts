@@ -62,6 +62,7 @@ import type {
   Tla,
   User,
 } from "../domain";
+import { parseChanges } from "../changes";
 import type { Effort, ModelRegistry } from "../ports/model";
 import { TASK_LABEL, type Sandbox, type SandboxProvider } from "../ports/sandbox";
 import type { CloneAccess, PullRequestInfo, ScmProvider, ScmRegistry } from "../ports/scm";
@@ -209,6 +210,9 @@ const MAX_TRANSCRIPT_CHARS = 400_000;
 
 const DEFAULT_MESSAGE_POLL_MS = 2_000;
 
+/** At most how often the change is saved while the author is editing, for people watching it. */
+const LIVE_CHANGES_MS = 5_000;
+
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -263,6 +267,8 @@ class TaskRun {
   private seedTree: string | null = null;
   /** True once this run's sandbox holds the work saved earlier in this turn. */
   private checkpointRestored = false;
+  /** Hash of the patch in the checkpoint, to tell when the change has changed. */
+  private savedPatch = sha256("");
 
   constructor(
     private readonly deps: PipelineDeps,
@@ -747,17 +753,29 @@ class TaskRun {
     // the pass instead of starting it over.
     const progressKey = { turn: this.state.turn, pass: this.state.authorPasses, baseSha };
     const progressEvery = this.deps.config.authorProgressMs ?? 30_000;
-    let lastProgress = Date.now();
+    // The first edit is shown as soon as it is made.
+    let lastProgress = Date.now() - Math.min(LIVE_CHANGES_MS, progressEvery);
+    let captureMs = 0;
+    /** The author has used a tool that can change files since the last save. */
+    let touched = false;
     let progressFailed = false;
     let latest: ModelMessage[] | undefined;
     const saveProgress = async (messages?: ModelMessage[], force = false) => {
       latest = messages;
-      if (!force && Date.now() - lastProgress < progressEvery) return;
+      const since = Date.now() - lastProgress;
+      const due = force || since >= progressEvery;
+      // Someone may be watching the diff, so edits are saved sooner. Not so often
+      // that a large repository spends its time being read.
+      if (!due && !(touched && since >= Math.max(LIVE_CHANGES_MS, captureMs * 10))) return;
+      touched = false;
       lastProgress = Date.now();
       try {
         // The tree first: a conversation must never be ahead of the work it describes.
         const patch = await captureDiff(sandbox, baseSha);
-        await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+        captureMs = Date.now() - lastProgress;
+        // Looked early because of an edit that turned out not to be one.
+        if (!due && sha256(patch) === this.savedPatch) return;
+        await this.saveChange(baseSha, patch);
         if (!messages) return;
         await this.deps.store.saveTranscript(this.task.id, "author.partial", {
           ...progressKey,
@@ -828,7 +846,10 @@ class TaskRun {
         onProgress: saveProgress,
         maxTurns: this.deps.config.authorMaxTurns,
         effort: this.task.options.effort ?? this.deps.config.effort,
-        onEvent: (event) => this.onAgentEvent(event),
+        onEvent: (event) => {
+          if (event.type === "tool" && event.tool !== "read_file") touched = true;
+          return this.onAgentEvent(event);
+        },
         inbox,
         ...(this.signal ? { signal: this.signal } : {}),
       });
@@ -877,7 +898,7 @@ class TaskRun {
     // Checkpoint before the checks run, so their build artefacts never become
     // part of the change.
     const patch = await captureDiff(sandbox, baseSha);
-    await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+    await this.saveChange(baseSha, patch);
     this.state.checkpointTurn = this.state.turn;
     // The task keeps the name it got in its first turn.
     const title =
@@ -1928,6 +1949,7 @@ class TaskRun {
     // Drop whatever setup and the baseline run left behind, then restore the work.
     // A checkpoint counts only if it was taken in this turn, on this base.
     const checkpoint = await this.deps.store.loadCheckpoint(this.task.id);
+    this.savedPatch = sha256(checkpoint?.patch ?? "");
     const resumable =
       checkpoint !== null &&
       checkpoint.baseSha === baseSha &&
@@ -1951,7 +1973,7 @@ class TaskRun {
       this.state.continuation = null;
       if (!resumable) {
         // Whatever an earlier turn left in the checkpoint is published or obsolete.
-        if (checkpoint) await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
+        if (checkpoint) await this.saveChange(baseSha, "");
         this.state.checkpointTurn = this.state.turn;
       }
       await applyPatch(sandbox, patch);
@@ -2042,7 +2064,7 @@ class TaskRun {
         `Branch ${target.branch} no longer exists, so this turn starts a new branch${target.number === null ? "" : " and pull request"}.`,
       );
       this.dropTarget();
-      await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch: "" });
+      await this.saveChange(baseSha, "");
       this.state.checkpointTurn = this.state.turn;
       return "";
     }
@@ -2054,7 +2076,7 @@ class TaskRun {
       throw new PipelineFailure("The merge no longer has conflicts. No update was published.");
     }
     const patch = await captureDiff(sandbox, baseSha);
-    await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+    await this.saveChange(baseSha, patch);
     this.state.checkpointTurn = this.state.turn;
     this.state.continuation = {
       headSha: merge.headSha,
@@ -2252,6 +2274,21 @@ class TaskRun {
 
   private async emit(type: TaskEventType, payload: Record<string, unknown>): Promise<void> {
     await this.deps.store.appendEvent(this.task.id, type, payload);
+  }
+
+  /** Save the checkpoint, and say so when the change is no longer what it was. */
+  private async saveChange(baseSha: string, patch: string): Promise<void> {
+    await this.deps.store.saveCheckpoint(this.task.id, { baseSha, patch });
+    const hash = sha256(patch);
+    if (hash === this.savedPatch) return;
+    this.savedPatch = hash;
+    const files = parseChanges(patch);
+    const additions = files.reduce((sum, file) => sum + file.additions, 0);
+    const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
+    await this.log(
+      `The change is now ${files.length} file${files.length === 1 ? "" : "s"}, +${additions} -${deletions}.`,
+      { kind: "changes", files: files.length, additions, deletions },
+    );
   }
 
   /** `extra` adds structured fields beside the message, for clients that read them. */
