@@ -1486,14 +1486,13 @@ export class PgStore
     return rows[0] ? mapUser(rows[0]) : null;
   }
 
-  async syncWorkspace(input: {
-    userId: string;
-    provider: string;
-    key: string;
-    name: string;
-    repos: WorkspaceRepo[];
-  }): Promise<void> {
+  async syncWorkspace(input: Parameters<AccountStore["syncWorkspace"]>[0]): Promise<void> {
     await this.tx(async (db) => {
+      // Serialize the first claim of a shared workspace key across callers.
+      await db.query(
+        "SELECT pg_advisory_xact_lock(7214, hashtext($1)) WHERE NOT EXISTS (SELECT 1 FROM tlas WHERE key = $1)",
+        [input.key],
+      );
       // Keys are unique across TLAs. A login someone else held before a rename can
       // still be taken here; the user id keeps this one distinct.
       const taken = await db.query(
@@ -1512,7 +1511,25 @@ export class PgStore
         [key, input.name, settings, input.userId],
       );
       const tlaId = rows[0]!.id;
-      for (const repo of input.repos) {
+      let repos = input.repos;
+      if (typeof repos === "function") {
+        const current = await db.query<WorkspaceRepo>(
+          `SELECT name, slug, description, COALESCE(default_branch, '') AS "defaultBranch"
+           FROM repos WHERE tla_id = $1 AND active ORDER BY lower(name)`,
+          [tlaId],
+        );
+        repos = repos(current.rows);
+      }
+      // A short name can move to a different project, even after a disconnect.
+      // Free those names first. Never repurpose a repo ID held by an earlier task.
+      await db.query(
+        `UPDATE repos r SET name = r.slug
+         FROM unnest($2::text[], $3::text[]) AS target(name, slug)
+         WHERE r.tla_id = $1 AND lower(r.name) = lower(target.name)
+           AND lower(r.slug) <> lower(target.slug)`,
+        [tlaId, repos.map((r) => r.name), repos.map((r) => r.slug)],
+      );
+      for (const repo of repos) {
         // A repo is recognised by its slug, so a rename of its short name (a clash
         // that came or went) updates the row instead of adding a second one.
         const updated = await db.query(
@@ -1524,18 +1541,14 @@ export class PgStore
         if ((updated.rowCount ?? 0) > 0) continue;
         await db.query(
           `INSERT INTO repos (tla_id, name, slug, scm_provider, description, default_branch)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (tla_id, lower(name)) DO UPDATE
-             SET slug = EXCLUDED.slug, description = EXCLUDED.description,
-                 default_branch = EXCLUDED.default_branch,
-                 scm_provider = EXCLUDED.scm_provider, active = true`,
+           VALUES ($1, $2, $3, $4, $5, $6)`,
           [tlaId, repo.name, repo.slug, input.provider, repo.description, repo.defaultBranch],
         );
       }
       await db.query(
         `UPDATE repos SET active = false
          WHERE tla_id = $1 AND active AND lower(slug) <> ALL($2::text[])`,
-        [tlaId, input.repos.map((repo) => repo.slug.toLowerCase())],
+        [tlaId, repos.map((repo) => repo.slug.toLowerCase())],
       );
       await db.query(
         "UPDATE scm_accounts SET repos_synced_at = now() WHERE user_id = $1 AND provider = $2",

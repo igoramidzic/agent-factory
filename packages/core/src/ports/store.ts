@@ -398,7 +398,8 @@ export interface AccountStore {
     provider: string;
     key: string;
     name: string;
-    repos: WorkspaceRepo[];
+    /** Compute changes against the locked workspace to preserve concurrent selections. */
+    repos: WorkspaceRepo[] | ((current: WorkspaceRepo[]) => WorkspaceRepo[]);
   }): Promise<void>;
   /** Active repos in the person's own workspace. */
   countWorkspaceRepos(userId: string): Promise<number>;

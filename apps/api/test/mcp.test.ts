@@ -2,13 +2,17 @@ import { randomUUID } from "node:crypto";
 import { createAccountClient, createClient } from "@af/client";
 import { listTasksResponseSchema, taskDetailSchema } from "@af/core";
 import { syncCatalog } from "@af/db";
+import { createGitLabDirectory } from "@af/scm-gitlab";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
+import { createServer } from "@af/mcp-server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
+import { createGitLabConnect } from "../src/gitlab";
 import { createLocalAuth, createTokenAuth, generateToken, hashToken } from "../src/auth";
 
 describe.skipIf(!hasTestDatabase)("agent connections", () => {
@@ -166,6 +170,196 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     expect((await start()).structuredContent).toMatchObject({
       task: { id: task.id, status: "cancelled" },
     });
+  });
+
+  async function gitlabFactory(shared = false) {
+    const ada = await login("ada");
+    const eve = await login("eve");
+    const project = (id: number, path: string, extra = {}) => ({
+      id,
+      path_with_namespace: path,
+      default_branch: "develop",
+      permissions: { project_access: { access_level: 30 } },
+      ...extra,
+    });
+    const projects = [
+      project(8, "group/sub/api", { permissions: {} }),
+      project(11, "group/read", { permissions: {} }),
+      project(15, "group/empty", { default_branch: null }),
+      project(16, "group/old", { archived: true }),
+      project(22, "group/other/api"),
+      project(23, "test/ledger"),
+    ];
+    const requests: URL[] = [];
+    const url = "https://gitlab.example.test";
+    const directory = createGitLabDirectory({
+      url,
+      token: "glpat-secret",
+      fetch: async (input) => {
+        const request = new URL(input instanceof Request ? input.url : input);
+        requests.push(request);
+        const q = request.searchParams;
+        const path = decodeURIComponent(request.pathname.slice("/api/v4/projects/".length));
+        if (path === "group/error" || q.get("search") === "error") throw new Error("glpat-secret");
+        if (path === "group/renamed") return Response.json(projects[0]);
+        if (path) {
+          const item = projects.find((p) => p.path_with_namespace === path);
+          return Response.json(item ?? {}, { status: item ? 200 : 404 });
+        }
+        return Response.json(
+          projects
+            .filter(
+              (p) =>
+                p.id > Number(q.get("id_after")) &&
+                (!q.has("id_before") || p.id < Number(q.get("id_before"))) &&
+                p.path_with_namespace.includes(q.get("search") ?? "") &&
+                (!q.has("min_access_level") || p.id !== 11),
+            )
+            .slice(0, Number(q.get("per_page"))),
+        );
+      },
+    });
+    await app.close();
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      gitlab: createGitLabConnect({
+        url,
+        catalogPath: null,
+        store: db.store,
+        directory: shared
+          ? directory
+          : async (userId) => (userId === ada.user.id ? directory : null),
+      }),
+    });
+    baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    const api = createClient({ baseUrl, token: ada.token });
+    const before = await api.catalog();
+    const account = createAccountClient({ baseUrl, token: ada.token });
+    const agent = await connect((await account.createMcpToken("GitLab")).token);
+    const list = (args = {}) => agent.callTool({ name: "list_repos", arguments: args });
+    const start = (repo: string, extra = {}, caller = agent) =>
+      caller.callTool({
+        name: "submit_task",
+        arguments: { prompt: "Fix rounding", repo, ...extra },
+      });
+    return { api, requests, before, list, start, eve };
+  }
+
+  it("discovers GitLab projects with stable pagination, search and inherited permissions", async () => {
+    const { api, requests, before, list } = await gitlabFactory();
+    const first = await list({ limit: 2 });
+    expect(first.structuredContent).toMatchObject({
+      tlas: before.tlas,
+      gitlab: [{ repo: "gitlab:group/sub/api" }, { slug: "group/read", blocked: "No push access" }],
+      nextCursor: "11",
+    });
+    expect(JSON.stringify(first.content)).toContain("gitlab:group/sub/api");
+    expect(JSON.stringify(first.content)).toContain("11");
+    expect(requests[0]?.searchParams.get("membership")).toBe("true");
+    expect(requests[0]?.searchParams.get("order_by")).toBe("id");
+    expect(requests[0]?.searchParams.get("sort")).toBe("asc");
+    expect((await list({ cursor: "11" })).structuredContent).toMatchObject({
+      tlas: [],
+      gitlab: [
+        { slug: "group/empty", blocked: "No default branch" },
+        { slug: "group/old", blocked: "Archived" },
+        { repo: "gitlab:group/other/api" },
+      ],
+      nextCursor: null,
+    });
+    expect((await list({ search: "sub", scope: "all" })).structuredContent).toMatchObject({
+      tlas: [],
+      gitlab: [{ repo: "gitlab:group/sub/api" }],
+    });
+    expect(requests.at(-1)?.searchParams.has("membership")).toBe(false);
+    expect(requests.at(-1)?.searchParams.get("search_namespaces")).toBe("true");
+    expect((await list({ cursor: "-1" })).isError).toBe(true);
+    const failed = await list({ search: "error" });
+    expect(JSON.stringify(failed.content)).toContain("GitLab discovery unavailable");
+    expect(JSON.stringify(failed)).not.toContain("glpat-secret");
+    expect(await api.catalog()).toEqual(before);
+  });
+
+  it("does not expose a shared factory credential as a caller's own GitLab access", async () => {
+    const { list, start, requests, before } = await gitlabFactory(true);
+    const result = await list({ scope: "all" });
+    expect(result.structuredContent).toMatchObject(before);
+    expect(JSON.stringify(result.content)).toContain("shared GitLab account");
+    expect((await start("gitlab:group/sub/api")).isError).toBe(true);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("refuses ambiguous, inaccessible, renamed and unwritable projects before saving", async () => {
+    const { api, requests, before, start, eve } = await gitlabFactory();
+    const other = await connect(eve.token);
+    const count = requests.length;
+    expect(JSON.stringify(await other.callTool({ name: "list_repos" }))).not.toContain("group/sub");
+    expect((await start("gitlab:group/sub/api", {}, other)).isError).toBe(true);
+    expect((await start("gitlab:group/sub/api", { tla: "PAY" })).isError).toBe(true);
+    expect((await start("gitlab:../other")).isError).toBe(true);
+    expect(requests).toHaveLength(count);
+    for (const slug of ["empty", "read", "old", "missing", "renamed", "error"]) {
+      const result = await start("gitlab:group/" + slug);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("glpat-secret");
+    }
+    expect(await api.catalog()).toEqual(before);
+    expect((await api.listTasks()).tasks).toHaveLength(0);
+  });
+
+  it("reuses catalog entries and preserves concurrent personal project selections and retries", async () => {
+    const { api, start, before, eve } = await gitlabFactory();
+    const existing = await start("gitlab:test/ledger");
+    expect(existing.structuredContent).toMatchObject({ task: { tla: "PAY", repo: "ledger" } });
+    expect(await api.catalog()).toEqual(before);
+    const request_id = randomUUID();
+    const add = () => start("gitlab:group/sub/api", { request_id });
+    const [a, b] = await Promise.all([add(), start("gitlab:group/other/api")]);
+    expect(a.isError).toBeUndefined();
+    expect(b.isError).toBeUndefined();
+    const id = z.object({ task: taskDetailSchema }).parse(a.structuredContent).task.id;
+    expect((await add()).structuredContent).toMatchObject({ task: { id } });
+    const saved = (await api.catalog()).tlas.find((t) => t.key === "gitlab")!;
+    expect(saved.repos.map((r) => r.slug).sort()).toEqual(["group/other/api", "group/sub/api"]);
+    expect((await api.listTasks()).tasks).toHaveLength(3);
+    expect((await createClient({ baseUrl, token: eve.token }).catalog()).tlas).toEqual(before.tlas);
+  });
+
+  it("round-trips repository discovery and first-time selection over the stdio server's REST client", async () => {
+    const { api } = await gitlabFactory();
+    const server = createServer(api);
+    const agent = new Client({ name: "stdio-test", version: "1" });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await Promise.all([agent.connect(clientSide), server.connect(serverSide)]);
+    try {
+      const found = await agent.callTool({
+        name: "list_repos",
+        arguments: { search: "other", scope: "all", limit: 1 },
+      });
+      expect(found.structuredContent).toMatchObject({
+        gitlab: [{ repo: "gitlab:group/other/api" }],
+      });
+      const result = await agent.callTool({
+        name: "submit_task",
+        arguments: { prompt: "Fix retry", repo: "gitlab:group/other/api" },
+      });
+      expect(result.structuredContent).toMatchObject({ task: { tla: "gitlab", repo: "api" } });
+      expect((await api.catalog({ discover: "gitlab", search: "other" })).gitlab).toEqual([]);
+    } finally {
+      await agent.close();
+      await server.close();
+    }
+  });
+
+  it("keeps an earlier task tied to its original project when a new selection reuses its name", async () => {
+    const { api, start } = await gitlabFactory();
+    const result = await start("gitlab:group/sub/api");
+    const { task } = z.object({ task: taskDetailSchema }).parse(result.structuredContent);
+    const repoId = (await db.store.getTask(task.id))!.repoId!;
+    await api.setGitLabRepo("group/sub/api", false);
+    expect((await start("gitlab:group/other/api")).isError).toBeUndefined();
+    expect((await db.store.getRepo(repoId))?.slug).toBe("group/sub/api");
   });
 
   it("checks catalog, quota and errors before exposing results", async () => {

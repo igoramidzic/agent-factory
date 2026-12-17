@@ -1,4 +1,4 @@
-import type { CatalogTla, Repo, WorkspaceRepo } from "@af/core";
+import type { AccountStore, CatalogTla, Repo, WorkspaceRepo } from "@af/core";
 import { ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../src/errors";
@@ -36,15 +36,17 @@ function fakeStore(file: CatalogTla[] = []) {
   return {
     synced: [] as WorkspaceRepo[][],
     listCatalogForUser: () => Promise.resolve([...file, ...(workspace ? [workspace] : [])]),
-    syncWorkspace(input: { provider: string; key: string; name: string; repos: WorkspaceRepo[] }) {
-      this.synced.push(input.repos);
+    syncWorkspace(input: Parameters<AccountStore["syncWorkspace"]>[0]) {
+      const repos =
+        typeof input.repos === "function" ? input.repos(this.synced.at(-1) ?? []) : input.repos;
+      this.synced.push(repos);
       workspace = {
         id: "ws",
         key: input.key,
         name: input.name,
         description: "",
         settings: { scmProvider: input.provider, submission: "members" },
-        repos: input.repos.map((entry) => repo(input.key, entry.name, entry.slug, input.provider)),
+        repos: repos.map((entry) => repo(input.key, entry.name, entry.slug, input.provider)),
       };
       return Promise.resolve();
     },
@@ -90,6 +92,17 @@ const connect = (
   });
 
 describe("nameProjects", () => {
+  it("keeps different GitLab paths distinct when replacing slashes would give them the same name", () => {
+    const named = nameProjects(
+      ["a/b/api", "a-b/api", "x/a-b-api"].map((slug) => ({
+        slug,
+        description: "",
+        defaultBranch: "main",
+      })),
+    );
+    expect(new Set(named.map((r) => r.name)).size).toBe(3);
+  });
+
   it("uses short names, and whole paths where two projects share one", () => {
     const named = nameProjects([
       { slug: "a/b/api", description: "", defaultBranch: "main" },
@@ -101,6 +114,35 @@ describe("nameProjects", () => {
 });
 
 describe("the GitLab connection", () => {
+  it("retains a read-only catalog override when the GitLab project is selected by path", async () => {
+    const existing = {
+      ...repo("DEV", "code", "git@gitlab.example.test:team/code.git", "git"),
+      readOnly: true,
+    };
+    const tlas = [{ ...fileTla, key: "DEV", repos: [existing] }];
+    const store = fakeStore(tlas);
+    const service = connect(fakeDirectory([project("team/code")]), store);
+    expect(await service.discover("me", tlas, {})).toMatchObject({ gitlab: [], nextCursor: null });
+    expect(await service.select("me", "team/code")).toEqual(existing);
+    expect(store.synced).toHaveLength(0);
+  });
+
+  it("reports a broken directory cursor instead of looping and refuses ambiguous configured projects", async () => {
+    const store = fakeStore([
+      {
+        ...fileTla,
+        repos: [
+          repo("KEY", "one", "team/code", "gitlab"),
+          repo("KEY", "two", "https://gitlab.example.test/team/code.git", "gitlab"),
+        ],
+      },
+    ]);
+    const service = connect(fakeDirectory([project("team/code"), project("team/tools")]), store);
+    expect((await service.discover("me", [], { limit: 1 })).warning).toContain("cursor");
+    await expect(service.select("me", "team/code")).rejects.toMatchObject({ status: 409 });
+    expect(store.synced).toHaveLength(0);
+  });
+
   it("says the token is missing, and still shows where the listed repositories come from", async () => {
     const status = await connect(null, fakeStore([fileTla])).status("me");
     expect(status.hasToken).toBe(false);

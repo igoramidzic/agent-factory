@@ -18,6 +18,7 @@ import {
   type RenderContext,
 } from "@af/client";
 import type { EventDto, InputRequestDto, TaskDetailDto } from "@af/core";
+import { repoSearchSchema } from "@af/core/api-contract";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
@@ -175,7 +176,9 @@ export function createIntakeTools(
           .string()
           .trim()
           .min(1)
-          .describe("User-selected TLA/repo, unique repository name or alias."),
+          .describe(
+            "User-selected TLA/repo, unique name or alias. For a new GitLab project use the exact gitlab:group/subgroup/project from list_repos without tla. This connects it on submission.",
+          ),
         base_branch: z
           .string()
           .optional()
@@ -283,12 +286,27 @@ export function createIntakeTools(
       name: "list_repos",
       title: "List repositories",
       description:
-        "List the TLAs (three-letter areas) and repositories the user may submit tasks to, with descriptions and aliases. Use it to show the user their choices for submit_task.",
-      shape: {},
-      annotations: { readOnlyHint: true, openWorldHint: false },
-      async run() {
-        const catalog = await client.catalog();
-        return ok(renderCatalog(catalog, ctx).join("\n"), { ...catalog });
+        "List saved repositories and discover GitLab projects without connecting them. Use scope all for every visible project. Follow nextCursor until null. Only submit an explicitly selected repository. Blocked projects are informational.",
+      shape: repoSearchSchema.shape,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      async run(args) {
+        const catalog = await client.catalog({ discover: "gitlab", ...args });
+        const lines = catalog.tlas.length ? renderCatalog(catalog, ctx) : [];
+        if (catalog.gitlab?.length) {
+          lines.push("Additional GitLab projects (use gitlab:group/project without tla):");
+          for (const project of catalog.gitlab) {
+            lines.push(
+              project.repo ? "  " + project.repo : `  ${project.slug} — ${project.blocked}`,
+            );
+          }
+        }
+        if (catalog.warning) lines.push(catalog.warning);
+        if (catalog.nextCursor) {
+          lines.push(
+            `More GitLab projects: call list_repos with cursor "${catalog.nextCursor}" and the same search and scope.`,
+          );
+        }
+        return ok(lines.join("\n") || "No repositories found.", { ...catalog });
       },
     }),
   ];

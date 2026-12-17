@@ -6,6 +6,8 @@
 import {
   API_PREFIX,
   ROUTES,
+  catalogQuerySchema,
+  gitlabProjectPathSchema,
   createMcpTokenSchema,
   TASK_LABEL,
   TASK_STATUSES,
@@ -31,6 +33,7 @@ import {
   suggestionDismissalSchema,
   validateEscalationAnswer,
   type AuthProvider,
+  type CatalogQuery,
   type CatalogResponse,
   type DirectoryStore,
   type ErrorResponse,
@@ -93,10 +96,7 @@ export interface AppOptions {
    * (the sandboxes are not containers here): those routes answer 404.
    */
   sandboxes?: { provider: Pick<SandboxProvider, "list" | "remove">; runtime: string };
-  /**
-   * The GitLab connection of a factory with one user: what its token can reach, and
-   * picking projects from that. Absent: those routes answer 404.
-   */
+  /** The configured project directory. Absent: the GitLab routes answer 404. */
   gitlab?: GitLabConnect;
   suggestions?: Suggestions;
   /** Instance used for project links, independent of the viewer's connection. */
@@ -381,26 +381,70 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   );
   await hub.start();
 
-  async function catalog(userId: string): Promise<CatalogResponse> {
+  // A factory-wide service token is not proof of a remote caller's personal GitLab access.
+  const taskGitLab = auth.id === "local" || options.gitlab?.perUser ? options.gitlab : undefined;
+
+  async function catalog(userId: string, query: CatalogQuery = {}): Promise<CatalogResponse> {
     const tlas = await store.listCatalogForUser(userId);
+    let additional: Omit<CatalogResponse, "tlas"> = {};
+    if (query.discover === "gitlab" && options.gitlab) {
+      additional = taskGitLab
+        ? await taskGitLab.discover(userId, tlas, query)
+        : {
+            warning:
+              "Only saved repositories are shown. A shared GitLab account cannot establish your personal project access.",
+          };
+    }
+    const search = query.search?.toLowerCase();
     return {
-      tlas: tlas.map((tla) => ({
-        key: tla.key,
-        name: tla.name,
-        description: tla.description,
-        repos: tla.repos.map((repo) => ({
-          name: repo.name,
-          slug: repo.slug,
-          description: repo.description,
-          aliases: repo.aliases,
-        })),
-      })),
+      ...additional,
+      tlas: (query.cursor ? [] : tlas)
+        .map((tla) => ({
+          key: tla.key,
+          name: tla.name,
+          description: tla.description,
+          repos: tla.repos
+            .filter(
+              (repo) =>
+                !search ||
+                [tla.key, repo.name, repo.slug, repo.description, ...repo.aliases].some((s) =>
+                  s.toLowerCase().includes(search),
+                ),
+            )
+            .map((repo) => ({
+              name: repo.name,
+              slug: repo.slug,
+              description: repo.description,
+              aliases: repo.aliases,
+            })),
+        }))
+        .filter((tla) => !search || tla.repos.length),
     };
   }
 
   async function submit(principal: Principal, input: unknown) {
     const body = parse(createTaskRequestSchema, input);
-    const repo = resolveRepo(await store.listReposForUser(principal.userId), body.repo, body.tla);
+    let repo;
+    if (/^gitlab:/i.test(body.repo)) {
+      if (body.tla)
+        throw new HttpError(
+          400,
+          "invalid_request",
+          "Use gitlab:group/project without a separate tla.",
+        );
+      if (!taskGitLab)
+        throw new HttpError(
+          403,
+          "gitlab_unavailable",
+          "Personal GitLab discovery is unavailable. Choose a saved repository.",
+        );
+      repo = await taskGitLab.select(
+        principal.userId,
+        parse(gitlabProjectPathSchema, body.repo.slice("gitlab:".length)),
+      );
+    } else {
+      repo = resolveRepo(await store.listReposForUser(principal.userId), body.repo, body.tla);
+    }
     if (!repo) {
       throw new HttpError(
         400,
@@ -572,7 +616,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           }
         }
         return handleMcpRequest(message, request.body, {
-          catalog: () => call(() => catalog(principal.userId)),
+          catalog: (query) => call(() => catalog(principal.userId, query)),
           createTask: (input) => call(async () => (await submit(principal, input)).task),
           listTasks: (input) => call(() => listTasks(principal, { ...input, scope: "mine" })),
           getTask: (id) =>
@@ -611,7 +655,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { ok: true };
       });
 
-      api.get("/catalog", (request) => catalog(principalOf(request).userId));
+      api.get("/catalog", (request, reply) => {
+        reply.header("cache-control", "private, no-store");
+        return catalog(principalOf(request).userId, parse(catalogQuerySchema, request.query));
+      });
 
       api.get("/suggestions", async (request, reply) => {
         reply.header("cache-control", "private, no-store");

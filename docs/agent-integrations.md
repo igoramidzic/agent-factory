@@ -7,7 +7,7 @@ Use [hosted MCP](../apps/mcp-server/README.md) for a conversational agent. Use t
 ### A conversational agent
 
 1. Bind each person's connection to their own factory account. Store the credential in the host's secret store outside the prompt and tool arguments. A shared factory token would make all callers the same task owner.
-2. Offer `list_tasks` and `get_task` for questions about work. For a new task, call `list_repos` and ask the human to confirm the exact repository and change. Confirm any nondefault base branch or existing MR separately. The pipeline can also recognize an MR or branch in prose.
+2. Offer `list_tasks` and `get_task` for questions about work. For a new task, call `list_repos` and ask the human to confirm the exact repository and change. For [GitLab discovery](../apps/mcp-server/README.md#finding-gitlab-projects), show the full namespace and use the returned `gitlab:group/project` selector. Confirm any nondefault base branch or existing MR separately. The pipeline can also recognize an MR or branch in prose.
 3. On approval, save a fresh UUID against the conversation turn before sending `submit_task`. For example, send `{"repo":"PAY/ledger","prompt":"PAY-42 Add tests for negative amounts","request_id":"b534885f-c09e-4cec-8e48-30407892d44b"}`. Retain the returned task ID with the turn. Reuse the UUID on transport retries.
 4. Return the task ID and check status with `get_task`. Route questions to the human in the factory at `<web-base>/tasks/<id>`. Show the MR or branch when available. Only reveal task details in a conversation authorized to see them.
 
@@ -32,6 +32,8 @@ curl -fsS "$AF_API_URL/v1/tasks" \
 - Invalid or unauthorized repository choices return 400. A full active-task quota returns 429. Never retry with a new UUID merely because a response was lost.
 - `GET /v1/tasks` defaults to the caller's tasks. Pass the URL-encoded `nextCursor` back as `cursor` with the same filters until null. The timestamp-only `before` remains available for older clients. Use one pagination method per request.
 - Use `GET /v1/tasks/:id` for a snapshot. The [shared client](../packages/client/src/follow.ts) follows the event stream across disconnects.
+
+For GitLab discovery use `GET /v1/catalog?discover=gitlab&scope=member&search=ledger`. The saved catalog stays in `tlas`. Additional projects appear in `gitlab` with a `repo` selector or a `blocked` reason. Use `scope=all` to include other visible projects. Follow `nextCursor` with `cursor` and the same filters. Pass the chosen selector in `POST /v1/tasks` without a separate `tla`. The service validates the project with GitLab and reuses existing catalog rules. It saves a new selection before queue admission, so a quota rejection can leave it connected.
 
 ## Proposed Jira pilot
 

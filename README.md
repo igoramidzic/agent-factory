@@ -262,6 +262,8 @@ Choose **Connect an agent** from the account menu or the command palette (⌘K o
 
 The hosted endpoint at `/v1/mcp` exposes `list_repos`, `list_tasks`, `submit_task` and `get_task`. Try “List my running tasks” or “Start a task in PAY/ledger to add a test for negative amounts.” Tasks go through the same queue and appear in **Mine**. Use the web app for decisions and cancellations.
 
+With personal GitLab sign-in, ask the agent to search for a project and use `gitlab:group/subgroup/project` to start work there. The first submission connects the selected project without a trip to the picker. Listing projects leaves your workspace unchanged.
+
 See [MCP setup](apps/mcp-server/README.md) for permissions and the full stdio tool set. See [agent integrations](docs/agent-integrations.md) for the HTTP API, retries and proposed Jira and identity flows.
 
 ## Configuration

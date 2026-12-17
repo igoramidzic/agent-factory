@@ -8,12 +8,20 @@ import { AUTOMATION_KINDS, EVENT_TYPES, INPUT_KINDS, TASK_PHASES, TASK_STATUSES 
 
 export const API_PREFIX = "/v1";
 
+/** A project on the configured instance. Never accept an arbitrary clone URL or a numeric ID. */
+export const gitlabProjectPathSchema = z
+  .string()
+  .max(500)
+  .regex(/^[\w.-]+(?:\/[\w.-]+)+$/)
+  .refine((path) => !path.split("/").some((part) => part === "." || part === ".."));
+
 export const createTaskRequestSchema = z.object({
   /** Stable for retries of one submission. Scoped to the signed-in user. */
   requestId: z.uuid().optional(),
   prompt: z.string().trim().min(1).max(20_000),
   /** Use the TLA key to disambiguate a repository name. */
   tla: z.string().trim().min(1).optional(),
+  /** A catalog selection, or gitlab:group/subgroup/project for a live GitLab lookup. */
   repo: z.string().trim().min(1),
   baseBranch: z.string().trim().min(1).optional(),
   maxReviewRounds: z.number().int().min(1).max(10).optional(),
@@ -284,7 +292,53 @@ export const meResponseSchema = z.object({
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 
+export const repoSearchSchema = z.object({
+  search: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe("Filter by project name or namespace."),
+  scope: z
+    .enum(["member", "all"])
+    .optional()
+    .describe(
+      "Defaults to GitLab memberships. Use all to include other visible projects, including public ones.",
+    ),
+  cursor: z
+    .string()
+    .regex(/^[1-9]\d{0,15}$/)
+    .refine((s) => Number.isSafeInteger(Number(s)))
+    .optional()
+    .describe("Pass nextCursor with the same search and scope for the next GitLab page."),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(99)
+    .optional()
+    .describe("GitLab projects per page, default 50."),
+});
+export const catalogQuerySchema = repoSearchSchema.extend({
+  discover: z.literal("gitlab").optional(),
+  limit: z.coerce.number().int().min(1).max(99).optional(),
+});
+export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
+
 export const catalogResponseSchema = z.object({
+  /** Opt-in discovery omits GitLab credentials, account metadata and diagnostics. */
+  gitlab: z
+    .array(
+      z.object({
+        slug: z.string(),
+        repo: z.string().optional(),
+        blocked: z.string().optional(),
+      }),
+    )
+    .optional(),
+  nextCursor: z.string().nullable().optional(),
+  warning: z.string().optional(),
   tlas: z.array(
     z.object({
       key: z.string(),
@@ -579,7 +633,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
  *   POST /mcp                     -> Streamable HTTP MCP (also accepts MCP-only tokens)
- *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
+ *   GET  /catalog                 -> CatalogResponse      optional discover=gitlab, scope, search, cursor, limit
  *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
  *   GET/PUT /suggestions/automation -> SuggestionAutomation  PUT body: AutomationChange
  *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest

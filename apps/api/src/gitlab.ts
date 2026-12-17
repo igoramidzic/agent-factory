@@ -1,20 +1,21 @@
 /**
- * GitLab on a local factory: shows the person what their token is and what it can
- * reach, and lets them pick projects for tasks without editing the catalog file.
+ * GitLab project discovery for the picker and for callers starting tasks directly.
  *
  * Picked projects live in the person's own workspace (a TLA only they use), next
- * to whatever the catalog file lists. The token is the factory's one GITLAB_TOKEN,
- * which is why this exists only where there is one user: see main.ts.
+ * to whatever the catalog file lists. Personal sign-in resolves credentials per user.
  */
 
 import type {
   AccountStore,
+  CatalogQuery,
+  CatalogResponse,
   CatalogTla,
   DirectoryStore,
   GitLabStatusResponse,
+  Repo,
   WorkspaceRepo,
 } from "@af/core";
-import { ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
+import { projectPath, ScmError, type GitLabDirectory, type GitLabProject } from "@af/scm-gitlab";
 import { HttpError } from "./errors";
 
 export interface GitLabConnectOptions {
@@ -33,6 +34,14 @@ export interface GitLabConnectOptions {
 }
 
 export interface GitLabConnect {
+  /** Shared server credentials cannot establish a particular user's project access. */
+  readonly perUser: boolean;
+  discover(
+    userId: string,
+    catalog: CatalogTla[],
+    query: CatalogQuery,
+  ): Promise<Omit<CatalogResponse, "tlas">>;
+  select(userId: string, slug: string): Promise<Repo>;
   status(userId: string, search?: string): Promise<GitLabStatusResponse>;
   setRepo(userId: string, slug: string, added: boolean): Promise<void>;
 }
@@ -60,13 +69,22 @@ export function nameProjects(
     const name = shortName(repo.slug).toLowerCase();
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return repos.map((repo) => ({
+  const named = repos.map((repo) => ({
     ...repo,
     name:
       (counts.get(shortName(repo.slug).toLowerCase()) ?? 0) > 1
         ? repo.slug.replaceAll("/", "-")
         : shortName(repo.slug),
   }));
+  // a/b/api and a-b/api both flatten to a-b-api. Full paths remain unambiguous.
+  counts.clear();
+  for (const { name } of named) {
+    const key = name.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return named.map((repo) =>
+    counts.get(repo.name.toLowerCase()) === 1 ? repo : { ...repo, name: repo.slug },
+  );
 }
 
 function explain(error: unknown): string {
@@ -80,10 +98,103 @@ function explain(error: unknown): string {
   return message;
 }
 
+function blockedReason(project: GitLabProject) {
+  if (project.archived) return "Archived";
+  if (!project.defaultBranch) return "No default branch";
+  if (!project.canPush) return "No push access";
+  return null;
+}
+
 export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnect {
   const { store } = options;
   const directoryFor = async (userId: string): Promise<GitLabDirectory | null> =>
     typeof options.directory === "function" ? options.directory(userId) : options.directory;
+
+  function pathFor(repo: Repo) {
+    try {
+      // A plain git clone URL for this instance also takes precedence over discovery.
+      if (repo.scmProvider !== PROVIDER) {
+        if (repo.scmProvider !== "git") return;
+        const host = new URL(options.url).hostname;
+        const remote = /^git@([^:]+):/.exec(repo.slug)?.[1] ?? new URL(repo.slug).hostname;
+        if (remote.toLowerCase() !== host) return;
+      }
+      return projectPath(repo.slug, options.url).toLowerCase();
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function lookup(userId: string, slug: string, verifyDeveloper: boolean) {
+    let project: GitLabProject | null;
+    try {
+      const directory = await directoryFor(userId);
+      if (!directory) {
+        throw new HttpError(
+          409,
+          "gitlab_not_connected",
+          verifyDeveloper
+            ? "Connect your GitLab account in Agent Factory."
+            : (options.missingToken ?? "GITLAB_TOKEN is not set."),
+        );
+      }
+      project = await directory.getProject(slug, { verifyDeveloper });
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(
+        502,
+        "gitlab_unavailable",
+        verifyDeveloper
+          ? "GitLab project lookup failed. Check your connection and retry."
+          : explain(error),
+      );
+    }
+    if (!project) {
+      throw new HttpError(
+        404,
+        "not_found",
+        `GitLab has no project ${slug} that the token can see.`,
+      );
+    }
+    if (project.path.toLowerCase() !== slug.toLowerCase()) {
+      throw new HttpError(
+        409,
+        "gitlab_renamed",
+        "The GitLab path changed. Refresh and select the project again.",
+      );
+    }
+    if (!project.defaultBranch) {
+      throw new HttpError(
+        422,
+        "empty_project",
+        `${project.path} has no branch yet: push a first commit to it, then add it.`,
+      );
+    }
+    const reason = blockedReason(project);
+    if (verifyDeveloper && reason) throw new HttpError(403, "gitlab_unwritable", reason);
+    return {
+      slug: project.path,
+      description: project.description,
+      defaultBranch: project.defaultBranch,
+    };
+  }
+
+  function saveSelection(
+    userId: string,
+    slug: string,
+    project: Omit<WorkspaceRepo, "name"> | null,
+  ) {
+    return store.syncWorkspace({
+      userId,
+      provider: PROVIDER,
+      key: WORKSPACE_KEY,
+      name: "GitLab",
+      repos: (current) => {
+        const others = current.filter((repo) => repo.slug.toLowerCase() !== slug.toLowerCase());
+        return nameProjects(project ? [...others, project] : others);
+      },
+    });
+  }
 
   return {
     async status(userId, search) {
@@ -184,61 +295,74 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
     },
 
     async setRepo(userId, slug, added) {
-      const directory = await directoryFor(userId);
-      const catalog = await store.listCatalogForUser(userId);
-      const current = (catalog.find(isWorkspace)?.repos ?? []).map((repo) => ({
-        slug: repo.slug,
-        description: repo.description,
-        defaultBranch: repo.defaultBranch ?? "",
-      }));
-      const others = current.filter((repo) => repo.slug.toLowerCase() !== slug.toLowerCase());
+      const project = added ? await lookup(userId, slug, false) : null;
+      await saveSelection(userId, slug, project);
+    },
 
-      let next = others;
-      if (added) {
+    perUser: typeof options.directory === "function",
+
+    async discover(userId, catalog, query) {
+      const limit = query.limit ?? 50;
+      const afterId = Number(query.cursor ?? 0);
+      try {
+        const directory = await directoryFor(userId);
         if (!directory) {
+          return {
+            warning: "GitLab discovery unavailable. Check your GitLab connection in Agent Factory.",
+          };
+        }
+        const page = await directory.listProjects({
+          afterId,
+          search: query.search,
+          scope: query.scope,
+          limit: limit + 1,
+        });
+        const saved = new Set(catalog.flatMap((tla) => tla.repos.map(pathFor)));
+        const gitlab = page.slice(0, limit).flatMap((project) => {
+          if (saved.has(project.path.toLowerCase())) return [];
+          const blocked = blockedReason(project);
+          return [
+            { slug: project.path, ...(blocked ? { blocked } : { repo: "gitlab:" + project.path }) },
+          ];
+        });
+        // Use the last scanned ID, even when every result on this page was already saved.
+        const id = page[limit - 1]?.id;
+        if (page.length > limit && (!id || !Number.isSafeInteger(id) || id <= afterId)) {
+          return { gitlab, warning: "GitLab did not return a usable cursor. Narrow your search." };
+        }
+        return { gitlab, nextCursor: page.length > limit ? String(id) : null };
+      } catch {
+        return {
+          warning:
+            "GitLab discovery unavailable. Only saved repositories are shown. Check your connection and retry.",
+        };
+      }
+    },
+
+    async select(userId, slug) {
+      const project = await lookup(userId, slug, true);
+      const find = async () => {
+        const catalog = await store.listCatalogForUser(userId);
+        const matches = catalog
+          .flatMap((tla) => tla.repos)
+          .filter((repo) => pathFor(repo) === slug.toLowerCase());
+        if (matches.length > 1) {
           throw new HttpError(
             409,
-            "gitlab_not_connected",
-            options.missingToken ?? "GITLAB_TOKEN is not set.",
+            "conflict",
+            "Multiple catalog entries match this project. Choose the exact TLA/repo.",
           );
         }
-        let project: GitLabProject | null;
-        try {
-          project = await directory.getProject(slug);
-        } catch (error) {
-          throw new HttpError(502, "gitlab_unavailable", explain(error));
-        }
-        if (!project) {
-          throw new HttpError(
-            404,
-            "not_found",
-            `GitLab has no project ${slug} that the token can see.`,
-          );
-        }
-        if (!project.defaultBranch) {
-          throw new HttpError(
-            422,
-            "empty_project",
-            `${project.path} has no branch yet: push a first commit to it, then add it.`,
-          );
-        }
-        next = [
-          ...others,
-          {
-            slug: project.path,
-            description: project.description,
-            defaultBranch: project.defaultBranch,
-          },
-        ];
-      }
-
-      await store.syncWorkspace({
-        userId,
-        provider: PROVIDER,
-        key: WORKSPACE_KEY,
-        name: "GitLab",
-        repos: nameProjects(next),
-      });
+        return matches[0];
+      };
+      const existing = await find();
+      // Reuse the real catalog entry, including its checks, read-only flag and branch overrides.
+      if (existing) return existing;
+      await saveSelection(userId, slug, project);
+      const selected = await find();
+      if (!selected)
+        throw new HttpError(409, "conflict", "Project selection changed. Refresh and retry.");
+      return selected;
     },
   };
 }

@@ -27,6 +27,7 @@ export type GitLabRole =
   "none" | "minimal" | "guest" | "planner" | "reporter" | "developer" | "maintainer" | "owner";
 
 export interface GitLabProject {
+  id?: number;
   /** `group/subgroup/name`: what goes into the catalog as the slug. */
   path: string;
   description: string;
@@ -48,8 +49,13 @@ export interface GitLabDirectory {
   tokenInfo(): Promise<GitLabTokenInfo | null>;
   /** Null when there is no such project, or the token cannot see it. */
   getProject(path: string, options?: { verifyDeveloper?: boolean }): Promise<GitLabProject | null>;
-  /** Projects the token's account is a member of, most recently active first. */
-  listProjects(options?: { search?: string; limit?: number }): Promise<GitLabProject[]>;
+  /** Default to recent memberships. An afterId (including zero) requests stable ID order. */
+  listProjects(options?: {
+    search?: string;
+    limit?: number;
+    afterId?: number;
+    scope?: "member" | "all";
+  }): Promise<GitLabProject[]>;
 }
 
 const DEVELOPER = 30;
@@ -84,6 +90,7 @@ function toProject(project: ProjectPayload): GitLabProject {
     project.permissions?.group_access?.access_level ?? 0,
   );
   return {
+    id: project.id,
     path: project.path_with_namespace,
     description: project.description ?? "",
     defaultBranch: project.default_branch ?? null,
@@ -146,13 +153,15 @@ export function createGitLabDirectory(
       }
     },
 
-    async listProjects({ search, limit = 50 } = {}) {
+    async listProjects({ search, limit = 50, afterId, scope = "member" } = {}) {
       const query = new URLSearchParams({
-        membership: "true",
-        order_by: "last_activity_at",
-        sort: "desc",
+        ...(scope === "member" && { membership: "true" }),
+        order_by: afterId === undefined ? "last_activity_at" : "id",
+        sort: afterId === undefined ? "desc" : "asc",
         per_page: String(Math.max(1, Math.min(limit, 100))),
       });
+      // Both queries must start at the same ID, even if their page sizes differ.
+      if (afterId) query.set("id_after", String(afterId));
       if (search?.trim()) {
         query.set("search", search.trim());
         // Match the group part of the path too, not only the project's own name.

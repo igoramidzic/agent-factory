@@ -21,6 +21,7 @@ import {
   runnersResponseSchema,
   sandboxesResponseSchema,
   taskDetailSchema,
+  type CatalogQuery,
   type CatalogResponse,
   type CreateTaskRequest,
   type EventDto,
@@ -91,7 +92,7 @@ export interface StreamOptions {
 export interface AgentFactoryClient {
   me(): Promise<MeResponse>;
   completeOnboarding(): Promise<void>;
-  catalog(): Promise<CatalogResponse>;
+  catalog(query?: CatalogQuery): Promise<CatalogResponse>;
   suggestionAutomation(): Promise<SuggestionAutomation>;
   setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
   listSuggestions(): Promise<ListSuggestionsResponse>;
@@ -294,7 +295,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         body: { completed: true },
       });
     },
-    catalog: () => request("GET", ROUTES.catalog, catalogResponseSchema),
+    catalog: (query) => request("GET", ROUTES.catalog, catalogResponseSchema, { query }),
     suggestionAutomation: () =>
       request("GET", ROUTES.suggestionAutomation, suggestionAutomationSchema),
     setSuggestionAutomation: (body) =>
