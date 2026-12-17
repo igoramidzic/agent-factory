@@ -129,21 +129,42 @@ function taskReport({ task, recentEvents: events, extra, note }: TaskReport): Ca
   });
 }
 
-export function createTools(client: AgentFactoryClient): Tool[] {
-  const taskId = z
-    .string()
-    .min(1)
-    .describe("The full task id (UUID) from submit_task or list_tasks.");
+const taskId = z
+  .string()
+  .min(1)
+  .describe("The full task id (UUID) from submit_task or list_tasks.");
 
+export type IntakeClient = Pick<
+  AgentFactoryClient,
+  "catalog" | "createTask" | "getTask" | "listTasks"
+>;
+
+/** Hosted connections can start and inspect work. Only the full stdio server can
+ * read event logs, relay decisions or control work that has already started. */
+export function createIntakeTools(
+  client: IntakeClient,
+  loadEvents?: (id: string) => Promise<EventDto[]>,
+): Tool[] {
+  const replyHint = loadEvents
+    ? answerHint
+    : () => "Show this question to the user. They must answer in Agent Factory.";
   return [
     defineTool({
       name: "submit_task",
       title: "Submit a coding task",
       description:
-        "Submit a coding task in natural language to the Agent Factory. The task runs in the background on the server (an agent edits the repo in a sandbox, a reviewer agent critiques it, then a pull request is opened), so this returns immediately with a task id and does not wait for the result. " +
-        "When the returned or later status is awaiting_input, show the question and its options to the user and send their answer with reply_to_task. Follow progress with get_task or wait_for_task. " +
+        "Start a background coding task only when the user asks. The worker can push code and open or update a pull request. Returns the task ID immediately. " +
+        (loadEvents
+          ? "Follow with get_task or wait_for_task. If awaiting_input, show the human the question and relay their answer with reply_to_task. "
+          : "Follow with get_task. If awaiting_input, ask the user to respond in Agent Factory. ") +
         "Use the repository the user explicitly selected. If missing or ambiguous, show options from list_repos and ask the user to choose before submitting.",
       shape: {
+        request_id: z
+          .uuid()
+          .optional()
+          .describe(
+            "Use a fresh UUID per new request and keep it unchanged for retries, including after a timeout.",
+          ),
         prompt: z
           .string()
           .min(1)
@@ -177,9 +198,10 @@ export function createTools(client: AgentFactoryClient): Tool[] {
             "Number of an existing pull request to work on: its branch is updated and no new PR is opened. Optional.",
           ),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       async run(args) {
         const task = await client.createTask({
+          ...(args.request_id && { requestId: args.request_id }),
           prompt: args.prompt,
           ...(args.tla ? { tla: args.tla } : {}),
           repo: args.repo,
@@ -189,12 +211,12 @@ export function createTools(client: AgentFactoryClient): Tool[] {
         });
         const lines = [
           `Task submitted: ${task.id}`,
-          `Status: ${task.status} (${task.phase}). It runs in the background; use get_task or wait_for_task to follow it.`,
+          `Status: ${task.status} (${task.phase}). Use get_task to follow it.`,
         ];
         if (task.pendingInput) {
           lines.push(
             "",
-            ...renderQuestion(task.pendingInput, ctx, answerHint(task.pendingInput, task.id)),
+            ...renderQuestion(task.pendingInput, ctx, replyHint(task.pendingInput, task.id)),
           );
         }
         return ok(lines.join("\n"), { task });
@@ -213,12 +235,24 @@ export function createTools(client: AgentFactoryClient): Tool[] {
           .describe(
             "Comma-separated statuses to include: queued, running, awaiting_input, completed, failed, cancelled.",
           ),
+        cursor: z
+          .string()
+          .max(100)
+          .optional()
+          .describe(
+            "Pass nextCursor from the previous page with the same status filter to list older tasks.",
+          ),
         limit: z.number().int().min(1).max(100).default(20).describe("Maximum number of tasks."),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       async run(args) {
-        const { tasks } = await client.listTasks({ status: args.status, limit: args.limit });
-        return ok(renderTaskList(tasks, ctx).join("\n"), { tasks });
+        const { tasks, nextCursor } = await client.listTasks(args);
+        const lines = renderTaskList(tasks, ctx);
+        if (nextCursor)
+          lines.push(
+            `Older tasks: call list_tasks with cursor ${nextCursor} and the same status filter.`,
+          );
+        return ok(lines.join("\n"), { tasks, nextCursor: nextCursor ?? null });
       },
     }),
 
@@ -226,18 +260,43 @@ export function createTools(client: AgentFactoryClient): Tool[] {
       name: "get_task",
       title: "Get task status",
       description:
-        "Get one task's current status and phase, its pending question with options (if it is awaiting_input), its pull request link or error (if finished), and the last events as text. This is a snapshot; use wait_for_task to block until something changes.",
+        "Get a task's status, phase, pending question, pull request link or error. " +
+        (loadEvents
+          ? "Includes recent events. Use wait_for_task for changes."
+          : "Ask the user to answer pending questions in Agent Factory."),
       shape: { task_id: taskId },
       annotations: { readOnlyHint: true, openWorldHint: false },
       async run(args) {
+        if (!loadEvents) {
+          const task = await client.getTask(args.task_id);
+          return ok(renderTaskDetail(task, ctx, { replyHint }).join("\n"), { task });
+        }
         const [task, events] = await Promise.all([
           client.getTask(args.task_id),
-          recentEvents(client, args.task_id),
+          loadEvents(args.task_id),
         ]);
         return taskReport({ task, recentEvents: events });
       },
     }),
 
+    defineTool({
+      name: "list_repos",
+      title: "List repositories",
+      description:
+        "List the TLAs (three-letter areas) and repositories the user may submit tasks to, with descriptions and aliases. Use it to show the user their choices for submit_task.",
+      shape: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run() {
+        const catalog = await client.catalog();
+        return ok(renderCatalog(catalog, ctx).join("\n"), { ...catalog });
+      },
+    }),
+  ];
+}
+
+export function createTools(client: AgentFactoryClient): Tool[] {
+  return [
+    ...createIntakeTools(client, (id) => recentEvents(client, id)),
     defineTool({
       name: "get_task_events",
       title: "Get task events",
@@ -425,19 +484,6 @@ export function createTools(client: AgentFactoryClient): Tool[] {
       async run(args) {
         await client.deleteTask(args.task_id);
         return ok(`Task ${args.task_id} is deleted.`, { deleted: args.task_id });
-      },
-    }),
-
-    defineTool({
-      name: "list_repos",
-      title: "List repositories",
-      description:
-        "List the TLAs (three-letter areas) and repositories the user may submit tasks to, with descriptions and aliases. Use it to show the user their choices for submit_task.",
-      shape: {},
-      annotations: { readOnlyHint: true, openWorldHint: false },
-      async run() {
-        const catalog = await client.catalog();
-        return ok(renderCatalog(catalog, ctx).join("\n"), { ...catalog });
       },
     }),
   ];

@@ -8,7 +8,7 @@
 import type { AddressInfo } from "node:net";
 import { buildApp } from "@af/api";
 import { createTokenAuth, generateToken, hashToken } from "@af/api/auth";
-import { createClient, followTask, type AgentFactoryClient } from "@af/client";
+import { createAccountClient, createClient, followTask, type AgentFactoryClient } from "@af/client";
 import { runTask, type EventDto, type FactoryConfig, type PipelineConfig } from "@af/core";
 import {
   FakeScm,
@@ -480,4 +480,50 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
       );
     },
   );
+
+  it("publishes once when an MCP client retries a completed submission", async () => {
+    script = (agent) =>
+      agent === "author"
+        ? [[write("greet.txt", "welcome\n")], [submitWork("Welcome visitors")]]
+        : [[review("approve")]];
+    const before = scm.pullRequests.length;
+    const credential = await createAccountClient({ baseUrl, token }).createMcpToken("agent");
+    const args = {
+      repo: "PAY/greeter",
+      prompt: "Welcome visitors",
+      request_id: crypto.randomUUID(),
+    };
+    const submit = async (id: number) => {
+      const result = await app.inject({
+        method: "POST",
+        url: "/v1/mcp",
+        headers: {
+          authorization: `Bearer ${credential.token}`,
+          accept: "application/json, text/event-stream",
+        },
+        payload: {
+          jsonrpc: "2.0",
+          id,
+          method: "tools/call",
+          params: { name: "submit_task", arguments: args },
+        },
+      });
+      expect(result.statusCode).toBe(200);
+      return result.json<{
+        result: { structuredContent: { task: { id: string; status: string } } };
+      }>().result.structuredContent.task;
+    };
+    const { id } = await submit(1);
+    const done = await followTask(connect(), id, { onEvent: () => undefined });
+    expect(done).toMatchObject({
+      status: "completed",
+      mine: true,
+      result: { kind: "pull_request", reviewerRequested: "dev-login" },
+    });
+    expect(await submit(2)).toMatchObject({ id, status: "completed" });
+    expect(scm.pullRequests).toHaveLength(before + 1);
+    expect(await readFromFixture(fixture, scm.pullRequests.at(-1)!.input.head, "greet.txt")).toBe(
+      "welcome",
+    );
+  });
 });

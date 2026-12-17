@@ -10,6 +10,7 @@ import {
   ListIcon,
   LogOutIcon,
   PaletteIcon,
+  PlugIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
@@ -83,10 +84,11 @@ interface ActionsProps {
   current: Theme;
   onTheme: () => void;
   onTour: () => void;
+  onConnect: () => void;
   close: () => void;
 }
 
-function Actions({ current, onTheme, onTour, close }: ActionsProps) {
+function Actions({ current, onTheme, onTour, onConnect, close }: ActionsProps) {
   const { signOut } = useSession();
   const navigate = useNavigate();
   const onList = useMatch("/tasks");
@@ -115,6 +117,12 @@ function Actions({ current, onTheme, onTour, close }: ActionsProps) {
       icon: PaletteIcon,
       keywords: ["appearance", "color", "dark mode", "light mode"],
       run: onTheme,
+    },
+    {
+      label: "Connect an agent",
+      icon: PlugIcon,
+      keywords: ["antigravity", "agy", "mcp", "connector"],
+      run: () => finish(onConnect),
     },
     {
       label: "Restart onboarding",
@@ -191,7 +199,16 @@ function Actions({ current, onTheme, onTour, close }: ActionsProps) {
   );
 }
 
-export function CommandPalette({ onTour, disabled }: { onTour: () => void; disabled: boolean }) {
+export function CommandPalette({
+  onTour,
+  onConnect,
+  disabled,
+}: {
+  onTour: () => void;
+  onConnect: (trigger: HTMLElement | null) => void;
+  disabled: boolean;
+}) {
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   // Keep the current level while the dialog is closed, until Back or a fresh session.
   const [themes, setThemes] = useState(false);
@@ -240,6 +257,7 @@ export function CommandPalette({ onTour, disabled }: { onTour: () => void; disab
         <Button
           size="sm"
           variant="outline"
+          ref={searchButton}
           aria-label="Search tasks and commands"
           aria-keyshortcuts="Meta+K Control+K"
           disabled={disabled}
@@ -352,6 +370,11 @@ export function CommandPalette({ onTour, disabled }: { onTour: () => void; disab
                 current={current}
                 onTheme={() => setThemes(true)}
                 onTour={onTour}
+                onConnect={() => {
+                  const prior = previousFocus.current;
+                  previousFocus.current = null;
+                  onConnect(prior && prior !== document.body ? prior : searchButton.current);
+                }}
                 close={close}
               />
             )}

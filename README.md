@@ -3,12 +3,12 @@
 A service where engineers hand coding tasks to background agents. The requester picks a repository and describes the task in plain language. The factory makes the change in an isolated sandbox, runs the repository's lint and tests, puts the change through an adversarial review by a second agent, and opens a pull request. It serves many organisational units (TLAs, three-letter-acronym teams), each with its own repositories, members and settings.
 
 ```
-  CLI        MCP server        (later: Slack, Teams, Antigravity, other agents)
-    \            /
-     \          /   thin adapters over @af/client
-      v        v
+  CLI       stdio MCP    Antigravity
+    \            /         /
+     \          /         /
+      v        v         v
   +---------------------+        +--------------------------------------+
-  | Public API (/v1)    | <----> | PostgreSQL                           |
+  | REST and MCP (/v1)  | <----> | PostgreSQL                           |
   | Fastify, token auth |        | tasks, event log, questions,         |
   | SSE event streams   |        | checkpoints, catalog, work queue     |
   +---------------------+        +--------------------------------------+
@@ -56,7 +56,7 @@ On GitLab, people can sign in with GitLab itself and need no access token: see `
 | `apps/api`                 | The public HTTP API (`/v1`), token auth, SSE event streams, and the operator `admin` command.                                                     |
 | `apps/worker`              | Claims tasks from PostgreSQL and runs the pipeline. Wires execution adapters to ports.                                                            |
 | `apps/cli`                 | The `af` command line client.                                                                                                                     |
-| `apps/mcp-server`          | A stdio MCP server, usable from any MCP host.                                                                                                     |
+| `apps/mcp-server`          | MCP tools for hosted HTTP and local stdio connections.                                                                                            |
 | `apps/web`                 | The web app: your agents at work, live, and all your tasks. React and shadcn/ui, served by the API itself (`AF_WEB_DIR`).                         |
 | `packages/models`          | AI SDK providers shared by the API for task titles and the worker for agent runs.                                                                 |
 | `packages/core`            | Domain model, ports, API contract, config layer, Pi adapter and sandbox tools, repo resolution, review protocol, pipeline.                        |
@@ -258,21 +258,11 @@ pnpm admin token revoke <email>
 
 ## Using it from another agent (MCP)
 
-`apps/mcp-server` is a stdio MCP server. Add it to your MCP host's configuration; most take this form:
+Choose **Connect an agent** from the account menu or the command palette (⌘K or Ctrl+K). Copy the Antigravity command or the snippet for `mcp_config.json`. On a shared factory, create a separate 30-day token there for each connection. A local factory needs no token.
 
-```json
-{
-  "mcpServers": {
-    "agent-factory": {
-      "command": "pnpm",
-      "args": ["--dir", "/path/to/agent-factory", "--filter", "@af/mcp-server", "start"],
-      "env": { "AF_API_URL": "http://127.0.0.1:8080", "AF_API_TOKEN": "<your token>" }
-    }
-  }
-}
-```
+The hosted endpoint at `/v1/mcp` exposes `list_repos`, `list_tasks`, `submit_task` and `get_task`. Try “List my running tasks” or “Start a task in PAY/ledger to add a test for negative amounts.” Tasks go through the same queue and appear in **Mine**. Use the web app for decisions and cancellations.
 
-After `af login` the `env` values can be left out, because the server reads the same config file as the CLI. The tools are `submit_task`, `list_tasks`, `get_task`, `get_task_events`, `wait_for_task`, `reply_to_task`, `send_message`, `cancel_task`, `delete_task` and `list_repos`. See [apps/mcp-server/README.md](apps/mcp-server/README.md).
+See [MCP setup](apps/mcp-server/README.md) for permissions and the full stdio tool set. See [agent integrations](docs/agent-integrations.md) for the HTTP API, retries and proposed Jira and identity flows.
 
 ## Configuration
 
@@ -432,11 +422,11 @@ To add a provider the SDK supports, install its `@ai-sdk/*` package in `packages
 
 Implement `SandboxProvider` from `packages/core/src/ports/sandbox.ts` (`create` returns a `Sandbox` with `exec`, `readFile`, `writeFile`, `destroy`) and `cleanup` removes sandboxes left behind by crashed workers) and register it in `createSandboxProvider` in `apps/worker/src/providers.ts`. Run the shared contract suite, `describeSandboxContract` from `@af/core/testing/sandbox-contract`, against it from the adapter's tests. Select it with `AF_SANDBOX_PROVIDER`. `packages/sandbox-process` is the smallest one to read.
 
-### Add an auth provider (for example Okta)
+### Add an auth provider
 
-Implement `AuthProvider` from `packages/core/src/ports/auth.ts`: one method that takes the request's `Authorization` header and returns a `Principal` or null. An Okta adapter verifies the bearer JWT against Okta's keys and maps its claims to a user. Register it in `createAuthProvider` in `apps/api/src/auth.ts` and select it with `AF_AUTH_PROVIDER`. The API routes do not change.
+Implement `AuthProvider` from `packages/core/src/ports/auth.ts`: one method that takes the request's `Authorization` header and returns a `Principal` or null. For Okta, the existing [OIDC sign-in](docs/agent-integrations.md#okta-and-gitlab) issues a factory token. A new adapter is only needed for a different authentication protocol. Register it in `createAuthProvider` in `apps/api/src/auth.ts` and select it with `AF_AUTH_PROVIDER`. The API routes do not change.
 
-### Add a client (Slack, Teams, Antigravity, another agent)
+### Add a client (Slack, Teams, another agent)
 
 A client is a thin adapter over `@af/client`; the contract it speaks is `packages/core/src/api-contract.ts`. A chat bot does this:
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   StoreError,
   TERMINAL_STATUSES,
@@ -13,6 +14,7 @@ import {
   type InputAnswer,
   type InputKind,
   type InputRequest,
+  type McpToken,
   type NewInputRequest,
   type NewTask,
   type QueueSnapshot,
@@ -100,6 +102,16 @@ const REVIEW_URL = `COALESCE(
 )`;
 
 const ACTIVE_TASK = "status IN ('queued', 'running', 'awaiting_input')";
+const MCP_TOKEN_FIELDS = 'id, name, mcp_expires_at AS "expiresAt", last_used_at AS "lastUsedAt"';
+
+function checkCapacity(active: number, limit: number | undefined) {
+  if (limit !== undefined && active >= limit) {
+    throw new StoreError(
+      "too_many_tasks",
+      `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
+    );
+  }
+}
 
 /**
  * A copy without NUL characters in its strings. jsonb cannot hold them, and tool
@@ -404,8 +416,56 @@ export class PgStore
 
   // ---- TaskStore ----------------------------------------------------------
 
-  async createTask(input: NewTask): Promise<Task> {
-    return this.tx((db) => this.insertTask(db, input));
+  async createTask(input: NewTask): Promise<Task & { replayed?: boolean }> {
+    const { requesterId, requestId, maxActiveTasks, options, repo } = input;
+    return this.tx(async (db) => {
+      // Serialize with other submissions and review starts, even across API replicas.
+      if (requestId || maxActiveTasks !== undefined) {
+        await db.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [requesterId]);
+      }
+      let fingerprint: string | undefined;
+      if (requestId) {
+        // Repository aliases resolve to the same target. Generated titles and mutable
+        // task state must not change the identity of the initial request.
+        fingerprint = createHash("sha256")
+          .update(
+            JSON.stringify([
+              repo?.id,
+              input.prompt,
+              options.baseBranch,
+              options.pullRequest,
+              options.maxReviewRounds,
+            ]),
+          )
+          .digest("hex");
+        const { rows } = await db.query<TaskRow & { fingerprint: string }>(
+          `SELECT t.*, s.fingerprint FROM task_submissions s
+           JOIN tasks t ON t.id=s.task_id AND t.requester_id=s.requester_id
+           WHERE s.requester_id=$1 AND s.request_id=$2`,
+          [requesterId, requestId],
+        );
+        if (rows[0]) {
+          if (rows[0].fingerprint !== fingerprint) {
+            throw new StoreError(
+              "conflict",
+              "This request ID was already used for different work.",
+            );
+          }
+          return { ...mapTask(rows[0]), replayed: true };
+        }
+      }
+      if (maxActiveTasks !== undefined) {
+        checkCapacity(await this.countActiveTasks(requesterId, db), maxActiveTasks);
+      }
+      const task = await this.insertTask(db, input);
+      if (requestId) {
+        await db.query(
+          "INSERT INTO task_submissions (requester_id, request_id, task_id, fingerprint) VALUES ($1,$2,$3,$4)",
+          [requesterId, requestId, task.id, fingerprint],
+        );
+      }
+      return task;
+    });
   }
 
   async finishOpeningTitle(
@@ -486,6 +546,12 @@ export class PgStore
       values.push(filter.before);
       where.push(`created_at < $${values.length}`);
     }
+    if (filter.after) {
+      values.push(filter.after.createdAt, filter.after.id);
+      where.push(
+        `(created_at, id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`,
+      );
+    }
     values.push(filter.limit);
     return this.listWithNames(
       `SELECT * FROM tasks WHERE ${where.join(" AND ")}
@@ -504,6 +570,7 @@ export class PgStore
     // repository on every row.
     const { rows } = await this.pool.query<
       TaskRow & {
+        exact_time: string;
         display_name: string;
         repo_name: string | null;
         slug: string;
@@ -511,7 +578,8 @@ export class PgStore
         tla_key: string | null;
       }
     >(
-      `SELECT page.*, u.display_name, r.name AS repo_name, r.slug, r.scm_provider, t.key AS tla_key
+      `SELECT page.*, u.display_name, r.name AS repo_name, r.slug, r.scm_provider, t.key AS tla_key,
+              to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_time
        FROM (${select}) page
        JOIN users u ON u.id=page.requester_id
        LEFT JOIN repos r ON r.id=page.repo_id
@@ -521,6 +589,7 @@ export class PgStore
     );
     return rows.map((row) => ({
       ...mapTask(row),
+      createdAtExact: row.exact_time,
       names: {
         requester: { displayName: row.display_name },
         repo:
@@ -1156,12 +1225,7 @@ export class PgStore
       if (duplicate) {
         throw new StoreError("conflict", "You already have a task working on this merge request.");
       }
-      if (maxActiveTasks !== undefined && active >= maxActiveTasks) {
-        throw new StoreError(
-          "too_many_tasks",
-          `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
-        );
-      }
+      checkCapacity(active, maxActiveTasks);
       if (input.trigger) {
         const { project, kind, revision, automatic } = input.trigger;
         if (automatic) {
@@ -1321,14 +1385,43 @@ export class PgStore
     return { id: rows[0]!.id };
   }
 
-  async findUserByTokenHash(tokenHash: string): Promise<User | null> {
+  async createMcpToken(userId: string, name: string, tokenHash: string): Promise<McpToken> {
+    const { rows } = await this.pool.query<McpToken>(
+      `INSERT INTO api_tokens (user_id, name, token_hash, mcp_expires_at)
+       VALUES ($1, $2, $3, now() + interval '30 days') RETURNING ${MCP_TOKEN_FIELDS}`,
+      [userId, name, tokenHash],
+    );
+    return rows[0]!;
+  }
+
+  async listMcpTokens(userId: string): Promise<McpToken[]> {
+    const { rows } = await this.pool.query<McpToken>(
+      `SELECT ${MCP_TOKEN_FIELDS} FROM api_tokens
+       WHERE user_id=$1 AND mcp_expires_at > now() AND revoked_at IS NULL ORDER BY created_at DESC`,
+      [userId],
+    );
+    return rows;
+  }
+
+  async revokeMcpToken(userId: string, id: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE api_tokens SET revoked_at=now()
+       WHERE user_id=$1 AND id=$2 AND mcp_expires_at IS NOT NULL AND revoked_at IS NULL`,
+      [userId, id],
+    );
+    return result.rowCount === 1;
+  }
+
+  async findUserByTokenHash(tokenHash: string, mcpOnly = false): Promise<User | null> {
     const { rows } = await this.pool.query<UserRow>(
       `WITH t AS (
          UPDATE api_tokens SET last_used_at = now()
-         WHERE token_hash = $1 AND revoked_at IS NULL RETURNING user_id
+         WHERE token_hash = $1 AND revoked_at IS NULL
+           AND (CASE WHEN $2 THEN mcp_expires_at > now() ELSE mcp_expires_at IS NULL END)
+         RETURNING user_id
        )
        SELECT u.* FROM users u JOIN t ON t.user_id = u.id`,
-      [tokenHash],
+      [tokenHash, mcpOnly],
     );
     return rows[0] ? mapUser(rows[0]) : null;
   }
@@ -1460,8 +1553,8 @@ export class PgStore
     return Number(rows[0]!.count);
   }
 
-  async countActiveTasks(userId: string): Promise<number> {
-    const { rows } = await this.pool.query<{ count: string }>(
+  async countActiveTasks(userId: string, db: Queryable = this.pool): Promise<number> {
+    const { rows } = await db.query<{ count: string }>(
       `SELECT count(*) FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK}`,
       [userId],
     );

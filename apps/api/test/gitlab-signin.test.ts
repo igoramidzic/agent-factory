@@ -94,6 +94,12 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
   const signIn = (token: string) =>
     app.inject({ method: "POST", url: "/v1/auth/gitlab", payload: { token } });
 
+  it("rejects a pasted MCP token before attempting a GitLab exchange", async () => {
+    const response = await signIn("  afm_example_token  ");
+    expect(response.statusCode).toBe(400);
+    expect(response.body).not.toContain("afm_example_token");
+  });
+
   it("gives a factory token for a GitLab token, and keeps the GitLab one sealed", async () => {
     const response = await signIn("glpat-igor");
     expect(response.statusCode).toBe(200);

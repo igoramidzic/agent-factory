@@ -1,10 +1,14 @@
 import type { AgentFactoryClient } from "@af/client";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { createTools } from "./tools";
+import { createTools, type Tool } from "./tools";
 
 export function createServer(client: AgentFactoryClient): McpServer {
+  return serverWithTools(createTools(client));
+}
+
+export function serverWithTools(tools: Tool[]): McpServer {
   const server = new McpServer({ name: "agent-factory", version: "0.1.0" });
-  for (const tool of createTools(client)) {
+  for (const tool of tools) {
     server.registerTool(
       tool.name,
       {

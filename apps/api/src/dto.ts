@@ -3,6 +3,8 @@ import {
   type EventDto,
   type InputRequest,
   type InputRequestDto,
+  type McpToken,
+  type McpTokenDto,
   type PipelineStore,
   type Repo,
   type Task,
@@ -12,6 +14,15 @@ import {
   type TaskNames,
 } from "@af/core";
 import { projectPath } from "@af/scm-gitlab";
+
+export function toMcpTokenDto(token: McpToken): McpTokenDto {
+  return {
+    id: token.id,
+    name: token.name,
+    expiresAt: token.expiresAt.toISOString(),
+    lastUsedAt: token.lastUsedAt?.toISOString() ?? null,
+  };
+}
 
 /** A missing or malformed remote must never prevent reading task history. */
 export function repositoryUrl(

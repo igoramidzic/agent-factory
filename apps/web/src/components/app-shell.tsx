@@ -3,10 +3,12 @@ import {
   ContainerIcon,
   ListIcon,
   PaletteIcon,
+  PlugIcon,
   LogOutIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useRef, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router";
 import { useHomeRepoLabel } from "@/hooks/use-repo-label";
 import { RepoLabelContext } from "@/lib/repo-label";
@@ -14,6 +16,7 @@ import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { CommandPalette } from "@/components/command-palette";
+import { ConnectAgent } from "@/components/connect-agent";
 import { ThemeSwatch } from "@/components/themes";
 import { TourGuide } from "@/components/task-tour";
 import { Button } from "@/components/ui/button";
@@ -88,8 +91,15 @@ function ThemeMenu() {
   );
 }
 
-function UserMenu({ onTour }: { onTour: () => void }) {
+function UserMenu({
+  onTour,
+  onConnect,
+}: {
+  onTour: () => void;
+  onConnect: (trigger: HTMLElement | null) => void;
+}) {
   const { user, signOut } = useSession();
+  const accountButton = useRef<HTMLButtonElement>(null);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -97,6 +107,7 @@ function UserMenu({ onTour }: { onTour: () => void }) {
           variant="outline"
           size="icon-sm"
           aria-label="Account"
+          ref={accountButton}
           className="cursor-pointer border-input bg-card text-[0.6875rem] font-semibold hover:border-foreground/50 hover:bg-foreground/10 aria-expanded:border-foreground/50 aria-expanded:bg-foreground/10 dark:hover:bg-foreground/15 dark:aria-expanded:bg-foreground/15"
         >
           {initials(user.displayName || user.email)}
@@ -110,6 +121,9 @@ function UserMenu({ onTour }: { onTour: () => void }) {
         <DropdownMenuSeparator />
         <NotificationsMenu />
         <ThemeMenu />
+        <DropdownMenuItem onSelect={() => onConnect(accountButton.current)}>
+          <PlugIcon /> Connect an agent
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onTour}>
           <CompassIcon /> Take the tour
         </DropdownMenuItem>
@@ -137,6 +151,7 @@ export function AppShell() {
 }
 
 function Shell() {
+  const [connectTrigger, setConnectTrigger] = useState<HTMLElement | null>(null);
   const tour = useTaskTour();
   const { needsYou, hasUnread } = useTaskNotifications();
   const tasksLabel = [
@@ -192,8 +207,12 @@ function Shell() {
               ))}
             </nav>
             <div className={cn("ml-auto flex min-w-0 items-center gap-1 sm:gap-2", chrome)}>
-              <CommandPalette onTour={tour.restart} disabled={!!tour.step} />
-              <UserMenu onTour={tour.restart} />
+              <CommandPalette
+                onConnect={setConnectTrigger}
+                onTour={tour.restart}
+                disabled={!!tour.step}
+              />
+              <UserMenu onConnect={setConnectTrigger} onTour={tour.restart} />
             </div>
           </div>
         </header>
@@ -201,6 +220,12 @@ function Shell() {
           <Outlet context={tour} />
         </main>
       </div>
+      {connectTrigger && (
+        <ConnectAgent
+          onClose={() => setConnectTrigger(null)}
+          restoreFocus={() => connectTrigger.focus({ preventScroll: true })}
+        />
+      )}
       <TourGuide tour={tour} />
     </>
   );

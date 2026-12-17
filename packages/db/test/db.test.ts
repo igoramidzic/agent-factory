@@ -70,7 +70,28 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0014_warm_runners",
       "0015_workspace_deadline",
       "0016_workspace_extensions",
+      "0017_agent_intake",
     ]);
+  });
+
+  it("keeps existing sign-ins and tasks when upgrading from 0016", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      await pool.query(`ALTER TABLE api_tokens DROP COLUMN mcp_expires_at;
+        DROP TABLE task_submissions;
+        DELETE FROM schema_migrations WHERE version='0017_agent_intake'`);
+      const user = await seedUser(existing, "intake@example.com");
+      await store.createApiToken({ userId: user.id, name: "existing", tokenHash: "before" });
+      const task = await seedTask(existing, user.id);
+      expect(await migrate(pool)).toEqual(["0017_agent_intake"]);
+      expect(await store.getTask(task.id)).toEqual(task);
+      expect(await store.findUserByTokenHash("before")).toMatchObject({ id: user.id });
+      expect(await store.findUserByTokenHash("before", true)).toBeNull();
+      expect(await store.listMcpTokens(user.id)).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("upgrades idle workspaces from 0015 and gives each new turn its own extension budget", async () => {
@@ -352,6 +373,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0014_warm_runners",
         "0015_workspace_deadline",
         "0016_workspace_extensions",
+        "0017_agent_intake",
       ]);
     } finally {
       await fresh.cleanup();

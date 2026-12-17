@@ -36,6 +36,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [22 · Workspace extensions](22-workspace-extensions.md)                               | Private idle limits and extension route filters                         |
 | [23 · Pi runner settings](23-pi-runner-settings.md)                                   | Private image defaults, credential mounts and runner overrides          |
 | [24 · Coverage job](24-coverage-job.md)                                               | PostgreSQL availability in private GitLab coverage jobs                 |
+| [25 · Agent connections](25-agent-connections.md)                                     | Gateway routes and authentication headers for hosted MCP                |
 
 ## Report
 

@@ -67,6 +67,7 @@ export interface ListTasksOptions {
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
   before?: string | undefined;
+  cursor?: string | undefined;
 }
 
 export interface RunnerHistoryOptions {
@@ -310,6 +311,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           status: typeof opts.status === "string" ? opts.status : opts.status?.join(","),
           limit: opts.limit,
           before: opts.before,
+          cursor: opts.cursor,
           scope: opts.scope,
           includeActive: opts.includeActive ? "true" : undefined,
           includeActivity: opts.includeActivity ? "true" : undefined,

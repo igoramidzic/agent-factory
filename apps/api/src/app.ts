@@ -5,7 +5,8 @@
 
 import {
   API_PREFIX,
-  StoreError,
+  ROUTES,
+  createMcpTokenSchema,
   TASK_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
@@ -30,7 +31,6 @@ import {
   suggestionDismissalSchema,
   validateEscalationAnswer,
   type AuthProvider,
-  type AccountStore,
   type CatalogResponse,
   type DirectoryStore,
   type ErrorResponse,
@@ -66,21 +66,23 @@ import {
   type TaskStatus,
   type TaskStore,
 } from "@af/core";
+import { ApiError } from "@af/client";
+import { handleMcpRequest } from "@af/mcp-server";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
 import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
-import { hashToken } from "./auth";
-import { HttpError } from "./errors";
-import { taskActivity, NameLookup, toEventDto, toInputDto, toTaskDto } from "./dto";
+import { generateMcpToken, hashToken } from "./auth";
+import { HttpError, publicError } from "./errors";
+import { taskActivity, NameLookup, toMcpTokenDto, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
 import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
 import type { WebApp } from "./web";
 
 export interface AppOptions {
-  store: TaskStore & DirectoryStore & Pick<AccountStore, "countActiveTasks"> & RunnerRegistry;
+  store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
   ticketPattern?: string;
   titleModel?: (tlaId: string) => Promise<LanguageModel>;
@@ -132,6 +134,7 @@ const STREAM_HEADERS = {
   "x-accel-buffering": "no",
 };
 const STREAM_BATCH = 500;
+const taskCursor = z.tuple([z.iso.datetime({ precision: 6 }), z.uuid()]);
 const idParams = z.object({ id: z.uuid() });
 const sandboxParams = z.object({ id: z.string().min(1).max(200) });
 /** A runner reports every 5 s; this long without one, something happened to it. */
@@ -289,13 +292,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.setErrorHandler((error, request, reply) => {
     const send = (status: number, code: string, message: string) =>
       reply.status(status).send({ error: { code, message } } satisfies ErrorResponse);
-    if (error instanceof HttpError) return send(error.status, error.code, error.message);
-    if (error instanceof StoreError) {
-      const status = { not_found: 404, conflict: 409, invalid: 422, too_many_tasks: 429 }[
-        error.code
-      ];
-      return send(status, error.code, error.message);
-    }
+    const known = publicError(error);
+    if (known) return send(known.status, known.code, known.message);
     const status = (error as { statusCode?: number }).statusCode;
     if (status !== undefined && status >= 400 && status < 500) {
       return send(status, "invalid_request", (error as Error).message);
@@ -383,16 +381,209 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   );
   await hub.start();
 
+  async function catalog(userId: string): Promise<CatalogResponse> {
+    const tlas = await store.listCatalogForUser(userId);
+    return {
+      tlas: tlas.map((tla) => ({
+        key: tla.key,
+        name: tla.name,
+        description: tla.description,
+        repos: tla.repos.map((repo) => ({
+          name: repo.name,
+          slug: repo.slug,
+          description: repo.description,
+          aliases: repo.aliases,
+        })),
+      })),
+    };
+  }
+
+  async function submit(principal: Principal, input: unknown) {
+    const body = parse(createTaskRequestSchema, input);
+    const repo = resolveRepo(await store.listReposForUser(principal.userId), body.repo, body.tla);
+    if (!repo) {
+      throw new HttpError(
+        400,
+        "invalid_request",
+        "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
+      );
+    }
+    const ticket = findTicket([body.prompt], options.ticketPattern);
+    const model = await options.titleModel?.(repo.tlaId).catch(() => {
+      app.log.warn("Title model unavailable. The author will name the task.");
+    });
+    const task = await store.createTask({
+      requesterId: principal.userId,
+      requestId: body.requestId,
+      maxActiveTasks: principal.isAdmin ? undefined : options.maxActiveTasks,
+      repo,
+      prompt: body.prompt,
+      title: taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
+      // Reserve the name before the queue wakes a runner, even on a fast local worker.
+      ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
+      options: {
+        ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
+        ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
+        ...(body.pr !== undefined && { pullRequest: body.pr }),
+      },
+    });
+    if (model && !task.replayed) {
+      const pending = nameTask(task, model, ticket)
+        .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
+        .finally(() => naming.delete(pending));
+      naming.add(pending);
+    }
+    return { task: await projectDetail(task, principal.userId), created: !task.replayed };
+  }
+
+  async function listTasks(principal: Principal, input: unknown): Promise<ListTasksResponse> {
+    const query = parse(listTasksQuerySchema, input);
+    const statuses = parseStatuses(query.status);
+    let before: Date | undefined;
+    if (query.before !== undefined) {
+      before = new Date(query.before);
+      if (Number.isNaN(before.getTime())) {
+        throw new HttpError(400, "invalid_request", "before: expected an ISO 8601 timestamp.");
+      }
+    }
+    let after;
+    if (query.cursor !== undefined) {
+      if (before) throw new HttpError(400, "invalid_request", "Use cursor or before, not both.");
+      const [createdAt, id] = parse(taskCursor, query.cursor.split("|"));
+      after = { createdAt, id };
+    }
+    if (query.scope === "others" && !options.tasksVisibleToEveryone) return { tasks: [] };
+    const scope = options.tasksVisibleToEveryone ? query.scope : "mine";
+    const tasks = await store.listTasksForUser(principal.userId, {
+      limit: query.limit + 1,
+      ...(after && { after }),
+      scope,
+      ...(statuses && { statuses }),
+      ...(before && { before }),
+    });
+    const hasMore = tasks.length > query.limit;
+    if (hasMore) tasks.pop();
+    const last = tasks.at(-1);
+    const nextCursor = hasMore && last ? `${last.createdAtExact}|${last.id}` : null;
+    const older =
+      query.includeActive && !statuses && !before && !after && last && hasMore
+        ? await store.listTasksForUser(principal.userId, {
+            scope,
+            after: { createdAt: last.createdAtExact, id: last.id },
+            limit: query.limit,
+            statuses: ["queued", "running", "awaiting_input"],
+          })
+        : undefined;
+    const all = [...tasks, ...(older ?? [])];
+    const activity = await taskActivity(
+      store,
+      query.includeActivity
+        ? all
+            .filter((task) => task.status === "running" || task.status === "queued")
+            .map((task) => task.id)
+        : [],
+    );
+    const project = (task: (typeof tasks)[number]) => {
+      const row = toTaskDto(task, task.names, principal.userId, options.gitlabUrl);
+      if (activity.has(task.id)) row.activity = activity.get(task.id);
+      return row;
+    };
+    return {
+      tasks: tasks.map(project),
+      nextCursor,
+      ...(older && { olderActive: older.map(project) }),
+    };
+  }
+
   await app.register(
     async (api) => {
       api.addHook("onRequest", async (request) => {
-        const principal = await auth.authenticate({
-          authorization: request.headers.authorization,
-          host: request.headers.host,
-          origin: request.headers.origin,
-        });
+        const mcp = request.routeOptions.url === API_PREFIX + ROUTES.mcp;
+        // Only native clients. No browser origin is trusted to invoke tools.
+        if (mcp && request.headers.origin !== undefined) {
+          throw new HttpError(403, "forbidden", "Browser origins are not allowed for MCP.");
+        }
+        const principal = await auth.authenticate(
+          {
+            authorization: request.headers.authorization,
+            host: request.headers.host,
+            origin: request.headers.origin,
+          },
+          mcp,
+        );
         if (!principal) throw new HttpError(401, "unauthorized", "Missing or invalid API token.");
         principals.set(request, principal);
+      });
+
+      if (auth.id === "token") {
+        const tokenStarts = new RateLimiter(10, 10 * 60_000);
+        api.get(ROUTES.mcpTokens, async (request, reply) => {
+          reply.header("cache-control", "private, no-store");
+          return (await store.listMcpTokens(principalOf(request).userId)).map(toMcpTokenDto);
+        });
+        api.post(ROUTES.mcpTokens, async (request, reply) => {
+          const { userId } = principalOf(request);
+          const { name } = parse(createMcpTokenSchema, request.body);
+          if (!tokenStarts.take(userId)) {
+            throw new HttpError(429, "rate_limited", "Too many token requests. Try again later.");
+          }
+          const token = generateMcpToken();
+          const issued = await store.createMcpToken(userId, name, hashToken(token));
+          reply.header("cache-control", "private, no-store").status(201);
+          return { ...toMcpTokenDto(issued), token };
+        });
+        api.delete(`${ROUTES.mcpTokens}/:id`, async (request) => {
+          const { id } = parse(idParams, request.params);
+          if (!(await store.revokeMcpToken(principalOf(request).userId, id))) {
+            throw new HttpError(404, "not_found", "No such MCP token.");
+          }
+          return { ok: true };
+        });
+      }
+
+      api.route({
+        method: ["GET", "DELETE"],
+        url: ROUTES.mcp,
+        handler: async (_request, reply) => reply.header("allow", "POST").status(405).send(),
+      });
+
+      api.post(ROUTES.mcp, async (request, reply) => {
+        const principal = principalOf(request);
+        reply.header("cache-control", "private, no-store");
+        if (Array.isArray(request.body)) {
+          throw new HttpError(400, "invalid_request", "Send one MCP message per request.");
+        }
+        // The transport needs protocol headers and the already parsed body, never
+        // credentials or a user-controlled host. There is no loopback HTTP call.
+        const headers = new Headers();
+        for (const key of ["accept", "content-type", "mcp-protocol-version"]) {
+          const value = request.headers[key];
+          if (typeof value === "string") headers.set(key, value);
+        }
+        const message = new Request("http://localhost/v1/mcp", { method: "POST", headers });
+        async function call<T>(operation: () => Promise<T>): Promise<T> {
+          try {
+            return await operation();
+          } catch (error) {
+            const known = publicError(error);
+            if (known) throw new ApiError(known.status, known.code, known.message);
+            request.log.error(error);
+            throw new ApiError(500, "internal", "Internal error.");
+          }
+        }
+        return handleMcpRequest(message, request.body, {
+          catalog: () => call(() => catalog(principal.userId)),
+          createTask: (input) => call(async () => (await submit(principal, input)).task),
+          listTasks: (input) => call(() => listTasks(principal, { ...input, scope: "mine" })),
+          getTask: (id) =>
+            call(async () => {
+              const task = z.uuid().safeParse(id).success
+                ? await store.getTaskForUser(id, principal.userId)
+                : null;
+              if (!task) throw new HttpError(404, "not_found", "No such task.");
+              return projectDetail(task, principal.userId);
+            }),
+        });
       });
 
       api.get("/me", async (request, reply): Promise<MeResponse> => {
@@ -420,22 +611,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { ok: true };
       });
 
-      api.get("/catalog", async (request): Promise<CatalogResponse> => {
-        const tlas = await store.listCatalogForUser(principalOf(request).userId);
-        return {
-          tlas: tlas.map((tla) => ({
-            key: tla.key,
-            name: tla.name,
-            description: tla.description,
-            repos: tla.repos.map((repo) => ({
-              name: repo.name,
-              slug: repo.slug,
-              description: repo.description,
-              aliases: repo.aliases,
-            })),
-          })),
-        };
-      });
+      api.get("/catalog", (request) => catalog(principalOf(request).userId));
 
       api.get("/suggestions", async (request, reply) => {
         reply.header("cache-control", "private, no-store");
@@ -477,101 +653,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.post("/tasks", async (request, reply) => {
-        const principal = principalOf(request);
-        const body = parse(createTaskRequestSchema, request.body);
-        if (options.maxActiveTasks !== undefined && !principal.isAdmin) {
-          const active = await store.countActiveTasks(principal.userId);
-          if (active >= options.maxActiveTasks) {
-            throw new HttpError(
-              429,
-              "too_many_tasks",
-              `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
-            );
-          }
-        }
-        const repo = resolveRepo(
-          await store.listReposForUser(principal.userId),
-          body.repo,
-          body.tla,
-        );
-        if (!repo) {
-          throw new HttpError(
-            400,
-            "invalid_request",
-            "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
-          );
-        }
-        const ticket = findTicket([body.prompt], options.ticketPattern);
-        const model = await options.titleModel?.(repo.tlaId).catch(() => {
-          app.log.warn("Title model unavailable. The author will name the task.");
-        });
-        const task = await store.createTask({
-          requesterId: principal.userId,
-          repo,
-          prompt: body.prompt,
-          title: taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
-          // Reserve the name before the queue wakes a runner, even on a fast local worker.
-          ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
-          options: {
-            ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
-            ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
-            ...(body.pr !== undefined && { pullRequest: body.pr }),
-          },
-        });
-        if (model) {
-          const pending = nameTask(task, model, ticket)
-            .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
-            .finally(() => naming.delete(pending));
-          naming.add(pending);
-        }
-        return reply.status(201).send(await detail(task, request));
+        const { task, created } = await submit(principalOf(request), request.body);
+        return reply.status(created ? 201 : 200).send(task);
       });
 
-      api.get("/tasks", async (request): Promise<ListTasksResponse> => {
-        const principal = principalOf(request);
-        const query = parse(listTasksQuerySchema, request.query);
-        const statuses = parseStatuses(query.status);
-        let before: Date | undefined;
-        if (query.before !== undefined) {
-          before = new Date(query.before);
-          if (Number.isNaN(before.getTime())) {
-            throw new HttpError(400, "invalid_request", "before: expected an ISO 8601 timestamp.");
-          }
-        }
-        if (query.scope === "others" && !options.tasksVisibleToEveryone) return { tasks: [] };
-        const scope = options.tasksVisibleToEveryone ? query.scope : "mine";
-        const tasks = await store.listTasksForUser(principal.userId, {
-          limit: query.limit,
-          scope,
-          ...(statuses && { statuses }),
-          ...(before && { before }),
-        });
-        const last = tasks.at(-1);
-        const older =
-          query.includeActive && !statuses && !before && last && tasks.length === query.limit
-            ? await store.listTasksForUser(principal.userId, {
-                scope,
-                before: last.createdAt,
-                limit: query.limit,
-                statuses: ["queued", "running", "awaiting_input"],
-              })
-            : undefined;
-        const all = [...tasks, ...(older ?? [])];
-        const activity = await taskActivity(
-          store,
-          query.includeActivity
-            ? all
-                .filter((task) => task.status === "running" || task.status === "queued")
-                .map((task) => task.id)
-            : [],
-        );
-        const project = (task: (typeof tasks)[number]) => {
-          const row = toTaskDto(task, task.names, principal.userId, options.gitlabUrl);
-          if (activity.has(task.id)) row.activity = activity.get(task.id);
-          return row;
-        };
-        return { tasks: tasks.map(project), ...(older && { olderActive: older.map(project) }) };
-      });
+      api.get("/tasks", (request) => listTasks(principalOf(request), request.query));
 
       api.get("/tasks/stream", async (request, reply) => {
         const { userId } = principalOf(request);

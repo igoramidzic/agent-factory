@@ -9,6 +9,8 @@ import { AUTOMATION_KINDS, EVENT_TYPES, INPUT_KINDS, TASK_PHASES, TASK_STATUSES 
 export const API_PREFIX = "/v1";
 
 export const createTaskRequestSchema = z.object({
+  /** Stable for retries of one submission. Scoped to the signed-in user. */
+  requestId: z.uuid().optional(),
   prompt: z.string().trim().min(1).max(20_000),
   /** Use the TLA key to disambiguate a repository name. */
   tla: z.string().trim().min(1).optional(),
@@ -131,6 +133,18 @@ export const taskUpdateSchema = z.discriminatedUnion("kind", [
 ]);
 export type TaskUpdate = z.infer<typeof taskUpdateSchema>;
 
+export const createMcpTokenSchema = z.strictObject({ name: z.string().trim().min(1).max(80) });
+export const mcpTokenSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  expiresAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+});
+export type McpTokenDto = z.infer<typeof mcpTokenSchema>;
+export const issuedMcpTokenSchema = mcpTokenSchema.extend({ token: z.string() });
+export type IssuedMcpToken = z.infer<typeof issuedMcpTokenSchema>;
+export const mcpTokensSchema = z.array(mcpTokenSchema);
+
 export const listTasksQuerySchema = z.object({
   /** Shared views include or exclude the viewer's tasks only where `seesAllTasks` is enabled. */
   scope: z.enum(["mine", "everyone", "others"]).default("mine"),
@@ -139,10 +153,12 @@ export const listTasksQuerySchema = z.object({
   status: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
+  cursor: z.string().max(100).optional(),
 });
 
 export const listTasksResponseSchema = z.object({
   tasks: z.array(taskSchema),
+  nextCursor: z.string().nullable().optional(),
   /** Extra active work beyond a full, unfiltered first page. */
   olderActive: z.array(taskSchema).optional(),
 });
@@ -490,7 +506,20 @@ export type GitLabRepoRequest = z.infer<typeof gitlabRepoRequestSchema>;
 // ---------------------------------------------------------------------------
 
 /** Signing in with a GitLab access token: see AF_GITLAB_SIGNIN. */
-export const gitlabLoginRequestSchema = z.object({ token: z.string().min(8).max(500) });
+// The web and CLI token forms send unrecognized prefixes here. Never forward
+// an MCP credential pasted into a sign-in form to the source host.
+export const MCP_TOKEN_PREFIX = "afm_";
+export const gitlabLoginRequestSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(8)
+    .max(500)
+    .refine(
+      (token) => !token.startsWith(MCP_TOKEN_PREFIX),
+      "MCP tokens are only for connecting agents.",
+    ),
+});
 export const gitlabLoginResponseSchema = z.object({
   /** The Agent Factory API token. Shown once. */
   token: z.string(),
@@ -546,13 +575,17 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  * Routes (all under /v1; with token auth they require `Authorization: Bearer <token>`):
  *
  *   GET  /me                      -> MeResponse
+ *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
+ *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
+ *   DELETE /me/mcp-tokens/:id     -> { ok: true }
+ *   POST /mcp                     -> Streamable HTTP MCP (also accepts MCP-only tokens)
  *   GET  /catalog                 -> CatalogResponse      TLAs and repos the caller may use
  *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
  *   GET/PUT /suggestions/automation -> SuggestionAutomation  PUT body: AutomationChange
  *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
  *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
- *   POST /tasks                   -> TaskDetailDto (201)  body: CreateTaskRequest
- *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, before, includeActive
+ *   POST /tasks                   -> TaskDetailDto (201, 200 on replay)  body: CreateTaskRequest
+ *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, cursor, before, includeActive
  *   GET  /tasks/:id               -> TaskDetailDto
  *   GET  /tasks/:id/events        -> EventsResponse       query: after, limit
  *   GET  /tasks/:id/events/stream -> text/event-stream    query: after; honours Last-Event-ID.
@@ -598,6 +631,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  */
 export const ROUTES = {
   me: "/me",
+  mcp: "/mcp",
+  mcpTokens: "/me/mcp-tokens",
+  mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   onboarding: "/me/onboarding",
   catalog: "/catalog",
   suggestions: "/suggestions",

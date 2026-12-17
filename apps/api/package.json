@@ -18,8 +18,10 @@
     "admin": "tsx src/admin.ts"
   },
   "dependencies": {
+    "@af/client": "workspace:*",
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",
+    "@af/mcp-server": "workspace:*",
     "@af/models": "workspace:*",
     "@af/sandbox-docker": "workspace:*",
     "@af/scm-git": "workspace:*",
@@ -29,7 +31,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/pg": "^8.23.1",
-    "@af/client": "workspace:*"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/pg": "^8.23.1"
   }
 }

@@ -11,9 +11,13 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import type { AuthProvider, DirectoryStore, Principal } from "@af/core";
+import { MCP_TOKEN_PREFIX, type AuthProvider, type DirectoryStore, type Principal } from "@af/core";
 
 export const TOKEN_PREFIX = "af_";
+
+export function generateMcpToken(): string {
+  return MCP_TOKEN_PREFIX + randomBytes(32).toString("base64url");
+}
 
 export function generateToken(): string {
   return TOKEN_PREFIX + randomBytes(32).toString("base64url");
@@ -28,11 +32,13 @@ export function createTokenAuth(
 ): AuthProvider {
   return {
     id: "token",
-    async authenticate(headers) {
+    async authenticate(headers, allowMcpToken = false) {
       const match = /^Bearer\s+(\S+)$/i.exec(headers.authorization ?? "");
       const token = match?.[1];
-      if (!token?.startsWith(TOKEN_PREFIX)) return null;
-      const user = await directory.findUserByTokenHash(hashToken(token));
+      if (!token) return null;
+      const mcp = token.startsWith(MCP_TOKEN_PREFIX);
+      if (mcp ? !allowMcpToken : !token.startsWith(TOKEN_PREFIX)) return null;
+      const user = await directory.findUserByTokenHash(hashToken(token), mcp);
       if (!user) return null;
       return {
         userId: user.id,

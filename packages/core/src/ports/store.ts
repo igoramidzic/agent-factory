@@ -105,6 +105,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  requestId?: string;
+  maxActiveTasks?: number;
   /** Seed the checkpoint before the task becomes claimable. */
   state?: PipelineState;
   /** Absent for legacy tasks created before repository selection was required. */
@@ -182,6 +184,8 @@ export interface TaskNames {
 }
 export interface ListedTask extends Task {
   names: TaskNames;
+  /** Full database precision for pagination across tasks created in the same millisecond. */
+  createdAtExact: string;
 }
 
 export interface TaskListFilter {
@@ -191,6 +195,7 @@ export interface TaskListFilter {
   limit: number;
   /** Return tasks created strictly before this instant (keyset pagination). */
   before?: Date;
+  after?: { createdAt: string; id: string };
 }
 
 export interface Heartbeat {
@@ -222,7 +227,7 @@ export class StoreError extends Error {
 
 export interface TaskStore extends PipelineStore {
   /** Inserts the task as `queued` in phase `resolve` and appends `task.created`. */
-  createTask(input: NewTask): Promise<Task>;
+  createTask(input: NewTask): Promise<Task & { replayed?: boolean }>;
   /** Replace the provisional name, or let an unstarted author try if generation failed. */
   finishOpeningTitle(taskId: string, provisional: string, title: string | null): Promise<void>;
   /** Null when the task does not exist or belongs to someone else. */
@@ -313,6 +318,13 @@ export interface CatalogTla extends Tla {
   repos: Repo[];
 }
 
+export interface McpToken {
+  id: string;
+  name: string;
+  expiresAt: Date;
+  lastUsedAt: Date | null;
+}
+
 export interface DirectoryStore {
   /** TLAs (with repos) this user may submit tasks against. Admins see all. */
   listCatalogForUser(userId: string): Promise<CatalogTla[]>;
@@ -330,8 +342,11 @@ export interface DirectoryStore {
     name: string;
     tokenHash: string;
   }): Promise<{ id: string }>;
-  /** Looks the user up by token hash and records last use. Null for unknown or revoked tokens. */
-  findUserByTokenHash(tokenHash: string): Promise<User | null>;
+  createMcpToken(userId: string, name: string, tokenHash: string): Promise<McpToken>;
+  listMcpTokens(userId: string): Promise<McpToken[]>;
+  revokeMcpToken(userId: string, id: string): Promise<boolean>;
+  /** Only live tokens of the requested kind can match. Records last use. */
+  findUserByTokenHash(tokenHash: string, mcpOnly?: boolean): Promise<User | null>;
   revokeApiTokens(userId: string): Promise<number>;
   /** Revokes one token. False when there is no live token with that hash. */
   revokeApiToken(tokenHash: string): Promise<boolean>;

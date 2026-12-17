@@ -20,10 +20,11 @@ function Location() {
 
 function setup(route = "/tasks", signOut: null | (() => void) = null) {
   const onTour = vi.fn();
+  const onConnect = vi.fn();
   renderPage(
     <AppThemes>
       <input aria-label="Draft" />
-      <CommandPalette disabled={false} onTour={onTour} />
+      <CommandPalette onConnect={onConnect} disabled={false} onTour={onTour} />
       <Location />
     </AppThemes>,
     {
@@ -33,7 +34,7 @@ function setup(route = "/tasks", signOut: null | (() => void) = null) {
       client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
     },
   );
-  return { user: userEvent.setup(), onTour };
+  return { user: userEvent.setup(), onTour, onConnect };
 }
 
 it.each(["/tasks", "/tasks/123", "/containers"])(
@@ -108,3 +109,17 @@ it("offers onboarding and sign-out by alias, invoking only the chosen action", a
   await user.keyboard("{Control>}k{/Control}sign out{Enter}");
   expect(signOut).toHaveBeenCalledOnce();
 });
+
+it.each(["connect an agent", "antigravity", "agy", "mcp"])(
+  "finds the agent setup with %s",
+  async (term) => {
+    const { user, onConnect } = setup();
+    const draft = screen.getByLabelText("Draft");
+    await user.click(draft);
+    await user.keyboard("{Control>}k{/Control}" + term);
+    await screen.findByRole("option", { name: "Connect an agent" });
+    await user.keyboard("{Enter}");
+    expect(onConnect).toHaveBeenCalledWith(draft);
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  },
+);
