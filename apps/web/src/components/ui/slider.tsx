@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { Slider as SliderPrimitive } from "radix-ui";
 
 /** Half the thumb's width in pixels: its centre travels between these insets. */
-const HALF_THUMB = 14;
+const HALF_THUMB = 16;
 
 const KEY_STEPS: Record<string, number> = {
   ArrowRight: 1,
@@ -86,13 +86,13 @@ function Slider({
         if (target !== value) onChange(target);
       }}
       className={cn(
-        "group/slider relative flex h-7 w-full touch-none items-center select-none data-disabled:opacity-50",
+        "group/slider relative flex h-8 w-full touch-none items-center select-none data-disabled:opacity-50",
         // Glide into place after a release or a key press, but follow the pointer exactly.
         "[&[data-animate]_span:has(>[role=slider])]:transition-[left] [&[data-animate]_span:has(>[role=slider])]:duration-150",
         className,
       )}
     >
-      <SliderPrimitive.Track className="relative h-6 grow overflow-hidden bg-muted ring-1 ring-foreground/10">
+      <SliderPrimitive.Track className="relative h-7 grow overflow-hidden bg-muted ring-1 ring-foreground/10">
         {/* Ends at the thumb's centre, which Radix keeps inside the track. */}
         <span
           className="absolute inset-y-0 left-0 bg-info group-data-animate/slider:transition-[width] group-data-animate/slider:duration-150"
@@ -121,7 +121,7 @@ function Slider({
         aria-label={label}
         aria-valuetext={valueText}
         aria-valuenow={Math.round(shown)}
-        className="block size-7 cursor-grab border border-foreground/25 bg-white shadow-md outline-none focus-visible:ring-3 focus-visible:ring-info/40 active:cursor-grabbing disabled:pointer-events-none"
+        className="block size-8 cursor-grab border border-foreground/25 bg-white shadow-md outline-none focus-visible:ring-3 focus-visible:ring-info/40 active:cursor-grabbing disabled:pointer-events-none"
       />
     </SliderPrimitive.Root>
   );
