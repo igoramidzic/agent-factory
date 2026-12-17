@@ -710,10 +710,14 @@ export class PgStore
                           lease_expires_at = now() + $2::double precision * interval '1 millisecond',
                           started_at = COALESCE(started_at, now()), updated_at = now()
          WHERE id = (
+           -- NO KEY UPDATE, not UPDATE: a row being written that refers to the task
+           -- (an event, a runner's record) holds a KEY SHARE lock on it, which
+           -- FOR UPDATE would count as taken and skip. A runner started for that
+           -- very task would then take another or find the queue empty and leave.
            SELECT id FROM tasks
            WHERE status = 'queued' AND NOT cancel_requested
            ORDER BY created_at, id
-           FOR UPDATE SKIP LOCKED
+           FOR NO KEY UPDATE SKIP LOCKED
            LIMIT 1
          )
          RETURNING *`,
@@ -789,20 +793,28 @@ export class PgStore
   }
 
   async queueSnapshot(limit: number): Promise<QueueSnapshot> {
-    const [queued, running] = await Promise.all([
-      this.pool.query<{ id: string; updated_at: Date }>(
-        `SELECT id, updated_at FROM tasks
+    // One statement, so one snapshot: read apart, a claim landing in between would
+    // be in neither the queue nor the count, and the dispatcher would start a runner too many.
+    const { rows } = await this.pool.query<{
+      running: string;
+      id: string | null;
+      updated_at: Date | null;
+    }>(
+      `SELECT r.running, q.id, q.updated_at
+       FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running') r
+       LEFT JOIN LATERAL (
+         SELECT id, updated_at, created_at FROM tasks
          WHERE status = 'queued' AND NOT cancel_requested
-         ORDER BY created_at, id LIMIT $1`,
-        [limit],
-      ),
-      this.pool.query<{ count: string }>(
-        "SELECT count(*) AS count FROM tasks WHERE status = 'running'",
-      ),
-    ]);
+         ORDER BY created_at, id LIMIT $1
+       ) q ON true
+       ORDER BY q.created_at, q.id`,
+      [limit],
+    );
     return {
-      queued: queued.rows.map((row) => ({ id: row.id, queuedAt: row.updated_at })),
-      running: Number(running.rows[0]?.count ?? 0),
+      queued: rows.flatMap((row) =>
+        row.id && row.updated_at ? [{ id: row.id, queuedAt: row.updated_at }] : [],
+      ),
+      running: Number(rows[0]?.running ?? 0),
     };
   }
 

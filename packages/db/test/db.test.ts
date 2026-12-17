@@ -293,6 +293,25 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     expect((await db.store.claimNextTask("w", 1000))?.id).toBe(first.id);
   });
 
+  it("claims a task while a row that refers to it is being written", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "writing@example.com");
+    const task = await seedTask(db, user.id, "being written about");
+    // An event insert not yet committed, as when a dispatcher notes a runner's start.
+    const writer = await db.pool.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        "INSERT INTO task_events (task_id, type, payload) VALUES ($1, 'task.log', '{}')",
+        [task.id],
+      );
+      expect((await db.store.claimNextTask("w", 60_000))?.id).toBe(task.id);
+    } finally {
+      await writer.query("ROLLBACK");
+      writer.release();
+    }
+  });
+
   it("shows the queue without claiming: who waits, since when, and how many run", async () => {
     await drainQueue();
     const user = await seedUser(db, "snapshot@example.com");

@@ -62,7 +62,9 @@ describe.skipIf(!hasTestDatabase)("dispatcher", () => {
   }
 
   /** A runner as a job would be: a worker that does what is queued and stops when idle. */
-  function runner(run: (taskId: string) => Promise<RunOutcome>): Promise<void> {
+  function runner(
+    run: (taskId: string, signal: AbortSignal) => Promise<RunOutcome>,
+  ): Promise<void> {
     return new Promise((idle) => {
       const worker = new Worker({
         store: db.store,
@@ -111,15 +113,23 @@ describe.skipIf(!hasTestDatabase)("dispatcher", () => {
     await dispatch(
       async () => {
         launched++;
-        void runner(async (taskId) => {
-          await new Promise<void>((resolve) => gates.push(resolve));
+        void runner(async (taskId, signal) => {
+          // Stopping the runner opens its gate too, so a failed test leaves nothing waiting.
+          await new Promise<void>((resolve) => {
+            gates.push(resolve);
+            signal.addEventListener("abort", () => resolve());
+          });
+          if (signal.aborted) return "interrupted";
           return complete(taskId);
         });
         return "r";
       },
       { maxRunners: 2 },
     );
-    const tasks = await Promise.all(["a", "b", "c", "d"].map(submit));
+    // One after another: tasks submitted at once can commit out of order, and a runner
+    // takes the oldest, not necessarily the one the dispatcher saw first.
+    const tasks: Awaited<ReturnType<typeof submit>>[] = [];
+    for (const title of ["a", "b", "c", "d"]) tasks.push(await submit(title));
     await expect.poll(() => gates.length).toBe(2);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(launched).toBe(2);

@@ -260,7 +260,7 @@ export interface TaskStore extends PipelineStore {
   deleteTask(taskId: string): Promise<void>;
 
   // Work queue: the tasks table is the queue.
-  /** Claim the oldest `queued` task (FOR UPDATE SKIP LOCKED), mark it `running`, take a lease. */
+  /** Claim the oldest `queued` task (FOR NO KEY UPDATE SKIP LOCKED), mark it `running`, take a lease. */
   claimNextTask(workerId: string, leaseMs: number): Promise<Task | null>;
   heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat>;
   /** Wait for cancellation of this lease. Returns false when the caller stops waiting. */
