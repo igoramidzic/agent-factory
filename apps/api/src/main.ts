@@ -161,6 +161,7 @@ const gitlab =
 const suggestions =
   env.AF_SCM_GITLAB_MODE === "read-write" && (factoryDirectory || gitlabSignIn)
     ? createSuggestions({
+        ...(env.AF_DEFAULT_MODEL && { defaultModel: env.AF_DEFAULT_MODEL }),
         store,
         shared: !local && !!factoryDirectory,
         directoryFor: async (userId) =>
@@ -172,6 +173,9 @@ const suggestions =
 const models = createModelRegistry(env);
 const titlesEnabled = env.AF_TITLE_MODEL !== "off";
 const app = await buildApp({
+  ...(env.AF_DEFAULT_MODEL && {
+    taskModels: { available: env.AF_AVAILABLE_MODELS, default: env.AF_DEFAULT_MODEL },
+  }),
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
   ...(titlesEnabled && {
     titleModel: async (tlaId: string) =>

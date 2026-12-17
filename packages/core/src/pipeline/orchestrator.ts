@@ -816,7 +816,7 @@ class TaskRun {
       run = await runAgent<AuthorSubmission>({
         role: "author",
         model: this.deps.models.languageModel(
-          tla.settings.authorModel ?? this.deps.config.authorModel,
+          this.task.options.model ?? tla.settings.authorModel ?? this.deps.config.authorModel,
         ),
         system,
         prompt: partial
@@ -1132,7 +1132,7 @@ class TaskRun {
     const run = await runAgent<ReviewSubmission>({
       role: "reviewer",
       model: this.deps.models.languageModel(
-        tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
+        this.task.options.model ?? tla.settings.reviewerModel ?? this.deps.config.reviewerModel,
       ),
       system: reviewerSystem(this.scm(repo).opensPullRequests),
       prompt,

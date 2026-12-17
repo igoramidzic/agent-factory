@@ -105,6 +105,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  /** Applied only at insertion, independent of the request fingerprint. */
+  defaultModel?: string;
   /** Atomically acknowledge an authorized demo comment with the new task. */
   jiraCommentId?: string;
   requestId?: string;
@@ -133,6 +135,8 @@ export interface ReviewTask {
 }
 
 export interface StartReviewTaskInput {
+  /** Applied only at insertion, independent of the request fingerprint. */
+  defaultModel?: string;
   requesterId: string;
   repo: Repo;
   number: number;

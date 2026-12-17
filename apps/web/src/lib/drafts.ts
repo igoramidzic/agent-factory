@@ -7,6 +7,7 @@ export interface SelectedRepo {
 }
 
 export interface Draft {
+  model?: string;
   text: string;
   repo: SelectedRepo | null;
 }
@@ -41,7 +42,12 @@ export function readDraft(key: string): Draft {
     const raw = window.localStorage.getItem(key);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<Draft> | null;
-      if (typeof saved?.text === "string") return { text: saved.text, repo: readRepo(saved.repo) };
+      if (typeof saved?.text === "string")
+        return {
+          text: saved.text,
+          repo: readRepo(saved.repo),
+          ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
+        };
     }
   } catch {
     // Storage can be disabled or contain an unreadable draft.
@@ -51,7 +57,7 @@ export function readDraft(key: string): Draft {
 
 export function saveDraft(key: string, draft: Draft) {
   try {
-    if (!draft.text && !draft.repo) window.localStorage.removeItem(key);
+    if (!draft.text && !draft.repo && !draft.model) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, JSON.stringify(draft));
   } catch {
     // Keep editing in memory when browser storage is unavailable or full.

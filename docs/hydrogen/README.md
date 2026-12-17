@@ -39,6 +39,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [26 · GitLab project discovery](26-gitlab-project-discovery.md)                       | Caller identity and project permissions for MCP repository selection    |
 | [27 · Task source compatibility](27-task-origin.md)                                   | Private task consumers with a fixed set of creation sources             |
 | [28 · Runner model routing](28-runner-model-routing.md)                               | Runner model overrides and private routing for Claude on Vertex         |
+| [29 · Task model picker](29-task-model-picker.md)                                     | API model list and default in service configuration                     |
 
 ## Report
 

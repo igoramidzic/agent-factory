@@ -36,7 +36,7 @@ function thread(id: number, author = "pat", body = "Please cover retries."): Rev
 }
 
 describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
-  async function setup(shared = false) {
+  async function setup(shared = false, defaultModel?: string) {
     const db = await createTestDatabase();
     const { store } = db;
     await syncCatalog(
@@ -74,7 +74,13 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
       .mockResolvedValue({ hasConflicts: false });
     const getProject = vi.spyOn(directory, "getProject").mockResolvedValue(null);
     const connect = createGitLabConnect({ store, url, directory, catalogPath: null });
-    const options = { store, directoryFor: async () => directory, shared, connect };
+    const options = {
+      store,
+      directoryFor: async () => directory,
+      shared,
+      connect,
+      ...(defaultModel && { defaultModel }),
+    };
     const suggestions = createSuggestions(options);
     const app = await buildApp({
       store,
@@ -308,7 +314,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     onTestFinished,
   }) => {
     const { ada, store, pool, suggestions, listAuthored, inspect, listThreads, cleanup } =
-      await setup();
+      await setup(false, "gemini-a");
     onTestFinished(cleanup);
     listAuthored.mockResolvedValue([mr(1), mr(2), mr(3), mr(4), mr(5)]);
     inspect.mockImplementation(async (item) => ({
@@ -330,7 +336,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
         .filter((options) => options.startSource === "automatic")
         .sort((a, b) => a.pullRequest! - b.pullRequest!);
     expect(await queued()).toMatchObject([
-      { pullRequest: 1, review: { check: { kind: "conflict" } } },
+      { pullRequest: 1, model: "gemini-a", review: { check: { kind: "conflict" } } },
       { pullRequest: 2, review: { check: { kind: "security" } } },
       { pullRequest: 3, review: { noteIds: [10, 11] } },
       { pullRequest: 4, review: { noteIds: [10, 11] } },

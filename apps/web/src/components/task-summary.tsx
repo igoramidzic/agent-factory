@@ -115,6 +115,11 @@ export function TaskSummary({
           )}
           {!task.mine && <span>Asked by {task.requester?.displayName ?? "someone else"}</span>}
           <TaskOrigin task={task} />
+          {task.model && (
+            <span className="min-w-0 truncate" title={task.model}>
+              Model · {task.model}
+            </span>
+          )}
           {children !== null && (
             <CollapsibleTrigger className="ml-auto h-7 items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
               Task details

@@ -17,6 +17,21 @@ With the default `vertex` provider, set either role to a bare Vertex model ID or
 
 Check team model overrides too. The registry also supports Google and Anthropic. Supply credentials only for approved providers and restrict outbound routes. A working AGY login says nothing about whether the worker identity can call Vertex. The local profile and root image disable separate service-side title requests by default. Set `AF_TITLE_MODEL` on the service to opt in.
 
+## Choose a model per task
+
+Set these variables on the **API service** to show a model picker beside the repository in the new-task composer. Use model IDs that the runner can access. For example,
+
+```dotenv
+AF_AVAILABLE_MODELS=vertex:gemini-3-pro,vertex:claude-sonnet-4-5@20250929
+AF_DEFAULT_MODEL=vertex:gemini-3-pro
+```
+
+The API trims and deduplicates comma-separated IDs in order. The first is the default if `AF_DEFAULT_MODEL` is omitted. An explicit default must exactly match a listed ID or startup fails. Prefixing IDs with `vertex:` keeps routing independent of the runner's default provider. Model IDs are visible to signed-in users. Keep credentials out of the list.
+
+The catalog returns `taskModels.available` and `taskModels.default`. A task creation request can send a listed `model`. The API rejects unlisted IDs and saves the default when no selection is sent, including for new tasks created by automation. Both author and reviewer use that saved ID in preference to team and role settings. Retries and follow-ups keep it even if the list changes. Service-side titles keep their own configuration.
+
+Leave both variables unset to hide the picker and retain team and role settings for new tasks. Existing tasks without a saved model continue to use those settings. Update runners to a version that reads the task model before enabling the list on the API.
+
 ## Migration
 
 1. Remove nonempty `AF_AGENT_*` variables, including the former engine selector, from environment files, service and job templates. Configuration loading rejects them to prevent silent model routing changes. Replace CLI model aliases with approved provider IDs and configure worker access.

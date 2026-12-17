@@ -14,6 +14,19 @@ import {
   resolveDataDir,
 } from "../src/config";
 
+describe("task model configuration", () => {
+  it.each(["local", "cloud"])("normalizes the list and honors a %s default", (AF_PROFILE) => {
+    const source = { AF_PROFILE, AF_AVAILABLE_MODELS: " gemini-a, claude-b, gemini-a " };
+    expect(loadEnv(source)).toMatchObject({
+      AF_AVAILABLE_MODELS: ["gemini-a", "claude-b"],
+      AF_DEFAULT_MODEL: "gemini-a",
+    });
+    expect(loadEnv({ ...source, AF_DEFAULT_MODEL: "claude-b" }).AF_DEFAULT_MODEL).toBe("claude-b");
+    expect(() => loadEnv({ ...source, AF_DEFAULT_MODEL: "other" })).toThrow("AF_DEFAULT_MODEL");
+    expect(loadEnv({ AF_PROFILE }).AF_DEFAULT_MODEL).toBeUndefined();
+  });
+});
+
 describe("profiles", () => {
   it("defaults to the cloud setup: tokens, the model API, GitLab", () => {
     const env = loadEnv({});

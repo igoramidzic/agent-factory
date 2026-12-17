@@ -94,6 +94,7 @@ export interface AppOptions {
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
   store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
+  taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
   titleModel?: (tlaId: string) => Promise<LanguageModel>;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
@@ -405,6 +406,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const search = query.search?.toLowerCase();
     return {
       ...additional,
+      ...(options.taskModels && { taskModels: options.taskModels }),
       tlas: (query.cursor ? [] : tlas)
         .map((tla) => ({
           key: tla.key,
@@ -431,6 +433,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   async function submit(principal: Principal, input: unknown) {
     const body = parse(createTaskRequestSchema, input);
+    if (body.model && !options.taskModels?.available.includes(body.model)) {
+      throw new HttpError(400, "invalid_request", "Choose an available task model.");
+    }
     let repo;
     if (/^gitlab:/i.test(body.repo)) {
       if (body.tla)
@@ -473,6 +478,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       app.log.warn("Title model unavailable. The author will name the task.");
     });
     const task = await store.createTask({
+      ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
       requestId: body.requestId,
@@ -484,6 +490,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
       options: {
         ...(jira && { jiraIssue: jira.key }),
+        ...(body.model && { model: body.model }),
         ...(body.via && { startSource: body.via }),
         ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
         ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),

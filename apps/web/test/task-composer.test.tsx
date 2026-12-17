@@ -32,7 +32,10 @@ function Destination() {
   return <h1>{useLocation().pathname}</h1>;
 }
 
-function setup(projects: GitLabProjectDto[] = []) {
+function setup(
+  projects: GitLabProjectDto[] = [],
+  taskModels?: { available: string[]; default: string },
+) {
   const client = {
     listTasks: async () => ({ tasks: [taskDetail({ tla: "FIN", repo: "ledger" })] }),
     gitlabStatus: async (): Promise<GitLabStatusResponse> => ({
@@ -46,7 +49,7 @@ function setup(projects: GitLabProjectDto[] = []) {
       repos: [],
       catalogPath: null,
     }),
-    catalog: vi.fn(async () => catalog),
+    catalog: vi.fn(async () => ({ ...catalog, ...(taskModels && { taskModels }) })),
     setGitLabRepo: vi.fn(async () => {}),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
   };
@@ -59,6 +62,53 @@ function setup(projects: GitLabProjectDto[] = []) {
   );
   return { client, user: userEvent.setup(), input: screen.getByLabelText("Describe a task") };
 }
+
+it("shows the configured default and sends the chosen model with the task", async () => {
+  const { user, client, input } = setup([], {
+    available: ["gemini-a", "claude-b"],
+    default: "claude-b",
+  });
+  const picker = await screen.findByRole("combobox", { name: "Task model" });
+  expect(picker.textContent).toContain("claude-b");
+  await user.click(picker);
+  await user.click(await screen.findByRole("option", { name: "gemini-a" }));
+  await user.type(input, "Change exports");
+  expect(readDraft(draft).model).toBe("gemini-a");
+  await user.click(screen.getByRole("button", { name: "Choose repository" }));
+  const recent = await screen.findByRole("group", { name: "Recently used" });
+  await user.click(within(recent).getByRole("button"));
+  await user.click(screen.getByRole("button", { name: "Start task" }));
+  await screen.findByRole("heading", { name: "/tasks/created" });
+  expect(client.createTask).toHaveBeenCalledWith({
+    tla: "FIN",
+    repo: "ledger",
+    prompt: "Change exports",
+    model: "gemini-a",
+  });
+  expect(localStorage.getItem(draft)).toBeNull();
+});
+
+it("refreshes a removed model before submitting the draft", async () => {
+  const { client, user, input } = setup([], {
+    available: ["gemini-a", "claude-b"],
+    default: "gemini-a",
+  });
+  await user.click(await screen.findByRole("combobox", { name: "Task model" }));
+  await user.click(await screen.findByRole("option", { name: "claude-b" }));
+  await user.click(screen.getByRole("button", { name: "Choose repository" }));
+  await user.click(await screen.findByRole("button", { name: /team\/ledger/ }));
+  client.catalog.mockResolvedValue({
+    ...catalog,
+    taskModels: { available: ["gemini-a"], default: "gemini-a" },
+  });
+  await user.type(input, "Update docs{Enter}");
+  await screen.findByText(/model is no longer available/);
+  expect(client.createTask).not.toHaveBeenCalled();
+  expect(screen.getByRole("combobox", { name: "Task model" }).textContent).toContain("gemini-a");
+  await user.click(screen.getByRole("button", { name: "Start task" }));
+  await screen.findByRole("heading", { name: "/tasks/created" });
+  expect(client.createTask).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-a" }));
+});
 
 it("requires an explicit repository, preserves a failed request and clears it only on success", async () => {
   const { client, user, input } = setup();

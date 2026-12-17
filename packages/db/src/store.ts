@@ -436,6 +436,8 @@ export class PgStore
               options.baseBranch,
               options.pullRequest,
               options.maxReviewRounds,
+              // Keep pre-picker fingerprints identical for requests without a selection.
+              ...(options.model ? [options.model] : []),
             ]),
           )
           .digest("hex");
@@ -501,7 +503,7 @@ export class PgStore
         input.requesterId,
         input.prompt,
         input.title,
-        JSON.stringify({ startSource: "manual", ...input.options }),
+        JSON.stringify({ startSource: "manual", model: input.defaultModel, ...input.options }),
         input.repo?.tlaId,
         input.repo?.id,
         toJson(input.state),
@@ -1244,6 +1246,7 @@ export class PgStore
       const source = input.trigger?.automatic ? "automatic" : "manual";
       if (followUpId === null) {
         return this.insertTask(db, {
+          ...(input.defaultModel && { defaultModel: input.defaultModel }),
           requesterId,
           repo,
           prompt,

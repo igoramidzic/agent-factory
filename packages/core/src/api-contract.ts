@@ -27,6 +27,8 @@ export const createTaskRequestSchema = z.object({
   requestId: z.uuid().optional(),
   /** Client attribution for display only. Never used to grant access. */
   via: z.literal("mcp").optional(),
+  /** Exact catalog model ID for both the author and reviewer. */
+  model: z.string().min(1).optional(),
   prompt: z.string().trim().min(1).max(20_000),
   /** Use the TLA key to disambiguate a repository name. */
   tla: z.string().trim().min(1).optional(),
@@ -99,6 +101,7 @@ export const taskSchema = z.object({
   activity: z.array(eventSchema).optional(),
   id: z.string(),
   ...ownerFields,
+  model: z.string().optional(),
   /** Original request and most recent follow-up. Absent when unrecorded. */
   startSource: taskSource.optional(),
   followUpSource: taskSource.exclude(["mcp"]).optional(),
@@ -337,6 +340,7 @@ export const catalogQuerySchema = repoSearchSchema.extend({
 export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
+  taskModels: z.object({ available: z.array(z.string()), default: z.string() }).optional(),
   /** Opt-in discovery omits GitLab credentials, account metadata and diagnostics. */
   gitlab: z
     .array(

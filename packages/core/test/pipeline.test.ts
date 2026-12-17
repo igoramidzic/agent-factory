@@ -147,6 +147,19 @@ describe("pipeline", () => {
     return task;
   }
 
+  it("uses the task model for writing and independent review", async () => {
+    const task = submit("Update the greeting", { model: "vertex:claude-example" });
+    const pipeline = deps((agent) =>
+      agent === "author"
+        ? [[write("greet.txt", "Hi!\n")], [submitWork("Update greeting")]]
+        : [[approve()]],
+    );
+    expect(await runTask(pipeline, task.id)).toBe("completed");
+    for (const role of ["author", "reviewer"] as const) {
+      expect(pipeline.models.startsOf(role)[0]?.model).toBe("vertex:claude-example");
+    }
+  });
+
   describe("stacked changes", () => {
     const base = "feature/Checkout";
     beforeEach(async () => {

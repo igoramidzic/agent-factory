@@ -5,6 +5,7 @@ import { useNavigate } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { ModelPicker } from "@/components/model-picker";
 import { groupRepos, RepoPicker } from "@/components/repo-picker";
 import { useDraft } from "@/hooks/use-draft";
 import { useRecentTasks } from "@/hooks/use-tasks";
@@ -58,7 +59,7 @@ export function ComposerBox({
           if (!event.repeat) event.currentTarget.form?.requestSubmit();
         }}
       />
-      <div className="flex min-h-10 items-center gap-2 px-2 pb-2">{children}</div>
+      <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">{children}</div>
     </div>
   );
 }
@@ -109,6 +110,9 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     queryFn: () => client.catalog(),
     staleTime: 60_000,
   });
+  const models = catalog.data?.taskModels;
+  const model =
+    draft.model && models?.available.includes(draft.model) ? draft.model : models?.default;
   const recent = useRecentTasks();
   const gitlab = useGitLab(search);
   const searching = search !== typed.trim() || gitlab.isPlaceholderData;
@@ -126,11 +130,24 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   );
 
   const create = useMutation({
-    mutationFn: async ({ prompt, repo }: { prompt: string; repo: SelectedRepo }) => {
+    mutationFn: async ({
+      prompt,
+      repo,
+      model,
+    }: {
+      prompt: string;
+      repo: SelectedRepo;
+      model: string | undefined;
+    }) => {
       if (!repo.ref) await client.setGitLabRepo(repo.slug, true);
-      const ref = selectedRef(repo, await client.catalog());
+      const current = await client.catalog();
+      if (model && !current.taskModels?.available.includes(model)) {
+        queryClient.setQueryData(["catalog"], current);
+        throw new Error("That model is no longer available. Check the model and try again.");
+      }
+      const ref = selectedRef(repo, current);
       if (!ref) throw new Error(`${repo.slug} is unavailable. Choose a repository again.`);
-      return client.createTask({ prompt, ...ref });
+      return client.createTask({ prompt, ...ref, ...(model && { model }) });
     },
     onSuccess: async (task) => {
       clear();
@@ -146,9 +163,9 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       className="grid min-w-0 grid-cols-1 gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (create.isPending) return;
+        if (create.isPending || catalog.isPending) return;
         if (submission.kind === "missing-repo") setMissingRepo(true);
-        if (submission.kind === "ready") create.mutate(submission);
+        if (submission.kind === "ready") create.mutate({ ...submission, model });
       }}
     >
       <ComposerBox
@@ -161,43 +178,68 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           if (!text.trim()) setMissingRepo(false);
         }}
       >
-        <RepoPicker
-          open={open}
-          onOpenChange={setOpen}
-          disabled={create.isPending}
-          invalid={missingRepo}
-          value={repo}
-          onChange={(choice) => {
-            setMissingRepo(false);
-            setRepo({ slug: choice.slug, ref: choice.ref });
-            create.reset();
-            textarea.current?.focus();
-          }}
-          groups={groups}
-          search={typed}
-          onSearch={setTyped}
-          loading={searching || gitlab.isFetching || catalog.isPending}
-          problem={problem ? errorMessage(problem) : (gitlab.data?.problem ?? null)}
-        />
-        {repo && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Clear repository"
-            title="Clear repository"
+        <div
+          className={
+            models ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[48%]" : "contents"
+          }
+        >
+          <RepoPicker
+            open={open}
+            onOpenChange={setOpen}
             disabled={create.isPending}
-            onClick={() => {
-              setRepo(null);
+            invalid={missingRepo}
+            value={repo}
+            onChange={(choice) => {
+              setMissingRepo(false);
+              setRepo({ slug: choice.slug, ref: choice.ref });
               create.reset();
               textarea.current?.focus();
             }}
-          >
-            <XIcon />
-          </Button>
+            groups={groups}
+            search={typed}
+            onSearch={setTyped}
+            loading={searching || gitlab.isFetching || catalog.isPending}
+            problem={problem ? errorMessage(problem) : (gitlab.data?.problem ?? null)}
+          />
+          {repo && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Clear repository"
+              title="Clear repository"
+              disabled={create.isPending}
+              onClick={() => {
+                setRepo(null);
+                create.reset();
+                textarea.current?.focus();
+              }}
+            >
+              <XIcon />
+            </Button>
+          )}
+        </div>
+        {models && model && (
+          <ModelPicker
+            models={models}
+            value={model}
+            disabled={create.isPending}
+            onChange={(value) => {
+              draft.setModel(value);
+              create.reset();
+            }}
+          />
         )}
-        <SendButton busy={create.isPending} disabled={submission.kind !== "ready"} />
+        <SendButton
+          busy={create.isPending}
+          disabled={catalog.isPending || submission.kind !== "ready"}
+        />
       </ComposerBox>
+      {catalog.data && draft.model && draft.model !== model && !create.error && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Your saved model is unavailable. The current default will be used.
+        </p>
+      )}
       {missingRepo && (
         <p id="repo-required" role="alert" className="text-xs text-destructive">
           Choose a repository before sending.

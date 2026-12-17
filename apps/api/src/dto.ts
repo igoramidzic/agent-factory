@@ -96,6 +96,7 @@ export function toTaskDto(
     requester,
     mine: task.requesterId === viewerId,
     title: task.title,
+    model: task.options.model,
     startSource,
     followUpSource,
     startTrigger:

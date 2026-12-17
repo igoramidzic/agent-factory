@@ -271,6 +271,18 @@ export const envSchema = z.object({
 
   // Models for Pi and service-side titles. A name is `provider:model`; a bare name
   // belongs to AF_MODEL_PROVIDER. Each provider needs its key only when a name points at it.
+  AF_AVAILABLE_MODELS: z
+    .string()
+    .optional()
+    .transform((value) => [
+      ...new Set(
+        value
+          ?.split(/[,\n]/)
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ]),
+  AF_DEFAULT_MODEL: z.string().trim().min(1).optional(),
   AF_MODEL_PROVIDER: z.string().default("vertex"),
   ANTHROPIC_API_KEY: z.string().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
@@ -448,7 +460,13 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
-  return envSchema.parse({ ...PROFILES[profile], ...cleaned });
+  const env = envSchema.parse({ ...PROFILES[profile], ...cleaned });
+  const models = env.AF_AVAILABLE_MODELS;
+  if (env.AF_DEFAULT_MODEL && !models.includes(env.AF_DEFAULT_MODEL)) {
+    throw new Error("AF_DEFAULT_MODEL must be listed in AF_AVAILABLE_MODELS.");
+  }
+  env.AF_DEFAULT_MODEL ??= models[0];
+  return env;
 }
 
 /** `NAME` (copied from `source`) and `NAME=value` entries, comma-separated, as a record. */

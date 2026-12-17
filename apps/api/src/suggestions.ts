@@ -33,6 +33,7 @@ export interface Suggestions {
 }
 
 interface Options {
+  defaultModel?: string;
   store: ReviewTaskStore & Pick<PipelineStore, "listReposForUser" | "getUser">;
   directoryFor: (userId: string) => Promise<GitLabDirectory | null>;
   /** A service account opens MRs for many different people. */
@@ -125,7 +126,13 @@ const stale = () =>
   new HttpError(409, "conflict", "This suggestion is no longer available. Refresh the task list.");
 
 /** Search across GitLab projects by author. Never enumerate the projects in a person's GitLab account. */
-export function createSuggestions({ store, directoryFor, shared, connect }: Options): Suggestions {
+export function createSuggestions({
+  store,
+  directoryFor,
+  shared,
+  connect,
+  defaultModel,
+}: Options): Suggestions {
   const authored = cache<AuthoredMergeRequest[]>(60_000, 128);
   const feedback = cache<Feedback | null>(5 * 60_000, 512);
   const checks = cache<MergeRequestChecks | null>(5 * 60_000, 512);
@@ -400,6 +407,7 @@ export function createSuggestions({ store, directoryFor, shared, connect }: Opti
     }
     if (!repo || repo.readOnly) throw stale();
     return store.startReviewTask({
+      ...(defaultModel && { defaultModel }),
       requesterId: userId,
       repo,
       number,

@@ -202,6 +202,35 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     });
   });
 
+  it("publishes approved models, pins the default and rejects unlisted selections", async () => {
+    const taskModels = { available: ["gemini-a", "claude-b"], default: "claude-b" };
+    const service = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      taskModels,
+    });
+    const work = { repo: "books", prompt: "Fix the issue" };
+    try {
+      const baseUrl = await service.listen({ host: "127.0.0.1", port: 0 });
+      const client = createClient({ baseUrl, token: adaToken });
+      expect((await client.catalog()).taskModels).toEqual(taskModels);
+      expect(await status(ada.createTask({ ...work, model: "gemini-a" }))).toBe(400);
+      expect(await status(client.createTask({ ...work, model: "anthropic:unknown" }))).toBe(400);
+      const first = await client.createTask(work);
+      expect(first.model).toBe("claude-b");
+      await client.deleteTask(first.id);
+      const request = { ...work, model: "gemini-a", requestId: crypto.randomUUID() };
+      const task = await client.createTask(request);
+      expect((await client.getTask(task.id)).model).toBe("gemini-a");
+      expect((await db.store.getTask(task.id))?.options.model).toBe("gemini-a");
+      expect((await client.createTask(request)).id).toBe(task.id);
+      expect(await status(client.createTask({ ...request, model: "claude-b" }))).toBe(409);
+      await client.deleteTask(task.id);
+    } finally {
+      await service.close();
+    }
+  });
+
   it("streams the service title while still queued without blocking creation or exposing it to others", async () => {
     let respond!: (response: Response) => void;
     const response = new Promise<Response>((resolve) => {
