@@ -128,6 +128,15 @@ function firstVisit() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("enables the catalog and GitLab projects before the repository picker opens", () => {
+  expect(render()).toContain("Choose repository");
+  for (const queryKey of [["catalog"], ["gitlab", ""]]) {
+    const request = query.getQueryCache().find({ queryKey });
+    expect(request).toBeDefined();
+    expect(request?.options).not.toHaveProperty("enabled", false);
+  }
+});
+
 it("opens the tour on the composer alone and adds the rest of the page as it goes", () => {
   const key = firstVisit();
   seedTasks("mine", [task("My task", "running")]);

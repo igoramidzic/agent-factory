@@ -92,7 +92,11 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const [typed, setTyped] = useState("");
   // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
   useEffect(() => {
-    if (!guided) textarea.current?.focus({ preventScroll: true });
+    const input = textarea.current;
+    if (guided || !input) return;
+    input.focus({ preventScroll: true });
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
   }, [guided]);
   const [search, setSearch] = useState("");
   useEffect(() => {
@@ -103,11 +107,10 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: () => client.catalog(),
-    enabled: open,
     staleTime: 60_000,
   });
   const recent = useRecentTasks();
-  const gitlab = useGitLab(search, open);
+  const gitlab = useGitLab(search);
   const searching = search !== typed.trim() || gitlab.isPlaceholderData;
   const problem = catalog.error ?? (gitlabUnavailable(gitlab.error) ? null : gitlab.error);
 
