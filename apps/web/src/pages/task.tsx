@@ -182,7 +182,6 @@ function TaskDetail({ id }: { id: string }) {
     >
       <TaskView
         task={data}
-        now={now}
         step={step}
         timing={timing}
         activity={feed.activity}
@@ -207,14 +206,7 @@ function TaskDetail({ id }: { id: string }) {
             taskId={data.id}
             now={now}
             working={data.status === "queued" || data.status === "running"}
-          >
-            {(list) => (
-              <section className="grid grid-cols-1 gap-2 border-t pt-3">
-                <h2 className="font-medium text-muted-foreground">Containers</h2>
-                {list}
-              </section>
-            )}
-          </TaskContainers>
+          />
         }
         changes={
           listsFiles && (

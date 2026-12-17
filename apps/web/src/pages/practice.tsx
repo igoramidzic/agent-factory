@@ -130,7 +130,6 @@ function Practice({ tour, step }: { tour: TaskTour; step: TourStep }) {
     >
       <TaskView
         task={task}
-        now={now}
         step={activity.step}
         timing={stageTiming(task, events, now)}
         activity={activity}
@@ -139,7 +138,6 @@ function Practice({ tour, step }: { tour: TaskTour; step: TourStep }) {
         error={null}
         cancelling={false}
         onCancel={tour.shows("steer") ? () => undefined : undefined}
-        details={null}
       >
         {/* Its place is kept from the start, where there is room, so nothing moves for it. */}
         <div

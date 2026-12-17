@@ -1,7 +1,6 @@
 import type { TaskDto } from "@af/core/api-contract";
 import {
   ArrowUpRightIcon,
-  ChevronDownIcon,
   CopyIcon,
   GitBranchIcon,
   GitPullRequestIcon,
@@ -9,7 +8,6 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import { AgentLabel } from "@/components/agents";
 import { TimedPipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
@@ -18,28 +16,27 @@ import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import type { Activity, StageTiming } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
-import { isGitLabRequest, formatAge, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
+import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
-function CopyButton({ label, value }: { label: "Task ID" | "Branch"; value: string }) {
-  const action = label === "Task ID" ? "Copy task ID" : "Copy branch";
+function CopyBranch({ value }: { value: string }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
-      toast.success(`${label} copied`);
+      toast.success("Branch copied");
     } catch {
-      toast.error(`Could not copy ${label.toLowerCase()}`);
+      toast.error("Could not copy branch");
     }
   };
   return (
     <Button
       variant="ghost"
       size="icon-xs"
-      title={action}
-      aria-label={action}
+      title="Copy branch"
+      aria-label="Copy branch"
       onClick={() => void copy()}
     >
       <CopyIcon />
@@ -79,7 +76,6 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
 
 export function TaskSummary({
   task,
-  now,
   step,
   timing,
   activity,
@@ -90,16 +86,15 @@ export function TaskSummary({
   children,
 }: {
   task: TaskDto;
-  now: number;
   timing: StageTiming;
   step: string | undefined;
-  activity: Pick<Activity, "agent" | "toolCalls">;
+  activity: Pick<Activity, "agent">;
   loading: boolean;
   cancelling: boolean;
   onCancel?: (() => void) | undefined;
   /** More buttons for the progress bar, which stays in view. */
   actions?: ReactNode;
-  /** Under Task details. Null leaves the details out. */
+  /** More about the task, in line under its title. */
   children?: ReactNode;
 }) {
   const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
@@ -107,7 +102,7 @@ export function TaskSummary({
   const target = taskTarget(task);
   return (
     <>
-      <Collapsible data-tour="heading" className="mb-4 min-w-0 text-xs">
+      <div data-tour="heading" className="mb-4 min-w-0 text-xs">
         {/* Both rows keep their height as buttons come and go with the task's state. */}
         <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           {target && <RepositoryLink label={target} url={taskRepoUrl(task)} />}
@@ -115,7 +110,7 @@ export function TaskSummary({
             <div className="flex min-w-0 items-center gap-1.5 max-sm:order-last max-sm:w-full">
               <GitBranchIcon className="size-3.5 shrink-0" />
               <code className="min-w-0 select-all">{task.result.branch}</code>
-              <CopyButton label="Branch" value={task.result.branch} />
+              <CopyBranch value={task.result.branch} />
             </div>
           )}
           {!task.mine && <span>Asked by {task.requester?.displayName ?? "someone else"}</span>}
@@ -126,42 +121,9 @@ export function TaskSummary({
               {task.effort && ` · ${EFFORT_LABELS[task.effort]} thinking`}
             </span>
           )}
-          {children !== null && (
-            <CollapsibleTrigger className="ml-auto h-7 items-center gap-1 font-medium text-muted-foreground hover:text-foreground">
-              Task details
-              <ChevronDownIcon className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-180" />
-            </CollapsibleTrigger>
-          )}
+          {children}
         </div>
-        <CollapsibleContent>
-          <div className="mt-2 grid gap-4 border bg-card p-4">
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-muted-foreground [&_dd]:text-right [&_dd]:text-foreground">
-              <dt>Created</dt>
-              <dd title={task.createdAt}>{formatAge(task.createdAt, now)}</dd>
-              <dt>Review rounds</dt>
-              <dd>{task.reviewRounds}</dd>
-              <dt>Turns</dt>
-              <dd>{task.turns}</dd>
-              <dt>Tool calls</dt>
-              <dd>{loading ? "…" : activity.toolCalls}</dd>
-              {task.result?.kind === "branch" && task.result.commit && (
-                <>
-                  <dt>Commit</dt>
-                  <dd className="font-mono">{task.result.commit.slice(0, 12)}</dd>
-                </>
-              )}
-              <dt>Task ID</dt>
-              <dd className="flex items-center justify-end gap-1">
-                <code className="truncate" title={task.id}>
-                  {task.id}
-                </code>
-                <CopyButton label="Task ID" value={task.id} />
-              </dd>
-            </dl>
-            {children}
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+      </div>
 
       <section
         aria-label="Task progress"

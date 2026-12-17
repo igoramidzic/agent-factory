@@ -362,7 +362,7 @@ With local auth or a personal GitLab connection, the app can add a writable proj
 
 **Mine** shows tasks waiting for input, active work and recent results together. When sharing is enabled, **Everyone else** appears below it if there are tasks to show. Each list expands independently. Open a task to read its request and activity, answer questions, send follow-ups or cancel an active run. Your profile menu contains **Notifications** and **Theme**.
 
-Where containers are available, open one from **Containers** or **Task details** to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
+Where containers are available, open one from **Containers** or from its task to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
 
 **Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured (`AF_GITLAB_OAUTH_CLIENT_ID`), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created, unless `AF_TASKS_VISIBLE_TO=everyone`. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 

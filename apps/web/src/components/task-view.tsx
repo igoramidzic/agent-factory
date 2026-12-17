@@ -84,7 +84,6 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean) 
 /** A task's page, from what is known about it. The tour shows its practice task here too. */
 export function TaskView({
   task,
-  now,
   step,
   timing,
   activity,
@@ -101,10 +100,9 @@ export function TaskView({
   children,
 }: {
   task: TaskDto;
-  now: number;
   step: string | undefined;
   timing: StageTiming;
-  activity: Pick<Activity, "agent" | "toolCalls">;
+  activity: Pick<Activity, "agent">;
   items: TimelineItem[];
   loading: boolean;
   error: string | null;
@@ -115,8 +113,8 @@ export function TaskView({
   onLatest?: (() => void) | undefined;
   /** More buttons for the progress bar. */
   actions?: ReactNode;
-  /** Under Task details. Null leaves the details out. */
-  details: ReactNode;
+  /** More about the task, in line under its title. */
+  details?: ReactNode;
   /** What came of it, after the last activity. */
   changes?: ReactNode;
   question?: ReactNode;
@@ -157,7 +155,6 @@ export function TaskView({
 
       <TaskSummary
         task={task}
-        now={now}
         step={step}
         timing={timing}
         activity={activity}

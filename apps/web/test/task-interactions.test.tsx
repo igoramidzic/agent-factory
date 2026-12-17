@@ -284,7 +284,7 @@ it("shows existing check failures and their output on demand without repeating t
   expect(screen.getAllByText(error)).toHaveLength(1);
 });
 
-it("copies the published branch separately from the task ID", async () => {
+it("copies the published branch, and offers no containers when there are none", async () => {
   const user = userEvent.setup();
   const result = {
     kind: "branch",
@@ -300,9 +300,7 @@ it("copies the published branch separately from the task ID", async () => {
   });
   await user.click(await screen.findByRole("button", { name: "Copy branch" }));
   expect(await navigator.clipboard.readText()).toBe(result.branch);
-  await user.click(screen.getByRole("button", { name: "Task details" }));
-  await user.click(screen.getByRole("button", { name: "Copy task ID" }));
-  expect(await navigator.clipboard.readText()).toBe(running.id);
+  expect(screen.queryByRole("button", { name: /container/i })).toBeNull();
 });
 
 it("only sends the workspace deadline once the owner is viewing a nearly expired task", async () => {
@@ -313,7 +311,7 @@ it("only sends the workspace deadline once the owner is viewing a nearly expired
   const extendWorkspace = vi.fn().mockResolvedValue(taskDetail());
   const task = taskDetail({ status: "completed", warmExpiresAt, canExtendWorkspace: true });
   openTask(task, { extendWorkspace });
-  await screen.findByRole("button", { name: "Task details" });
+  await screen.findByRole("region", { name: "Task progress" });
   const check = () => document.dispatchEvent(new Event("visibilitychange"));
   visibility.mockReturnValue("visible");
   check();
@@ -334,7 +332,7 @@ it("never extends someone else’s workspace even on a stale grant", async () =>
   openTask(taskDetail({ mine: false, warmExpiresAt, canExtendWorkspace: true }), {
     extendWorkspace,
   });
-  await screen.findByRole("button", { name: "Task details" });
+  await screen.findByRole("region", { name: "Task progress" });
   document.dispatchEvent(new Event("visibilitychange"));
   expect(extendWorkspace).not.toHaveBeenCalled();
 });

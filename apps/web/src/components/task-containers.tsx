@@ -1,7 +1,8 @@
 import type { RunnerDto, SandboxDto } from "@af/core/api-contract";
-import { ChevronRightIcon } from "lucide-react";
+import { BoxIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { isUp, useRunners, useTaskRunners } from "@/hooks/use-runners";
 import { useSandboxes } from "@/hooks/use-sandboxes";
 import { formatClock, formatDay, formatDuration, formatMemory } from "@/lib/format";
@@ -21,27 +22,25 @@ const usage = (cpu: number | null, memMb: number | null) =>
     .join(" · ");
 
 /**
+ * The containers that worked on a task, a click away. Nothing until there is one.
  * A container may serve several turns. Each links to its own details.
  */
 export function TaskContainers({
   taskId,
   working,
   now,
-  children,
 }: {
   taskId: string;
   working: boolean;
   now: number;
-  /** Wraps the list, so a heading shows only when there is something under it. */
-  children: (list: ReactNode) => ReactNode;
 }) {
   const dispatch = useRunners(true, false).data !== undefined;
   const runners = useTaskRunners(taskId, dispatch, working).data ?? [];
   const sandbox = useSandboxes(working).data?.sandboxes.find((entry) => entry.task?.id === taskId);
 
   if (runners.length > 0) {
-    return children(
-      <ul className="-mx-2 grid animate-reveal">
+    return (
+      <ContainersPopover count={runners.length}>
         {runners.map((runner, index) => (
           <li key={runner.id}>
             <RunnerRow
@@ -52,11 +51,40 @@ export function TaskContainers({
             />
           </li>
         ))}
-      </ul>,
+      </ContainersPopover>
     );
   }
-  if (working && sandbox) return children(<SandboxRow sandbox={sandbox} now={now} />);
+  if (working && sandbox)
+    return (
+      <ContainersPopover count={1}>
+        <li>
+          <SandboxRow sandbox={sandbox} now={now} />
+        </li>
+      </ContainersPopover>
+    );
   return null;
+}
+
+function ContainersPopover({ count, children }: { count: number; children: ReactNode }) {
+  return (
+    <Popover>
+      <PopoverTrigger className="group flex h-7 cursor-pointer items-center gap-1.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-expanded:text-foreground">
+        <BoxIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        {count === 1 ? "1 container" : `${count} containers`}
+        <ChevronDownIcon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 group-aria-expanded:rotate-180 motion-safe:transition-transform"
+        />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label="Containers"
+        className="max-h-(--radix-popover-content-available-height) overflow-y-auto p-1"
+      >
+        <ul className="grid">{children}</ul>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function Dot({ state }: { state: RunnerDto["state"] | "other" }) {
@@ -133,7 +161,7 @@ function SandboxRow({ sandbox, now }: { sandbox: SandboxDto; now: number }) {
     <Link
       to={`/containers/local/${encodeURIComponent(sandbox.id)}`}
       title={sandbox.id}
-      className="group -mx-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2 py-1.5 text-xs transition-colors hover:bg-muted/60"
+      className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2 py-1.5 text-xs transition-colors hover:bg-muted/60"
     >
       <span className="flex items-center gap-2">
         <Dot state={running ? "running" : "other"} />

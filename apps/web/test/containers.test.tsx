@@ -190,7 +190,7 @@ it("keeps conversation messages out of a local container's logs", async () => {
   );
 });
 
-it("links task details to each runner that worked on it, preferring history over local activity", async () => {
+it("links a task to each runner that worked on it, preferring history over local activity", async () => {
   vi.stubGlobal("scrollTo", vi.fn());
   const user = userEvent.setup();
   const runnerHistory = vi.fn().mockResolvedValue({ runners: [runner, stopped], nextCursor: null });
@@ -208,7 +208,7 @@ it("links task details to each runner that worked on it, preferring history over
       runnerHistory,
     },
   });
-  await user.click(await screen.findByRole("button", { name: "Task details" }));
+  await user.click(await screen.findByRole("button", { name: "2 containers" }));
   const previous = await screen.findByRole("link", { name: /Stopped responding/ });
   expect(previous.getAttribute("href")).toBe("/containers/previous");
   expect(previous.textContent).toContain("peak CPU 90%");

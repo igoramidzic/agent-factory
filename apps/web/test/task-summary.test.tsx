@@ -10,10 +10,9 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
   return renderToStaticMarkup(
     <TaskSummary
       task={task}
-      now={Date.parse(task.updatedAt)}
       step="implement"
       timing={{ stage: "implement", durations: { setup: 6000, implement: 16000 } }}
-      activity={{ agent: "author", toolCalls: 3 }}
+      activity={{ agent: "author" }}
       loading={loading}
       cancelling={cancelling}
       onCancel={vi.fn()}
@@ -34,7 +33,7 @@ it.each(["completed", "failed", "cancelled"] as const)(
   "keeps %s task history visible without a delete action",
   (status) => {
     const html = render({ status });
-    expect(html).toContain("Task details");
+    expect(html).toContain("Pipeline");
     expect(html).not.toContain("Delete");
     expect(html).not.toContain("Cancel task");
     expect(html).not.toContain("Coding agent");
@@ -60,10 +59,6 @@ it("links the published result and keeps the branch copyable", () => {
   });
   expect(html).toContain("View pull request #25");
   expect(html).toContain("Copy branch");
-  expect(html).toContain("Task details");
-  expect(html).toContain('aria-expanded="false"');
-  expect(html).toContain('data-slot="collapsible-trigger"');
-  expect(html).toContain("select-none");
   expect(html).toContain("Pipeline");
   expect(html).not.toContain('aria-current="step"');
   expect(html).toContain("16s");
