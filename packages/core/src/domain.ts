@@ -80,13 +80,15 @@ export interface Principal {
 }
 
 export const AUTOMATION_KINDS = ["comment", "conflict", "security"] as const;
-export type TaskSource = "manual" | "automatic";
+export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
+export type TaskSource = (typeof TASK_SOURCES)[number];
+export type FollowUpSource = Exclude<TaskSource, "mcp">;
 export interface TaskOptions {
   /** Older tasks have no recorded source. Keep creation independent of later turns. */
   startSource?: TaskSource;
   /** The review itself is replaced when another suggestion starts a follow-up. */
   startTrigger?: (typeof AUTOMATION_KINDS)[number];
-  followUpSource?: TaskSource;
+  followUpSource?: FollowUpSource;
   /** Legacy queued tasks only. New tasks store the selected repository ID. */
   tlaHint?: string;
   repoHint?: string;

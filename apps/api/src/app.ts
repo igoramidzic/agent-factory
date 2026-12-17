@@ -466,6 +466,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // Reserve the name before the queue wakes a runner, even on a fast local worker.
       ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
       options: {
+        ...(body.via && { startSource: body.via }),
         ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
         ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
         ...(body.pr !== undefined && { pullRequest: body.pr }),

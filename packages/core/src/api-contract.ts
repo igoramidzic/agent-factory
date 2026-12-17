@@ -4,7 +4,14 @@
  */
 
 import { z } from "zod";
-import { AUTOMATION_KINDS, EVENT_TYPES, INPUT_KINDS, TASK_PHASES, TASK_STATUSES } from "./domain";
+import {
+  AUTOMATION_KINDS,
+  EVENT_TYPES,
+  INPUT_KINDS,
+  TASK_PHASES,
+  TASK_SOURCES,
+  TASK_STATUSES,
+} from "./domain";
 
 export const API_PREFIX = "/v1";
 
@@ -18,6 +25,8 @@ export const gitlabProjectPathSchema = z
 export const createTaskRequestSchema = z.object({
   /** Stable for retries of one submission. Scoped to the signed-in user. */
   requestId: z.uuid().optional(),
+  /** Client attribution for display only. Never used to grant access. */
+  via: z.literal("mcp").optional(),
   prompt: z.string().trim().min(1).max(20_000),
   /** Use the TLA key to disambiguate a repository name. */
   tla: z.string().trim().min(1).optional(),
@@ -84,7 +93,7 @@ export const eventSchema = z.object({
 export type EventDto = z.infer<typeof eventSchema>;
 
 const automationKind = z.enum(AUTOMATION_KINDS);
-const taskSource = z.enum(["manual", "automatic"]);
+const taskSource = z.enum(TASK_SOURCES);
 export const taskSchema = z.object({
   /** Latest activity for list rows, only when requested. */
   activity: z.array(eventSchema).optional(),
@@ -92,7 +101,7 @@ export const taskSchema = z.object({
   ...ownerFields,
   /** Original request and most recent follow-up. Absent when unrecorded. */
   startSource: taskSource.optional(),
-  followUpSource: taskSource.optional(),
+  followUpSource: taskSource.exclude(["mcp"]).optional(),
   startTrigger: automationKind.optional(),
   followUpTrigger: automationKind.optional(),
   title: z.string(),

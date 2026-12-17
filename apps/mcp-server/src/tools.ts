@@ -204,6 +204,7 @@ export function createIntakeTools(
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       async run(args) {
         const task = await client.createTask({
+          via: "mcp",
           ...(args.request_id && { requestId: args.request_id }),
           prompt: args.prompt,
           ...(args.tla ? { tla: args.tla } : {}),

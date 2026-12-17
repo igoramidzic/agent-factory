@@ -123,13 +123,18 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     const start = () => agent.callTool({ name: "submit_task", arguments: args });
     const [first, retry] = await Promise.all([start(), start()]);
     const { task } = z.object({ task: taskDetailSchema }).parse(first.structuredContent);
-    expect(task).toMatchObject({ status: "queued", repo: "ledger", mine: true });
+    expect(task).toMatchObject({
+      status: "queued",
+      repo: "ledger",
+      mine: true,
+      startSource: "mcp",
+    });
     expect(retry.structuredContent).toMatchObject({ task: { id: task.id } });
     expect(await db.store.getTask(task.id)).toMatchObject({
       requesterId: ada.user.id,
-      options: { baseBranch: "develop", maxReviewRounds: 2 },
+      options: { baseBranch: "develop", maxReviewRounds: 2, startSource: "mcp" },
     });
-    expect((await ada.api.listTasks()).tasks.map((t) => t.id)).toEqual([task.id]);
+    expect((await ada.api.listTasks()).tasks).toMatchObject([{ id: task.id, startSource: "mcp" }]);
     expect((await ada.api.listEvents(task.id)).events.map((e) => e.type)).toEqual([
       "task.created",
       "repo.resolved",
@@ -163,9 +168,14 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
       payload: apiBody,
     });
     expect(replay.statusCode).toBe(200);
-    expect(replay.json()).toMatchObject({ id: task.id });
+    expect(replay.json()).toMatchObject({ id: task.id, startSource: "mcp" });
     await expect(ada.api.createTask({ ...apiBody, pr: 12 })).rejects.toMatchObject({ status: 409 });
-    expect((await eve.api.createTask(apiBody)).id).not.toBe(task.id);
+    const manual = await eve.api.createTask(apiBody);
+    expect(manual.id).not.toBe(task.id);
+    expect(manual.startSource).toBe("manual");
+    expect(
+      (await other.callTool({ name: "submit_task", arguments: args })).structuredContent,
+    ).toMatchObject({ task: { id: manual.id, startSource: "manual" } });
     await ada.api.cancel(task.id);
     expect((await start()).structuredContent).toMatchObject({
       task: { id: task.id, status: "cancelled" },
@@ -344,7 +354,10 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
         name: "submit_task",
         arguments: { prompt: "Fix retry", repo: "gitlab:group/other/api" },
       });
-      expect(result.structuredContent).toMatchObject({ task: { tla: "gitlab", repo: "api" } });
+      expect(result.structuredContent).toMatchObject({
+        task: { tla: "gitlab", repo: "api", startSource: "mcp" },
+      });
+      expect((await api.listTasks()).tasks).toMatchObject([{ startSource: "mcp" }]);
       expect((await api.catalog({ discover: "gitlab", search: "other" })).gitlab).toEqual([]);
     } finally {
       await agent.close();

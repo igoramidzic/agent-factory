@@ -27,6 +27,35 @@ function openTask(task: TaskDetailDto, client: Partial<AgentFactoryClient> = {})
   });
 }
 
+it("shows the original automation reason after a manual follow-up", async () => {
+  openTask({
+    ...running,
+    startSource: "automatic",
+    startTrigger: "conflict",
+    followUpSource: "manual",
+  });
+  const badge = await screen.findByText("Automatic");
+  expect(screen.getByText("MR automation")).toBeDefined();
+  expect(screen.queryByText("MCP")).toBeNull();
+  expect(screen.queryByText("Automatic follow-up")).toBeNull();
+  badge.focus();
+  expect((await screen.findByRole("tooltip")).textContent).toContain("Merge conflicts");
+});
+
+it("keeps the MCP origin visible alongside an automatic follow-up", async () => {
+  openTask({
+    ...running,
+    startSource: "mcp",
+    followUpSource: "automatic",
+    followUpTrigger: "comment",
+  });
+  const badge = await screen.findByText("MCP");
+  expect(screen.getByText("Automatic follow-up")).toBeDefined();
+  expect(screen.getByText("You via MCP")).toBeDefined();
+  badge.focus();
+  expect((await screen.findByRole("tooltip")).textContent).toContain("Started by an agent via MCP");
+});
+
 it("replays history once, tails from its last event and stops listening on exit", async () => {
   const message = (seq: number, text: string): EventDto => ({
     taskId: running.id,

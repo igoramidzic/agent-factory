@@ -37,7 +37,7 @@ import {
   type TaskNotice,
   type TaskPatch,
   type TaskStore,
-  type TaskSource,
+  type FollowUpSource,
   type Tla,
   type User,
   type UserMessage,
@@ -491,11 +491,7 @@ export class PgStore
     );
   }
 
-  private async insertTask(
-    db: Queryable,
-    input: NewTask,
-    startSource: TaskSource = "manual",
-  ): Promise<Task> {
+  private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
     const { rows } = await db.query<TaskRow>(
       `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
@@ -503,7 +499,7 @@ export class PgStore
         input.requesterId,
         input.prompt,
         input.title,
-        JSON.stringify({ ...input.options, startSource }),
+        JSON.stringify({ startSource: "manual", ...input.options }),
         input.repo?.tlaId,
         input.repo?.id,
         toJson(input.state),
@@ -699,7 +695,7 @@ export class PgStore
     db: Queryable,
     taskId: string,
     text: string,
-    source: TaskSource = "manual",
+    source: FollowUpSource = "manual",
   ): Promise<Task> {
     await this.insertEvent(db, taskId, "user.message", {
       text,
@@ -725,7 +721,7 @@ export class PgStore
   private async requeue(
     db: Queryable,
     taskId: string,
-    source: TaskSource = "manual",
+    source: FollowUpSource = "manual",
   ): Promise<Task> {
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
@@ -1245,21 +1241,18 @@ export class PgStore
       }
       const source = input.trigger?.automatic ? "automatic" : "manual";
       if (followUpId === null) {
-        return this.insertTask(
-          db,
-          {
-            requesterId,
-            repo,
-            prompt,
-            title,
-            options: {
-              pullRequest: number,
-              review: { ...review, turn: 1 },
-              ...(input.trigger?.automatic && { startTrigger: input.trigger.kind }),
-            },
+        return this.insertTask(db, {
+          requesterId,
+          repo,
+          prompt,
+          title,
+          options: {
+            startSource: source,
+            pullRequest: number,
+            review: { ...review, turn: 1 },
+            ...(input.trigger?.automatic && { startTrigger: input.trigger.kind }),
           },
-          source,
-        );
+        });
       }
       // Bind the selected comments to the next turn only. The conditional
       // update locks the task and rejects a concurrent restart or target change.

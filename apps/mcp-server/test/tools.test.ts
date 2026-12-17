@@ -121,7 +121,12 @@ describe("send_message and pr", () => {
     const fake = fakeClient();
     const tools = toolsFor(fake);
     await tools["submit_task"]?.call({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
-    expect(fake["createTask"]).toHaveBeenCalledWith({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
+    expect(fake["createTask"]).toHaveBeenCalledWith({
+      via: "mcp",
+      prompt: "fix",
+      repo: "PAY/ledger",
+      pr: 42,
+    });
     const bad = await tools["submit_task"]?.call({ prompt: "fix", repo: "PAY/ledger", pr: 0 });
     expect(bad?.isError).toBe(true);
   });
@@ -138,6 +143,7 @@ describe("handlers", () => {
       max_review_rounds: 2,
     });
     expect(fake["createTask"]).toHaveBeenCalledWith({
+      via: "mcp",
       prompt: "add retry",
       repo: "ledger",
       tla: "PAY",

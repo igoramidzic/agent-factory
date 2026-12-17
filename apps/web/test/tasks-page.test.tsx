@@ -592,10 +592,12 @@ it("distinguishes task creation from the latest follow-up without guessing older
       followUpSource: "automatic",
       followUpTrigger: "conflict",
     },
+    { ...task("agent", "completed"), startSource: "mcp", followUpSource: "manual" },
     task("legacy", "completed"),
   ]);
   const html = render();
-  expect(html.match(/Automatic/g)).toHaveLength(2);
+  expect(html.match(/>Automatic( follow-up)?<\/span>/g)).toHaveLength(2);
+  expect(html.match(/>MCP<\/span>/g)).toHaveLength(1);
   expect(html).not.toContain("Manual");
   expect(html).toContain("Automatic follow-up");
   expect(html).toContain("A failed security check on the merge request");

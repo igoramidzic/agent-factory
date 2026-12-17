@@ -1,5 +1,5 @@
 import type { AutomationKind, TaskDto } from "@af/core/api-contract";
-import { ZapIcon } from "lucide-react";
+import { PlugIcon, ZapIcon } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 const reasons: Record<AutomationKind, string> = {
@@ -8,24 +8,28 @@ const reasons: Record<AutomationKind, string> = {
   security: "A failed security check on the merge request",
 };
 
-function Automatic({
-  trigger,
-  followUp = false,
+function automationReason(trigger: AutomationKind | undefined) {
+  return trigger ? reasons[trigger] : "Merge request automation";
+}
+
+function OriginBadge({
+  label,
+  reason,
 }: {
-  trigger: AutomationKind | undefined;
-  followUp?: boolean;
+  label: "MCP" | "Automatic" | "Automatic follow-up";
+  reason: string;
 }) {
-  const reason = trigger ? reasons[trigger] : "Merge request automation";
+  const Icon = label === "MCP" ? PlugIcon : ZapIcon;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           tabIndex={0}
-          aria-label={`${followUp ? "Follow-up" : "Task"} started by ${reason}`}
+          aria-label={`${label} — ${reason}`}
           className="relative inline-flex cursor-help items-center gap-1 bg-primary/10 px-1.5 py-0.5 font-medium text-primary focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <ZapIcon className="size-3" aria-hidden="true" />
-          {followUp ? "Automatic follow-up" : "Automatic"}
+          <Icon className="size-3 shrink-0" aria-hidden="true" />
+          {label}
         </span>
       </TooltipTrigger>
       <TooltipContent sideOffset={4}>{reason}</TooltipContent>
@@ -36,8 +40,15 @@ function Automatic({
 export function TaskOrigin({ task }: { task: TaskDto }) {
   return (
     <>
-      {task.startSource === "automatic" && <Automatic trigger={task.startTrigger} />}
-      {task.followUpSource === "automatic" && <Automatic trigger={task.followUpTrigger} followUp />}
+      {task.startSource === "mcp" && (
+        <OriginBadge label="MCP" reason="Started by an agent via MCP" />
+      )}
+      {task.startSource === "automatic" && (
+        <OriginBadge label="Automatic" reason={automationReason(task.startTrigger)} />
+      )}
+      {task.followUpSource === "automatic" && (
+        <OriginBadge label="Automatic follow-up" reason={automationReason(task.followUpTrigger)} />
+      )}
     </>
   );
 }

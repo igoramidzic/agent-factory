@@ -37,6 +37,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [24 · Coverage job](24-coverage-job.md)                                               | PostgreSQL availability in private GitLab coverage jobs                 |
 | [25 · Agent connections](25-agent-connections.md)                                     | Gateway routes and authentication headers for hosted MCP                |
 | [26 · GitLab project discovery](26-gitlab-project-discovery.md)                       | Caller identity and project permissions for MCP repository selection    |
+| [27 · Task source compatibility](27-task-origin.md)                                   | Private task consumers with a fixed set of creation sources             |
 
 ## Report
 

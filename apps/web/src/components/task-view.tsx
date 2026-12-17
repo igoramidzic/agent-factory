@@ -120,6 +120,7 @@ export function TaskView({
   const { mine } = task;
   const live = !cancelling && !error && (task.status === "running" || task.status === "queued");
   const requester = task.requester?.displayName ?? "someone else";
+  const author = mine ? "You" : requester;
   return (
     <div
       data-slot="task-page"
@@ -168,7 +169,11 @@ export function TaskView({
         <RequesterMessage
           at={task.createdAt}
           requester={
-            task.startSource === "automatic" ? "MR automation" : mine ? undefined : requester
+            task.startSource === "automatic"
+              ? "MR automation"
+              : task.startSource === "mcp"
+                ? `${author} via MCP`
+                : author
           }
         >
           <Request text={task.prompt} />

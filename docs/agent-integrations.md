@@ -4,6 +4,8 @@
 
 Use [hosted MCP](../apps/mcp-server/README.md) for a conversational agent. Use the [HTTP contract](../packages/core/src/api-contract.ts) for an application that needs events or follow-ups. Both run through the same catalog, requester identity, quota and queue as the web app. The service starts work asynchronously. Its configured worker or dispatcher picks up the task.
 
+The task list and details show **MCP** for tasks submitted through either MCP server and **Automatic** for suggestions started by merge request automation. Manual starts, including clicking a suggestion, have no badge. The original `startSource` survives retries and follow-ups. Earlier tasks keep their recorded source. The MCP tools set `via: "mcp"` on creation. This is display metadata that a REST client can also supply. Never rely on it for access control or audit evidence.
+
 ### A conversational agent
 
 1. Bind each person's connection to their own factory account. Store the credential in the host's secret store outside the prompt and tool arguments. A shared factory token would make all callers the same task owner.
