@@ -160,6 +160,35 @@ describe("the git adapter", () => {
     expect(await publish({ env }, "agent-factory/b")).toBe("from-env");
   });
 
+  it("works where git only opens bare repositories named explicitly", async () => {
+    // As with `git config --global safe.bareRepository explicit`.
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "safe.bareRepository",
+      GIT_CONFIG_VALUE_0: "explicit",
+    });
+    try {
+      const provider = scm();
+      const head = await git(origin, "rev-parse", "HEAD");
+      expect(await provider.getBranchHead(origin, "trunk")).toBe(head);
+      const { commitSha } = await provider.publishBranch(origin, {
+        baseSha: head,
+        branch: "agent-factory/explicit",
+        message: "Explicit",
+        changes: [{ path: "new.txt", kind: "upsert", mode: "100644", content: encode("new\n") }],
+      });
+      expect(await git(origin, "show", `${commitSha}:new.txt`)).toBe("new");
+      const access = await provider.getCloneAccess(origin);
+      expect((await access.bundle!()).byteLength).toBeGreaterThan(0);
+    } finally {
+      for (const key of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
+  });
+
   it("hands the repository over as a bundle with every branch", async () => {
     await git(origin, "branch", "feature/x");
     const provider = scm();

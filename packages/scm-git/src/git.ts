@@ -235,7 +235,9 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     return runGit(binary, args, {
       cwd: entry.dir,
       ...extra,
-      env: { ...options.env, ...extra.env },
+      // Name the mirror rather than let git find it from the working directory:
+      // with `safe.bareRepository=explicit` git refuses a bare repository it finds.
+      env: { ...options.env, ...extra.env, GIT_DIR: entry.dir },
     });
   }
 
