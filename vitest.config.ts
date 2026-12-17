@@ -6,14 +6,18 @@ export default defineConfig({
     projects: ["apps/*", "packages/*"],
     coverage: {
       provider: "v8",
+      // Include unimported source files so new code can't disappear from the denominator.
       include: ["apps/*/src/**/*.{ts,tsx}", "packages/*/src/**/*.ts"],
-      // html to read, cobertura for GitLab's merge request view, lcov for other tools.
-      reporter: ["text-summary", "html", "cobertura", "lcov"],
-      // A floor, a little under what there is: raise it as coverage grows. Without a
-      // database a third of the tests are skipped, so it would mean nothing then.
-      ...(process.env.TEST_DATABASE_URL && {
-        thresholds: { statements: 68, branches: 56, functions: 62, lines: 69 },
-      }),
+      reporter: ["text-summary", "json-summary", "html", "cobertura", "lcov"],
+      thresholds: {
+        lines: 85,
+        statements: 85,
+        functions: 85,
+        branches: 80,
+        // Keep the pipeline and persistence guarantees visible as the UI grows.
+        "packages/core/src/**": { lines: 90, branches: 80 },
+        "packages/db/src/**": { lines: 88, branches: 80 },
+      },
     },
   },
 });

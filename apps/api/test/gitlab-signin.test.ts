@@ -4,6 +4,7 @@ import { resolveSecretKey } from "@af/db";
 import { ScmError, type GitLabDirectory } from "@af/scm-gitlab";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseAllowList } from "../src/allow-list";
 import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import { createGitLabConnect } from "../src/gitlab";
@@ -70,7 +71,7 @@ describe.skipIf(!hasTestDatabase)("signing in with a GitLab access token", () =>
       url: "https://gitlab.example.test",
       store: db.store,
       secrets: createSecretBox(secretKey),
-      signup: { mode: "allowlist", allow: new Set(["igor"]) },
+      signup: { mode: "allowlist", allow: parseAllowList(" @IGOR, ") },
       directoryFor,
     });
     app = await buildApp({

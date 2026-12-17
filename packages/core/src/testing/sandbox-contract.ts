@@ -5,9 +5,9 @@
  * whichever provider is configured.
  */
 
-import { randomBytes } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Sandbox, SandboxProvider } from "../ports/sandbox";
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ExecResult, Sandbox, SandboxProvider } from "../ports/sandbox";
 
 export interface SandboxContractOptions {
   /** Skip the whole suite, e.g. when the runtime or its credentials are absent. */
@@ -29,6 +29,7 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
   describe.skipIf(options.skip)(`sandbox contract: ${name}`, () => {
     let provider: SandboxProvider;
     let sandbox: Sandbox;
+    let initialDirectory: ExecResult;
     // Other worktrees and live workers may be using this same container runtime.
     const labels = { suite: "contract-" + randomBytes(12).toString("hex") };
     const onlyThisSuite = (candidate: Readonly<Record<string, string>>) =>
@@ -37,6 +38,7 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
     beforeAll(async () => {
       provider = options.provider();
       sandbox = await provider.create({ labels });
+      initialDirectory = await sandbox.exec("pwd && ls -A");
     }, createTimeoutMs);
 
     afterAll(async () => {
@@ -51,9 +53,7 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
     });
 
     it("starts in an empty workdir and honours cwd", async () => {
-      expect((await sandbox.exec("pwd; ls -A | wc -l | tr -d ' '")).stdout).toBe(
-        `${sandbox.workdir}\n0\n`,
-      );
+      expect(initialDirectory).toMatchObject({ exitCode: 0, stdout: `${sandbox.workdir}\n` });
       await sandbox.exec("mkdir -p sub");
       expect((await sandbox.exec("pwd", { cwd: "sub" })).stdout).toBe(`${sandbox.workdir}/sub\n`);
     });
@@ -62,13 +62,15 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
       const withEnv = await sandbox.exec('echo "$AF_SECRET"', { env: { AF_SECRET: "hunter2" } });
       expect(withEnv.stdout).toBe("hunter2\n");
       expect((await sandbox.exec('echo "[$AF_SECRET]"')).stdout).toBe("[]\n");
-      expect((await sandbox.exec("env | grep -c HOME || true")).stdout.trim()).not.toBe("");
+      expect((await sandbox.exec('test -n "$HOME"')).exitCode).toBe(0);
     });
 
-    it("does not inherit host environment", async () => {
-      process.env.AF_HOST_ONLY = "leak";
+    it("does not inherit host environment", async ({ onTestFinished }) => {
+      vi.stubEnv("AF_HOST_ONLY", "leak");
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
       const result = await sandbox.exec('echo "[$AF_HOST_ONLY]"');
-      delete process.env.AF_HOST_ONLY;
       expect(result.stdout).toBe("[]\n");
     });
 
@@ -78,15 +80,21 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
 
     it("times out and kills the process tree", async () => {
       const started = Date.now();
-      const result = await sandbox.exec("(sleep 300 &) ; echo started; sleep 300", {
-        timeoutMs: 1500,
-      });
+      const result = await sandbox.exec(
+        "(sleep 300 & echo $! > child.pid); echo started; sleep 300",
+        {
+          timeoutMs: 1500,
+        },
+      );
       expect(result.timedOut).toBe(true);
       expect(result.exitCode).toBe(124);
       expect(result.stdout).toContain("started");
       expect(Date.now() - started).toBeLessThan(20_000);
-      const left = await sandbox.exec("ps -eo args | grep -c '^sleep 300'");
-      expect(left.stdout.trim()).toBe("0");
+      // Only look for the child this test started. Other suites can share the host.
+      const left = await sandbox.exec('ps -p "$(cat child.pid)" -o stat=');
+      expect(left.stderr).toBe("");
+      // A zombie has exited and is waiting to be reaped by the container's init.
+      expect(left.stdout.trim()).toMatch(/^$|^Z/);
     });
 
     it("stops a command when the signal aborts", async () => {
@@ -119,8 +127,9 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
       const bytes = new Uint8Array(randomBytes(200_000));
       await sandbox.writeFile("deep/er/blob.bin", bytes);
       expect(Buffer.from(await sandbox.readFile("deep/er/blob.bin"))).toEqual(Buffer.from(bytes));
-      await sandbox.writeFile("/tmp/abs/text.txt", "héllo");
-      expect(Buffer.from(await sandbox.readFile("/tmp/abs/text.txt")).toString()).toBe("héllo");
+      const absolute = `${sandbox.workdir}/abs/text.txt`;
+      await sandbox.writeFile(absolute, "héllo");
+      expect(Buffer.from(await sandbox.readFile("abs/text.txt")).toString()).toBe("héllo");
     });
 
     it("throws a clear error for a missing file", async () => {
@@ -129,15 +138,22 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
       );
     });
 
-    it("clones a small public repo", async () => {
+    it("clones the repository from a git bundle without remote access", async () => {
       const result = await sandbox.exec(
-        "git clone --quiet --depth 1 https://gitlab.com/gitlab-examples/docker.git clone-target && ls clone-target",
-        { timeoutMs: 120_000, env: { GIT_TERMINAL_PROMPT: "0" } },
+        `
+        set -e
+        git init -q -b main source
+        echo fixture > source/README
+        git -C source add README
+        git -C source -c user.name=Fixture -c user.email=fixture@example.test commit -qm initial
+        git -C source bundle create ../repo.bundle --all
+        git clone -q repo.bundle clone-target
+        cat clone-target/README
+      `,
+        { env: { GIT_CONFIG_GLOBAL: "/dev/null" } },
       );
-      expect(result.stderr).toBe("");
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain("README");
-    }, 150_000);
+      expect(result).toMatchObject({ exitCode: 0, stdout: "fixture\n" });
+    });
 
     it(
       "destroy is idempotent",
@@ -153,11 +169,20 @@ export function describeSandboxContract(name: string, options: SandboxContractOp
     it(
       "cleanup removes old sandboxes and leaves young ones",
       async () => {
-        const extra = await provider.create({ labels });
-        expect(await provider.cleanup(60 * 60_000, onlyThisSuite)).toBe(0);
-        expect((await extra.exec("echo alive")).stdout).toBe("alive\n");
-        // The suite's own sandbox is swept too, so this runs last.
-        expect(await provider.cleanup(0, onlyThisSuite)).toBe(2);
+        // A local runtime can also host real tasks or another test run. Only this
+        // fixture is eligible for age-based cleanup, even with a zero threshold.
+        const suite = randomUUID();
+        const extra = await provider.create({ labels: { suite } });
+        const cleanup = (age: number) =>
+          provider.cleanup(age, (labels) => (labels.suite === suite ? undefined : false));
+        try {
+          expect(await cleanup(60 * 60_000)).toBe(0);
+          expect((await extra.exec("echo alive")).stdout).toBe("alive\n");
+          expect(await cleanup(0)).toBe(1);
+          expect((await sandbox.exec("echo kept")).stdout).toBe("kept\n");
+        } finally {
+          await extra.destroy();
+        }
       },
       createTimeoutMs,
     );

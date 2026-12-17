@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { ApiError, type AgentFactoryClient } from "@af/client/browser";
+import type { TaskUpdate } from "@af/core/api-contract";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Route, Routes } from "react-router";
+import { expect, it, vi } from "vitest";
+import { AppShell } from "../src/components/app-shell";
+import { readNotifyPref } from "../src/lib/notify";
+import { TasksPage } from "../src/pages/tasks";
+import { renderPage } from "./render";
+import { taskDetail } from "./task-detail";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks") {
+  return renderPage(
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route path="tasks" element={<TasksPage />} />
+        <Route path="tasks/:id" element={<h1>Selected task</h1>} />
+      </Route>
+    </Routes>,
+    {
+      path: "*",
+      route,
+      session: { suggestionsAvailable: false },
+      client: {
+        async *streamTaskUpdates() {
+          yield { kind: "sync" };
+        },
+        listTasks: async () => ({ tasks: [] }),
+        catalog: async () => ({ tlas: [] }),
+        gitlabStatus: async () => {
+          throw new ApiError(404, "not_found", "Unavailable");
+        },
+        ...client,
+      },
+    },
+  );
+}
+
+it("waits for sync, applies a live request for input and reconciles deleted tasks after reconnect", async () => {
+  const task = taskDetail({ status: "running", finishedAt: null });
+  const listTasks = vi
+    .fn<AgentFactoryClient["listTasks"]>()
+    .mockResolvedValueOnce({ tasks: [task] })
+    .mockResolvedValue({ tasks: [] });
+  const ready = deferred<void>();
+  const update = deferred<TaskUpdate>();
+  const reconnect = deferred<void>();
+  const closed = vi.fn();
+  const page = dashboard({
+    listTasks,
+    async *streamTaskUpdates(signal) {
+      signal?.addEventListener("abort", closed);
+      await ready.promise;
+      yield { kind: "sync" };
+      yield await update.promise;
+      await reconnect.promise;
+      yield { kind: "sync" };
+    },
+  });
+  expect(listTasks).not.toHaveBeenCalled();
+  ready.resolve();
+  await screen.findByRole("link", { name: task.title });
+  expect(document.title).not.toContain("(1)");
+  update.resolve({ kind: "upsert", task: { ...task, status: "awaiting_input" } });
+  await screen.findByText("Waiting for your answer");
+  expect(document.title).toContain("(1)");
+  expect(listTasks).toHaveBeenCalledOnce();
+  reconnect.resolve();
+  await screen.findByText("No tasks yet");
+  expect(document.title).not.toContain("(1)");
+  expect(listTasks).toHaveBeenCalledTimes(2);
+  page.unmount();
+  expect(closed).toHaveBeenCalledOnce();
+});
+
+it("searches past a full page with no matches and uses the last task as the cursor", async () => {
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private readonly visible: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe() {
+        this.visible([{ isIntersecting: true }]);
+      }
+      disconnect = disconnect;
+    },
+  );
+  const tasks = Array.from({ length: 50 }, (_, i) =>
+    taskDetail({ id: String(i), createdAt: new Date((50 - i) * 1000).toISOString() }),
+  );
+  const url = "https://gitlab.example/team/repo/-/merge_requests/new";
+  const older = taskDetail({
+    title: "Historical export",
+    result: {
+      kind: "branch",
+      branch: "feature/export",
+      commit: "abc",
+      url,
+    },
+  });
+  const listTasks = vi
+    .fn<AgentFactoryClient["listTasks"]>()
+    .mockResolvedValueOnce({ tasks })
+    .mockResolvedValue({ tasks: [older] });
+  dashboard({ listTasks }, "/tasks?q=historical");
+  await screen.findByRole("link", { name: older.title });
+  expect(screen.getByRole("link", { name: "feature/export" }).getAttribute("href")).toBe(url);
+  expect(listTasks).toHaveBeenLastCalledWith({
+    scope: "mine",
+    limit: 50,
+    includeActivity: true,
+    before: tasks.at(-1)!.createdAt,
+  });
+  expect(disconnect).toHaveBeenCalled();
+});
+
+it("requests browser notification permission only when enabled and delivers a background update once", async () => {
+  const user = userEvent.setup();
+  const sent = vi.fn();
+  const permission = vi.fn().mockResolvedValue("granted");
+  class Notification {
+    static permission = "default";
+    static requestPermission = permission;
+    constructor(title: string, options: NotificationOptions) {
+      sent(title, options);
+    }
+  }
+  vi.stubGlobal("Notification", Notification);
+  const task = taskDetail({ status: "running", finishedAt: null });
+  const update = deferred<TaskUpdate>();
+  dashboard({
+    listTasks: async () => ({ tasks: [task] }),
+    async *streamTaskUpdates() {
+      yield { kind: "sync" };
+      const event = await update.promise;
+      yield event;
+      yield event;
+    },
+  });
+  await screen.findByRole("link", { name: task.title });
+  const menu = async () => {
+    await user.click(screen.getByRole("button", { name: "Account" }));
+    const item = screen.getByRole("menuitem", { name: /Notifications/ });
+    item.focus();
+    await user.keyboard("{ArrowRight}");
+  };
+  await menu();
+  expect(permission).not.toHaveBeenCalled();
+  (await screen.findByRole("menuitem", { name: "Turn on" })).focus();
+  await user.keyboard("{Enter}");
+  expect(permission).toHaveBeenCalledOnce();
+  await waitFor(() => expect(readNotifyPref()).toBe(true));
+  Notification.permission = "granted";
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  update.resolve({ kind: "upsert", task: { ...task, status: "completed" } });
+  await waitFor(() =>
+    expect(sent).toHaveBeenCalledExactlyOnceWith("A task is done", {
+      body: task.title,
+      tag: "agent-factory.task.task-id",
+    }),
+  );
+  focus.mockRestore();
+  await menu();
+  (await screen.findByRole("menuitem", { name: "Turn off" })).focus();
+  await user.keyboard("{Enter}");
+  expect(readNotifyPref()).toBe(false);
+});

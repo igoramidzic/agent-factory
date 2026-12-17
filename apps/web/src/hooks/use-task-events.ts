@@ -58,7 +58,9 @@ export function useTaskEvents(taskId: string): TaskEvents {
         }
       } catch (error) {
         if (abort.signal.aborted || isAbortError(error)) return;
-        setState((current) => ({ ...current, loading: false, error: errorMessage(error) }));
+        // Publish any buffered events with the error. A pending frame would clear it.
+        if (frame !== 0) cancelAnimationFrame(frame);
+        setState({ taskId, events, activity, loading: false, error: errorMessage(error) });
       }
     })();
 

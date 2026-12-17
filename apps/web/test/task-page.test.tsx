@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
+import { disagreement, pendingInput, taskDetail } from "./task-detail";
 
 vi.mock("../src/lib/session", () => ({
   API_BASE_URL: "",
@@ -12,28 +13,7 @@ vi.mock("../src/lib/session", () => ({
 
 function render(overrides: Partial<TaskDetailDto>) {
   const query = new QueryClient();
-  query.setQueryData(["tasks", "detail", "task-id"], {
-    id: "task-id",
-    title: "Update docs",
-    prompt: "Update docs",
-    requester: null,
-    mine: true,
-    status: "cancelled",
-    phase: "implement",
-    tla: null,
-    repo: null,
-    repoSlug: null,
-    result: null,
-    error: null,
-    reviewRounds: 0,
-    turns: 1,
-    createdAt: "2026-12-01",
-    updatedAt: "2026-12-01",
-    startedAt: "2026-12-01",
-    finishedAt: "2026-12-01",
-    pendingInput: null,
-    ...overrides,
-  } satisfies TaskDetailDto);
+  query.setQueryData(["tasks", "detail", "task-id"], taskDetail(overrides));
   return renderToStaticMarkup(
     <QueryClientProvider client={query}>
       <MemoryRouter initialEntries={["/tasks/task-id"]}>
@@ -85,32 +65,6 @@ it.each(["running", "queued", "completed", "failed"] as const)(
     expect(html).toMatch(/<button[^>]*type="submit"[^>]* disabled=/);
   },
 );
-
-const disagreement = {
-  findingId: "R1-F1",
-  title: "Should shipping be free?",
-  decisionPrompt: {
-    question: "Should shipping be free?",
-    accept: "No, because the promotion excludes $50 orders.",
-    fix: "Yes, because checkout includes $50 orders.",
-  },
-  location: "shipping.js:1",
-  reviewerPosition: "The ad and checkout disagree on the minimum.\n\nLatest: Include $50 orders.",
-  authorPosition: "The promotion excludes $50 orders.",
-};
-const pendingInput = {
-  id: "input",
-  kind: "escalation",
-  status: "pending",
-  createdAt: "2026-12-01",
-  question: "Decide everything",
-  options: [
-    { id: "fix_all", label: "Fix all" },
-    { id: "accept_all", label: "Accept all" },
-    { id: "abandon", label: "Abandon" },
-  ],
-  details: { disagreements: [disagreement] },
-} satisfies NonNullable<TaskDetailDto["pendingInput"]>;
 
 it("puts a single decision in the sticky chat composer without bulk or pagination controls", () => {
   const html = render({ status: "awaiting_input", pendingInput });

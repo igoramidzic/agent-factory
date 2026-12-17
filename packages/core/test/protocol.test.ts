@@ -3,6 +3,7 @@ import { reviewDecisionPrompt } from "../src/domain";
 import { formatFinding } from "../src/review/prompts";
 import { describe, expect, it } from "vitest";
 import {
+  authorSubmissionSchema,
   applyAuthorResponses,
   applyReview,
   assess,
@@ -364,5 +365,50 @@ describe("review protocol", () => {
       );
       expect(ledger.map((f) => f.status)).toEqual(["resolved", "fix_ordered"]);
     });
+  });
+});
+
+describe("agent submissions", () => {
+  const work = {
+    title: "fix expired login",
+    summary: "Recover expired sessions",
+    testing: "Ran the sign-in suite",
+    responses: [],
+  };
+
+  it("accepts earlier work without inferring decisions or resolved threads", () => {
+    expect(authorSubmissionSchema.parse(work)).toMatchObject({
+      type: "chore",
+      scope: null,
+      decisions: [],
+      questions: [],
+      thread_replies: [],
+    });
+  });
+
+  it("requires explicit testing evidence and a resolution for each thread reply", () => {
+    expect(authorSubmissionSchema.safeParse({ ...work, testing: undefined }).success).toBe(false);
+    const reply = { thread: "T1", reply: "Still investigating" };
+    expect(authorSubmissionSchema.safeParse({ ...work, thread_replies: [reply] }).success).toBe(
+      false,
+    );
+    const replies = [{ ...reply, done: false }];
+    expect(
+      authorSubmissionSchema.parse({ ...work, thread_replies: replies }).thread_replies,
+    ).toEqual(replies);
+  });
+
+  it("keeps human review as the default even with an approve verdict", () => {
+    const submission = {
+      verdict: "approve",
+      summary: "Looks fine",
+      findings: [],
+      prior_findings: [],
+    };
+    const result = reviewSubmissionSchema.parse(submission);
+    expect(result.approval).toMatchObject({ recommendation: "human_review", risk: "medium" });
+    expect(reviewSubmissionSchema.safeParse({ ...submission, findings: [false] }).success).toBe(
+      false,
+    );
   });
 });

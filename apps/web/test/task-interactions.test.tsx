@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+import { ApiError, type AgentFactoryClient } from "@af/client/browser";
+import type { EventDto, TaskDetailDto } from "@af/core/api-contract";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { TaskPage } from "../src/pages/task";
+import { renderPage } from "./render";
+import { disagreement, pendingInput, taskDetail } from "./task-detail";
+
+const running = taskDetail({ status: "running", finishedAt: null });
+const waiting = { ...running, status: "awaiting_input", pendingInput } satisfies TaskDetailDto;
+
+function openTask(task: TaskDetailDto, client: Partial<AgentFactoryClient> = {}) {
+  vi.stubGlobal("scrollTo", vi.fn());
+  return renderPage(<TaskPage />, {
+    path: "/tasks/:id",
+    route: `/tasks/${task.id}`,
+    client: {
+      getTask: async () => task,
+      listEvents: async () => ({ events: [] }),
+      async *streamEvents() {
+        yield* [];
+      },
+      ...client,
+    },
+  });
+}
+
+it("replays history once, tails from its last event and stops listening on exit", async () => {
+  const message = (seq: number, text: string): EventDto => ({
+    taskId: running.id,
+    seq,
+    type: "agent.message",
+    createdAt: running.createdAt,
+    payload: { role: "author", text },
+  });
+  const first = message(7, "Found the typo.");
+  const streamEvents = vi.fn<AgentFactoryClient["streamEvents"]>(async function* () {
+    yield first;
+    yield message(8, "Fixed it.");
+  });
+  const page = openTask(running, { listEvents: async () => ({ events: [first] }), streamEvents });
+  await screen.findByText("Fixed it.");
+  expect(screen.getAllByText("Found the typo.")).toHaveLength(1);
+  expect(streamEvents).toHaveBeenCalledWith(running.id, expect.objectContaining({ after: 7 }));
+  const signal = streamEvents.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  page.unmount();
+  expect(signal?.aborted).toBe(true);
+});
+
+it("keeps the last event and stream error visible if both arrive in one frame", async () => {
+  openTask(running, {
+    async *streamEvents() {
+      yield {
+        taskId: running.id,
+        seq: 1,
+        type: "task.log",
+        createdAt: running.createdAt,
+        payload: { message: "Cloning repository" },
+      };
+      throw new ApiError(403, "forbidden", "Activity unavailable");
+    },
+  });
+  await screen.findByText("Cloning repository");
+  expect(screen.getByRole("alert").textContent).toContain("Activity unavailable");
+  expect(screen.getByRole("button", { name: "Cancel task" })).toBeDefined();
+});
+
+it("explains a missing task without exposing the API error", async () => {
+  openTask(running, {
+    getTask: async () => {
+      throw new ApiError(404, "not_found", "internal message");
+    },
+  });
+  expect(screen.getByText("Loading task…")).toBeDefined();
+  expect((await screen.findByRole("alert")).textContent).toBe("This task doesn't exist.");
+  expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("/tasks");
+});
+
+it("cancels work and can restart it with the default instructions", async () => {
+  const user = userEvent.setup();
+  const cancel = vi.fn().mockResolvedValue(taskDetail());
+  const sendMessage = vi.fn().mockResolvedValue(running);
+  openTask(running, { cancel, sendMessage });
+  await user.click(await screen.findByRole("button", { name: "Cancel task" }));
+  await user.click(await screen.findByRole("button", { name: "Resume task" }));
+  await screen.findByRole("button", { name: "Cancel task" });
+  expect(cancel).toHaveBeenCalledWith(running.id);
+  expect(sendMessage).toHaveBeenCalledWith(running.id, { text: "Continue where you left off." });
+});
+
+it("keeps a draft when another tab cancels, dismisses the stale conflict and clears it only after retry", async () => {
+  const user = userEvent.setup();
+  const getTask = vi.fn().mockResolvedValueOnce(running).mockResolvedValue(taskDetail());
+  const sendMessage = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(409, "conflict", "Cancelled elsewhere"))
+    .mockResolvedValue(running);
+  openTask(running, { getTask, sendMessage });
+  const field = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(field, "Add tests{Shift>}{Enter}{/Shift}too{Enter}");
+  const retry = await screen.findByRole("button", { name: "Send and resume" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(field).toHaveProperty("value", "Add tests\ntoo");
+  await user.click(retry);
+  await waitFor(() => expect(field).toHaveProperty("value", ""));
+  expect(sendMessage).toHaveBeenCalledTimes(2);
+  expect(sendMessage).toHaveBeenLastCalledWith(running.id, { text: "Add tests\ntoo" });
+});
+
+it("only lets the requester decide, even by keyboard shortcut", async () => {
+  const user = userEvent.setup();
+  const reply = vi.fn();
+  openTask({ ...waiting, mine: false, requester: { displayName: "Jo" } }, { reply });
+  await screen.findByText("Waiting for Jo's answer");
+  await user.keyboard("1{Enter}");
+  expect(reply).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel task" })).toBeNull();
+});
+
+it("allows revising a decision before submitting the complete set in finding order", async () => {
+  const user = userEvent.setup();
+  const reply = vi.fn().mockResolvedValue(running);
+  const second = {
+    findingId: "R1-F2",
+    decisionPrompt: {
+      question: "Allow coupons?",
+      accept: "Yes, keep coupons.",
+      fix: "No, remove coupons.",
+    },
+  };
+  openTask(
+    {
+      ...waiting,
+      pendingInput: { ...pendingInput, details: { disagreements: [disagreement, second] } },
+    },
+    { reply },
+  );
+  const first = within(await screen.findByRole("region", { name: disagreement.title }));
+  expect(document.activeElement).toBe(first.getByRole("button", { name: /Yes, because/ }));
+  await user.keyboard("2");
+  expect(screen.getByText("2 of 2")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "Previous question" }));
+  expect(first.getByRole("button", { pressed: true }).textContent).toContain("No, because");
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.activeElement).toBe(first.getByRole("textbox"));
+  await user.keyboard("Ship 12 orders");
+  expect(screen.getByRole("button", { name: "Next question" })).toHaveProperty("disabled", true);
+  await user.keyboard("{Enter}");
+  expect(reply).not.toHaveBeenCalled();
+  await user.keyboard("1");
+  await screen.findByRole("textbox", { name: "Message the agents" });
+  expect(reply).toHaveBeenCalledExactlyOnceWith(running.id, {
+    inputId: pendingInput.id,
+    decisions: [
+      { findingId: "R1-F1", decision: "fix", note: "Ship 12 orders" },
+      { findingId: "R1-F2", decision: "accept" },
+    ],
+  });
+});
+
+it("surfaces a rejected choice and lets the owner retry with a written reply", async () => {
+  const user = userEvent.setup();
+  const reply = vi.fn().mockRejectedValueOnce(new Error("Try again")).mockResolvedValue(running);
+  openTask(
+    {
+      ...waiting,
+      pendingInput: {
+        ...pendingInput,
+        kind: "repo_confirmation",
+        question: "Which project?",
+        options: [{ id: "docs", label: "Documentation" }],
+      },
+    },
+    { reply },
+  );
+  await user.click(await screen.findByRole("button", { name: "Documentation" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("Try again");
+  expect(reply).toHaveBeenCalledWith(running.id, { inputId: pendingInput.id, choice: "docs" });
+  await user.type(screen.getByRole("textbox"), " website {Enter}");
+  await screen.findByRole("textbox", { name: "Message the agents" });
+  expect(reply).toHaveBeenLastCalledWith(running.id, { inputId: pendingInput.id, text: "website" });
+});
+
+it("keeps remote images and raw HTML inert in the agent's report", async () => {
+  const text = [
+    "# Review",
+    "",
+    "![evidence](https://example.org/private.png)",
+    "",
+    '<img src="https://example.org/tracker.png">',
+    "",
+    "| Check | Result |",
+    "| --- | --- |",
+    "| Tests | Passed |",
+    "",
+    "> [Build log](https://example.org/build)",
+  ].join("\n");
+  openTask(running, {
+    listEvents: async () => ({
+      events: [
+        {
+          taskId: running.id,
+          createdAt: running.createdAt,
+          seq: 1,
+          type: "agent.message",
+          payload: { role: "reviewer", text },
+        },
+      ],
+    }),
+  });
+  const report = within(await screen.findByRole("list", { name: "Activity" }));
+  expect(report.queryByRole("img", { hidden: true })).toBeNull();
+  expect(report.getByRole("link", { name: "evidence" }).getAttribute("href")).toBe(
+    "https://example.org/private.png",
+  );
+  expect(report.getByRole("link", { name: "Build log" }).getAttribute("rel")).toContain(
+    "noreferrer",
+  );
+  expect(report.getByRole("cell", { name: "Passed" })).toBeDefined();
+  expect(report.getByRole("heading", { level: 3, name: "Review" })).toBeDefined();
+});
+
+it("shows existing check failures and their output on demand without repeating the task error", async () => {
+  const user = userEvent.setup();
+  const event = { taskId: running.id, createdAt: running.createdAt };
+  const error = "Verification stopped";
+  openTask(taskDetail({ status: "failed", error }), {
+    listEvents: async () => ({
+      events: [
+        { ...event, seq: 1, type: "step.started", payload: { step: "verify" } },
+        {
+          ...event,
+          seq: 2,
+          type: "verify.result",
+          payload: {
+            command: "pnpm lint",
+            passed: false,
+            failedOnBase: true,
+            output: "Unused import",
+          },
+        },
+        { ...event, seq: 3, type: "task.failed", payload: { error } },
+      ],
+    }),
+  });
+  await user.click(await screen.findByRole("button", { name: /1 check.*1 failed/ }));
+  const check = screen.getByRole("button", { name: /pnpm lint.*fails on base too/ });
+  expect(screen.queryByText("Unused import")).toBeNull();
+  await user.click(check);
+  expect(screen.getByText("Unused import")).toBeDefined();
+  expect(screen.getAllByText(error)).toHaveLength(1);
+});
+
+it("copies the published branch separately from the task ID", async () => {
+  const user = userEvent.setup();
+  const result = {
+    kind: "branch",
+    branch: "docs/follow-up",
+    commit: "1234567890abcdef",
+    url: null,
+  } as const;
+  openTask(taskDetail({ status: "completed", result }), {
+    listRunners: async () => {
+      throw new ApiError(404, "not_found", "No runners");
+    },
+    listSandboxes: async () => ({ runtime: "podman", sandboxes: [] }),
+  });
+  await user.click(await screen.findByRole("button", { name: "Copy branch" }));
+  expect(await navigator.clipboard.readText()).toBe(result.branch);
+  await user.click(screen.getByRole("button", { name: "Task details" }));
+  await user.click(screen.getByRole("button", { name: "Copy task ID" }));
+  expect(await navigator.clipboard.readText()).toBe(running.id);
+});
+
+it("only sends the workspace deadline once the owner is viewing a nearly expired task", async () => {
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const warmExpiresAt = new Date(now + 30_000).toISOString();
+  const extendWorkspace = vi.fn().mockResolvedValue(taskDetail());
+  const task = taskDetail({ status: "completed", warmExpiresAt, canExtendWorkspace: true });
+  openTask(task, { extendWorkspace });
+  await screen.findByRole("button", { name: "Task details" });
+  const check = () => document.dispatchEvent(new Event("visibilitychange"));
+  visibility.mockReturnValue("visible");
+  check();
+  expect(extendWorkspace).not.toHaveBeenCalled();
+  clock.mockReturnValue(now + 20_000);
+  visibility.mockReturnValue("hidden");
+  check();
+  expect(extendWorkspace).not.toHaveBeenCalled();
+  visibility.mockReturnValue("visible");
+  check();
+  check();
+  expect(extendWorkspace).toHaveBeenCalledExactlyOnceWith(task.id, warmExpiresAt);
+});
+
+it("never extends someone else’s workspace even on a stale grant", async () => {
+  const warmExpiresAt = new Date(Date.now() + 10_000).toISOString();
+  const extendWorkspace = vi.fn().mockResolvedValue(taskDetail());
+  openTask(taskDetail({ mine: false, warmExpiresAt, canExtendWorkspace: true }), {
+    extendWorkspace,
+  });
+  await screen.findByRole("button", { name: "Task details" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(extendWorkspace).not.toHaveBeenCalled();
+});

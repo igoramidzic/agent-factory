@@ -2,17 +2,47 @@ import { describe, expect, it } from "vitest";
 import {
   defaultContext,
   formatAge,
+  renderCatalog,
   renderEvent,
+  renderOutcome,
   renderQuestion,
   renderTaskDetail,
   renderTaskList,
   truncate,
 } from "../src/render";
+import { colorStyle } from "../src/style";
 import { ev, escalation, makeTask, repoQuestion } from "./fixtures";
 
 const ctx = { ...defaultContext, width: 80 };
 
 describe("renderEvent", () => {
+  it("shows a repository choice and resumption in the task history", () => {
+    const history = [
+      ev(1, "input.requested", { question: repoQuestion.question }),
+      ev(2, "input.answered", { answer: "PAY/ledger-api" }),
+      ev(3, "task.status", { status: "running", phase: "resolve" }),
+      ev(4, "repo.resolved", { tla: "PAY", repo: "ledger-api", slug: "acme/ledger-api" }),
+    ];
+    expect(history.flatMap((event) => renderEvent(event, ctx))).toEqual([
+      "? Waiting for your input - Which repo did you mean?",
+      "Answered: PAY/ledger-api",
+      "status: running / resolve",
+      "Repo: PAY/ledger-api",
+    ]);
+  });
+
+  it("distinguishes a new push from a follow-up and offers a review link only when available", () => {
+    const branch = "af/update";
+    const url = "https://git.example.test/compare/af/update";
+    expect(renderEvent(ev(1, "branch.pushed", { branch, url }))).toEqual([
+      "Branch pushed: af/update",
+      `   open a merge request: ${url}`,
+    ]);
+    expect(renderEvent(ev(2, "branch.pushed", { branch, updated: true }))).toEqual([
+      "Branch updated: af/update",
+    ]);
+  });
+
   it("renders steps", () => {
     expect(renderEvent(ev(1, "step.started", { step: "implement" }), ctx)).toEqual([
       "-> writing the change",
@@ -67,6 +97,27 @@ describe("renderEvent", () => {
   it("renders tool calls compactly", () => {
     expect(renderEvent(ev(1, "agent.tool", { tool: "bash", command: "pnpm test" }), ctx)).toEqual([
       "   bash pnpm test",
+    ]);
+  });
+
+  it.each([
+    [{ timedOut: true, exitCode: 124 }, "timed out"],
+    [{ isError: true }, "error"],
+    [{ durationMs: 12 }, "ok in 12ms"],
+  ] as const)("explains a tool result without a usable exit code (%s)", (result, status) => {
+    const event = ev(1, "agent.tool", { phase: "finished", ...result });
+    expect(renderEvent(event)[0]?.trim()).toBe(`-> ${status}`);
+  });
+
+  it("handles partial sandbox reports without inventing CPU or memory usage", () => {
+    const sample = (fields: Record<string, unknown>) =>
+      ev(1, "task.log", { kind: "sandbox.stats", ...fields });
+    expect(renderEvent(sample({ memUsedMb: 100, message: "Waiting for stats" }))).toEqual([
+      "Waiting for stats",
+    ]);
+    const memory = sample({ memUsedMb: 950, memTotalMb: 1024, top: [null] });
+    expect(renderEvent(memory, { ...ctx, style: colorStyle })).toEqual([
+      colorStyle.red("      sandbox: cpu ? | mem 0.9/1.0 GB"),
     ]);
   });
 
@@ -166,6 +217,32 @@ describe("renderEvent", () => {
     expect(renderEvent(ev(2, "review.round", {}), ctx)).toEqual(["Review round ?"]);
   });
 
+  it("keeps known findings ahead of incomplete ones in advisory reviews", () => {
+    const event = ev(1, "review.round", {
+      verdict: "approve",
+      advisory: true,
+      findings: [null, { file: "a.ts" }, { severity: "nit", title: "Typo" }],
+    });
+    expect(renderEvent(event)).toEqual([
+      "Review round ? approve (advisory)",
+      "   [nit] Typo",
+      "   [?] (untitled) (a.ts)",
+    ]);
+  });
+
+  it("preserves useful partial updates when replaying older event payloads", () => {
+    expect(renderEvent(ev(1, "verify.result", { command: "tests", passed: false }))).toEqual([
+      "FAIL tests",
+    ]);
+    expect(renderEvent(ev(2, "step.finished", { name: "lint", outcome: "failed" }))).toEqual([
+      "!! lint (failed)",
+    ]);
+    expect(renderEvent(ev(3, "task.failed"))).toEqual(["Failed"]);
+    expect(renderEvent(ev(4, "task.cancelled", { reason: "by user" }))).toEqual([
+      "Cancelled: by user",
+    ]);
+  });
+
   it("prefixes a timestamp when asked", () => {
     const [line] = renderEvent(ev(1, "task.created"), { ...ctx, time: true });
     expect(line).toMatch(/^\d\d:\d\d:\d\d Task created$/);
@@ -176,9 +253,62 @@ describe("tasks", () => {
   const now = new Date("2026-01-01T12:10:00.000Z");
 
   it("formats ages", () => {
+    expect(formatAge("not a date", now)).toBe("?");
+    expect(formatAge("2026-01-01T12:11:00.000Z", now)).toBe("0s");
     expect(formatAge("2026-01-01T12:09:30.000Z", now)).toBe("30s");
     expect(formatAge("2026-01-01T11:00:00.000Z", now)).toBe("1h");
     expect(formatAge("2025-12-28T12:10:00.000Z", now)).toBe("4d");
+  });
+
+  it("preserves full ids and partial targets in task listings", () => {
+    const tasks = [
+      makeTask({ status: "queued", repo: null, tla: null }),
+      makeTask({ status: "cancelled", repo: null }),
+      makeTask({ status: "failed", tla: null }),
+      makeTask({ status: "completed" }),
+    ];
+    const lines = renderTaskList(tasks, { ...ctx, idLength: 36 }, now);
+    expect(lines.map((line) => line.split(/\s+/).slice(0, 4))).toEqual([
+      [tasks[0]!.id, "queued", "implement", "-"],
+      [tasks[1]!.id, "cancelled", "implement", "PAY"],
+      [tasks[2]!.id, "failed", "implement", "ledger-api"],
+      [tasks[3]!.id, "completed", "implement", "PAY/ledger-api"],
+    ]);
+  });
+
+  it("shows the commit and review URL in both task detail and the final outcome", () => {
+    const task = makeTask({
+      status: "completed",
+      result: {
+        kind: "branch",
+        branch: "af/update",
+        commit: "1234567890abcdef",
+        url: "https://git.example.test/compare/af/update",
+      },
+    });
+    const branch = [
+      "branch:   af/update @ 1234567890ab",
+      "          open a merge request: https://git.example.test/compare/af/update",
+    ];
+    expect(renderOutcome(task)).toEqual(["Task completed.", ...branch]);
+    expect(renderTaskDetail(task).slice(-2)).toEqual(branch);
+  });
+
+  it("reports why a task ended without a push", () => {
+    const patch = makeTask({
+      status: "completed",
+      result: { kind: "patch", reason: "read-only" },
+    });
+    expect(renderOutcome(patch)).toContain("result:   patch only (read-only)");
+    const unchanged = makeTask({
+      status: "completed",
+      result: { kind: "no_changes", reason: "already fixed" },
+    });
+    expect(renderOutcome(unchanged)).toContain("result:   no changes (already fixed)");
+    const failed = makeTask({ status: "failed", error: "lease lost" });
+    expect(renderOutcome(failed)).toEqual(["Task failed.", "error:    lease lost"]);
+    expect(renderTaskDetail(failed)).toContain("error:    lease lost");
+    expect(renderOutcome(makeTask({ status: "cancelled" }))).toEqual(["Task cancelled."]);
   });
 
   it("lists tasks with short id, flagging those awaiting input", () => {
@@ -258,5 +388,33 @@ describe("tasks", () => {
   it("truncates safely", () => {
     expect(truncate("abcdef", 4)).toBe("abc…");
     expect(truncate("abc", 4)).toBe("abc");
+  });
+});
+
+describe("renderCatalog", () => {
+  it("distinguishes no access from an empty team and includes usable aliases", () => {
+    expect(renderCatalog({ tlas: [] })).toEqual(["No repositories available to you."]);
+    const lines = renderCatalog({
+      tlas: [
+        { key: "OPS", name: "Operations", description: "", repos: [] },
+        {
+          key: "PAY",
+          name: "Payments",
+          description: "Team\nA",
+          repos: [
+            { name: "api", slug: "org/api", aliases: ["v1", "v2"], description: "Billing" },
+            { name: "ui", slug: "org/ui", aliases: [], description: "" },
+          ],
+        },
+      ],
+    });
+    expect(lines).toEqual([
+      "OPS  Operations",
+      "  (no repos)",
+      "",
+      "PAY  Payments - Team A",
+      "  api (aka v1, v2) - Billing",
+      "  ui",
+    ]);
   });
 });

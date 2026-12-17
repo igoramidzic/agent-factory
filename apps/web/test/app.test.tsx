@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it, vi } from "vitest";
+import { readToken, writeToken } from "../src/lib/session";
+import "./dom";
+
+it("recovers from an expired session, exchanges and verifies a token, then revokes it on logout", async () => {
+  const user = userEvent.setup();
+  const identity = {
+    id: "me",
+    email: "pat@example.com",
+    displayName: "Pat Doe",
+    isAdmin: false,
+    onboardingCompleted: true,
+  };
+  const fetchApi = vi.fn<typeof fetch>(async (url, options) => {
+    switch ((url instanceof Request ? url.url : url.toString()).split("?")[0]) {
+      case "/v1/auth/gitlab":
+        return Response.json({ token: "af_verified", login: "pat", user: identity });
+      case "/v1/me":
+        return new Headers(options?.headers).get("authorization") === "Bearer af_verified"
+          ? Response.json({ user: identity, suggestionsAvailable: false })
+          : new Response(null, { status: 401 });
+      case "/v1/tasks/stream":
+        return new Response('data: {"kind":"sync"}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        });
+      case "/v1/tasks":
+        return Response.json({ tasks: [] });
+      case "/v1/catalog":
+        return Response.json({ tlas: [] });
+      case "/v1/auth/logout":
+        return Response.json({ ok: true });
+      default:
+        return new Response(null, { status: 404 });
+    }
+  });
+  vi.stubGlobal("fetch", fetchApi);
+  writeToken("af_expired");
+  const { App } = await import("../src/App");
+  render(<App />);
+  await screen.findByText("Your sign-in has ended. Sign in again.");
+  expect(readToken()).toBeNull();
+
+  const token = await screen.findByLabelText("API token");
+  await user.type(token, "af_invalid{Enter}");
+  await screen.findByText("The API does not accept that token.");
+  expect(readToken()).toBeNull();
+  await user.clear(token);
+  await user.type(token, " gitlab-access {Enter}");
+  const account = await screen.findByRole("button", { name: "Account" });
+  expect(fetchApi).toHaveBeenCalledWith(
+    "/v1/auth/gitlab",
+    expect.objectContaining({
+      body: JSON.stringify({ token: "gitlab-access" }),
+    }),
+  );
+  expect(readToken()).toBe("af_verified");
+
+  await user.click(account);
+  await screen.findByText(identity.email);
+  await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+  await screen.findByLabelText("API token");
+  const logout = fetchApi.mock.calls.find(([url]) => url === "/v1/auth/logout")?.[1];
+  expect(logout).toMatchObject({
+    method: "POST",
+    headers: { authorization: "Bearer af_verified" },
+  });
+  expect(readToken()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Account" })).toBeNull();
+});
+
+it("continues in memory when the browser refuses token storage", () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("private");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("private");
+  });
+  expect(() => writeToken("af_secret")).not.toThrow();
+  expect(readToken()).toBeNull();
+});

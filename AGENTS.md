@@ -24,7 +24,9 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 
 ## Verification
 
+- Start from the requested behavior. For a bug, reproduce it with a failing test before fixing it. Assert observable results and cover the important failure path. See the [testing guide](docs/testing.md).
 - Add regression tests beside the relevant Vitest tests. Run a focused file with `pnpm test packages/core/test/pipeline.test.ts` or a workspace with `pnpm --filter @af/core test`. Substitute the affected path or package.
 - Run `pnpm check` for code changes. It checks formatting, lint, types and tests. Run `pnpm build` separately when changing bundled outputs. For Markdown alone, use `pnpm exec prettier --check <changed-files>`.
 - Database suites need `TEST_DATABASE_URL` pointing to a test PostgreSQL server where the role can create and drop databases. Set `REQUIRE_DB_TESTS=1` to catch a missing URL. For real sandbox tests, run `AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test`.
+- Run `pnpm test:coverage` with the test database for the coverage gate. Cover at least 85% of changed executable lines. Investigate gaps before changing assertions, skips, exclusions or thresholds. Never weaken a check just to pass it.
 - Report skipped integration coverage. When committing, follow the Conventional Commits examples in [README.md](README.md#development).

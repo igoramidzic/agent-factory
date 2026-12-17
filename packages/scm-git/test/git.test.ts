@@ -107,6 +107,29 @@ describe("the git adapter", () => {
     expect(await provider.getBranchHead(origin, "trunk")).toBe(next);
   });
 
+  it("recovers when a remote with a broken HEAD gains a conventional default branch", async () => {
+    const provider = scm();
+    await git(origin, "symbolic-ref", "HEAD", "refs/heads/missing");
+    await expect(provider.getRepo(origin)).rejects.toThrow(/defaultBranch/);
+    await git(origin, "branch", "main", "trunk");
+    expect(await provider.getRepo(origin)).toMatchObject({ defaultBranch: "main" });
+  });
+
+  it("refuses a missing follow-up parent before publishing anything", async () => {
+    const provider = scm();
+    const baseSha = await git(origin, "rev-parse", "HEAD");
+    await expect(
+      provider.publishBranch(origin, {
+        branch: "af/update",
+        baseSha,
+        message: "Follow up",
+        parents: ["f".repeat(40)],
+        changes: [],
+      }),
+    ).rejects.toThrow(/not on the remote/);
+    expect(await provider.getBranchHead(origin, "af/update")).toBeNull();
+  });
+
   it("sends the configured push options, and its environment, with a push", async () => {
     await git(origin, "config", "receive.advertisePushOptions", "true");
     const seen = path.join(root, "seen");
@@ -211,8 +234,9 @@ describe("the git adapter", () => {
     expect(await git(origin, "rev-parse", `${second.commitSha}^`)).toBe(first.commitSha);
     expect(await git(origin, "show", "agent-factory/two:a.txt")).toBe("2");
 
-    // The same content with the same parents again is not an error.
-    const repeated = await provider.publishBranch(origin, followUp);
+    // A different message forces a different SHA even in the same second.
+    // Retrying the same tree and parents must still return the published commit.
+    const repeated = await provider.publishBranch(origin, { ...followUp, message: "retry" });
     expect(repeated.commitSha).toBe(second.commitSha);
 
     // Someone else pushes to the branch: the stale follow-up is refused.
@@ -255,6 +279,19 @@ describe("the git adapter", () => {
     await expect(
       provider.publishBranch(origin, { baseSha, branch: "b", message: "m", changes: [] }),
     ).rejects.toThrow(/read-only/);
+  });
+
+  it("returns empty review data and explains unavailable writes on plain git", async () => {
+    const provider = scm();
+    expect(await provider.listOpenPullRequests(origin, 10)).toEqual([]);
+    expect(await provider.getPullRequest(origin, 7)).toBeNull();
+    const reviewers = await provider.requestReviewers(origin, 7, ["ada"]);
+    expect(reviewers.requested).toEqual([]);
+    expect(reviewers.skipped[0]?.login).toBe("ada");
+    expect(reviewers.skipped[0]?.reason).toMatch(/opens no pull or merge requests/);
+    await expect(provider.commentOnPullRequest(origin, 7, "Ready")).rejects.toThrow(
+      /opens no pull or merge requests/,
+    );
   });
 
   it("explains a remote it cannot reach", async () => {

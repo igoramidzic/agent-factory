@@ -12,7 +12,7 @@
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run",
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
     "admin": "tsx src/admin.ts"

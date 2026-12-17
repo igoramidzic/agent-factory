@@ -1,0 +1,60 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: af
+          POSTGRES_PASSWORD: af
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U af"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:static
+      - run: pnpm test:coverage
+        env:
+          TEST_DATABASE_URL: postgres://af:af@127.0.0.1:5432/postgres
+          REQUIRE_DB_TESTS: "1"
+          AF_TEST_SANDBOX_PROCESS: "1"
+          AF_TEST_SANDBOX_RUNTIME: docker
+      - name: Check changed lines
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: pipx run --spec diff-cover==9.7.1 diff-cover coverage/lcov.info --compare-branch="$BASE_SHA" --fail-under=85
+      - run: pnpm build
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 7

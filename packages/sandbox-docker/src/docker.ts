@@ -12,9 +12,16 @@ import type {
 import { defaultSpawn, run } from "./process";
 import type { RunResult, SpawnFn } from "./process";
 
-export type DockerSandboxOptions = {
+type RuntimeOptions = {
   /** Container CLI binary; podman is CLI-compatible for everything used here. */
   runtime?: string;
+  /** Keep independent factories on the same runtime out of each other's sweeps. */
+  factoryId?: string;
+  /** Test seam: replaces child_process.spawn. */
+  spawn?: SpawnFn;
+};
+
+export type DockerSandboxOptions = RuntimeOptions & {
   /** Default image when SandboxSpec.image is not set. */
   image: string;
   network?: string;
@@ -39,8 +46,6 @@ export type DockerSandboxOptions = {
   volumes?: readonly string[];
   /** Per-stream cap kept in memory; the tail is kept. */
   maxOutputBytes?: number;
-  /** Test seam: replaces child_process.spawn. */
-  spawn?: SpawnFn;
 };
 
 export class SandboxRuntimeError extends Error {
@@ -52,6 +57,7 @@ export class SandboxRuntimeError extends Error {
 
 const NAME_PREFIX = "af-sbx-";
 const FACTORY_LABEL = "agent-factory";
+const factoryLabel = ({ factoryId = "1" }: RuntimeOptions) => `${FACTORY_LABEL}=${factoryId}`;
 const CREATED_LABEL = "agent-factory.created-at";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -91,6 +97,7 @@ function describe(result: RunResult): string {
 export function createDockerSandboxProvider(options: DockerSandboxOptions): SandboxProvider {
   const runtime = options.runtime ?? "docker";
   const spawn = options.spawn ?? defaultSpawn;
+  const scope = { runtime, spawn, factoryId: options.factoryId };
   const workdir = posix.resolve("/", options.workdir ?? "/workspace");
   const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
   const volumes = options.volumes ?? [];
@@ -212,7 +219,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       }
       args.push(
         "--label",
-        `${FACTORY_LABEL}=1`,
+        factoryLabel(scope),
         "--label",
         `${CREATED_LABEL}=${Date.now()}`,
         "--init",
@@ -303,12 +310,12 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     },
 
     async list(): Promise<SandboxInfo[]> {
-      return listSandboxes({ runtime, spawn });
+      return listSandboxes(scope);
     },
 
     async remove(id: string): Promise<boolean> {
       // Only what this provider made: never an arbitrary container by name.
-      const known = await listSandboxes({ runtime, spawn, stats: false });
+      const known = await listSandboxes({ ...scope, stats: false });
       const found = known.find((sandbox) => sandbox.id === id);
       if (!found) return false;
       await removeContainer(found.id);
@@ -316,7 +323,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     },
 
     cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
-      return cleanupOrphans({ runtime, olderThanMs, abandoned, spawn });
+      return cleanupOrphans({ ...scope, olderThanMs, abandoned });
     },
   };
 }
@@ -350,11 +357,9 @@ export function parseSizeMb(text: string): number | null {
  * Every container the factory made that still exists, newest first, with live CPU
  * and memory for the running ones when the runtime can report them.
  */
-export async function listSandboxes(options: {
-  runtime?: string;
-  spawn?: SpawnFn;
-  stats?: boolean;
-}): Promise<SandboxInfo[]> {
+export async function listSandboxes(
+  options: RuntimeOptions & { stats?: boolean },
+): Promise<SandboxInfo[]> {
   const runtime = options.runtime ?? "docker";
   const spawn = options.spawn ?? defaultSpawn;
   const listed = await run(spawn, runtime, [
@@ -363,7 +368,7 @@ export async function listSandboxes(options: {
     "-q",
     "--no-trunc",
     "--filter",
-    `label=${FACTORY_LABEL}=1`,
+    `label=${factoryLabel(options)}`,
   ]);
   if (listed.exitCode !== 0) {
     throw new SandboxRuntimeError(`${runtime} ps failed: ${describe(listed)}`);
@@ -439,13 +444,11 @@ export async function listSandboxes(options: {
   return sandboxes;
 }
 
-export type CleanupOrphansOptions = {
-  runtime?: string;
+export type CleanupOrphansOptions = RuntimeOptions & {
   /** Remove factory containers created at least this long ago. */
   olderThanMs: number;
   /** Also remove a younger container when this says its owner is gone. */
   abandoned?: SandboxAbandoned;
-  spawn?: SpawnFn;
   now?: () => number;
 };
 
@@ -475,7 +478,7 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     "-q",
     "--no-trunc",
     "--filter",
-    `label=${FACTORY_LABEL}=1`,
+    `label=${factoryLabel(options)}`,
   ]);
   if (listed.exitCode !== 0) {
     throw new SandboxRuntimeError(`${runtime} ps failed: ${describe(listed)}`);

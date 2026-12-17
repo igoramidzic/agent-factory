@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cleanupOrphans, createDockerSandboxProvider, listSandboxes, parseSizeMb } from "../src";
 import type { ChildLike, SpawnFn } from "../src";
 import { TailBuffer } from "../src/process";
@@ -158,6 +158,14 @@ describe("create", () => {
       /ENOENT/,
     );
   });
+
+  it("surfaces the runtime's startup error without trying to prepare a container", async () => {
+    const { spawn, calls } = harness((_call, child) => child.finish(125, "", "image not found"));
+    await expect(createDockerSandboxProvider({ ...baseOptions, spawn }).create({})).rejects.toThrow(
+      /podman run failed: image not found/,
+    );
+    expect(calls).toHaveLength(1);
+  });
 });
 
 async function newSandbox(
@@ -171,6 +179,7 @@ async function newSandbox(
     spawn: h.spawn,
   }).create({});
   h.calls.length = 0;
+  h.children.length = 0;
   if (script) h.setScript(script);
   return { ...h, sandbox };
 }
@@ -236,9 +245,7 @@ describe("exec", () => {
       // The exec hangs; the kill helper succeeds, and killing it ends the hung exec.
       if (call.args.includes("af-kill")) {
         child.finish(0);
-        children
-          .find((c) => c !== child && c.killed.length === 0 && !c.stdout.writableEnded)
-          ?.finish(137);
+        children[0]?.finish(137);
       } else if (call.args.includes("af-exec")) child.stdout.write("partial");
     });
     const result = await sandbox.exec("sleep 100", { timeoutMs: 20 });
@@ -257,6 +264,26 @@ describe("exec", () => {
     expect(result.timedOut).toBe(false);
     expect(result.exitCode).toBe(130);
     expect(calls).toHaveLength(0);
+  });
+
+  it("ends the client after cancellation even when the in-container kill fails", async () => {
+    const controller = new AbortController();
+    const { sandbox, children, calls } = await newSandbox((call, child) => {
+      if (call.args.includes("af-exec")) {
+        child.stdout.write("working");
+        controller.abort();
+      } else child.emit("error", new Error("runtime unavailable"));
+    });
+    vi.useFakeTimers();
+    try {
+      const result = sandbox.exec("work", { signal: controller.signal, timeoutMs: 100 });
+      await vi.runAllTimersAsync();
+      expect(await result).toMatchObject({ stdout: "working", exitCode: 130, timedOut: false });
+      expect(calls.filter((call) => call.args.includes("af-kill"))).toHaveLength(1);
+      expect(children[0]?.killed).toEqual(["SIGKILL"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -280,6 +307,13 @@ describe("files", () => {
     expect(calls[0]?.args).toContain("/tmp/x/y.bin");
     expect(calls[0]?.args).not.toContain("--env");
   });
+
+  it("reports a failed write with the target and the runtime's reason", async () => {
+    const { sandbox } = await newSandbox((_call, child) => child.finish(1, "", "disk full"));
+    await expect(sandbox.writeFile("patch", "changes")).rejects.toThrow(
+      /Cannot write \/workspace\/patch.*disk full/,
+    );
+  });
 });
 
 describe("destroy", () => {
@@ -300,6 +334,34 @@ describe("destroy", () => {
 });
 
 describe("cleanupOrphans", () => {
+  it("scopes creation, listing, removal and sweeps to the same factory", async () => {
+    const { spawn, calls } = harness();
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn, factoryId: "run-a" });
+    await provider.create({ labels: { "agent-factory": "1" } });
+    expect(calls[0]?.args).toContain("agent-factory=run-a");
+    expect(calls[0]?.args).not.toContain("agent-factory=1");
+    await provider.list?.();
+    expect(await provider.remove?.("outside")).toBe(false);
+    expect(await provider.cleanup(0)).toBe(0);
+    const listings = calls.filter((call) => call.args[0] === "ps");
+    expect(listings).toHaveLength(3);
+    for (const call of listings) expect(call.args).toContain("label=agent-factory=run-a");
+  });
+
+  it("continues sweeping across races and only counts successful removals", async () => {
+    const { spawn, calls } = harness(({ args }, child) => {
+      if (args[0] === "ps") return child.finish(0, "gone\nbusy\nold\n");
+      if (args[0] === "inspect") return child.finish(args.at(-1) === "gone" ? 1 : 0, "{}");
+      child.finish(args.at(-1) === "busy" ? 1 : 0);
+    });
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
+    expect(await provider.cleanup(0)).toBe(1);
+    expect(calls.filter(({ args }) => args[0] === "rm").map(({ args }) => args.at(-1))).toEqual([
+      "busy",
+      "old",
+    ]);
+  });
+
   it("removes only old factory containers", async () => {
     const created: Record<string, string> = {
       old: String(1_000),

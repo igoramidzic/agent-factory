@@ -3,6 +3,7 @@ import { runAgent, authorTools, loadEnv, reviewerTools, submitWork, submitReview
 import { ScriptedModel } from "@af/core/testing";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createProcessSandboxProvider } from "@af/sandbox-process";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,6 +40,7 @@ describe("factory Pi execution", () => {
           ? createProcessSandboxProvider({ root })
           : createDockerSandboxProvider({
               runtime: process.env.AF_TEST_SANDBOX_RUNTIME,
+              factoryId: randomUUID(),
               image: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
               network: "none",
             });

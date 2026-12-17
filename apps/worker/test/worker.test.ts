@@ -1,6 +1,7 @@
-import { CANCEL_REASON, type RunOutcome } from "@af/core";
+import { CANCEL_REASON, type RunOutcome, type RunnerStore } from "@af/core";
+import { InMemoryStore } from "@af/core/testing";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LEASE_LOST_REASON, SHUTDOWN_REASON, Worker, type WorkerOptions } from "../src/worker";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -12,6 +13,59 @@ function aborted(signal: AbortSignal): Promise<unknown> {
     else signal.addEventListener("abort", () => resolve(signal.reason), { once: true });
   });
 }
+
+it("tolerates a missed heartbeat but stops without writing once the last renewed lease expires", async () => {
+  vi.useFakeTimers();
+  const memory = new InMemoryStore();
+  const task = memory.addTask(memory.addUser("owner@example.com"), "work");
+  const offline = new Error("cannot reach store");
+  const store = Object.assign(memory, {
+    onTaskQueued: async () => async () => undefined,
+    recoverExpired: async () => 0,
+    claimNextTask: vi
+      .fn<RunnerStore["claimNextTask"]>()
+      .mockResolvedValueOnce(task)
+      .mockResolvedValue(null),
+    heartbeat: vi
+      .fn<RunnerStore["heartbeat"]>()
+      .mockRejectedValueOnce(offline)
+      .mockResolvedValueOnce({ owned: true, cancelRequested: false })
+      .mockRejectedValue(offline),
+    pollWarmTask: vi.fn<RunnerStore["pollWarmTask"]>().mockResolvedValue("gone"),
+    waitForCancel: async () => false,
+    holdsLease: async () => false,
+  });
+  const reasons: unknown[] = [];
+  const worker = new Worker({
+    store,
+    workerId: "worker",
+    concurrency: 1,
+    heartbeatMs: 100,
+    leaseMs: 350,
+    maxAttempts: 3,
+    log: quiet,
+    async run(_id, signal) {
+      reasons.push(await aborted(signal));
+      return "interrupted";
+    },
+  });
+  try {
+    await worker.start();
+    // The beat at 200ms renewed the lease until 550ms, beyond its original 350ms.
+    await vi.advanceTimersByTimeAsync(500);
+    expect(worker.currentTask).toBe(task.id);
+    expect(reasons).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reasons).toEqual([LEASE_LOST_REASON]);
+    expect(store.pollWarmTask).not.toHaveBeenCalled();
+    expect(worker.activeCount).toBe(0);
+    expect(await store.getTask(task.id)).toEqual(task);
+    expect(store.eventsOf(task.id)).toEqual([]);
+  } finally {
+    await worker.stop();
+    vi.useRealTimers();
+  }
+});
 
 describe.skipIf(!hasTestDatabase)("worker loop", () => {
   let db: TestDatabase;

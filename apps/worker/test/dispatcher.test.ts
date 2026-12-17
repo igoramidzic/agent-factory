@@ -1,8 +1,8 @@
-import type { RunOutcome } from "@af/core";
+import { loadEnv, type RunOutcome } from "@af/core";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Dispatcher, type DispatcherOptions } from "../src/dispatcher";
-import { cloudRunJobLauncher } from "../src/runners";
+import { cloudRunJobLauncher, createRunnerLauncher } from "../src/runners";
 import { Worker } from "../src/worker";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -362,6 +362,25 @@ describe("cloud run job launcher", () => {
     expect(new Headers(calls[0]!.init.headers).get("authorization")).toBe("Bearer tok");
   });
 
+  it("rejects a missing job before reaching any external service", () => {
+    const env = loadEnv({ AF_WORKER_MODE: "dispatch", AF_RUNNER: "cloud-run-job" });
+    expect(() => createRunnerLauncher(env, quiet.info)).toThrow(/AF_RUNNER_CLOUD_RUN_JOB/);
+  });
+
+  it.each([
+    ['{"name":"operations/operation-id"}', "operation-id"],
+    ['{"metadata":{}}', null],
+    ["no body", null],
+  ])("accepts a successful launch even without execution metadata (%s)", async (body, expected) => {
+    const launch = cloudRunJobLauncher({
+      job,
+      apiUrl: "https://run.example",
+      token: async () => "tok",
+      fetch: async () => new Response(body),
+    });
+    expect(await launch()).toBe(expected);
+  });
+
   it("says what to fix when Cloud Run refuses or cannot be reached", async () => {
     const refused = (status: number) =>
       cloudRunJobLauncher({
@@ -370,6 +389,7 @@ describe("cloud run job launcher", () => {
         token: async () => "tok",
         fetch: async () => new Response('{"error":{"message":"nope"}}', { status }),
       })();
+    await expect(refused(503)).rejects.toThrow(/HTTP 503.*nope/);
     await expect(refused(403)).rejects.toThrow(/HTTP 403.*roles\/run\.jobsExecutor/s);
     await expect(refused(404)).rejects.toThrow(/HTTP 404.*AF_RUNNER_CLOUD_RUN_JOB/s);
     await expect(

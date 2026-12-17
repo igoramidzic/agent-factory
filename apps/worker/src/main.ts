@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
+import process from "node:process";
 import {
   RUNNER_AUDIENCE,
   WarmWorkspace,

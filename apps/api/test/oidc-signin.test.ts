@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parseAllowList } from "../src/allow-list";
 import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import { createOidcSignIn, type OidcSignInOptions } from "../src/oidc-signin";
@@ -232,7 +233,7 @@ describe.skipIf(!hasTestDatabase)("signing in with a company identity provider",
     ).toBe(403);
 
     const listed = await appWith({
-      signup: { mode: "allowlist", allow: new Set(["listed@example.test"]) },
+      signup: { mode: "allowlist", allow: parseAllowList(" Listed@example.test, ") },
     });
     expect((await signIn(listed, { email: "listed@example.test" })).statusCode).toBe(200);
     expect((await signIn(listed, { email: "stranger@example.test" })).statusCode).toBe(403);

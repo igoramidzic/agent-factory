@@ -1,5 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { PROFILES, loadEnv, parseFactoryConfig } from "../src/config";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  PROFILES,
+  loadDotEnv,
+  loadEnv,
+  loadFactoryConfig,
+  parseEnvList,
+  parseFactoryConfig,
+  parseFileList,
+  resolveConfigPath,
+  resolveDataDir,
+} from "../src/config";
 
 describe("profiles", () => {
   it("defaults to the cloud setup: tokens, the model API, GitLab", () => {
@@ -64,6 +77,20 @@ describe("profiles", () => {
   it("refuses a profile it does not know", () => {
     expect(() => loadEnv({ AF_PROFILE: "laptop" })).toThrow();
   });
+
+  it.each([
+    ["true", "eager"],
+    ["1", "eager"],
+    ["false", "off"],
+    ["0", "off"],
+    ["lazy", "lazy"],
+  ])("interprets AF_VERIFY_BASELINE=%s as %s in both profiles", (setting, expected) => {
+    for (const AF_PROFILE of ["cloud", "local"]) {
+      expect(loadEnv({ AF_PROFILE, AF_VERIFY_BASELINE: setting }).AF_VERIFY_BASELINE).toBe(
+        expected,
+      );
+    }
+  });
 });
 
 describe("catalog", () => {
@@ -83,5 +110,86 @@ describe("catalog", () => {
 
   it("can put every TLA on plain git", () => {
     expect(catalog("defaults:\n  scmProvider: git\n").defaults.scmProvider).toBe("git");
+  });
+
+  it("rejects ambiguous team keys and case-insensitive names within a team", () => {
+    expect(() => parseFactoryConfig("tlas: [{key: APP, name: A}, {key: APP, name: B}]")).toThrow(
+      "duplicate TLA key APP",
+    );
+    expect(() =>
+      parseFactoryConfig(`
+      tlas:
+        - key: APP
+          name: App
+          repos:
+            - {name: api, slug: group/service}
+            - {name: API, slug: other/service}
+    `),
+    ).toThrow("duplicate repo API in APP");
+  });
+});
+
+describe("sandbox settings", () => {
+  it("copies only named non-empty values and preserves embedded equals signs", () => {
+    const source = { PROXY: "proxy", EMPTY: "", WORKER_SECRET: "private" };
+    expect(parseEnvList(" PROXY, EMPTY, MISSING,\nTOKEN=a=b, NO_VALUE=", source)).toEqual({
+      PROXY: "proxy",
+      TOKEN: "a=b",
+    });
+    expect(() => parseEnvList("INVALID-NAME=value", source)).toThrow(/environment variable name/);
+  });
+
+  it("resolves host files from the workspace or home and requires absolute targets", () => {
+    const root = tmpdir();
+    expect(parseFileList(" certs/ca:/etc/ca,\n~/.config/cli:/home/cli, ", root)).toEqual([
+      { source: join(root, "certs/ca"), target: "/etc/ca" },
+      { source: join(homedir(), ".config/cli"), target: "/home/cli" },
+    ]);
+    expect(() => parseFileList("settings:relative", root)).toThrow(/must be absolute/);
+  });
+});
+
+describe("discovering configuration from a nested directory", () => {
+  let root: string;
+  let nested: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "af-config-"));
+    nested = join(root, "apps", "worker");
+    mkdirSync(nested, { recursive: true });
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("anchors relative data paths at the workspace root and respects an absolute override", () => {
+    const data = { AF_DATA_DIR: "mirrors" };
+    expect(resolveDataDir(data, nested)).toBe(join(nested, "mirrors"));
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "");
+    expect(resolveDataDir(data, nested)).toBe(join(root, "mirrors"));
+    const custom = join(root, "custom");
+    expect(resolveDataDir({ AF_DATA_DIR: custom }, nested)).toBe(custom);
+  });
+
+  it("finds the nearest catalog unless given an absolute path", () => {
+    const outer = join(root, "factory.yaml");
+    const inner = join(root, "apps", "factory.yaml");
+    expect(resolveConfigPath(outer, nested)).toBeNull();
+    writeFileSync(outer, "");
+    writeFileSync(inner, "defaults: {scmProvider: git}");
+    expect(resolveConfigPath("factory.yaml", nested)).toBe(inner);
+    expect(resolveConfigPath(outer, nested)).toBe(outer);
+    expect(loadFactoryConfig(inner).defaults.scmProvider).toBe("git");
+    expect(loadFactoryConfig(outer).tlas).toEqual([]);
+  });
+
+  it("loads local defaults without overwriting injected environment variables", () => {
+    vi.stubEnv("AF_TEST_INJECTED", "injected");
+    vi.stubEnv("AF_TEST_DEFAULT", undefined);
+    const file = join(root, ".env");
+    writeFileSync(file, "AF_TEST_INJECTED=local\nAF_TEST_DEFAULT=local\n");
+    expect(loadDotEnv(nested)).toBe(file);
+    expect(process.env.AF_TEST_INJECTED).toBe("injected");
+    expect(process.env.AF_TEST_DEFAULT).toBe("local");
   });
 });

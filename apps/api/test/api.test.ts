@@ -16,7 +16,13 @@ import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/t
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
-import { createLocalAuth, createTokenAuth, generateToken, hashToken } from "../src/auth";
+import {
+  createAuthProvider,
+  createLocalAuth,
+  createTokenAuth,
+  generateToken,
+  hashToken,
+} from "../src/auth";
 
 const catalog: FactoryConfig = {
   version: 1,
@@ -111,7 +117,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
     app = await buildApp({
       store: db.store,
-      auth: createTokenAuth(db.store),
+      auth: createAuthProvider("token", db.store),
       pingIntervalMs: 200,
       gitlabUrl: "https://gitlab.example.test/code/",
       sandboxes: {
@@ -847,7 +853,7 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
     app = await buildApp({
       store: db.store,
-      auth: createLocalAuth(db.store, { email: "me@laptop.test", displayName: "Me" }),
+      auth: createAuthProvider("local", db.store, { email: "me@laptop.test", displayName: "Me" }),
     });
     await app.listen({ host: "127.0.0.1", port: 0 });
     // No token at all.
@@ -893,6 +899,31 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     expect(await me({ host: "factory.example.com:8080" })).toBe(401);
     expect(await me({ host: "127.0.0.1:8080", origin: "https://example.com" })).toBe(401);
     expect(await me({ host: "127.0.0.1:8080", origin: "null" })).toBe(401);
+  });
+
+  it("rejects incomplete auth configuration and retries a failed local identity lookup", async () => {
+    expect(() => createAuthProvider("unknown", db.store)).toThrow(/Unknown auth provider/);
+    expect(() => createAuthProvider("local", db.store)).toThrow(/local user/);
+    const identity = { email: "root@example.com", displayName: "From machine" };
+    let lookups = 0;
+    const auth = createLocalAuth(
+      {
+        async findUserByEmail(email) {
+          if (++lookups === 1) throw new Error("database starting");
+          return db.store.findUserByEmail(email);
+        },
+        upsertUser: () => {
+          throw new Error("must not overwrite an existing admin");
+        },
+      },
+      identity,
+    );
+    await expect(auth.authenticate({ host: "[invalid" })).resolves.toBeNull();
+    await expect(auth.authenticate({})).rejects.toThrow("database starting");
+    const [first, second] = await Promise.all([auth.authenticate({}), auth.authenticate({})]);
+    expect(first).toMatchObject({ displayName: "Root", isAdmin: true });
+    expect(second).toEqual(first);
+    expect(lookups).toBe(2);
   });
 
   it("keeps a catalog user of the same email as written, and makes it an admin", async () => {

@@ -3,29 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { Pipeline } from "../src/components/pipeline";
 import { TaskSummary } from "../src/components/task-summary";
+import { taskDetail } from "./task-detail";
 
 function render(overrides: Partial<TaskDto>, loading = false, cancelling = false) {
-  const task: TaskDto = {
-    id: "task-id",
-    title: "Update docs",
-    prompt: "Update docs",
-    requester: null,
-    mine: true,
-    status: "running",
-    phase: "implement",
-    tla: null,
-    repo: null,
-    repoSlug: null,
-    result: null,
-    error: null,
-    reviewRounds: 0,
-    turns: 1,
-    createdAt: "2026-12-01",
-    updatedAt: "2026-12-01",
-    startedAt: "2026-12-01",
-    finishedAt: null,
-    ...overrides,
-  };
+  const task = taskDetail({ status: "running", finishedAt: null, ...overrides });
   return renderToStaticMarkup(
     <TaskSummary
       task={task}

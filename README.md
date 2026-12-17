@@ -457,27 +457,17 @@ pnpm check          # format check, lint, typecheck, tests
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm test:coverage  # the same, with a report in coverage/
-pnpm build          # bundles the CLI and the MCP server
+pnpm test:coverage  # coverage gate, needs TEST_DATABASE_URL
+pnpm build          # bundles the web app, CLI and MCP server
 pnpm format
 ```
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `feat: AIC-1234 - message`, with the ticket number when there is one and without it otherwise (`fix(worker): stop a hung runner`). `pnpm install` sets up a git hook that checks each one; in a pipeline, `pnpm commitlint --from <target branch>` checks all of a branch's.
 
-The coverage report is written as HTML, and as Cobertura and LCOV for a pipeline to pick up. Its minimums (`vitest.config.ts`) apply only when the database tests run.
+### Testing
 
-Database integration tests (the store, the API, the worker loop, and an in-process end-to-end run of API, worker and pipeline) need a PostgreSQL server. Each test file creates and drops its own database on it:
+Use `pnpm test <path>` while editing and `pnpm check` before handing off a change. The default run skips database suites unless `TEST_DATABASE_URL` is set. The [testing guide](docs/testing.md) covers running all integrations, reading failures and choosing the right test for a change.
 
-```sh
-TEST_DATABASE_URL=postgres://af:af@localhost:5432/agent_factory pnpm test
-```
-
-Without `TEST_DATABASE_URL` those tests are skipped. Set `REQUIRE_DB_TESTS=1` in a pipeline: it turns a missing database into a failure instead of a skip.
-
-The container sandbox adapter has integration tests that run against a real runtime:
-
-```sh
-AF_TEST_SANDBOX_RUNTIME=podman pnpm --filter @af/sandbox-docker test
-```
+[CI](.github/workflows/test.yml) runs the static checks, PostgreSQL and sandbox integrations, coverage and builds. [Vitest](vitest.config.ts) requires 85% of lines, statements and functions and 80% of branches across workspace source. Pull requests must also cover 85% of changed executable lines. Open `coverage/index.html` to inspect missed branches.
 
 Services run from TypeScript source with `tsx`; there is no compile step for them. To run the factory always-on in the cloud, see [docs/cloud-run.md](docs/cloud-run.md). How a repository chooses the environment its commands run in (image, Dockerfile, dev container, pinned tool versions) is in [docs/environments.md](docs/environments.md).

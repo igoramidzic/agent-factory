@@ -152,6 +152,8 @@ export function createPromptIo(style: Style): SessionIo {
   // Tasks run on the server, so leaving never stops one.
   rl.on("SIGINT", () => {
     if (rl.line.length > 0) {
+      // Ctrl-U alone would leave any text to the right of the cursor.
+      rl.write(null, { ctrl: true, name: "e" });
       rl.write(null, { ctrl: true, name: "u" });
       return;
     }

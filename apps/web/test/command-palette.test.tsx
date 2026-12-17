@@ -1,54 +1,110 @@
-import type { ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router";
+// @vitest-environment jsdom
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
 import { CommandPalette } from "../src/components/command-palette";
+import { AppThemes } from "../src/components/themes";
+import { renderPage } from "./render";
+import { taskDetail } from "./task-detail";
 
-const state = vi.hoisted(() => ({ search: "", signOut: null as (() => void) | null }));
-vi.mock("../src/lib/session", () => ({ useSession: () => state }));
-vi.mock("../src/hooks/use-tasks", () => ({ useRecentTasks: () => [] }));
-vi.mock("cmdk", async (original) => ({
-  ...(await original<object>()),
-  useCommandState: (select: (value: typeof state) => string) => select(state),
-}));
-// Render the dialog inline so the server renderer sees the command list.
-vi.mock("../src/components/ui/dialog", async (original) => ({
-  ...(await original<object>()),
-  DialogContent: ({ children }: { children: ReactNode }) => children,
-}));
-
-function palette(path: string, search = "", signOut: (() => void) | null = null) {
-  state.search = search;
-  state.signOut = signOut;
-  return renderToStaticMarkup(
-    <MemoryRouter initialEntries={[path]}>
-      <CommandPalette onTour={vi.fn()} disabled={false} />
-    </MemoryRouter>,
+function Location() {
+  const { pathname, search } = useLocation();
+  return (
+    <output>
+      {pathname}
+      {search}
+    </output>
   );
 }
 
-it.each(["/tasks", "/tasks/123", "/containers"])("offers the palette on %s", (path) => {
-  const html = palette(path);
-  expect(html).toContain('aria-label="Search tasks and commands"');
-  expect(html).toContain('aria-keyshortcuts="Meta+K Control+K"');
-  expect(html).toMatch(/Go to tasks.*Go to containers.*Change theme/);
-  expect(html).toContain("Restart onboarding");
-  expect(html).not.toContain("Log out");
+function setup(route = "/tasks", signOut: null | (() => void) = null) {
+  const onTour = vi.fn();
+  renderPage(
+    <AppThemes>
+      <input aria-label="Draft" />
+      <CommandPalette disabled={false} onTour={onTour} />
+      <Location />
+    </AppThemes>,
+    {
+      path: "*",
+      route,
+      session: { signOut },
+      client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
+    },
+  );
+  return { user: userEvent.setup(), onTour };
+}
+
+it.each(["/tasks", "/tasks/123", "/containers"])(
+  "opens from %s and returns focus on Escape",
+  async (route) => {
+    const { user } = setup(route);
+    const draft = screen.getByLabelText("Draft");
+    await user.click(draft);
+    await user.keyboard("{Control>}k{/Control}");
+    await screen.findByRole("dialog", { name: "Command palette" });
+    expect(screen.getByRole("option", { name: "Go to tasks" })).toBeDefined();
+    expect(screen.getByRole("option", { name: "Go to containers" })).toBeDefined();
+    expect(screen.getByRole("option", { name: /Change theme/ })).toBeDefined();
+    expect(screen.queryByRole("option", { name: "Log out" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(draft));
+    expect(
+      screen
+        .getByRole("button", { name: "Search tasks and commands" })
+        .getAttribute("aria-keyshortcuts"),
+    ).toBe("Meta+K Control+K");
+  },
+);
+
+it("keeps unrelated commands out of search and opens the selected task", async () => {
+  const signOut = vi.fn();
+  const { user } = setup("/containers?q=ignored", signOut);
+  const trigger = screen.getByRole("button", { name: "Search tasks and commands" });
+  expect(trigger.textContent).not.toContain("ignored");
+  await user.click(trigger);
+  await user.keyboard("git");
+  await screen.findByRole("option", { name: /Update git hooks/ });
+  expect(screen.queryByRole("option", { name: "Log out" })).toBeNull();
+  await user.keyboard("{Enter}");
+  await screen.findByText("/tasks/task-id");
+  expect(signOut).not.toHaveBeenCalled();
 });
 
-it("restores the toolbar search from a filtered task list link", () => {
-  const html = palette("/tasks?filter=active&q=export+orders&scope=mine");
-  expect(html).toContain("export orders");
-  expect(html).toContain('aria-label="Clear task search for export orders"');
-  expect(palette("/containers?q=export+orders")).not.toContain("export orders");
+it("preserves unrelated filters when replacing or clearing a task search", async () => {
+  const { user } = setup("/tasks?scope=mine&q=export+orders");
+  const trigger = screen.getByRole("button", { name: "Search tasks and commands" });
+  expect(trigger.textContent).toContain("export orders");
+  await user.click(trigger);
+  await user.keyboard("old issues{Enter}");
+  await screen.findByText("/tasks?scope=mine&q=old+issues");
+  await user.click(screen.getByRole("button", { name: "Clear task search for old issues" }));
+  expect(screen.getByText("/tasks?scope=mine")).toBeDefined();
 });
 
-it("matches commands and aliases while keeping full task search available", () => {
-  const html = palette("/tasks", "Theme");
-  expect(html).toContain("Change theme");
-  expect(html).not.toContain("Restart onboarding");
-  expect(html).toContain("Search all tasks for “Theme”");
-  expect(palette("/containers", "tour")).toContain("Restart onboarding");
-  expect(palette("/tasks", "sign out", vi.fn())).toContain("Log out");
-  expect(palette("/tasks", "git", vi.fn())).not.toContain("Log out");
+it("allows backing out of a theme preview and saves only the selected theme", async () => {
+  const { user } = setup();
+  await user.keyboard("{Meta>}k{/Meta}");
+  await user.keyboard("appearance{Enter}");
+  const themes = await screen.findByRole("dialog", { name: "Change theme" });
+  await user.keyboard("nord");
+  await waitFor(() => expect(document.documentElement.classList.contains("nord")).toBe(true));
+  await user.keyboard("{Escape}");
+  expect(document.documentElement.classList.contains("nord")).toBe(false);
+  expect(localStorage.getItem("theme")).toBeNull();
+  expect(themes.getAttribute("data-state")).toBe("open");
+  await user.click(screen.getByRole("option", { name: /Change theme/ }));
+  await user.click(screen.getByRole("option", { name: "Nord" }));
+  expect(localStorage.getItem("theme")).toBe("nord");
+});
+
+it("offers onboarding and sign-out by alias, invoking only the chosen action", async () => {
+  const signOut = vi.fn();
+  const { user, onTour } = setup("/tasks", signOut);
+  await user.keyboard("{Control>}k{/Control}tour{Enter}");
+  expect(onTour).toHaveBeenCalledOnce();
+  expect(signOut).not.toHaveBeenCalled();
+  await user.keyboard("{Control>}k{/Control}sign out{Enter}");
+  expect(signOut).toHaveBeenCalledOnce();
 });

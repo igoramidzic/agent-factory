@@ -222,6 +222,19 @@ describe("the GitLab adapter", () => {
     expect(calls.at(-1)?.body).toEqual({ title: "Draft: Better", description: "New" });
   });
 
+  it("asks for recent open requests within GitLab's page limit and flags forks", async () => {
+    routes[`GET ${PROJECT}/merge_requests`] = { json: [mr({ source_project_id: 9 })] };
+    const listed = await scm().listOpenPullRequests("group/sub/app", 500);
+    expect(listed).toMatchObject([{ number: 7, sameRepo: false }]);
+    const query = new URLSearchParams(calls[0]?.path.split("?")[1]);
+    expect(Object.fromEntries(query)).toMatchObject({
+      state: "opened",
+      order_by: "updated_at",
+      sort: "desc",
+      per_page: "100",
+    });
+  });
+
   it("comments as a note", async () => {
     routes[`POST ${PROJECT}/merge_requests/7/notes`] = { status: 201, json: { id: 1 } };
     await scm().commentOnPullRequest("group/sub/app", 7, "Moved.");
@@ -352,6 +365,32 @@ describe("the GitLab adapter", () => {
         calls.map((call) => `${call.method} ${call.body ? JSON.stringify(call.body) : ""}`),
       ).toEqual(['POST {"body":"Done."}', 'PUT {"resolved":true}']);
     });
+
+    it("posts a single unpositioned note when the requested diff never arrives", async () => {
+      routes[`GET ${PROJECT}/merge_requests/7`] = { json: mr({ diff_refs: refs }) };
+      routes[`POST ${PROJECT}/merge_requests/7/discussions`] = { json: discussion("d3", 30) };
+      const threads = scm({ sleep: async () => undefined }).threads!;
+      const posted = await threads.start("group/sub/app", 7, {
+        body: "Check this",
+        position: { path: "src/a.ts", line: 9, headSha: "new-head" },
+      });
+      expect(posted.positioned).toBe(false);
+      expect(calls.filter((call) => call.method === "POST").map((call) => call.body)).toEqual([
+        { body: "On `src/a.ts:9`:\n\nCheck this" },
+      ]);
+    });
+
+    it("does not risk a duplicate comment after a server error", async () => {
+      routes[`GET ${PROJECT}/merge_requests/7`] = { json: mr({ diff_refs: refs }) };
+      routes[`POST ${PROJECT}/merge_requests/7/discussions`] = { status: 502, text: "Bad gateway" };
+      await expect(
+        scm().threads!.start("group/sub/app", 7, {
+          body: "Check this",
+          position: { path: "src/a.ts", line: 9, headSha: refs.head_sha },
+        }),
+      ).rejects.toMatchObject({ status: 502 });
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+    });
   });
 
   it("requests reviewers and reports the ones it could not", async () => {
@@ -395,6 +434,33 @@ describe("the GitLab adapter", () => {
     expect(error.status).toBe(401);
     expect(error.message).toContain("api scope");
     expect(error.message).not.toContain(token);
+  });
+
+  it("distinguishes an ineligible reviewer from a service outage", async () => {
+    routes[`GET ${PROJECT}/merge_requests/7`] = { json: mr() };
+    routes["GET /api/v4/users"] = { json: [{ id: 5, username: "lee" }] };
+    const update = `PUT ${PROJECT}/merge_requests/7`;
+    routes[update] = { status: 400, json: { message: "not a member" } };
+    const assign = () => scm().requestReviewers("group/sub/app", 7, ["lee"]);
+    const result = await assign();
+    expect(result.requested).toEqual([]);
+    expect(result.skipped.map(({ login }) => login)).toEqual(["lee"]);
+    expect(result.skipped[0]?.reason).toContain("not a member");
+    routes[update] = { status: 503 };
+    await expect(assign()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it("explains a transport failure instead of treating it as a missing merge request", async () => {
+    const cause = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+    const failure = new TypeError("fetch failed", { cause });
+    const provider = scm({
+      fetch: async () => {
+        throw failure;
+      },
+    });
+    const lookup = provider.getPullRequest("group/sub/app", 7);
+    await expect(lookup).rejects.toMatchObject({ name: "ScmError", cause: failure });
+    await expect(lookup).rejects.toThrow(/ECONNREFUSED: connection refused/);
   });
 
   it("says so when the URL is not a GitLab API", async () => {
