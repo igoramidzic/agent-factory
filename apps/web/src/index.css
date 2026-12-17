@@ -106,6 +106,7 @@
 .mint,
 .github-light,
 .lavender,
+.mario,
 .nord,
 .dracula,
 .gruvbox,
@@ -191,6 +192,25 @@
   --negative: #bb3455;
   --warning: #905912;
   --info: #325fb0;
+}
+
+/* Sky, brick red, pipe green, coin gold and overall blue. */
+.mario {
+  --background: #e6f3ff;
+  --foreground: #2b1a10;
+  --card: #fffdf7;
+  --popover: #ffffff;
+  --primary: #c8191b;
+  --primary-foreground: #ffffff;
+  --muted: #d6eafb;
+  --muted-foreground: #5a4a3c;
+  --accent: #fde9a2;
+  --border: #c5dcef;
+  --input: #a9c6de;
+  --positive: #23782b;
+  --negative: #b3261e;
+  --warning: #8a5a00;
+  --info: #0568a6;
 }
 
 .nord {
