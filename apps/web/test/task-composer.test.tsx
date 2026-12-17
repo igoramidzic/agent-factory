@@ -34,7 +34,7 @@ function Destination() {
 
 function setup(
   projects: GitLabProjectDto[] = [],
-  taskModels?: { available: string[]; default: string },
+  taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
 ) {
   const client = {
     listTasks: async () => ({ tasks: [taskDetail({ tla: "FIN", repo: "ledger" })] }),
@@ -69,9 +69,9 @@ it("shows the configured default and sends the chosen model with the task", asyn
     default: "claude-b",
   });
   const picker = await screen.findByRole("combobox", { name: "Task model" });
-  expect(picker.textContent).toContain("claude-b");
+  expect(picker.textContent).toContain("Claude B");
   await user.click(picker);
-  await user.click(await screen.findByRole("option", { name: "gemini-a" }));
+  await user.click(await screen.findByRole("option", { name: "Gemini A" }));
   await user.type(input, "Change exports");
   expect(readDraft(draft).model).toBe("gemini-a");
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
@@ -94,7 +94,7 @@ it("refreshes a removed model before submitting the draft", async () => {
     default: "gemini-a",
   });
   await user.click(await screen.findByRole("combobox", { name: "Task model" }));
-  await user.click(await screen.findByRole("option", { name: "claude-b" }));
+  await user.click(await screen.findByRole("option", { name: "Claude B" }));
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   await user.click(await screen.findByRole("button", { name: /team\/ledger/ }));
   client.catalog.mockResolvedValue({
@@ -104,10 +104,99 @@ it("refreshes a removed model before submitting the draft", async () => {
   await user.type(input, "Update docs{Enter}");
   await screen.findByText(/model is no longer available/);
   expect(client.createTask).not.toHaveBeenCalled();
-  expect(screen.getByRole("combobox", { name: "Task model" }).textContent).toContain("gemini-a");
+  expect(screen.getByLabelText("Task model").textContent).toContain("Gemini A");
   await user.click(screen.getByRole("button", { name: "Start task" }));
   await screen.findByRole("heading", { name: "/tasks/created" });
   expect(client.createTask).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-a" }));
+});
+
+async function chooseRecent(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Choose repository" }));
+  const recent = await screen.findByRole("group", { name: "Recently used" });
+  await user.click(within(recent).getByRole("button"));
+}
+
+it("shows a lone model as text and sends it without a choice to make", async () => {
+  const { user, client, input } = setup([], {
+    available: ["vertex:gemini-3-pro"],
+    default: "vertex:gemini-3-pro",
+  });
+  const label = await screen.findByLabelText("Task model");
+  expect(label.textContent).toBe("Gemini 3 Pro");
+  expect(screen.queryByRole("combobox", { name: "Task model" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Task model" })).toBeNull();
+  await user.type(input, "Change exports");
+  await chooseRecent(user);
+  await user.click(screen.getByRole("button", { name: "Start task" }));
+  await screen.findByRole("heading", { name: "/tasks/created" });
+  expect(JSON.stringify(client.createTask.mock.calls)).not.toContain("effort");
+  expect(client.createTask).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "vertex:gemini-3-pro" }),
+  );
+});
+
+it("slides through the recommended set, then through one chosen model's thinking", async () => {
+  const { user, client, input } = setup([], {
+    available: ["hydrogen-1", "neon-2", "argon-3"],
+    default: "neon-2",
+    effort: "medium",
+  });
+  const picker = await screen.findByRole("button", { name: "Task model" });
+  expect(picker.textContent).toBe("Neon 2Medium");
+  await user.click(picker);
+  const slider = await screen.findByRole("slider", { name: "Model and thinking" });
+  expect(slider.getAttribute("aria-valuetext")).toBe("Neon 2, Medium");
+  expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
+  slider.focus();
+  await user.keyboard("{ArrowRight}{ArrowRight}");
+  expect(slider.getAttribute("aria-valuetext")).toBe("Argon 3, Light");
+  expect(readDraft(draft)).toMatchObject({ model: "argon-3", effort: "low" });
+  await user.click(screen.getByRole("button", { name: "Reset to default" }));
+  expect(slider.getAttribute("aria-valuetext")).toBe("Neon 2, Medium");
+  await user.keyboard("{ArrowLeft}");
+  expect(picker.textContent).toBe("Neon 2Light");
+
+  await user.click(screen.getByRole("button", { name: "Choose a model" }));
+  const list = screen.getByRole("listbox", { name: "Select model" });
+  expect(
+    within(list)
+      .getByRole("option", { name: /Default/ })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  await user.click(within(list).getByRole("option", { name: "Hydrogen 1" }));
+  const thinking = screen.getByRole("slider", { name: "Thinking" });
+  expect(thinking.getAttribute("aria-valuemax")).toBe("2");
+  thinking.focus();
+  await user.keyboard("{End}");
+  expect(thinking.getAttribute("aria-valuetext")).toBe("Hydrogen 1, High");
+  await user.keyboard("{Escape}");
+  expect(picker.textContent).toBe("Hydrogen 1High");
+
+  await user.type(input, "Change exports");
+  await chooseRecent(user);
+  await user.click(screen.getByRole("button", { name: "Start task" }));
+  await screen.findByRole("heading", { name: "/tasks/created" });
+  expect(client.createTask).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "hydrogen-1", effort: "high" }),
+  );
+});
+
+it("returns to the recommended default from the model list", async () => {
+  localStorage.setItem(
+    draft,
+    JSON.stringify({ text: "", repo: null, model: "argon-3", effort: "low", pinned: true }),
+  );
+  const { user } = setup([], { available: ["hydrogen-1", "neon-2", "argon-3"], default: "neon-2" });
+  const picker = await screen.findByRole("button", { name: "Task model" });
+  expect(picker.textContent).toBe("Argon 3Light");
+  await user.click(picker);
+  await user.click(await screen.findByRole("button", { name: "Choose a model" }));
+  await user.click(screen.getByRole("option", { name: /Default/ }));
+  expect(
+    screen.getByRole("slider", { name: "Model and thinking" }).getAttribute("aria-valuetext"),
+  ).toBe("Neon 2, Medium");
+  expect(readDraft(draft)).toMatchObject({ model: "neon-2", effort: "medium" });
+  expect(readDraft(draft).pinned).toBeFalsy();
 });
 
 it("requires an explicit repository, preserves a failed request and clears it only on success", async () => {

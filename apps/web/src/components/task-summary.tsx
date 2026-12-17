@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import type { Activity, StageTiming } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatAge, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
+import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { isActive } from "@/lib/task-list";
 
@@ -117,7 +118,8 @@ export function TaskSummary({
           <TaskOrigin task={task} />
           {task.model && (
             <span className="min-w-0 truncate" title={task.model}>
-              Model · {task.model}
+              Model · {modelName(task.model)}
+              {task.effort && ` · ${EFFORT_LABELS[task.effort]} thinking`}
             </span>
           )}
           {children !== null && (

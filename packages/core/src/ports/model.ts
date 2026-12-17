@@ -7,10 +7,11 @@
  */
 
 import type { LanguageModel } from "ai";
+import type { Effort } from "../domain";
 
 export type { LanguageModel };
 
-export type Effort = "low" | "medium" | "high";
+export type { Effort };
 
 export interface ModelRegistry {
   /**

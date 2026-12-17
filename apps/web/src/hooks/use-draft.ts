@@ -15,7 +15,8 @@ export function useDraft(taskId?: string) {
 
   return {
     ...draft,
-    setModel: (model: string) => update({ ...draft, model }),
+    setModel: (choice: Pick<Draft, "model" | "effort" | "pinned">) =>
+      update({ ...draft, ...choice }),
     setText: (text: string) => update({ ...draft, text }),
     setRepo: (repo: Draft["repo"]) => update({ ...draft, repo }),
     clear: () => update(EMPTY_DRAFT),

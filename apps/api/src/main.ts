@@ -174,7 +174,11 @@ const models = createModelRegistry(env);
 const titlesEnabled = env.AF_TITLE_MODEL !== "off";
 const app = await buildApp({
   ...(env.AF_DEFAULT_MODEL && {
-    taskModels: { available: env.AF_AVAILABLE_MODELS, default: env.AF_DEFAULT_MODEL },
+    taskModels: {
+      available: env.AF_AVAILABLE_MODELS,
+      default: env.AF_DEFAULT_MODEL,
+      effort: env.AF_MODEL_EFFORT,
+    },
   }),
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
   ...(titlesEnabled && {

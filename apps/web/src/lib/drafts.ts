@@ -1,4 +1,5 @@
 import type { CatalogResponse } from "@af/core/api-contract";
+import { EFFORTS, type Effort } from "@af/core/domain";
 
 export interface SelectedRepo {
   slug: string;
@@ -8,6 +9,9 @@ export interface SelectedRepo {
 
 export interface Draft {
   model?: string;
+  effort?: Effort;
+  /** A specific model rather than the recommended set. */
+  pinned?: boolean;
   text: string;
   repo: SelectedRepo | null;
 }
@@ -47,6 +51,8 @@ export function readDraft(key: string): Draft {
           text: saved.text,
           repo: readRepo(saved.repo),
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
+          ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
+          ...(saved.pinned === true && { pinned: true }),
         };
     }
   } catch {

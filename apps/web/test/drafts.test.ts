@@ -26,6 +26,18 @@ describe("task drafts", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("keeps a valid thinking level and model mode, dropping unreadable ones", () => {
+    saveDraft(key, { ...EMPTY_DRAFT, model: "neon-2", effort: "high", pinned: true });
+    expect(readDraft(key)).toEqual({
+      ...EMPTY_DRAFT,
+      model: "neon-2",
+      effort: "high",
+      pinned: true,
+    });
+    entries.set(key, JSON.stringify({ text: "", repo: null, effort: "extreme", pinned: "yes" }));
+    expect(readDraft(key)).toEqual(EMPTY_DRAFT);
+  });
+
   it("restores text and the explicit selection, isolated by deployment, account and task", () => {
     saveDraft(key, draft);
     const first = draftKey("/factory", "ada", "first");

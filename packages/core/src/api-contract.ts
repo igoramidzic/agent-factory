@@ -6,6 +6,7 @@
 import { z } from "zod";
 import {
   AUTOMATION_KINDS,
+  EFFORTS,
   EVENT_TYPES,
   INPUT_KINDS,
   TASK_PHASES,
@@ -29,6 +30,8 @@ export const createTaskRequestSchema = z.object({
   via: z.literal("mcp").optional(),
   /** Exact catalog model ID for both the author and reviewer. */
   model: z.string().min(1).optional(),
+  /** Thinking effort for both roles. Omit for the deployment default. */
+  effort: z.enum(EFFORTS).optional(),
   prompt: z.string().trim().min(1).max(20_000),
   /** Use the TLA key to disambiguate a repository name. */
   tla: z.string().trim().min(1).optional(),
@@ -102,6 +105,7 @@ export const taskSchema = z.object({
   id: z.string(),
   ...ownerFields,
   model: z.string().optional(),
+  effort: z.enum(EFFORTS).optional(),
   /** Original request and most recent follow-up. Absent when unrecorded. */
   startSource: taskSource.optional(),
   followUpSource: taskSource.exclude(["mcp"]).optional(),
@@ -340,7 +344,15 @@ export const catalogQuerySchema = repoSearchSchema.extend({
 export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
-  taskModels: z.object({ available: z.array(z.string()), default: z.string() }).optional(),
+  taskModels: z
+    .object({
+      /** Listed from lightest to strongest. */
+      available: z.array(z.string()),
+      default: z.string(),
+      /** The deployment's thinking effort, used when a task names none. */
+      effort: z.enum(EFFORTS).optional(),
+    })
+    .optional(),
   /** Opt-in discovery omits GitLab credentials, account metadata and diagnostics. */
   gitlab: z
     .array(

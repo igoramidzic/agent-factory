@@ -10,6 +10,7 @@ import { RepositorySearch } from "@/components/repository-search";
 import { useDraft } from "@/hooks/use-draft";
 import { prepareTask, selectedRef, type SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
+import { currentChoice, type Effort } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
@@ -101,17 +102,21 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     staleTime: 60_000,
   });
   const models = catalog.data?.taskModels;
-  const model =
-    draft.model && models?.available.includes(draft.model) ? draft.model : models?.default;
+  const choice = models && currentChoice(models, draft);
+  const model = choice?.model;
+  // Only the slider offers thinking levels; otherwise the deployment default applies.
+  const effort = models && models.available.length > 2 ? choice?.effort : undefined;
   const create = useMutation({
     mutationFn: async ({
       prompt,
       repo,
       model,
+      effort,
     }: {
       prompt: string;
       repo: SelectedRepo;
       model: string | undefined;
+      effort: Effort | undefined;
     }) => {
       if (!repo.ref) await client.setGitLabRepo(repo.slug, true);
       const current = await client.catalog();
@@ -121,7 +126,12 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       }
       const ref = selectedRef(repo, current);
       if (!ref) throw new Error(`${repo.slug} is unavailable. Choose a repository again.`);
-      return client.createTask({ prompt, ...ref, ...(model && { model }) });
+      return client.createTask({
+        prompt,
+        ...ref,
+        ...(model && { model }),
+        ...(effort && { effort }),
+      });
     },
     onSuccess: async (task) => {
       clear();
@@ -139,7 +149,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         event.preventDefault();
         if (create.isPending || catalog.isPending) return;
         if (submission.kind === "missing-repo") setMissingRepo(true);
-        if (submission.kind === "ready") create.mutate({ ...submission, model });
+        if (submission.kind === "ready") create.mutate({ ...submission, model, effort });
       }}
     >
       <ComposerBox
@@ -154,7 +164,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       >
         <div
           className={
-            models ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[48%]" : "contents"
+            models ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]" : "contents"
           }
         >
           <RepositorySearch
@@ -189,21 +199,23 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             </Button>
           )}
         </div>
-        {models && model && (
-          <ModelPicker
-            models={models}
-            value={model}
-            disabled={create.isPending}
-            onChange={(value) => {
-              draft.setModel(value);
-              create.reset();
-            }}
+        <div className="ml-auto flex min-w-0 items-center gap-1">
+          {models && choice && (
+            <ModelPicker
+              models={models}
+              value={choice}
+              disabled={create.isPending}
+              onChange={(value) => {
+                draft.setModel(value);
+                create.reset();
+              }}
+            />
+          )}
+          <SendButton
+            busy={create.isPending}
+            disabled={catalog.isPending || submission.kind !== "ready"}
           />
-        )}
-        <SendButton
-          busy={create.isPending}
-          disabled={catalog.isPending || submission.kind !== "ready"}
-        />
+        </div>
       </ComposerBox>
       {catalog.data && draft.model && draft.model !== model && !create.error && (
         <p role="status" className="text-xs text-muted-foreground">

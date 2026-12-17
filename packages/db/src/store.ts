@@ -438,6 +438,7 @@ export class PgStore
               options.maxReviewRounds,
               // Keep pre-picker fingerprints identical for requests without a selection.
               ...(options.model ? [options.model] : []),
+              ...(options.effort ? [{ effort: options.effort }] : []),
             ]),
           )
           .digest("hex");

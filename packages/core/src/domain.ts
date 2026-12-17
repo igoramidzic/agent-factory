@@ -79,6 +79,10 @@ export interface Principal {
   isAdmin: boolean;
 }
 
+/** How hard a model thinks, from lightest to most thorough. */
+export const EFFORTS = ["low", "medium", "high"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
 export const AUTOMATION_KINDS = ["comment", "conflict", "security"] as const;
 export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
@@ -86,6 +90,8 @@ export type FollowUpSource = Exclude<TaskSource, "mcp">;
 export interface TaskOptions {
   /** Pinned at creation for both roles and all subsequent turns. */
   model?: string;
+  /** Thinking effort for both roles. Absent means the deployment default. */
+  effort?: Effort;
   /** Jira ticket text must never select a target branch or existing MR. */
   jiraIssue?: string;
   /** Older tasks have no recorded source. Keep creation independent of later turns. */

@@ -147,8 +147,8 @@ describe("pipeline", () => {
     return task;
   }
 
-  it("uses the task model for writing and independent review", async () => {
-    const task = submit("Update the greeting", { model: "vertex:claude-example" });
+  it("uses the task model and thinking effort for writing and independent review", async () => {
+    const task = submit("Update the greeting", { model: "vertex:claude-example", effort: "high" });
     const pipeline = deps((agent) =>
       agent === "author"
         ? [[write("greet.txt", "Hi!\n")], [submitWork("Update greeting")]]
@@ -156,8 +156,22 @@ describe("pipeline", () => {
     );
     expect(await runTask(pipeline, task.id)).toBe("completed");
     for (const role of ["author", "reviewer"] as const) {
-      expect(pipeline.models.startsOf(role)[0]?.model).toBe("vertex:claude-example");
+      expect(pipeline.models.startsOf(role)[0]).toMatchObject({
+        model: "vertex:claude-example",
+        reasoning: "high",
+      });
     }
+  });
+
+  it("uses the configured effort when the task names none", async () => {
+    const task = submit("Update the greeting");
+    const pipeline = deps((agent) =>
+      agent === "author"
+        ? [[write("greet.txt", "Hi!\n")], [submitWork("Update greeting")]]
+        : [[approve()]],
+    );
+    expect(await runTask(pipeline, task.id)).toBe("completed");
+    expect(pipeline.models.startsOf("author")[0]?.reasoning).toBe("low");
   });
 
   describe("stacked changes", () => {

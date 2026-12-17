@@ -225,7 +225,18 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       expect((await db.store.getTask(task.id))?.options.model).toBe("gemini-a");
       expect((await client.createTask(request)).id).toBe(task.id);
       expect(await status(client.createTask({ ...request, model: "claude-b" }))).toBe(409);
+      expect(await status(client.createTask({ ...request, effort: "high" }))).toBe(409);
       await client.deleteTask(task.id);
+      const thorough = await client.createTask({ ...work, model: "gemini-a", effort: "high" });
+      expect(thorough.effort).toBe("high");
+      expect((await db.store.getTask(thorough.id))?.options).toMatchObject({
+        model: "gemini-a",
+        effort: "high",
+      });
+      expect(
+        await status(client.createTask({ ...work, effort: "extreme" as unknown as "high" })),
+      ).toBe(400);
+      await client.deleteTask(thorough.id);
     } finally {
       await service.close();
     }

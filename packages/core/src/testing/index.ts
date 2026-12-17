@@ -539,6 +539,7 @@ export interface ScriptedRequest {
   tools: { name: string }[];
   /** The input schema each tool was declared with, by name. */
   toolSchemas: Record<string, unknown>;
+  reasoning?: LanguageModelV4CallOptions["reasoning"];
 }
 
 /**
@@ -590,6 +591,7 @@ export class ScriptedModel implements ModelRegistry {
   ): ReadableStream<LanguageModelV4StreamPart> {
     const request: ScriptedRequest = {
       model,
+      ...(options.reasoning && { reasoning: options.reasoning }),
       system: options.prompt
         .flatMap((message) => (message.role === "system" ? [message.content] : []))
         .join("\n"),

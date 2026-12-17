@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { EFFORTS } from "./domain";
 
 // ---------------------------------------------------------------------------
 // factory.yaml: the organisation
@@ -297,7 +298,7 @@ export const envSchema = z.object({
   /** Defaults to the TLA's author model in cloud and off locally. */
   AF_TITLE_MODEL: z.string().optional(),
   AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
-  AF_MODEL_EFFORT: z.enum(["low", "medium", "high"]).default("medium"),
+  AF_MODEL_EFFORT: z.enum(EFFORTS).default("medium"),
 
   // Sandbox: OCI containers
   /** The container CLI: `docker` or `podman`. */

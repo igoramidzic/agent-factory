@@ -491,6 +491,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       options: {
         ...(jira && { jiraIssue: jira.key }),
         ...(body.model && { model: body.model }),
+        ...(body.effort && { effort: body.effort }),
         ...(body.via && { startSource: body.via }),
         ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
         ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),

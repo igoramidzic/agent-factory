@@ -827,7 +827,7 @@ class TaskRun {
         finish: submitWork,
         onProgress: saveProgress,
         maxTurns: this.deps.config.authorMaxTurns,
-        effort: this.deps.config.effort,
+        effort: this.task.options.effort ?? this.deps.config.effort,
         onEvent: (event) => this.onAgentEvent(event),
         inbox,
         ...(this.signal ? { signal: this.signal } : {}),
@@ -1139,7 +1139,7 @@ class TaskRun {
       tools: reviewerTools(sandbox),
       finish: submitReview,
       maxTurns: this.deps.config.reviewerMaxTurns,
-      effort: this.deps.config.effort,
+      effort: this.task.options.effort ?? this.deps.config.effort,
       onEvent: (event) => this.onAgentEvent(event),
       ...(this.signal ? { signal: this.signal } : {}),
     });
