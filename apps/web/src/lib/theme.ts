@@ -13,6 +13,7 @@ export const THEMES = [
   "mint",
   "github-light",
   "lavender",
+  "mario",
   ...DARK_PRESETS,
 ] as const;
 export const THEME_OPTIONS = ["system", ...THEMES] as const;
@@ -26,6 +27,7 @@ export const THEME_LABELS: Record<Theme, string> = {
   mint: "Mint",
   "github-light": "GitHub Light",
   lavender: "Lavender",
+  mario: "Mario",
   nord: "Nord",
   dracula: "Dracula",
   gruvbox: "Gruvbox",
