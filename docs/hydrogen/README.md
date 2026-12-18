@@ -45,6 +45,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [32 · Default service titles](32-default-service-titles.md)                           | Service model access and explicit title overrides in private templates  |
 | [33 · Task clarification replies](33-clarification-input.md)                          | Private handlers and database constraints for clarification replies     |
 | [34 · Runner starts](34-runner-starts.md)                                             | Job task count, retries and independent launch paths                    |
+| [35 · Dispatcher revisions](35-dispatcher-revisions.md)                               | Older dispatchers sharing a queue during service rollouts               |
 
 ## Report
 
