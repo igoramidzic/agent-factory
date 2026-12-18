@@ -3,7 +3,12 @@
  * Event payloads are not part of the API contract, so every field is read defensively.
  */
 import { decisionOption, directDecisionPrompt, type DecisionPrompt } from "@af/core/domain";
-import type { EventDto, TaskDto } from "@af/core/api-contract";
+import {
+  agentContextSchema,
+  type AgentContext,
+  type EventDto,
+  type TaskDto,
+} from "@af/core/api-contract";
 
 import { taskTarget } from "./format";
 import { SETUP_STEPS } from "./steps";
@@ -250,6 +255,7 @@ export function stageTiming(
 // ---------------------------------------------------------------------------
 
 export interface Activity {
+  context?: AgentContext;
   /** The step in progress, as the pipeline names it: container, resolve, workspace, setup, implement, verify, review, publish. */
   step: string | undefined;
   stepStartedAt: string | undefined;
@@ -293,6 +299,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
   switch (event.type) {
     case "step.started": {
       const step = str(p, "step", "name") ?? "step";
+      next.context = undefined;
       next.step = step;
       next.stepStartedAt = event.createdAt;
       next.agent = STEP_AGENT[step];
@@ -335,8 +342,18 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     case "review.round":
       next.rounds = [...previous.rounds, reviewRound(p)];
       break;
+    case "step.finished":
+      next.context = undefined;
+      break;
+    case "task.status":
+      if (p["status"] !== "running") next.context = undefined;
+      break;
     case "task.log": {
-      if (p["kind"] === "sandbox.stats") next.sandbox = sandboxStats(p) ?? previous.sandbox;
+      if (p["kind"] === "agent.context") {
+        const snapshot = agentContextSchema.safeParse(p);
+        if (snapshot.success && snapshot.data.role === next.agent) next.context = snapshot.data;
+      } else if (p["kind"] === "agent.timing") next.context = undefined;
+      else if (p["kind"] === "sandbox.stats") next.sandbox = sandboxStats(p) ?? previous.sandbox;
       else if (p["kind"] === "changes") next.changes = changeCounts(p);
       break;
     }
@@ -345,6 +362,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     case "task.failed":
     case "task.cancelled":
       // Nobody is working any more.
+      next.context = undefined;
       next.step = undefined;
       next.agent = undefined;
       next.tool = undefined;
@@ -649,7 +667,12 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         });
         break;
       case "task.log": {
-        if (p["kind"] === "sandbox.stats" || p["kind"] === "changes") break;
+        if (
+          p["kind"] === "sandbox.stats" ||
+          p["kind"] === "changes" ||
+          p["kind"] === "agent.context"
+        )
+          break;
         const text = str(p, "message", "text");
         const timing = p["kind"] === "agent.timing" || p["kind"] === "task.timing";
         if (text) items.push({ ...base, kind: "log", text, ...(timing && { timing }) });

@@ -1,6 +1,7 @@
 /** The pipeline's agent contract. Keep SDK-specific types inside the Pi adapter. */
 import type { LanguageModel, ModelMessage } from "ai";
 import type { z } from "zod";
+import type { AgentContext } from "../api-contract";
 import type { AgentRole } from "../domain";
 import type { Effort } from "../ports/model";
 
@@ -60,6 +61,8 @@ export interface RunAgentOptions<Result> {
   maxTurns: number;
   effort?: Effort;
   maxOutputTokens?: number;
+  contextBudget?: number;
+  onContext?: (context: AgentContext) => void | Promise<void>;
   onEvent?: (event: AgentEvent) => void | Promise<void>;
   signal?: AbortSignal;
   /** Messages for the agent while it runs; see AgentInbox. */

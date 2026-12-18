@@ -194,6 +194,7 @@ function TaskDetail({ id }: { id: string }) {
       <TaskView
         task={data}
         step={step}
+        context={feed.activity.context}
         timing={timing}
         items={items}
         loading={feed.loading}

@@ -333,4 +333,5 @@ export interface TaskEvent {
   createdAt: Date;
 }
 
+export const DEFAULT_CONTEXT_BUDGET = 400_000;
 export type AgentRole = "author" | "reviewer";

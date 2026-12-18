@@ -1,7 +1,7 @@
 import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { TaskDto } from "@af/core/api-contract";
+import type { AgentContext, TaskDto } from "@af/core/api-contract";
 import { TaskSummary } from "@/components/task-summary";
 import { TaskTitle } from "@/components/task-title";
 import { RequesterMessage, Timeline } from "@/components/timeline";
@@ -85,6 +85,7 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean) 
 export function TaskView({
   task,
   step,
+  context,
   timing,
   items,
   loading,
@@ -100,6 +101,7 @@ export function TaskView({
 }: {
   task: TaskDto;
   step: string | undefined;
+  context?: AgentContext;
   timing: StageTiming;
   items: TimelineItem[];
   loading: boolean;
@@ -154,6 +156,7 @@ export function TaskView({
       <TaskSummary
         task={task}
         step={step}
+        context={live ? context : undefined}
         timing={timing}
         loading={loading}
         cancelling={cancelling}
@@ -191,7 +194,11 @@ export function TaskView({
         ) : items.length === 0 && !error ? (
           <p className="text-xs text-muted-foreground">No activity yet.</p>
         ) : (
-          <Timeline items={items} live={live} requester={mine ? undefined : requester} />
+          <Timeline
+            items={items}
+            live={live && !context?.compacting}
+            requester={mine ? undefined : requester}
+          />
         )}
         {task.error &&
           !items.some((item) => item.kind === "outcome" && item.text === task.error) && (

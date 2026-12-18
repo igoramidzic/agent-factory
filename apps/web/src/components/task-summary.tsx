@@ -1,4 +1,4 @@
-import type { TaskDto } from "@af/core/api-contract";
+import type { AgentContext, TaskDto } from "@af/core/api-contract";
 import {
   ArrowUpRightIcon,
   CopyIcon,
@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
+import { ContextMeter } from "@/components/context-meter";
 import { TimedPipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
@@ -101,6 +102,7 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
 export function TaskSummary({
   task,
   step,
+  context,
   timing,
   loading,
   cancelling,
@@ -111,6 +113,7 @@ export function TaskSummary({
   task: TaskDto;
   timing: StageTiming;
   step: string | undefined;
+  context?: AgentContext;
   loading: boolean;
   cancelling: boolean;
   onCancel?: (() => void) | undefined;
@@ -121,6 +124,7 @@ export function TaskSummary({
 }) {
   const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
   const active = isActive(task);
+  const meter = task.status === "running" && !loading && !cancelling ? context : undefined;
   const target = taskTarget(task);
   return (
     <>
@@ -185,13 +189,28 @@ export function TaskSummary({
               starting={loading || isStarting(task, step)}
             />
           )}
-          {active && !cancelling && !loading && task.status !== "awaiting_input" && (
-            <span className="min-w-0 truncate text-muted-foreground max-sm:order-last max-sm:w-full">
-              {nowDoing(task, step)}
+          {active &&
+            !cancelling &&
+            !loading &&
+            task.status !== "awaiting_input" &&
+            (meter?.compacting ? (
+              <span
+                role="status"
+                className="min-w-0 text-muted-foreground max-sm:order-last max-sm:w-full"
+              >
+                <span className="font-medium text-foreground">Automatically compacting.</span> This
+                may take a couple of minutes.
+              </span>
+            ) : (
+              <span className="min-w-0 truncate text-muted-foreground max-sm:order-last max-sm:w-full">
+                {nowDoing(task, step)}
+              </span>
+            ))}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {meter && <ContextMeter context={meter} />}
+            <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
+              {loading ? "…" : formatElapsed(elapsed)}
             </span>
-          )}
-          <span className="ml-auto shrink-0 font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
-            {loading ? "…" : formatElapsed(elapsed)}
           </span>
           {actions}
           {onCancel && task.mine && task.status === "awaiting_input" && !cancelling && (

@@ -460,3 +460,58 @@ it("never extends someone else’s workspace even on a stale grant", async () =>
   document.dispatchEvent(new Event("visibilitychange"));
   expect(extendWorkspace).not.toHaveBeenCalled();
 });
+
+it("replays compaction and updates the open context meter when the agent resumes", async () => {
+  const user = userEvent.setup();
+  const base = { taskId: running.id, createdAt: running.createdAt };
+  const snapshot = (seq: number, compacting: boolean): EventDto => ({
+    ...base,
+    type: "task.log",
+    seq,
+    payload: {
+      kind: "agent.context",
+      role: "author",
+      used: compacting ? 180000 : 24000,
+      limit: 200000,
+      instructions: 2000,
+      messages: 4000,
+      agent: 8000,
+      tools: compacting ? 166000 : 10000,
+      estimated: compacting,
+      compacting,
+    },
+  });
+  let resume!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  openTask(running, {
+    listEvents: async () => ({
+      events: [
+        { ...base, type: "step.started", seq: 1, payload: { step: "implement" } },
+        snapshot(2, true),
+      ],
+    }),
+    async *streamEvents() {
+      await ready;
+      yield snapshot(3, false);
+    },
+  });
+  await screen.findByText("Automatically compacting.");
+  expect(screen.queryByText("Thinking")).toBeNull();
+  const meter = screen.getByRole("button", { name: /Author context window, 90% used/ });
+  meter.focus();
+  expect((await screen.findByRole("tooltip")).textContent).toContain("≈ 180,000 / 200,000 tokens");
+  resume();
+  await screen.findByRole("button", { name: /Author context window, 12% used/ });
+  expect(screen.queryByText("Automatically compacting.")).toBeNull();
+  expect(screen.getByText("Thinking")).toBeDefined();
+  const tooltip = screen.getByRole("tooltip");
+  expect(tooltip.textContent).toContain("12% used (88% left)");
+  expect(tooltip.textContent).toContain("24,000 / 200,000 tokens");
+  expect(tooltip.textContent).toContain("Tool results10,000");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  await user.click(meter);
+  expect(await screen.findByRole("tooltip")).toBeDefined();
+});

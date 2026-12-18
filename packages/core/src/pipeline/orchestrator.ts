@@ -139,6 +139,7 @@ export interface PipelineConfig {
   maxReviewRounds: number;
   /** Author passes spent fixing failing checks before the reviewer sees the change. */
   maxCheckFixAttempts: number;
+  contextBudget?: number;
   authorMaxTurns: number;
   reviewerMaxTurns: number;
   verifyTimeoutMs: number;
@@ -877,6 +878,8 @@ class TaskRun {
         tools: authorTools(sandbox),
         finish: submitWork,
         onProgress: saveProgress,
+        contextBudget: this.deps.config.contextBudget,
+        onContext: (context) => this.emit("task.log", { kind: "agent.context", ...context }),
         maxTurns: this.deps.config.authorMaxTurns,
         effort: this.task.options.effort ?? this.deps.config.effort,
         onEvent: (event) => {
@@ -1199,6 +1202,8 @@ class TaskRun {
       prompt,
       tools: reviewerTools(sandbox),
       finish: submitReview,
+      contextBudget: this.deps.config.contextBudget,
+      onContext: (context) => this.emit("task.log", { kind: "agent.context", ...context }),
       maxTurns: this.deps.config.reviewerMaxTurns,
       effort: this.task.options.effort ?? this.deps.config.effort,
       onEvent: (event) => this.onAgentEvent(event),

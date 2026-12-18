@@ -11,6 +11,7 @@ import { runAgentLoop, type AgentTool as PiTool } from "@earendil-works/pi-agent
 import { contentText, type UserMessage } from "@earendil-works/pi-ai";
 import { jsonSchema, tool, type JSONSchema7, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
+import { estimateContext, measuredContext } from "./context";
 import { compactHistory } from "./compact";
 import { ContextOverflow, descriptor, request } from "./model";
 
@@ -95,6 +96,15 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
       },
     };
   });
+  let context: ReturnType<typeof estimateContext> | undefined;
+  let counted = 0;
+  const prepare = async (overflow = false) => {
+    const before = estimateContext(options, declarations, messages.slice(counted), context);
+    const compacted = await compactHistory(options, messages, usage, before, overflow);
+    const current = compacted ? estimateContext(options, declarations, messages) : before;
+    await options.onContext?.(current);
+    return { current, compacted };
+  };
   try {
     signal?.throwIfAborted();
     await runAgentLoop(
@@ -193,7 +203,7 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
         signal?.throwIfAborted();
         // The durable transcript retains provider-native metadata. Pi's transient
         // messages are only needed for turn scheduling, validation and dispatch.
-        await compactHistory(options, messages, usage);
+        let { current } = await prepare();
         turns++;
         const send = () => request(options, options.system, messages, usage, declarations);
         const response = await send().catch(async (error: unknown) => {
@@ -202,7 +212,9 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
           signal?.throwIfAborted();
           if (turns >= options.maxTurns) throw error;
           if (error instanceof ContextOverflow) {
-            if (!(await compactHistory(options, messages, usage, true))) throw error;
+            const retry = await prepare(true);
+            if (!retry.compacted) throw error;
+            current = retry.current;
           } else {
             if (error instanceof AgentError || retriedUnexpectedFailure) throw error;
             retriedUnexpectedFailure = true;
@@ -210,6 +222,16 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
           turns++;
           return send();
         });
+        const { usage: step } = await response.result();
+        const input = step.input + step.cacheRead;
+        if (input > 0) {
+          context = measuredContext(current, input, step.output);
+          counted = messages.length;
+          await options.onContext?.(context);
+        } else {
+          context = undefined;
+          counted = 0;
+        }
         for (const settle of pending.splice(0)) settle(true);
         return response;
       },

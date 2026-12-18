@@ -143,6 +143,10 @@ describe("renderEvent", () => {
     ]);
   });
 
+  it("leaves context snapshots out of the transcript", () => {
+    expect(renderEvent(ev(1, "task.log", { kind: "agent.context", used: 100 }))).toEqual([]);
+  });
+
   it("leaves out the signal that the diff changed", () => {
     expect(
       renderEvent(ev(1, "task.log", { kind: "changes", files: 1, message: "The change is now…" })),

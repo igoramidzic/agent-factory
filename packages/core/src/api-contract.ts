@@ -88,6 +88,21 @@ const ownerFields = {
   mine: z.boolean().default(true),
 };
 
+/** Numeric task.log snapshot for the active agent. No conversation content. */
+const tokens = z.number().int().nonnegative();
+export const agentContextSchema = z.object({
+  role: z.enum(["author", "reviewer"]),
+  limit: tokens.positive(),
+  used: tokens,
+  estimated: z.boolean(),
+  compacting: z.boolean(),
+  instructions: tokens,
+  messages: tokens,
+  agent: tokens,
+  tools: tokens,
+});
+export type AgentContext = z.infer<typeof agentContextSchema>;
+
 export const eventSchema = z.object({
   seq: z.number(),
   taskId: z.string(),

@@ -802,6 +802,12 @@ describe("pipeline", () => {
     );
     expect(await runTask(d, task.id)).toBe("completed");
     const logs = store.eventsOf(task.id, "task.log");
+    const contexts = logs.filter((e) => e.payload.kind === "agent.context" && !e.payload.estimated);
+    expect(contexts.map((e) => e.payload)).toMatchObject([
+      { role: "author", used: 15 },
+      { role: "author", used: 15 },
+      { role: "reviewer", used: 15 },
+    ]);
     const agents = logs.filter((e) => e.payload.kind === "agent.timing");
     expect(agents.map((e) => e.payload.role)).toEqual(["author", "reviewer"]);
     expect(agents[0]!.payload).toMatchObject({ toolCalls: 1, turns: 2 });

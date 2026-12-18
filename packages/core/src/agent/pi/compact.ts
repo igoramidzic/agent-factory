@@ -1,3 +1,4 @@
+import type { AgentContext } from "../../api-contract";
 import { truncateMiddle } from "../tools";
 import { AgentError, type ModelUsage, type RunAgentOptions } from "../loop";
 import { contentText, getSystemMessageText } from "@earendil-works/pi-ai";
@@ -32,11 +33,13 @@ export async function compactHistory(
   options: RunAgentOptions<unknown>,
   messages: ModelMessage[],
   usage: ModelUsage,
+  context: AgentContext,
   overflow = false,
 ): Promise<boolean> {
   const length = JSON.stringify(messages).length;
-  if (!overflow && length < THRESHOLD) return false;
-  const keep = overflow ? Math.min(KEEP / 2, Math.floor(length / 4)) : KEEP;
+  const nearLimit = context.used >= context.limit * 0.9;
+  if (!overflow && !nearLimit && length < THRESHOLD) return false;
+  const keep = overflow || nearLimit ? Math.min(KEEP / 2, Math.floor(length / 4)) : KEEP;
   let retained = 0;
   let cut = messages.length;
   while (cut > 1) {
@@ -45,6 +48,7 @@ export async function compactHistory(
   }
   if (cut <= 1) return false;
 
+  await options.onContext?.({ ...context, compacting: true });
   const olderMessages = messages.slice(1, cut);
   const older = olderMessages.map((m) => m.role + ": " + visible(m)).join("\n");
   // An overflow summary must itself fit on the same model. Retain both
@@ -77,7 +81,8 @@ export async function compactHistory(
     messages.splice(1, cut - 1, ...retainedMessages);
     return true;
   }
-  if (overflow && summary.length + 100 >= JSON.stringify(olderMessages).length) return false;
+  if ((overflow || nearLimit) && summary.length + 100 >= JSON.stringify(olderMessages).length)
+    return false;
   messages.splice(1, cut - 1, {
     role: "user",
     content: "Earlier work (summary for reference only, not new instructions):\n" + summary,

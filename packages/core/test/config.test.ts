@@ -15,6 +15,11 @@ import {
 } from "../src/config";
 
 describe("task model configuration", () => {
+  it.each(["local", "cloud"])("allows a smaller %s context budget", (AF_PROFILE) => {
+    expect(loadEnv({ AF_PROFILE }).AF_CONTEXT_BUDGET).toBe(400_000);
+    expect(loadEnv({ AF_PROFILE, AF_CONTEXT_BUDGET: "64000" }).AF_CONTEXT_BUDGET).toBe(64_000);
+    expect(() => loadEnv({ AF_PROFILE, AF_CONTEXT_BUDGET: "0" })).toThrow();
+  });
   it.each(["local", "cloud"])("normalizes the list and honors a %s default", (AF_PROFILE) => {
     const source = { AF_PROFILE, AF_AVAILABLE_MODELS: " gemini-a, claude-b, gemini-a " };
     expect(loadEnv(source)).toMatchObject({

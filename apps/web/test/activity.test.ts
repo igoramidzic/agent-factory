@@ -571,3 +571,35 @@ it("keeps replies outside finished work and excludes the wait for input", () => 
     liveFrom: 5,
   });
 });
+
+it("keeps only the active agent's context out of the timeline and clears it on stops", () => {
+  const payload = {
+    kind: "agent.context",
+    role: "author",
+    used: 150,
+    limit: 500,
+    instructions: 50,
+    messages: 20,
+    agent: 50,
+    tools: 30,
+    estimated: true,
+    compacting: true,
+  };
+  const start = event("step.started", { step: "implement" });
+  const active = [start, event("task.log", payload)];
+  expect(summarize(active).context).toMatchObject({ used: 150, compacting: true });
+  expect(buildTimeline(active)).toEqual(buildTimeline([start]));
+  for (const stop of [
+    event("task.log", { kind: "agent.timing" }),
+    event("step.finished", { step: "implement" }),
+    event("task.status", { status: "queued" }),
+    event("step.started", { step: "review" }),
+    event("input.requested"),
+    event("task.cancelled"),
+    event("task.failed"),
+    event("task.completed"),
+  ])
+    expect(summarize([...active, stop]).context).toBeUndefined();
+  for (const bad of [{ limit: 0 }, { used: -1 }, { role: "reviewer" }, { tools: "oops" }])
+    expect(summarize([start, event("task.log", { ...payload, ...bad })]).context).toBeUndefined();
+});

@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { EFFORTS } from "./domain";
+import { DEFAULT_CONTEXT_BUDGET, EFFORTS } from "./domain";
 
 // ---------------------------------------------------------------------------
 // factory.yaml: the organisation
@@ -392,6 +392,7 @@ export const envSchema = z.object({
   AF_WORKER_MAX_ATTEMPTS: int(3),
   AF_MAX_REVIEW_ROUNDS: int(3),
   AF_MAX_CHECK_FIX_ATTEMPTS: int(2),
+  AF_CONTEXT_BUDGET: int(DEFAULT_CONTEXT_BUDGET),
   AF_AUTHOR_MAX_TURNS: int(80),
   AF_REVIEWER_MAX_TURNS: int(40),
   AF_VERIFY_TIMEOUT_SECONDS: int(900),

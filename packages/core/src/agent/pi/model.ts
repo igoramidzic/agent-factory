@@ -13,7 +13,7 @@ import {
 import { streamText, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
 
-// No routable URL or credential. Pi's provider catalog is never consulted.
+// Scheduling only. No routable URL or credential. The meter uses the actual model ID.
 const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 export const descriptor: Model<string> = {
   api: "factory",

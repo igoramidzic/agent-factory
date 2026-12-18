@@ -6,6 +6,8 @@ import {
   type AgentTool,
   type AgentEvent,
 } from "../src/agent/loop";
+import type { AgentContext } from "../src/api-contract";
+import { contextLimit } from "../src/agent/pi/context";
 import * as adapter from "../src/agent/pi/model";
 import { ScriptedModel } from "../src/testing";
 import { modelMessageSchema, type ModelMessage } from "ai";
@@ -38,6 +40,57 @@ function options(model: ScriptedModel, work = async () => {}) {
 }
 
 describe("embedded Pi", () => {
+  it("uses model metadata within the working budget, including Vertex aliases", () => {
+    expect(contextLimit("vertex:gemini-3-pro")).toBe(400_000);
+    expect(contextLimit("gemini-2.5-pro", 2_000_000)).toBe(1_048_576);
+    expect(contextLimit("claude-sonnet-4-5@20250929")).toBe(200_000);
+    expect(contextLimit("claude-haiku-4-5", 50_000)).toBe(50_000);
+    expect(contextLimit("custom")).toBe(100_000);
+  });
+
+  it("measures one request at a time and estimates new tool results between requests", async () => {
+    const snapshots: AgentContext[] = [];
+    const model = new ScriptedModel(() => [[echo], [done]]);
+    const run = await runAgent({
+      ...options(model),
+      model: model.languageModel("claude-haiku-4-5"),
+      onContext: (c) => void snapshots.push(c),
+    });
+    expect(snapshots).toMatchObject([
+      { estimated: true, role: "author", limit: 200_000, tools: 0 },
+      { estimated: false, used: 15 },
+      { estimated: true },
+      { estimated: false, used: 15 },
+    ]);
+    expect(snapshots[2]!.tools).toBeGreaterThan(0);
+    expect(snapshots[2]!.used).toBe(15 + snapshots[2]!.tools);
+    for (const c of snapshots) expect(c.instructions + c.messages + c.agent + c.tools).toBe(c.used);
+    expect(JSON.stringify(snapshots)).not.toContain("factory policy");
+    expect(run.usage.inputTokens).toBe(20);
+  });
+
+  it("compacts near a smaller budget before the character threshold and resets the estimate", async () => {
+    const model = new ScriptedModel((_role, _run, req) =>
+      req.tools.length ? [[done]] : [[{ text: "compressed" }]],
+    );
+    const snapshots: AgentContext[] = [];
+    const history = longHistory().slice(0, 9);
+    const run = await runAgent({
+      ...options(model),
+      history,
+      contextBudget: 24_000,
+      onContext: (c) => void snapshots.push(c),
+    });
+    expect(snapshots).toMatchObject([
+      { compacting: true, limit: 24_000 },
+      { compacting: false, estimated: true },
+      { compacting: false, estimated: false, used: 15 },
+    ]);
+    expect(snapshots[1]!.used).toBeLessThan(snapshots[0]!.used);
+    expect(JSON.stringify(run.messages)).toContain("compressed");
+    expect(model.requests).toHaveLength(2);
+  });
+
   it("runs serially, reports events, and resumes closed checkpoints", async () => {
     const scripted = new ScriptedModel((_role, run) =>
       run === 1
@@ -205,7 +258,14 @@ describe("embedded Pi", () => {
         },
       );
     }
-    const out = await runAgent({ ...opts, model: retry, history });
+    const states: boolean[] = [];
+    const out = await runAgent({
+      ...opts,
+      model: retry,
+      history,
+      onContext: (c) => void states.push(c.compacting),
+    });
+    expect(states).toEqual([false, true, false, false]);
     expect(out.result.answer).toBe("ok");
     expect(calls).toBe(3);
     expect(out.turns).toBe(2);
@@ -351,12 +411,16 @@ describe("embedded Pi", () => {
         };
       },
     });
+    const snapshots: AgentContext[] = [];
     const run = runAgent({
       ...options(scripted),
       model,
       history: longHistory(),
+      onContext: (c) => void snapshots.push(c),
     });
     const result = await run;
+    expect(snapshots.map((c) => c.compacting)).toEqual([true, false, false]);
+    expect(snapshots.at(-1)?.used).toBe(15);
     expect(result.result.answer).toBe("ok");
     expect(result.usage.outputTokens).toBe(count * 4096 + (count === 1 ? 10 : 5));
     expect(JSON.stringify(result.messages)).not.toContain("partial");

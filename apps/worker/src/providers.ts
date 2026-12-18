@@ -172,6 +172,7 @@ export function pipelineConfig(env: Env): PipelineConfig {
     effort: env.AF_MODEL_EFFORT,
     maxReviewRounds: env.AF_MAX_REVIEW_ROUNDS,
     maxCheckFixAttempts: env.AF_MAX_CHECK_FIX_ATTEMPTS,
+    contextBudget: env.AF_CONTEXT_BUDGET,
     authorMaxTurns: env.AF_AUTHOR_MAX_TURNS,
     reviewerMaxTurns: env.AF_REVIEWER_MAX_TURNS,
     verifyTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
