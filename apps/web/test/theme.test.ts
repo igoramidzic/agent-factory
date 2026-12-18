@@ -20,6 +20,7 @@ it("uses dark styling for all dark surfaces", () => {
     "mint",
     "github-light",
     "lavender",
+    "mario",
   ]);
   expect(isDarkTheme(undefined)).toBe(false);
 });

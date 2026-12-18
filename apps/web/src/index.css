@@ -119,6 +119,7 @@
 .mint,
 .github-light,
 .lavender,
+.mario,
 .nord,
 .dracula,
 .gruvbox,
@@ -204,6 +205,31 @@
   --negative: #bb3455;
   --warning: #905912;
   --info: #325fb0;
+}
+
+/* Sky, Mario's cap, pipe green, coin gold and overall blue, darkened where
+ * they carry text so every pairing stays readable. */
+.mario {
+  --background: #e1eeff;
+  --foreground: #2b1a10;
+  --card: #fffdf6;
+  --popover: #ffffff;
+  --primary: #c4221a;
+  --primary-foreground: #ffffff;
+  --muted: #cfe2fc;
+  --muted-foreground: #4a5671;
+  --accent: #ffe9a6;
+  --border: #b9d1f2;
+  --input: #98b7e2;
+  --positive: #176f25;
+  --negative: #c0221a;
+  --warning: #8a5a00;
+  --info: #0a68b0;
+}
+
+.mario ::selection {
+  background-color: #fbd000;
+  color: #2b1a10;
 }
 
 .nord {
