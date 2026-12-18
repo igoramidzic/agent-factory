@@ -4,6 +4,7 @@ import type { TaskUpdate } from "@af/core/api-contract";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
+import { toast } from "sonner";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { readNotifyPref } from "../src/lib/notify";
@@ -46,7 +47,43 @@ function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks") {
   );
 }
 
+it.each([
+  ["awaiting_input", "warning"],
+  ["completed", "success"],
+  ["failed", "error"],
+] as const)(
+  "only toasts about other tasks when the open task becomes %s",
+  async (status, method) => {
+    const user = userEvent.setup();
+    const show = vi.spyOn(toast, method);
+    const current = taskDetail({ status: "running", title: "Current task" });
+    const other = { ...current, id: "other", title: "Other task" };
+    const update = deferred<void>();
+    dashboard({
+      listTasks: async () => ({ tasks: [current, other] }),
+      async *streamTaskUpdates() {
+        yield { kind: "sync" };
+        await update.promise;
+        yield { kind: "upsert", task: { ...current, status } };
+        yield { kind: "upsert", task: { ...other, status } };
+      },
+    });
+    await user.click(await screen.findByRole("link", { name: current.title }));
+    await screen.findByText("Selected task");
+    update.resolve();
+    await waitFor(() =>
+      expect(show).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ description: other.title }),
+      ),
+    );
+    expect(show).toHaveBeenCalledOnce();
+    if (status === "awaiting_input") expect(document.title).toContain("(2)");
+  },
+);
+
 it("waits for sync, applies a live request for input and reconciles deleted tasks after reconnect", async () => {
+  const warning = vi.spyOn(toast, "warning");
   const task = taskDetail({ status: "running", finishedAt: null });
   const listTasks = vi
     .fn<AgentFactoryClient["listTasks"]>()
@@ -74,6 +111,7 @@ it("waits for sync, applies a live request for input and reconciles deleted task
   update.resolve({ kind: "upsert", task: { ...task, status: "awaiting_input" } });
   await screen.findByText("Waiting for your answer");
   expect(document.title).toContain("(1)");
+  expect(warning).toHaveBeenCalledOnce();
   expect(listTasks).toHaveBeenCalledOnce();
   reconnect.resolve();
   await screen.findByText("No tasks yet");

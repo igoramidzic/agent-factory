@@ -48,7 +48,7 @@ function showNotification(alert: TaskAlert, open: () => void) {
 
 /**
  * Watches the person's own tasks while the app is open and tells them when one is done,
- * failed or needs their answer: a toast when the tab is in view, a browser notification
+ * failed or needs their answer: a toast for other tasks in a visible tab, a browser notification
  * (if they turned them on) when the window isn't in front. Keeps the count of tasks that
  * need them in the page title. Mount once, in the shell.
  */
@@ -73,7 +73,7 @@ export function useTaskNotifications() {
     setUnread((ids) => unreadTaskIds(ids, alerts, onList, openTaskId));
     for (const alert of alerts) {
       const open = () => void navigateRef.current(`/tasks/${alert.id}`);
-      if (document.visibilityState === "visible") showToast(alert, open);
+      if (alert.id !== openTaskId && document.visibilityState === "visible") showToast(alert, open);
       if (!document.hasFocus() && notifyEnabled()) showNotification(alert, open);
     }
   }, [tasks, onList, openTaskId]);
