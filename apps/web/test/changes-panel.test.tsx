@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, FileDiff, TaskChanges, TaskDetailDto } from "@af/core/api-contract";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
@@ -264,4 +264,44 @@ it("says why the changes could not be read", async () => {
   });
   await user.click(await toggle());
   expect((await screen.findByRole("alert")).textContent).toContain("Could not read it.");
+});
+
+it("renders large diffs a screenful at a time as the reader scrolls", async () => {
+  const observe = new Map<Element, (visible: boolean) => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (entries: { target: Element; isIntersecting: boolean }[]) => void,
+      ) {}
+      observe(target: Element) {
+        observe.set(target, (isIntersecting) => this.callback([{ target, isIntersecting }]));
+      }
+      disconnect() {}
+    },
+  );
+  const files = Array.from({ length: 10 }, (_, i) =>
+    file(`file${i}.ts`, {
+      additions: 200,
+      deletions: 0,
+      diff: ["@@ -0,0 +1,200 @@", ...Array.from({ length: 200 }, (_, j) => `+row ${i}/${j}`)].join(
+        "\n",
+      ),
+    }),
+  );
+  open(running, { taskChanges: async () => changes(files) });
+  await userEvent.setup().click(await toggle());
+  const region = await panel();
+  await within(region).findByText("10 files");
+  expect(region.querySelectorAll("[data-line]").length).toBeLessThan(200);
+  const chunks = [...observe.values()];
+  act(() => chunks[0]!(true));
+  within(region).getByText("row 0/0");
+  act(() => {
+    chunks[0]!(false);
+    chunks.at(-1)!(true);
+  });
+  expect(within(region).queryByText("row 0/0")).toBeNull();
+  within(region).getByText("row 9/199");
+  within(region).getByText("200");
 });

@@ -11,7 +11,9 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  createContext,
   memo,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -19,6 +21,7 @@ import {
   useRef,
   useState,
   type Ref,
+  type RefObject,
 } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -102,16 +105,28 @@ const LINE: Record<DiffLine["kind"], string> = {
 const SIGN: Partial<Record<DiffLine["kind"], string>> = { added: "+", removed: "-" };
 const NUMBER = "w-11 shrink-0 pr-2 text-right text-muted-foreground/80 select-none";
 
-function Lines({ diff }: { diff: string }) {
-  const lines = useMemo(() => {
-    const [first, ...rest] = diffLines(diff);
-    // It separates hunks, so above the first one it is only worth a row for what it says.
-    return first?.kind === "hunk" && !first.text ? rest : first ? [first, ...rest] : [];
-  }, [diff]);
+const DiffScroller = createContext<RefObject<HTMLDivElement | null> | null>(null);
+const CHUNK_SIZE = 64;
+
+function LineChunk({ lines }: { lines: DiffLine[] }) {
+  const scroller = useContext(DiffScroller);
+  const chunk = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!scroller || !chunk.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => setVisible(entries.at(-1)!.isIntersecting),
+      { root: scroller.current, rootMargin: "600px 0px" },
+    );
+    observer.observe(chunk.current);
+    return () => observer.disconnect();
+  }, [scroller]);
+
+  // Rows never wrap. Reserve their exact height so jumps and sticky headings stay put.
   return (
-    <div className="overflow-x-auto overscroll-x-contain">
-      <div className="w-max min-w-full py-1 font-mono text-[0.8125rem] leading-5">
-        {lines.map((line, index) => (
+    <div ref={chunk} style={{ height: `${lines.length}lh` }}>
+      {(!scroller || visible) &&
+        lines.map((line, index) => (
           <div key={index} data-line={line.kind} className={cn("flex", LINE[line.kind])}>
             {line.kind === "hunk" ? (
               <span className="px-3 whitespace-pre">⋯ {line.text}</span>
@@ -124,6 +139,27 @@ function Lines({ diff }: { diff: string }) {
               </>
             )}
           </div>
+        ))}
+    </div>
+  );
+}
+
+function Lines({ diff }: { diff: string }) {
+  const chunks = useMemo(() => {
+    const lines = diffLines(diff);
+    // An empty first hunk header has nothing to separate.
+    const start = lines[0]?.kind === "hunk" && !lines[0].text ? 1 : 0;
+    const chunks = [];
+    for (let i = start; i < lines.length; i += CHUNK_SIZE) {
+      chunks.push(lines.slice(i, i + CHUNK_SIZE));
+    }
+    return chunks;
+  }, [diff]);
+  return (
+    <div className="overflow-x-auto overscroll-x-contain">
+      <div className="w-max min-w-full py-1 font-mono text-[0.8125rem] leading-5">
+        {chunks.map((lines, index) => (
+          <LineChunk key={index} lines={lines} />
         ))}
       </div>
     </div>
@@ -343,12 +379,16 @@ function Files({
     () => (path: string, open: boolean) => setFolds((folds) => new Map(folds).set(path, open)),
   );
 
-  const { tree, ordered } = useMemo(() => {
+  const { tree, ordered, virtualize } = useMemo(() => {
     const query = filter.trim().toLowerCase();
     const tree = fileTree(
       query ? files.filter((file) => file.path.toLowerCase().includes(query)) : files,
     );
-    return { tree, ordered: inTreeOrder(tree) };
+    const ordered = inTreeOrder(tree);
+    const { additions, deletions } = countChanges(ordered);
+    // Paint small reviews immediately, without waiting for the first observer callback.
+    const virtualize = typeof IntersectionObserver !== "undefined" && additions + deletions > 100;
+    return { tree, ordered, virtualize };
   }, [files, filter]);
 
   return (
@@ -382,24 +422,26 @@ function Files({
         </nav>
       )}
       <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-        {ordered.length === 0 ? (
-          <p className="px-4 py-6 text-center text-muted-foreground">
-            No changed files match “{filter.trim()}”.
-          </p>
-        ) : (
-          ordered.map((file, index) => (
-            <FileSection
-              key={file.path}
-              file={file}
-              open={
-                folds.get(file.path) ??
-                (index < FOLD_AFTER && file.additions + file.deletions <= FOLD_LINES)
-              }
-              onToggle={fold}
-              register={register}
-            />
-          ))
-        )}
+        <DiffScroller value={virtualize ? scroller : null}>
+          {ordered.length === 0 ? (
+            <p className="px-4 py-6 text-center text-muted-foreground">
+              No changed files match “{filter.trim()}”.
+            </p>
+          ) : (
+            ordered.map((file, index) => (
+              <FileSection
+                key={file.path}
+                file={file}
+                open={
+                  folds.get(file.path) ??
+                  (index < FOLD_AFTER && file.additions + file.deletions <= FOLD_LINES)
+                }
+                onToggle={fold}
+                register={register}
+              />
+            ))
+          )}
+        </DiffScroller>
       </div>
     </div>
   );

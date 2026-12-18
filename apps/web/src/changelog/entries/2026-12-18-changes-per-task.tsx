@@ -36,7 +36,7 @@ export const entry: ChangelogNote = {
   title: "Changes stays closed until you open it",
   summary: "Each task remembers whether you opened its Changes panel in this tab.",
   points: [
-    "Select Changes to follow edits as the agent works.",
+    "Changes opens faster on large edits and shows more lines as you scroll.",
     "Switch tasks and come back to find the panel just as you left it.",
   ],
   Demo,
