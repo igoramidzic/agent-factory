@@ -4,6 +4,10 @@ import { buildTimeline, stageTiming, summarize } from "../src/lib/activity";
 import { practiceClock, practiceTask, practiceTasks } from "../src/lib/practice-task";
 import { stepOn } from "../src/lib/task-tour";
 
+it("places the tour card above the merge request suggestion", () => {
+  expect(stepOn("gitlab", "list")).toMatchObject({ target: "suggestion", side: "top" });
+});
+
 it("picks up from the nearest step when the browser changes the page", () => {
   expect(stepOn("code", "task")?.id).toBe("code");
   expect(stepOn("code", "list")?.id).toBe("send");

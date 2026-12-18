@@ -143,6 +143,7 @@ const CONTENT = [
     id: "gitlab",
     page: "list",
     target: "suggestion",
+    side: "top",
     title: "Fix a merge request in one press",
     body: "When one of your open merge requests needs attention, it shows up here. Open it to read what it needs, then start a task and the agents take care of it on the same branch.",
   },
