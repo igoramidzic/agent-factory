@@ -324,6 +324,47 @@ it("shows stored answers and older plain text answers in the thread", () => {
   ]);
 });
 
+it("pairs each clarification with its answer and omits the unused choices on replay", () => {
+  const request = event("input.requested", {
+    kind: "clarification",
+    inputId: "scope",
+    options: [],
+    question:
+      "**Which part?**\n\n- API\n- Worker\n\n**Which checks?**\n\n- Cargo\n- Both\n\n**Any constraints?**",
+  });
+  const replay = (text: string) =>
+    buildTimeline([
+      request,
+      event("input.answered", {
+        inputId: "scope",
+        answer: { text },
+      }),
+    ]);
+  expect(replay("1. API\n2. Both\n3. Keep CI green.\nInclude docs.")).toMatchObject([
+    {
+      kind: "answer",
+      text: undefined,
+      responses: [
+        { question: "Which part?", answer: "API" },
+        { question: "Which checks?", answer: "Both" },
+        { question: "Any constraints?", answer: "Keep CI green.\nInclude docs." },
+      ],
+    },
+  ]);
+  for (const text of ["Keep everything.", "1. API\n3. Cargo\n2. Later"]) {
+    expect(replay(text)).toMatchObject([
+      {
+        responses: [
+          {
+            question: "Which part?\n\nWhich checks?\n\nAny constraints?",
+            answer: text,
+          },
+        ],
+      },
+    ]);
+  }
+});
+
 it("pairs each decision with its finding across rounds and preserves instructions on replay", () => {
   const events = [
     event("review.round", { findings: [{ id: "R1-F1", title: "Include $50 orders?" }] }),

@@ -466,13 +466,15 @@ function Item({
             ) : (
               <>
                 {item.responses && (
-                  <dl className="grid grid-cols-1 divide-y text-sm">
+                  <dl className="grid grid-cols-1 divide-y text-sm wrap-anywhere">
                     {item.responses.map(({ question, answer, note }, index) => (
-                      <div key={index} className="grid gap-1 py-3 first:pt-0 last:pb-0">
-                        <dt className="whitespace-pre-wrap text-xs text-muted-foreground">
+                      <div key={index} className="grid gap-1.5 py-3 first:pt-0 last:pb-0">
+                        <dt className="text-xs/relaxed text-muted-foreground">
                           <Markdown text={question} />
                         </dt>
-                        <dd className="font-medium whitespace-pre-wrap">{answer}</dd>
+                        <dd className="font-medium whitespace-pre-wrap leading-relaxed">
+                          {answer}
+                        </dd>
                         {note && <dd className="whitespace-pre-wrap">{note}</dd>}
                       </div>
                     ))}

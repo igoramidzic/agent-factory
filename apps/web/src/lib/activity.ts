@@ -455,6 +455,30 @@ export function readDecisionPrompt(value: unknown): DecisionPrompt | undefined {
   return question && accept && fix ? { question, accept, fix } : undefined;
 }
 
+// Multi-question clarifications are saved as Markdown prompts and a numbered
+// reply. Older clients also allow a single free-form answer to the whole set.
+function clarificationResponses(prompt: string, text: string): AnsweredQuestion[] | undefined {
+  const blocks = prompt.split(/\n\n(?=\*\*)/);
+  if (blocks.length < 2) return;
+  const questions: string[] = [];
+  for (const block of blocks) {
+    const heading = block.split("\n\n- ", 1)[0]!;
+    if (!heading.startsWith("**") || !heading.endsWith("**")) return;
+    questions.push(heading.slice(2, -2));
+  }
+  const answers = text.split(/\n(?=\d+\. )/);
+  if (
+    answers.length !== questions.length ||
+    !answers.every((line, i) => line.startsWith(`${i + 1}. `))
+  ) {
+    return [{ question: questions.join("\n\n"), answer: text }];
+  }
+  return questions.map((question, i) => ({
+    question,
+    answer: answers[i]!.replace(/^\d+\. /, ""),
+  }));
+}
+
 function answeredQuestions(
   answer: Payload,
   request: Payload | undefined,
@@ -502,6 +526,10 @@ function answeredQuestions(
     : undefined;
   const label = (option && str(option, "label")) ?? choice;
   const text = str(answer, "text", "answer");
+  if (request?.["kind"] === "clarification" && question && text && !label) {
+    const responses = clarificationResponses(question, text);
+    if (responses) return responses;
+  }
   const value = label ?? text;
   return question && value
     ? [{ question, answer: value, ...(label && text ? { note: text } : {}) }]
