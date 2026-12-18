@@ -128,7 +128,7 @@ export function TaskView({
   return (
     <div
       data-slot="task-page"
-      className="mx-auto flex min-h-[calc(100dvh-var(--header-height))] w-full max-w-5xl flex-col px-4 pt-5 wrap-anywhere [--thread-bg:color-mix(in_oklch,var(--muted)_75%,var(--card))] md:px-6 dark:[--thread-bg:var(--background)]"
+      className="mx-auto flex min-h-[calc(100dvh-var(--header-height))] w-full max-w-5xl flex-col px-4 pt-5 wrap-anywhere [--thread-bg:color-mix(in_oklab,var(--muted)_75%,var(--card))] md:px-6 dark:[--thread-bg:var(--background)]"
     >
       <div data-tour="heading" className="mb-2 grid grid-cols-1 gap-2">
         <Button

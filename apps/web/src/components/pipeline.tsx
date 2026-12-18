@@ -78,14 +78,14 @@ export function Pipeline({
                 state === "todo" && "bg-muted",
                 state === "failed" && "bg-negative",
                 state === "cancelled" && "bg-muted-foreground/50",
-                state === "current" && (waiting ? "bg-warning/30" : "bg-info/25"),
+                state === "current" && (waiting ? "bg-primary/25" : "bg-info/25"),
               )}
             >
               {state === "current" && (
                 <span
                   className={cn(
                     "block h-full w-1/3",
-                    waiting ? "bg-warning" : "bg-info",
+                    waiting ? "bg-primary" : "bg-info",
                     working && "animate-indeterminate",
                   )}
                 />
@@ -175,7 +175,7 @@ export function TimedPipeline({
                 done && "border-input bg-card text-muted-foreground shadow-xs",
                 current &&
                   (waiting
-                    ? "border-warning/40 bg-warning/10 text-warning"
+                    ? "border-primary/40 bg-primary/10 text-primary"
                     : "border-info/40 bg-info/10 text-info"),
                 here && status === "failed" && "border-negative/40 bg-negative/10 text-negative",
                 here &&

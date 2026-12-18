@@ -45,7 +45,7 @@ const security: SuggestionDto = {
   url: "https://gitlab.example/team/docs/-/pipelines/98/security",
 };
 
-function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn()) {
+function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn(), route = "/tasks") {
   let listed = suggestions;
   const setSuggestionDismissed = vi.fn(
     async ({ number, kind }: { number: number; kind?: string }) => {
@@ -61,7 +61,7 @@ function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn()) {
     </Routes>,
     {
       path: "*",
-      route: "/tasks",
+      route,
       session: { suggestionsAvailable: true },
       client: {
         suggestionThreads,
@@ -183,6 +183,18 @@ it("reads review comments in full beside the list, then steps through and closes
 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+});
+
+it("opens the merge request named in the address, once the list has arrived", async () => {
+  const threads = vi.fn().mockResolvedValue({ threads: [] });
+  open(
+    [feedback, security],
+    threads,
+    `/tasks?mr=${encodeURIComponent(`${security.repoId}!${security.number}`)}`,
+  );
+  const panel = await screen.findByRole("complementary");
+  await within(panel).findByText("Merge request 2 of 2");
+  within(panel).getByRole("heading", { name: "Upgrade the image parser" });
 });
 
 it("puts a whole merge request away from its row", async () => {

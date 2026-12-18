@@ -323,7 +323,27 @@ export function TasksPage() {
   const [toured, setToured] = useState(touring);
   if (touring && !toured) setToured(true);
   if (!touring && toured && search) setToured(false);
-  const [open, setOpen] = useState<OpenSuggestion>();
+  // The open merge request is in the address, so Back and Forward step through them.
+  const [, setParams] = useSearchParams();
+  const key = params.get("mr") ?? undefined;
+  const [index, setIndex] = useState(0);
+  const open = useMemo(() => (key ? { key, index } : undefined), [key, index]);
+  const setOpen = useCallback(
+    (next: OpenSuggestion | undefined, settled = false) => {
+      if (next) setIndex(next.index);
+      if (next?.key === key) return;
+      setParams(
+        (params) => {
+          if (next) params.set("mr", next.key);
+          else params.delete("mr");
+          return params;
+        },
+        // One that went away leaves no entry to come back to.
+        { replace: settled, preventScrollReset: true },
+      );
+    },
+    [key, setParams],
+  );
   const board = !touring && !toured;
 
   if (!tour.shows("tasks"))

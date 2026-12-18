@@ -16,6 +16,7 @@ import { useNow } from "@/hooks/use-now";
 import {
   kindOf,
   useSuggestionGroups,
+  useSuggestions,
   useSuggestionThreads,
   type CommentSuggestion,
 } from "@/hooks/use-suggestions";
@@ -119,9 +120,13 @@ export function SuggestionPanel({
   onOpen,
 }: {
   open: OpenSuggestion | undefined;
-  onOpen: (open: OpenSuggestion | undefined) => void;
+  /** `settled`: the list changed under it, which is not a step the person took. */
+  onOpen: (open: OpenSuggestion | undefined, settled?: boolean) => void;
 }) {
   const groups = useSuggestionGroups();
+  // One named in the address is not gone just because the list has yet to arrive.
+  const list = useSuggestions();
+  const loading = list.data === undefined && !list.error;
   const actions = useMergeRequestActions();
   const at = open ? groups.findIndex((group) => group.key === open.key) : -1;
   const group = groups[at];
@@ -131,13 +136,13 @@ export function SuggestionPanel({
   const shown = group ?? last;
 
   useEffect(() => {
-    if (!open || at === open.index) return;
-    if (at >= 0) return onOpen({ key: open.key, index: at });
+    if (!open || loading || at === open.index) return;
+    if (at >= 0) return onOpen({ key: open.key, index: at }, true);
     // Started, dismissed or settled on GitLab: on to what took its place.
     const index = Math.min(open.index, groups.length - 1);
     const next = groups[index];
-    onOpen(next && { key: next.key, index });
-  }, [open, at, groups, onOpen]);
+    onOpen(next && { key: next.key, index }, true);
+  }, [open, loading, at, groups, onOpen]);
 
   const panel = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);

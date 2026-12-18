@@ -30,7 +30,7 @@ export const STATUS: Record<Status, { label: string; icon: LucideIcon; chip: str
   awaiting_input: {
     label: "Needs input",
     icon: CircleHelpIcon,
-    chip: "bg-warning/10 text-warning",
+    chip: "bg-primary/10 text-primary",
   },
   completed: {
     label: "Done",

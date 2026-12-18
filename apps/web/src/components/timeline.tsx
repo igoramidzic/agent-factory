@@ -491,7 +491,7 @@ function Item({
       return (
         <Row at={at}>
           <p className="flex items-center gap-1.5 text-xs font-medium">
-            <CircleHelpIcon className="size-3.5 text-warning" />
+            <CircleHelpIcon className="size-3.5 text-primary" />
             Asked {requester ?? "you"}
           </p>
           <Markdown text={item.question} className="line-clamp-2 text-xs text-muted-foreground" />

@@ -55,6 +55,8 @@
   --warning: oklch(0.55 0.12 70);
   /* Work in progress: an agent is on it. */
   --info: oklch(0.52 0.12 255);
+  /* Selected text. Never the accent, so a selection inside an accent button still shows. */
+  --selection: oklch(0.9 0.05 255);
 
   /* Categorical data colors, validated for color-vision deficiency. */
   --chart-1: oklch(0.52 0.12 255);
@@ -94,6 +96,7 @@
   --negative: oklch(0.7 0.14 25);
   --warning: oklch(0.78 0.12 75);
   --info: oklch(0.7 0.11 252);
+  --selection: oklch(0.4 0.09 255);
 }
 
 .dark,
@@ -150,6 +153,7 @@
   --negative: #ba322f;
   --warning: #8d5f02;
   --info: #166ba0;
+  --selection: #c9e6df;
 }
 
 .mint {
@@ -168,6 +172,7 @@
   --negative: #b43650;
   --warning: #945912;
   --info: #3864ad;
+  --selection: #cfe0f7;
 }
 
 .github-light {
@@ -186,6 +191,7 @@
   --negative: #cf222e;
   --warning: #8a5900;
   --info: #6639ba;
+  --selection: #fff1b8;
 }
 
 .lavender {
@@ -204,6 +210,7 @@
   --negative: #bb3455;
   --warning: #905912;
   --info: #325fb0;
+  --selection: #fbd9e6;
 }
 
 .nord {
@@ -222,6 +229,7 @@
   --negative: #ef9099;
   --warning: #ebcb8b;
   --info: #9cbceb;
+  --selection: #5a4f6b;
 }
 
 .dracula {
@@ -240,6 +248,7 @@
   --negative: #ff7979;
   --warning: #ffb86c;
   --info: #8be9fd;
+  --selection: #2f5a66;
 }
 
 .gruvbox {
@@ -258,6 +267,7 @@
   --negative: #ff8070;
   --warning: #feaa50;
   --info: #83c1b0;
+  --selection: #3a5f61;
 }
 
 .tokyo-night {
@@ -276,6 +286,7 @@
   --negative: #f7768e;
   --warning: #e0af68;
   --info: #7dcfff;
+  --selection: #4a3b6b;
 }
 
 .everforest {
@@ -294,6 +305,7 @@
   --negative: #ed888a;
   --warning: #dbbc7f;
   --info: #83c8c0;
+  --selection: #3a515d;
 }
 
 .monokai {
@@ -312,6 +324,7 @@
   --negative: #ff6994;
   --warning: #fdab52;
   --info: #66d9ef;
+  --selection: #5a4a78;
 }
 
 @theme inline {
@@ -517,6 +530,7 @@
   }
 
   ::selection {
-    @apply bg-primary text-primary-foreground;
+    background-color: var(--selection);
+    color: var(--foreground);
   }
 }

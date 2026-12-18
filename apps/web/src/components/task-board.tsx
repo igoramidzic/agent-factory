@@ -272,7 +272,7 @@ function WorkingRow({ task }: { task: TaskDto }) {
           className={cn(
             "size-4 shrink-0",
             waiting
-              ? "text-warning"
+              ? "text-primary"
               : working || starting
                 ? "text-info motion-safe:animate-pulse"
                 : "text-muted-foreground",
@@ -381,7 +381,7 @@ function LogRow({ task, now }: { task: TaskDto; now: number }) {
         aria-hidden="true"
         className={cn(
           "size-3.5 shrink-0",
-          status === "awaiting_input" && "text-warning",
+          status === "awaiting_input" && "text-primary",
           status === "running" && "text-info",
           status === "failed" && "text-negative/70",
         )}

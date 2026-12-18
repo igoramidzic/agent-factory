@@ -172,7 +172,7 @@ export function TaskSummary({
         aria-label="Task progress"
         data-slot="task-progress"
         data-tour="progress"
-        className="@container sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklch,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
+        className="@container sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklab,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
       >
         {/* Beside an open panel there is less room: the step is cut short, not the buttons moved. */}
         <div className="flex min-h-7 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap sm:gap-x-3">

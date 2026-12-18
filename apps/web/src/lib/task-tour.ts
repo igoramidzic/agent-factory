@@ -144,7 +144,7 @@ const CONTENT = [
     page: "list",
     target: "suggestion",
     title: "Fix a merge request in one press",
-    body: "When one of your open merge requests needs attention, it shows up here. Press its button and the agents take care of it on the same branch.",
+    body: "When one of your open merge requests needs attention, it shows up here. Open it to read what it needs, then start a task and the agents take care of it on the same branch.",
   },
   {
     id: "ready",

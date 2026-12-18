@@ -318,8 +318,8 @@ export function TaskSuggestions({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-1 max-sm:pl-6">
-                  <StartButton group={group} actions={actions} />
+                {/* Starting is in the panel, after reading what the task would take on. */}
+                <div className="flex items-center gap-1">
                   <Button
                     variant="ghost"
                     size="icon-sm"

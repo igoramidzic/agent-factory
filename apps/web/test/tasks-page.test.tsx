@@ -192,7 +192,7 @@ it("explains one suggestion, even without GitLab, and keeps it through the last 
   query.setQueryData(suggestionKey, { suggestions: [] });
   for (const step of ["tasks", "gitlab", "ready"] as const) {
     remember(key, step);
-    expect(render().match(/>Address comments</g)).toHaveLength(1);
+    expect(render().match(/data-tour="suggestion"/g)).toHaveLength(1);
   }
   expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [] });
 });
@@ -312,7 +312,7 @@ it("omits an empty team switch but keeps the suggestions heading", () => {
   expect(html).toMatch(/Suggested from your merge requests.*Nothing to fix on your open merge/);
 });
 
-it("gives each merge request one row, one task and one dismissal, above the log", () => {
+it("gives each merge request one row to open and one dismissal, above the log", () => {
   seedTasks("mine", [task("Old work", "completed")]);
   query.setQueryData(suggestionKey, {
     suggestions: [feedback, { ...feedback, number: 43, noteId: 58, count: 1, followUpId: null }],
@@ -326,9 +326,10 @@ it("gives each merge request one row, one task and one dismissal, above the log"
     /Suggested from.*Open Export ledger entries, team\/ledger!42.*2 review threads.*sam:.*x &lt; y/,
   );
   expect(html).toMatch(
-    /Start a task to address feedback on team\/ledger!42.*Dismiss suggestion for team\/ledger!42.*1 review thread.*Start a task to address feedback on team\/ledger!43.*id="earlier".*Old work/,
+    /Dismiss suggestion for team\/ledger!42.*1 review thread.*Dismiss suggestion for team\/ledger!43.*id="earlier".*Old work/,
   );
-  expect(html.match(/>Address comments</g)).toHaveLength(2);
+  // A task is started from the panel, after reading what it would take on.
+  expect(html).not.toMatch(/Start a task to|>Address comments</);
 });
 
 it("distinguishes GitLab merge requests from GitHub pull requests in task rows", () => {
@@ -372,7 +373,7 @@ it("previews GitLab comments without HTML or hidden metadata", () => {
   expect(html).not.toContain("###");
 });
 
-it("lists a merge request once and offers its most urgent task, however much it needs", () => {
+it("lists a merge request once, however much it needs, most urgent first", () => {
   query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
   const html = render();
   expect(html.match(/>Export ledger entries</g)).toHaveLength(1);
@@ -380,12 +381,8 @@ it("lists a merge request once and offers its most urgent task, however much it 
   expect(html).toMatch(
     /Merge conflict · 2 high severity findings · 2 review threads.*sam:.*x &lt; y/,
   );
-  expect(html.match(/Start a task to /g)).toHaveLength(1);
-  expect(html).toMatch(
-    /aria-label="Start a task to resolve merge conflicts on team\/ledger!42".*>Resolve conflict</,
-  );
   expect(html.match(/aria-label="Dismiss suggestion for team\/ledger!42"/g)).toHaveLength(1);
-  expect(html).not.toMatch(/Fix security check|Address comments|pipelines\/98/);
+  expect(html).not.toMatch(/Start a task to|Resolve conflict|pipelines\/98/);
 });
 
 it("shows every merge request that needs something, with nothing to expand", () => {
