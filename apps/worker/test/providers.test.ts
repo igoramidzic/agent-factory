@@ -1,3 +1,6 @@
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { loadEnv } from "@af/core";
 import { describe, expect, it } from "vitest";
 import { createSandboxProvider, createScmRegistry, pipelineConfig } from "../src/providers";
@@ -29,6 +32,32 @@ describe("worker configuration", () => {
       id: "process",
       ignoresImages: true,
     });
+  });
+
+  it("keeps factories in separate database schemas out of each other's sandbox sweeps", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "af-runtime-"));
+    try {
+      // A container runtime that lists nothing and records the filter it was given.
+      const runtime = join(dir, "runtime");
+      const seen = join(dir, "seen");
+      await writeFile(runtime, `#!/bin/sh\necho "$*" >> "${seen}"\n`);
+      await chmod(runtime, 0o755);
+      const sweptBy = async (schema?: string) => {
+        await rm(seen, { force: true });
+        const env = loadEnv({
+          AF_PROFILE: "local",
+          AF_SANDBOX_RUNTIME: runtime,
+          ...(schema && { AF_DB_SCHEMA: schema }),
+        });
+        await createSandboxProvider(env, {}).cleanup(0);
+        return (await readFile(seen, "utf8")).match(/label=(\S+)/)?.[1];
+      };
+      // The default stays as it was, so existing deployments keep sweeping their own.
+      expect(await sweptBy()).toBe("agent-factory=1");
+      expect(await sweptBy("af_main")).toBe("agent-factory=af_main");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("keeps inline worker credentials out of the sandbox even when host values are absent", () => {

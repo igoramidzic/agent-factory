@@ -133,6 +133,9 @@ export function createSandboxProvider(
     case "docker":
       return createDockerSandboxProvider({
         runtime: env.AF_SANDBOX_RUNTIME,
+        // Factories sharing a container runtime but not a database each sweep only
+        // their own sandboxes: another factory's tasks have no lease here.
+        ...(env.AF_DB_SCHEMA && { factoryId: env.AF_DB_SCHEMA }),
         image: env.AF_SANDBOX_IMAGE,
         network: env.AF_SANDBOX_NETWORK,
         memory: env.AF_SANDBOX_MEMORY,
