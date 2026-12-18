@@ -10,6 +10,7 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 
 ## Where changes belong
 
+- The backend is being ported to Rust in phases under `crates/`. Read [crates/AGENTS.md](crates/AGENTS.md) before changing backend code.
 - Put domain rules, pipeline steps and port interfaces in `packages/core`. Implement ports in the database, SCM and sandbox packages. Wire execution dependencies in `apps/worker`.
 - For public API changes, trace `packages/core/src/api-contract.ts` through `apps/api` and `packages/client`. Check consumers in `apps/cli`, `apps/mcp-server` and `apps/web`. Keep shared HTTP and event handling in the client.
 - Add a changelog entry in the same commit for new user-facing capabilities, substantial workflow changes, and notable fixes for bugs users are likely to have encountered. This applies across all packages. Skip small UI tweaks, even when visible. Follow the [changelog rules](apps/web/AGENTS.md#changelog).

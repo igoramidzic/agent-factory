@@ -1,0 +1,27 @@
+# Rust backend, replacing the TypeScript one in phases (see crates/AGENTS.md).
+[workspace]
+resolver = "3"
+members = ["crates/af-db", "crates/af-api"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+af-db = { path = "crates/af-db" }
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio-postgres = "0.7"
+tower = { version = "0.5", features = ["util"] }
+url = "2"
+utoipa = "5"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

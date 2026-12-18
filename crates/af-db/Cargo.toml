@@ -1,0 +1,21 @@
+[package]
+name = "af-db"
+version = "0.1.0"
+description = "PostgreSQL connection and migrations for the Rust backend."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+tokio-postgres = { workspace = true }
+percent-encoding = "2"
+url = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }
+url = { workspace = true }
