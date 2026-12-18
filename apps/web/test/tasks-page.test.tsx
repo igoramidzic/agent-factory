@@ -43,6 +43,8 @@ beforeEach(() => {
 });
 
 function render(path = "/tasks") {
+  // Nothing shows under the composer until the person's tasks have arrived.
+  if (!query.getQueryData(["tasks", "all", "mine"])) seedTasks("mine", []);
   return renderToStaticMarkup(
     <QueryClientProvider client={query}>
       <MemoryRouter initialEntries={[path]}>
@@ -152,7 +154,7 @@ it("opens the tour on the composer alone and adds the rest of the page as it goe
   expect(first).toMatch(/<nav[^>]*invisible/);
   // The request is only written once the box is clicked.
   expect(first).not.toMatch(
-    /Clear the search field|Choose repository|Start task|My task|Suggestions|Team task/,
+    /Clear the search field|Choose repository|Start task|My task|Suggested from|Team task/,
   );
   remember(key, "repo");
   expect(render()).toContain("Choose repository");
@@ -162,14 +164,15 @@ it("opens the tour on the composer alone and adds the rest of the page as it goe
   remember(key, "tasks");
   const tasks = render();
   // Nothing real is on the page until the tour is over.
-  expect(tasks).toMatch(/Improve keyboard navigation.*Clear the search field with Escape/);
+  expect(tasks).toContain("Improve keyboard navigation");
+  expect(tasks).toContain("Clear the search field with Escape");
   expect(tasks).not.toMatch(
-    /<nav[^>]*invisible|My task|Team task|Export ledger entries|Automatic MR tasks/,
+    /<nav[^>]*invisible|My task|Team task|Export ledger entries|Automatic MR task settings/,
   );
 
   expect(render("/tasks?q=team")).toContain("Team task");
   remember(key, "done");
-  expect(render()).toMatch(/Automatic MR tasks.*Merge conflict.*Everyone else.*My task/);
+  expect(render()).toMatch(/Whose tasks.*My task.*Automatic MR task settings.*Merge conflict/);
   expect(render("/tasks?tasks=team")).toContain("Team task");
   expect(render()).not.toMatch(/Clear the search field with Escape|Improve keyboard navigation/);
 });
@@ -233,33 +236,60 @@ it("shows Containers immediately without probing either container endpoint or fl
   expect(query.getQueryState(["runners"])).toBeUndefined();
 });
 
-it("shows one list at a time, prioritizes active work, and ignores retired status tabs", () => {
+it("shows your tasks or the team's, most pressing first, and ignores retired status tabs", () => {
   seedTasks("mine", [task("Finished work", "completed"), task("Waiting work", "queued")]);
   const html = render("/tasks?filter=failed");
-  expect(html).toMatch(/animate-reveal[^>]*aria-labelledby="mine".*Waiting work.*Finished work/);
-  expect(html).not.toMatch(/tablist|Everyone else|skeleton/);
+  expect(html).toMatch(
+    /animate-reveal.*aria-labelledby="working".*Waiting work.*aria-labelledby="earlier".*Finished work/,
+  );
+  expect(html).not.toMatch(/tablist|Whose tasks|skeleton|>Mine</);
 
   seedTasks("others", [{ ...task("Team work", "failed"), mine: false }]);
-  // Mine stays in front. Everyone else's is one press away, and a search looks through both.
+  // Yours stay in front. The team's are one press away, and a search looks through both.
   const mine = render();
-  expect(mine).toMatch(/aria-label="Whose tasks".*aria-pressed="true"[^>]*>Mine.*Waiting work/);
+  expect(mine).toMatch(
+    /aria-label="Whose tasks".*aria-pressed="true"[^>]*>Your tasks.*Team.*Waiting work/,
+  );
   expect(mine).not.toContain("Team work");
   const team = render("/tasks?tasks=team");
-  expect(team).toMatch(/animate-reveal[^>]*aria-labelledby="others".*Team work/);
-  expect(team).not.toContain("Waiting work");
-  expect(render("/tasks?q=finished")).not.toMatch(/Everyone else|Team work|Waiting work/);
-  expect(render("/tasks?q=work")).toMatch(/Waiting work.*id="others".*Team work/);
+  expect(team).toMatch(/aria-labelledby="team-finished".*Team work/);
+  expect(team).not.toMatch(/Waiting work|Suggested from/);
+  expect(render("/tasks?q=finished")).not.toMatch(/Whose tasks|Team work|Waiting work/);
+  expect(render("/tasks?q=work")).toMatch(/Results for “work”.*Waiting work.*Team work/);
   session.seesAllTasks = false;
   expect(render("/tasks?tasks=team")).not.toMatch(/Team work|Whose tasks/);
 });
 
-it("shows a decorative chevron on each active, finished and teammate task", () => {
-  seedTasks("mine", [task("Active", "running"), task("Finished", "completed")]);
-  seedTasks("others", [{ ...task("Team", "queued"), mine: false }]);
-  expect(render().match(/lucide-chevron-right[^>]*aria-hidden="true"/g)).toHaveLength(2);
-  expect(
-    render("/tasks?tasks=team").match(/lucide-chevron-right[^>]*aria-hidden="true"/g),
-  ).toHaveLength(1);
+it("asks for answers first, then shows work under way, new results and the log", () => {
+  const later = { finishedAt: "2999-01-01T00:00:00.000Z" };
+  seedTasks("mine", [
+    { ...task("Old result", "completed"), finishedAt: "2026-01-01T00:00:00.000Z" },
+    { ...task("Fresh result", "completed"), ...later },
+    { ...task("Broke", "failed"), ...later, error: "Setup failed\nmore" },
+    { ...task("Stopped", "cancelled"), ...later },
+    task("Active", "running"),
+    { ...task("Asked", "awaiting_input"), unansweredQuestions: "**Which one?**\n- A\n- B" },
+  ]);
+  seedTasks("others", [
+    { ...task("Team asked", "awaiting_input"), mine: false },
+    { ...task("Team done", "completed"), ...later, mine: false },
+  ]);
+  const html = render();
+  expect(html).toMatch(
+    /Needs your answer.*Asked.*Which one\?.*>Answer<.*Working.*Active.*New results.*Mark all as seen.*Suggested from.*Earlier/,
+  );
+  // What finished since the last look is news. Stopping a task yourself is not.
+  expect(html).toMatch(/id="results".*Fresh result.*Broke.*Setup failed.*id="suggestions"/);
+  expect(html).toMatch(/id="earlier".*Old result/);
+  expect(html).toMatch(/id="earlier".*Stopped/);
+  // Rows carry one line of a question or an error. The rest is on the task.
+  expect(html).not.toMatch(/- A|Setup failed\s+more|Team asked/);
+  expect(html).toMatch(/Team · |>Team</);
+
+  // The team's are to look at: nothing to answer, and no news of their own.
+  const team = render("/tasks?tasks=team");
+  expect(team).toMatch(/Waiting for an answer.*Team asked.*Finished.*Team done/);
+  expect(team).not.toMatch(/>Answer<|New results|Needs your answer|Asked</);
 });
 
 it("lists active and finished work together, with nothing to expand", () => {
@@ -272,31 +302,31 @@ it("lists active and finished work together, with nothing to expand", () => {
   expect(html).not.toMatch(/Show more|Show less/);
 });
 
-it("omits an empty team section but keeps an empty suggestions box", () => {
+it("omits an empty team switch but keeps the suggestions heading", () => {
   seedTasks("mine", []);
   seedTasks("others", []);
   query.setQueryData(suggestionKey, { suggestions: [] });
   const html = render();
   expect(html).toContain("No tasks yet");
-  expect(html).not.toContain("Everyone else");
-  expect(html).toMatch(/Suggestions.*border-dashed.*Nothing to pick up/);
+  expect(html).not.toContain("Whose tasks");
+  expect(html).toMatch(/Suggested from your merge requests.*Nothing to fix on your open merge/);
 });
 
-it("gives each merge request one row, one task and one dismissal, above Mine", () => {
-  seedTasks("mine", []);
+it("gives each merge request one row, one task and one dismissal, above the log", () => {
+  seedTasks("mine", [task("Old work", "completed")]);
   query.setQueryData(suggestionKey, {
     suggestions: [feedback, { ...feedback, number: 43, noteId: 58, count: 1, followUpId: null }],
   });
   const html = render();
   // Reading happens here, so the list itself has no way out to GitLab.
   expect(html).not.toMatch(/gitlab\.example|View thread|existing merge request/);
-  expect(html).toMatch(/<h2 id="suggestions"[^>]*>Suggestions<\/h2>/);
-  expect(html).toMatch(/<h2 id="mine"[^>]*>Mine<\/h2>/);
+  expect(html).toMatch(/<h2 id="suggestions"[^>]*>.*Suggested from your merge requests/);
+  expect(html).not.toMatch(/>Mine</);
   expect(html).toMatch(
-    /Suggestions.*Open Export ledger entries, team\/ledger!42.*2 threads to answer.*@sam.*x &lt; y/,
+    /Suggested from.*Open Export ledger entries, team\/ledger!42.*2 review threads.*sam:.*x &lt; y/,
   );
   expect(html).toMatch(
-    /Start a task to address feedback on team\/ledger!42.*Dismiss suggestion for team\/ledger!42.*1 thread to answer.*Start a task to address feedback on team\/ledger!43.*id="mine"/,
+    /Start a task to address feedback on team\/ledger!42.*Dismiss suggestion for team\/ledger!42.*1 review thread.*Start a task to address feedback on team\/ledger!43.*id="earlier".*Old work/,
   );
   expect(html.match(/>Address comments</g)).toHaveLength(2);
 });
@@ -348,7 +378,7 @@ it("lists a merge request once and offers its most urgent task, however much it 
   expect(html.match(/>Export ledger entries</g)).toHaveLength(1);
   // What blocks the merge comes first, whatever order GitLab was read in.
   expect(html).toMatch(
-    /Merge conflict: <\/span>.*Conflicts with main.*Security: <\/span>.*2 high severity findings.*Comment: <\/span>.*2 threads to answer.*@sam.*x &lt; y/,
+    /Merge conflict · 2 high severity findings · 2 review threads.*sam:.*x &lt; y/,
   );
   expect(html.match(/Start a task to /g)).toHaveLength(1);
   expect(html).toMatch(
@@ -446,7 +476,7 @@ it("hides the last suggestion immediately and applies a fast Undo in click order
   );
   query.setQueryData(suggestionKey, { suggestions: [feedback] });
   renderAction(useDismissSuggestion)(feedback, 0);
-  expect(render()).toContain("Nothing to pick up");
+  expect(render()).toContain("Nothing to fix on your open merge requests");
   const [message, { action }] = toast.mock.calls[0]!;
   expect(message).toBe("Suggestion dismissed");
   expect(action.label).toBe("Undo");
@@ -502,7 +532,7 @@ it("offers another chance to undo if saving the restore fails", async () => {
   session.client.setSuggestionDismissed.mockRejectedValueOnce(new Error("Offline"));
   toast.mock.calls[0]![1].action.onClick();
   await vi.waitFor(() => expect(query.isMutating()).toBe(0));
-  expect(render()).toContain("Nothing to pick up");
+  expect(render()).toContain("Nothing to fix on your open merge requests");
   const [message, options] = toast.error.mock.calls[0]!;
   expect(message).toBe("Could not undo dismissal.");
   expect(options?.action.label).toBe("Try again");
@@ -525,18 +555,18 @@ it("ignores a stale Undo after sign-out without recreating the prior user's cach
   expect(query.getQueryData(["suggestions", "next-user"])).toEqual({ suggestions: [] });
 });
 
-it("offers a retry for GitLab failures and keeps an empty box without GitLab", async () => {
+it("offers a retry for GitLab failures and says what is missing without GitLab", async () => {
   const fail = (status: number) =>
     query.prefetchQuery({
       queryKey: suggestionKey,
       queryFn: () => Promise.reject(new ApiError(status, "error", "Request failed")),
     });
   await fail(503);
-  expect(render()).toMatch(/GitLab.*Try again/);
+  expect(render()).toMatch(/Couldn’t reach GitLab.*>Retry</);
   await fail(404);
   const html = render();
-  expect(html).not.toContain("Try again");
-  expect(html).toMatch(/Suggestions.*border-dashed.*once GitLab is connected/);
+  expect(html).not.toContain(">Retry<");
+  expect(html).toMatch(/Suggested from your merge requests.*Connect GitLab/);
 });
 
 it("reveals local containers after a runner 404 and reports real failures without an empty state", async () => {
@@ -561,9 +591,10 @@ it("offers automatic tasks in a dialog even with no current suggestions", () => 
   query.setQueryData(suggestionKey, { suggestions: [] });
   query.setQueryData(["suggestion-automation", "me"], { enabled: ["security"] });
   const html = render();
-  expect(html).toMatch(/Suggestions.*Automatic MR tasks.*1 of 3 on/);
-  expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*Automatic MR tasks/);
-  expect(html).toContain("Nothing to pick up from your merge requests right now.");
+  expect(html).toMatch(/Suggested from your merge requests.*Automatic.*1 of 3 on/);
+  expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>.*Automatic/);
+  expect(html).toContain('aria-label="Automatic MR task settings"');
+  expect(html).toContain("Nothing to fix on your open merge requests.");
   expect(html).not.toContain("collapsible");
   // The options live in the closed dialog, which has no save button.
   expect(html).not.toContain("Failed security checks");
@@ -572,7 +603,7 @@ it("offers automatic tasks in a dialog even with no current suggestions", () => 
 it("keeps the suggestions section on the page when there are none", () => {
   query.setQueryData(suggestionKey, { suggestions: [] });
   const html = render();
-  expect(html).toMatch(/Suggestions.*border-dashed.*Nothing to pick up from your merge requests/);
+  expect(html).toMatch(/Suggested from your merge requests.*Nothing to fix on your open merge/);
 });
 
 it("distinguishes task creation from the latest follow-up without guessing older sources", () => {
@@ -608,7 +639,7 @@ it("shares one personal list across the shell, composer and history and includes
     ],
     pageParams: [""],
   });
-  expect(render()).toMatch(/aria-labelledby="mine".*Older.*Fresh/);
+  expect(render()).toMatch(/aria-labelledby="answer".*Older.*aria-labelledby="earlier".*Fresh/);
   expect(
     query
       .getQueryCache()

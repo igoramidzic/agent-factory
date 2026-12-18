@@ -46,7 +46,7 @@ export const entry: ChangelogNote = {
   points: [
     "Each merge request is one row with one button for what it needs most.",
     "Step through them in the panel, starting a task or dismissing as you go.",
-    "Your tasks are one list now, with everyone else’s a press away.",
+    "Everyone else’s tasks are a press away, under Team.",
   ],
   Demo,
   action: { label: "See your suggestions", to: "/tasks" },

@@ -2,6 +2,7 @@ import type { SuggestionDto } from "@af/core/api-contract";
 import {
   ArrowUpIcon,
   GitMergeConflictIcon,
+  GitPullRequestArrowIcon,
   LoaderIcon,
   MessageSquareTextIcon,
   Settings2Icon,
@@ -13,7 +14,6 @@ import { GitlabIcon } from "@/components/gitlab-icon";
 import { MarkdownPreview } from "@/components/markdown";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -90,21 +90,19 @@ export function SuggestionBadge({ kind }: { kind: SuggestionKind }) {
 
 export const threadCount = (count: number) => (count === 1 ? "1 thread" : `${count} threads`);
 
+/** Why a merge request is listed, in the fewest words. */
+export function reason(suggestion: SuggestionDto) {
+  if ("count" in suggestion)
+    return suggestion.count === 1 ? "1 review thread" : `${suggestion.count} review threads`;
+  // A failed check says what it found, which is the reason to care.
+  return suggestion.kind === "conflict"
+    ? "Merge conflict"
+    : suggestion.summary || "Security check failed";
+}
+
 /** What one need comes to, in a few words. */
 export function needSummary(suggestion: SuggestionDto) {
   return "count" in suggestion ? `${threadCount(suggestion.count)} to answer` : suggestion.summary;
-}
-
-/** One need of a merge request, as a few words after its sign. */
-export function Need({ suggestion }: { suggestion: SuggestionDto }) {
-  const { icon: Icon, color, label } = NEEDS[kindOf(suggestion)];
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1">
-      <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", color)} />
-      <span className="sr-only">{label}: </span>
-      <span className="truncate text-foreground/80">{needSummary(suggestion)}</span>
-    </span>
-  );
 }
 
 export function MergeRequestName({ group }: { group: SuggestionGroup }) {
@@ -220,36 +218,40 @@ export function TaskSuggestions({
   // Always on the page, even empty or with no GitLab to check.
   const noGitLab = suggestionsAvailable === false || gitlabUnavailable(query.error);
 
+  const count = groups.length;
   return (
     <section
-      className="grid min-w-0 animate-reveal gap-2.5 motion-reduce:animate-none"
+      className="grid min-w-0 gap-2.5"
       aria-labelledby="suggestions"
       data-tour={example ? "suggestion" : undefined}
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <h2 id="suggestions" className="text-sm font-medium">
-          Suggestions
+      <div className="flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-2">
+        <h2 id="suggestions" className="flex min-w-0 items-baseline gap-2 text-sm font-medium">
+          <span>Suggested from your merge requests</span>
+          {count > 0 && (
+            <span className="text-xs font-normal text-muted-foreground tabular-nums">{count}</span>
+          )}
         </h2>
         {settings && <AutomaticTasks {...automation} />}
       </div>
-      {!groups.length && !loadError && (
-        <div className="grid min-h-20 place-items-center border border-dashed border-foreground/20 px-4 py-6 text-center text-xs text-muted-foreground">
+      {!count && !loadError && (
+        <p className="min-h-4 text-xs text-muted-foreground">
           {/* Blank until GitLab answers, so nothing flashes. */}
           {noGitLab
-            ? "Suggestions from your merge requests appear here once GitLab is connected."
-            : query.data !== undefined && "Nothing to pick up from your merge requests right now."}
-        </div>
+            ? "Connect GitLab and what your merge requests need shows up here."
+            : query.data !== undefined && "Nothing to fix on your open merge requests."}
+        </p>
       )}
       {loadError && (
         <Alert variant="destructive" className="flex items-center justify-between gap-2">
-          <AlertDescription>Couldn’t check GitLab for suggestions.</AlertDescription>
+          <AlertDescription>Couldn’t reach GitLab.</AlertDescription>
           <Button
             variant="outline"
             size="sm"
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
           >
-            Try again
+            Retry
           </Button>
         </Alert>
       )}
@@ -261,72 +263,79 @@ export function TaskSuggestions({
           </Button>
         </Alert>
       )}
-      {groups.length > 0 && (
-        <Card className="gap-0 py-0">
-          <ul className="divide-y">
-            {groups.map((group, at) => {
-              const name = `${group.project}!${group.number}`;
-              const comment = group.needs
-                .map(({ suggestion }) => suggestion)
-                .find((suggestion) => "excerpt" in suggestion);
-              const title = "min-w-0 text-left text-xs font-medium wrap-anywhere sm:text-sm";
-              return (
-                <li
-                  key={group.key}
-                  data-suggestion={group.key}
-                  aria-current={selected === group.key || undefined}
-                  className="relative flex min-w-0 items-center gap-2 px-4 py-3 transition-colors hover:bg-muted/50 has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset aria-[current]:bg-muted aria-[current]:shadow-[inset_3px_0_0_var(--foreground)]"
-                >
-                  <div className="grid min-w-0 flex-1 gap-0.5">
-                    <h3 className="grid min-w-0">
-                      {onOpen ? (
-                        <button
-                          type="button"
-                          title={group.title}
-                          aria-label={`Open ${group.title}, ${name}`}
-                          className={cn(
-                            title,
-                            "cursor-pointer outline-none after:absolute after:inset-0",
-                          )}
-                          onClick={() => onOpen(group.key, at)}
-                        >
-                          <span className="line-clamp-2 sm:line-clamp-1">{group.title}</span>
-                        </button>
-                      ) : (
-                        <span className={cn(title, "line-clamp-2 sm:line-clamp-1")}>
-                          {group.title}
-                        </span>
-                      )}
-                    </h3>
-                    <div className="flex min-w-0 items-center gap-x-3 gap-y-0.5 overflow-hidden text-xs text-muted-foreground max-sm:flex-wrap">
-                      <MergeRequestName group={group} />
-                      {group.needs.map(({ suggestion }) => (
-                        <Need key={kindOf(suggestion)} suggestion={suggestion} />
-                      ))}
-                      {comment && (
-                        <span className="min-w-0 flex-[1_1_0] truncate max-sm:hidden">
-                          @{comment.author} <MarkdownPreview text={comment.excerpt} className="" />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <StartButton group={group} actions={actions} compact />
+      {count > 0 && (
+        // Dashed: not tasks yet, only offers.
+        <ul className="divide-y divide-dashed border border-dashed border-foreground/25">
+          {groups.map((group, at) => {
+            const name = `${group.project}!${group.number}`;
+            const comment = group.needs
+              .map(({ suggestion }) => suggestion)
+              .find((suggestion) => "excerpt" in suggestion);
+            const title = "min-w-0 text-left text-xs font-medium wrap-anywhere sm:text-sm";
+            return (
+              <li
+                key={group.key}
+                data-suggestion={group.key}
+                aria-current={selected === group.key || undefined}
+                className="relative grid min-w-0 gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-muted/50 has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset aria-[current]:bg-muted aria-[current]:shadow-[inset_3px_0_0_var(--foreground)] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start"
+              >
+                <div className="grid min-w-0 gap-1">
+                  <h3 className="flex min-w-0 items-start gap-2 pr-8 sm:pr-0">
+                    <GitPullRequestArrowIcon
+                      aria-hidden="true"
+                      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                    />
+                    {onOpen ? (
+                      <button
+                        type="button"
+                        title={group.title}
+                        aria-label={`Open ${group.title}, ${name}`}
+                        className={cn(
+                          title,
+                          "cursor-pointer outline-none after:absolute after:inset-0",
+                        )}
+                        onClick={() => onOpen(group.key, at)}
+                      >
+                        <span className="line-clamp-2 sm:line-clamp-1">{group.title}</span>
+                      </button>
+                    ) : (
+                      <span className={cn(title, "line-clamp-2 sm:line-clamp-1")}>
+                        {group.title}
+                      </span>
+                    )}
+                  </h3>
+                  <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pl-6 text-xs text-muted-foreground">
+                    <span className="text-foreground/80">
+                      {group.needs.map(({ suggestion }) => reason(suggestion)).join(" · ")}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <MergeRequestName group={group} />
+                  </p>
+                  {comment && (
+                    <p className="line-clamp-2 pl-6 text-xs text-muted-foreground wrap-anywhere">
+                      <span className="text-foreground/80">{comment.author}:</span>{" "}
+                      <MarkdownPreview text={comment.excerpt} className="" />
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 max-sm:pl-6">
+                  <StartButton group={group} actions={actions} />
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="relative text-muted-foreground"
+                    className="relative text-muted-foreground max-sm:absolute max-sm:top-2 max-sm:right-2"
                     aria-label={`Dismiss suggestion for ${name}`}
-                    title="Dismiss"
+                    title="Dismiss. It comes back if this merge request needs something new."
                     disabled={actions.starting(group)}
                     onClick={() => actions.dismiss(group)}
                   >
                     <XIcon />
                   </Button>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </section>
   );
@@ -360,13 +369,14 @@ function AutomaticTasks({ query, change }: ReturnType<typeof useSuggestionAutoma
           variant="ghost"
           size="sm"
           className="text-muted-foreground hover:text-foreground"
-          title="Automatic MR task settings"
+          title="Let Agent Factory start these tasks by itself"
+          aria-label="Automatic MR task settings"
         >
           <Settings2Icon />
-          Automatic MR tasks
+          Automatic
           {query.data && (
             <span className={enabled.length ? "text-foreground" : ""}>
-              {enabled.length ? enabled.length + " of 3 on" : "Off"}
+              {enabled.length ? enabled.length + " of 3 on" : "off"}
             </span>
           )}
         </Button>

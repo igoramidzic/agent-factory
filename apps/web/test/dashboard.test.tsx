@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { TaskUpdate } from "@af/core/api-contract";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { toast } from "sonner";
@@ -109,16 +109,57 @@ it("waits for sync, applies a live request for input and reconciles deleted task
   await screen.findByRole("link", { name: task.title });
   expect(document.title).not.toContain("(1)");
   update.resolve({ kind: "upsert", task: { ...task, status: "awaiting_input" } });
-  await screen.findByText("Waiting for your answer");
+  await screen.findByRole("heading", { name: /Needs your answer/ });
   expect(document.title).toContain("(1)");
   expect(warning).toHaveBeenCalledOnce();
   expect(listTasks).toHaveBeenCalledOnce();
   reconnect.resolve();
-  await screen.findByText("No tasks yet");
+  await screen.findByText(/No tasks yet/);
   expect(document.title).not.toContain("(1)");
   expect(listTasks).toHaveBeenCalledTimes(2);
   page.unmount();
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it("keeps a result new until it is marked as seen, and moves a task that asks a question", async () => {
+  const user = userEvent.setup();
+  const animate = vi.fn(() => ({}) as Animation);
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
+  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
+  try {
+    const fresh = taskDetail({
+      id: "fresh",
+      title: "Fresh result",
+      status: "completed",
+      finishedAt: "2999-01-01T00:00:00.000Z",
+    });
+    const going = taskDetail({ id: "going", title: "Going", status: "running", finishedAt: null });
+    const update = deferred<TaskUpdate>();
+    dashboard({
+      listTasks: async () => ({ tasks: [fresh, going] }),
+      async *streamTaskUpdates() {
+        yield { kind: "sync" };
+        yield await update.promise;
+      },
+    });
+    const results = await screen.findByRole("region", { name: /New results/ });
+    expect(within(results).getByRole("link", { name: "Fresh result" })).toBeTruthy();
+    expect(animate).not.toHaveBeenCalled();
+
+    update.resolve({ kind: "upsert", task: { ...going, status: "awaiting_input" } });
+    const answer = await screen.findByRole("region", { name: /Needs your answer/ });
+    expect(within(answer).getByRole("link", { name: "Going" })).toBeTruthy();
+    // The row lights up where it lands.
+    await waitFor(() => expect(animate).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("button", { name: "Mark all as seen" }));
+    expect(screen.queryByRole("region", { name: /New results/ })).toBeNull();
+    const earlier = screen.getByRole("region", { name: "Earlier" });
+    expect(within(earlier).getByRole("link", { name: "Fresh result" })).toBeTruthy();
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
+    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+  }
 });
 
 it("searches past a full page with no matches and uses the last task as the cursor", async () => {

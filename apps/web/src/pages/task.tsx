@@ -26,6 +26,7 @@ import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
+import { markSeen } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
@@ -35,7 +36,7 @@ export function TaskPage() {
 }
 
 function TaskDetail({ id }: { id: string }) {
-  const { client } = useSession();
+  const { client, user } = useSession();
   const queryClient = useQueryClient();
   const now = useNow();
   const task = useTask(id);
@@ -87,6 +88,11 @@ function TaskDetail({ id }: { id: string }) {
   });
 
   const live = task.data ? isActive(task.data) : false;
+  // Opening a finished task is looking at its result: it is no longer news on the list.
+  const finishedAt = task.data?.mine && !live ? task.data.finishedAt : null;
+  useEffect(() => {
+    if (finishedAt) markSeen(user.id, [{ id, finishedAt }]);
+  }, [user.id, id, finishedAt]);
   const saved = feed.activity.changes;
   const [panel, setPanel] = useChangesPanel(id);
   // Every save says what it holds. Tasks from before that are asked once.
