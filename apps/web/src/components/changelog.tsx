@@ -101,7 +101,8 @@ function Preview({ changelog }: { changelog: Changelog }) {
     <section
       aria-label="New in Agent Factory"
       className={cn(
-        "fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 w-[min(22rem,calc(100vw-2.5rem))] origin-bottom-right border border-foreground/30 bg-popover text-xs text-popover-foreground shadow-[0_12px_40px_-8px_rgb(0_0_0/0.35)] dark:shadow-black/70",
+        // A panel open beside the page has the corner: this steps out until it closes.
+        "fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 w-[min(22rem,calc(100vw-2.5rem))] origin-bottom-right transition-[opacity,scale] duration-200 in-data-[side-panel]:pointer-events-none in-data-[side-panel]:scale-75 in-data-[side-panel]:opacity-0! motion-reduce:transition-none border border-foreground/30 bg-popover text-xs text-popover-foreground shadow-[0_12px_40px_-8px_rgb(0_0_0/0.35)] dark:shadow-black/70",
         leaving
           ? "pointer-events-none motion-safe:animate-out motion-safe:fade-out-0 motion-safe:zoom-out-75 motion-safe:duration-200 fill-mode-forwards"
           : "motion-safe:animate-enter [animation-delay:700ms]",
@@ -322,7 +323,9 @@ export function ChangelogCorner({
             aria-label={unseen.length ? `What’s new, ${unseen.length} unread` : "What’s new"}
             title="What’s new"
             className={cn(
-              "group fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 size-10 cursor-pointer border-foreground/30 bg-card p-0 shadow-md transition-[opacity,scale,background-color] hover:border-foreground hover:bg-primary hover:text-primary-foreground aria-expanded:pointer-events-none aria-expanded:scale-75 aria-expanded:opacity-0 motion-safe:animate-reveal dark:bg-card dark:hover:bg-primary",
+              "group fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 size-10 cursor-pointer border-foreground/30 bg-card p-0 shadow-md transition-[opacity,scale,background-color] hover:border-foreground hover:bg-primary hover:text-primary-foreground in-data-[side-panel]:pointer-events-none in-data-[side-panel]:scale-75 in-data-[side-panel]:opacity-0! aria-expanded:pointer-events-none aria-expanded:scale-75 aria-expanded:opacity-0 motion-safe:animate-reveal dark:bg-card dark:hover:bg-primary",
+              // A panel open beside the page has the corner: the button steps out until it
+              // closes. The window itself, once open, stays.
               // Beside a task there is only room for it outside the page's column.
               onTask && "max-[1200px]:hidden",
             )}

@@ -55,6 +55,15 @@ export function TaskSplit({
     return () => clearTimeout(timer);
   }, [open]);
 
+  // Whatever floats over the page's corner makes way for the panel while it is open.
+  useEffect(() => {
+    if (!open) return;
+    document.documentElement.dataset.sidePanel = "";
+    return () => {
+      delete document.documentElement.dataset.sidePanel;
+    };
+  }, [open]);
+
   // With the page out of sight, its scrollbar would move nothing anyone can see. The
   // panel takes the room kept for it, and the site header keeps its contents in place.
   const covered = full || (open && !docked);
