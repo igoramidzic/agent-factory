@@ -1,0 +1,9 @@
+[package]
+name = "af-scm-git"
+description = "Source control as plain git: the Rust port of packages/scm-git."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+sha2 = "0.10"
