@@ -4,12 +4,11 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { Link } from "react-router";
 import { Markdown, MarkdownPreview, commentText } from "@/components/markdown";
 import {
-  IssueActions,
-  MergeRequestLink,
-  SuggestionBadge,
-  TYPES,
-  threadCount,
-  useSuggestionActions,
+  MergeRequestName,
+  NEEDS,
+  StartButton,
+  needSummary,
+  useMergeRequestActions,
 } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -21,6 +20,7 @@ import {
   type CommentSuggestion,
 } from "@/hooks/use-suggestions";
 import { errorMessage, formatAge } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 /** The merge request open beside the list, and where it was in it. */
 export interface OpenSuggestion {
@@ -37,11 +37,11 @@ function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
   const now = useNow(60_000);
   if (threads.data)
     return threads.data.threads.length ? (
-      <ol className="grid min-w-0 gap-3">
+      <ol className="grid min-w-0 gap-5">
         {threads.data.threads.map((thread) => (
-          <li key={thread.id} className="min-w-0 border bg-card">
+          <li key={thread.id} className="grid min-w-0 gap-2">
             <p
-              className="truncate border-b bg-muted/50 px-3 py-1.5 font-mono text-[0.8125rem] text-muted-foreground"
+              className="truncate font-mono text-[0.8125rem] text-muted-foreground"
               title={thread.path ?? undefined}
             >
               {thread.path ? (
@@ -53,9 +53,9 @@ function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
                 <span className="font-sans">On the merge request</span>
               )}
             </p>
-            <ol className="divide-y">
+            <ol className="grid min-w-0 gap-3 border-l-2 pl-3">
               {thread.notes.map((note) => (
-                <li key={note.id} className="grid min-w-0 gap-1.5 px-3 py-2.5">
+                <li key={note.id} className="grid min-w-0 gap-1">
                   <p className="flex min-w-0 items-baseline gap-2">
                     <span className="truncate font-medium">@{note.author}</span>
                     {note.createdAt && (
@@ -78,7 +78,7 @@ function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
   const changed = threads.error instanceof ApiError && threads.error.status === 409;
   return (
     <div className="grid min-w-0 gap-3">
-      <div className="grid min-w-0 gap-1.5 border bg-card px-3 py-2.5">
+      <div className="grid min-w-0 gap-1 border-l-2 pl-3">
         <span className="font-medium">@{suggestion.author}</span>
         <MarkdownPreview text={suggestion.excerpt} className="wrap-anywhere" />
       </div>
@@ -110,9 +110,9 @@ function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
 }
 
 /**
- * One merge request and everything it needs, beside the task list: its review comments in
- * full, so that deciding what to do with them takes no trip to GitLab. Dismissing the last
- * of what it needs moves on to the next merge request.
+ * One merge request beside the task list, to be read like a page: what it needs, its
+ * review comments in full, and at the bottom the one task to start. Putting it away
+ * moves on to the next merge request.
  */
 export function SuggestionPanel({
   open,
@@ -122,7 +122,7 @@ export function SuggestionPanel({
   onOpen: (open: OpenSuggestion | undefined) => void;
 }) {
   const groups = useSuggestionGroups();
-  const actions = useSuggestionActions();
+  const actions = useMergeRequestActions();
   const at = open ? groups.findIndex((group) => group.key === open.key) : -1;
   const group = groups[at];
   // What it showed stays while it slides away.
@@ -177,109 +177,153 @@ export function SuggestionPanel({
   }, []);
 
   if (!shown) return null;
+  const name = `${shown.project}!${shown.number}`;
+  const first = shown.needs[0];
+  const comment = shown.needs
+    .map(({ suggestion }) => suggestion)
+    .find((suggestion): suggestion is CommentSuggestion => "noteId" in suggestion);
+  const report = shown.needs.find(({ suggestion }) => kindOf(suggestion) === "security");
   return (
     <aside
       ref={panel}
       tabIndex={-1}
-      aria-label={`Merge request ${shown.project}!${shown.number}`}
+      aria-label={`Merge request ${name}`}
       className="flex h-full flex-col overflow-hidden border border-input bg-background text-xs outline-none max-lg:border-0"
     >
-      <header className="grid shrink-0 gap-1.5 border-b border-input bg-card px-4 py-2">
-        <div className="flex min-h-7 items-center gap-2">
-          <MergeRequestLink group={shown} />
-          {shown.followUpId && (
-            <Link
-              to={`/tasks/${shown.followUpId}`}
-              className="shrink-0 text-muted-foreground hover:text-foreground hover:underline"
-            >
-              Original task
-            </Link>
+      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-input bg-card px-4 py-2">
+        <span className="min-w-0 truncate text-muted-foreground">
+          {groups.length > 1 && at >= 0
+            ? `Merge request ${at + 1} of ${groups.length}`
+            : "Merge request"}
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {groups.length > 1 && at >= 0 && (
+            <>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Previous merge request"
+                title="Previous merge request"
+                disabled={at === 0}
+                onClick={() => step(-1)}
+              >
+                <ChevronUpIcon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Next merge request"
+                title="Next merge request"
+                disabled={at === groups.length - 1}
+                onClick={() => step(1)}
+              >
+                <ChevronDownIcon />
+              </Button>
+            </>
           )}
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {groups.length > 1 && at >= 0 && (
-              <>
-                <span className="px-1 text-muted-foreground tabular-nums">
-                  {at + 1} of {groups.length}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Previous merge request"
-                  title="Previous merge request"
-                  disabled={at === 0}
-                  onClick={() => step(-1)}
-                >
-                  <ChevronUpIcon />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Next merge request"
-                  title="Next merge request"
-                  disabled={at === groups.length - 1}
-                  onClick={() => step(1)}
-                >
-                  <ChevronDownIcon />
-                </Button>
-              </>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close merge request"
-              title="Close (Esc)"
-              onClick={close}
-            >
-              <XIcon />
-            </Button>
-          </div>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close merge request"
+            title="Close (Esc)"
+            onClick={close}
+          >
+            <XIcon />
+          </Button>
         </div>
-        <h2 className="pb-1 text-sm font-semibold wrap-anywhere">{shown.title}</h2>
       </header>
-      <div ref={scroller} className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain">
-        {shown.issues.map(({ suggestion, index }) => {
-          const kind = kindOf(suggestion);
-          const comment = "noteId" in suggestion;
-          return (
-            <section
-              key={kind}
-              aria-label={TYPES[kind].label}
-              className="grid min-w-0 gap-3 px-4 py-4"
-            >
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <SuggestionBadge kind={kind} />
-                  <span className="truncate text-muted-foreground">
-                    {comment ? threadCount(suggestion.count) : suggestion.summary}
+      <div
+        ref={scroller}
+        className="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto overscroll-contain px-4 py-5"
+      >
+        <div className="grid min-w-0 gap-1.5">
+          <h2 className="text-base font-semibold wrap-anywhere">{shown.title}</h2>
+          <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            <MergeRequestName group={shown} />
+            {shown.url && (
+              <a
+                href={shown.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open ${name} on GitLab`}
+                className="inline-flex items-center gap-0.5 hover:text-foreground hover:underline"
+              >
+                Open in GitLab <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+              </a>
+            )}
+            {shown.followUpId && (
+              <Link
+                to={`/tasks/${shown.followUpId}`}
+                className="hover:text-foreground hover:underline"
+              >
+                Original task
+              </Link>
+            )}
+          </p>
+        </div>
+        <section aria-labelledby="needs" className="grid min-w-0 gap-2">
+          <h3 id="needs" className="font-medium">
+            What it needs
+          </h3>
+          <ol className="grid min-w-0 gap-1.5">
+            {shown.needs.map(({ suggestion }) => {
+              const { icon: Icon, color, label } = NEEDS[kindOf(suggestion)];
+              return (
+                <li key={kindOf(suggestion)} className="flex min-w-0 items-start gap-2">
+                  <Icon aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", color)} />
+                  <span className="min-w-0 wrap-anywhere">
+                    <span className="font-medium">{label}.</span> {needSummary(suggestion)}
                   </span>
-                </div>
-                <IssueActions suggestion={suggestion} index={index} actions={actions} />
-              </div>
-              <p className="text-muted-foreground">{TYPES[kind].task}</p>
-              {comment ? (
-                <Threads key={suggestion.noteId} suggestion={suggestion} />
-              ) : (
-                suggestion.url && (
-                  <a
-                    href={suggestion.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 justify-self-start underline underline-offset-4"
-                  >
-                    {kind === "security" ? "Open the failed check" : "Open the merge request"}
-                    <ArrowUpRightIcon aria-hidden="true" className="size-3.5" />
-                  </a>
-                )
-              )}
-            </section>
-          );
-        })}
-        {actions.start.error && (
-          <Alert variant="destructive" className="m-4 w-auto">
-            <AlertDescription>{errorMessage(actions.start.error)}</AlertDescription>
-          </Alert>
+                </li>
+              );
+            })}
+          </ol>
+          {report?.suggestion.url && (
+            <a
+              href={report.suggestion.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-0.5 justify-self-start text-muted-foreground hover:text-foreground hover:underline"
+            >
+              Open the failed check <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+            </a>
+          )}
+        </section>
+        {comment && (
+          <section aria-labelledby="comments" className="grid min-w-0 gap-3">
+            <h3 id="comments" className="font-medium">
+              Comments
+            </h3>
+            <Threads key={comment.noteId} suggestion={comment} />
+          </section>
         )}
       </div>
+      {first && (
+        <footer className="grid shrink-0 gap-2 border-t border-input bg-card px-4 py-3">
+          {actions.start.error && (
+            <Alert variant="destructive">
+              <AlertDescription>{errorMessage(actions.start.error)}</AlertDescription>
+            </Alert>
+          )}
+          <p className="text-muted-foreground">
+            {NEEDS[kindOf(first.suggestion)].task}
+            {shown.needs.length > 1 && " The rest comes back here when that task is done."}
+          </p>
+          <div className="flex items-center gap-2">
+            <StartButton group={shown} actions={actions} variant="default" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              aria-label={`Dismiss suggestion for ${name}`}
+              disabled={actions.starting(shown)}
+              onClick={() => actions.dismiss(shown)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        </footer>
+      )}
     </aside>
   );
 }

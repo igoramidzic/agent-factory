@@ -52,6 +52,7 @@ function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn()) {
       listed = listed.filter((s) => s.number !== number || (s.kind ?? "comment") !== kind);
     },
   );
+  const startSuggestion = vi.fn().mockRejectedValue(new ApiError(409, "conflict", "Not now."));
   renderPage(
     <Routes>
       <Route element={<AppShell />}>
@@ -65,6 +66,7 @@ function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn()) {
       client: {
         suggestionThreads,
         setSuggestionDismissed,
+        startSuggestion,
         listSuggestions: async () => ({ suggestions: listed }),
         suggestionAutomation: async () => ({ enabled: [] }),
         async *streamTaskUpdates() {
@@ -78,19 +80,20 @@ function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn()) {
       },
     },
   );
-  return { user: userEvent.setup(), suggestionThreads, setSuggestionDismissed };
+  return { user: userEvent.setup(), suggestionThreads, setSuggestionDismissed, startSuggestion };
 }
 
-it("groups what one merge request needs and links to the merge request itself", () => {
+it("groups what one merge request needs, most urgent first, and links to the merge request", () => {
   expect(groupSuggestions([security, feedback, conflict])).toMatchObject([
-    { key: "docs!7", url: security.url, issues: [{ index: 0 }] },
+    { key: "docs!7", url: security.url, needs: [{ index: 0 }] },
     {
       key: "repo!42",
       title: "Export ledger entries",
       url: conflict.url,
-      issues: [
-        { suggestion: feedback, index: 1 },
+      // What blocks the merge comes before what a reviewer said.
+      needs: [
         { suggestion: conflict, index: 2 },
+        { suggestion: feedback, index: 1 },
       ],
     },
   ]);
@@ -102,8 +105,10 @@ it("shows a comment as its author wrote it, without hidden markers or layout tag
   ).toBe("Why\n\nUse `Map<string, T>`.");
 });
 
+const openLedger = { name: "Open Export ledger entries, team/ledger!42" };
+
 it("reads review comments in full beside the list, then steps through and closes", async () => {
-  const { user, suggestionThreads, setSuggestionDismissed } = open(
+  const { user, suggestionThreads, setSuggestionDismissed, startSuggestion } = open(
     [feedback, conflict, security],
     vi.fn().mockResolvedValue({
       threads: [
@@ -124,7 +129,7 @@ it("reads review comments in full beside the list, then steps through and closes
       ],
     }),
   );
-  const row = await screen.findByRole("button", { name: "Read the comments on team/ledger!42" });
+  const row = await screen.findByRole("button", openLedger);
   expect(screen.queryByRole("complementary")).toBeNull();
   await user.click(row);
 
@@ -135,12 +140,27 @@ it("reads review comments in full beside the list, then steps through and closes
   expect(panel.textContent).toContain("Should this be quoted?");
   expect(panel.textContent).toContain("@sam3h ago");
   expect(panel.textContent).not.toContain("review:1");
-  // Everything the merge request needs is here, each with its own task.
-  within(panel).getByRole("button", {
-    name: "Start task to resolve merge conflicts on team/ledger!42",
+  expect(panel.textContent).toContain("Merge request 1 of 2");
+  expect(panel.textContent).toContain("Merge conflict. Conflicts with main");
+  expect(panel.textContent).toContain("The rest comes back here when that task is done.");
+  expect(within(panel).getByRole("link", { name: "Open team/ledger!42 on GitLab" })).toHaveProperty(
+    "href",
+    conflict.url,
+  );
+  // One task for the merge request: the most urgent thing it needs.
+  expect(within(panel).getAllByRole("button", { name: /Start a task/ })).toHaveLength(1);
+  await user.click(
+    within(panel).getByRole("button", {
+      name: "Start a task to resolve merge conflicts on team/ledger!42",
+    }),
+  );
+  expect(startSuggestion).toHaveBeenCalledWith({
+    repoId: "repo",
+    number: 42,
+    kind: "conflict",
+    revision: "head",
   });
-  within(panel).getByRole("button", { name: "Start task to address feedback on team/ledger!42" });
-  expect(panel.textContent).toContain("1 of 2");
+  expect(await within(panel).findByText("Not now.")).toBeTruthy();
 
   await user.click(within(panel).getByRole("button", { name: "Next merge request" }));
   const next = await screen.findByRole("complementary", { name: "Merge request team/docs!7" });
@@ -148,11 +168,12 @@ it("reads review comments in full beside the list, then steps through and closes
     "href",
     security.url,
   );
+  expect(next.textContent).not.toContain("Comments");
   expect(suggestionThreads).toHaveBeenCalledTimes(1);
 
-  // Putting the last of it away moves on to what is left.
+  // Putting it away moves on to what is left.
   await user.click(
-    within(next).getByRole("button", { name: "Dismiss security suggestion for team/docs!7" }),
+    within(next).getByRole("button", { name: "Dismiss suggestion for team/docs!7" }),
   );
   expect(setSuggestionDismissed).toHaveBeenCalledWith(
     expect.objectContaining({ project: "team/docs", number: 7, kind: "security", dismissed: true }),
@@ -164,15 +185,26 @@ it("reads review comments in full beside the list, then steps through and closes
   await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
 });
 
+it("puts a whole merge request away from its row", async () => {
+  const { user, setSuggestionDismissed } = open([feedback, conflict, security]);
+  await user.click(
+    await screen.findByRole("button", { name: "Dismiss suggestion for team/ledger!42" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("button", openLedger)).toBeNull());
+  expect(setSuggestionDismissed.mock.calls.map(([change]) => change)).toEqual([
+    expect.objectContaining({ number: 42, kind: "conflict", dismissed: true }),
+    expect.objectContaining({ number: 42, noteId: 57, dismissed: true }),
+  ]);
+  screen.getByRole("button", { name: "Open Upgrade the image parser, team/docs!7" });
+});
+
 it("keeps the preview and offers another try when GitLab cannot be read", async () => {
   const suggestionThreads = vi
     .fn()
     .mockRejectedValueOnce(new ApiError(502, "gitlab_unavailable", "Could not check GitLab."))
     .mockResolvedValue({ threads: [] });
   const { user } = open([feedback], suggestionThreads);
-  await user.click(
-    await screen.findByRole("button", { name: "Read the comments on team/ledger!42" }),
-  );
+  await user.click(await screen.findByRole("button", openLedger));
   const panel = await screen.findByRole("complementary");
   expect(await within(panel).findByText("Could not check GitLab.")).toBeTruthy();
   expect(panel.textContent).toContain("Can we escape the separator…");

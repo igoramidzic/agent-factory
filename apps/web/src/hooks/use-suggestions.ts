@@ -92,7 +92,10 @@ export type SuggestionKind = NonNullable<SuggestionDto["kind"]>;
 export const kindOf = (suggestion: SuggestionDto): SuggestionKind => suggestion.kind ?? "comment";
 export type CommentSuggestion = Extract<SuggestionDto, { noteId: number }>;
 
-/** Everything one merge request needs, most urgent first as the server lists it. */
+/** What blocks a merge comes before what a reviewer said. */
+const URGENCY: SuggestionKind[] = ["conflict", "security", "comment"];
+
+/** One merge request and everything it needs, most urgent first. */
 export interface SuggestionGroup {
   key: string;
   repoId: string;
@@ -102,7 +105,7 @@ export interface SuggestionGroup {
   /** The merge request itself, without the comment or report a suggestion points at. */
   url: string;
   followUpId: string | null;
-  issues: { suggestion: SuggestionDto; index: number }[];
+  needs: { suggestion: SuggestionDto; index: number }[];
 }
 
 export function groupSuggestions(suggestions: readonly SuggestionDto[]): SuggestionGroup[] {
@@ -112,13 +115,17 @@ export function groupSuggestions(suggestions: readonly SuggestionDto[]): Suggest
     const key = `${repoId}!${number}`;
     let group = groups.get(key);
     if (!group) {
-      group = { key, repoId, project, number, title, followUpId, url: "", issues: [] };
+      group = { key, repoId, project, number, title, followUpId, url: "", needs: [] };
       groups.set(key, group);
     }
     if (!group.url || kindOf(suggestion) !== "security")
       group.url = suggestion.url.replace(/#.*$/, "");
-    group.issues.push({ suggestion, index });
+    group.needs.push({ suggestion, index });
   });
+  for (const { needs } of groups.values())
+    needs.sort(
+      (a, b) => URGENCY.indexOf(kindOf(a.suggestion)) - URGENCY.indexOf(kindOf(b.suggestion)),
+    );
   return [...groups.values()];
 }
 
@@ -148,7 +155,7 @@ export function useSuggestionGroups() {
   return useMemo(() => groupSuggestions(found ?? []), [found]);
 }
 
-export function useDismissSuggestion() {
+function useDismissal() {
   const { client, user } = useSession();
   const queryClient = useQueryClient();
   const queryKey = suggestionsKey(user.id);
@@ -188,12 +195,35 @@ export function useDismissSuggestion() {
     if (queryClient.getQueryState(queryKey)) mutate({ suggestion, index, dismissed: false });
   }
 
+  return { mutate, undo };
+}
+
+export function useDismissSuggestion() {
+  const { mutate, undo } = useDismissal();
   return (suggestion: SuggestionDto, index: number) => {
     const toastId = toast("Suggestion dismissed", {
       duration: 7000,
       action: { label: "Undo", onClick: () => undo(suggestion, index) },
     });
     mutate({ suggestion, index, dismissed: true, toastId });
+  };
+}
+
+/** Puts a merge request away whole, with one Undo for everything it needed. */
+export function useDismissMergeRequest() {
+  const { mutate, undo } = useDismissal();
+  return ({ needs }: SuggestionGroup) => {
+    // Back in the order they were listed, so each returns to its own place.
+    const listed = [...needs].sort((a, b) => a.index - b.index);
+    const toastId = toast("Suggestion dismissed", {
+      duration: 7000,
+      action: {
+        label: "Undo",
+        onClick: () => listed.forEach(({ suggestion, index }) => undo(suggestion, index)),
+      },
+    });
+    for (const { suggestion, index } of listed.toReversed())
+      mutate({ suggestion, index, dismissed: true, toastId });
   };
 }
 

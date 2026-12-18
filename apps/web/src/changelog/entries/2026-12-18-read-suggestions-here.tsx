@@ -44,7 +44,7 @@ export const entry: ChangelogNote = {
   summary:
     "Press a suggestion to read its merge request’s comments in full, right beside your tasks.",
   points: [
-    "Each merge request is listed once, with everything it needs under it.",
+    "Each merge request is one row with one button for what it needs most.",
     "Step through them in the panel, starting a task or dismissing as you go.",
     "Your tasks are one list now, with everyone else’s a press away.",
   ],

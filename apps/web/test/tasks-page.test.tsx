@@ -189,7 +189,7 @@ it("explains one suggestion, even without GitLab, and keeps it through the last 
   query.setQueryData(suggestionKey, { suggestions: [] });
   for (const step of ["tasks", "gitlab", "ready"] as const) {
     remember(key, step);
-    expect(render().match(/>Start task</g)).toHaveLength(1);
+    expect(render().match(/>Address comments</g)).toHaveLength(1);
   }
   expect(query.getQueryData(suggestionKey)).toEqual({ suggestions: [] });
 });
@@ -282,24 +282,23 @@ it("omits an empty team section but keeps an empty suggestions box", () => {
   expect(html).toMatch(/Suggestions.*border-dashed.*Nothing to pick up/);
 });
 
-it("offers task and dismissal actions above Mine and escapes raw HTML in review text", () => {
+it("gives each merge request one row, one task and one dismissal, above Mine", () => {
   seedTasks("mine", []);
   query.setQueryData(suggestionKey, {
     suggestions: [feedback, { ...feedback, number: 43, noteId: 58, count: 1, followUpId: null }],
   });
   const html = render();
-  expect(html).toContain('href="https://gitlab.example/team/ledger/-/merge_requests/42"');
-  expect(html).not.toContain("#note_57");
+  // Reading happens here, so the list itself has no way out to GitLab.
+  expect(html).not.toMatch(/gitlab\.example|View thread|existing merge request/);
   expect(html).toMatch(/<h2 id="suggestions"[^>]*>Suggestions<\/h2>/);
   expect(html).toMatch(/<h2 id="mine"[^>]*>Mine<\/h2>/);
-  expect(html).not.toMatch(/existing merge request|suggestion-action/);
-  expect(html).toContain('aria-label="Dismiss suggestion for team/ledger!42"');
   expect(html).toMatch(
-    /Suggestions.*2 merge requests.*Export ledger entries.*href="\/tasks\/original".*2 threads.*@sam.*x &lt; y/,
+    /Suggestions.*Open Export ledger entries, team\/ledger!42.*2 threads to answer.*@sam.*x &lt; y/,
   );
   expect(html).toMatch(
-    /Follow up to address feedback on team\/ledger!42.*@sam.*Start task to address feedback on team\/ledger!43.*id="mine"/,
+    /Start a task to address feedback on team\/ledger!42.*Dismiss suggestion for team\/ledger!42.*1 thread to answer.*Start a task to address feedback on team\/ledger!43.*id="mine"/,
   );
+  expect(html.match(/>Address comments</g)).toHaveLength(2);
 });
 
 it("distinguishes GitLab merge requests from GitHub pull requests in task rows", () => {
@@ -336,36 +335,27 @@ it("previews GitLab comments without HTML or hidden metadata", () => {
     ],
   });
   const html = render();
-  expect(html).toContain('<span class="text-foreground/80">Coverage');
+  expect(html).toContain('<span class="">Coverage');
   expect(html).not.toMatch(/hidden marker|cut off|&lt;b&gt;|max-h-20 overflow-auto/);
   expect(html).toContain("<strong>test</strong>");
   expect(html).toContain("retry()</code>");
   expect(html).not.toContain("###");
 });
 
-it("lists a merge request once, with each thing it needs under it and one link to GitLab", () => {
+it("lists a merge request once and offers its most urgent task, however much it needs", () => {
   query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
   const html = render();
-  expect(html).toMatch(/Comment<\/span>.*@sam.*x &lt; y/);
-  expect(html).not.toContain("Update the existing merge request.");
-  expect(html).toMatch(/Merge conflict<\/span>.*Conflicts with main/);
-  expect(html).toMatch(/Security<\/span>.*2 high severity findings/);
-  expect(html).toContain("1 merge request<");
   expect(html.match(/>Export ledger entries</g)).toHaveLength(1);
-  expect(
-    html.match(
-      /href="https:\/\/gitlab\.example\/team\/ledger\/-\/merge_requests\/42"[^>]*aria-label="Open team\/ledger!42 on GitLab"/g,
-    ),
-  ).toHaveLength(1);
-  // Reading is one press on the row, not a trip to GitLab.
-  expect(html).not.toMatch(/View thread|View MR|View report|pipelines\/98/);
-  for (const label of ["Read the comments", "See the merge conflict", "See the security finding"])
-    expect(html).toContain(`aria-label="${label} on team/ledger!42"`);
-  expect(html).toContain("Follow up to resolve merge conflicts on team/ledger!42");
-  expect(html).toContain("Follow up to address security findings on team/ledger!42");
-  expect(html).toContain("Dismiss merge conflict suggestion for team/ledger!42");
-  expect(html).toContain("Dismiss security suggestion for team/ledger!42");
-  expect(html.match(/2 threads/g)).toHaveLength(1);
+  // What blocks the merge comes first, whatever order GitLab was read in.
+  expect(html).toMatch(
+    /Merge conflict: <\/span>.*Conflicts with main.*Security: <\/span>.*2 high severity findings.*Comment: <\/span>.*2 threads to answer.*@sam.*x &lt; y/,
+  );
+  expect(html.match(/Start a task to /g)).toHaveLength(1);
+  expect(html).toMatch(
+    /aria-label="Start a task to resolve merge conflicts on team\/ledger!42".*>Resolve conflict</,
+  );
+  expect(html.match(/aria-label="Dismiss suggestion for team\/ledger!42"/g)).toHaveLength(1);
+  expect(html).not.toMatch(/Fix security check|Address comments|pipelines\/98/);
 });
 
 it("shows every merge request that needs something, with nothing to expand", () => {
@@ -376,7 +366,7 @@ it("shows every merge request that needs something, with nothing to expand", () 
   }));
   query.setQueryData(suggestionKey, { suggestions });
   const five = render();
-  expect(five).toMatch(/5 merge requests.*Review 1.*Review 5/);
+  expect(five).toMatch(/Review 1.*Review 5/);
   expect(five).not.toMatch(/Show \d+ more|Show less|aria-controls="suggested-tasks"/);
 });
 
