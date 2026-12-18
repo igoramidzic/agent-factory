@@ -472,7 +472,7 @@ function Item({
                         <dt className="whitespace-pre-wrap text-xs text-muted-foreground">
                           <Markdown text={question} />
                         </dt>
-                        <dd className="font-medium">{answer}</dd>
+                        <dd className="font-medium whitespace-pre-wrap">{answer}</dd>
                         {note && <dd className="whitespace-pre-wrap">{note}</dd>}
                       </div>
                     ))}

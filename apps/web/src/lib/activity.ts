@@ -706,7 +706,18 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           text: str(p, "error", "message", "reason"),
         });
         break;
-      case "task.cancelled":
+      case "task.cancelled": {
+        // A recovered clarification used to end in a completion event.
+        const last = items.at(-1);
+        if (last?.kind === "outcome" && last.outcome === "completed") {
+          items[items.length - 1] = {
+            kind: "message",
+            role: "author",
+            at: last.at,
+            seq: last.seq,
+            text: last.text ?? "",
+          };
+        }
         items.push({
           ...base,
           kind: "outcome",
@@ -714,6 +725,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           text: str(p, "reason", "message"),
         });
         break;
+      }
       default:
         // task.created, task.status and types from a newer server: nothing to show.
         break;

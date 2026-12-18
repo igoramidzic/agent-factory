@@ -8,7 +8,7 @@ import { ChangesButton, ChangesPanel, type ChangesTarget } from "@/components/ch
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
-import { PendingInput } from "@/components/pending-input";
+import { PendingInput, QuestionForm } from "@/components/pending-input";
 import { TaskContainers } from "@/components/task-containers";
 import { TaskSplit } from "@/components/task-split";
 import { TaskView, useFollowLatest } from "@/components/task-view";
@@ -44,6 +44,10 @@ function TaskDetail({ id }: { id: string }) {
   const pendingInput = task.data?.pendingInput;
   const waiting = task.data?.status === "awaiting_input";
   const unanswered = task.data?.unansweredQuestions;
+  const recovered =
+    unanswered && task.data?.mine && task.data.clarificationQuestions?.length
+      ? task.data.clarificationQuestions
+      : undefined;
   const items = useMemo(() => {
     const history = buildTimeline(feed.events);
     // The pending question already has its own reply controls at the end of the thread.
@@ -56,11 +60,11 @@ function TaskDetail({ id }: { id: string }) {
         at: last.at,
         role: "author",
         text: last.text ?? "",
-        unanswered,
+        ...(!recovered && { unanswered }),
       };
     }
     return history;
-  }, [feed.events, pendingInput, unanswered]);
+  }, [feed.events, pendingInput, unanswered, recovered]);
   const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
 
   useWorkspaceExtension(task.data);
@@ -158,7 +162,7 @@ function TaskDetail({ id }: { id: string }) {
   const { mine } = data;
   const requester = data.requester?.displayName ?? "someone else";
 
-  const cancelling = live && (cancel.isPending || data.cancelling === true);
+  const cancelling = cancel.isPending || (live && data.cancelling === true);
   const cancelled = data.status === "cancelled";
   const text = message.trim();
   const canSend = !cancelling && !waiting && !send.isPending && (!!text || cancelled);
@@ -200,7 +204,7 @@ function TaskDetail({ id }: { id: string }) {
         loading={feed.loading}
         error={feed.error}
         cancelling={cancelling}
-        onCancel={() => cancel.mutate()}
+        onCancel={send.isPending ? undefined : () => cancel.mutate()}
         onLatest={showLatest ? jumpToLatest : undefined}
         actions={
           changed && (
@@ -245,23 +249,41 @@ function TaskDetail({ id }: { id: string }) {
         }
       >
         {pendingInput && mine && (
-          <PendingInput key={pendingInput.id} taskId={data.id} input={pendingInput} />
+          <PendingInput
+            key={pendingInput.id}
+            taskId={data.id}
+            input={pendingInput}
+            cancelling={cancelling}
+            questions={data.clarificationQuestions}
+          />
         )}
         {mine && !pendingInput && (
           <>
-            <ChatComposer
-              value={message}
-              onChange={setMessage}
-              label="Message the agents"
-              placeholder={placeholder}
-              busy={send.isPending}
-              disabled={waiting || cancelling}
-              resume={cancelled}
-              onStop={live ? () => cancel.mutate() : undefined}
-              onSend={() => {
-                if (canSend) send.mutate(text || "Continue where you left off.");
-              }}
-            />
+            {recovered ? (
+              <QuestionForm
+                questions={recovered}
+                busy={send.isPending || cancelling}
+                onSubmit={(answers) => {
+                  send.mutate(
+                    answers.map((a, i) => `${recovered[i]!.question}\n${a.text}`).join("\n\n"),
+                  );
+                }}
+              />
+            ) : (
+              <ChatComposer
+                value={message}
+                onChange={setMessage}
+                label="Message the agents"
+                placeholder={placeholder}
+                busy={send.isPending}
+                disabled={waiting || cancelling}
+                resume={cancelled}
+                onStop={live ? () => cancel.mutate() : undefined}
+                onSend={() => {
+                  if (canSend) send.mutate(text || "Continue where you left off.");
+                }}
+              />
+            )}
             {send.error && !staleConflict && (
               <p role="alert" className="mt-1.5 text-xs text-negative">
                 {errorMessage(send.error)}

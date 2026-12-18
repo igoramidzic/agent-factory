@@ -124,6 +124,7 @@ export function TaskSummary({
 }) {
   const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
   const active = isActive(task);
+  const status = displayStatus(task);
   const meter = task.status === "running" && !loading && !cancelling ? context : undefined;
   const target = taskTarget(task);
   return (
@@ -185,7 +186,7 @@ export function TaskSummary({
           ) : (
             <StatusBadge
               mine={task.mine}
-              status={displayStatus(task)}
+              status={status}
               starting={loading || isStarting(task, step)}
             />
           )}
@@ -213,26 +214,22 @@ export function TaskSummary({
             </span>
           </span>
           {actions}
-          {onCancel && task.mine && task.status === "awaiting_input" && !cancelling && (
+          {task.unansweredQuestions && (
+            <span className="hidden sm:inline text-muted-foreground">No changes</span>
+          )}
+          {onCancel && task.mine && status === "awaiting_input" && !cancelling && (
             <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
               <SquareIcon data-icon="inline-start" />{" "}
-              <span
-                className={cn(
-                  "sm:@max-md:sr-only",
-                  task.result ? "max-sm:sr-only" : "max-[380px]:sr-only",
-                )}
-              >
-                Cancel task
-              </span>
+              <span className="sm:@max-md:sr-only max-[350px]:sr-only">Cancel task</span>
             </Button>
           )}
-          {task.result && <ResultAction result={task.result} />}
+          {task.result && !task.unansweredQuestions && <ResultAction result={task.result} />}
         </div>
         {/* Mount the bar at its measured widths. Only subsequent live updates transition. */}
         {loading ? (
           <div aria-hidden="true" className="h-11 sm:h-13" />
         ) : (
-          <TimedPipeline timing={timing} status={displayStatus(task)} />
+          <TimedPipeline timing={timing} status={status} />
         )}
       </section>
     </>

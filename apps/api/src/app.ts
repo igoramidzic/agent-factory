@@ -383,6 +383,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         names ?? (await new NameLookup(store).forTask(task)),
         viewerId,
         options.gitlabUrl,
+        pending,
       ),
       ...(task.warmExpiresAt && {
         warmExpiresAt: task.warmExpiresAt,

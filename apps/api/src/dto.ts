@@ -1,5 +1,6 @@
 import {
-  clarification,
+  recoveredClarification,
+  clarificationPrompts,
   pipelineStateSchema,
   type EventDto,
   type InputRequest,
@@ -10,6 +11,7 @@ import {
   type Repo,
   type Task,
   type TaskDto,
+  type TaskDetailDto,
   type TaskEvent,
   type TaskStore,
   type TaskNames,
@@ -76,18 +78,19 @@ export class NameLookup {
 }
 
 /** What the list and detail views show of the pipeline's state. */
-function progress(task: Task) {
+function progress(task: Task, pending: InputRequest | null | undefined) {
   const parsed = pipelineStateSchema.safeParse(task.state);
   if (!parsed.success) return { reviewRounds: 0, turns: 1 };
   const { rounds, turn, author } = parsed.data;
-  // Older workers saved the questions but completed the task. Keep its history
-  // intact and let the requester answer in a regular follow-up.
-  const unansweredQuestions =
-    task.status === "completed" && task.result?.kind === "no_changes" && author
-      ? clarification(author.questions, false)?.question
-      : undefined;
+  const unansweredQuestions = recoveredClarification(task, parsed.data);
+  // The checkpoint retains individual choices even for requests saved as Markdown.
+  const questions =
+    author && (pending?.kind === "clarification" || (pending === null && unansweredQuestions))
+      ? clarificationPrompts(author.questions)
+      : [];
   return {
     reviewRounds: rounds.length,
+    ...(questions.length && { clarificationQuestions: questions }),
     turns: turn,
     ...(unansweredQuestions && { unansweredQuestions }),
   };
@@ -99,7 +102,9 @@ export function toTaskDto(
   { repo, tla, requester }: TaskNames,
   viewerId: string,
   gitlabUrl?: string,
-): TaskDto {
+  /** Details include the pending request or null. List rows omit it. */
+  pending?: InputRequest | null,
+): TaskDto & Pick<TaskDetailDto, "clarificationQuestions"> {
   const { startSource, followUpSource, startTrigger, review } = task.options;
   const reviewKind = review && (review.check?.kind ?? "comment");
   return {
@@ -125,7 +130,7 @@ export function toTaskDto(
     repoUrl: repo ? repositoryUrl(repo, gitlabUrl) : null,
     result: task.result,
     error: task.error,
-    ...progress(task),
+    ...progress(task, pending),
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     startedAt: task.startedAt?.toISOString() ?? null,

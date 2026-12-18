@@ -1,13 +1,30 @@
+import type { Task } from "../domain";
 import type { Question } from "../review/protocol";
+import { pipelineStateSchema, type PipelineState } from "./state";
 
-/** A single choice can resume the task. For several questions, collect one written reply. */
-export function clarification(questions: readonly Question[], buttons = true) {
-  const prompts = questions
+/** Older workers completed the task before asking these questions. */
+export function recoveredClarification(
+  task: Pick<Task, "status" | "result" | "state">,
+  parsed?: PipelineState,
+) {
+  if (task.status !== "completed" || task.result?.kind !== "no_changes") return;
+  const state = parsed ?? pipelineStateSchema.safeParse(task.state).data;
+  return clarification(state?.author?.questions ?? [], false)?.question;
+}
+
+/** Only the prompts and labels are public. Keep their order identical across clients. */
+export function clarificationPrompts(questions: readonly Question[]) {
+  return questions
     .filter((q) => q.question.trim())
     .map((q) => ({
       question: q.question.trim(),
       options: q.options.map((label) => label.trim()).filter(Boolean),
     }));
+}
+
+/** Plain-text clients can answer several questions in a single reply. */
+export function clarification(questions: readonly Question[], buttons = true) {
+  const prompts = clarificationPrompts(questions);
   const first = prompts[0];
   if (!first) return null;
   if (buttons && prompts.length === 1) {

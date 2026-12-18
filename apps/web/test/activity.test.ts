@@ -121,6 +121,18 @@ describe("summarize", () => {
 });
 
 describe("buildTimeline", () => {
+  it("shows just one outcome after cancelling a recovered clarification", () => {
+    expect(
+      buildTimeline([
+        event("task.completed", { summary: "Choose a package." }),
+        event("task.cancelled"),
+      ]),
+    ).toMatchObject([
+      { kind: "message", role: "author", text: "Choose a package." },
+      { kind: "outcome", outcome: "cancelled" },
+    ]);
+  });
+
   it("shows the selected project path instead of a private workspace key", () => {
     expect(
       buildTimeline([

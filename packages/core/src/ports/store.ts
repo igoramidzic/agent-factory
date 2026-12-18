@@ -264,7 +264,8 @@ export interface TaskStore extends PipelineStore {
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`
-   * and wakes its worker to stop. Terminal tasks are returned unchanged.
+   * and wakes its worker to stop. Older no-change completions with unanswered
+   * questions can also be cancelled. Other terminal tasks are unchanged.
    */
   requestCancel(taskId: string): Promise<Task>;
   /**

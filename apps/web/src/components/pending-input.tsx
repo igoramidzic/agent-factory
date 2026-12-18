@@ -1,4 +1,4 @@
-import type { InputRequestDto, ReplyRequest } from "@af/core/api-contract";
+import type { InputRequestDto, ReplyRequest, TaskDetailDto } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpIcon,
@@ -9,7 +9,7 @@ import {
   PencilIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { reviewDecisionPrompt, type DecisionPrompt } from "@af/core/domain";
+import { reviewDecisionPrompt } from "@af/core/domain";
 import { readDecisionPrompt } from "@/lib/activity";
 import { ChatComposer, ComposerForm } from "@/components/chat-composer";
 import { Markdown } from "@/components/markdown";
@@ -19,11 +19,10 @@ import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
-interface Disagreement {
-  findingId: string;
-  prompt: DecisionPrompt;
-  context: string | undefined;
-}
+type Questions = NonNullable<TaskDetailDto["clarificationQuestions"]>;
+type Question = Questions[number] & { context?: string | undefined };
+type Answer = { option?: number; text: string };
+type Disagreement = Question & { findingId: string; decisions: Decision["decision"][] };
 
 /** The points an escalation asks about, when the question is one. Read defensively. */
 function disagreementsOf(input: InputRequestDto): Disagreement[] {
@@ -53,7 +52,18 @@ function disagreementsOf(input: InputRequestDto): Disagreement[] {
       !/\b(i|my|we|our)\b/i.test(lead)
         ? lead
         : undefined;
-    return [{ findingId: d["findingId"], prompt, context }];
+    const decisions: Decision["decision"][] = /^yes\b/i.test(prompt.accept)
+      ? ["accept", "fix"]
+      : ["fix", "accept"];
+    return [
+      {
+        findingId: d["findingId"],
+        question: prompt.question,
+        context,
+        decisions,
+        options: decisions.map((key) => prompt[key]),
+      },
+    ];
   });
 }
 
@@ -93,7 +103,17 @@ function onFirstLine(field: HTMLTextAreaElement) {
   return first;
 }
 
-export function PendingInput({ taskId, input }: { taskId: string; input: InputRequestDto }) {
+export function PendingInput({
+  taskId,
+  input,
+  cancelling = false,
+  questions,
+}: {
+  taskId: string;
+  input: InputRequestDto;
+  cancelling?: boolean;
+  questions?: Questions | undefined;
+}) {
   const { client } = useSession();
   const queryClient = useQueryClient();
   const reply = useMutation({
@@ -101,39 +121,59 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
       client.reply(taskId, { inputId: input.id, ...answer }),
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
   });
-  const busy = reply.isPending || reply.isSuccess;
+  const busy = cancelling || reply.isPending || reply.isSuccess;
   const issues = disagreementsOf(input);
-  const [page, setPage] = useState(0);
-  const [answers, setAnswers] = useState<Decision[]>([]);
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const text = drafts[page] ?? "";
-  const issue = issues[page];
-  function choose(decision: Decision["decision"], note = "") {
-    if (!issue || busy) return;
-
-    const next = answers.slice();
-    next[page] = { findingId: issue.findingId, decision, ...(note ? { note } : {}) };
-    if (!note) setDrafts({ ...drafts, [page]: "" });
-    setAnswers(next);
-    if (page + 1 < issues.length) setPage(page + 1);
-    else if (next.length === issues.length) reply.mutate({ decisions: next });
-  }
-  const last = page === issues.length - 1;
+  const [text, setText] = useState("");
   const error = reply.error && (
     <p role="alert" className="mt-1.5 text-xs text-negative">
       {errorMessage(reply.error)}
     </p>
   );
-  if (!issue)
-    return (
-      <>
+  return (
+    <>
+      {issues.length ? (
+        <QuestionForm
+          questions={issues}
+          busy={busy}
+          review
+          onSubmit={(answers) => {
+            const decisions = answers.map(({ option, text }, index): Decision => {
+              const issue = issues[index]!;
+              return option === undefined
+                ? { findingId: issue.findingId, decision: "fix", note: text }
+                : { findingId: issue.findingId, decision: issue.decisions[option]! };
+            });
+            reply.mutate({ decisions });
+          }}
+        />
+      ) : input.kind === "clarification" && questions?.length ? (
+        <QuestionForm
+          questions={questions}
+          busy={busy}
+          onSubmit={(answers) => {
+            const first = answers[0]!;
+            const choice =
+              answers.length === 1 && first.option !== undefined
+                ? input.options[first.option]?.id
+                : undefined;
+            if (choice) reply.mutate({ choice });
+            else
+              reply.mutate({
+                text:
+                  answers.length === 1
+                    ? first.text
+                    : answers.map((a, i) => `${i + 1}. ${a.text}`).join("\n"),
+              });
+          }}
+        />
+      ) : (
         <ChatComposer
           label="Your answer"
           placeholder={input.options.length ? "Or write an answer…" : "Write your answer…"}
           maxLength={10000}
           busy={busy}
           value={text}
-          onChange={(value) => setDrafts({ 0: value })}
+          onChange={setText}
           onSend={() => reply.mutate({ text: text.trim() })}
         >
           <div className="border-b text-xs/relaxed">
@@ -160,76 +200,105 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
             </div>
           </div>
         </ChatComposer>
-        {error}
-      </>
-    );
-  return (
-    <>
-      <ComposerForm
-        onSend={() => {
-          if (text.trim()) choose("fix", text.trim());
-        }}
-      >
-        <div className="relative overflow-clip text-xs/relaxed">
-          {issues.length > 1 && (
-            <div className="absolute right-0 top-0 z-10 flex items-center gap-1 bg-card pb-1 pl-2 pr-3 pt-3 text-muted-foreground">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Previous question"
-                disabled={!page || busy}
-                onClick={() => setPage(page - 1)}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <span className="tabular-nums" aria-live="polite">
-                {page + 1} of {issues.length}
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Next question"
-                disabled={
-                  last || !answers[page] || busy || text.trim() !== (answers[page]?.note ?? "")
-                }
-                onClick={() => setPage(page + 1)}
-              >
-                <ChevronRightIcon />
-              </Button>
-            </div>
-          )}
-
-          {/* A single moving track keeps all rows in sync. The tallest slide sets
-              the height so the paginator stays still when answers wrap. */}
-          <div
-            className="grid grid-flow-col auto-cols-[100%] motion-safe:transition-transform motion-safe:duration-200"
-            style={{ transform: `translateX(-${page * 100}%)` }}
-          >
-            {issues.map((item, index) => (
-              <DecisionSlide
-                key={item.findingId}
-                issue={item}
-                active={page === index}
-                paginated={issues.length > 1}
-                busy={busy}
-                selected={answers[index]}
-                text={drafts[index] ?? ""}
-                onDraft={(value) => setDrafts((current) => ({ ...current, [index]: value }))}
-                choose={choose}
-              />
-            ))}
-          </div>
-        </div>
-      </ComposerForm>
+      )}
       {error}
     </>
   );
 }
 
-function DecisionSlide({
-  issue,
+export function QuestionForm({
+  questions,
+  busy,
+  review = false,
+  onSubmit,
+}: {
+  questions: Question[];
+  busy: boolean;
+  review?: boolean;
+  onSubmit: (answers: Answer[]) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const [answers, setAnswers] = useState<Answer[]>([]);
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const text = drafts[page] ?? "";
+  const last = page === questions.length - 1;
+  const selected = answers[page];
+  function choose(option?: number) {
+    if (busy) return;
+    const value = option === undefined ? text.trim() : questions[page]?.options[option];
+    if (!value) return;
+    const next = answers.slice();
+    next[page] = option === undefined ? { text: value } : { option, text: value };
+    if (option !== undefined) setDrafts({ ...drafts, [page]: "" });
+    setAnswers(next);
+    if (last) onSubmit(next);
+    else setPage(page + 1);
+  }
+  return (
+    <ComposerForm onSend={() => choose()}>
+      <div className="relative overflow-clip text-xs/relaxed">
+        {questions.length > 1 && (
+          <div className="absolute right-0 top-0 z-10 flex items-center gap-1 bg-card pb-1 pl-2 pr-3 pt-3 text-muted-foreground">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous question"
+              disabled={!page || busy}
+              onClick={() => setPage(page - 1)}
+            >
+              <ChevronLeftIcon />
+            </Button>
+            <span className="tabular-nums" aria-live="polite">
+              {page + 1} of {questions.length}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next question"
+              disabled={
+                last ||
+                !selected ||
+                busy ||
+                text.trim() !== (selected.option === undefined ? selected.text : "")
+              }
+              onClick={() => setPage(page + 1)}
+            >
+              <ChevronRightIcon />
+            </Button>
+          </div>
+        )}
+
+        {/* A single moving track keeps all rows in sync. The tallest slide sets
+              the height so the paginator stays still when answers wrap. */}
+        <div
+          className="grid grid-flow-col auto-cols-[100%] motion-safe:transition-transform motion-safe:duration-200"
+          style={{ transform: `translateX(-${page * 100}%)` }}
+        >
+          {questions.map((item, index) => (
+            <QuestionSlide
+              key={index}
+              question={item}
+              review={review}
+              active={page === index}
+              paginated={questions.length > 1}
+              busy={busy}
+              selected={answers[index]}
+              text={drafts[index] ?? ""}
+              onDraft={(value) => setDrafts((current) => ({ ...current, [index]: value }))}
+              choose={choose}
+            />
+          ))}
+        </div>
+      </div>
+    </ComposerForm>
+  );
+}
+
+function QuestionSlide({
+  question,
+  review,
   active,
   paginated,
   busy,
@@ -238,24 +307,21 @@ function DecisionSlide({
   onDraft,
   choose,
 }: {
-  issue: Disagreement;
+  question: Question;
+  review: boolean;
   active: boolean;
   paginated: boolean;
   busy: boolean;
-  selected: Decision | undefined;
+  selected: Answer | undefined;
   text: string;
   onDraft: (value: string) => void;
-  choose: (decision: Decision["decision"]) => void;
+  choose: (option: number) => void;
 }) {
-  // Keep the order identical for clicks and shortcuts, regardless of what Yes does.
-  const choices = /^yes\b/i.test(issue.prompt.accept)
-    ? (["accept", "fix"] as const)
-    : (["fix", "accept"] as const);
-  const first = useRef<HTMLButtonElement>(null);
-  const second = useRef<HTMLButtonElement>(null);
+  const choices = question.options;
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const custom = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    if (active && !busy) first.current?.focus({ preventScroll: true });
+    if (active && !busy) (buttons.current[0] ?? custom.current)?.focus({ preventScroll: true });
   }, [active, busy]);
   useEffect(() => {
     if (!active || busy) return;
@@ -280,9 +346,10 @@ function DecisionSlide({
       // Once a custom answer is underway, digits belong to the text.
       if (event.target === custom.current && text.length > 0) return;
       if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]')) return;
-      if (event.key === "1" || event.key === "2") {
+      const index = Number(event.key) - 1;
+      if (/^[1-9]$/.test(event.key) && index < choices.length) {
         event.preventDefault();
-        choose(choices[event.key === "1" ? 0 : 1]);
+        choose(index);
       }
     }
     window.addEventListener("keydown", shortcut);
@@ -292,8 +359,8 @@ function DecisionSlide({
   return (
     <section
       inert={!active}
-      aria-label={issue.prompt.question}
-      className="min-w-0 max-h-[75dvh] overflow-y-auto pt-3"
+      aria-label={question.question}
+      className="min-w-0 max-h-[75dvh] overflow-y-auto wrap-anywhere pt-3"
     >
       <h2
         className={
@@ -302,10 +369,10 @@ function DecisionSlide({
             : "px-3 text-sm leading-7 font-semibold"
         }
       >
-        {issue.prompt.question}
+        {question.question}
       </h2>
-      {issue.context && (
-        <p className="px-3 pt-0.5 pb-1 text-xs/relaxed text-muted-foreground">{issue.context}</p>
+      {question.context && (
+        <p className="px-3 pt-0.5 pb-1 text-xs/relaxed text-muted-foreground">{question.context}</p>
       )}
       <div
         role="group"
@@ -321,34 +388,38 @@ function DecisionSlide({
           )
             return;
           const target = event.target;
+          const index =
+            target === custom.current
+              ? choices.length
+              : buttons.current.findIndex((button) => button === target);
           if (event.key === "ArrowUp") {
             if (target === custom.current && !onFirstLine(custom.current)) return;
             event.preventDefault();
-            const previous = target === custom.current ? second : first;
-            previous.current?.focus();
+            buttons.current[index - 1]?.focus();
           } else if (event.key === "ArrowDown" && target !== custom.current) {
             event.preventDefault();
-            (target === first.current ? second : custom).current?.focus();
+            (buttons.current[index + 1] ?? custom.current)?.focus();
           } else if (event.key === "Enter" && (target === custom.current || event.repeat)) {
             event.preventDefault();
             if (!event.repeat && text.trim()) custom.current?.form?.requestSubmit();
           }
         }}
       >
-        {choices.map((value, index) => {
-          const label = issue.prompt[value];
-          const checked = selected?.decision === value && !selected.note;
+        {choices.map((label, index) => {
+          const checked = selected?.option === index;
           return (
             <Button
-              key={value}
-              ref={index === 0 ? first : second}
+              key={index}
+              ref={(button) => {
+                buttons.current[index] = button;
+              }}
               type="button"
               variant="ghost"
               className="h-auto min-h-9 justify-start gap-2.5 px-2 py-1.5 text-left text-[0.8125rem] whitespace-normal focus:bg-muted focus-visible:ring-inset"
-              aria-keyshortcuts={active ? String(index + 1) : undefined}
+              aria-keyshortcuts={active && index < 9 ? String(index + 1) : undefined}
               aria-pressed={checked}
               disabled={busy}
-              onClick={() => choose(value)}
+              onClick={() => choose(index)}
             >
               <kbd className="grid size-5 shrink-0 place-items-center border bg-card font-mono text-xs text-muted-foreground">
                 {index + 1}
@@ -364,16 +435,22 @@ function DecisionSlide({
             <Textarea
               ref={custom}
               aria-label="Your answer"
-              placeholder="Do something else…"
+              placeholder={
+                review
+                  ? "Do something else…"
+                  : choices.length
+                    ? "Or write an answer…"
+                    : "Write your answer…"
+              }
               rows={1}
-              maxLength={2000}
+              maxLength={review ? 2000 : 10000}
               className="max-h-[18dvh] min-h-9 min-w-0 flex-1 resize-none border-0 px-0 py-2 text-[0.8125rem] leading-5 placeholder:text-muted-foreground focus-visible:ring-0 md:text-[0.8125rem] dark:bg-transparent"
               value={text}
               readOnly={busy}
               onChange={(event) => onDraft(event.target.value)}
             />
           </label>
-          {selected?.note && selected.note === text.trim() && (
+          {selected && selected.option === undefined && selected.text === text.trim() && (
             <CheckIcon className="size-4 shrink-0" aria-label="Selected" />
           )}
           <Button

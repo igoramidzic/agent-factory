@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   StoreError,
   initialState,
+  recoveredClarification,
   TERMINAL_STATUSES,
   type CatalogTla,
   type Checkpoint,
@@ -732,7 +733,7 @@ export class PgStore
   async requestCancel(taskId: string): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      if (isTerminal(task.status)) return mapTask(task);
+      if (isTerminal(task.status) && !recoveredClarification(task)) return mapTask(task);
 
       if (task.status === "running") {
         const { rows } = await db.query<TaskRow>(

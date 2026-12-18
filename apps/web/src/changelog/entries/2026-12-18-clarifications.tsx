@@ -35,8 +35,8 @@ export const entry: ChangelogNote = {
   summary:
     "When the agent needs an answer before editing, the task pauses and shows “Needs input”.",
   points: [
-    "Pick an option or write a reply to continue the task.",
-    "Older tasks that ended with hidden questions now show them above the follow-up box.",
+    "Pick an option or write your own answer for each question. Go back to revise earlier answers before sending the last one.",
+    "Use “Cancel task” to stop without replying, even on older tasks with unanswered questions.",
   ],
   Demo,
 };

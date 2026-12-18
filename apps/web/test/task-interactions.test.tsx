@@ -225,7 +225,121 @@ it("recovers hidden questions on an older no-change completion and accepts a fol
   expect(sendMessage).toHaveBeenCalledWith(old.id, { text: "CLI first." });
 });
 
-it("shows all clarification questions and sends one reply to resume the task", async () => {
+const questions = [
+  { question: "Which part?", options: ["API", "Worker", "Both"] },
+  { question: "Which checks?", options: [] },
+];
+
+it("cancels a recovered clarification without submitting any draft answers", async () => {
+  const user = userEvent.setup();
+  const cancel = vi.fn().mockResolvedValue(taskDetail());
+  const sendMessage = vi.fn();
+  const reply = vi.fn();
+  const old = taskDetail({
+    status: "completed",
+    phase: "done",
+    result: { kind: "no_changes", reason: "See questions." },
+    unansweredQuestions: "**Which part?**",
+    clarificationQuestions: questions,
+  });
+  openTask(old, { cancel, sendMessage, reply });
+  await user.click(await screen.findByRole("button", { name: /Worker/ }));
+  await user.keyboard("Not sure");
+  await user.click(screen.getByRole("button", { name: "Cancel task" }));
+  await screen.findByRole("button", { name: "Resume task" });
+  expect(screen.queryByText("Needs input")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Cancel task" })).toBeNull();
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(old.id);
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(reply).not.toHaveBeenCalled();
+});
+
+it("lets the requester choose, revise and write clarification answers before replying once", async () => {
+  const user = userEvent.setup();
+  const reply = vi.fn().mockRejectedValueOnce(new Error("Try again")).mockResolvedValue(running);
+  openTask(
+    {
+      ...waiting,
+      clarificationQuestions: questions,
+      pendingInput: {
+        ...pendingInput,
+        kind: "clarification",
+        options: [],
+        details: null,
+        question: "Fallback",
+      },
+    },
+    { reply },
+  );
+  const first = within(await screen.findByRole("region", { name: "Which part?" }));
+  expect(screen.queryByText("Fallback")).toBeNull();
+  expect(screen.getByText("1 of 2")).toBeDefined();
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(document.activeElement).toBe(first.getByRole("button", { name: /Both/ }));
+  await user.keyboard("3");
+  expect(screen.getByText("2 of 2")).toBeDefined();
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("region", { name: "Which checks?" })).getByRole("textbox"),
+  );
+  await user.keyboard("2 suites");
+  await user.click(screen.getByRole("button", { name: "Previous question" }));
+  expect(first.getByRole("button", { pressed: true }).textContent).toContain("Both");
+  await user.click(first.getByRole("button", { name: /Worker/ }));
+  expect(reply).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  expect((await screen.findByRole("alert")).textContent).toBe("Try again");
+  await user.keyboard("{Enter}");
+  await screen.findByText("Working");
+  expect(reply).toHaveBeenCalledTimes(2);
+  expect(reply).toHaveBeenLastCalledWith(running.id, {
+    inputId: pendingInput.id,
+    text: "1. Worker\n2. 2 suites",
+  });
+});
+
+it("sends answers to recovered questions as one follow-up with the question context", async () => {
+  const user = userEvent.setup();
+  const sendMessage = vi.fn().mockResolvedValue(running);
+  const old = taskDetail({
+    status: "completed",
+    phase: "done",
+    result: { kind: "no_changes", reason: "See questions." },
+    unansweredQuestions: "**Which part?**\n\n- API\n- Worker\n- Both\n\n**Which checks?**",
+    clarificationQuestions: questions,
+  });
+  openTask(old, { sendMessage });
+  await user.click(await screen.findByRole("button", { name: /API/ }));
+  await user.keyboard("cargo test{Enter}");
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(old.id, {
+    text: "Which part?\nAPI\n\nWhich checks?\ncargo test",
+  });
+});
+
+it("keeps the option id for a single clarification", async () => {
+  const user = userEvent.setup();
+  const reply = vi.fn().mockResolvedValue(running);
+  openTask(
+    {
+      ...waiting,
+      clarificationQuestions: [{ question: "Which part?", options: ["API"] }],
+      pendingInput: {
+        ...pendingInput,
+        kind: "clarification",
+        question: "Which part?",
+        options: [{ id: "1", label: "API" }],
+        details: null,
+      },
+    },
+    { reply },
+  );
+  await user.click(await screen.findByRole("button", { name: /API/ }));
+  expect(reply).toHaveBeenCalledExactlyOnceWith(running.id, {
+    inputId: pendingInput.id,
+    choice: "1",
+  });
+});
+
+it("keeps the written reply fallback when the server only has question text", async () => {
   const user = userEvent.setup();
   const reply = vi.fn().mockResolvedValue(running);
   openTask(

@@ -157,6 +157,10 @@ export const taskDetailSchema = taskSchema.extend({
   cancelling: z.boolean().optional(),
   /** The question the task is blocked on, when status is `awaiting_input`. */
   pendingInput: inputRequestSchema.nullable(),
+  /** Ordered choices for a pending clarification or an older unanswered follow-up. */
+  clarificationQuestions: z
+    .array(z.object({ question: z.string(), options: z.array(z.string()) }))
+    .optional(),
 });
 export type TaskDetailDto = z.infer<typeof taskDetailSchema>;
 

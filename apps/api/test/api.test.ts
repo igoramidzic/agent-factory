@@ -599,7 +599,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(olderIds).not.toContain(second.id);
   });
 
-  it("shows unanswered questions on older no-change tasks without reopening them", async () => {
+  async function oldClarification() {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
     const state = parseState((await db.store.getTask(task.id))!.state);
     await db.store.updateTask(task.id, {
@@ -624,12 +624,82 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         },
       },
     });
+    return task;
+  }
+
+  it("lets only the owner cancel a recovered clarification once, without a reply or a new run", async () => {
+    const task = await oldClarification();
+    expect(await status(eve.cancel(task.id))).toBe(404);
+    const cancelled = await ada.cancel(task.id);
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.unansweredQuestions).toBeUndefined();
+    expect(cancelled.clarificationQuestions).toBeUndefined();
+    expect((await ada.cancel(task.id)).status).toBe("cancelled");
+    expect((await ada.listTasks()).tasks.find((t) => t.id === task.id)).toMatchObject({
+      status: "cancelled",
+    });
+    const events = await db.store.listEvents(task.id, 0, 100);
+    expect(events.filter((e) => e.type === "task.cancelled")).toHaveLength(1);
+    expect(await db.store.listMessages(task.id, 0)).toEqual([]);
+    expect((await ada.sendMessage(task.id, { text: "Continue with the CLI" })).status).toBe(
+      "queued",
+    );
+  });
+
+  it("keeps genuine no-change completions finished when cancellation arrives late", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Check the docs" });
+    await db.store.updateTask(task.id, {
+      status: "completed",
+      phase: "done",
+      result: { kind: "no_changes", reason: "Already correct." },
+    });
+    expect((await ada.cancel(task.id)).status).toBe("completed");
+  });
+
+  it("shows unanswered questions on older no-change tasks without reopening them", async () => {
+    const task = await oldClarification();
     const old = await ada.getTask(task.id);
     expect(old).toMatchObject({ status: "completed", pendingInput: null });
     expect(old.unansweredQuestions).toContain("Which part?");
     expect(old.unansweredQuestions).toContain("CLI");
+    expect(old.clarificationQuestions).toEqual([
+      { question: "Which part?", options: ["CLI", "API"] },
+    ]);
     expect(
       (await ada.sendMessage(task.id, { text: "CLI first" })).unansweredQuestions,
+    ).toBeUndefined();
+  });
+
+  it("restores selectable questions for a pending clarification stored as text", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
+    const state = parseState((await db.store.getTask(task.id))!.state);
+    const questions = [
+      { question: "Which part?", options: ["CLI", "API", "Both"] },
+      { question: "Which checks?", options: [] },
+    ];
+    await db.store.updateTask(task.id, {
+      state: {
+        ...state,
+        author: {
+          title: "Port",
+          summary: "See questions.",
+          testing: "",
+          questions: questions.map((q) => ({ ...q, assumed: "", file: null, line: null })),
+        },
+      },
+    });
+    const input = await db.store.requestInput(task.id, {
+      kind: "clarification",
+      question: "**Which part?**\n\n- CLI\n- API\n- Both\n\n**Which checks?**",
+      options: [],
+      details: null,
+    });
+    const paused = await ada.getTask(task.id);
+    expect(paused.clarificationQuestions).toEqual(questions);
+    expect(paused.unansweredQuestions).toBeUndefined();
+    expect(
+      (await ada.reply(task.id, { inputId: input.id, text: "1. Both\n2. cargo test" }))
+        .clarificationQuestions,
     ).toBeUndefined();
   });
 
