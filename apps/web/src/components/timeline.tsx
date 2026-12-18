@@ -24,7 +24,7 @@ import {
   type TimelineItem,
 } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
-import { isGitLabRequest, formatClock, formatDuration } from "@/lib/format";
+import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
@@ -319,6 +319,30 @@ function Item({
   const at = sameMinute ? undefined : item.at;
 
   switch (item.kind) {
+    case "work":
+      return (
+        <li className="py-2">
+          <Collapsible>
+            <CollapsibleTrigger className="items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground">
+              Worked for {formatElapsed(item.durationMs)}
+              <ChevronRightIcon className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <ol className="pt-2">
+                {item.items.map((entry, index) => (
+                  <Item
+                    key={entry.seq}
+                    item={entry}
+                    previous={item.items[index - 1]}
+                    live={false}
+                    requester={requester}
+                  />
+                ))}
+              </ol>
+            </CollapsibleContent>
+          </Collapsible>
+        </li>
+      );
     case "setup": {
       const warning = item.items.some((entry) => entry.kind === "log" && setupIssue(entry.text));
       return (
@@ -560,6 +584,13 @@ function Item({
     }
     case "outcome": {
       const completed = item.outcome === "completed";
+      if (completed && item.text && previous?.kind === "work") {
+        return (
+          <Row at={undefined}>
+            <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
+          </Row>
+        );
+      }
       return (
         <Row at={at} className="mt-2 border-t pt-3">
           <p className="flex items-center gap-1.5 text-xs font-semibold capitalize">

@@ -390,7 +390,12 @@ export type TimelineItem = Base &
     | { kind: "review"; review: ReviewRound }
     | { kind: "user"; text: string; steer: boolean; automatic: boolean }
     | { kind: "question"; question: string }
-    | { kind: "answer"; text: string | undefined; responses?: AnsweredQuestion[] }
+    | {
+        kind: "answer";
+        requestedAt?: string;
+        text: string | undefined;
+        responses?: AnsweredQuestion[];
+      }
     | { kind: "repo"; target: string; reason: string | undefined }
     | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
     | { kind: "branch"; updated: boolean; branch: string; url: string | undefined }
@@ -586,11 +591,13 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         const request = pending?.id === id ? pending : undefined;
         const answer = isRecord(p["answer"]) ? p["answer"] : p;
         const responses = answeredQuestions(answer, request?.payload, titles, prompts);
-        if (responses.length && request) items.splice(request.index, 1);
+        const question =
+          responses.length && request ? items.splice(request.index, 1)[0] : undefined;
         if (request) pending = undefined;
         items.push({
           ...base,
           kind: "answer",
+          ...(question && { requestedAt: question.at }),
           text:
             responses.length && !Array.isArray(answer["decisions"])
               ? undefined
@@ -692,6 +699,7 @@ export type ThreadEntry =
   | TimelineItem
   | (Base &
       (
+        | { kind: "work"; items: ThreadEntry[]; durationMs: number }
         | { kind: "setup"; items: SetupItem[]; step: string }
         | { kind: "tools"; tools: ToolItem[] }
         | { kind: "agent"; role: AgentRole; detail: string | undefined }
@@ -702,7 +710,35 @@ export type ThreadEntry =
 export function threadEntries(items: readonly TimelineItem[]) {
   const entries: ThreadEntry[] = [];
   let agentStart: number | undefined;
-  for (const item of items) {
+  // A follow-up can be live while earlier turns are already finished.
+  const lastOutcome = items.findLastIndex((item) => item.kind === "outcome");
+  let workStart = 0;
+  for (const [index, item] of items.entries()) {
+    if (
+      index <= lastOutcome &&
+      (item.kind === "outcome" ||
+        item.kind === "user" ||
+        item.kind === "answer" ||
+        item.kind === "question" ||
+        item.kind === "pr" ||
+        item.kind === "branch")
+    ) {
+      const first = entries[workStart];
+      if (first) {
+        const end = item.kind === "answer" ? (item.requestedAt ?? item.at) : item.at;
+        entries.push({
+          kind: "work",
+          seq: first.seq,
+          at: first.at,
+          durationMs: Date.parse(end) - Date.parse(first.at),
+          items: entries.splice(workStart),
+        });
+      }
+      entries.push(item);
+      workStart = entries.length;
+      agentStart = undefined;
+      continue;
+    }
     const last = entries.at(-1);
     const base = { seq: item.seq, at: item.at };
     if (item.kind === "log" && item.timing) {

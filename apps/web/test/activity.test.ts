@@ -501,3 +501,27 @@ describe("chat activity", () => {
     expect(complete.at(-1)).toMatchObject({ text: summary });
   });
 });
+
+it("keeps replies outside finished work and excludes the wait for input", () => {
+  const history = buildTimeline([
+    event("step.started", { step: "setup" }),
+    event("input.requested", { inputId: "q", question: "Which file?" }),
+    event("task.status", { status: "awaiting_input" }),
+    event("input.answered", { inputId: "q", answer: { text: "index.ts" } }),
+    event("step.started", { step: "implement" }),
+    event("task.failed", { error: "Interrupted" }),
+    event("user.message", { text: "Retry" }),
+    event("agent.tool", { tool: "read" }),
+  ]);
+  expect(threadEntries(history)).toMatchObject({
+    entries: [
+      { kind: "work", durationMs: 1000, items: [{ kind: "setup" }] },
+      { kind: "answer" },
+      { kind: "work", durationMs: 1000, items: [{ kind: "agent" }] },
+      { kind: "outcome", text: "Interrupted" },
+      { kind: "user" },
+      { kind: "tools" },
+    ],
+    liveFrom: 5,
+  });
+});

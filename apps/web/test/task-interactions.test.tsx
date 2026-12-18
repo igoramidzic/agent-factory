@@ -285,6 +285,9 @@ it("shows existing check failures and their output on demand without repeating t
       ],
     }),
   });
+  const work = await screen.findByRole("button", { name: "Worked for 0s" });
+  expect(screen.getAllByText(error)).toHaveLength(1);
+  await user.click(work);
   await user.click(await screen.findByRole("button", { name: /1 check.*1 failed/ }));
   const check = screen.getByRole("button", { name: /pnpm lint.*fails on base too/ });
   expect(screen.queryByText("Unused import")).toBeNull();
