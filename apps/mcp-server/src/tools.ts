@@ -362,22 +362,17 @@ export function createTools(client: AgentFactoryClient): Tool[] {
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       async run(args, context) {
-        const timer = new AbortController();
-        const handle = setTimeout(() => timer.abort(), args.timeout_seconds * 1000);
-        const onCancel = () => timer.abort();
-        context.signal?.addEventListener("abort", onCancel, { once: true });
+        const deadline = AbortSignal.timeout(Math.trunc(args.timeout_seconds * 1000));
+        const signal = context.signal ? AbortSignal.any([deadline, context.signal]) : deadline;
         let timedOut = false;
         try {
           await followTask(client, args.task_id, {
-            signal: timer.signal,
+            signal,
             onEvent: () => undefined,
           });
         } catch (error) {
           if (!(error instanceof Error && error.name === "AbortError")) throw error;
           timedOut = true;
-        } finally {
-          clearTimeout(handle);
-          context.signal?.removeEventListener("abort", onCancel);
         }
         const [task, events] = await Promise.all([
           client.getTask(args.task_id),

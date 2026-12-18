@@ -284,7 +284,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     entry.ready = true;
   }
 
-  async function fetch(entry: Mirror, force = false): Promise<void> {
+  async function refreshMirror(entry: Mirror, force = false): Promise<void> {
     await prepare(entry);
     if (!force && Date.now() - entry.fetchedAt < fetchTtlMs) return;
     const result = await git(entry, ["fetch", "--quiet", "--prune", "--no-tags", "origin"]);
@@ -366,7 +366,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
         let defaultBranch = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(listed.stdout.toString())?.[1];
         if (!defaultBranch) {
           // A remote that does not say which branch HEAD is: take the usual names.
-          await fetch(entry);
+          await refreshMirror(entry);
           for (const candidate of ["main", "master", "develop"]) {
             if (await revParse(entry, `refs/heads/${candidate}^{commit}`)) {
               defaultBranch = candidate;
@@ -386,7 +386,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     getBranchHead(slug, branch): Promise<string | null> {
       const entry = mirror(slug);
       return exclusive(entry, async () => {
-        await fetch(entry, true);
+        await refreshMirror(entry, true);
         return revParse(entry, `refs/heads/${branch}^{commit}`);
       });
     },
@@ -398,7 +398,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
         headers: {},
         bundle: () =>
           exclusive(entry, async () => {
-            await fetch(entry);
+            await refreshMirror(entry);
             const file = join(entry.dir, `agent-factory-${randomUUID()}.bundle`);
             try {
               await must(entry, "Bundling the repository", [
@@ -424,7 +424,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
         const parents = input.parents ?? [input.baseSha];
         // The base, and the branch head a follow-up builds on, must be in the mirror.
         for (const sha of new Set([input.baseSha, ...parents])) {
-          if (!(await revParse(entry, `${sha}^{commit}`))) await fetch(entry, true);
+          if (!(await revParse(entry, `${sha}^{commit}`))) await refreshMirror(entry, true);
           if (!(await revParse(entry, `${sha}^{commit}`))) {
             throw new Error(`Commit ${sha.slice(0, 12)} is not on the remote any more.`);
           }
@@ -461,7 +461,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
           if (input.parents) {
             // Rejected: either someone pushed in between, or this very commit's
             // content is already there from an earlier attempt.
-            await fetch(entry, true);
+            await refreshMirror(entry, true);
             const current = await revParse(entry, `${ref}^{commit}`);
             if (current) {
               const sameTree = (await revParse(entry, `${current}^{tree}`)) === tree;

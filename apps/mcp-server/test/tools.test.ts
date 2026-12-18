@@ -295,30 +295,26 @@ describe("wait_for_task", () => {
   });
 
   it("times out with a hint to call again when nothing happens", async () => {
-    vi.useFakeTimers();
-    try {
-      const fake = fakeClient({
-        streamEvents: vi.fn((_id: string, opts: { signal?: AbortSignal }) => ({
-          // Ends only when aborted, like the real stream.
-          [Symbol.asyncIterator]: () => ({
-            next: () =>
-              new Promise<IteratorResult<EventDto>>((resolve) =>
-                opts.signal?.addEventListener("abort", () =>
-                  resolve({ done: true, value: undefined }),
-                ),
+    const fake = fakeClient({
+      streamEvents: vi.fn((_id: string, opts: { signal?: AbortSignal }) => ({
+        // Ends only when aborted, like the real stream.
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise<IteratorResult<EventDto>>((resolve) =>
+              opts.signal?.addEventListener("abort", () =>
+                resolve({ done: true, value: undefined }),
               ),
-          }),
-        })),
-      });
-      const pending = toolsFor(fake)["wait_for_task"]?.call({ task_id: ID, timeout_seconds: 30 });
-      await vi.advanceTimersByTimeAsync(30_000);
-      const result = await pending;
-      expect(result?.isError).toBeUndefined();
-      expect(result?.structuredContent).toMatchObject({ timedOut: true });
-      expect(textOf(result as never)).toMatch(/Timed out after 30s.*still running/);
-    } finally {
-      vi.useRealTimers();
-    }
+            ),
+        }),
+      })),
+    });
+    const result = await toolsFor(fake)["wait_for_task"]?.call({
+      task_id: ID,
+      timeout_seconds: 0.0015,
+    });
+    expect(result?.isError).toBeUndefined();
+    expect(result?.structuredContent).toMatchObject({ timedOut: true });
+    expect(textOf(result as never)).toMatch(/Timed out after 0[.]0015s.*still running/);
   });
 
   it("rejects timeouts above the maximum", async () => {

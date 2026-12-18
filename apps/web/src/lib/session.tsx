@@ -4,7 +4,7 @@ import {
   type AccountClient,
   type AgentFactoryClient,
 } from "@af/client/browser";
-import type { MeResponse } from "@af/core/api-contract";
+import { API_PREFIX, type MeResponse } from "@af/core/api-contract";
 import { createContext, useContext } from "react";
 
 /**
@@ -59,7 +59,21 @@ export interface Clients {
  */
 export function clientsFor(token: string | null, onUnauthorized: () => void): Clients {
   const watched: typeof fetch = async (input, init) => {
-    const response = await fetch(input, init);
+    // A base path beginning with // would turn a relative API route into a host.
+    const url = new URL(input instanceof Request ? input.url : input, window.location.origin);
+    if (
+      url.origin !== window.location.origin ||
+      !url.pathname.startsWith(`${API_BASE_URL}${API_PREFIX}/`) ||
+      url.pathname.startsWith("//")
+    ) {
+      throw new Error("Expected a same-origin API path.");
+    }
+    const path = url.pathname + url.search;
+    const response = await fetch(path, {
+      ...init,
+      mode: "same-origin",
+      redirect: "error",
+    });
     if (response.status === 401) onUnauthorized();
     return response;
   };
