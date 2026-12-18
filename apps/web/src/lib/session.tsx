@@ -58,24 +58,27 @@ export interface Clients {
  * `onUnauthorized` runs when the API does not accept what it was given.
  */
 export function clientsFor(token: string | null, onUnauthorized: () => void): Clients {
+  const allowedOrigins = [window.location.origin];
   const watched: typeof fetch = async (input, init) => {
     // A base path beginning with // would turn a relative API route into a host.
     const url = new URL(input instanceof Request ? input.url : input, window.location.origin);
-    if (
-      url.origin !== window.location.origin ||
-      !url.pathname.startsWith(`${API_BASE_URL}${API_PREFIX}/`) ||
-      url.pathname.startsWith("//")
-    ) {
-      throw new Error("Expected a same-origin API path.");
+    if (allowedOrigins.includes(url.origin)) {
+      if (
+        !url.pathname.startsWith(`${API_BASE_URL}${API_PREFIX}/`) ||
+        url.pathname.startsWith("//")
+      ) {
+        throw new Error("Unexpected API path.");
+      }
+      const path = url.pathname + url.search;
+      const response = await fetch(path, {
+        ...init,
+        mode: "same-origin",
+        redirect: "error",
+      });
+      if (response.status === 401) onUnauthorized();
+      return response;
     }
-    const path = url.pathname + url.search;
-    const response = await fetch(path, {
-      ...init,
-      mode: "same-origin",
-      redirect: "error",
-    });
-    if (response.status === 401) onUnauthorized();
-    return response;
+    throw new Error("Unexpected API origin.");
   };
   const options = { baseUrl: API_BASE_URL, ...(token ? { token } : {}), fetch: watched };
   return { client: createClient(options), account: createAccountClient(options) };
