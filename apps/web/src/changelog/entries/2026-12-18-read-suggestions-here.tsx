@@ -45,7 +45,7 @@ export const entry: ChangelogNote = {
     "Press a suggestion to read its merge request’s comments in full, right beside your tasks.",
   points: [
     "Each merge request is one row: open it to read what it needs and start a task.",
-    "Step through them in the panel, starting a task or dismissing as you go.",
+    "Dismissing a suggestion now opens the next one without leaving the page blank.",
     "Everyone else’s tasks are a press away, under Team.",
   ],
   Demo,

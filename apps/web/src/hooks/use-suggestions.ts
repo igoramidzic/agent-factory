@@ -84,8 +84,13 @@ export function useSuggestions() {
     filters: { mutationKey: dismissalKey(user.id), status: "pending" },
     select: (mutation) => mutation.state.variables as Dismissal,
   });
+  // Keep the panel's current group stable while a dismissal is in flight.
+  const data = useMemo(
+    () => query.data && changes.reduce(applyDismissal, query.data),
+    [query.data, changes],
+  );
   return {
-    data: query.data && changes.reduce(applyDismissal, query.data),
+    data,
     error: query.error,
     isFetching: query.isFetching,
     refetch: query.refetch,

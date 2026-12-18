@@ -243,6 +243,31 @@ it("opens the merge request named in the address, once the list has arrived", as
   within(panel).getByRole("heading", { name: "Upgrade the image parser" });
 });
 
+it("keeps the next suggestion usable while dismissal is saving and closes after the last", async () => {
+  const { user, setSuggestionDismissed } = open([conflict, security]);
+  let finishSave!: () => void;
+  const save = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  setSuggestionDismissed.mockImplementationOnce(() => save);
+  await user.click(await screen.findByRole("button", openLedger));
+  const first = await screen.findByRole("complementary", { name: "Merge request team/ledger!42" });
+  try {
+    await user.click(
+      within(first).getByRole("button", { name: "Dismiss suggestion for team/ledger!42" }),
+    );
+    const next = await screen.findByRole("complementary", { name: "Merge request team/docs!7" });
+    await user.click(
+      within(next).getByRole("button", { name: "Dismiss suggestion for team/docs!7" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+  } finally {
+    finishSave();
+  }
+  await waitFor(() => expect(setSuggestionDismissed).toHaveBeenCalledTimes(2));
+  screen.getByRole("heading", { name: "Tasks" });
+});
+
 it("puts a whole merge request away from its row", async () => {
   const { user, setSuggestionDismissed } = open([feedback, conflict, security]);
   await user.click(
