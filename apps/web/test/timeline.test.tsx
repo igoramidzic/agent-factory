@@ -170,7 +170,7 @@ it("keeps the conversation readable as setup, author and review progress arrive"
   expect(render(152)).not.toMatch(/shimmer|Thinking|Installing dependencies|git diff|pnpm lint/);
 });
 
-it("keeps failed tools and checks visible without expanding or reviving interrupted calls", () => {
+it("flags failed checks but not failed tools, without expanding or reviving interrupted calls", () => {
   const at = "2026-12-01";
   const html = renderToStaticMarkup(
     <Timeline
@@ -213,6 +213,9 @@ it("keeps failed tools and checks visible without expanding or reviving interrup
       ]}
     />,
   );
-  expect(html).toMatch(/1 check.*1 failed.*Review agent.*Ran tests.*1 failed.*Thinking/);
+  expect(html).toMatch(/1 check.*1 failed.*Review agent.*Ran tests.*Thinking/);
+  // Agents recover from failed tool calls all the time, and how long each took is noise.
+  expect(html.match(/failed</g)).toHaveLength(1);
+  expect(html).not.toMatch(/>error<|>20ms<|0\.02s/);
   expect(html.match(/shimmer/g)).toHaveLength(1);
 });

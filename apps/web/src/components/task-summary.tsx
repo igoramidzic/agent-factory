@@ -2,9 +2,13 @@ import type { TaskDto } from "@af/core/api-contract";
 import {
   ArrowUpRightIcon,
   CopyIcon,
+  CpuIcon,
+  FolderGit2Icon,
   GitBranchIcon,
   GitPullRequestIcon,
   SquareIcon,
+  UserIcon,
+  type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
@@ -21,6 +25,27 @@ import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
+
+/** One fact about the task: what it is, said by its icon and to screen readers. */
+function Fact({
+  icon: Icon,
+  label,
+  className,
+  children,
+}: {
+  icon: LucideIcon;
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn("flex min-h-7 max-w-full min-w-0 items-center gap-1.5", className)}>
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="sr-only">{label}:</span>
+      {children}
+    </div>
+  );
+}
 
 function CopyBranch({ value }: { value: string }) {
   const copy = async () => {
@@ -103,24 +128,40 @@ export function TaskSummary({
   return (
     <>
       <div data-tour="heading" className="mb-4 min-w-0 text-xs">
-        {/* Both rows keep their height as buttons come and go with the task's state. */}
-        <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-          {target && <RepositoryLink label={target} url={taskRepoUrl(task)} />}
+        {/* One fact per item, each led by its own icon, so they read apart when they wrap. */}
+        <div className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 text-muted-foreground">
+          {target && (
+            <Fact icon={FolderGit2Icon} label="Repository">
+              <RepositoryLink label={target} url={taskRepoUrl(task)} />
+            </Fact>
+          )}
           {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
-            <div className="flex min-w-0 items-center gap-1.5 max-sm:order-last max-sm:w-full">
-              <GitBranchIcon className="size-3.5 shrink-0" />
-              <code className="min-w-0 select-all">{task.result.branch}</code>
+            <Fact icon={GitBranchIcon} label="Branch" className="max-sm:order-last max-sm:w-full">
+              <code className="min-w-0 truncate select-all">{task.result.branch}</code>
               <CopyBranch value={task.result.branch} />
-            </div>
+            </Fact>
           )}
-          {!task.mine && <span>Asked by {task.requester?.displayName ?? "someone else"}</span>}
-          <TaskOrigin task={task} />
           {task.model && (
-            <span className="min-w-0 truncate" title={task.model}>
-              Model · {modelName(task.model)}
-              {task.effort && ` · ${EFFORT_LABELS[task.effort]} thinking`}
-            </span>
+            <Fact icon={CpuIcon} label="Model">
+              <span
+                className="min-w-0 truncate"
+                title={`${modelName(task.model)}${task.effort ? `, ${EFFORT_LABELS[task.effort].toLowerCase()} thinking` : ""}`}
+              >
+                {modelName(task.model)}
+                {task.effort && (
+                  <span className="text-muted-foreground/70"> · {EFFORT_LABELS[task.effort]}</span>
+                )}
+              </span>
+            </Fact>
           )}
+          {!task.mine && (
+            <Fact icon={UserIcon} label="Asked by">
+              <span className="min-w-0 truncate">
+                {task.requester?.displayName ?? "someone else"}
+              </span>
+            </Fact>
+          )}
+          <TaskOrigin task={task} />
           {children}
         </div>
       </div>

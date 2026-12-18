@@ -107,8 +107,11 @@ it("waits for a click after the first edit and then follows later saves", async 
   expect(screen.queryByRole("button", { name: /^Changes/ })).toBeNull();
   expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
 
+  const split = document.querySelector<HTMLElement>("[style*='--panel-open:']")!;
+  const closedLayout = split.style.cssText;
   emit(saved(1));
   expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  expect(split.style.cssText).toBe(closedLayout);
   await userEvent.setup().click(await toggle());
   const region = await panel();
   expect(await within(region).findByText("new src/a.ts")).toBeDefined();

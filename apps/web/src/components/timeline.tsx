@@ -129,25 +129,13 @@ function ToolLine({ item }: { item: ToolItem }) {
       className="font-mono text-xs"
       summary={
         <>
-          {/* A long name or command wraps; the duration keeps its place on the right. */}
+          {/* A long name or command wraps. Failures and timings are routine for agents, so
+              neither is shown; only a call still running is marked. */}
           <span className="min-w-0 flex-1 break-all">
             <span className="font-medium">{item.name}</span>
             {item.summary && <span className="text-muted-foreground"> {item.summary}</span>}
           </span>
-          <span
-            className={cn(
-              "shrink-0 tabular-nums",
-              result?.failed ? "font-medium text-negative" : "text-muted-foreground/70",
-            )}
-          >
-            {result
-              ? result.failed
-                ? result.status
-                : result.durationMs !== undefined
-                  ? formatDuration(result.durationMs)
-                  : ""
-              : "…"}
-          </span>
+          {!result && <span className="shrink-0 text-muted-foreground/70">…</span>}
         </>
       }
     >
@@ -199,14 +187,12 @@ function ActivityLine({
 }
 
 function ToolRun({ tools, live }: { tools: ToolItem[]; live: boolean }) {
-  const failed = tools.filter((tool) => tool.result?.failed).length;
   const running = live ? tools.filter((tool) => !tool.result) : [];
   return (
     <ActivityLine
       icon={SquareTerminalIcon}
       label={toolLabel(running.length ? running : tools, !!running.length)}
       live={!!running.length}
-      warning={failed ? `${failed} failed` : undefined}
     >
       {tools.map((tool) => (
         <ToolLine key={tool.seq} item={tool} />
