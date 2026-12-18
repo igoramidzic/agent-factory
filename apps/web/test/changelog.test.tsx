@@ -129,12 +129,31 @@ it("features Jira ahead of MCP and delays its mark until the first crate opens",
   setup();
   const corner = preview()!;
   within(corner).getByRole("heading", { name: jira.title });
-  within(corner).getByRole("button", { name: mcp.title });
+  within(corner).getByRole("button", { name: new RegExp(mcp.title) });
   const belt = corner.querySelector('[class~="motion-safe:animate-ride"]')!;
   const box = belt.querySelector<SVGElement>('[class~="motion-safe:animate-unbox"]')!;
   const logo = belt.querySelector<SVGElement>('[class~="motion-safe:animate-pop"]')!;
   expect(logo.style.animationDelay).toBe("2200ms");
   expect(box.style.animationDelay).toBe("2100ms");
+});
+
+it("labels features, improvements and bug fixes before opening an entry", async () => {
+  const fix = CHANGELOG.find((entry) => entry.kind === "fixed")!;
+  writeSeen(
+    KEY,
+    ALL.filter((id) => id !== fix.id),
+  );
+  const { user } = setup();
+  within(preview()!).getByRole("img", { name: "Bug fix" });
+  await user.click(screen.getByRole("button", { name: /See what’s new/ }));
+  const corner = within(await panel());
+  corner.getByRole("img", { name: "Bug fix" });
+  await user.click(corner.getByRole("button", { name: "All updates" }));
+  for (const label of ["Feature", "Improvement", "Bug fix"]) {
+    const icons = corner.getAllByRole("img", { name: label });
+    expect(icons[0]?.getAttribute("title")).toBe(label);
+    expect(corner.queryByText(label)).toBeNull();
+  }
 });
 
 it("previews only what landed since the last visit and opens straight to it", async () => {

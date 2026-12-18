@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { AgentInbox, runAgent, type AgentTool, type AgentEvent } from "../src/agent/loop";
+import {
+  AgentError,
+  AgentInbox,
+  runAgent,
+  type AgentTool,
+  type AgentEvent,
+} from "../src/agent/loop";
+import * as adapter from "../src/agent/pi/model";
 import { ScriptedModel } from "../src/testing";
 import { modelMessageSchema, type ModelMessage } from "ai";
 import { z } from "zod";
@@ -113,6 +120,20 @@ describe("embedded Pi", () => {
     },
   );
 
+  it("identifies a failed message write before dispatching tools", async () => {
+    const model = new ScriptedModel(() => [[{ text: "working" }, echo], [done]]);
+    const work = vi.fn(async () => {});
+    await expect(
+      runAgent({
+        ...options(model, work),
+        onEvent: () => {
+          throw new Error("private audit failure");
+        },
+      }),
+    ).rejects.toThrow(/^Could not record the agent message\.$/);
+    expect(work).not.toHaveBeenCalled();
+  });
+
   it("cancels the active tool and skips later calls", async () => {
     const controller = new AbortController();
     const model = new ScriptedModel(() => [[echo, echo], [done]]);
@@ -190,10 +211,7 @@ describe("embedded Pi", () => {
     expect(out.turns).toBe(2);
     expect(JSON.stringify(model.requests[1]?.messages)).toContain("compressed");
   });
-  it("compacts closed exchanges on the same model with no tools or persisted provider details", async () => {
-    const model = new ScriptedModel((_role, _run, req) =>
-      req.tools.length ? [[done]] : [[{ text: "retained context" }]],
-    );
+  function longHistory() {
     const history: ModelMessage[] = [{ role: "user", content: "original brief" }];
     for (let i = 0; i < 15; i++) {
       history.push(
@@ -217,6 +235,139 @@ describe("embedded Pi", () => {
         },
       );
     }
+    return history;
+  }
+
+  it("continues with closed recent exchanges when the summarizer cannot load", async () => {
+    vi.doMock("@earendil-works/pi-coding-agent", () => {
+      throw new Error("private worker path");
+    });
+    try {
+      const history = longHistory();
+      history.splice(
+        1,
+        0,
+        { role: "user", content: "keep this constraint" },
+        { role: "assistant", content: "checked the build" },
+      );
+      const events: AgentEvent[] = [];
+      const result = await runAgent({
+        ...options(new ScriptedModel(() => [[done]])),
+        history,
+        onEvent: (event) => {
+          events.push(event);
+        },
+      });
+      expect(events).toEqual([]);
+      expect(result.messages.slice(0, 2)).toEqual(history.slice(0, 2));
+      expect(result.messages).toContainEqual(history.at(-1));
+      expect(result.messages[2]?.role).toBe("assistant");
+      expect(result.messages[2]?.content).toContain("checked the build");
+      expect(result.messages).not.toContainEqual(history[4]);
+      expect(JSON.stringify(result.messages)).not.toContain("private worker path");
+    } finally {
+      vi.doUnmock("@earendil-works/pi-coding-agent");
+    }
+  });
+
+  it.each(["refusal", "aborted"] as const)("does not bypass a summary %s", async (reason) => {
+    const spy = vi.spyOn(adapter, "request").mockRejectedValue(new AgentError(reason, "stopped"));
+    try {
+      await expect(
+        runAgent({
+          ...options(new ScriptedModel(() => [[done]])),
+          history: longHistory(),
+        }),
+      ).rejects.toMatchObject({ reason });
+      expect(spy).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("retries an unexpected turn failure once without replaying completed tools", async () => {
+    const work = vi.fn(async () => {});
+    const model = new ScriptedModel(() => [[echo], [done]]);
+    const send = adapter.request;
+    const spy = vi
+      .spyOn(adapter, "request")
+      .mockImplementationOnce(send)
+      .mockRejectedValueOnce(new Error("private provider failure"));
+    try {
+      const result = await runAgent(options(model, work));
+      expect(result.turns).toBe(3);
+      expect(work).toHaveBeenCalledOnce();
+      expect(result.result.answer).toBe("ok");
+      expect(JSON.stringify(result.messages)).not.toContain("private provider failure");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("bounds unexpected request retries by the turn budget", async () => {
+    const spy = vi.spyOn(adapter, "request").mockRejectedValue(new Error("private failure"));
+    try {
+      for (const maxTurns of [1, 10]) {
+        spy.mockClear();
+        await expect(
+          runAgent({ ...options(new ScriptedModel(() => [])), maxTurns }),
+        ).rejects.toThrow(/^The Pi runtime could not complete the model turn\.$/);
+        expect(spy).toHaveBeenCalledTimes(Math.min(2, maxTurns));
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([1, 2])("handles %i truncated summaries without using partial text", async (count) => {
+    const scripted = new ScriptedModel((_role, _run, req) =>
+      req.tools.length ? [[done]] : [[{ text: "complete" }]],
+    );
+    const delegate = scripted.languageModel("approved");
+    if (typeof delegate === "string" || delegate.specificationVersion !== "v4")
+      throw new Error("expected v4 model");
+    const limits: (number | undefined)[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: async (input) => {
+        limits.push(input.maxOutputTokens);
+        if (limits.length > count) return delegate.doStream(input);
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({ type: "text-start", id: "a" });
+              controller.enqueue({ type: "text-delta", id: "a", delta: "partial" });
+              controller.enqueue({ type: "text-end", id: "a" });
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "length", raw: undefined },
+                usage: {
+                  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+                  outputTokens: { total: 4096, text: 4096, reasoning: undefined },
+                },
+              });
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+    const run = runAgent({
+      ...options(scripted),
+      model,
+      history: longHistory(),
+    });
+    const result = await run;
+    expect(result.result.answer).toBe("ok");
+    expect(result.usage.outputTokens).toBe(count * 4096 + (count === 1 ? 10 : 5));
+    expect(JSON.stringify(result.messages)).not.toContain("partial");
+    expect(limits).toEqual([4096, 8192, undefined]);
+  });
+
+  it("compacts closed exchanges on the same model with no tools or persisted provider details", async () => {
+    const model = new ScriptedModel((_role, _run, req) =>
+      req.tools.length ? [[done]] : [[{ text: "retained context" }]],
+    );
+    const history = longHistory();
     const result = await runAgent({ ...options(model), history });
     expect(model.requests.map((r) => [r.model, r.tools.length])).toEqual([
       ["approved", 0],

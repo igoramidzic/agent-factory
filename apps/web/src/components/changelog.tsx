@@ -1,6 +1,9 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
+  BugIcon,
+  SparklesIcon,
   Maximize2Icon,
   Minimize2Icon,
   PackageIcon,
@@ -23,14 +26,23 @@ const CRATES = 5;
 const LEAVE_MS = 200;
 
 const KIND = {
-  new: { label: "New", badge: "bg-primary text-primary-foreground" },
-  improved: { label: "Improved", badge: "ring-1 ring-foreground/30 ring-inset" },
-  fixed: { label: "Fixed", badge: "bg-muted text-muted-foreground" },
+  new: { label: "Feature", icon: SparklesIcon },
+  improved: { label: "Improvement", icon: ArrowUpIcon },
+  fixed: { label: "Bug fix", icon: BugIcon },
 } as const;
 
 function KindBadge({ kind }: { kind: ChangelogEntry["kind"] }) {
-  const { label, badge } = KIND[kind];
-  return <span className={cn("px-1.5 py-px text-[0.6875rem] font-semibold", badge)}>{label}</span>;
+  const { label, icon: Icon } = KIND[kind];
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className="inline-flex size-4 shrink-0 items-center justify-center align-text-bottom text-muted-foreground"
+    >
+      <Icon aria-hidden="true" className="size-3.5" />
+    </span>
+  );
 }
 
 function formatDate(date: string) {
@@ -105,17 +117,18 @@ function Preview({ changelog }: { changelog: Changelog }) {
       >
         <XIcon />
       </Button>
-      <div className="grid gap-3 p-4">
+      <div className="grid grid-cols-1 gap-3 p-4">
         <div className="grid gap-1">
-          <p className="text-muted-foreground">
+          <p className="flex flex-wrap items-center gap-2 text-muted-foreground">
+            <KindBadge kind={latest.kind} />
             {unseen.length === 1 ? "Fresh off the line" : `${unseen.length} fresh off the line`}
           </p>
           <h2 className="text-sm font-semibold text-balance">{latest.title}</h2>
           <p className="text-muted-foreground">{latest.summary}</p>
         </div>
         {others.length > 0 && (
-          <ul className="grid border-t pt-1.5">
-            {others.slice(0, NAMED - 1).map(({ id, icon: Icon, title }) => (
+          <ul className="grid grid-cols-1 border-t pt-1.5">
+            {others.slice(0, NAMED - 1).map(({ id, icon: Icon, title, kind }) => (
               <li key={id}>
                 <button
                   type="button"
@@ -123,7 +136,8 @@ function Preview({ changelog }: { changelog: Changelog }) {
                   className="group flex w-full cursor-pointer items-center gap-2 py-1.5 text-left outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{title}</span>
+                  <span className="line-clamp-2 min-w-0 flex-1">{title}</span>
+                  <KindBadge kind={kind} />
                 </button>
               </li>
             ))}
@@ -141,7 +155,7 @@ function Preview({ changelog }: { changelog: Changelog }) {
 function List({ changelog, current }: { changelog: Changelog; current: string | null }) {
   return (
     <ol className="pb-4">
-      {CHANGELOG.map(({ id, date, icon: Icon, title, summary }, index) => (
+      {CHANGELOG.map(({ id, date, icon: Icon, title, summary, kind }, index) => (
         <li key={id}>
           {date !== CHANGELOG[index - 1]?.date && (
             <h3 className="sticky top-0 z-10 border-b bg-popover px-4 pt-4 pb-2 font-medium text-muted-foreground">
@@ -160,6 +174,7 @@ function List({ changelog, current }: { changelog: Changelog; current: string | 
             <span className="grid min-w-0 flex-1 gap-0.5">
               <span className="flex items-start gap-2 font-medium">
                 <span className="flex-1">{title}</span>
+                <KindBadge kind={kind} />
                 {changelog.fresh.includes(id) && (
                   <span className="mt-1.5 size-2 shrink-0 rounded-full bg-positive">
                     <span className="sr-only">Unread</span>

@@ -43,6 +43,7 @@ export async function request(
   messages: ModelMessage[],
   usage: ModelUsage,
   tools?: ToolSet,
+  maxOutputTokens = options.maxOutputTokens,
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();
@@ -55,7 +56,7 @@ export async function request(
     maxRetries: 4,
     streamRetries: 2,
     reasoning: options.effort,
-    maxOutputTokens: tools ? options.maxOutputTokens : 4096,
+    maxOutputTokens,
     // Provider errors may include request headers, bodies and model input.
     onError: () => {},
   });
@@ -74,7 +75,13 @@ export async function request(
     if (part.type === "text-end") {
       const block = text.get(part.id)?.trim();
       text.delete(part.id);
-      if (block) await options.onEvent?.({ type: "message", role: options.role, text: block });
+      if (block) {
+        try {
+          await options.onEvent?.({ type: "message", role: options.role, text: block });
+        } catch {
+          throw new AgentError("no_result", "Could not record the agent message.");
+        }
+      }
     }
   }
   options.signal?.throwIfAborted();

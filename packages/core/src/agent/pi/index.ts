@@ -31,6 +31,7 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
   const declarations: ToolSet = Object.create(null) as ToolSet;
   let submitted: { value: Result } | undefined;
   let turns = 0;
+  let retriedUnexpectedFailure = false;
   let toolCalls = 0;
   let toolMs = 0;
   let model = "";
@@ -196,14 +197,16 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
         turns++;
         const send = () => request(options, options.system, messages, usage, declarations);
         const response = await send().catch(async (error: unknown) => {
-          // The failed request hasn't dispatched tools. Retry once, only if
-          // we can shrink the transcript and stay within the turn budget.
-          if (
-            !(error instanceof ContextOverflow) ||
-            turns >= options.maxTurns ||
-            !(await compactHistory(options, messages, usage, true))
-          )
-            throw error;
+          // Dispatch hasn't begun. Retry only the failed model call, never
+          // the whole loop, which could repeat completed sandbox operations.
+          signal?.throwIfAborted();
+          if (turns >= options.maxTurns) throw error;
+          if (error instanceof ContextOverflow) {
+            if (!(await compactHistory(options, messages, usage, true))) throw error;
+          } else {
+            if (error instanceof AgentError || retriedUnexpectedFailure) throw error;
+            retriedUnexpectedFailure = true;
+          }
           turns++;
           return send();
         });
