@@ -142,7 +142,6 @@ ENV NODE_ENV=production \
     PORT=8080 \
     AF_API_HOST=0.0.0.0 \
     AF_AUTH_PROVIDER=token \
-    AF_TITLE_MODEL=off \
     AF_SANDBOX_PROVIDER=process \
     AF_WEB_DIR=apps/web/dist \
     AF_DATA_DIR=/tmp/agent-factory \

@@ -1,6 +1,29 @@
-import { loadFactoryConfig, resolveConfigPath, type Env } from "@af/core";
+import {
+  loadFactoryConfig,
+  resolveConfigPath,
+  type Env,
+  type ModelRegistry,
+  type TaskStore,
+} from "@af/core";
 import { syncCatalog, type SyncResult } from "@af/db";
 import type pg from "pg";
+import type { AppOptions } from "./app";
+
+export function titleOptions(
+  env: Pick<Env, "AF_TITLE_MODEL" | "AF_AUTHOR_MODEL">,
+  store: Pick<TaskStore, "getTla">,
+  models: ModelRegistry,
+): Pick<AppOptions, "titleModel"> {
+  if (env.AF_TITLE_MODEL === "off") return {};
+  return {
+    titleModel: async (tlaId) =>
+      models.languageModel(
+        env.AF_TITLE_MODEL ??
+          (await store.getTla(tlaId))?.settings.authorModel ??
+          env.AF_AUTHOR_MODEL,
+      ),
+  };
+}
 
 /** Make the database's catalog match the catalog file, if there is one. */
 export async function syncCatalogFile(

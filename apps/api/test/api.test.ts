@@ -16,6 +16,7 @@ import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/t
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app";
+import { titleOptions } from "../src/bootstrap";
 import {
   createAuthProvider,
   createLocalAuth,
@@ -291,14 +292,23 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     const response = new Promise<Response>((resolve) => {
       respond = resolve;
     });
-    const models = createModelRegistry(loadEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "test" }), {
-      fetch: () => response,
+    const env = loadEnv({
+      AF_PROFILE: "local",
+      AF_AUTHOR_MODEL: "google:gemini-3-pro",
+      GOOGLE_GENERATIVE_AI_API_KEY: "test",
+    });
+    let calls = 0;
+    const models = createModelRegistry(env, {
+      fetch: () => {
+        calls++;
+        return response;
+      },
     });
     const service = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),
       ticketPattern: "#\\d+",
-      titleModel: async () => models.languageModel("google:gemini-3-pro"),
+      ...titleOptions(env, db.store, models),
     });
     const abort = new AbortController();
     try {
@@ -306,10 +316,12 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       const client = createClient({ baseUrl: url, token: adaToken });
       const feed = client.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
       expect((await feed.next()).value).toEqual({ kind: "sync" });
-      const task = await client.createTask({
+      const request = {
+        requestId: crypto.randomUUID(),
         repo: "books",
         prompt: "#42\nPlease fix the rounding bug.",
-      });
+      };
+      const task = await client.createTask(request);
       expect(task.title).toBe("#42 - Fix the rounding bug");
       expect((await feed.next()).value).toMatchObject({ task: { title: task.title } });
       respond(
@@ -330,6 +342,8 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         hasOpeningTitle: true,
         ticket: "#42",
       });
+      expect((await client.createTask(request)).title).toBe("#42 - Round payments correctly");
+      expect(calls).toBe(1);
       expect(await status(eve.getTask(task.id))).toBe(404);
       await ada.deleteTask(task.id);
     } finally {
@@ -339,9 +353,41 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     }
   });
 
-  it("falls back to the author when the title provider fails before pickup", async () => {
+  it.each(["off", "anthropic:unconfigured"])(
+    "keeps the API title with AF_TITLE_MODEL=%s",
+    async (AF_TITLE_MODEL) => {
+      const env = loadEnv({ AF_PROFILE: "local", AF_TITLE_MODEL });
+      const titles = titleOptions(env, db.store, createModelRegistry(env));
+      expect(Boolean(titles.titleModel)).toBe(AF_TITLE_MODEL !== "off");
+      const service = await buildApp({
+        store: db.store,
+        auth: createTokenAuth(db.store),
+        ...titles,
+      });
+      const result = await service.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: { authorization: `Bearer ${adaToken}` },
+        payload: { repo: "books", prompt: "Please fix rounding." },
+      });
+      await service.close();
+      expect(result.statusCode).toBe(201);
+      const id = result.json<{ id: string }>().id;
+      expect(await db.store.getTask(id)).toMatchObject({
+        title: "Fix rounding",
+        state: { hasOpeningTitle: true },
+      });
+      await ada.deleteTask(id);
+    },
+  );
+
+  it("keeps the service's prompt title when the provider fails before pickup", async () => {
     let calls = 0;
-    const models = createModelRegistry(loadEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "test" }), {
+    const env = loadEnv({
+      AF_TITLE_MODEL: "google:gemini-3-pro",
+      GOOGLE_GENERATIVE_AI_API_KEY: "test",
+    });
+    const models = createModelRegistry(env, {
       fetch: async () => {
         calls++;
         return new Response("unavailable", { status: 503 });
@@ -350,7 +396,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     const service = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),
-      titleModel: async () => models.languageModel("google:gemini-3-pro"),
+      ...titleOptions(env, db.store, models),
     });
     const result = await service.inject({
       method: "POST",
@@ -363,7 +409,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(calls).toBe(1);
     const task = await db.store.getTask(result.json<{ id: string }>().id);
     expect(task).toMatchObject({ title: "PAY-77 - Fix rounding", status: "queued" });
-    expect(parseState(task?.state)).toMatchObject({ ticket: "PAY-77", hasOpeningTitle: false });
+    expect(parseState(task?.state)).toMatchObject({ ticket: "PAY-77", hasOpeningTitle: true });
     await ada.deleteTask(task!.id);
   });
 

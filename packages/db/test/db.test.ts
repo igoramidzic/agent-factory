@@ -39,7 +39,6 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     });
     const running = { ...state, baseBranch: "main" };
     await db.store.updateTask(task.id, { status: "running", state: running });
-    await db.store.finishOpeningTitle(task.id, "Help", null);
     await db.store.finishOpeningTitle(task.id, "Help", "Fix retries");
     await db.store.finishOpeningTitle(task.id, "Help", "Stale");
     expect(await db.store.getTask(task.id)).toMatchObject({ title: "Fix retries", state: running });

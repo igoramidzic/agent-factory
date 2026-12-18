@@ -77,7 +77,6 @@ Set by the image (change only with a reason):
 | ----------------------- | ------------------------------- |
 | `AF_API_HOST`           | `0.0.0.0`                       |
 | `AF_AUTH_PROVIDER`      | `token`                         |
-| `AF_TITLE_MODEL`        | `off`                           |
 | `AF_SANDBOX_PROVIDER`   | `process`                       |
 | `AF_WEB_DIR`            | `apps/web/dist`                 |
 | `AF_DATA_DIR`           | `/tmp/agent-factory`            |
@@ -86,6 +85,8 @@ Set by the image (change only with a reason):
 | `AF_DB_EMBEDDED`        | `true`                          |
 
 Set by the platform:
+
+The API uses the team's author model for [task titles](runners.md#task-titles-during-startup) by default. Give the service identity access to that provider, select another approved model with `AF_TITLE_MODEL` or set it to `off` to skip the request.
 
 | Variable                                                                                  | Secret | Value                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -20,11 +20,11 @@ The runner needs [worker model access](pi-sdk.md#configure-the-worker) for both 
 
 ## Task titles during startup
 
-The API saves a title from the prompt and ticket as soon as it queues a new request. It can also ask a model for a shorter title while the job starts. This adds one tool-free request using up to the first 4,000 characters of the prompt, with a ten-second timeout. The task list and detail page receive the result through the live task feed.
+The API saves a title from the prompt and ticket as soon as it queues a new request. By default it asks the team's author model for a shorter title in parallel with job startup. This adds one tool-free request using up to the first 4,000 characters of the prompt, with a ten-second timeout. The task list and detail page receive the result through the live task feed, even while the task is queued.
 
 Set `AF_TITLE_MODEL` on the **service** to a fast approved model, for example `vertex:<model>`. Configure its provider there too. Vertex uses `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` and the service identity. Runner credentials do not configure the API.
 
-The cloud profile defaults to the team's author model. The root image and local profile set `AF_TITLE_MODEL=off`. With `AF_TITLE_MODEL=off` or missing provider configuration, the author can still refine the initial title. If generation fails before pickup, the author gets the same fallback. If the runner already started, the prompt title stays in place.
+Set `AF_TITLE_MODEL=off` to skip the model request. Older local configurations may already contain this setting. Remove it and restart the API to use the default. If generation is off, unavailable or fails, the prompt title stays in place. The runner uses the author's summary for publication and leaves the task title alone.
 
 ## How it works
 

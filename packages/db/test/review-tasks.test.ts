@@ -172,6 +172,8 @@ describe.skipIf(!hasTestDatabase)("review tasks", () => {
       status: "queued",
       repoId: repo.id,
       prompt: input.prompt,
+      title: input.title,
+      state: { hasOpeningTitle: true },
       options: { pullRequest: 5, review: { ...input.review, turn: 1 } },
     });
     expect((await db.store.listEvents(task!.id, 0, 10)).map((event) => event.type)).toEqual([

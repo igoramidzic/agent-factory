@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   StoreError,
+  initialState,
   TERMINAL_STATUSES,
   type CatalogTla,
   type Checkpoint,
@@ -473,20 +474,7 @@ export class PgStore
     });
   }
 
-  async finishOpeningTitle(
-    taskId: string,
-    provisional: string,
-    title: string | null,
-  ): Promise<void> {
-    if (title === null) {
-      // Never edit a checkpoint once a runner could have read it.
-      await this.pool.query(
-        `UPDATE tasks SET state = state - 'hasOpeningTitle'
-         WHERE id = $1 AND title = $2 AND status = 'queued' AND started_at IS NULL`,
-        [taskId, provisional],
-      );
-      return;
-    }
+  async finishOpeningTitle(taskId: string, provisional: string, title: string): Promise<void> {
     // A runner may already be saving checkpoints. Only touch the display name.
     await this.pool.query(
       `UPDATE tasks SET title = $3, updated_at = now()
@@ -1252,6 +1240,7 @@ export class PgStore
           repo,
           prompt,
           title,
+          state: { ...initialState(), hasOpeningTitle: true },
           options: {
             startSource: source,
             pullRequest: number,

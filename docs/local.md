@@ -73,7 +73,9 @@ The same is available from a terminal (`pnpm af`, see [CLI](../README.md#cli-ref
 
 ## The agent
 
-The author can read, write, edit and run commands through sandbox tools. The independent reviewer can read files and sees the verification results. Only the pipeline can publish. The local API leaves title generation to the author unless you set `AF_TITLE_MODEL`.
+The author can read, write, edit and run commands through sandbox tools. The independent reviewer can read files and sees the verification results. Only the pipeline can publish.
+
+The API asks the team's author model for a [short task title](runners.md#task-titles-during-startup) as soon as it queues your request. If an older `.env` contains `AF_TITLE_MODEL=off`, remove that line and restart to enable this. Keep `off` to use the title from your prompt without an extra model call.
 
 Upgrading an older checkout requires removing retired settings, rebuilding the task image with `pnpm sandbox:build` and moving model access to the worker. See [migration](pi-sdk.md#migration). Repository image declarations now apply locally. Pin a trusted `sandboxImage` in the catalog where the repository must use a specific image.
 

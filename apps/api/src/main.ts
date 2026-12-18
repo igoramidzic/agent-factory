@@ -27,7 +27,7 @@ import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
-import { syncCatalogFile } from "./bootstrap";
+import { syncCatalogFile, titleOptions } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
@@ -170,8 +170,6 @@ const suggestions =
       })
     : undefined;
 
-const models = createModelRegistry(env);
-const titlesEnabled = env.AF_TITLE_MODEL !== "off";
 const app = await buildApp({
   ...(env.AF_DEFAULT_MODEL && {
     taskModels: {
@@ -181,14 +179,7 @@ const app = await buildApp({
     },
   }),
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
-  ...(titlesEnabled && {
-    titleModel: async (tlaId: string) =>
-      models.languageModel(
-        env.AF_TITLE_MODEL ??
-          (await store.getTla(tlaId))?.settings.authorModel ??
-          env.AF_AUTHOR_MODEL,
-      ),
-  }),
+  ...titleOptions(env, store, createModelRegistry(env)),
   gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),

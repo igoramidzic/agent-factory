@@ -134,7 +134,6 @@ export const PROFILES = {
   local: {
     AF_AUTH_PROVIDER: "local",
     AF_JIRA_DEMO: "true",
-    AF_TITLE_MODEL: "off",
     AF_SANDBOX_PROVIDER: "docker",
     AF_SANDBOX_RUNTIME: "podman",
     AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
@@ -295,7 +294,7 @@ export const envSchema = z.object({
   GOOGLE_VERTEX_PROJECT: z.string().optional(),
   GOOGLE_VERTEX_LOCATION: z.string().default("global"),
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
-  /** Defaults to the TLA's author model in cloud and off locally. */
+  /** The API uses the TLA's author model unless overridden or set to "off". */
   AF_TITLE_MODEL: z.string().optional(),
   AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(EFFORTS).default("medium"),

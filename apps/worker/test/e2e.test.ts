@@ -423,7 +423,8 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
       onEvent: (event) => events.push(event),
     });
 
-    expect(done).toMatchObject({ status: "completed", turns: 2, title: "Add a farewell" });
+    expect(submitted.title).toBe("Add a farewell file");
+    expect(done).toMatchObject({ status: "completed", turns: 2, title: submitted.title });
     expect(done.result).toMatchObject({ kind: "pull_request", branch });
     // Same pull request, one more commit on its branch.
     expect(scm.pullRequests).toHaveLength(pullRequests);

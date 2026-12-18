@@ -285,12 +285,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     await Promise.all(naming);
   });
 
-  async function nameTask(task: Task, model: LanguageModel, ticket: string | null) {
+  async function nameTask(task: Task, tlaId: string, ticket: string | null) {
+    const model = await options.titleModel?.(tlaId).catch(() => {
+      app.log.warn({ taskId: task.id }, "Title model unavailable. Keeping the prompt title.");
+    });
+    if (!model) return;
     const title = await generateTaskTitle(model, task.prompt, ticket, closing.signal).catch(
       () => "",
     );
     if (!title) app.log.warn({ taskId: task.id }, "Could not generate task title");
-    if (title !== task.title) await store.finishOpeningTitle(task.id, task.title, title || null);
+    else if (title !== task.title) await store.finishOpeningTitle(task.id, task.title, title);
   }
 
   const principals = new WeakMap<FastifyRequest, Principal>();
@@ -477,9 +481,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     jira?: { comment: string; key: string },
   ) {
     const ticket = findTicket([body.prompt], options.ticketPattern);
-    const model = await options.titleModel?.(repo.tlaId).catch(() => {
-      app.log.warn("Title model unavailable. The author will name the task.");
-    });
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
@@ -490,7 +491,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       prompt: body.prompt,
       title: taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
       // Reserve the name before the queue wakes a runner, even on a fast local worker.
-      ...(model && { state: { ...initialState(), ticket, hasOpeningTitle: true } }),
+      state: { ...initialState(), ticket, hasOpeningTitle: true },
       options: {
         ...(jira && { jiraIssue: jira.key }),
         ...(body.model && { model: body.model }),
@@ -501,8 +502,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...(body.pr !== undefined && { pullRequest: body.pr }),
       },
     });
-    if (model && !task.replayed) {
-      const pending = nameTask(task, model, ticket)
+    if (options.titleModel && !task.replayed) {
+      const pending = nameTask(task, repo.tlaId, ticket)
         .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
         .finally(() => naming.delete(pending));
       naming.add(pending);

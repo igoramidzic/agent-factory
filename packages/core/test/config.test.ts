@@ -44,12 +44,19 @@ describe("profiles", () => {
     expect(loadEnv({ AF_PROFILE: "local" })).toMatchObject({
       AF_PROFILE: "local",
       AF_AUTH_PROVIDER: "local",
-      AF_TITLE_MODEL: "off",
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "podman",
       AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
     });
   });
+
+  it.each(["local", "cloud"])(
+    "allows service titles by default on %s and honors opt-out",
+    (AF_PROFILE) => {
+      expect(loadEnv({ AF_PROFILE }).AF_TITLE_MODEL).toBeUndefined();
+      expect(loadEnv({ AF_PROFILE, AF_TITLE_MODEL: "off" }).AF_TITLE_MODEL).toBe("off");
+    },
+  );
 
   it.each(["cloud", "local"])("configures retention on the %s profile", (AF_PROFILE) => {
     expect(loadEnv({ AF_PROFILE })).toMatchObject({
