@@ -423,28 +423,34 @@ it("allows revising a decision before submitting the complete set in finding ord
   });
 });
 
-it("surfaces a rejected choice and lets the owner retry with a written reply", async () => {
-  const user = userEvent.setup();
-  const reply = vi.fn().mockRejectedValueOnce(new Error("Try again")).mockResolvedValue(running);
-  openTask(
-    {
-      ...waiting,
-      pendingInput: {
-        ...pendingInput,
-        kind: "repo_confirmation",
-        question: "Which project?",
-        options: [{ id: "docs", label: "Documentation" }],
+it.each(["repo_confirmation", "future_question"])(
+  "lets the owner retry a rejected %s choice with a written reply",
+  async (kind) => {
+    const user = userEvent.setup();
+    const reply = vi.fn().mockRejectedValueOnce(new Error("Try again")).mockResolvedValue(running);
+    openTask(
+      {
+        ...waiting,
+        pendingInput: {
+          ...pendingInput,
+          kind,
+          question: "Which project?",
+          options: [{ id: "docs", label: "Documentation" }],
+        },
       },
-    },
-    { reply },
-  );
-  await user.click(await screen.findByRole("button", { name: "Documentation" }));
-  expect((await screen.findByRole("alert")).textContent).toBe("Try again");
-  expect(reply).toHaveBeenCalledWith(running.id, { inputId: pendingInput.id, choice: "docs" });
-  await user.type(screen.getByRole("textbox"), " website {Enter}");
-  await screen.findByRole("textbox", { name: "Message the agents" });
-  expect(reply).toHaveBeenLastCalledWith(running.id, { inputId: pendingInput.id, text: "website" });
-});
+      { reply },
+    );
+    await user.click(await screen.findByRole("button", { name: "Documentation" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Try again");
+    expect(reply).toHaveBeenCalledWith(running.id, { inputId: pendingInput.id, choice: "docs" });
+    await user.type(screen.getByRole("textbox"), " website {Enter}");
+    await screen.findByRole("textbox", { name: "Message the agents" });
+    expect(reply).toHaveBeenLastCalledWith(running.id, {
+      inputId: pendingInput.id,
+      text: "website",
+    });
+  },
+);
 
 it("keeps remote images and raw HTML inert in the agent's report", async () => {
   const user = userEvent.setup();

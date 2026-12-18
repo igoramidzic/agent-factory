@@ -8,7 +8,6 @@ import {
   AUTOMATION_KINDS,
   EFFORTS,
   EVENT_TYPES,
-  INPUT_KINDS,
   TASK_PHASES,
   TASK_SOURCES,
   TASK_STATUSES,
@@ -52,7 +51,8 @@ export const inputOptionSchema = z.object({
 
 export const inputRequestSchema = z.object({
   id: z.string(),
-  kind: z.enum(INPUT_KINDS),
+  // A newer server can ask a question this client renders with the generic reply form.
+  kind: z.string().regex(/\S/),
   question: z.string(),
   options: z.array(inputOptionSchema),
   details: z.unknown(),

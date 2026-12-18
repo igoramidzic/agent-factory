@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError, createClient } from "../src";
+import { repoQuestion } from "./fixtures";
 import { event, json, sse, startServer, task, writeEvent, type FakeServer } from "./helpers";
 
 let server: FakeServer | undefined;
@@ -11,6 +12,24 @@ afterEach(async () => {
 const ID = "11111111-1111-1111-1111-111111111111";
 
 describe("requests", () => {
+  it.each(["clarification", "future_question"])(
+    "keeps a task readable when the server asks a %s question",
+    async (kind) => {
+      const pendingInput = { ...repoQuestion, kind };
+      const response = task({ status: "awaiting_input", pendingInput });
+      server = await startServer((_req, res) => json(res, 200, response));
+      const client = createClient({ baseUrl: server.url, token: "t" });
+      await expect(client.getTask(ID)).resolves.toMatchObject({ pendingInput });
+    },
+  );
+
+  it.each(["", "   ", null, 42])("rejects malformed input kind %j", async (kind) => {
+    const response = task({ pendingInput: { ...repoQuestion, kind } });
+    server = await startServer((_req, res) => json(res, 200, response));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(client.getTask(ID)).rejects.toThrow("pendingInput.kind");
+  });
+
   it("sends the bearer token, JSON body, and query parameters", async () => {
     server = await startServer((req, res) => {
       if (req.method === "POST") return json(res, 201, task());

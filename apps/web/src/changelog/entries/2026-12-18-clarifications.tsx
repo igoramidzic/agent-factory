@@ -36,6 +36,7 @@ export const entry: ChangelogNote = {
     "When the agent needs an answer before editing, the task pauses and shows “Needs input”.",
   points: [
     "Pick an option or write your own answer for each question. Go back to revise earlier answers before sending the last one.",
+    "If the server adds a new question type, you can still open the task and reply.",
     "Use “Cancel task” to stop without replying, even on older tasks with unanswered questions.",
   ],
   Demo,
