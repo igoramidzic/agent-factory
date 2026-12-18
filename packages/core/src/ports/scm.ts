@@ -95,6 +95,8 @@ export interface ThreadNote {
   id: number;
   author: string;
   body: string;
+  /** When it was written, where the provider says. */
+  createdAt?: string;
   /** Written by the code host itself ("added 1 commit"), not by a person. */
   system: boolean;
 }

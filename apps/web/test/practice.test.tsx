@@ -13,7 +13,11 @@ import { TasksPage } from "../src/pages/tasks";
 import { renderPage } from "./render";
 
 it("completes onboarding without creating a real task or overwriting a saved draft", async () => {
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   Object.assign(Element.prototype, { scrollTo() {}, animate: () => ({ cancel() {} }) });
   const user = userEvent.setup();
   const account = {

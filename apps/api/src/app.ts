@@ -36,6 +36,7 @@ import {
   automationChangeSchema,
   completeOnboardingSchema,
   startSuggestionRequestSchema,
+  suggestionThreadsQuerySchema,
   suggestionDismissalSchema,
   validateEscalationAnswer,
   type AuthProvider,
@@ -737,6 +738,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.get("/suggestions", async (request, reply) => {
         reply.header("cache-control", "private, no-store");
         return options.suggestions?.list(principalOf(request).userId) ?? { suggestions: [] };
+      });
+
+      api.get("/suggestions/threads", (request, reply) => {
+        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
+        reply.header("cache-control", "private, no-store");
+        return options.suggestions.threads(
+          principalOf(request).userId,
+          parse(suggestionThreadsQuerySchema, request.query),
+        );
       });
 
       api.get("/suggestions/automation", async (request, reply) => {

@@ -17,6 +17,9 @@ import {
   type SuggestionAutomation,
   type AutomationChange,
   listSuggestionsResponseSchema,
+  suggestionThreadsSchema,
+  type SuggestionThreads,
+  type SuggestionThreadsQuery,
   listTasksResponseSchema,
   meResponseSchema,
   gitlabStatusSchema,
@@ -104,6 +107,8 @@ export interface AgentFactoryClient {
   suggestionAutomation(): Promise<SuggestionAutomation>;
   setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
   listSuggestions(): Promise<ListSuggestionsResponse>;
+  /** The discussions behind one comment suggestion, in full. */
+  suggestionThreads(query: SuggestionThreadsQuery): Promise<SuggestionThreads>;
   startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
   setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
   createTask(request: CreateTaskRequest): Promise<TaskDetailDto>;
@@ -313,6 +318,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     setSuggestionAutomation: (body) =>
       request("PUT", ROUTES.suggestionAutomation, suggestionAutomationSchema, { body }),
     listSuggestions: () => request("GET", ROUTES.suggestions, listSuggestionsResponseSchema),
+    suggestionThreads: ({ repoId, number, noteId }) =>
+      request("GET", ROUTES.suggestionThreads, suggestionThreadsSchema, {
+        query: { repoId, number, noteId },
+      }),
     startSuggestion: (body) => request("POST", ROUTES.startSuggestion, taskDetailSchema, { body }),
     setSuggestionDismissed: async (body) => {
       await request("PUT", ROUTES.suggestionDismissal, z.object({ ok: z.literal(true) }), { body });

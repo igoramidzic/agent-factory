@@ -421,6 +421,63 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     },
   );
 
+  it("reads a listed suggestion's discussions in full, without the code host's notes", async ({
+    onTestFinished,
+  }) => {
+    const { ada, baseUrl, listAuthored, listThreads, cleanup } = await setup();
+    onTestFinished(cleanup);
+    const long = "Please cover retries. ".repeat(40);
+    listThreads.mockResolvedValue([
+      {
+        id: "a",
+        position: { path: "src/retry.ts", line: 12 },
+        resolvable: true,
+        resolved: false,
+        notes: [
+          { id: 3, author: "ada", body: "Is this enough?", system: false },
+          { id: 4, author: "gitlab", body: "added 1 commit", system: true },
+          { id: 5, author: "pat", body: long, createdAt: "2026-08-02T10:00:00Z", system: false },
+        ],
+      },
+      { ...thread(6), resolvable: true, resolved: true },
+      thread(7, "ada"),
+    ]);
+    const [comment] = (await ada.listSuggestions()).suggestions;
+    expect(comment).toMatchObject({ noteId: 5, count: 1 });
+    expect(JSON.stringify(comment)).not.toContain(long);
+    const ref = { repoId: comment!.repoId, number: 1, noteId: 5 };
+    const authored = listAuthored.mock.calls.length;
+    await expect(ada.suggestionThreads(ref)).resolves.toEqual({
+      threads: [
+        {
+          id: "a",
+          path: "src/retry.ts",
+          line: 12,
+          notes: [
+            { id: 3, author: "ada", body: "Is this enough?" },
+            { id: 5, author: "pat", body: long, createdAt: "2026-08-02T10:00:00Z" },
+          ],
+        },
+      ],
+    });
+    // Opening a suggestion reads its discussions, not the person's merge requests again.
+    expect(listAuthored).toHaveBeenCalledTimes(authored);
+    await expect(ada.suggestionThreads({ ...ref, noteId: 4 })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(ada.suggestionThreads({ ...ref, number: 2 })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(createClient({ baseUrl }).suggestionThreads(ref)).rejects.toMatchObject({
+      status: 401,
+    });
+    listThreads.mockRejectedValueOnce(new Error("secret upstream detail"));
+    await expect(ada.suggestionThreads(ref)).rejects.toMatchObject({
+      status: 502,
+      message: "Could not check merge request feedback on GitLab.",
+    });
+  });
+
   it("separates comments, conflicts and security on one MR and rechecks the selected issue", async ({
     onTestFinished,
   }) => {

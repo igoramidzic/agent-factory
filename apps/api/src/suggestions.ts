@@ -12,6 +12,8 @@ import {
   type StartSuggestionRequest,
   type SuggestionDismissal,
   type SuggestionDto,
+  type SuggestionThreads,
+  type SuggestionThreadsQuery,
   type Task,
 } from "@af/core";
 import {
@@ -28,6 +30,8 @@ export interface Suggestions {
   automationKinds: ReviewTaskStore["automationKinds"];
   checkDue(limit: number | undefined, warn: () => void, localEmail?: string): Promise<void>;
   list(userId: string): Promise<ListSuggestionsResponse>;
+  /** The discussions behind one comment suggestion, read from GitLab each time. */
+  threads(userId: string, query: SuggestionThreadsQuery): Promise<SuggestionThreads>;
   start(userId: string, request: StartSuggestionRequest, limit?: number): Promise<Task>;
   setDismissed(userId: string, input: SuggestionDismissal): Promise<void>;
 }
@@ -120,6 +124,9 @@ function projects(repos: Repo[], url: string) {
   return byPath;
 }
 
+/** Enough for any review comment a person would read on the page. */
+const NOTE_LIMIT = 20_000;
+
 const unavailable = () =>
   new HttpError(502, "gitlab_unavailable", "Could not check merge request feedback on GitLab.");
 const stale = () =>
@@ -142,6 +149,8 @@ export function createSuggestions({
     userId: string,
     selected?: StartSuggestionRequest,
     kinds?: AutomationKind[],
+    /** Starting work rechecks GitLab. Reading a suggestion already listed need not. */
+    refresh = selected !== undefined,
   ): Promise<Candidate[]> {
     const automatic = kinds !== undefined;
     const readChecks = selected
@@ -151,7 +160,6 @@ export function createSuggestions({
     const directory = await directoryFor(userId);
     const reviews = directory?.reviews;
     if (!directory || !reviews) return [];
-    const refresh = selected !== undefined;
     const login = shared ? (await store.getUser(userId))?.scmLogins.gitlab : undefined;
 
     const load = (author?: string) =>
@@ -450,6 +458,33 @@ export function createSuggestions({
   return {
     setDismissed(userId, input) {
       return store.setSuggestionDismissed(userId, input);
+    },
+    async threads(userId, query) {
+      const [match] = await discover(userId, query, undefined, false);
+      const reviews = (await directoryFor(userId))?.reviews;
+      if (!match || !reviews) throw stale();
+      const { project, number } = match.suggestion;
+      const all = await reviews.listThreads(project, number).catch(() => {
+        throw unavailable();
+      });
+      const pending = new Set(match.review.noteIds);
+      return {
+        threads: all
+          .filter((thread) => thread.notes.some((note) => pending.has(note.id)))
+          .map(({ id, position, notes }) => ({
+            id,
+            path: position?.path ?? null,
+            line: position?.line ?? null,
+            notes: notes
+              .filter((note) => !note.system)
+              .map(({ id, author, body, createdAt }) => ({
+                id,
+                author,
+                body: body.length > NOTE_LIMIT ? body.slice(0, NOTE_LIMIT - 1) + "…" : body,
+                ...(createdAt && { createdAt }),
+              })),
+          })),
+      };
     },
     async list(userId) {
       return { suggestions: (await discover(userId)).map((item) => item.suggestion) };

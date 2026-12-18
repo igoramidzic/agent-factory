@@ -1,14 +1,19 @@
-import { ChevronDownIcon, ChevronUpIcon, UsersIcon } from "lucide-react";
+import { UsersIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router";
 import { Page } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
 import { PracticeComposer } from "@/components/practice-composer";
 import { TaskComposer } from "@/components/task-composer";
+import {
+  SUGGESTION_PANEL_WIDTH,
+  SuggestionPanel,
+  type OpenSuggestion,
+} from "@/components/suggestion-panel";
 import { TaskRow } from "@/components/task-row";
+import { TaskSplit } from "@/components/task-split";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { TaskTour } from "@/hooks/use-task-tour";
 import { useNow } from "@/hooks/use-now";
@@ -16,10 +21,8 @@ import { useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage } from "@/lib/format";
 import { practiceTasks } from "@/lib/practice-task";
 import { useSession } from "@/lib/session";
-import { isActive, taskList } from "@/lib/task-list";
+import { taskList } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
-
-const PREVIEW = 5;
 
 /** What the tour explains: a whole list of pretend work, so that nothing real comes and goes. */
 function PracticeLists({ sentAt, leaving }: { sentAt: number; leaving: boolean }) {
@@ -51,10 +54,55 @@ function PracticeLists({ sentAt, leaving }: { sentAt: number; leaving: boolean }
   );
 }
 
-function TaskGroup({ scope, search }: { scope: "mine" | "others"; search: string }) {
-  const [expanded, setExpanded] = useState(false);
+type Scope = "mine" | "others";
+const NAMES: Record<Scope, string> = { mine: "Mine", others: "Everyone else" };
+
+/** Chooses whose tasks the list shows. */
+function ScopeSwitch({ scope }: { scope: Scope }) {
+  const [, setParams] = useSearchParams();
+  return (
+    <div role="group" aria-label="Whose tasks" className="flex items-center gap-4">
+      {(["mine", "others"] as const).map((option) => (
+        <button
+          key={option}
+          type="button"
+          aria-pressed={option === scope}
+          className="inline-flex cursor-pointer items-center gap-2 border-b-2 border-transparent pb-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:border-foreground aria-pressed:text-foreground"
+          onClick={() =>
+            setParams(
+              (params) => {
+                if (option === "others") params.set("tasks", "team");
+                else params.delete("tasks");
+                return params;
+              },
+              { replace: true },
+            )
+          }
+        >
+          {option === "others" && <UsersIcon aria-hidden="true" className="size-4" />}
+          {NAMES[option]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** One person's tasks or everyone else's, the whole list: older ones arrive as it is scrolled. */
+function TaskGroup({
+  scope,
+  search,
+  choice = false,
+}: {
+  scope: Scope;
+  search: string;
+  /** Offer the other list in this one's place, once anyone else has a task to show. */
+  choice?: boolean;
+}) {
   const now = useNow(10_000);
   const next = useAllTasks(scope);
+  const others = useAllTasks(choice ? "others" : scope).data;
+  const switcher =
+    choice && others?.pages.some((page) => page.tasks.length || page.olderActive?.length);
   const tasks = useMemo(
     () =>
       taskList(
@@ -70,48 +118,37 @@ function TaskGroup({ scope, search }: { scope: "mine" | "others"; search: string
   const error = next.error;
   const searching = Boolean(search.trim());
   const mine = scope === "mine";
-  const preview = mine ? Math.max(PREVIEW, tasks.filter(isActive).length) : PREVIEW;
-  const canExpand = !searching && (tasks.length > preview || next.hasNextPage);
-  const visible = canExpand && !expanded ? tasks.slice(0, preview) : tasks;
-  const more = !error && (expanded || searching) && (
+  const more = !error && (
     <LoadMore more={next.hasNextPage} loading={next.isFetchingNextPage} onLoad={loadMore} />
   );
   // Keep paging through older search results without showing an empty team section.
-  if (!mine && !error && !tasks.length) return more;
+  if (!mine && !switcher && !error && !tasks.length) return more;
 
   return (
     <section
       className="grid min-w-0 animate-reveal gap-2.5 motion-reduce:animate-none"
       aria-labelledby={scope}
     >
-      <h2 id={scope} className="flex items-center gap-2 text-sm font-medium">
+      <h2
+        id={scope}
+        className={cn("flex items-center gap-2 text-sm font-medium", switcher && "sr-only")}
+      >
         {!mine && <UsersIcon className="size-4 text-muted-foreground" />}
-        {mine ? "Mine" : "Everyone else"}
+        {NAMES[scope]}
       </h2>
+      {switcher && <ScopeSwitch scope={scope} />}
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{errorMessage(error)}</AlertDescription>
         </Alert>
       )}
-      {visible.length ? (
+      {tasks.length ? (
         <Card className="gap-0 py-0">
           <ul id={`${scope}-tasks`} className="divide-y">
-            {visible.map((task) => (
+            {tasks.map((task) => (
               <TaskRow key={task.id} task={task} now={now} />
             ))}
           </ul>
-          {canExpand && (
-            <Button
-              variant="ghost"
-              className="h-10 border-t-border text-muted-foreground"
-              aria-controls={`${scope}-tasks`}
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
-              {expanded ? "Show less" : "Show more"}
-            </Button>
-          )}
         </Card>
       ) : (
         !error && (
@@ -135,6 +172,8 @@ export function TasksPage() {
   const [toured, setToured] = useState(touring);
   if (touring && !toured) setToured(true);
   if (!touring && toured && search) setToured(false);
+  const [open, setOpen] = useState<OpenSuggestion>();
+  const lists = !touring && !toured;
 
   if (!tour.shows("tasks"))
     return (
@@ -144,19 +183,37 @@ export function TasksPage() {
       </Page>
     );
 
+  // A search looks through everyone's tasks at once. Otherwise one list at a time.
+  const searching = Boolean(search.trim());
+  const scope: Scope = seesAllTasks && params.get("tasks") === "team" ? "others" : "mine";
   return (
-    <Page className="grid-cols-1">
-      <h1 className="sr-only">Tasks</h1>
-      <TaskComposer guided={touring && !tour.finishing} />
-      {touring ? (
-        <PracticeLists sentAt={tour.startedAt} leaving={tour.finishing} />
-      ) : toured ? null : (
-        <>
-          <TaskSuggestions />
-          <TaskGroup scope="mine" search={search} />
-          {seesAllTasks && <TaskGroup scope="others" search={search} />}
-        </>
-      )}
-    </Page>
+    <TaskSplit
+      state={open && lists ? "open" : "closed"}
+      width={SUGGESTION_PANEL_WIDTH}
+      panel={<SuggestionPanel open={lists ? open : undefined} onOpen={setOpen} />}
+    >
+      <Page className="grid-cols-1">
+        <h1 className="sr-only">Tasks</h1>
+        <TaskComposer guided={touring && !tour.finishing} />
+        {touring ? (
+          <PracticeLists sentAt={tour.startedAt} leaving={tour.finishing} />
+        ) : toured ? null : (
+          <>
+            <TaskSuggestions
+              selected={open?.key}
+              onOpen={(key, index) => setOpen({ key, index })}
+            />
+            {searching || !seesAllTasks ? (
+              <>
+                <TaskGroup scope="mine" search={search} />
+                {seesAllTasks && <TaskGroup scope="others" search={search} />}
+              </>
+            ) : (
+              <TaskGroup key={scope} scope={scope} search={search} choice />
+            )}
+          </>
+        )}
+      </Page>
+    </TaskSplit>
   );
 }

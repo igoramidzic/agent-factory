@@ -60,6 +60,29 @@ describe("requests", () => {
   });
 });
 
+describe("suggestionThreads", () => {
+  it("asks for one suggestion's discussions by its identifiers", async () => {
+    const response = {
+      threads: [
+        {
+          id: "a",
+          path: "src/retry.ts",
+          line: 12,
+          notes: [{ id: 7, author: "sam", body: "Cap retries at two." }],
+        },
+      ],
+    };
+    server = await startServer((_req, res) => json(res, 200, response));
+    const client = createClient({ baseUrl: server.url, token: "t" });
+    await expect(
+      client.suggestionThreads({ repoId: "gitlab:pay/ledger", number: 2, noteId: 7 }),
+    ).resolves.toEqual(response);
+    expect(server.requests[0]?.path).toBe(
+      "/v1/suggestions/threads?repoId=gitlab%3Apay%2Fledger&number=2&noteId=7",
+    );
+  });
+});
+
 describe("sendMessage", () => {
   it("POSTs the text to the messages route and parses the task", async () => {
     server = await startServer((_req, res) => json(res, 200, task({ status: "queued", turns: 2 })));

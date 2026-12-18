@@ -12,6 +12,8 @@ const SLIDE_MS = 200;
 const PAGE = "64rem";
 // Half the window, with its gap to the window's edge.
 const WIDTH = "clamp(26rem, 50cqw - 1.5rem, 72rem)";
+/** The page's own padding above its content, in pixels. */
+const PAGE_PADDING = 24;
 const TAKEN = "(var(--panel-width) + 1.5rem)";
 
 // Where the page sits with the panel closed: centered.
@@ -20,20 +22,24 @@ const CENTERED = `max(0px, (100cqw - ${PAGE}) / 2)`;
 const BESIDE = `max(0px, min(${CENTERED}, 100cqw - ${PAGE} - ${TAKEN}))`;
 
 /**
- * A task's page with a panel to its right. Opening it moves the page over to make
+ * A page with a panel to its right, such as a task and its changes. Opening it moves the page over to make
  * room, with the panel riding along on its right edge, level with the progress bar:
  * --panel-open eases from 0 to 1, and everything follows it. --panel-full does the
  * same from there to a panel that fills the window, with the page, at the width it
  * has, pushed out to the left. The page scrolls as ever. The panel stays in view
  * and scrolls by itself. Where there is no room for both, it slides over the page.
+ * A page without a task's progress bar has the panel start level with its content.
  */
 export function TaskSplit({
   state,
   panel,
+  width = WIDTH,
   children,
 }: {
   state: PanelState;
   panel: ReactNode;
+  /** How wide the panel is beside the page. Half the window unless given. */
+  width?: string;
   children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -68,17 +74,21 @@ export function TaskSplit({
     const split = root.current;
     const progress = split?.querySelector<HTMLElement>("[data-slot=task-progress]");
     const history = split?.querySelector<HTMLElement>("[data-slot=task-history]");
-    if (!mounted || !docked || !split || !progress || !history) return;
+    if (!mounted || !docked || !split) return;
     const measure = () => {
       const top = split.getBoundingClientRect().top;
       // The bar sticks to the header, so ask what follows it where it belongs.
-      const above = history.getBoundingClientRect().top - progress.offsetHeight - top;
+      const above =
+        progress && history
+          ? history.getBoundingClientRect().top - progress.offsetHeight - top
+          : PAGE_PADDING;
       split.style.setProperty("--above", `${above}px`);
       split.style.setProperty("--panel-top", `${top + above}px`);
     };
     measure();
     const observer = new ResizeObserver(measure);
-    for (const element of [document.body, split, progress, history]) observer.observe(element);
+    for (const element of [document.body, split, progress, history])
+      if (element) observer.observe(element);
     window.addEventListener("scroll", measure, { passive: true });
     window.addEventListener("resize", measure);
     return () => {
@@ -89,7 +99,7 @@ export function TaskSplit({
   }, [mounted, docked]);
 
   const style = {
-    "--panel-width": WIDTH,
+    "--panel-width": width,
     "--panel-open": open && docked ? 1 : 0,
     "--panel-full": full && docked ? 1 : 0,
     "--stuck": "calc(var(--header-height) - 1px)",

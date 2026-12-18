@@ -105,6 +105,7 @@ export interface GitLabReviews {
 interface NotePayload {
   id: number;
   body: string;
+  created_at?: string;
   system: boolean;
   author?: { username: string } | null;
   resolvable?: boolean;
@@ -144,6 +145,7 @@ function toReviewThread(discussion: DiscussionPayload): ReviewThread {
       id: note.id,
       author: note.author?.username ?? "",
       body: note.body,
+      ...(note.created_at && { createdAt: note.created_at }),
       system: note.system,
     })),
   };

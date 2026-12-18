@@ -169,7 +169,8 @@ it("opens the tour on the composer alone and adds the rest of the page as it goe
 
   expect(render("/tasks?q=team")).toContain("Team task");
   remember(key, "done");
-  expect(render()).toMatch(/Automatic MR tasks.*Merge conflict.*My task.*Team task/);
+  expect(render()).toMatch(/Automatic MR tasks.*Merge conflict.*Everyone else.*My task/);
+  expect(render("/tasks?tasks=team")).toContain("Team task");
   expect(render()).not.toMatch(/Clear the search field with Escape|Improve keyboard navigation/);
 });
 
@@ -232,34 +233,43 @@ it("shows Containers immediately without probing either container endpoint or fl
   expect(query.getQueryState(["runners"])).toBeUndefined();
 });
 
-it("reveals each list independently, prioritizes active work, and ignores retired status tabs", () => {
+it("shows one list at a time, prioritizes active work, and ignores retired status tabs", () => {
   seedTasks("mine", [task("Finished work", "completed"), task("Waiting work", "queued")]);
   const html = render("/tasks?filter=failed");
   expect(html).toMatch(/animate-reveal[^>]*aria-labelledby="mine".*Waiting work.*Finished work/);
   expect(html).not.toMatch(/tablist|Everyone else|skeleton/);
 
   seedTasks("others", [{ ...task("Team work", "failed"), mine: false }]);
-  expect(render()).toMatch(/animate-reveal[^>]*aria-labelledby="others".*Team work/);
+  // Mine stays in front. Everyone else's is one press away, and a search looks through both.
+  const mine = render();
+  expect(mine).toMatch(/aria-label="Whose tasks".*aria-pressed="true"[^>]*>Mine.*Waiting work/);
+  expect(mine).not.toContain("Team work");
+  const team = render("/tasks?tasks=team");
+  expect(team).toMatch(/animate-reveal[^>]*aria-labelledby="others".*Team work/);
+  expect(team).not.toContain("Waiting work");
   expect(render("/tasks?q=finished")).not.toMatch(/Everyone else|Team work|Waiting work/);
+  expect(render("/tasks?q=work")).toMatch(/Waiting work.*id="others".*Team work/);
   session.seesAllTasks = false;
-  expect(render()).not.toContain("Team work");
+  expect(render("/tasks?tasks=team")).not.toMatch(/Team work|Whose tasks/);
 });
 
 it("shows a decorative chevron on each active, finished and teammate task", () => {
   seedTasks("mine", [task("Active", "running"), task("Finished", "completed")]);
   seedTasks("others", [{ ...task("Team", "queued"), mine: false }]);
-  expect(render().match(/lucide-chevron-right[^>]*aria-hidden="true"/g)).toHaveLength(3);
+  expect(render().match(/lucide-chevron-right[^>]*aria-hidden="true"/g)).toHaveLength(2);
+  expect(
+    render("/tasks?tasks=team").match(/lucide-chevron-right[^>]*aria-hidden="true"/g),
+  ).toHaveLength(1);
 });
 
-it("keeps personal work visible beyond the history preview", () => {
+it("lists active and finished work together, with nothing to expand", () => {
   seedTasks("mine", [
     ...Array.from({ length: 6 }, (_, n) => task(`Active ${n}`, "running")),
     task("History item", "failed"),
   ]);
   const html = render();
-  expect(html).toContain("Active 5");
-  expect(html).not.toContain("History item");
-  expect(html).toContain("Show more");
+  expect(html).toMatch(/Active 5.*History item/);
+  expect(html).not.toMatch(/Show more|Show less/);
 });
 
 it("omits an empty team section but keeps an empty suggestions box", () => {
@@ -278,16 +288,17 @@ it("offers task and dismissal actions above Mine and escapes raw HTML in review 
     suggestions: [feedback, { ...feedback, number: 43, noteId: 58, count: 1, followUpId: null }],
   });
   const html = render();
-  expect(html).toContain(`href="${feedback.url}"`);
+  expect(html).toContain('href="https://gitlab.example/team/ledger/-/merge_requests/42"');
+  expect(html).not.toContain("#note_57");
   expect(html).toMatch(/<h2 id="suggestions"[^>]*>Suggestions<\/h2>/);
   expect(html).toMatch(/<h2 id="mine"[^>]*>Mine<\/h2>/);
   expect(html).not.toMatch(/existing merge request|suggestion-action/);
   expect(html).toContain('aria-label="Dismiss suggestion for team/ledger!42"');
   expect(html).toMatch(
-    /Suggestions.*Export ledger entries.*2 threads.*href="\/tasks\/original".*@sam.*x &lt; y/,
+    /Suggestions.*2 merge requests.*Export ledger entries.*href="\/tasks\/original".*2 threads.*@sam.*x &lt; y/,
   );
   expect(html).toMatch(
-    /Follow up to address feedback on team\/ledger!42.*1 thread.*Start task to address feedback on team\/ledger!43.*id="mine"/,
+    /Follow up to address feedback on team\/ledger!42.*@sam.*Start task to address feedback on team\/ledger!43.*id="mine"/,
   );
 });
 
@@ -313,7 +324,7 @@ it("distinguishes GitLab merge requests from GitHub pull requests in task rows",
   expect(html).toContain("</svg>#25");
 });
 
-it("renders GitLab comments on one line without HTML or hidden metadata", () => {
+it("previews GitLab comments without HTML or hidden metadata", () => {
   seedTasks("mine", []);
   query.setQueryData(suggestionKey, {
     suggestions: [
@@ -325,29 +336,31 @@ it("renders GitLab comments on one line without HTML or hidden metadata", () => 
     ],
   });
   const html = render();
-  expect(html).toContain('<span class="min-w-0 truncate">Coverage');
+  expect(html).toContain('<span class="text-foreground/80">Coverage');
   expect(html).not.toMatch(/hidden marker|cut off|&lt;b&gt;|max-h-20 overflow-auto/);
   expect(html).toContain("<strong>test</strong>");
   expect(html).toContain("retry()</code>");
   expect(html).not.toContain("###");
 });
 
-it("labels each kind on one merge request with a compact summary and a distinct GitLab link", () => {
+it("lists a merge request once, with each thing it needs under it and one link to GitLab", () => {
   query.setQueryData(suggestionKey, { suggestions: [feedback, conflict, security] });
   const html = render();
   expect(html).toMatch(/Comment<\/span>.*@sam.*x &lt; y/);
   expect(html).not.toContain("Update the existing merge request.");
   expect(html).toMatch(/Merge conflict<\/span>.*Conflicts with main/);
   expect(html).toMatch(/Security<\/span>.*2 high severity findings/);
-  for (const [suggestion, label] of [
-    [feedback, "View thread"],
-    [conflict, "View MR"],
-    [security, "View report"],
-  ] as const) {
-    expect(html).toContain(
-      `href="${suggestion.url}" target="_blank" rel="noreferrer" aria-label="${label} on GitLab for team/ledger!42"`,
-    );
-  }
+  expect(html).toContain("1 merge request<");
+  expect(html.match(/>Export ledger entries</g)).toHaveLength(1);
+  expect(
+    html.match(
+      /href="https:\/\/gitlab\.example\/team\/ledger\/-\/merge_requests\/42"[^>]*aria-label="Open team\/ledger!42 on GitLab"/g,
+    ),
+  ).toHaveLength(1);
+  // Reading is one press on the row, not a trip to GitLab.
+  expect(html).not.toMatch(/View thread|View MR|View report|pipelines\/98/);
+  for (const label of ["Read the comments", "See the merge conflict", "See the security finding"])
+    expect(html).toContain(`aria-label="${label} on team/ledger!42"`);
   expect(html).toContain("Follow up to resolve merge conflicts on team/ledger!42");
   expect(html).toContain("Follow up to address security findings on team/ledger!42");
   expect(html).toContain("Dismiss merge conflict suggestion for team/ledger!42");
@@ -355,22 +368,16 @@ it("labels each kind on one merge request with a compact summary and a distinct 
   expect(html.match(/2 threads/g)).toHaveLength(1);
 });
 
-it("shows the fourth suggestion inline and collapses only two or more extra suggestions", () => {
+it("shows every merge request that needs something, with nothing to expand", () => {
   const suggestions = Array.from({ length: 5 }, (_, i) => ({
     ...feedback,
     number: i + 1,
     title: `Review ${i + 1}`,
   }));
-  query.setQueryData(suggestionKey, { suggestions: suggestions.slice(0, 4) });
-  const four = render();
-  expect(four).toContain("Review 4");
-  expect(four).not.toContain('aria-controls="suggested-tasks"');
-
   query.setQueryData(suggestionKey, { suggestions });
   const five = render();
-  expect(five).toContain("Review 3");
-  expect(five).not.toMatch(/Review [45]/);
-  expect(five).toContain("Show 2 more");
+  expect(five).toMatch(/5 merge requests.*Review 1.*Review 5/);
+  expect(five).not.toMatch(/Show \d+ more|Show less|aria-controls="suggested-tasks"/);
 });
 
 function renderAction<T>(useAction: () => T) {

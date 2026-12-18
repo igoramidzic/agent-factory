@@ -263,6 +263,34 @@ export type SuggestionDto = z.infer<typeof suggestionSchema>;
 export const listSuggestionsResponseSchema = z.object({ suggestions: z.array(suggestionSchema) });
 export type ListSuggestionsResponse = z.infer<typeof listSuggestionsResponseSchema>;
 
+/** The comment suggestion whose discussions to read in full. */
+export const suggestionThreadsQuerySchema = z.object({
+  repoId: z.string().min(1).max(1024),
+  number: z.coerce.number().int().positive(),
+  noteId: z.coerce.number().int().positive(),
+});
+export type SuggestionThreadsQuery = z.infer<typeof suggestionThreadsQuerySchema>;
+export const suggestionThreadsSchema = z.object({
+  threads: z.array(
+    z.object({
+      id: z.string(),
+      /** Where on the diff it was started. Null for a comment on the whole merge request. */
+      path: z.string().nullable(),
+      line: z.number().int().nullable(),
+      /** The whole conversation, oldest first, without the code host's own notes. */
+      notes: z.array(
+        z.object({
+          id: z.number().int(),
+          author: z.string(),
+          body: z.string(),
+          createdAt: z.string().optional(),
+        }),
+      ),
+    }),
+  ),
+});
+export type SuggestionThreads = z.infer<typeof suggestionThreadsSchema>;
+
 const dismissal = suggestionTarget.omit({ repoId: true }).extend({
   project: z
     .string()
@@ -707,6 +735,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   POST /mcp                     -> Streamable HTTP MCP (also accepts MCP-only tokens)
  *   GET  /catalog                 -> CatalogResponse      optional discover=gitlab, scope, search, cursor, limit
  *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
+ *   GET  /suggestions/threads     -> SuggestionThreads    query: SuggestionThreadsQuery. The
+ *                                    discussions behind one comment suggestion, in full
  *   GET/PUT /suggestions/automation -> SuggestionAutomation  PUT body: AutomationChange
  *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
  *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
@@ -764,6 +794,7 @@ export const ROUTES = {
   onboarding: "/me/onboarding",
   catalog: "/catalog",
   suggestions: "/suggestions",
+  suggestionThreads: "/suggestions/threads",
   suggestionAutomation: "/suggestions/automation",
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",

@@ -50,9 +50,12 @@ const components: Components = {
 export function MarkdownPreview({
   text,
   multiline = false,
+  className,
 }: {
   text: string;
   multiline?: boolean;
+  /** In place of the one line or four it is otherwise cut to. */
+  className?: string;
 }) {
   // GitLab excerpts can end in the middle of a hidden comment.
   const visible = text
@@ -62,7 +65,7 @@ export function MarkdownPreview({
   if (!visible) return null;
 
   return (
-    <span className={multiline ? "line-clamp-4 wrap-anywhere" : "min-w-0 truncate"}>
+    <span className={className ?? (multiline ? "line-clamp-4 wrap-anywhere" : "min-w-0 truncate")}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         allowedElements={["strong", "em", "del", "code", "br"]}
@@ -73,6 +76,18 @@ export function MarkdownPreview({
       </ReactMarkdown>
     </span>
   );
+}
+
+/**
+ * A review comment as its author sees it on the code host: without hidden comments and
+ * the layout tags that Markdown here would print as text.
+ */
+export function commentText(body: string): string {
+  return body
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/<\/?(?:details|summary|p|div|span|sub|sup|kbd|br|hr)(?:\s[^<>]*)?\/?>/gi, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /**

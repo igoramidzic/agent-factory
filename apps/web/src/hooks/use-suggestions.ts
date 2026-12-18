@@ -4,7 +4,9 @@ import type {
   StartSuggestionRequest,
   SuggestionDto,
 } from "@af/core/api-contract";
+import { ApiError } from "@af/client/browser";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { gitlabUnavailable } from "@/hooks/use-gitlab";
 import { useSession } from "@/lib/session";
@@ -84,6 +86,66 @@ export function useSuggestions() {
     isFetching: query.isFetching,
     refetch: query.refetch,
   };
+}
+
+export type SuggestionKind = NonNullable<SuggestionDto["kind"]>;
+export const kindOf = (suggestion: SuggestionDto): SuggestionKind => suggestion.kind ?? "comment";
+export type CommentSuggestion = Extract<SuggestionDto, { noteId: number }>;
+
+/** Everything one merge request needs, most urgent first as the server lists it. */
+export interface SuggestionGroup {
+  key: string;
+  repoId: string;
+  project: string;
+  number: number;
+  title: string;
+  /** The merge request itself, without the comment or report a suggestion points at. */
+  url: string;
+  followUpId: string | null;
+  issues: { suggestion: SuggestionDto; index: number }[];
+}
+
+export function groupSuggestions(suggestions: readonly SuggestionDto[]): SuggestionGroup[] {
+  const groups = new Map<string, SuggestionGroup>();
+  suggestions.forEach((suggestion, index) => {
+    const { repoId, project, number, title, followUpId } = suggestion;
+    const key = `${repoId}!${number}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, repoId, project, number, title, followUpId, url: "", issues: [] };
+      groups.set(key, group);
+    }
+    if (!group.url || kindOf(suggestion) !== "security")
+      group.url = suggestion.url.replace(/#.*$/, "");
+    group.issues.push({ suggestion, index });
+  });
+  return [...groups.values()];
+}
+
+/** The discussions behind a comment suggestion, read only once someone opens it. */
+export function useSuggestionThreads(suggestion: CommentSuggestion | undefined) {
+  const { client, user } = useSession();
+  const queryClient = useQueryClient();
+  const { repoId, number, noteId } = suggestion ?? {};
+  const query = useQuery({
+    enabled: suggestion !== undefined,
+    queryKey: ["suggestion-threads", user.id, repoId, number, noteId],
+    queryFn: () => client.suggestionThreads({ repoId: repoId!, number: number!, noteId: noteId! }),
+    retry: false,
+    staleTime: 60_000,
+  });
+  // A reviewer has resolved or added to it since the list was read.
+  const stale = query.error instanceof ApiError && query.error.status === 409;
+  useEffect(() => {
+    if (stale) void queryClient.invalidateQueries({ queryKey: suggestionsKey(user.id) });
+  }, [stale, queryClient, user.id]);
+  return query;
+}
+
+export function useSuggestionGroups() {
+  const query = useSuggestions();
+  const found = gitlabUnavailable(query.error) ? undefined : query.data?.suggestions;
+  return useMemo(() => groupSuggestions(found ?? []), [found]);
 }
 
 export function useDismissSuggestion() {
