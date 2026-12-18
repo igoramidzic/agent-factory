@@ -35,6 +35,8 @@ export const directiveSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("follow_up"), instructions: z.string() }),
   /** The requester wrote while the turn was in progress, after the author's pass. */
   z.object({ kind: z.literal("steer") }),
+  /** The author stopped before editing and needs the requester's answer. */
+  z.object({ kind: z.literal("clarify") }),
 ]);
 
 /** A comment thread on the pull request, as the author is shown it. */
@@ -177,7 +179,8 @@ export const pipelineStateSchema = z.object({
     .array(
       z.object({
         turn: z.number().int(),
-        seq: z.number().int(),
+        /** Event sequence for a message, input request ID for a clarification. */
+        seq: z.union([z.number().int(), z.string()]),
         text: z.string(),
         seen: z.boolean(),
       }),

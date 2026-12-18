@@ -42,6 +42,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [29 · Task model picker](29-task-model-picker.md)                                     | API model list and default in service configuration                     |
 | [30 · Task thinking level](30-task-thinking-level.md)                                 | Model list order, API effort setting and reasoning on private routes    |
 | [32 · Default service titles](32-default-service-titles.md)                           | Service model access and explicit title overrides in private templates  |
+| [33 · Task clarification replies](33-clarification-input.md)                          | Private handlers and database constraints for clarification replies     |
 
 ## Report
 

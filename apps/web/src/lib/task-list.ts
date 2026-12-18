@@ -6,6 +6,11 @@ export function isActive(task: Pick<TaskDto, "status">): boolean {
   return (ACTIVE_STATUSES as readonly string[]).includes(task.status);
 }
 
+/** Legacy completions accept a follow-up, so only their displayed status changes. */
+export function displayStatus(task: TaskDto) {
+  return task.unansweredQuestions ? "awaiting_input" : task.status;
+}
+
 function priority(task: TaskDto): number {
   switch (task.status) {
     case "awaiting_input":

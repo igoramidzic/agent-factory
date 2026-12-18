@@ -168,7 +168,12 @@ export type TaskResult =
 // Human input
 // ---------------------------------------------------------------------------
 
-export const INPUT_KINDS = ["repo_confirmation", "pr_confirmation", "escalation"] as const;
+export const INPUT_KINDS = [
+  "repo_confirmation",
+  "pr_confirmation",
+  "escalation",
+  "clarification",
+] as const;
 export type InputKind = (typeof INPUT_KINDS)[number];
 
 export interface InputOption {

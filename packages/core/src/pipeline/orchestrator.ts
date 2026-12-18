@@ -112,6 +112,7 @@ import {
   taskTitle,
 } from "./conventional";
 import { emptyTiming, parseState, type InboxThread, type PipelineState } from "./state";
+import { clarification } from "./clarification";
 import { isBranchName, requestedBaseBranch } from "./base-branch";
 import { ensureGit, resolveEnvironment } from "./environment";
 import { planVerification, runChecks, runSetup } from "./verify";
@@ -729,7 +730,39 @@ class TaskRun {
     return this.state.turn === 1 && !this.state.hasOpeningTitle && !this.state.author;
   }
 
+  /** Keep the answer in the current turn so both the author and reviewer see it. */
+  private async clarify(): Promise<Step> {
+    const state = this.state;
+    const answered = await this.deps.store.latestAnswer(this.task.id, "clarification");
+    if (answered && !state.consumedInputs.includes(answered.id)) {
+      const { choice, text } = answered.answer;
+      const selected = answered.options.find((option) => option.id === choice);
+      // A short answer like "Both" needs context in the independent review.
+      const reply = [selected?.label, text].filter(Boolean).join("\n");
+      state.steering.push({
+        turn: state.turn,
+        seq: answered.id,
+        text: `Agent question (context only):\n${answered.question}\n\nRequester answer:\n${reply}`,
+        seen: false,
+      });
+      state.consumedInputs.push(answered.id);
+    } else if (!this.unreadSteering().length) {
+      // A message that arrived just as the author stopped may already answer the question.
+      const request = clarification(state.author?.questions ?? []);
+      if (request) {
+        await this.ask("clarification", { ...request, details: null });
+        return "wait";
+      }
+    }
+    // These questions were for the task, not for threads on the eventual change.
+    if (state.author) state.author.questions = [];
+    state.directive = { kind: "steer" };
+    await this.save({});
+    return "continue";
+  }
+
   private async implement(): Promise<Step> {
+    if (this.state.directive.kind === "clarify") return this.clarify();
     const repo = await this.repo();
     const tla = await this.tla();
     const sandbox = await this.ensureWorkspace();
@@ -748,7 +781,7 @@ class TaskRun {
     });
     const open = this.findingsInPlay();
     // Messages in the prompt, and messages handed over while the author works.
-    const read = new Set<number>();
+    const read = new Set<number | string>();
     // Progress is saved as the author goes, so that a restarted worker continues
     // the pass instead of starting it over.
     const progressKey = { turn: this.state.turn, pass: this.state.authorPasses, baseSha };
@@ -914,6 +947,13 @@ class TaskRun {
     });
 
     if (unchanged) {
+      // Only new questions can block this pass. Earlier assumptions belonged to the diff.
+      this.state.author.questions = submission.questions.filter((q) => q.question.trim());
+      if (this.state.author.questions.length) {
+        this.state.directive = { kind: "clarify" };
+        await this.save(title);
+        return "continue";
+      }
       // Nothing to check or review: the author's summary is the answer.
       await this.save({ ...title, phase: "publish" });
       return "continue";

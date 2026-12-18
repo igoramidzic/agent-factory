@@ -121,6 +121,8 @@ export const taskSchema = z.object({
   /** Browser link when available. Older servers omit it. */
   repoUrl: z.string().url().nullable().optional(),
   result: taskResultSchema.nullable(),
+  /** Older no-change completions can still need a reply via a follow-up message. */
+  unansweredQuestions: z.string().optional(),
   error: z.string().nullable(),
   reviewRounds: z.number(),
   /** Turns of the conversation so far: 1 for the original request, +1 per follow-up. */

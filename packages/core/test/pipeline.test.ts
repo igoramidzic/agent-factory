@@ -677,6 +677,72 @@ describe("pipeline", () => {
     });
   });
 
+  it("pauses for clarification when the author has questions and no changes", async () => {
+    const task = submit("Convert PAY/greeter to Rust");
+    const scope = {
+      question: "Which part should move first?",
+      options: ["The CLI", "The backend"],
+      assumed: "",
+      file: null,
+      line: null,
+    };
+    const checks = { ...scope, question: "Which checks should run?", options: ["Both", "Cargo"] };
+    const d = deps((agent, run) => {
+      if (agent === "reviewer") return [[approve()]];
+      if (run === 1)
+        return [
+          [
+            submitWork("Port to Rust", [], {
+              summary: "Please narrow the scope. See the questions.",
+              questions: [scope, checks],
+            }),
+          ],
+        ];
+      if (run === 2) return [[submitWork("Choose checks", [], { questions: [checks] })]];
+      return [[write("main.rs", "fn main() {}\n")], [submitWork("Port CLI")]];
+    });
+
+    expect(await runTask(d, task.id)).toBe("awaiting_input");
+    expect(store.tasks.get(task.id)).toMatchObject({
+      status: "awaiting_input",
+      phase: "implement",
+      result: null,
+    });
+    const first = store.pendingInput(task.id)!;
+    expect(first.kind).toBe("clarification");
+    for (const q of [scope, checks]) {
+      expect(first.question).toContain(q.question);
+      for (const option of q.options) expect(first.question).toContain(option);
+    }
+    expect(first.options).toEqual([]);
+    expect(store.eventsOf(task.id, "task.completed")).toHaveLength(0);
+    expect(scm.published).toHaveLength(0);
+    expect(d.models.runsOf("reviewer")).toBe(0);
+
+    store.answer(task.id, { text: "Port only the CLI." });
+    expect(await runTask(d, task.id)).toBe("awaiting_input");
+    expect(d.models.promptsOf("author")[1]).toContain("Port only the CLI.");
+    expect(store.pendingInput(task.id)).toMatchObject({
+      question: checks.question,
+      options: [
+        { id: "1", label: "Both" },
+        { id: "2", label: "Cargo" },
+      ],
+    });
+    store.answer(task.id, { choice: "1", text: "Keep lint too." });
+    expect(await runTask(d, task.id)).toBe("completed");
+    for (const prompt of [d.models.promptsOf("author")[2], d.models.promptsOf("reviewer")[0]]) {
+      expect(prompt).toContain(checks.question);
+      expect(prompt).toContain("Both");
+      expect(prompt).toContain("Keep lint too.");
+    }
+    expect(d.models.promptsOf("reviewer")[0]).toContain("Port only the CLI.");
+    expect(store.eventsOf(task.id, "task.completed")).toHaveLength(1);
+    expect(scm.pullRequests).toHaveLength(1);
+    expect(scm.pullRequests[0]!.input.body).not.toContain(checks.question);
+    expect(scm.threadLog).toHaveLength(0);
+  });
+
   it("completes without a PR when the author changes nothing", async () => {
     const task = submit("In PAY/greeter, check whether the greeting is hello");
     const d = deps(() => [[submitWork("Nothing to do")]]);

@@ -574,4 +574,41 @@ describe.skipIf(!hasTestDatabase)("service end to end", () => {
     expect(await linked(connect(otherToken))).toBeNull();
     expect(await readFromFixture(fixture, done.result.branch, "greet.txt")).toBe("good morning");
   });
+
+  it("waits for the scope before editing and resumes in the same turn", async () => {
+    const dev = connect();
+    const submission = submitWork("Port to Rust");
+    const question = "Which component should move to Rust first?";
+    script = () => [
+      [
+        {
+          ...submission,
+          input: {
+            ...submission.input,
+            questions: [{ question, options: [], assumed: "", file: null, line: null }],
+          },
+        },
+      ],
+    ];
+    const task = await dev.createTask({ repo: "PAY/greeter", prompt: "Port to Rust" });
+    const waiting = await followTask(dev, task.id, { onEvent: () => undefined });
+    expect(waiting).toMatchObject({
+      status: "awaiting_input",
+      result: null,
+      phase: "implement",
+      pendingInput: { kind: "clarification", question },
+    });
+    script = (agent) =>
+      agent === "author"
+        ? [[write("cli.rs", "fn main() {}\n")], [submitWork("Port CLI")]]
+        : [[review("approve")]];
+    await connect().reply(task.id, { text: "Only port the CLI." });
+    const done = await followTask(dev, task.id, { onEvent: () => undefined });
+    expect(done).toMatchObject({ status: "completed", turns: 1, result: { kind: "pull_request" } });
+    const history = (await dev.listEvents(task.id)).events;
+    expect(history.filter((e) => e.type === "task.completed")).toHaveLength(1);
+    expect(history.find((e) => e.type === "input.answered")?.payload).toMatchObject({
+      answer: { text: "Only port the CLI." },
+    });
+  });
 });

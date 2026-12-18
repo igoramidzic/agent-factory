@@ -477,7 +477,7 @@ function Item({
                     {item.responses.map(({ question, answer, note }, index) => (
                       <div key={index} className="grid gap-1 py-3 first:pt-0 last:pb-0">
                         <dt className="whitespace-pre-wrap text-xs text-muted-foreground">
-                          {question}
+                          <Markdown text={question} />
                         </dt>
                         <dd className="font-medium">{answer}</dd>
                         {note && <dd className="whitespace-pre-wrap">{note}</dd>}

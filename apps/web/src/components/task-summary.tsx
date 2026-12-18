@@ -19,7 +19,7 @@ import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
-import { isActive } from "@/lib/task-list";
+import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
 function CopyBranch({ value }: { value: string }) {
@@ -143,7 +143,7 @@ export function TaskSummary({
           ) : (
             <StatusBadge
               mine={task.mine}
-              status={task.status}
+              status={displayStatus(task)}
               starting={loading || isStarting(task, step)}
             />
           )}
@@ -183,7 +183,7 @@ export function TaskSummary({
         {loading ? (
           <div aria-hidden="true" className="h-11 sm:h-13" />
         ) : (
-          <TimedPipeline timing={timing} status={task.status} />
+          <TimedPipeline timing={timing} status={displayStatus(task)} />
         )}
       </section>
     </>

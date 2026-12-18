@@ -64,17 +64,15 @@ it.each(["running", "queued"] as const)("offers Stop instead of Send for a %s ta
   expect(html).not.toContain("Cancel task");
 });
 
-it.each(["completed", "failed"] as const)(
-  "still requires a message for a %s task",
-  (status) => {
-    const html = render({ status });
-    expect(html).not.toContain("Resume task");
-    expect(html).toMatch(/<button[^>]*type="submit"[^>]* disabled=/);
-  },
-);
+it.each(["completed", "failed"] as const)("still requires a message for a %s task", (status) => {
+  const html = render({ status });
+  expect(html).not.toContain("Resume task");
+  expect(html).toMatch(/<button[^>]*type="submit"[^>]* disabled=/);
+});
 
 it("puts a single decision in the sticky chat composer without bulk or pagination controls", () => {
   const html = render({ status: "awaiting_input", pendingInput });
+  expect(html).toContain("Needs input");
   expect(html).toMatch(/sticky bottom-0.*<form.*Should shipping be free\?.*<textarea.*Your answer/);
   expect(html).toMatch(
     /Should shipping be free\?.*The ad and checkout disagree on the minimum.*Choose an answer/,

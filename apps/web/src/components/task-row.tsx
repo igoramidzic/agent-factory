@@ -19,7 +19,7 @@ import {
   taskTarget,
 } from "@/lib/format";
 import { isStarting, nowDoing } from "@/lib/steps";
-import { isActive } from "@/lib/task-list";
+import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
 function oneLine(text: string): string {
@@ -101,7 +101,7 @@ function Row({
       className={cn(
         "relative grid min-w-0 gap-2.5 px-4 py-3 transition-colors hover:bg-muted/50 has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring",
         task.mine &&
-          task.status === "awaiting_input" &&
+          displayStatus(task) === "awaiting_input" &&
           "bg-warning/5 shadow-[inset_3px_0_0_var(--warning)]",
       )}
     >
@@ -124,7 +124,7 @@ function Row({
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-4">
-          <StatusBadge status={task.status} mine={task.mine} starting={starting ?? false} />
+          <StatusBadge status={displayStatus(task)} mine={task.mine} starting={starting ?? false} />
           <span className="text-right text-xs text-muted-foreground tabular-nums sm:w-20">
             {time}
           </span>

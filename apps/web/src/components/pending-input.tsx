@@ -129,7 +129,7 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
       <>
         <ChatComposer
           label="Your answer"
-          placeholder="Or write an answer…"
+          placeholder={input.options.length ? "Or write an answer…" : "Write your answer…"}
           maxLength={10000}
           busy={busy}
           value={text}
@@ -149,7 +149,7 @@ export function PendingInput({ taskId, input }: { taskId: string; input: InputRe
                     disabled={busy}
                     onClick={() => reply.mutate({ choice: option.id })}
                   >
-                    <span className="grid gap-0.5">
+                    <span className="grid min-w-0 gap-0.5 wrap-anywhere">
                       {option.label}
                       <span className="font-normal text-muted-foreground">
                         {option.description}

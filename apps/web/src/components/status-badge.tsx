@@ -28,7 +28,7 @@ export const STATUS: Record<Status, { label: string; icon: LucideIcon; chip: str
     chip: "bg-info/10 text-info",
   },
   awaiting_input: {
-    label: "Needs you",
+    label: "Needs input",
     icon: CircleHelpIcon,
     chip: "bg-warning/10 text-warning",
   },

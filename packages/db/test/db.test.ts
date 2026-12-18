@@ -71,7 +71,38 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0016_workspace_extensions",
       "0017_agent_intake",
       "0018_jira_demo",
+      "0019_clarification",
     ]);
+  });
+
+  it("keeps earlier questions answerable when adding clarifications", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      await pool.query(`ALTER TABLE input_requests DROP CONSTRAINT input_requests_kind_check;
+        ALTER TABLE input_requests ADD CONSTRAINT input_requests_kind_check
+          CHECK (kind IN ('repo_confirmation','pr_confirmation','escalation'));
+        DELETE FROM schema_migrations WHERE version='0019_clarification'`);
+      const user = await seedUser(existing, "clarify@example.com");
+      const task = await seedTask(existing, user.id);
+      const old = await store.requestInput(task.id, {
+        kind: "repo_confirmation",
+        question: "Which repo?",
+        options: [],
+        details: null,
+      });
+      expect(await migrate(pool)).toEqual(["0019_clarification"]);
+      await store.answerInput(task.id, old.id, { text: "PAY/ledger" });
+      const next = await store.requestInput(task.id, {
+        kind: "clarification",
+        question: "Which part?",
+        options: [],
+        details: null,
+      });
+      expect(await store.getPendingInput(task.id)).toEqual(next);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("backfills Jira people and one assigned issue when upgrading from 0017", async () => {
@@ -393,6 +424,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0016_workspace_extensions",
         "0017_agent_intake",
         "0018_jira_demo",
+        "0019_clarification",
       ]);
     } finally {
       await fresh.cleanup();

@@ -1,4 +1,5 @@
 import {
+  clarification,
   pipelineStateSchema,
   type EventDto,
   type InputRequest,
@@ -75,11 +76,21 @@ export class NameLookup {
 }
 
 /** What the list and detail views show of the pipeline's state. */
-function progress(state: unknown): { reviewRounds: number; turns: number } {
-  const parsed = pipelineStateSchema.safeParse(state);
-  return parsed.success
-    ? { reviewRounds: parsed.data.rounds.length, turns: parsed.data.turn }
-    : { reviewRounds: 0, turns: 1 };
+function progress(task: Task) {
+  const parsed = pipelineStateSchema.safeParse(task.state);
+  if (!parsed.success) return { reviewRounds: 0, turns: 1 };
+  const { rounds, turn, author } = parsed.data;
+  // Older workers saved the questions but completed the task. Keep its history
+  // intact and let the requester answer in a regular follow-up.
+  const unansweredQuestions =
+    task.status === "completed" && task.result?.kind === "no_changes" && author
+      ? clarification(author.questions, false)?.question
+      : undefined;
+  return {
+    reviewRounds: rounds.length,
+    turns: turn,
+    ...(unansweredQuestions && { unansweredQuestions }),
+  };
 }
 
 /** `viewerId`: who is looking, which decides whether it is theirs. */
@@ -114,7 +125,7 @@ export function toTaskDto(
     repoUrl: repo ? repositoryUrl(repo, gitlabUrl) : null,
     result: task.result,
     error: task.error,
-    ...progress(task.state),
+    ...progress(task),
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     startedAt: task.startedAt?.toISOString() ?? null,

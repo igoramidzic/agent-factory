@@ -19,6 +19,7 @@ export * from "./review/feedback";
 export * from "./review/prompts";
 export * from "./review/tools";
 export * from "./pipeline/state";
+export * from "./pipeline/clarification";
 export * from "./pipeline/shell";
 export * from "./pipeline/environment";
 export * from "./pipeline/verify";

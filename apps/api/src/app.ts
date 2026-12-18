@@ -218,6 +218,13 @@ function validateAnswer(pending: InputRequest, answer: InputAnswer): string | nu
   if (pending.kind === "escalation") {
     return validateEscalationAnswer(pending.details as EscalationDetails, answer);
   }
+  if (pending.kind === "clarification") {
+    if (answer.decisions) return "Review decisions do not apply to this question.";
+    if (answer.choice !== undefined && !pending.options.some((o) => o.id === answer.choice)) {
+      return "Choose one of the listed options or write your answer.";
+    }
+    return null;
+  }
   // Repo or pull request confirmation: an option, or free text naming one. Text
   // that names nothing usable is not rejected here: the task answers with a fresh list.
   const freeText =

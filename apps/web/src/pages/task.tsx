@@ -43,12 +43,23 @@ function TaskDetail({ id }: { id: string }) {
   const step = useTaskStep(task.data, feed.activity.step);
   const pendingInput = task.data?.pendingInput;
   const waiting = task.data?.status === "awaiting_input";
+  const unanswered = task.data?.unansweredQuestions;
   const items = useMemo(() => {
     const history = buildTimeline(feed.events);
     // The pending question already has its own reply controls at the end of the thread.
     if (pendingInput && history.at(-1)?.kind === "question") history.pop();
+    const last = history.at(-1);
+    if (unanswered && last?.kind === "outcome" && last.outcome === "completed") {
+      history[history.length - 1] = {
+        kind: "message",
+        seq: last.seq,
+        at: last.at,
+        role: "author",
+        text: [last.text, unanswered].filter(Boolean).join("\n\n"),
+      };
+    }
     return history;
-  }, [feed.events, pendingInput]);
+  }, [feed.events, pendingInput, unanswered]);
   const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
 
   useWorkspaceExtension(task.data);
@@ -155,6 +166,7 @@ function TaskDetail({ id }: { id: string }) {
   let placeholder = live ? "Steer the agents…" : "Ask for a follow-up…";
   if (cancelling) placeholder = "Cancelling task…";
   else if (cancelled) placeholder = "Add instructions before resuming (optional)";
+  else if (unanswered) placeholder = "Answer to continue…";
   else if (waiting) placeholder = "Answer the question above first";
 
   // A send can race a cancellation in another tab. Keep the draft, but retire

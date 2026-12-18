@@ -148,6 +148,69 @@ it("keeps a draft when another tab cancels, dismisses the stale conflict and cle
   expect(sendMessage).toHaveBeenLastCalledWith(running.id, { text: "Add tests\ntoo" });
 });
 
+it("recovers hidden questions on an older no-change completion and accepts a follow-up", async () => {
+  const user = userEvent.setup();
+  const sendMessage = vi.fn().mockResolvedValue(running);
+  const old = taskDetail({
+    status: "completed",
+    phase: "done",
+    result: { kind: "no_changes", reason: "See the questions." },
+    unansweredQuestions: "**Which part first?**\n\n- CLI\n- API",
+  });
+  openTask(old, {
+    sendMessage,
+    listEvents: async () => ({
+      events: [
+        {
+          type: "task.completed",
+          taskId: old.id,
+          seq: 1,
+          createdAt: old.createdAt,
+          payload: { summary: "See the questions." },
+        },
+      ],
+    }),
+  });
+  await screen.findByText("Which part first?");
+  expect(screen.getByText("Needs input")).toBeDefined();
+  expect(screen.getByText("See the questions.")).toBeDefined();
+  expect(screen.queryByText(/^(completed|done)$/i)).toBeNull();
+  await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "CLI first.{Enter}");
+  expect(sendMessage).toHaveBeenCalledWith(old.id, { text: "CLI first." });
+});
+
+it("shows all clarification questions and sends one reply to resume the task", async () => {
+  const user = userEvent.setup();
+  const reply = vi.fn().mockResolvedValue(running);
+  openTask(
+    {
+      ...waiting,
+      pendingInput: {
+        ...pendingInput,
+        kind: "clarification",
+        options: [],
+        details: null,
+        question:
+          "**What should move first?**\n\n- The CLI\n- The API\n\n**Which checks should run?**",
+      },
+    },
+    { reply },
+  );
+  await screen.findByText("Needs input");
+  expect(screen.getByText("What should move first?")).toBeDefined();
+  expect(screen.getByText("Which checks should run?")).toBeDefined();
+  expect(screen.queryByText("Done")).toBeNull();
+  await user.type(
+    screen.getByRole("textbox", { name: "Your answer" }),
+    "CLI first. Run both.{Enter}",
+  );
+  expect(reply).toHaveBeenCalledWith(running.id, {
+    inputId: pendingInput.id,
+    text: "CLI first. Run both.",
+  });
+  await screen.findByText("Working");
+});
+
 it("only lets the requester decide, even by keyboard shortcut", async () => {
   const user = userEvent.setup();
   const reply = vi.fn();

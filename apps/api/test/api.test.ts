@@ -599,6 +599,63 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(olderIds).not.toContain(second.id);
   });
 
+  it("shows unanswered questions on older no-change tasks without reopening them", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
+    const state = parseState((await db.store.getTask(task.id))!.state);
+    await db.store.updateTask(task.id, {
+      status: "completed",
+      phase: "done",
+      result: { kind: "no_changes", reason: "See questions." },
+      state: {
+        ...state,
+        author: {
+          title: "Port",
+          summary: "See questions.",
+          testing: "",
+          questions: [
+            {
+              question: "Which part?",
+              options: ["CLI", "API"],
+              assumed: "",
+              file: null,
+              line: null,
+            },
+          ],
+        },
+      },
+    });
+    const old = await ada.getTask(task.id);
+    expect(old).toMatchObject({ status: "completed", pendingInput: null });
+    expect(old.unansweredQuestions).toContain("Which part?");
+    expect(old.unansweredQuestions).toContain("CLI");
+    expect(
+      (await ada.sendMessage(task.id, { text: "CLI first" })).unansweredQuestions,
+    ).toBeUndefined();
+  });
+
+  it("only accepts the requester's answer to a clarification", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Port to Rust" });
+    const input = await db.store.requestInput(task.id, {
+      kind: "clarification",
+      question: "Which part?",
+      options: [{ id: "1", label: "CLI" }],
+      details: null,
+    });
+    expect((await ada.getTask(task.id)).pendingInput?.kind).toBe("clarification");
+    expect(await status(eve.reply(task.id, { text: "API" }))).toBe(404);
+    expect(await status(ada.reply(task.id, { choice: "2" }))).toBe(422);
+    expect(
+      await status(ada.reply(task.id, { decisions: [{ findingId: "R1", decision: "fix" }] })),
+    ).toBe(422);
+    expect(await ada.reply(task.id, { inputId: input.id, choice: "1" })).toMatchObject({
+      status: "queued",
+      pendingInput: null,
+    });
+    expect((await db.store.latestAnswer(task.id, "clarification"))?.answer).toEqual({
+      choice: "1",
+    });
+  });
+
   it("takes a reply to a repo confirmation and requeues the task", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Fix the thing" });
     expect(await status(ada.reply(task.id, { choice: "1" }))).toBe(409);
