@@ -621,9 +621,9 @@ it("replays compaction and updates the open context meter when the agent resumes
   expect(screen.queryByText("Automatically compacting.")).toBeNull();
   expect(screen.getByText("Thinking")).toBeDefined();
   const tooltip = screen.getByRole("tooltip");
-  expect(tooltip.textContent).toContain("12% used (88% left)");
-  expect(tooltip.textContent).toContain("24,000 / 200,000 tokens");
-  expect(tooltip.textContent).toContain("Tool results10,000");
+  expect(tooltip.textContent).toBe(
+    "Author context window" + "12% used (88% left)" + "24,000 / 200,000 tokens",
+  );
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   await user.click(meter);

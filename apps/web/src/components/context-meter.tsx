@@ -4,12 +4,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 
 const tokens = new Intl.NumberFormat("en-US");
-const groups = [
-  ["instructions", "Instructions and tool definitions"],
-  ["messages", "Prompts and summaries"],
-  ["agent", "Agent replies and calls"],
-  ["tools", "Tool results"],
-] as const;
 
 export function ContextMeter({ context }: { context: AgentContext }) {
   const [open, setOpen] = useState(false);
@@ -68,18 +62,6 @@ export function ContextMeter({ context }: { context: AgentContext }) {
             {percent}% used ({remaining}% left)
           </div>
           <div>{usage}</div>
-          <div className="mt-1 border-t border-current/20 pt-2 text-left opacity-75">
-            Estimated breakdown
-          </div>
-          {groups.map(([key, name]) => (
-            <div key={key} className="flex justify-between gap-4">
-              <span>{name}</span>
-              <span>{tokens.format(context[key])}</span>
-            </div>
-          ))}
-          <div className="mt-1 max-w-60 text-left leading-relaxed opacity-75">
-            The agent may summarize earlier work before it reaches this budget.
-          </div>
         </div>
       </TooltipContent>
     </Tooltip>

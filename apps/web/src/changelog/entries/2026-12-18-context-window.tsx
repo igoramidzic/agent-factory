@@ -28,10 +28,10 @@ export const entry: ChangelogNote = {
   kind: "new",
   sequence: 10,
   icon: ChartPieIcon,
-  title: "See what fills an agent’s context",
+  title: "Track an agent’s context usage",
   summary: "A ring beside the timer shows how much of the active agent’s context budget is in use.",
   points: [
-    "Hover or tap the ring to see the token count and an estimated breakdown.",
+    "Hover or tap the ring to see the token count and how much room is left.",
     "When the agent summarizes earlier work to make room, the ring spins and the task explains the pause.",
   ],
   Demo,
