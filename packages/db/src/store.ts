@@ -817,13 +817,67 @@ export class PgStore
     });
   }
 
-  async grantWarmTask(taskId: string): Promise<boolean> {
-    const result = await this.pool.query(
-      `UPDATE tasks SET warm_granted = true
-       WHERE id = $1 AND status = 'queued' AND warm_until > now()`,
-      [taskId],
+  /** Serialize only slot allocation, never the external launch or a worker claim. */
+  private async withRunnerSlot<T>(
+    maxRunners: number,
+    reserve: (db: Queryable) => Promise<T>,
+  ): Promise<T | null> {
+    return this.tx(async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(726241, hashtext(current_schema()))");
+      const { rows } = await db.query<{ full: boolean }>(
+        `SELECT count(*) >= $1 AS full FROM tasks
+         WHERE status = 'running' OR (status = 'queued' AND
+           (dispatch_until > now() OR (warm_granted AND warm_until > now())))`,
+        [maxRunners],
+      );
+      return rows[0]!.full ? null : reserve(db);
+    });
+  }
+
+  async grantWarmTask(taskId: string, maxRunners = Number.MAX_SAFE_INTEGER): Promise<boolean> {
+    return !!(await this.withRunnerSlot(maxRunners, async (db) => {
+      const result = await db.query(
+        `UPDATE tasks SET warm_granted = true
+         WHERE id = $1 AND status = 'queued' AND NOT cancel_requested
+           AND warm_until > now() AND NOT warm_granted`,
+        [taskId],
+      );
+      return result.rowCount === 1;
+    }));
+  }
+
+  async reserveRunnerStart(
+    taskId: string,
+    maxRunners: number,
+    holdMs: number,
+  ): Promise<string | null> {
+    return this.withRunnerSlot(maxRunners, async (db) => {
+      const { rows } = await db.query<{ dispatch_id: string }>(
+        `UPDATE tasks SET dispatch_id = gen_random_uuid(),
+           dispatch_until = now() + $2::double precision * interval '1 millisecond'
+         WHERE id = $1 AND status = 'queued' AND NOT cancel_requested
+           AND (warm_until IS NULL OR warm_until <= now())
+           AND (dispatch_until IS NULL OR dispatch_until <= now())
+         RETURNING dispatch_id`,
+        [taskId, holdMs],
+      );
+      return rows[0]?.dispatch_id ?? null;
+    });
+  }
+
+  async finishRunnerStart(
+    taskId: string,
+    token: string,
+    started: boolean,
+    waitMs: number,
+  ): Promise<void> {
+    // A fast runner can claim and even finish before the launch call returns.
+    await this.pool.query(
+      `UPDATE tasks SET dispatch_until = now() + $4::double precision * interval '1 millisecond',
+         dispatch_id = CASE WHEN $3 THEN dispatch_id END
+       WHERE id = $1 AND dispatch_id = $2 AND status = 'queued'`,
+      [taskId, token, started, waitMs],
     );
-    return result.rowCount === 1;
   }
 
   async extendWorkspace(taskId: string, expiresAt: string): Promise<Task> {
@@ -993,14 +1047,18 @@ export class PgStore
     const { rows } = await this.pool.query<{
       running: string;
       id: string | null;
-      updated_at: Date | null;
+      queued_at: Date | null;
+      pending: boolean | null;
+      retry: boolean;
       warm: boolean | null;
       warm_granted: boolean;
     }>(
-      `SELECT r.running, q.id, q.updated_at, q.warm, q.warm_granted
+      `SELECT r.running, q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
        FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running') r
        LEFT JOIN LATERAL (
-         SELECT id, updated_at, created_at, warm_granted, warm_until > now() AS warm FROM tasks
+         SELECT id, queued_at, created_at, warm_granted, warm_until > now() AS warm,
+           dispatch_until > now() AS pending, dispatch_id IS NOT NULL AND dispatch_until <= now() AS retry
+         FROM tasks
          WHERE status = 'queued' AND NOT cancel_requested
          ORDER BY created_at, id LIMIT $1
        ) q ON true
@@ -1009,11 +1067,13 @@ export class PgStore
     );
     return {
       queued: rows.flatMap((row) =>
-        row.id && row.updated_at
+        row.id && row.queued_at
           ? [
               {
                 id: row.id,
-                queuedAt: row.updated_at,
+                queuedAt: row.queued_at,
+                ...(row.pending && { pending: true }),
+                ...(row.retry && { retry: true }),
                 ...(row.warm && { warm: true, granted: row.warm_granted }),
               },
             ]

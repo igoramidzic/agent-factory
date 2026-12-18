@@ -72,7 +72,57 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0017_agent_intake",
       "0018_jira_demo",
       "0019_clarification",
+      "0020_runner_starts",
     ]);
+  });
+
+  it("preserves queued tasks and their queue time when upgrading from 0019", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      await pool.query(`DROP FUNCTION reset_runner_start() CASCADE;
+        ALTER TABLE tasks DROP COLUMN dispatch_id, DROP COLUMN dispatch_until, DROP COLUMN queued_at;
+        DELETE FROM schema_migrations WHERE version='0020_runner_starts'`);
+      const user = await seedUser(existing, "before-starts@example.com");
+      const task = await seedTask(existing, user.id);
+      expect(await migrate(pool)).toEqual(["0020_runner_starts"]);
+      await store.updateTask(task.id, { title: "A new title" });
+      expect((await store.queueSnapshot(1)).queued).toEqual([
+        { id: task.id, queuedAt: task.updatedAt },
+      ]);
+      expect(await store.reserveRunnerStart(task.id, 1, 5000)).toBeTruthy();
+      expect((await store.claimNextTask("runner", 5000))?.id).toBe(task.id);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("shares slots across dispatchers and ignores a late launch response after a requeue", async () => {
+    const isolated = await createTestDatabase();
+    try {
+      const { store } = isolated;
+      const user = await seedUser(isolated, "dispatch@example.com");
+      const first = await seedTask(isolated, user.id);
+      const second = await seedTask(isolated, user.id);
+      const reserve = (id: string) => store.reserveRunnerStart(id, 1, 60_000);
+      const starts = await Promise.all([reserve(first.id), reserve(second.id)]);
+      expect(starts.filter(Boolean)).toHaveLength(1);
+      const winner = starts[0] ? first : second;
+      const token = starts[0] ?? starts[1]!;
+      expect(await store.reserveRunnerStart(winner.id, 2, 60_000)).toBeNull();
+      await store.updateTask(winner.id, { status: "running" });
+      expect(await store.reserveRunnerStart(winner.id, 2, 60_000)).toBeNull();
+      await store.updateTask(winner.id, { status: "queued" });
+      const next = await reserve(winner.id);
+      expect(next).toBeTruthy();
+      expect(next).not.toBe(token);
+      await store.finishRunnerStart(winner.id, token, false, 0);
+      expect(await reserve(winner.id)).toBeNull();
+      await store.finishRunnerStart(winner.id, next!, true, 0);
+      expect(await reserve(winner.id)).toBeTruthy();
+    } finally {
+      await isolated.cleanup();
+    }
   });
 
   it("keeps earlier questions answerable when adding clarifications", async () => {
@@ -425,6 +475,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0017_agent_intake",
         "0018_jira_demo",
         "0019_clarification",
+        "0020_runner_starts",
       ]);
     } finally {
       await fresh.cleanup();

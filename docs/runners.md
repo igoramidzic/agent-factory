@@ -36,7 +36,7 @@ The queue is the `tasks` table, as before. Three things are new, and all of them
 | `AF_WORKER_MODE=dispatch` | It runs none. For each queued task it starts one runner (`AF_RUNNER`), and it recovers tasks whose runner died      |
 | `AF_WORKER_MODE=once`     | It is a runner: works on one task at a time and can wait for a follow-up. `node scripts/start.mjs runner` sets this |
 
-A new runner claims the oldest queued task without a warm reservation, so nothing has to be passed to it and the dispatcher needs no more than the right to run the job. One runner is started per unreserved queued task; one that finds the queue empty exits within a second.
+A new runner claims the oldest queued task without a warm reservation, so nothing has to be passed to it and the dispatcher needs no more than the right to run the job. Before starting a job, the dispatcher reserves a slot for the queued task in PostgreSQL. Every dispatcher sharing that queue sees the same reservation, even after a restart. A title change leaves the reservation in place. A runner that finds the queue empty exits within a second.
 
 What the dispatcher takes care of:
 

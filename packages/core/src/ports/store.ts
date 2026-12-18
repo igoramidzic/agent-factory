@@ -216,7 +216,14 @@ export interface QueueSnapshot {
    * Tasks waiting for a worker, oldest first. `queuedAt` changes every time a task
    * goes back in the queue, so the same task queued twice can be told apart.
    */
-  queued: { id: string; queuedAt: Date; warm?: boolean; granted?: boolean }[];
+  queued: {
+    id: string;
+    queuedAt: Date;
+    warm?: boolean;
+    granted?: boolean;
+    pending?: boolean;
+    retry?: boolean;
+  }[];
   /** How many tasks a worker holds right now. */
   running: number;
 }
@@ -280,7 +287,11 @@ export interface TaskStore extends PipelineStore {
   /** Claim the oldest `queued` task (FOR NO KEY UPDATE SKIP LOCKED), mark it `running`, take a lease. */
   claimNextTask(workerId: string, leaseMs: number, warm?: boolean): Promise<Task | null>;
   /** Only the dispatcher can allocate a running slot to an idle runner. */
-  grantWarmTask(taskId: string): Promise<boolean>;
+  grantWarmTask(taskId: string, maxRunners?: number): Promise<boolean>;
+  /** Reserve a slot before contacting the launcher. Only the winner gets a token. */
+  reserveRunnerStart(taskId: string, maxRunners: number, holdMs: number): Promise<string | null>;
+  /** Wait for arrival or back off after a failed start, only for this reservation. */
+  finishRunnerStart(taskId: string, token: string, started: boolean, waitMs: number): Promise<void>;
   /** Extend only the current idle window, once per observed deadline. */
   extendWorkspace(taskId: string, expiresAt: string): Promise<Task>;
   /** Release only the selected idle window, never a later turn. */

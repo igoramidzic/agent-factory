@@ -44,6 +44,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [31 · Conversation summary output limit](31-summary-output-limit.md)                  | Private model routing and output limits for the summary retry           |
 | [32 · Default service titles](32-default-service-titles.md)                           | Service model access and explicit title overrides in private templates  |
 | [33 · Task clarification replies](33-clarification-input.md)                          | Private handlers and database constraints for clarification replies     |
+| [34 · Runner starts](34-runner-starts.md)                                             | Job task count, retries and independent launch paths                    |
 
 ## Report
 

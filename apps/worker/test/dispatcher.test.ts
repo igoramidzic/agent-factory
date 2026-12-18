@@ -1,6 +1,6 @@
-import { loadEnv, type RunOutcome } from "@af/core";
+import { initialState, loadEnv, type RunOutcome } from "@af/core";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Dispatcher, type DispatcherOptions } from "../src/dispatcher";
 import { cloudRunJobLauncher, createRunnerLauncher } from "../src/runners";
 import { Worker } from "../src/worker";
@@ -188,15 +188,64 @@ describe.skipIf(!hasTestDatabase)("dispatcher", () => {
     expect(await db.store.holdsLease(task.id, "short", true)).toBe(false);
   });
 
+  it("starts just one runner across dispatchers, a title change and a restart", async () => {
+    const task = await db.store.createTask({
+      requesterId: userId,
+      prompt: "Update this project to Rust.",
+      title: "Update this project to Rust.",
+      options: {},
+      state: initialState(),
+    });
+    let launches = 0;
+    const launch = async () => `starting-${++launches}`;
+    const polls = vi.spyOn(db.store, "trimWarmRunners");
+    try {
+      const pair = await Promise.all([dispatch(launch), dispatch(launch)]);
+      await expect.poll(() => polls.mock.calls.length).toBeGreaterThanOrEqual(4);
+      await db.store.finishOpeningTitle(task.id, task.title, "Update project to Rust");
+      expect((await db.store.getTask(task.id))?.title).toBe("Update project to Rust");
+      polls.mockClear();
+      await expect.poll(() => polls.mock.calls.length).toBeGreaterThanOrEqual(4);
+      await Promise.all(pair.map((dispatcher) => dispatcher.stop()));
+      expect(launches).toBe(1);
+
+      polls.mockClear();
+      await dispatch(launch);
+      await expect.poll(() => polls.mock.calls.length).toBeGreaterThan(0);
+      expect(launches).toBe(1);
+      expect(await db.store.runnersForTask(task.id)).toHaveLength(1);
+      expect((await db.store.claimNextTask("arrived", 5000))?.id).toBe(task.id);
+    } finally {
+      polls.mockRestore();
+    }
+  });
+
   it("starts one runner per queued task, and the runners do the work and leave", async () => {
     let launched = 0;
     const ended: Promise<void>[] = [];
-    // Queue the whole batch before a fast runner can drain a second task.
+    // Keep all three tasks in progress so a fast worker cannot drain a second
+    // task before its launch is reserved.
     const tasks = await Promise.all(["a", "b", "c"].map(submit));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await dispatch(async () => {
-      ended.push(runner(complete));
+      ended.push(
+        runner(async (taskId) => {
+          await gate;
+          return complete(taskId);
+        }),
+      );
       return `r${++launched}`;
     });
+    try {
+      await expect
+        .poll(async () => (await Promise.all(tasks.map((t) => statusOf(t.id)))).join())
+        .toBe("running,running,running");
+    } finally {
+      release();
+    }
     await expect
       .poll(async () => (await Promise.all(tasks.map((t) => statusOf(t.id)))).join())
       .toBe("completed,completed,completed");
