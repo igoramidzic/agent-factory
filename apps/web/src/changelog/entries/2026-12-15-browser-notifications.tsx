@@ -34,6 +34,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
+  sequence: 1,
   icon: BellIcon,
   title: "Know the moment a task needs you",
   summary: "Get a browser notification when a task finishes, fails or has a question for you.",

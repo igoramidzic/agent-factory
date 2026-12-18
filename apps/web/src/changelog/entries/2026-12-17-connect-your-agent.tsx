@@ -54,6 +54,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
+  sequence: 3,
   icon: PlugIcon,
   title: "Start tasks from your own agent",
   summary: "Connect Antigravity or another MCP client and hand work over without leaving it.",

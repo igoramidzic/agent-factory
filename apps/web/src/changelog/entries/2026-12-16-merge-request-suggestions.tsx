@@ -45,6 +45,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
+  sequence: 1,
   icon: GitMergeIcon,
   title: "Fix your merge requests in one press",
   summary: "Open GitLab merge requests that need attention now show up above your tasks.",

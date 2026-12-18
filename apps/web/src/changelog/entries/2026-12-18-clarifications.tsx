@@ -29,7 +29,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "fixed",
-  sequence: 4,
+  sequence: 7,
   icon: CircleHelpIcon,
   title: "Questions before the first edit",
   summary:

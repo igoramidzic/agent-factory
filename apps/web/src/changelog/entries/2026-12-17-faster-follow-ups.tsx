@@ -48,6 +48,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "improved",
+  sequence: 2,
   icon: ZapIcon,
   title: "Follow-ups pick up where you left off",
   summary: "A task’s container now waits a few minutes for your next message.",

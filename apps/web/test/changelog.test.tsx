@@ -59,22 +59,54 @@ it.each(CHANGELOG)("$id is fit to publish", async ({ id, date, title, summary, p
   expect(container.textContent).not.toBe("");
 });
 
-it("orders by day, then features before fixes", () => {
-  const entry = (id: string, kind: ChangelogEntry["kind"]): ChangelogEntry => ({
+it("lists the newest release first, including within a day", () => {
+  const entry = (id: string, kind: ChangelogEntry["kind"], sequence: number): ChangelogEntry => ({
     id,
     date: id.slice(0, 10),
     kind,
+    sequence,
     icon: SearchIcon,
     title: id,
     summary: "",
     points: [],
   });
   const sorted = sortEntries([
-    entry("2026-01-01-old", "new"),
-    entry("2026-01-02-a", "fixed"),
-    entry("2026-01-02-b", "new"),
+    entry("2026-01-01-old", "new", 8),
+    entry("2026-01-02-b", "new", 2),
+    entry("2026-01-02-a", "new", 1),
+    entry("2026-01-02-c", "fixed", 3),
   ]);
-  expect(sorted.map(({ id }) => id)).toEqual(["2026-01-02-b", "2026-01-02-a", "2026-01-01-old"]);
+  expect(sorted.map(({ id }) => id)).toEqual([
+    "2026-01-02-c",
+    "2026-01-02-b",
+    "2026-01-02-a",
+    "2026-01-01-old",
+  ]);
+});
+
+it("assigns every release a distinct position within its day", () => {
+  const positions = new Set<string>();
+  for (const { date, sequence, id } of CHANGELOG) {
+    expect(Number.isInteger(sequence) && sequence > 0, id).toBe(true);
+    const position = `${date}/${sequence}`;
+    expect(positions.has(position), id).toBe(false);
+    positions.add(position);
+  }
+});
+
+it("presents early task titles as a feature in the queue", async () => {
+  const id = "2026-12-18-queued-titles";
+  const note = CHANGELOG.find((entry) => entry.id === id)!;
+  expect(note.kind).toBe("new");
+  writeSeen(
+    KEY,
+    ALL.filter((other) => other !== id),
+  );
+  const { user } = setup();
+  await user.click(screen.getByRole("button", { name: /See what’s new/ }));
+  const article = within(await panel()).getByRole("article", { name: note.title });
+  expect(article.textContent).not.toMatch(/shorten|shorter/i);
+  within(article).getByText("Pending");
 });
 
 it("previews every unseen change until it is dismissed, then stays quiet", async () => {
@@ -88,7 +120,7 @@ it("previews every unseen change until it is dismissed, then stays quiet", async
 });
 
 it("features Jira ahead of MCP and delays its mark until the first crate opens", () => {
-  const jira = CHANGELOG.find((entry) => entry.action?.to === "/jira")!;
+  const jira = CHANGELOG.find((entry) => entry.id === "2026-12-17-jira-demo")!;
   const mcp = CHANGELOG.find((entry) => entry.action?.to === "connect")!;
   writeSeen(
     KEY,

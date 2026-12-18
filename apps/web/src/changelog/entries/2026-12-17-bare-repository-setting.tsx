@@ -3,6 +3,7 @@ import type { ChangelogNote } from "@/changelog";
 
 export const entry: ChangelogNote = {
   kind: "fixed",
+  sequence: 8,
   icon: GitBranchIcon,
   title: "Tasks start with stricter git settings",
   summary:

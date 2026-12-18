@@ -34,6 +34,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "improved",
+  sequence: 1,
   icon: RadioIcon,
   title: "See what the agent is doing right now",
   summary: "Task pages show live progress and tuck the routine steps out of the way.",

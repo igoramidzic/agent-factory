@@ -35,6 +35,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
+  sequence: 2,
   icon: CommandIcon,
   title: "A command palette, and a theme for everyone",
   summary: "Press ⌘K or Ctrl K anywhere to find a task, jump to a page or change the theme.",

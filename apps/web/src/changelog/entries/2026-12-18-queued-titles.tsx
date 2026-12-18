@@ -1,37 +1,32 @@
 import { TextCursorInputIcon } from "lucide-react";
-import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
+import { StatusBadge } from "@/components/status-badge";
 import { TaskTitle } from "@/components/task-title";
-import { Button } from "@/components/ui/button";
 
 function Demo() {
-  const [short, setShort] = useState(false);
   return (
-    <div className="grid gap-2 border bg-card p-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Queued</span>
-        <Button size="xs" variant="outline" onClick={() => setShort(!short)}>
-          {short ? "Show original" : "Shorten title"}
-        </Button>
+    <div className="grid gap-3 border bg-card p-3">
+      <div className="flex items-center gap-2">
+        <StatusBadge status="queued" />
+        <TaskTitle title="Fix duplicate cart discounts" className="font-medium" />
       </div>
-      <TaskTitle
-        title={
-          short ? "Fix duplicate discounts" : "The cart applies my discount twice when I reload"
-        }
-        className="line-clamp-2 font-medium"
-      />
+      <details className="text-muted-foreground">
+        <summary className="cursor-pointer">Original request</summary>
+        <p className="mt-2">The cart applies my discount twice when I reload. Can you fix it?</p>
+      </details>
     </div>
   );
 }
 
 export const entry: ChangelogNote = {
-  kind: "fixed",
+  kind: "new",
+  sequence: 5,
   icon: TextCursorInputIcon,
-  title: "Task titles can update while queued",
-  summary: "Your request can get a shorter title before the agent starts work.",
+  title: "See task titles before work starts",
+  summary: "When you send several requests in a row, you can tell them apart in the queue.",
   points: [
-    "The title updates in your task list and on the task page. Your original prompt stays intact.",
-    "If a shorter title is unavailable, the task keeps the title from your prompt.",
+    "The title appears in your task list while the task is still pending.",
+    "Open the task to see the same title and your full request.",
   ],
   Demo,
   action: { label: "Open your tasks", to: "/tasks" },

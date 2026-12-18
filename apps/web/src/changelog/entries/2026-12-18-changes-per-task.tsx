@@ -31,7 +31,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "fixed",
-  sequence: 2,
+  sequence: 8,
   icon: FileDiffIcon,
   title: "Changes stays closed until you open it",
   summary: "Each task remembers whether you opened its Changes panel in this tab.",

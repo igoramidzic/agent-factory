@@ -21,6 +21,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
+  sequence: 5,
   icon: WorkflowIcon,
   title: "Choose a model for each task",
   summary: "Pick a model and how hard it thinks, next to the send button.",

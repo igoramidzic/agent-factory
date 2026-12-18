@@ -48,6 +48,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
+  sequence: 7,
   icon: FileDiffIcon,
   title: "Watch the code change as it’s written",
   summary: "A panel slides in beside the task with every file the agent has changed.",

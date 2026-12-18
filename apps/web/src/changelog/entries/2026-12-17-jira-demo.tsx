@@ -32,7 +32,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "new",
-  sequence: 2,
+  sequence: 4,
   icon: JiraLogo,
   title: "Start a Codi Box from a demo Jira ticket",
   summary: "Try a shared board with sample issues and ask Codi to work on a ticket you own.",

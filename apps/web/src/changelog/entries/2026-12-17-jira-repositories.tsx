@@ -33,6 +33,7 @@ function Demo() {
 
 export const entry: ChangelogNote = {
   kind: "improved",
+  sequence: 6,
   icon: JiraLogo,
   title: "Search GitLab from a Jira ticket",
   summary: "Choose a project for a Jira command even if you’ve never used it for a task.",
