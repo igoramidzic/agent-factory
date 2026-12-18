@@ -20,11 +20,11 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
   );
 }
 
-it("shows the running agent and offers cancellation until the task stops", () => {
+it("shows the running agent and keeps header cancellation only for pending questions", () => {
   expect(render({})).toContain("Coding agent");
   for (const status of ["queued", "running", "awaiting_input"] as const) {
     const html = render({ status });
-    expect(html).toContain("Cancel task");
+    expect(html.includes("Cancel task")).toBe(status === "awaiting_input");
     expect(html).not.toContain("Delete");
   }
 });
@@ -41,7 +41,7 @@ it.each(["completed", "failed", "cancelled"] as const)(
 );
 
 it("keeps shared tasks read-only", () => {
-  expect(render({ mine: false })).not.toContain("Cancel task");
+  expect(render({ mine: false, status: "awaiting_input" })).not.toContain("Cancel task");
   expect(render({ mine: false, status: "completed" })).not.toContain("Delete");
 });
 

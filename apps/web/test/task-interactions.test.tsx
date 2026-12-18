@@ -94,7 +94,7 @@ it("keeps the last event and stream error visible if both arrive in one frame", 
   });
   await screen.findByText("Cloning repository");
   expect(screen.getByRole("alert").textContent).toContain("Activity unavailable");
-  expect(screen.getByRole("button", { name: "Cancel task" })).toBeDefined();
+  expect(screen.getByRole("button", { name: "Stop task" })).toBeDefined();
 });
 
 it("explains a missing task without exposing the API error", async () => {
@@ -113,9 +113,18 @@ it("cancels work and can restart it with the default instructions", async () => 
   const cancel = vi.fn().mockResolvedValue(taskDetail());
   const sendMessage = vi.fn().mockResolvedValue(running);
   openTask(running, { cancel, sendMessage });
-  await user.click(await screen.findByRole("button", { name: "Cancel task" }));
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  expect(screen.queryByRole("button", { name: "Cancel task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  await user.type(box, "  {Enter}Change direction");
+  expect(cancel).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Stop task" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty("disabled", false);
+  await user.clear(box);
+  await user.click(screen.getByRole("button", { name: "Stop task" }));
   await user.click(await screen.findByRole("button", { name: "Resume task" }));
-  await screen.findByRole("button", { name: "Cancel task" });
+  await screen.findByRole("button", { name: "Stop task" });
   expect(cancel).toHaveBeenCalledWith(running.id);
   expect(sendMessage).toHaveBeenCalledWith(running.id, { text: "Continue where you left off." });
 });
@@ -147,7 +156,7 @@ it("only lets the requester decide, even by keyboard shortcut", async () => {
   await user.keyboard("1{Enter}");
   expect(reply).not.toHaveBeenCalled();
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Cancel task" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop task" })).toBeNull();
 });
 
 it("allows revising a decision before submitting the complete set in finding order", async () => {

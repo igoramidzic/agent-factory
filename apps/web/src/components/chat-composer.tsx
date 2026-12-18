@@ -1,4 +1,4 @@
-import { ArrowUpIcon, LoaderIcon, PlayIcon } from "lucide-react";
+import { ArrowUpIcon, LoaderIcon, PlayIcon, SquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,6 +28,7 @@ export function ChatComposer({
   busy,
   disabled = false,
   resume = false,
+  onStop,
   maxLength = 20000,
 }: {
   children?: ReactNode;
@@ -39,6 +40,7 @@ export function ChatComposer({
   busy: boolean;
   disabled?: boolean;
   resume?: boolean;
+  onStop?: (() => void) | undefined;
   maxLength?: number;
 }) {
   const text = value.trim();
@@ -70,22 +72,34 @@ export function ChatComposer({
         }}
       />
       <div className="flex justify-end px-2 pb-2">
-        <Button
-          type="submit"
-          size={resume ? "default" : "icon"}
-          aria-label={resume ? undefined : "Send"}
-          title={resume ? undefined : "Send"}
-          disabled={!canSend}
-        >
-          {busy ? (
-            <LoaderIcon className="animate-spin" />
-          ) : resume ? (
-            <PlayIcon data-icon="inline-start" />
-          ) : (
-            <ArrowUpIcon />
-          )}
-          {resume && (text ? "Send and resume" : "Resume task")}
-        </Button>
+        {onStop && !text && !busy && !disabled && !resume ? (
+          <Button
+            type="button"
+            size="icon"
+            aria-label="Stop task"
+            title="Stop task"
+            onClick={onStop}
+          >
+            <SquareIcon className="size-3.5 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size={resume ? "default" : "icon"}
+            aria-label={resume ? undefined : "Send"}
+            title={resume ? undefined : "Send"}
+            disabled={!canSend}
+          >
+            {busy ? (
+              <LoaderIcon className="animate-spin" />
+            ) : resume ? (
+              <PlayIcon data-icon="inline-start" />
+            ) : (
+              <ArrowUpIcon />
+            )}
+            {resume && (text ? "Send and resume" : "Resume task")}
+          </Button>
+        )}
       </div>
     </ComposerForm>
   );

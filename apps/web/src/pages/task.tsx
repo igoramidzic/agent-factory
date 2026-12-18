@@ -246,6 +246,7 @@ function TaskDetail({ id }: { id: string }) {
               busy={send.isPending}
               disabled={waiting || cancelling}
               resume={cancelled}
+              onStop={live ? () => cancel.mutate() : undefined}
               onSend={() => {
                 if (canSend) send.mutate(text || "Continue where you left off.");
               }}

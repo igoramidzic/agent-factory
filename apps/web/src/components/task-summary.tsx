@@ -164,7 +164,7 @@ export function TaskSummary({
             {loading ? "…" : formatElapsed(elapsed)}
           </span>
           {actions}
-          {onCancel && task.mine && active && !cancelling && (
+          {onCancel && task.mine && task.status === "awaiting_input" && !cancelling && (
             <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
               <SquareIcon data-icon="inline-start" />{" "}
               <span

@@ -137,7 +137,6 @@ function Practice({ tour, step }: { tour: TaskTour; step: TourStep }) {
         loading={false}
         error={null}
         cancelling={false}
-        onCancel={tour.shows("steer") ? () => undefined : undefined}
       >
         {/* Its place is kept from the start, where there is room, so nothing moves for it. */}
         <div
@@ -151,6 +150,7 @@ function Practice({ tour, step }: { tour: TaskTour; step: TourStep }) {
           <ChatComposer
             value=""
             onChange={() => undefined}
+            onStop={task.status === "running" ? () => undefined : undefined}
             onSend={() => undefined}
             label="Message the agents"
             placeholder={task.status === "completed" ? "Ask for a follow-up…" : "Steer the agents…"}

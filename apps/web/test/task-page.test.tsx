@@ -57,7 +57,14 @@ it("keeps cancelled tasks read-only for other viewers", () => {
   expect(html).not.toContain("<textarea");
 });
 
-it.each(["running", "queued", "completed", "failed"] as const)(
+it.each(["running", "queued"] as const)("offers Stop instead of Send for a %s task", (status) => {
+  const html = render({ status });
+  expect(html).toContain('aria-label="Stop task"');
+  expect(html).not.toContain('aria-label="Send"');
+  expect(html).not.toContain("Cancel task");
+});
+
+it.each(["completed", "failed"] as const)(
   "still requires a message for a %s task",
   (status) => {
     const html = render({ status });
