@@ -137,8 +137,11 @@ export function TaskSplit({
                 style={{
                   width:
                     "calc(var(--panel-width) + (100cqw - var(--panel-width)) * var(--panel-full))",
+                  // Through the room the page leaves under its last row, so the panel
+                  // stays put at the end of the page instead of being pushed up by it.
+                  bottom: "calc(-1 * var(--page-end, 0px))",
                 }}
-                className="pointer-events-none absolute inset-y-0 left-full z-11"
+                className="pointer-events-none absolute top-0 left-full z-11"
               >
                 <div
                   inert={!open}

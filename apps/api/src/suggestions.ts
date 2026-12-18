@@ -66,9 +66,49 @@ interface Candidate {
   repo: Repo | undefined;
 }
 
-function taskBrief({ kind, project, number }: SuggestionDto) {
+const kindOf = (suggestion: Pick<SuggestionDto, "kind">): AutomationKind =>
+  suggestion.kind ?? "comment";
+/** What blocks the merge comes first. */
+const URGENCY: AutomationKind[] = ["conflict", "security", "comment"];
+const revisionOf = (suggestion: SuggestionDto) =>
+  "noteId" in suggestion ? String(suggestion.noteId) : suggestion.revision;
+
+/** One task for everything chosen on a merge request, most urgent first. */
+function taskBrief(needs: SuggestionDto[]) {
+  const { project, number } = needs[0]!;
   const target = `${project}!${number}`;
-  switch (kind) {
+  if (needs.length > 1) {
+    const kinds = needs.map(kindOf);
+    const names = kinds.map(
+      (kind) =>
+        ({
+          conflict: "resolve merge conflicts",
+          security: "fix the security check",
+          comment: "address review feedback",
+        })[kind],
+    );
+    const list = `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
+    const steps = kinds.map(
+      (kind) =>
+        ({
+          conflict:
+            "Resolve the merge conflicts with its target branch, preserving the intent of both changes.",
+          security:
+            "Investigate the failed security check. Confirm the finding against the code and apply the smallest safe fix, including any necessary lockfile changes. Keep security checks enabled and do not suppress findings. If the evidence is insufficient, explain what is missing.",
+          comment:
+            "Address the outstanding review feedback. Check the suggestions against the code, make the relevant changes, and reply to each thread with what changed or why no change is needed.",
+        })[kind],
+    );
+    return {
+      title: `${list[0]!.toUpperCase()}${list.slice(1)} on ${target}`,
+      prompt: [
+        `Do all of the following on merge request !${number}, in one update to its existing branch:`,
+        ...steps.map((step, index) => `${index + 1}. ${step}`),
+        `Run the relevant tests and checks.${kinds.includes("comment") ? "" : " Leave unrelated review threads alone."}`,
+      ].join("\n"),
+    };
+  }
+  switch (needs[0]!.kind) {
     case "conflict":
       return {
         title: `Resolve merge conflicts on ${target}`,
@@ -153,10 +193,14 @@ export function createSuggestions({
     refresh = selected !== undefined,
   ): Promise<Candidate[]> {
     const automatic = kinds !== undefined;
-    const readChecks = selected
-      ? "revision" in selected
+    // One start can name several needs of the same merge request.
+    const wanted = selected && [selected, ...(selected.also ?? [])];
+    const readChecks = wanted
+      ? wanted.some((key) => "revision" in key)
       : !kinds || kinds.some((kind) => kind !== "comment");
-    const readComments = selected ? "noteId" in selected : !kinds || kinds.includes("comment");
+    const readComments = wanted
+      ? wanted.some((key) => "noteId" in key)
+      : !kinds || kinds.includes("comment");
     const directory = await directoryFor(userId);
     const reviews = directory?.reviews;
     if (!directory || !reviews) return [];
@@ -347,9 +391,13 @@ export function createSuggestions({
         throw unavailable();
       });
       return items.filter(({ suggestion }) =>
-        "noteId" in selected
-          ? "noteId" in suggestion && suggestion.noteId === selected.noteId
-          : suggestion.kind === selected.kind && suggestion.revision === selected.revision,
+        wanted!.some((key) =>
+          "noteId" in key
+            ? "noteId" in suggestion && suggestion.noteId === key.noteId
+            : suggestion.kind === key.kind &&
+              "revision" in suggestion &&
+              suggestion.revision === key.revision,
+        ),
       );
     }
     // Keep room for older MRs. Otherwise at a two-minute polling interval the
@@ -398,12 +446,19 @@ export function createSuggestions({
     limit?: number,
     automatic = false,
   ) {
-    const [match] = await discover(
+    const matches = await discover(
       userId,
       request,
       automatic ? [request.kind ?? "comment"] : undefined,
     );
-    if (!match) throw stale();
+    // Every need that was chosen must still be there: a task that quietly did less
+    // than it was asked would look like it had finished the merge request.
+    const wanted = new Set([request, ...(request.also ?? [])].map((key) => key.kind ?? "comment"));
+    if (!matches.length || matches.length !== wanted.size) throw stale();
+    matches.sort(
+      (a, b) => URGENCY.indexOf(kindOf(a.suggestion)) - URGENCY.indexOf(kindOf(b.suggestion)),
+    );
+    const match = matches[0]!;
     const { project, number, followUpId } = match.suggestion;
     let repo = match.repo;
     if (!automatic && !repo && connect && !shared) {
@@ -414,20 +469,33 @@ export function createSuggestions({
       );
     }
     if (!repo || repo.readOnly) throw stale();
+    const checks = matches.flatMap(({ review }) => (review.check ? [review.check] : []));
+    const guidance = checks.find((check) => check.kind === "security")?.guidance;
+    const check = checks[0] && { ...checks[0], ...(guidance && { guidance }) };
+    const needs = matches.map((item) => item.suggestion);
     return store.startReviewTask({
       ...(defaultModel && { defaultModel }),
+      ...(request.model && { model: request.model }),
+      ...(request.effort && { effort: request.effort }),
       requesterId: userId,
       repo,
       number,
       followUpId,
-      review: match.review,
+      review: {
+        url: match.review.url,
+        noteIds: matches.flatMap(({ review }) => review.noteIds),
+        ...(check && { check }),
+      },
       trigger: {
         project,
-        kind: request.kind ?? "comment",
-        revision: "noteId" in request ? String(request.noteId) : request.revision,
+        kind: kindOf(match.suggestion),
+        revision: revisionOf(match.suggestion),
         automatic,
+        ...(needs.length > 1 && {
+          also: needs.slice(1).map((need) => ({ kind: kindOf(need), revision: revisionOf(need) })),
+        }),
       },
-      ...taskBrief(match.suggestion),
+      ...taskBrief(needs),
       ...(limit !== undefined && { maxActiveTasks: limit }),
     });
   }

@@ -1,9 +1,7 @@
 import type { SuggestionDto } from "@af/core/api-contract";
 import {
-  ArrowUpIcon,
   GitMergeConflictIcon,
   GitPullRequestArrowIcon,
-  LoaderIcon,
   MessageSquareTextIcon,
   Settings2Icon,
   ShieldAlertIcon,
@@ -26,7 +24,6 @@ import { gitlabUnavailable } from "@/hooks/use-gitlab";
 import { useRepoLabel } from "@/lib/repo-label";
 import {
   groupSuggestions,
-  kindOf,
   useDismissMergeRequest,
   useStartSuggestion,
   useSuggestionAutomation,
@@ -35,6 +32,7 @@ import {
   type SuggestionKind,
 } from "@/hooks/use-suggestions";
 import { errorMessage } from "@/lib/format";
+import type { Effort } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -118,7 +116,7 @@ export function MergeRequestName({ group }: { group: SuggestionGroup }) {
   );
 }
 
-/** Start the next task a merge request needs, or put the merge request away. */
+/** Start one task for what a merge request needs, or put the merge request away. */
 export function useMergeRequestActions() {
   const start = useStartSuggestion();
   const dismiss = useDismissMergeRequest();
@@ -126,50 +124,25 @@ export function useMergeRequestActions() {
   return {
     start,
     dismiss,
-    /** One task at a time on a branch: the most urgent need first. */
-    begin: ({ needs }: SuggestionGroup) => {
-      const first = needs[0];
+    /**
+     * One task at a time on a branch, so one task takes on everything chosen.
+     * `chosen`: the needs to work on, most urgent first. All of them when left out.
+     */
+    begin: (
+      group: SuggestionGroup,
+      chosen = group.needs.map((need) => need.suggestion),
+      model: { model?: string | undefined; effort?: Effort | undefined } = {},
+    ) => {
+      const [first, ...rest] = chosen;
       if (first)
-        start.mutate(first.suggestion, {
-          onSuccess: (task) => void navigate(`/tasks/${task.id}`),
-        });
+        start.mutate(
+          { ...first, ...(rest.length && { also: rest }), ...model },
+          { onSuccess: (task) => void navigate(`/tasks/${task.id}`) },
+        );
     },
     starting: ({ repoId, number }: SuggestionGroup) =>
       start.isPending && start.variables.repoId === repoId && start.variables.number === number,
   };
-}
-
-/** The one thing to press for a merge request. It says what the task will do. */
-export function StartButton({
-  group,
-  actions,
-  compact = false,
-  variant = "outline",
-}: {
-  group: SuggestionGroup;
-  actions: ReturnType<typeof useMergeRequestActions>;
-  /** On a narrow screen, leave the room to the merge request's name. */
-  compact?: boolean;
-  variant?: "outline" | "default";
-}) {
-  const first = group.needs[0];
-  if (!first) return null;
-  const need = NEEDS[kindOf(first.suggestion)];
-  const pending = actions.starting(group);
-  return (
-    <Button
-      variant={variant}
-      size="sm"
-      className="relative"
-      aria-label={`Start a task to ${need.action} on ${group.project}!${group.number}`}
-      aria-busy={pending}
-      disabled={actions.start.isPending}
-      onClick={() => actions.begin(group)}
-    >
-      {pending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
-      <span className={cn(compact && "max-sm:sr-only")}>{pending ? "Starting…" : need.start}</span>
-    </Button>
-  );
 }
 
 /** The merge request the tour explains, whatever GitLab has for this person. */

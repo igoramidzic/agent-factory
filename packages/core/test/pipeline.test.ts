@@ -1506,6 +1506,60 @@ describe("pipeline", () => {
       expect(parseState(store.tasks.get(task.id)!.state).threads.lastNoteId).toBe(0);
     });
 
+    it("takes on a conflict, the scanner's findings and the chosen threads in one task", async () => {
+      const { task, d, firstCommit, branch } = await firstTurn((agent) =>
+        agent === "author"
+          ? [[write("greet.txt", "hi world\n")], [submitWork("Keep both greetings")]]
+          : [[approve()]],
+      );
+      const upstream = await commitToFixture(fixture, { "greet.txt": "hello world\n" });
+      const slug = "acme/greeter";
+      const mr = (await scm.getPullRequest(slug, 1))!;
+      scm.addComment(slug, 1, { author: "pat", body: "Please change the punctuation." });
+      scm.addComment(slug, 1, { author: "lin", body: "A later comment." });
+      task.options.review = {
+        turn: 2,
+        url: mr.url,
+        noteIds: [1],
+        check: {
+          kind: "conflict",
+          headSha: firstCommit,
+          baseBranch: mr.baseBranch,
+          guidance: "Upgrade example to 2.0.1",
+        },
+      };
+      await store.postMessage(
+        task.id,
+        "Resolve the conflict, fix the check and answer the review.",
+      );
+      expect(await runTask(d, task.id)).toBe("completed");
+      const prompt = d.models.promptsOf("author")[1]!;
+      expect(prompt).toContain("conflict markers");
+      expect(prompt).toContain("Upgrade example to 2.0.1");
+      expect(prompt).toContain("punctuation");
+      expect(prompt).not.toContain("A later comment.");
+      expect(scm.published[1]?.input).toMatchObject({ branch, parents: [firstCommit, upstream] });
+      expect(parseState(store.tasks.get(task.id)!.state).threads.lastNoteId).toBe(1);
+    });
+
+    it("carries on with the rest when the conflict it also took on is already gone", async () => {
+      const { task, d, firstCommit } = await firstTurn((agent) =>
+        agent === "author" ? [[submitWork("Answer the review")]] : [[approve()]],
+      );
+      const slug = "acme/greeter";
+      const mr = (await scm.getPullRequest(slug, 1))!;
+      scm.addComment(slug, 1, { author: "pat", body: "Please change the punctuation." });
+      task.options.review = {
+        turn: 2,
+        url: mr.url,
+        noteIds: [1],
+        check: { kind: "conflict", headSha: firstCommit, baseBranch: mr.baseBranch },
+      };
+      await store.postMessage(task.id, "Resolve the conflict and answer the review.");
+      expect(await runTask(d, task.id)).toBe("completed");
+      expect(d.models.promptsOf("author")[1]).toContain("punctuation");
+    });
+
     it("uses isolated scanner guidance on a new task without requiring comments or repeating it on a later turn", async () => {
       const { firstCommit, branch } = await firstTurn(() => []);
       const mr = (await scm.getPullRequest("acme/greeter", 1))!;

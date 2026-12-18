@@ -2,6 +2,7 @@ import type { AutomationChange, AutomationKind } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type {
   AgentRole,
+  Effort,
   InputAnswer,
   InputKind,
   InputOption,
@@ -145,7 +146,17 @@ export interface StartReviewTaskInput {
   title: string;
   /** A completed task to continue, or null to start a task on the existing pull request. */
   followUpId: string | null;
-  trigger?: { project: string; kind: AutomationKind; revision: string; automatic: boolean };
+  trigger?: {
+    project: string;
+    kind: AutomationKind;
+    revision: string;
+    automatic: boolean;
+    /** The other needs of the merge request that this one task takes on. */
+    also?: { kind: AutomationKind; revision: string }[];
+  };
+  /** The person's choice for a new task. A continued task keeps its own. */
+  model?: string;
+  effort?: Effort;
   maxActiveTasks?: number;
 }
 

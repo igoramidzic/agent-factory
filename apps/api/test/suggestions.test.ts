@@ -88,6 +88,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
       suggestions,
       tasksVisibleToEveryone: true,
       maxActiveTasks: 1,
+      taskModels: { default: "fast", available: ["fast", "deep"] },
     });
     const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
     async function signIn(name: string) {
@@ -528,6 +529,51 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     expect(saved?.prompt).toContain("failed security check");
     expect(saved?.prompt).not.toContain(security.guidance);
     expect((await ada.listSuggestions()).suggestions).toHaveLength(0);
+  });
+
+  it("starts one task for everything chosen on a merge request, on the chosen model", async ({
+    onTestFinished,
+  }) => {
+    const { ada, store, inspect, cleanup } = await setup();
+    onTestFinished(cleanup);
+    inspect.mockResolvedValue({ hasConflicts: true, security });
+    const [conflict, report, comment] = (await ada.listSuggestions()).suggestions;
+    const all = { ...comment!, also: [report!, conflict!] };
+    await expect(ada.startSuggestion({ ...all, model: "unknown" })).rejects.toMatchObject({
+      status: 400,
+    });
+    // Anything chosen that is gone by now stops the start: the task would do less than asked.
+    inspect.mockResolvedValueOnce({ hasConflicts: false, security });
+    await expect(ada.startSuggestion(all)).rejects.toMatchObject({ status: 409 });
+    expect((await ada.listTasks()).tasks).toHaveLength(0);
+
+    const task = await ada.startSuggestion({ ...all, model: "deep", effort: "high" });
+    const saved = await store.getTask(task.id);
+    expect(saved?.title).toBe(
+      "Resolve merge conflicts, fix the security check and address review feedback on team/sub/ledger!1",
+    );
+    expect(saved?.prompt).toMatch(
+      /1\. Resolve the merge conflicts[^]*2\. Investigate[^]*3\. Address/,
+    );
+    expect(saved?.prompt).not.toContain(security.guidance);
+    expect(saved?.options).toMatchObject({
+      model: "deep",
+      effort: "high",
+      pullRequest: 1,
+      review: {
+        turn: 1,
+        noteIds: [1],
+        check: { kind: "conflict", headSha: "abc", guidance: security.guidance },
+      },
+    });
+    expect((await ada.listSuggestions()).suggestions).toHaveLength(0);
+    // Each need it took on counts as started, so automation leaves all three alone.
+    const started = await store.dismissedSuggestions(saved!.requesterId, [project], true);
+    expect(started.map((item) => item.kind ?? "comment").sort()).toEqual([
+      "comment",
+      "conflict",
+      "security",
+    ]);
   });
 
   it("discovers silent conflicts and failed security pipelines, skips discussions and rejects changed heads", async ({

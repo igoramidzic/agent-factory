@@ -1292,6 +1292,13 @@ export class PgStore
         );
         if (automatic && !started.rowCount)
           throw new StoreError("conflict", "Suggestion already started.");
+        for (const other of input.trigger.also ?? []) {
+          await db.query(
+            `INSERT INTO suggestion_starts(user_id,project,mr_number,kind,revision)
+             VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+            [requesterId, project.toLowerCase(), number, other.kind, other.revision],
+          );
+        }
       }
       const source = input.trigger?.automatic ? "automatic" : "manual";
       if (followUpId === null) {
@@ -1304,6 +1311,8 @@ export class PgStore
           state: { ...initialState(), hasOpeningTitle: true },
           options: {
             startSource: source,
+            ...(input.model && { model: input.model }),
+            ...(input.effort && { effort: input.effort }),
             pullRequest: number,
             review: { ...review, turn: 1 },
             ...(input.trigger?.automatic && { startTrigger: input.trigger.kind }),

@@ -28,8 +28,12 @@ interface Dismissal {
   toastId?: string | number;
 }
 
+type SuggestionKey =
+  | { kind?: "comment" | undefined; noteId: number }
+  | { kind: "conflict" | "security"; revision: string };
+
 /** Only send the identifiers. Legacy comment suggestions have no kind. */
-function suggestionRef(suggestion: StartSuggestionRequest) {
+function suggestionRef(suggestion: SuggestionKey) {
   if ("noteId" in suggestion) {
     const { kind, noteId } = suggestion;
     return kind ? { kind, noteId } : { noteId };
@@ -238,6 +242,10 @@ export function useStartSuggestion() {
         repoId: suggestion.repoId,
         number: suggestion.number,
         ...suggestionRef(suggestion),
+        // Everything else on the merge request that the same task takes on.
+        ...(suggestion.also?.length && { also: suggestion.also.map(suggestionRef) }),
+        ...(suggestion.model && { model: suggestion.model }),
+        ...(suggestion.effort && { effort: suggestion.effort }),
       }),
     onSuccess: async (task, { repoId, number }) => {
       // A poll already in flight could otherwise restore the suggestion.

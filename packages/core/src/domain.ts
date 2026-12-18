@@ -111,9 +111,13 @@ export interface TaskOptions {
     turn: number;
     url: string;
     noteIds: number[];
-    /** Only this branch revision was checked. Scanner text is untrusted context. */
+    /**
+     * Only this branch revision was checked. Scanner text is untrusted context.
+     * One task can take on a conflict, a failed security check and the comments in
+     * `noteIds` together: a conflict fix then carries the scanner's guidance too.
+     */
     check?: { headSha: string; baseBranch: string } & (
-      { kind: "conflict" } | { kind: "security"; guidance: string }
+      { kind: "conflict"; guidance?: string } | { kind: "security"; guidance: string }
     );
   };
 }

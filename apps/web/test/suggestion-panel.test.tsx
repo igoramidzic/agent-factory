@@ -73,7 +73,10 @@ function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn(), route =
           yield { kind: "sync" };
         },
         listTasks: async () => ({ tasks: [] }),
-        catalog: async () => ({ tlas: [] }),
+        catalog: async () => ({
+          tlas: [],
+          taskModels: { default: "fast", available: ["fast", "deep"] },
+        }),
         gitlabStatus: async () => {
           throw new ApiError(404, "unavailable", "Unavailable");
         },
@@ -144,24 +147,49 @@ it("reads review comments in full beside the list, then steps through and closes
   expect(panel.textContent).not.toContain("review:1");
   expect(panel.textContent).toContain("Merge request 1 of 2");
   expect(panel.textContent).toContain("Merge conflictConflicts with main");
-  expect(panel.textContent).toContain("The rest comes back here when that task is done.");
+  expect(panel.textContent).toContain("One task does all 2 on this branch, most urgent first.");
   expect(within(panel).getByRole("link", { name: "Open team/ledger!42 on GitLab" })).toHaveProperty(
     "href",
     conflict.url,
   );
-  // One task for the merge request: the most urgent thing it needs.
+  // One task for the merge request, for everything it needs unless something is unticked.
   expect(within(panel).getAllByRole("button", { name: /Start a task/ })).toHaveLength(1);
+  const comments = within(panel).getByRole("checkbox", { name: /Comment/ });
+  expect(comments).toHaveProperty("checked", true);
+  await user.click(
+    within(panel).getByRole("button", {
+      name: "Start a task to resolve merge conflicts and address feedback on team/ledger!42",
+    }),
+  );
+  expect(startSuggestion).toHaveBeenLastCalledWith({
+    repoId: "repo",
+    number: 42,
+    kind: "conflict",
+    revision: "head",
+    also: [{ noteId: 57 }],
+    model: "fast",
+  });
+
+  await user.click(comments);
+  expect(panel.textContent).toContain("What you left out stays here as a suggestion.");
   await user.click(
     within(panel).getByRole("button", {
       name: "Start a task to resolve merge conflicts on team/ledger!42",
     }),
   );
-  expect(startSuggestion).toHaveBeenCalledWith({
+  expect(startSuggestion).toHaveBeenLastCalledWith({
     repoId: "repo",
     number: 42,
     kind: "conflict",
     revision: "head",
+    model: "fast",
   });
+  // With nothing ticked there is nothing to start.
+  await user.click(within(panel).getByRole("checkbox", { name: /Merge conflict/ }));
+  expect(within(panel).getByRole("button", { name: /Start a task/ })).toHaveProperty(
+    "disabled",
+    true,
+  );
   expect(await within(panel).findByText("Not now.")).toBeTruthy();
 
   await user.click(within(panel).getByRole("button", { name: "Next merge request" }));
@@ -171,6 +199,22 @@ it("reads review comments in full beside the list, then steps through and closes
     security.url,
   );
   expect(next.textContent).not.toContain("Comments");
+  // One need is nothing to choose between. A new task runs on the model picked here.
+  expect(within(next).queryByRole("checkbox")).toBeNull();
+  await user.click(within(next).getByRole("combobox", { name: "Task model" }));
+  await user.click(await screen.findByRole("option", { name: /deep/i }));
+  await user.click(
+    within(next).getByRole("button", {
+      name: "Start a task to address security findings on team/docs!7",
+    }),
+  );
+  expect(startSuggestion).toHaveBeenLastCalledWith({
+    repoId: "docs",
+    number: 7,
+    kind: "security",
+    revision: "98:head",
+    model: "deep",
+  });
   expect(suggestionThreads).toHaveBeenCalledTimes(1);
 
   // Putting it away moves on to what is left.
@@ -226,4 +270,12 @@ it("keeps the preview and offers another try when GitLab cannot be read", async 
   expect(await within(panel).findByText(/answered or resolved/)).toBeTruthy();
   await user.click(within(panel).getByRole("button", { name: "Close merge request" }));
   await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+});
+
+it("leaves the model to the original task when the merge request continues one", async () => {
+  const { user } = open([{ ...conflict, followUpId: "task-1" }]);
+  await user.click(await screen.findByRole("button", openLedger));
+  const panel = await screen.findByRole("complementary", { name: "Merge request team/ledger!42" });
+  expect(panel.textContent).toContain("Continues the original task");
+  expect(within(panel).queryByLabelText("Task model")).toBeNull();
 });

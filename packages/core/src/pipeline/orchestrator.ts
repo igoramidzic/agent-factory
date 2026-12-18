@@ -841,7 +841,7 @@ class TaskRun {
         continued,
         restored: this.checkpointRestored,
         steering: unread.map((entry) => entry.text),
-        ...(check?.kind === "security" && (!continued || directive.kind === "follow_up")
+        ...(check?.guidance && (!continued || directive.kind === "follow_up")
           ? { securityGuidance: check.guidance }
           : {}),
         // A continued conversation has them from the turn's first pass.
@@ -1609,8 +1609,8 @@ class TaskRun {
     threads.inboxTurn = this.state.turn;
     threads.inbox = [];
     // Clear prior reply targets without reading or advancing the discussion
-    // cursor for a conflict or pipeline fix.
-    if (this.reviewRequest?.check) {
+    // cursor for a conflict or pipeline fix that takes on no comments.
+    if (this.reviewRequest?.check && !this.reviewRequest.noteIds.length) {
       await this.save({});
       return;
     }
@@ -2117,7 +2117,9 @@ class TaskRun {
     if (check && merge.headSha !== check.headSha) {
       throw new PipelineFailure("The branch changed since GitLab reported this issue.");
     }
-    if (check?.kind === "conflict" && !merge.conflicts.length) {
+    // With more to do than the conflict, the rest of the task still stands.
+    const only = !check?.guidance && !this.reviewRequest?.noteIds.length;
+    if (check?.kind === "conflict" && only && !merge.conflicts.length) {
       throw new PipelineFailure("The merge no longer has conflicts. No update was published.");
     }
     const patch = await captureDiff(sandbox, baseSha);

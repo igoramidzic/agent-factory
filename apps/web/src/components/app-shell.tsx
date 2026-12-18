@@ -247,7 +247,7 @@ function Shell() {
             </div>
           </div>
         </header>
-        <main className="flex-1 pb-[20svh] has-[[data-slot=task-page]]:pb-0">
+        <main className="flex-1 pb-(--page-end) [--page-end:20svh] has-[[data-slot=task-page]]:[--page-end:0px]">
           <Outlet context={tour} />
         </main>
       </div>

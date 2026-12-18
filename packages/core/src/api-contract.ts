@@ -227,10 +227,22 @@ const suggestionTarget = z.object({
   repoId: z.string().min(1).max(1024),
   number: z.number().int().positive(),
 });
+/**
+ * What else on the same merge request the one task takes on, and the model to run a
+ * new task with. An older server ignores these and starts the first need alone.
+ */
+const startOptions = {
+  also: z
+    .array(z.union([commentKey, checkKey]))
+    .max(2)
+    .optional(),
+  model: z.string().min(1).optional(),
+  effort: z.enum(EFFORTS).optional(),
+};
 /** The server rechecks these identifiers against GitLab when starting work. */
 export const startSuggestionRequestSchema = z.union([
-  suggestionTarget.extend(commentKey.shape),
-  suggestionTarget.extend(checkKey.shape),
+  suggestionTarget.extend(commentKey.shape).extend(startOptions),
+  suggestionTarget.extend(checkKey.shape).extend(startOptions),
 ]);
 export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
 

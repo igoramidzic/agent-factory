@@ -775,9 +775,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/suggestions/start", async (request) => {
         if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
         const principal = principalOf(request);
+        const body = parse(startSuggestionRequestSchema, request.body);
+        if (body.model && !options.taskModels?.available.includes(body.model)) {
+          throw new HttpError(400, "invalid_request", "Choose an available task model.");
+        }
         const task = await options.suggestions.start(
           principal.userId,
-          parse(startSuggestionRequestSchema, request.body),
+          body,
           principal.isAdmin ? undefined : options.maxActiveTasks,
         );
         return detail(task, request);

@@ -1,9 +1,12 @@
 import { ApiError } from "@af/client/browser";
+import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowUpIcon,
   ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   FileCodeIcon,
+  LoaderIcon,
   MessageSquareIcon,
   XIcon,
 } from "lucide-react";
@@ -13,10 +16,10 @@ import { Markdown, MarkdownPreview, commentText } from "@/components/markdown";
 import {
   MergeRequestName,
   NEEDS,
-  StartButton,
   needSummary,
   useMergeRequestActions,
 } from "@/components/task-suggestions";
+import { ModelPicker } from "@/components/model-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useNow } from "@/hooks/use-now";
@@ -28,6 +31,8 @@ import {
   type CommentSuggestion,
 } from "@/hooks/use-suggestions";
 import { errorMessage, formatAge } from "@/lib/format";
+import { currentChoice, type ModelChoice } from "@/lib/models";
+import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
 /** The merge request open beside the list, and where it was in it. */
@@ -142,7 +147,8 @@ function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
   const now = useNow(60_000);
   if (threads.data)
     return threads.data.threads.length ? (
-      <ol className="grid min-w-0 gap-3">
+      // Faded in: they arrive a moment after the panel, and would otherwise jump into place.
+      <ol className="grid min-w-0 animate-reveal gap-3 motion-reduce:animate-none">
         {threads.data.threads.map((thread) => (
           <Thread key={thread.id} path={thread.path} line={thread.line} count={thread.notes.length}>
             {thread.notes.map((note, at) => (
@@ -271,9 +277,35 @@ export function SuggestionPanel({
     return () => document.removeEventListener("keydown", listen);
   }, []);
 
+  // What is left out of the task, by merge request. Everything is in until unticked.
+  const [skipped, setSkipped] = useState<Record<string, readonly string[]>>({});
+  const { client } = useSession();
+  const catalog = useQuery({
+    queryKey: ["catalog"],
+    queryFn: () => client.catalog(),
+    staleTime: 60_000,
+  });
+  const [picked, setPicked] = useState<ModelChoice>();
+
   if (!shown) return null;
   const name = `${shown.project}!${shown.number}`;
-  const first = shown.needs[0];
+  const out = skipped[shown.key] ?? [];
+  const chosen = shown.needs
+    .map(({ suggestion }) => suggestion)
+    .filter((suggestion) => !out.includes(kindOf(suggestion)));
+  const first = chosen[0];
+  const toggle = (kind: string) =>
+    setSkipped((all) => ({
+      ...all,
+      [shown.key]: out.includes(kind) ? out.filter((other) => other !== kind) : [...out, kind],
+    }));
+  const models = catalog.data?.taskModels;
+  // A task that is continued keeps the model it was started with.
+  const choice = models && !shown.followUpId ? currentChoice(models, picked ?? {}) : undefined;
+  const pending = actions.starting(shown);
+  const doing = chosen.map((suggestion) => NEEDS[kindOf(suggestion)].action);
+  const doingAll =
+    doing.length > 1 ? `${doing.slice(0, -1).join(", ")} and ${doing.at(-1)!}` : doing[0];
   const comment = shown.needs
     .map(({ suggestion }) => suggestion)
     .find((suggestion): suggestion is CommentSuggestion => "noteId" in suggestion);
@@ -283,7 +315,8 @@ export function SuggestionPanel({
       ref={panel}
       tabIndex={-1}
       aria-label={`Merge request ${name}`}
-      className="flex h-full flex-col overflow-hidden border border-input bg-background text-xs outline-none max-lg:border-0"
+      // A shade apart from the page, so it reads as a sheet laid beside it.
+      className="flex h-full flex-col overflow-hidden border border-input bg-[color-mix(in_oklab,var(--muted)_75%,var(--card))] text-xs shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25)] outline-none max-lg:border-0"
     >
       <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-input bg-card px-4 py-2">
         <span className="min-w-0 truncate text-muted-foreground">
@@ -365,15 +398,39 @@ export function SuggestionPanel({
             {shown.needs.map(({ suggestion }) => {
               const kind = kindOf(suggestion);
               const { icon: Icon, color, label } = NEEDS[kind];
+              const included = !out.includes(kind);
               return (
-                <li key={kind} className="flex min-w-0 items-start gap-2.5 px-3 py-2.5">
+                <li
+                  key={kind}
+                  className={cn(
+                    "flex min-w-0 items-start gap-2.5 px-3 py-2.5 transition-opacity",
+                    !included && "opacity-55",
+                  )}
+                >
+                  {/* With one thing to do there is nothing to choose. */}
+                  {shown.needs.length > 1 && (
+                    <input
+                      type="checkbox"
+                      id={`need-${kind}`}
+                      checked={included}
+                      disabled={pending}
+                      className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+                      onChange={() => toggle(kind)}
+                    />
+                  )}
                   <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", color)} />
-                  <span className="grid min-w-0 flex-1 gap-0.5">
+                  <label
+                    htmlFor={`need-${kind}`}
+                    className={cn(
+                      "grid min-w-0 flex-1 gap-0.5",
+                      shown.needs.length > 1 && "cursor-pointer",
+                    )}
+                  >
                     <span className="font-semibold">{label}</span>
                     <span className="text-muted-foreground wrap-anywhere">
                       {needSummary(suggestion)}
                     </span>
-                  </span>
+                  </label>
                   {kind === "security" && report?.suggestion.url && (
                     <a
                       href={report.suggestion.url}
@@ -402,32 +459,71 @@ export function SuggestionPanel({
           </section>
         )}
       </div>
-      {first && (
-        <footer className="grid shrink-0 gap-2 border-t border-input bg-card px-4 py-3">
-          {actions.start.error && (
-            <Alert variant="destructive">
-              <AlertDescription>{errorMessage(actions.start.error)}</AlertDescription>
-            </Alert>
-          )}
-          <p className="text-muted-foreground">
-            {NEEDS[kindOf(first.suggestion)].task}
-            {shown.needs.length > 1 && " The rest comes back here when that task is done."}
-          </p>
-          <div className="flex items-center gap-2">
-            <StartButton group={shown} actions={actions} variant="default" />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground"
-              aria-label={`Dismiss suggestion for ${name}`}
-              disabled={actions.starting(shown)}
-              onClick={() => actions.dismiss(shown)}
-            >
-              Dismiss
-            </Button>
+      <footer className="grid shrink-0 gap-2 border-t border-input bg-card px-4 py-3">
+        {actions.start.error && (
+          <Alert variant="destructive">
+            <AlertDescription>{errorMessage(actions.start.error)}</AlertDescription>
+          </Alert>
+        )}
+        <p className="text-muted-foreground">
+          {chosen.length > 1
+            ? `One task does all ${chosen.length} on this branch, most urgent first.`
+            : first
+              ? NEEDS[kindOf(first)].task
+              : "Tick what the task should take on."}
+          {first &&
+            chosen.length < shown.needs.length &&
+            " What you left out stays here as a suggestion."}
+        </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            aria-label={
+              first ? `Start a task to ${doingAll} on ${name}` : `Start a task on ${name}`
+            }
+            aria-busy={pending}
+            disabled={!first || actions.start.isPending}
+            onClick={() =>
+              actions.begin(shown, chosen, {
+                model: choice?.model,
+                // Only the slider offers thinking levels, as in the composer.
+                effort: models && models.available.length > 2 ? choice?.effort : undefined,
+              })
+            }
+          >
+            {pending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
+            {pending
+              ? "Starting…"
+              : chosen.length === 1 && first
+                ? NEEDS[kindOf(first)].start
+                : "Start task"}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            aria-label={`Dismiss suggestion for ${name}`}
+            disabled={pending}
+            onClick={() => actions.dismiss(shown)}
+          >
+            Dismiss
+          </Button>
+          <div className="ml-auto flex min-w-0 items-center">
+            {models && choice ? (
+              <ModelPicker
+                models={models}
+                value={choice}
+                disabled={actions.start.isPending}
+                onChange={setPicked}
+              />
+            ) : (
+              shown.followUpId && (
+                <span className="text-muted-foreground">Continues the original task</span>
+              )
+            )}
           </div>
-        </footer>
-      )}
+        </div>
+      </footer>
     </aside>
   );
 }
