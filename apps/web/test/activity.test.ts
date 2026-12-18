@@ -6,6 +6,7 @@ import {
   summarize,
   threadEntries,
   toolLabel,
+  updatePreview,
 } from "../src/lib/activity";
 
 let seq = 0;
@@ -15,6 +16,15 @@ function event(type: EventDto["type"], payload: Record<string, unknown> = {}): E
 }
 
 describe("summarize", () => {
+  it("tracks the active role internally and clears it during checks", () => {
+    const steps = ["implement", "verify", "review"].map((step) => event("step.started", { step }));
+    expect(steps.map((_, i) => summarize(steps.slice(0, i + 1)).agent)).toEqual([
+      "author",
+      undefined,
+      "reviewer",
+    ]);
+  });
+
   it("names the step and the agent at work", () => {
     const activity = summarize([
       event("step.started", { step: "resolve" }),
@@ -485,6 +495,42 @@ describe("chat activity", () => {
       "agent",
       "tools",
     ]);
+  });
+
+  it("folds a closing report into one update without altering the event history", () => {
+    const text = "Started the port.\n\n" + "More detail. ".repeat(30);
+    const summary = "Ported the adapter.";
+    const history = buildTimeline([
+      event("agent.message", { role: "author", text }),
+      event("step.finished", { step: "implement", summary }),
+    ]);
+    expect(threadEntries(history)).toMatchObject({
+      thinking: false,
+      entries: [{ seq: history[0]!.seq, text, submission: summary }],
+    });
+    expect(history.map((item) => item.kind)).toEqual(["message", "message"]);
+    expect(history[0]).not.toHaveProperty("submission");
+  });
+
+  it("drops exact repeats but keeps distinct short messages and other agents separate", () => {
+    const summary = "The tests passed.";
+    const messages = (role: string, text: string) =>
+      threadEntries(
+        buildTimeline([
+          event("agent.message", { role, text }),
+          event("step.finished", { step: "implement", summary }),
+        ]),
+      ).entries;
+    expect(messages("author", summary)).toMatchObject([{ text: summary, submitted: true }]);
+    expect(messages("author", "Running tests.")).toHaveLength(2);
+    expect(messages("reviewer", summary)).toHaveLength(2);
+  });
+
+  it("previews long paragraphs and tall lists but leaves brief updates alone", () => {
+    expect(updatePreview("All tests pass.")).toBeUndefined();
+    expect(updatePreview("- First\n" + "- Next\n".repeat(5))).toBe("- First");
+    const long = "The plan is ready. " + "More details ".repeat(35);
+    expect(updatePreview(long)).toBe("The plan is ready.");
   });
 
   it("shows the author's submitted work during review and keeps just one final reply", () => {

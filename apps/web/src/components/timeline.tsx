@@ -11,12 +11,12 @@ import {
   GitBranchIcon,
   GitPullRequestIcon,
 } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
-import { AgentLabel } from "@/components/agents";
 import {
   threadEntries,
   toolLabel,
+  updatePreview,
   type ToolItem,
   type ThreadEntry as Entry,
   type CheckResult,
@@ -28,7 +28,7 @@ import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/l
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
-import { Markdown } from "@/components/markdown";
+import { Markdown, MarkdownPreview } from "@/components/markdown";
 
 export function RequesterMessage({
   at,
@@ -60,26 +60,19 @@ export function RequesterMessage({
 
 function Row({
   at,
-  label,
   children,
   className,
 }: {
   at: string | undefined;
-  label?: ReactNode;
   children?: ReactNode;
   className?: string;
 }) {
   return (
     <li className={cn("grid min-w-0 grid-cols-1 gap-1 py-1.5", className)}>
-      {(label || at) && (
-        <div className="flex items-center gap-2">
-          {label}
-          {at && (
-            <time className="font-mono text-[0.6875rem] text-muted-foreground" dateTime={at}>
-              {formatClock(at).slice(0, 5)}
-            </time>
-          )}
-        </div>
+      {at && (
+        <time className="font-mono text-[0.6875rem] text-muted-foreground" dateTime={at}>
+          {formatClock(at).slice(0, 5)}
+        </time>
       )}
       {children}
     </li>
@@ -238,6 +231,35 @@ function Checks({ checks }: { checks: CheckResult[] }) {
   );
 }
 
+function AgentUpdate({ text, submission }: { text: string; submission?: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const preview = updatePreview(text);
+  if (!preview) return <Markdown text={text} className="text-[0.9375rem]/relaxed" />;
+
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="grid grid-cols-1 gap-1 text-[0.9375rem]/relaxed"
+    >
+      {!open && <MarkdownPreview text={preview} multiline />}
+      <CollapsibleTrigger className="w-fit items-center gap-1 py-1 text-xs text-muted-foreground hover:text-foreground">
+        {open ? "Hide details" : "Show details"}
+        <ChevronRightIcon className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <Markdown text={text} />
+        {submission && (
+          <div className="mt-3 grid grid-cols-1 gap-1 border-l border-input pl-3">
+            <p className="text-xs font-medium text-muted-foreground">Submitted summary</p>
+            <Markdown text={submission} />
+          </div>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
 function Review({ review }: { review: ReviewRound }) {
   const approved = review.verdict === "approve";
   return (
@@ -261,7 +283,7 @@ function Review({ review }: { review: ReviewRound }) {
         )}
         {review.advisory && <span className="font-normal text-muted-foreground">advisory</span>}
       </p>
-      {review.summary && <Markdown text={review.summary} className="text-[0.9375rem]/relaxed" />}
+      {review.summary && <AgentUpdate text={review.summary} />}
       {review.findings.length > 0 && (
         <ul className="grid gap-1">
           {review.findings.map((finding, index) => {
@@ -306,6 +328,7 @@ function Item({
 
   switch (item.kind) {
     case "work":
+      if (item.items.every((entry) => entry.kind === "agent")) return null;
       return (
         <li className="py-2">
           <Collapsible>
@@ -355,18 +378,8 @@ function Item({
       );
     }
     case "agent":
-      return (
-        <Row
-          at={item.at}
-          className="mt-3 pb-0"
-          label={
-            <>
-              <AgentLabel role={item.role} />
-              {item.detail && <span className="text-xs text-muted-foreground">{item.detail}</span>}
-            </>
-          }
-        />
-      );
+      // A boundary for timing and grouping tools across passes.
+      return null;
     case "verification": {
       const failed = item.checks.filter((check) => !check.passed).length;
       const count = item.checks.length;
@@ -406,21 +419,15 @@ function Item({
           </p>
         </Row>
       );
-    case "message": {
-      const continuation =
-        (sameMinute && previous.kind === "message" && previous.role === item.role) ||
-        (previous?.kind === "agent" && previous.role === item.role) ||
-        (previous?.kind === "tools" && previous.tools[0]?.role === item.role);
+    case "message":
       return (
-        <Row
-          at={continuation ? undefined : at}
-          label={!continuation && item.role && <AgentLabel role={item.role} />}
-          className={continuation ? "py-2" : "py-3"}
-        >
-          <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
+        <Row at={undefined} className="py-2">
+          {item.text && <AgentUpdate text={item.text} submission={item.submission} />}
+          {item.unanswered && (
+            <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
+          )}
         </Row>
       );
-    }
     case "tool":
       return (
         <Row at={at}>

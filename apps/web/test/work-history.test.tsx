@@ -12,14 +12,14 @@ it("folds progress at completion and keeps the final reply and merge request vis
   const items = buildTimeline(practiceTask(0, 152).events);
   const { unmount } = renderPage(<Timeline items={items} />);
   const toggle = screen.getByRole("button", { name: "Worked for 2m 32s", expanded: false });
-  expect(screen.queryByText("Coding agent")).toBeNull();
+  expect(screen.queryByText(/Every page shares/)).toBeNull();
   expect(screen.getByText(/Pressing Escape clears/)).toBeDefined();
   expect(screen.getByText(/Merge request opened/)).toBeDefined();
   await user.tab();
   expect(document.activeElement).toBe(toggle);
   await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "Workspace setup" })).toBeDefined();
-  expect(screen.getByText("Coding agent")).toBeDefined();
+  expect(screen.queryByText(/Coding agent|Review agent/)).toBeNull();
   expect(screen.getByText(/Every page shares/)).toBeDefined();
   await user.click(screen.getByRole("button", { name: /Searched code/ }));
   expect(screen.getByText(/rg -l SearchField/)).toBeDefined();

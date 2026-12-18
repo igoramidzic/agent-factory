@@ -12,13 +12,12 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { AgentLabel } from "@/components/agents";
 import { TimedPipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import type { Activity, StageTiming } from "@/lib/activity";
+import type { StageTiming } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
@@ -103,7 +102,6 @@ export function TaskSummary({
   task,
   step,
   timing,
-  activity,
   loading,
   cancelling,
   onCancel,
@@ -113,7 +111,6 @@ export function TaskSummary({
   task: TaskDto;
   timing: StageTiming;
   step: string | undefined;
-  activity: Pick<Activity, "agent">;
   loading: boolean;
   cancelling: boolean;
   onCancel?: (() => void) | undefined;
@@ -189,17 +186,9 @@ export function TaskSummary({
             />
           )}
           {active && !cancelling && !loading && task.status !== "awaiting_input" && (
-            <div className="flex min-w-0 items-center gap-2 overflow-hidden text-muted-foreground max-sm:order-last max-sm:w-full">
-              {task.status === "running" && (
-                <AgentLabel
-                  role={activity.agent}
-                  className="shrink-0 text-foreground @max-lg:hidden"
-                />
-              )}
-              <span className={activity.agent === "reviewer" ? "truncate sm:hidden" : "truncate"}>
-                {nowDoing(task, step)}
-              </span>
-            </div>
+            <span className="min-w-0 truncate text-muted-foreground max-sm:order-last max-sm:w-full">
+              {nowDoing(task, step)}
+            </span>
           )}
           <span className="ml-auto shrink-0 font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
             {loading ? "…" : formatElapsed(elapsed)}

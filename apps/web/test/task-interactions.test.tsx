@@ -79,6 +79,52 @@ it("replays history once, tails from its last event and stops listening on exit"
   expect(signal?.aborted).toBe(true);
 });
 
+it("shows one short update when a long report is followed by a submission", async () => {
+  const user = userEvent.setup();
+  const lead = "I ported the first package. The worker still uses the original adapter.";
+  const details = "The remaining packages still need tests.";
+  const summary = "Added the workspace and the first package.";
+  const event = (seq: number, type: EventDto["type"], payload: EventDto["payload"]): EventDto => ({
+    taskId: running.id,
+    createdAt: running.createdAt,
+    seq,
+    type,
+    payload,
+  });
+  openTask(running, {
+    listEvents: async () => ({
+      events: [
+        event(1, "agent.message", {
+          role: "author",
+          text: [lead, "**Remaining work**", details, "- Check compatibility.\n".repeat(15)].join(
+            "\n\n",
+          ),
+        }),
+        event(2, "task.log", { kind: "agent.timing", message: "Took 2m." }),
+      ],
+    }),
+    async *streamEvents() {
+      yield event(3, "step.finished", { step: "implement", summary });
+      yield event(4, "step.started", { step: "verify" });
+    },
+  });
+  const activity = within(await screen.findByRole("list", { name: "Activity" }));
+  await activity.findByText("Running checks");
+  expect(screen.getByText(lead)).toBeDefined();
+  expect(screen.queryByText(details)).toBeNull();
+  expect(screen.queryByText(summary)).toBeNull();
+  const toggle = screen.getByRole("button", { name: "Show details", expanded: false });
+  toggle.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText("Remaining work").tagName).toBe("STRONG");
+  expect(screen.getByText(details)).toBeDefined();
+  expect(screen.getByText(summary)).toBeDefined();
+  expect(screen.getAllByText(lead)).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: "Hide details", expanded: true }));
+  expect(screen.queryByText(details)).toBeNull();
+  expect(activity.getByText("Running checks")).toBeDefined();
+});
+
 it("keeps the last event and stream error visible if both arrive in one frame", async () => {
   openTask(running, {
     async *streamEvents() {
@@ -287,6 +333,7 @@ it("surfaces a rejected choice and lets the owner retry with a written reply", a
 });
 
 it("keeps remote images and raw HTML inert in the agent's report", async () => {
+  const user = userEvent.setup();
   const text = [
     "# Review",
     "",
@@ -314,6 +361,8 @@ it("keeps remote images and raw HTML inert in the agent's report", async () => {
     }),
   });
   const report = within(await screen.findByRole("list", { name: "Activity" }));
+  expect(report.queryByRole("img", { hidden: true })).toBeNull();
+  await user.click(report.getByRole("button", { name: "Show details" }));
   expect(report.queryByRole("img", { hidden: true })).toBeNull();
   expect(report.getByRole("link", { name: "evidence" }).getAttribute("href")).toBe(
     "https://example.org/private.png",

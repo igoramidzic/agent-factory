@@ -12,7 +12,6 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
       task={task}
       step="implement"
       timing={{ stage: "implement", durations: { setup: 6000, implement: 16000 } }}
-      activity={{ agent: "author" }}
       loading={loading}
       cancelling={cancelling}
       onCancel={vi.fn()}
@@ -20,8 +19,9 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
   );
 }
 
-it("shows the running agent and keeps header cancellation only for pending questions", () => {
-  expect(render({})).toContain("Coding agent");
+it("shows the current step without a speaker label and keeps header cancellation only for pending questions", () => {
+  expect(render({})).toContain("Writing the change");
+  expect(render({})).not.toMatch(/Coding agent|Review agent/);
   for (const status of ["queued", "running", "awaiting_input"] as const) {
     const html = render({ status });
     expect(html.includes("Cancel task")).toBe(status === "awaiting_input");

@@ -378,7 +378,14 @@ interface AnsweredQuestion {
 export type TimelineItem = Base &
   (
     | { kind: "step"; step: string; detail: string | undefined }
-    | { kind: "message"; role: AgentRole | undefined; text: string; submitted?: boolean }
+    | {
+        kind: "message";
+        role: AgentRole | undefined;
+        text: string;
+        submitted?: boolean;
+        submission?: string;
+        unanswered?: string;
+      }
     | {
         kind: "tool";
         role: AgentRole | undefined;
@@ -702,9 +709,19 @@ export type ThreadEntry =
         | { kind: "work"; items: ThreadEntry[]; durationMs: number }
         | { kind: "setup"; items: SetupItem[]; step: string }
         | { kind: "tools"; tools: ToolItem[] }
-        | { kind: "agent"; role: AgentRole; detail: string | undefined }
+        | { kind: "agent" }
         | { kind: "verification"; checks: CheckResult[] }
       ));
+
+/** Keep brief updates intact. A report usually opens with the result, then lists details. */
+export function updatePreview(text: string): string | undefined {
+  const body = text.trim();
+  if (body.length <= 320 && body.split("\n").length <= 5) return;
+  const lead = body.split(/\n\s*\n|\n(?=\s*(?:[-*+] |\d+\. ))/, 1)[0]!;
+  if (lead.length <= 240) return lead;
+  const sentence = lead.match(/^.{1,239}[.!?](?=\s)/su);
+  return sentence?.[0] ?? lead;
+}
 
 /** Fold routine activity in the conversation only. Container logs keep the individual events. */
 export function threadEntries(items: readonly TimelineItem[]) {
@@ -764,10 +781,30 @@ export function threadEntries(items: readonly TimelineItem[]) {
       }
       continue;
     }
+    // The author's closing report and the submitted summary often describe the same pass.
+    // Keep the report's key so the arriving summary doesn't close an open disclosure.
+    if (
+      item.kind === "message" &&
+      item.submitted &&
+      last?.kind === "message" &&
+      last.role === "author" &&
+      !last.submitted
+    ) {
+      const duplicate = item.text.trim() === last.text.trim();
+      if (duplicate || updatePreview(last.text)) {
+        entries[entries.length - 1] = {
+          ...last,
+          submitted: true,
+          ...(!duplicate && { submission: item.text }),
+        };
+        agentStart = undefined;
+        continue;
+      }
+    }
     if (item.kind === "step") {
       const role = STEP_AGENT[item.step];
       agentStart = role ? entries.length : undefined;
-      if (role) entries.push({ ...base, kind: "agent", role, detail: item.detail });
+      if (role) entries.push({ ...base, kind: "agent" });
       else if (item.step === "verify") entries.push({ ...base, kind: "verification", checks: [] });
       else entries.push(item);
     } else if (item.kind === "tool") {

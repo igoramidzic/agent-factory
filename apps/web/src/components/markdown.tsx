@@ -47,7 +47,13 @@ const components: Components = {
   td: ({ node: _node, ...props }) => <td className="border px-2 py-1 align-top" {...props} />,
 };
 
-export function MarkdownPreview({ text }: { text: string }) {
+export function MarkdownPreview({
+  text,
+  multiline = false,
+}: {
+  text: string;
+  multiline?: boolean;
+}) {
   // GitLab excerpts can end in the middle of a hidden comment.
   const visible = text
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
@@ -56,7 +62,7 @@ export function MarkdownPreview({ text }: { text: string }) {
   if (!visible) return null;
 
   return (
-    <span className="min-w-0 truncate">
+    <span className={multiline ? "line-clamp-4 wrap-anywhere" : "min-w-0 truncate"}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         allowedElements={["strong", "em", "del", "code", "br"]}

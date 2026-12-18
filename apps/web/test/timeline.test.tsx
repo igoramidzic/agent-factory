@@ -34,13 +34,13 @@ it("groups guidance and answers on the requester's side, including shared tasks"
     { kind: "answer", text: "Yes", seq: 3, at },
   ] as const;
   const shared = renderToStaticMarkup(<Timeline items={[...items]} requester="Sam" />);
-  expect(shared).toMatch(/Sam.*Use <strong>CSV<\/strong>.*Coding agent.*Sam answered.*Yes/);
+  expect(shared).toMatch(/Sam.*Use <strong>CSV<\/strong>.*Done.*Sam answered.*Yes/);
   expect(shared).not.toContain("You");
   expect(shared.match(/ml-auto grid/g)).toHaveLength(2);
   expect(renderToStaticMarkup(<Timeline items={[...items]} />)).toContain("You answered");
 });
 
-it("shows the time above each new minute, sharing the heading for consecutive replies", () => {
+it("shows progress as plain text across minute and role changes", () => {
   const html = renderToStaticMarkup(
     <Timeline
       items={[
@@ -52,14 +52,11 @@ it("shows the time above each new minute, sharing the heading for consecutive re
       ]}
     />,
   );
-  expect(html.match(/<time /g)).toHaveLength(2);
-  expect(html.match(/Coding agent/g)).toHaveLength(1);
-  expect(html).toMatch(
-    /Coding agent.*<time .*First.*Second.*Review agent.*Third.*Review agent.*<time .*Fourth.*Checks passed/,
-  );
+  expect(html).toMatch(/First.*Second.*Third.*Fourth.*Checks passed/);
+  expect(html).not.toMatch(/Coding agent|Review agent|<time /);
 });
 
-it("starts a fresh agent heading after a requester reply, even in the same minute", () => {
+it("keeps the requester identified between plain updates", () => {
   const at = "2026-12-01T12:10:01Z";
   const html = renderToStaticMarkup(
     <Timeline
@@ -70,8 +67,8 @@ it("starts a fresh agent heading after a requester reply, even in the same minut
       ]}
     />,
   );
-  expect(html).toMatch(/Coding agent.*First.*You.*Proceed.*Coding agent.*Second/);
-  expect(html.match(/<time /g)).toHaveLength(2);
+  expect(html).toMatch(/First.*You.*Proceed.*Second/);
+  expect(html.match(/<time /g)).toHaveLength(1);
 });
 
 it("shows each question and the selected option together in the answer card", () => {
@@ -157,13 +154,14 @@ it("keeps the conversation readable as setup, author and review progress arrive"
   }
   expect(render(12)).toMatch(/aria-expanded="false".*shimmer.*Installing dependencies/);
   expect(render(12)).not.toMatch(/Sandbox ready|Running setup|Thinking/);
-  expect(render(19)).toMatch(/Workspace setup.*Coding agent.*shimmer.*Thinking/);
+  expect(render(19)).toMatch(/Workspace setup.*shimmer.*Thinking/);
+  expect(render(135)).not.toMatch(/Coding agent|Review agent/);
   expect(render(24)).toMatch(/shimmer.*Searching code/);
   expect(render(24)).not.toContain("Thinking");
   expect(render(53)).toMatch(/Searched code.*Every page shares.*shimmer.*Editing search-field.tsx/);
   expect(render(90)).toMatch(/Edited 2 files.*Escape now clears.*Thinking/);
   expect(render(95)).toMatch(/shimmer.*Running checks/);
-  expect(render(120)).toMatch(/2 checks passed.*Review agent.*shimmer.*Thinking/);
+  expect(render(120)).toMatch(/2 checks passed.*shimmer.*Thinking/);
   expect(render(123)).toMatch(/shimmer.*Checking changes/);
   expect(render(135)).toMatch(/Checked changes.*The change is small.*Thinking/);
   expect(render(147)).not.toMatch(/Thinking|shimmer/);
@@ -213,7 +211,7 @@ it("flags failed checks but not failed tools, without expanding or reviving inte
       ]}
     />,
   );
-  expect(html).toMatch(/1 check.*1 failed.*Review agent.*Ran tests.*Thinking/);
+  expect(html).toMatch(/1 check.*1 failed.*Ran tests.*Thinking/);
   // Agents recover from failed tool calls all the time, and how long each took is noise.
   expect(html.match(/failed</g)).toHaveLength(1);
   expect(html).not.toMatch(/>error<|>20ms<|0\.02s/);

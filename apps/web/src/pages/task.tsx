@@ -55,7 +55,8 @@ function TaskDetail({ id }: { id: string }) {
         seq: last.seq,
         at: last.at,
         role: "author",
-        text: [last.text, unanswered].filter(Boolean).join("\n\n"),
+        text: last.text ?? "",
+        unanswered,
       };
     }
     return history;
@@ -194,7 +195,6 @@ function TaskDetail({ id }: { id: string }) {
         task={data}
         step={step}
         timing={timing}
-        activity={feed.activity}
         items={items}
         loading={feed.loading}
         error={feed.error}

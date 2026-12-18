@@ -7,7 +7,7 @@ import { TaskTitle } from "@/components/task-title";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import type { Activity, StageTiming, TimelineItem } from "@/lib/activity";
+import type { StageTiming, TimelineItem } from "@/lib/activity";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
@@ -86,7 +86,6 @@ export function TaskView({
   task,
   step,
   timing,
-  activity,
   items,
   loading,
   error,
@@ -102,7 +101,6 @@ export function TaskView({
   task: TaskDto;
   step: string | undefined;
   timing: StageTiming;
-  activity: Pick<Activity, "agent">;
   items: TimelineItem[];
   loading: boolean;
   error: string | null;
@@ -157,7 +155,6 @@ export function TaskView({
         task={task}
         step={step}
         timing={timing}
-        activity={activity}
         loading={loading}
         cancelling={cancelling}
         onCancel={onCancel}

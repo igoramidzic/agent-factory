@@ -132,7 +132,6 @@ function Practice({ tour, step }: { tour: TaskTour; step: TourStep }) {
         task={task}
         step={activity.step}
         timing={stageTiming(task, events, now)}
-        activity={activity}
         items={items}
         loading={false}
         error={null}
