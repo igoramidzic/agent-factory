@@ -49,15 +49,9 @@ export function useSideBySide(): boolean {
   );
 }
 
-/**
- * The panel comes in by itself when a running task starts to change files, where
- * there is room for it. Once someone has opened or closed it, it is theirs: it
- * stays that way for this task until the tab is closed.
- */
-export function useChangesPanel(taskId: string, writing: boolean) {
-  const [chosen, setChosen] = useState(() => remembered(taskId));
-  const [arrived, setArrived] = useState(false);
-  if (writing && !arrived && window.matchMedia(SIDE_BY_SIDE).matches) setArrived(true);
+/** Remember manual choices for this task in the current tab. */
+export function useChangesPanel(taskId: string) {
+  const [chosen, setChosen] = useState<PanelState>(() => remembered(taskId) ?? "closed");
 
   const setPanel = useCallback(
     (next: PanelState) => {
@@ -70,5 +64,5 @@ export function useChangesPanel(taskId: string, writing: boolean) {
     },
     [taskId],
   );
-  return [chosen ?? (arrived ? "open" : "closed"), setPanel] as const;
+  return [chosen, setPanel] as const;
 }

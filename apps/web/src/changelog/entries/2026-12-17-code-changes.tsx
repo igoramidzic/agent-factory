@@ -52,7 +52,7 @@ export const entry: ChangelogNote = {
   title: "Watch the code change as it’s written",
   summary: "A panel slides in beside the task with every file the agent has changed.",
   points: [
-    "It opens when the agent starts writing code. Show or hide it with Changes in the progress bar.",
+    "Select Changes in the progress bar to show or hide the panel.",
     "When the task stops, the chat lists the files it edited. Select one to open its diff.",
     "Find a file in the explorer, or maximize the panel to read a longer diff.",
   ],

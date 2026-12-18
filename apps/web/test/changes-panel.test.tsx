@@ -69,7 +69,23 @@ function open(
 const panel = () => screen.findByRole("complementary", { name: "Changes" });
 const toggle = () => screen.findByRole("button", { name: /^Changes/ });
 
-it("slides in when the running task first changes a file, and follows later saves", async () => {
+it("remembers a manually opened panel only for that task", async () => {
+  const user = userEvent.setup();
+  const first = open(running, { events: [saved(1)] });
+  await user.click(await toggle());
+  await panel();
+  first.unmount();
+
+  const other = { ...running, id: "another-task" };
+  const second = open(other, { events: [{ ...saved(1), taskId: other.id }] });
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  second.unmount();
+
+  open(running, { events: [saved(1)] });
+  await panel();
+});
+
+it("waits for a click after the first edit and then follows later saves", async () => {
   let emit!: (event: EventDto) => void;
   const queue: Promise<EventDto>[] = [0, 1].map(() => undefined as unknown as Promise<EventDto>);
   const next = () => new Promise<EventDto>((resolve) => (emit = resolve));
@@ -92,6 +108,8 @@ it("slides in when the running task first changes a file, and follows later save
   expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
 
   emit(saved(1));
+  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await userEvent.setup().click(await toggle());
   const region = await panel();
   expect(await within(region).findByText("new src/a.ts")).toBeDefined();
   expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
@@ -103,6 +121,7 @@ it("slides in when the running task first changes a file, and follows later save
 it("stays closed once someone closes it, also after a reload", async () => {
   const user = userEvent.setup();
   const page = open(running, { events: [saved(1)] });
+  await user.click(await toggle());
   await user.click(within(await panel()).getByRole("button", { name: "Close changes" }));
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
   expect(document.activeElement).toBe(await toggle());
@@ -127,6 +146,7 @@ it.each([
 it("fills the window and comes back with Escape", async () => {
   const user = userEvent.setup();
   open(running, { events: [saved(1)] });
+  await user.click(await toggle());
   const region = within(await panel());
   const conversation = screen.getByText("Update docs", { selector: "p" }).closest("[inert]");
   expect(conversation).toBeNull();
@@ -215,6 +235,7 @@ it("ends a finished conversation with the files it edited, each opening its diff
 
 it("waits for the task to stop before listing its files", async () => {
   open(running, { events: [saved(1)] });
+  await userEvent.setup().click(await toggle());
   await within(await panel()).findByText("new src/a.ts");
   expect(screen.queryByRole("region", { name: /^Edited/ })).toBeNull();
 });

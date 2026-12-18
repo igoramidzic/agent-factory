@@ -83,9 +83,7 @@ function TaskDetail({ id }: { id: string }) {
 
   const live = task.data ? isActive(task.data) : false;
   const saved = feed.activity.changes;
-  const writing =
-    !feed.loading && task.data?.status === "running" && saved !== undefined && saved.files > 0;
-  const [panel, setPanel] = useChangesPanel(id, writing);
+  const [panel, setPanel] = useChangesPanel(id);
   // Every save says what it holds. Tasks from before that are asked once.
   const unknown = !feed.loading && saved === undefined;
   // Once it stops, the conversation ends with the files it changed.
