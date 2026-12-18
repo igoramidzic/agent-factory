@@ -138,10 +138,12 @@ it("reads review comments in full beside the list, then steps through and closes
   expect(await within(panel).findByText("everywhere")).toBeTruthy();
   expect(panel.textContent).toContain("src/export.ts:12");
   expect(panel.textContent).toContain("Should this be quoted?");
-  expect(panel.textContent).toContain("@sam3h ago");
+  // Each discussion says where it is and who said what, the replies under the comment.
+  expect(panel.textContent).toMatch(/src\/export\.ts:121 reply.*patcommented.*samreplied 3h ago/);
+  expect(panel.textContent).toContain("Unresolved threads2");
   expect(panel.textContent).not.toContain("review:1");
   expect(panel.textContent).toContain("Merge request 1 of 2");
-  expect(panel.textContent).toContain("Merge conflict. Conflicts with main");
+  expect(panel.textContent).toContain("Merge conflictConflicts with main");
   expect(panel.textContent).toContain("The rest comes back here when that task is done.");
   expect(within(panel).getByRole("link", { name: "Open team/ledger!42 on GitLab" })).toHaveProperty(
     "href",

@@ -1,5 +1,12 @@
 import { ApiError } from "@af/client/browser";
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  FileCodeIcon,
+  MessageSquareIcon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Markdown, MarkdownPreview, commentText } from "@/components/markdown";
@@ -32,44 +39,124 @@ export interface OpenSuggestion {
 /** Beside the task list: narrower than a task's changes, which hold code. */
 export const SUGGESTION_PANEL_WIDTH = "clamp(24rem, 42cqw, 40rem)";
 
+const HUES = 8;
+/** The same person gets the same colour every time, so a thread reads as a conversation. */
+function Avatar({ name }: { name: string }) {
+  let hash = 0;
+  for (const letter of name) hash = (hash * 31 + letter.charCodeAt(0)) % 997;
+  const hue = `var(--chart-${(hash % HUES) + 1})`;
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-6 shrink-0 place-items-center text-[0.6875rem] font-semibold uppercase"
+      style={{
+        color: hue,
+        backgroundColor: `color-mix(in oklab, ${hue} 16%, var(--card))`,
+        boxShadow: `inset 0 0 0 1px color-mix(in oklab, ${hue} 35%, transparent)`,
+      }}
+    >
+      {name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 1) || "?"}
+    </span>
+  );
+}
+
+/** One comment: who wrote it and when on its own line, then what they wrote. */
+function Note({
+  author,
+  createdAt,
+  now,
+  reply = false,
+  children,
+}: {
+  author: string;
+  createdAt?: string | undefined;
+  now: number;
+  reply?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className={cn("flex min-w-0 gap-2.5 px-3 py-3", reply && "bg-muted/40 pl-6")}>
+      <Avatar name={author} />
+      <div className="grid min-w-0 flex-1 gap-1.5">
+        <p className="flex min-h-6 min-w-0 items-center gap-2">
+          <span className="truncate font-semibold">{author}</span>
+          <span className="shrink-0 text-muted-foreground">
+            {reply ? "replied" : "commented"}
+            {createdAt && (
+              <>
+                {" "}
+                <time dateTime={createdAt}>{formatAge(createdAt, now)}</time>
+              </>
+            )}
+          </span>
+        </p>
+        <div className="min-w-0">{children}</div>
+      </div>
+    </li>
+  );
+}
+
+/** A discussion as GitLab shows one: where it is, the comment, and the replies under it. */
+function Thread({
+  path,
+  line,
+  count,
+  children,
+}: {
+  path: string | null;
+  line: number | null;
+  count: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="min-w-0 border border-input bg-card">
+      <p className="flex min-w-0 items-center gap-2 border-b border-input bg-muted px-3 py-1.5 text-muted-foreground">
+        {path ? (
+          <>
+            <FileCodeIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate font-mono text-[0.8125rem]" title={path}>
+              <span className="text-foreground">{path}</span>
+              {line !== null && `:${line}`}
+            </span>
+          </>
+        ) : (
+          <>
+            <MessageSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate text-foreground">On the merge request</span>
+          </>
+        )}
+        {count > 1 && (
+          <span className="ml-auto shrink-0">
+            {count - 1 === 1 ? "1 reply" : `${count - 1} replies`}
+          </span>
+        )}
+      </p>
+      <ol className="divide-y divide-border">{children}</ol>
+    </li>
+  );
+}
+
 /** Every unanswered discussion, whole. Until GitLab answers, the line the list already had. */
 function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
   const threads = useSuggestionThreads(suggestion);
   const now = useNow(60_000);
   if (threads.data)
     return threads.data.threads.length ? (
-      <ol className="grid min-w-0 gap-5">
+      <ol className="grid min-w-0 gap-3">
         {threads.data.threads.map((thread) => (
-          <li key={thread.id} className="grid min-w-0 gap-2">
-            <p
-              className="truncate font-mono text-[0.8125rem] text-muted-foreground"
-              title={thread.path ?? undefined}
-            >
-              {thread.path ? (
-                <>
-                  <span className="text-foreground">{thread.path}</span>
-                  {thread.line !== null && `:${thread.line}`}
-                </>
-              ) : (
-                <span className="font-sans">On the merge request</span>
-              )}
-            </p>
-            <ol className="grid min-w-0 gap-3 border-l-2 pl-3">
-              {thread.notes.map((note) => (
-                <li key={note.id} className="grid min-w-0 gap-1">
-                  <p className="flex min-w-0 items-baseline gap-2">
-                    <span className="truncate font-medium">@{note.author}</span>
-                    {note.createdAt && (
-                      <time dateTime={note.createdAt} className="shrink-0 text-muted-foreground">
-                        {formatAge(note.createdAt, now)}
-                      </time>
-                    )}
-                  </p>
-                  <Markdown text={commentText(note.body)} />
-                </li>
-              ))}
-            </ol>
-          </li>
+          <Thread key={thread.id} path={thread.path} line={thread.line} count={thread.notes.length}>
+            {thread.notes.map((note, at) => (
+              <Note
+                key={note.id}
+                author={note.author}
+                createdAt={note.createdAt}
+                now={now}
+                reply={at > 0}
+              >
+                <Markdown text={commentText(note.body)} />
+              </Note>
+            ))}
+          </Thread>
         ))}
       </ol>
     ) : (
@@ -79,10 +166,13 @@ function Threads({ suggestion }: { suggestion: CommentSuggestion }) {
   const changed = threads.error instanceof ApiError && threads.error.status === 409;
   return (
     <div className="grid min-w-0 gap-3">
-      <div className="grid min-w-0 gap-1 border-l-2 pl-3">
-        <span className="font-medium">@{suggestion.author}</span>
-        <MarkdownPreview text={suggestion.excerpt} className="wrap-anywhere" />
-      </div>
+      <ol className="grid min-w-0">
+        <Thread path={null} line={null} count={1}>
+          <Note author={suggestion.author} now={now}>
+            <MarkdownPreview text={suggestion.excerpt} className="wrap-anywhere" />
+          </Note>
+        </Thread>
+      </ol>
       {threads.error ? (
         <Alert variant="destructive" className="flex items-center justify-between gap-2">
           <AlertDescription>
@@ -270,34 +360,43 @@ export function SuggestionPanel({
           <h3 id="needs" className="font-medium">
             What it needs
           </h3>
-          <ol className="grid min-w-0 gap-1.5">
+          {/* Like the merge box on GitLab: one line for each thing in the way. */}
+          <ol className="min-w-0 divide-y divide-border border border-input bg-card">
             {shown.needs.map(({ suggestion }) => {
-              const { icon: Icon, color, label } = NEEDS[kindOf(suggestion)];
+              const kind = kindOf(suggestion);
+              const { icon: Icon, color, label } = NEEDS[kind];
               return (
-                <li key={kindOf(suggestion)} className="flex min-w-0 items-start gap-2">
-                  <Icon aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0", color)} />
-                  <span className="min-w-0 wrap-anywhere">
-                    <span className="font-medium">{label}.</span> {needSummary(suggestion)}
+                <li key={kind} className="flex min-w-0 items-start gap-2.5 px-3 py-2.5">
+                  <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", color)} />
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    <span className="font-semibold">{label}</span>
+                    <span className="text-muted-foreground wrap-anywhere">
+                      {needSummary(suggestion)}
+                    </span>
                   </span>
+                  {kind === "security" && report?.suggestion.url && (
+                    <a
+                      href={report.suggestion.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground hover:text-foreground hover:underline"
+                    >
+                      Open the failed check
+                      <ArrowUpRightIcon aria-hidden="true" className="size-3" />
+                    </a>
+                  )}
                 </li>
               );
             })}
           </ol>
-          {report?.suggestion.url && (
-            <a
-              href={report.suggestion.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-0.5 justify-self-start text-muted-foreground hover:text-foreground hover:underline"
-            >
-              Open the failed check <ArrowUpRightIcon aria-hidden="true" className="size-3" />
-            </a>
-          )}
         </section>
         {comment && (
           <section aria-labelledby="comments" className="grid min-w-0 gap-3">
-            <h3 id="comments" className="font-medium">
-              Comments
+            <h3 id="comments" className="flex items-baseline gap-2 font-medium">
+              Unresolved threads
+              <span className="font-normal text-muted-foreground tabular-nums">
+                {comment.count}
+              </span>
             </h3>
             <Threads key={comment.noteId} suggestion={comment} />
           </section>
