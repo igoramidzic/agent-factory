@@ -32,8 +32,8 @@ export function useAllTasks(scope: "mine" | "others") {
 }
 
 /** The composer and notifications share the list's first page. */
-export function useRecentTasks() {
-  const first = useAllTasks("mine").data?.pages[0];
+export function useRecentTasks(scope: "mine" | "others" = "mine") {
+  const first = useAllTasks(scope).data?.pages[0];
   return useMemo(() => first && [...first.tasks, ...(first.olderActive ?? [])], [first]);
 }
 

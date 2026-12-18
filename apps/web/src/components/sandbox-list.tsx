@@ -62,7 +62,7 @@ export function SandboxList({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="pl-4">Container</TableHead>
+            <TableHead className="pl-4">Box</TableHead>
             <TableHead>Task</TableHead>
             <TableHead className="hidden md:table-cell">Image</TableHead>
             <TableHead className="hidden text-right sm:table-cell">CPU</TableHead>
@@ -117,7 +117,7 @@ export function SandboxList({
                     variant="outline"
                     size="xs"
                     className="relative z-10"
-                    aria-label="Kill container"
+                    aria-label="Kill box"
                     disabled={
                       sandbox.task?.mine === false ||
                       (kill.isPending && kill.variables === sandbox.id)
@@ -136,7 +136,7 @@ export function SandboxList({
       <Dialog open={target !== null} onOpenChange={(open) => !open && setTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Kill this container?</DialogTitle>
+            <DialogTitle>Kill this box?</DialogTitle>
             <DialogDescription>
               {running
                 ? `"${target.task?.title}" is still running in it and will be cancelled. Work it has not published is lost; send the task a message afterwards to start it again.`

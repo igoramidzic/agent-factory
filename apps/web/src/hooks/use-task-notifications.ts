@@ -15,7 +15,7 @@ import {
 } from "@/lib/notify";
 
 /** The title the page was served with, before any count was put in front. */
-const BASE_TITLE = typeof document === "undefined" ? "Agent Factory" : document.title;
+const BASE_TITLE = typeof document === "undefined" ? "Boxes" : document.title;
 
 function showToast(alert: TaskAlert, open: () => void) {
   const options = {

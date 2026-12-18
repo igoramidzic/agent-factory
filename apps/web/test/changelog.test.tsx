@@ -41,7 +41,7 @@ function setup({ route = "/tasks", newcomer = false } = {}) {
   return { user: userEvent.setup(), onAction };
 }
 
-const preview = () => screen.queryByRole("region", { name: "New in Agent Factory" });
+const preview = () => screen.queryByRole("region", { name: "New in Boxes" });
 const panel = () => screen.findByRole("region", { name: "What’s new" });
 
 it.each(CHANGELOG)("$id is fit to publish", async ({ id, date, title, summary, points, Demo }) => {

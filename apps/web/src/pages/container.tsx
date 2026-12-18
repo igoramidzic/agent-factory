@@ -43,7 +43,7 @@ const STATE: Record<RunnerDto["state"], string> = {
 const back = (
   <Button variant="ghost" size="sm" asChild className="-ml-2 w-fit">
     <Link to="/containers">
-      <ArrowLeftIcon data-icon="inline-start" /> Containers
+      <ArrowLeftIcon data-icon="inline-start" /> Boxes
     </Link>
   </Button>
 );
@@ -61,7 +61,7 @@ export function SandboxPage() {
         {back}
         <Alert>
           <AlertDescription>
-            {query.error ? errorMessage(query.error) : "This container is no longer available."}
+            {query.error ? errorMessage(query.error) : "This box is no longer available."}
           </AlertDescription>
         </Alert>
       </Page>
@@ -72,7 +72,7 @@ export function SandboxPage() {
     <Page className="grid-cols-1">
       {back}
       <PageHeader
-        title="Container details"
+        title="Box details"
         description={
           <span className="capitalize">
             {sandbox.status} · {query.data?.runtime}
@@ -172,9 +172,7 @@ export function ContainerPage() {
         {back}
         <PageHeader title={<span className="font-mono">{id}</span>} />
         <Alert variant={gone ? "default" : "destructive"}>
-          <AlertDescription>
-            {gone ? "No such container." : errorMessage(query.error)}
-          </AlertDescription>
+          <AlertDescription>{gone ? "No such box." : errorMessage(query.error)}</AlertDescription>
         </Alert>
       </Page>
     );
@@ -217,7 +215,7 @@ function Detail({ data }: { data: RunnerDetailResponse }) {
     <Page>
       {back}
       <PageHeader
-        title="Container details"
+        title="Box details"
         description={
           <>
             <span className="block font-mono break-all select-all">{runner.id}</span>
@@ -244,7 +242,7 @@ function Detail({ data }: { data: RunnerDetailResponse }) {
             {logsUrl && (
               <Button variant="outline" size="sm" asChild>
                 <a href={logsUrl} target="_blank" rel="noreferrer">
-                  Container logs <ExternalLinkIcon data-icon="inline-end" />
+                  Box logs <ExternalLinkIcon data-icon="inline-end" />
                 </a>
               </Button>
             )}

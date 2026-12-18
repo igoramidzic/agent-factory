@@ -36,7 +36,7 @@ const CONTENT = [
     id: "request",
     page: "list",
     target: "composer",
-    title: "Welcome to Agent Factory",
+    title: "Welcome to Boxes",
     body: "Let’s send a practice request together. Click the box, or press any key in it, to write one.",
     manual: true,
     bare: true,
@@ -84,7 +84,7 @@ const CONTENT = [
     align: "end",
     live: true,
     title: "First, a clean machine",
-    body: "Every task gets its own container. We start it, clone your repository and install the project’s dependencies. It’s removed when the work ends.",
+    body: "Each task runs in its own isolated workspace, called a box. We start it, clone your repository and install the project’s dependencies. It’s removed when the work ends.",
   },
   {
     id: "code",
@@ -137,7 +137,7 @@ const CONTENT = [
     target: "tasks",
     side: "top",
     title: "Your tasks stay here",
-    body: "Run several at once and open any of them to catch up or ask for a follow-up. Containers, at the top, shows the machines they run on.",
+    body: "Run several at once and open any of them to catch up or ask for a follow-up. Open the box dropdown on a task to see where it ran.",
   },
   {
     id: "gitlab",

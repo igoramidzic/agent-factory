@@ -24,7 +24,7 @@ function Palette(props: Omit<ComponentProps<typeof CommandPalette>, "open" | "on
   return <CommandPalette open={open} onOpenChange={setOpen} {...props} />;
 }
 
-function setup(route = "/tasks", signOut: null | (() => void) = null) {
+function setup(route = "/tasks", signOut: null | (() => void) = null, jiraDemo = false) {
   const onTour = vi.fn();
   const onConnect = vi.fn();
   const onChangelog = vi.fn();
@@ -37,7 +37,7 @@ function setup(route = "/tasks", signOut: null | (() => void) = null) {
     {
       path: "*",
       route,
-      session: { signOut },
+      session: { signOut, jiraDemo },
       client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
     },
   );
@@ -52,8 +52,9 @@ it.each(["/tasks", "/tasks/123", "/containers"])(
     await user.click(draft);
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("dialog", { name: "Command palette" });
-    expect(screen.getByRole("option", { name: "Go to tasks" })).toBeDefined();
-    expect(screen.getByRole("option", { name: "Go to containers" })).toBeDefined();
+    expect(screen.getByRole("option", { name: "Go to your tasks" })).toBeDefined();
+    expect(screen.queryByRole("option", { name: "Go to Jira" })).toBeNull();
+    expect(screen.getByRole("option", { name: "Go to boxes" })).toBeDefined();
     expect(screen.getByRole("option", { name: /Change theme/ })).toBeDefined();
     expect(screen.queryByRole("option", { name: "Log out" })).toBeNull();
     await user.keyboard("{Escape}");
@@ -141,3 +142,14 @@ it.each(["what's new", "changelog", "release notes"])(
     expect(onChangelog).toHaveBeenCalledOnce();
   },
 );
+
+it.each([
+  ["containers", "Go to boxes", "/containers"],
+  ["jira", "Go to Jira", "/jira"],
+])("finds %s from the palette", async (term, label, path) => {
+  const { user } = setup("/tasks", null, true);
+  await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
+  await user.keyboard(term);
+  await user.click(await screen.findByRole("option", { name: label }));
+  await screen.findByText(path);
+});

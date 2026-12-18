@@ -167,7 +167,7 @@ export function SignIn({
       <div className="grid w-full max-w-xs gap-6">
         <div className="grid justify-items-center gap-4 text-center">
           <BrandMark className="size-9" />
-          <h1 className="text-xl font-semibold tracking-tight">Agent Factory</h1>
+          <h1 className="text-xl font-semibold tracking-tight">Boxes</h1>
         </div>
 
         {notice && !error && (

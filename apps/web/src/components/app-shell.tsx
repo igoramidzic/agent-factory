@@ -1,17 +1,16 @@
 import {
-  Columns3Icon,
+  UsersIcon,
   CompassIcon,
-  ContainerIcon,
   ListIcon,
   PackageOpenIcon,
   PaletteIcon,
   PlugIcon,
   LogOutIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useRef, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router";
+import { Link, Outlet, useNavigate, useMatch, useSearchParams } from "react-router";
+import { useRecentTasks } from "@/hooks/use-tasks";
 import { useHomeRepoLabel } from "@/hooks/use-repo-label";
 import { RepoLabelContext } from "@/lib/repo-label";
 import type { ChangelogTarget } from "@/changelog";
@@ -46,22 +45,35 @@ import { useSession } from "@/lib/session";
 import { isTheme, THEME_LABELS, THEME_OPTIONS } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: LucideIcon;
-}
-
-const TASKS: NavItem = { to: "/tasks", label: "Tasks", icon: ListIcon };
-const CONTAINERS: NavItem = { to: "/containers", label: "Containers", icon: ContainerIcon };
-
 /** Raised and underlined for the current page; muted for the rest. */
 const navLinkClass = (active: boolean) =>
   cn(
+    "max-sm:px-1.5",
     active
       ? "border-foreground/15 bg-muted text-foreground shadow-[inset_0_-2px_0_var(--foreground)] dark:border-foreground/20 dark:bg-foreground/15"
       : "text-muted-foreground",
   );
+
+function TeamLink({ active }: { active: boolean }) {
+  const tasks = useRecentTasks("others");
+  if (!tasks?.length && !active) return null;
+  const working = tasks?.filter((task) => task.status === "running").length ?? 0;
+  return (
+    <Button asChild variant="ghost" size="sm" className={navLinkClass(active)}>
+      <Link
+        to="/tasks?tasks=team"
+        aria-label={working ? `Team tasks, ${working} working` : "Team tasks"}
+        aria-current={active ? "page" : undefined}
+      >
+        <UsersIcon className="hidden sm:block" />
+        <span>
+          Team<span className="max-sm:hidden"> tasks</span>
+        </span>
+        {working > 0 && <span className="max-md:sr-only">· {working} working</span>}
+      </Link>
+    </Button>
+  );
+}
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -163,13 +175,16 @@ export function AppShell() {
 function Shell() {
   const [connectTrigger, setConnectTrigger] = useState<HTMLElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const { jiraDemo } = useSession();
+  const { seesAllTasks } = useSession();
+  const [params] = useSearchParams();
+  const onBoard = !!useMatch("/tasks") && !params.get("q")?.trim();
+  const team = seesAllTasks && params.get("tasks") === "team";
   const tour = useTaskTour();
   const changelog = useChangelog();
   const navigate = useNavigate();
   const { needsYou, hasUnread } = useTaskNotifications();
   const tasksLabel = [
-    TASKS.label,
+    "Your tasks",
     hasUnread && "unread updates",
     needsYou > 0 && `${needsYou} need${needsYou === 1 ? "s" : ""} you`,
   ]
@@ -195,40 +210,28 @@ function Shell() {
         className="flex min-h-svh w-full min-w-0 flex-col bg-background [--header-height:calc(3rem+env(safe-area-inset-top))]"
       >
         <header className="sticky top-0 z-20 h-(--header-height) shrink-0 border-b bg-background pt-[env(safe-area-inset-top)] pr-(--scrollbar)">
-          <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-4 sm:gap-2 md:px-6">
-            <Link
-              to="/tasks"
-              aria-label="Agent Factory"
-              className="mr-1 flex shrink-0 items-center"
-            >
+          <div className="mx-auto flex h-full w-full max-w-5xl items-center gap-1 px-2 sm:gap-2 sm:px-4 md:px-6">
+            <Link to="/tasks" aria-label="Boxes" className="mr-1 flex shrink-0 items-center">
               <BrandMark />
             </Link>
             <nav aria-label="Main" className={cn("flex items-center gap-1", chrome)}>
-              {[
-                TASKS,
-                CONTAINERS,
-                ...(jiraDemo ? [{ label: "Jira", to: "/jira", icon: Columns3Icon }] : []),
-              ].map(({ to, label, icon: Icon }) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  data-tour={`nav${to}`}
-                  aria-label={to === TASKS.to ? tasksLabel : label}
+              <Button asChild variant="ghost" size="sm" className={navLinkClass(onBoard && !team)}>
+                <Link
+                  to="/tasks"
+                  data-tour="nav/tasks"
+                  aria-label={tasksLabel}
+                  aria-current={onBoard && !team ? "page" : undefined}
                 >
-                  {({ isActive }) => (
-                    <Button asChild variant="ghost" size="sm" className={navLinkClass(isActive)}>
-                      <span>
-                        <Icon data-icon="inline-start" />
-                        <span className="hidden sm:inline">{label}</span>
-                        {to === TASKS.to && hasUnread && (
-                          <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
-                        )}
-                        {to === TASKS.to && <NeedsYouCount count={needsYou} />}
-                      </span>
-                    </Button>
+                  <ListIcon className="hidden sm:block" />
+                  <span className="max-[360px]:hidden">Your tasks</span>
+                  <span className="min-[360px]:hidden">Yours</span>
+                  {hasUnread && (
+                    <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
                   )}
-                </NavLink>
-              ))}
+                  <NeedsYouCount count={needsYou} />
+                </Link>
+              </Button>
+              {seesAllTasks && !tour.step && <TeamLink active={onBoard && team} />}
             </nav>
             <div className={cn("ml-auto flex min-w-0 items-center gap-1 sm:gap-2", chrome)}>
               <CommandPalette

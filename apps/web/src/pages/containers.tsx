@@ -1,5 +1,5 @@
 import type { RunnerDto, RunnersResponse } from "@af/core/api-contract";
-import { ContainerIcon } from "lucide-react";
+import { BoxIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { Page, PageHeader } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
@@ -27,7 +27,7 @@ export function ContainersPage() {
   if (runnersUnavailable(runners.error)) return <Sandboxes />;
   return (
     <Page>
-      <PageHeader title="Containers" />
+      <PageHeader title="Boxes" />
       <Alert variant="destructive">
         <AlertDescription>{errorMessage(runners.error)}</AlertDescription>
       </Alert>
@@ -41,8 +41,8 @@ function Runners({ data, error }: { data: RunnersResponse; error: Error | null }
   return (
     <Page>
       <PageHeader
-        title="Containers"
-        description={`Up to ${data.max} tasks can run at once. Idle containers are available for follow-ups.`}
+        title="Boxes"
+        description={`Up to ${data.max} tasks can run at once. Idle boxes are available for follow-ups.`}
       />
       {error && (
         <Alert variant="destructive">
@@ -62,10 +62,10 @@ function Runners({ data, error }: { data: RunnersResponse; error: Error | null }
             <Empty className="border py-10">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
-                  <ContainerIcon />
+                  <BoxIcon />
                 </EmptyMedia>
-                <EmptyTitle>No containers running</EmptyTitle>
-                <EmptyDescription>A container starts when a task needs it.</EmptyDescription>
+                <EmptyTitle>No boxes running</EmptyTitle>
+                <EmptyDescription>A box starts when a task needs it.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           </CardContent>
@@ -134,16 +134,16 @@ function Sandboxes() {
   const query = useSandboxes();
   const now = useNow();
   const sandboxes = query.data?.sandboxes ?? [];
-  const runtime = query.data?.runtime ?? "the container runtime";
+  const runtime = query.data?.runtime ?? "the local runtime";
 
   if (query.isPending) return null;
   return (
     <Page>
       <PageHeader
-        title="Containers"
+        title="Boxes"
         description={
           query.data
-            ? `${sandboxes.length} ${sandboxes.length === 1 ? "sandbox" : "sandboxes"} in ${runtime} on this machine. Each task works in one of its own.`
+            ? `${sandboxes.length} ${sandboxes.length === 1 ? "box" : "boxes"} in ${runtime} on this machine. Each task works in one of its own.`
             : undefined
         }
       />
@@ -161,12 +161,11 @@ function Sandboxes() {
               <Empty className="border py-10">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
-                    <ContainerIcon />
+                    <BoxIcon />
                   </EmptyMedia>
-                  <EmptyTitle>No containers here</EmptyTitle>
+                  <EmptyTitle>No boxes here</EmptyTitle>
                   <EmptyDescription>
-                    This factory&apos;s sandboxes are not containers on the API&apos;s machine, so
-                    there is nothing to list. Each task&apos;s page shows what its sandbox is doing.
+                    Boxes run elsewhere in this setup. Open a task to see its activity.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -176,9 +175,9 @@ function Sandboxes() {
               <Empty className="border py-10">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
-                    <ContainerIcon />
+                    <BoxIcon />
                   </EmptyMedia>
-                  <EmptyTitle>No containers</EmptyTitle>
+                  <EmptyTitle>No boxes</EmptyTitle>
                   <EmptyDescription>
                     One is started for a task when an agent begins work, and removed when it stops.
                   </EmptyDescription>

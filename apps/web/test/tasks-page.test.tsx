@@ -16,6 +16,7 @@ import { TasksPage } from "../src/pages/tasks";
 const session = {
   user: { id: "me", displayName: "Pat", email: "pat@example.com", onboardingCompleted: true },
   seesAllTasks: true,
+  jiraDemo: true,
   client: { startSuggestion: vi.fn(), setSuggestionDismissed: vi.fn() },
 };
 
@@ -172,7 +173,7 @@ it("opens the tour on the composer alone and adds the rest of the page as it goe
 
   expect(render("/tasks?q=team")).toContain("Team task");
   remember(key, "done");
-  expect(render()).toMatch(/Whose tasks.*My task.*Automatic MR task settings.*Merge conflict/);
+  expect(render()).toMatch(/tasks=team.*My task.*Automatic MR task settings.*Merge conflict/);
   expect(render("/tasks?tasks=team")).toContain("Team task");
   expect(render()).not.toMatch(/Clear the search field with Escape|Improve keyboard navigation/);
 });
@@ -225,9 +226,10 @@ it("lets the account remember completion when storage is blocked", () => {
   expect(render()).toContain("invisible opacity-0");
 });
 
-it("shows Containers immediately without probing either container endpoint or flashing placeholders", () => {
+it("keeps debugging and Jira out of the header without probing box endpoints", () => {
   const html = render();
-  expect(html).toContain('href="/containers"');
+  expect(html).not.toMatch(/href="\/(containers|jira)"/);
+  expect(html).toContain('aria-label="Your tasks"');
   expect(html).toContain("Describe a task");
   expect(html).not.toMatch(
     /Loading tasks|skeleton|Everyone else|>Mine<|Nothing to pick up|Filter tasks|tablist/,
@@ -242,22 +244,22 @@ it("shows your tasks or the team's, most pressing first, and ignores retired sta
   expect(html).toMatch(
     /animate-reveal.*aria-labelledby="working".*Waiting work.*aria-labelledby="earlier".*Finished work/,
   );
-  expect(html).not.toMatch(/tablist|Whose tasks|skeleton|>Mine</);
+  expect(html).not.toMatch(/tablist|tasks=team|skeleton|>Mine</);
 
   seedTasks("others", [{ ...task("Team work", "failed"), mine: false }]);
   // Yours stay in front. The team's are one press away, and a search looks through both.
   const mine = render();
   expect(mine).toMatch(
-    /aria-label="Whose tasks".*aria-pressed="true"[^>]*>Your tasks.*Team.*Waiting work/,
+    /aria-label="Your tasks" aria-current="page".*href="\/tasks\?tasks=team".*Waiting work/,
   );
   expect(mine).not.toContain("Team work");
   const team = render("/tasks?tasks=team");
   expect(team).toMatch(/aria-labelledby="team-finished".*Team work/);
   expect(team).not.toMatch(/Waiting work|Suggested from/);
-  expect(render("/tasks?q=finished")).not.toMatch(/Whose tasks|Team work|Waiting work/);
+  expect(render("/tasks?q=finished")).not.toMatch(/aria-current="page"|Team work|Waiting work/);
   expect(render("/tasks?q=work")).toMatch(/Results for “work”.*Waiting work.*Team work/);
   session.seesAllTasks = false;
-  expect(render("/tasks?tasks=team")).not.toMatch(/Team work|Whose tasks/);
+  expect(render("/tasks?tasks=team")).not.toMatch(/Team work|tasks=team/);
 });
 
 it("asks for answers first, then shows work under way, new results and the log", () => {
@@ -284,7 +286,7 @@ it("asks for answers first, then shows work under way, new results and the log",
   expect(html).toMatch(/id="earlier".*Stopped/);
   // Rows carry one line of a question or an error. The rest is on the task.
   expect(html).not.toMatch(/- A|Setup failed\s+more|Team asked/);
-  expect(html).toMatch(/Team · |>Team</);
+  expect(html).toMatch(/tasks=team/);
 
   // The team's are to look at: nothing to answer, and no news of their own.
   const team = render("/tasks?tasks=team");
@@ -308,7 +310,7 @@ it("omits an empty team switch but keeps the suggestions heading", () => {
   query.setQueryData(suggestionKey, { suggestions: [] });
   const html = render();
   expect(html).toContain("No tasks yet");
-  expect(html).not.toContain("Whose tasks");
+  expect(html).not.toContain("tasks=team");
   expect(html).toMatch(/Suggested from your merge requests.*Nothing to fix on your open merge/);
 });
 
@@ -579,9 +581,9 @@ it("reveals local containers after a runner 404 and reports real failures withou
   await fail("sandboxes", 503);
   const error = render("/containers");
   expect(error).toContain("Service unavailable");
-  expect(error).not.toContain("No containers");
+  expect(error).not.toContain("No boxes");
   query.setQueryData(["sandboxes"], { runtime: "podman", sandboxes: [] });
-  expect(render("/containers")).toMatch(/animate-reveal.*0 sandboxes in podman.*No containers/);
+  expect(render("/containers")).toMatch(/animate-reveal.*0 boxes in podman.*No boxes/);
 });
 
 it("offers automatic tasks in a dialog even with no current suggestions", () => {

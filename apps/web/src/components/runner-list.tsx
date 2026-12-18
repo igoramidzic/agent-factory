@@ -159,7 +159,7 @@ function Work({ runner }: { runner: RunnerDto }) {
       <TaskLink task={runner.task} />
       {!runner.task.mine && muted(runner.task.requester?.displayName ?? "Someone else")}
       {runner.state === "starting" ? (
-        muted("Waiting for the container to start")
+        muted("Waiting for the box to start")
       ) : runner.task.status === "running" ? (
         <Doing task={runner.task} />
       ) : (
@@ -186,7 +186,7 @@ export function RunnerTable({ runners, now }: { runners: readonly RunnerDto[]; n
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="pl-4">Container</TableHead>
+            <TableHead className="pl-4">Box</TableHead>
             <TableHead>Doing</TableHead>
             <TableHead className="hidden sm:table-cell">CPU</TableHead>
             <TableHead className="hidden sm:table-cell">Memory</TableHead>
@@ -307,7 +307,7 @@ export function EndedRunners({
                     title={runner.id}
                     className="hover:text-foreground hover:underline after:absolute after:inset-0"
                   >
-                    Container details
+                    Box details
                   </Link>
                 </span>
               </div>

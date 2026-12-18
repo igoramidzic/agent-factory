@@ -1,5 +1,4 @@
 import type { TaskDto } from "@af/core/api-contract";
-import { UsersIcon } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router";
 import { Page } from "@/components/layout/page";
@@ -198,43 +197,6 @@ function SearchResults({ search, team }: { search: string; team: boolean }) {
   );
 }
 
-/** Whose tasks the screen shows. Only where there is a team to look at, and it has any. */
-function ScopeSwitch({ scope }: { scope: Scope }) {
-  const [, setParams] = useSearchParams();
-  const { tasks } = useTaskList("others");
-  if (!tasks.length) return null;
-  const working = tasks.filter((task) => task.status === "running").length;
-  const options = [
-    { scope: "mine", label: "Your tasks" },
-    { scope: "others", label: working ? `Team · ${working} working` : "Team" },
-  ] as const;
-  return (
-    <div role="group" aria-label="Whose tasks" className="flex items-center gap-5 border-b">
-      {options.map((option) => (
-        <button
-          key={option.scope}
-          type="button"
-          aria-pressed={option.scope === scope}
-          className="-mb-px inline-flex cursor-pointer items-center gap-2 border-b-2 border-transparent pb-2 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-pressed:border-foreground aria-pressed:text-foreground"
-          onClick={() =>
-            setParams(
-              (params) => {
-                if (option.scope === "others") params.set("tasks", "team");
-                else params.delete("tasks");
-                return params;
-              },
-              { replace: true },
-            )
-          }
-        >
-          {option.scope === "others" && <UsersIcon aria-hidden="true" className="size-4" />}
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /** Everything under the composer, once the tour is out of the way. */
 function Board({
   search,
@@ -258,7 +220,6 @@ function Board({
   const scope: Scope = seesAllTasks && params.get("tasks") === "team" ? "others" : "mine";
   return (
     <div ref={root} className="grid min-w-0 animate-reveal gap-6 motion-reduce:animate-none">
-      {seesAllTasks && !searching && <ScopeSwitch scope={scope} />}
       {searching ? (
         <SearchResults search={search} team={seesAllTasks} />
       ) : scope === "others" ? (
@@ -322,7 +283,7 @@ export function TasksPage() {
   // A tour that ends here leaves just the composer, until the person comes back or reloads.
   const [toured, setToured] = useState(touring);
   if (touring && !toured) setToured(true);
-  if (!touring && toured && search) setToured(false);
+  if (!touring && toured && (search || params.get("tasks") === "team")) setToured(false);
   // The open merge request is in the address, so Back and Forward step through them.
   const [, setParams] = useSearchParams();
   const key = params.get("mr") ?? undefined;

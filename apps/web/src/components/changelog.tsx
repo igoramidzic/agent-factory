@@ -99,7 +99,7 @@ function Preview({ changelog }: { changelog: Changelog }) {
 
   return (
     <section
-      aria-label="New in Agent Factory"
+      aria-label="New in Boxes"
       className={cn(
         // A panel open beside the page has the corner: this steps out until it closes.
         "fixed right-5 bottom-[calc(1.25rem+env(safe-area-inset-bottom))] z-20 w-[min(22rem,calc(100vw-2.5rem))] origin-bottom-right transition-[opacity,scale] duration-200 in-data-[side-panel]:pointer-events-none in-data-[side-panel]:scale-75 in-data-[side-panel]:opacity-0! motion-reduce:transition-none border border-foreground/30 bg-popover text-xs text-popover-foreground shadow-[0_12px_40px_-8px_rgb(0_0_0/0.35)] dark:shadow-black/70",

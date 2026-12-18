@@ -57,7 +57,7 @@ function Drawing({ step }: { step: StepId }) {
         className="relative mt-1 flex flex-wrap gap-1.5 border border-dashed border-foreground/40 px-3 pt-4 pb-3 text-[0.75rem] font-medium"
       >
         <span className="absolute -top-2 left-2 bg-popover px-1 font-mono text-[0.6875rem] font-normal text-muted-foreground">
-          container
+          box
         </span>
         <Part icon={GitBranchIcon} label="Your code" delay={2800} />
         <Part icon={PackageIcon} label="Dependencies" delay={4400} />

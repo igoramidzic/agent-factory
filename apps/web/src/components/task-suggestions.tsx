@@ -342,7 +342,7 @@ function AutomaticTasks({ query, change }: ReturnType<typeof useSuggestionAutoma
           variant="ghost"
           size="sm"
           className="text-muted-foreground hover:text-foreground"
-          title="Let Agent Factory start these tasks by itself"
+          title="Let Boxes start these tasks by itself"
           aria-label="Automatic MR task settings"
         >
           <Settings2Icon />

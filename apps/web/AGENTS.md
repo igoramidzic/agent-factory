@@ -9,9 +9,9 @@
 
 ## Changelog
 
-The app shows its own changelog: a preview in the corner the first time someone opens it after an update, and a window behind it (also in the command palette as "What's new"). Add a changelog entry in the same commit for new user-facing capabilities, substantial workflow changes, and notable fixes for bugs users are likely to have encountered. This includes changes outside `apps/web`, such as a new agent capability.
+The app shows a changelog preview in the corner after an update. The full changelog is also available from the command palette under "What's new". Reserve entries for major user-facing features and significant bug fixes across all packages. Add the entry in the same commit only when users gain a substantial new capability or a fix resolves a problem that materially affected their work. When in doubt, leave it out.
 
-Skip small UI tweaks that preserve an existing capability, even when the interaction changes slightly. For example, moving Cancel task into the message box as a Stop button needs no announcement. Leave these tweaks out of existing entries too. Skip refactors, tests, docs, builds and deployment changes.
+Skip wording and branding changes, navigation rearrangements, moving existing actions into menus or the command palette, and other small UI changes. Renaming containers to boxes and moving task tabs into the header are examples to skip. Leave these changes out of existing entries too. Skip minor fixes, refactors, tests, docs, builds and deployment changes.
 
 - Add one file, `src/changelog/entries/YYYY-MM-DD-short-name.tsx`, exporting `entry: ChangelogNote`. The folder is read at build time, so there is no list to update. Use today's date. Never rename a published file: browsers remember the name as seen.
 - Set `sequence` to 1 for the day's first release, then one higher than the largest number for that date across all kinds. The newest update appears first. Keep the original sequence when editing a published entry.

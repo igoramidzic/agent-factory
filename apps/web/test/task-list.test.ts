@@ -67,9 +67,9 @@ describe("task list", () => {
   it("distinguishes startup from waiting for capacity", () => {
     const pending = task("a", "queued");
     expect(isStarting(pending, "container")).toBe(true);
-    expect(nowDoing(pending, "container")).toBe("Starting a container");
+    expect(nowDoing(pending, "container")).toBe("Starting a box");
     expect(isStarting(pending, undefined)).toBe(false);
-    expect(nowDoing(pending, undefined)).toBe("Waiting for a free container");
+    expect(nowDoing(pending, undefined)).toBe("Waiting for a free box");
   });
 });
 

@@ -5,7 +5,8 @@ import {
   ArrowUpIcon,
   ChevronRightIcon,
   CompassIcon,
-  ContainerIcon,
+  BoxIcon,
+  Columns3Icon,
   CornerDownLeftIcon,
   ListIcon,
   PackageOpenIcon,
@@ -91,7 +92,7 @@ interface ActionsProps {
 }
 
 function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: ActionsProps) {
-  const { signOut } = useSession();
+  const { signOut, jiraDemo } = useSession();
   const navigate = useNavigate();
   const onList = useMatch("/tasks");
   const [params] = useSearchParams();
@@ -112,8 +113,19 @@ function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: Ac
   // Use literal matches here. Fuzzy matches on task text can surface unrelated
   // commands (including Log out) as the default for Enter.
   const actions = [
-    { label: "Go to tasks", icon: ListIcon, run: () => go("/tasks") },
-    { label: "Go to containers", icon: ContainerIcon, run: () => go("/containers") },
+    {
+      label: "Go to your tasks",
+      keywords: ["go to tasks"],
+      icon: ListIcon,
+      run: () => go("/tasks"),
+    },
+    {
+      label: "Go to boxes",
+      keywords: ["go to containers", "debug", "sandboxes"],
+      icon: BoxIcon,
+      run: () => go("/containers"),
+    },
+    ...(jiraDemo ? [{ label: "Go to Jira", icon: Columns3Icon, run: () => go("/jira") }] : []),
     {
       label: "Change theme",
       icon: PaletteIcon,
@@ -276,11 +288,11 @@ export function CommandPalette({
           aria-label="Search tasks and commands"
           aria-keyshortcuts="Meta+K Control+K"
           disabled={disabled}
-          className="min-w-0 shrink cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground sm:w-60"
+          className="min-w-8 shrink cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground sm:w-60"
         >
           <SearchIcon />
           <span className={cn("truncate", !search && "hidden sm:block")}>{search || "Search"}</span>
-          <Kbd className={cn("ml-auto h-4.5 shrink-0 text-[0.6875rem]", search && "max-sm:hidden")}>
+          <Kbd className="ml-auto h-4.5 shrink-0 text-[0.6875rem] max-sm:hidden">
             {mac ? "⌘ K" : "Ctrl K"}
           </Kbd>
         </Button>

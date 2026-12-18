@@ -34,7 +34,7 @@ describe("lifeParts", () => {
     ]);
     const totals = stepTotals(parts, [sample(0, 10, 50), sample(1, 30, 100)]);
     expect(totals[0]).toMatchObject({
-      label: "Starting a container",
+      label: "Starting a box",
       ms: 78_001,
       times: 1,
       cpuAverage: 20,

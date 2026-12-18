@@ -3,7 +3,7 @@ import type { TaskDto } from "@af/core/api-contract";
 /** What each pipeline step is called on screen. */
 export const STEP_LABEL: Record<string, string> = {
   idle: "Idle",
-  container: "Starting a container",
+  container: "Starting a box",
   resolve: "Checking the repository",
   workspace: "Setting up the sandbox",
   setup: "Installing dependencies",
@@ -32,7 +32,7 @@ export function isStarting(task: Pick<TaskDto, "status">, step: string | undefin
 /** The one thing a queued or running task is doing now, in words. */
 export function nowDoing(task: Pick<TaskDto, "status">, step: string | undefined): string {
   if (task.status === "queued") {
-    return isStarting(task, step) ? STEP_LABEL.container! : "Waiting for a free container";
+    return isStarting(task, step) ? STEP_LABEL.container! : "Waiting for a free box";
   }
   // Its container took the task and has not begun a step of its own yet.
   if (!step || step === "container") return "Starting";

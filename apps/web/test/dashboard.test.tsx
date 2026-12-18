@@ -20,7 +20,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks") {
+function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks", seesAllTasks = false) {
   return renderPage(
     <Routes>
       <Route element={<AppShell />}>
@@ -31,7 +31,7 @@ function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks") {
     {
       path: "*",
       route,
-      session: { suggestionsAvailable: false },
+      session: { suggestionsAvailable: false, seesAllTasks },
       client: {
         async *streamTaskUpdates() {
           yield { kind: "sync" };
@@ -253,4 +253,28 @@ it("requests browser notification permission only when enabled and delivers a ba
   (await screen.findByRole("menuitem", { name: "Turn off" })).focus();
   await user.keyboard("{Enter}");
   expect(readNotifyPref()).toBe(false);
+});
+
+it("switches between personal and team work from the header", async () => {
+  const user = userEvent.setup();
+  dashboard(
+    {
+      listTasks: async (options) => ({
+        tasks:
+          options?.scope === "others"
+            ? [taskDetail({ title: "Team project", mine: false, status: "running" })]
+            : [],
+      }),
+    },
+    "/tasks",
+    true,
+  );
+  const nav = within(screen.getByRole("navigation", { name: "Main" }));
+  const team = await nav.findByRole("link", { name: /Team tasks.*1 working/ });
+  await user.click(team);
+  expect(team.getAttribute("aria-current")).toBe("page");
+  await screen.findByText("Team project");
+  await user.click(nav.getByRole("link", { name: "Your tasks" }));
+  await screen.findByText(/No tasks yet/);
+  expect(screen.queryByText("Team project")).toBeNull();
 });

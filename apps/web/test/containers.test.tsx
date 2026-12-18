@@ -87,15 +87,15 @@ it("falls back to local sandboxes and removes the selected container, not someon
   renderPage(<ContainersPage />, {
     client: { listRunners: unavailable, listSandboxes, removeSandbox },
   });
-  const foreign = within(await screen.findByRole("row", { name: /container other/ }));
-  expect(foreign.getByRole("button", { name: "Kill container" })).toHaveProperty("disabled", true);
-  const mine = within(screen.getByRole("row", { name: /container local-1/ }));
-  await user.click(mine.getByRole("button", { name: "Kill container" }));
-  const confirm = within(screen.getByRole("dialog", { name: "Kill this container?" }));
+  const foreign = within(await screen.findByRole("row", { name: /box other/ }));
+  expect(foreign.getByRole("button", { name: "Kill box" })).toHaveProperty("disabled", true);
+  const mine = within(screen.getByRole("row", { name: /box local-1/ }));
+  await user.click(mine.getByRole("button", { name: "Kill box" }));
+  const confirm = within(screen.getByRole("dialog", { name: "Kill this box?" }));
   expect(confirm.getByText(/will be cancelled/)).toBeDefined();
   expect(removeSandbox).not.toHaveBeenCalled();
   await user.click(confirm.getByRole("button", { name: "Kill" }));
-  await screen.findByText(/1 sandbox in podman/);
+  await screen.findByText(/1 box in podman/);
   expect(removeSandbox).toHaveBeenCalledExactlyOnceWith(sandbox.id);
 });
 
@@ -103,7 +103,7 @@ it("distinguishes a deployment without container support from an empty one", asy
   renderPage(<ContainersPage />, {
     client: { listRunners: unavailable, listSandboxes: unavailable },
   });
-  expect(await screen.findByText("No containers here")).toBeDefined();
+  expect(await screen.findByText("No boxes here")).toBeDefined();
 });
 
 it("shows step costs and the nearest usage sample when inspecting a lost runner", async () => {
@@ -130,7 +130,7 @@ it("shows step costs and the nearest usage sample when inspecting a lost runner"
       }),
     },
   });
-  expect((await screen.findByRole("link", { name: "Container logs" })).getAttribute("href")).toBe(
+  expect((await screen.findByRole("link", { name: "Box logs" })).getAttribute("href")).toBe(
     logsUrl,
   );
   const row = within(screen.getByRole("row", { name: /Running checks/ }));
@@ -208,7 +208,7 @@ it("links a task to each runner that worked on it, preferring history over local
       runnerHistory,
     },
   });
-  await user.click(await screen.findByRole("button", { name: "2 containers" }));
+  await user.click(await screen.findByRole("button", { name: "2 boxes" }));
   const previous = await screen.findByRole("link", { name: /Stopped responding/ });
   expect(previous.getAttribute("href")).toBe("/containers/previous");
   expect(previous.textContent).toContain("peak CPU 90%");
@@ -234,8 +234,8 @@ it("shows a runner starting before the queued task's first event", async () => {
         runners([{ ...runner, state: "starting", task: { ...queued, step: null, tool: null } }]),
     },
   });
-  await screen.findByText("Starting a container");
-  expect(screen.queryByText("Waiting for a free container")).toBeNull();
+  await screen.findByText("Starting a box");
+  expect(screen.queryByText("Waiting for a free box")).toBeNull();
 });
 
 it("explains when a runner has disappeared and provides a way back to the list", async () => {
@@ -244,8 +244,8 @@ it("explains when a runner has disappeared and provides a way back to the list",
     route: "/containers/retired",
     client: { getRunner: unavailable },
   });
-  expect((await screen.findByRole("alert")).textContent).toContain("No such container.");
-  expect(screen.getByRole("link", { name: "Containers" }).getAttribute("href")).toBe("/containers");
+  expect((await screen.findByRole("alert")).textContent).toContain("No such box.");
+  expect(screen.getByRole("link", { name: "Boxes" }).getAttribute("href")).toBe("/containers");
 });
 
 it.each([true, false])("only lets the owner release an idle workspace (mine=%s)", async (mine) => {

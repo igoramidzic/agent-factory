@@ -75,7 +75,7 @@ export default function JiraPage() {
           <>
             <p>{errorMessage(board.error)}</p>
             <button onClick={() => void board.refetch()}>Try again</button>
-            <Link to="/tasks">Agent Factory</Link>
+            <Link to="/tasks">Boxes</Link>
           </>
         ) : (
           <LoaderCircle className="animate-spin" aria-label="Loading project" />
@@ -260,7 +260,7 @@ export default function JiraPage() {
               </button>
             ))}
             <Link to="/tasks">
-              <ArrowLeft size={17} /> Agent Factory
+              <ArrowLeft size={17} /> Boxes
             </Link>
           </aside>
         )}

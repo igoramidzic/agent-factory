@@ -1,4 +1,4 @@
-import { ChevronRightIcon, ContainerIcon } from "lucide-react";
+import { ChevronRightIcon, BoxIcon } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "@/lib/utils";
 
@@ -17,14 +17,14 @@ export function ContainerLink({
       title={id}
       className="group inline-flex items-center gap-1.5 text-xs font-medium capitalize hover:underline after:absolute after:inset-0"
     >
-      <ContainerIcon
+      <BoxIcon
         className={cn(
           "hidden size-4 sm:block",
           status === "running" ? "text-positive" : "text-muted-foreground",
         )}
       />
       {status}
-      <span className="sr-only">container {id}</span>
+      <span className="sr-only">box {id}</span>
       <ChevronRightIcon className="size-3.5 text-muted-foreground group-hover:text-foreground" />
     </Link>
   );
