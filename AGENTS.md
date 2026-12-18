@@ -12,7 +12,7 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 
 - Put domain rules, pipeline steps and port interfaces in `packages/core`. Implement ports in the database, SCM and sandbox packages. Wire execution dependencies in `apps/worker`.
 - For public API changes, trace `packages/core/src/api-contract.ts` through `apps/api` and `packages/client`. Check consumers in `apps/cli`, `apps/mcp-server` and `apps/web`. Keep shared HTTP and event handling in the client.
-- When a change adds a feature or visibly changes how something works, in any package, add an entry to the app's changelog in the same commit without being asked. Follow the [changelog rules](apps/web/AGENTS.md#changelog).
+- Add a changelog entry in the same commit for new user-facing capabilities, substantial workflow changes, and notable fixes for bugs users are likely to have encountered. This applies across all packages. Skip small UI tweaks, even when visible. Follow the [changelog rules](apps/web/AGENTS.md#changelog).
 - Use workspace package exports for cross-package imports. Keep browser entry points free of Node-only dependencies.
 - For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [runners](docs/runners.md). Company-side handoffs live in [docs/hydrogen](docs/hydrogen/README.md).
 
