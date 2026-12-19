@@ -43,6 +43,19 @@ export const createTaskRequestSchema = z.object({
 });
 export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
 
+/** A distinct route keeps older servers from treating private prompts as box tasks. */
+export const createConversationSchema = createTaskRequestSchema
+  .pick({
+    prompt: true,
+    repo: true,
+    tla: true,
+    model: true,
+    effort: true,
+  })
+  .extend({ requestId: z.uuid() })
+  .strict();
+export type CreateConversationRequest = z.infer<typeof createConversationSchema>;
+
 export const inputOptionSchema = z.object({
   id: z.string(),
   label: z.string(),
@@ -119,6 +132,7 @@ export const taskSchema = z.object({
   activity: z.array(eventSchema).optional(),
   id: z.string(),
   ...ownerFields,
+  workflow: z.literal("conversation").optional(),
   model: z.string().optional(),
   effort: z.enum(EFFORTS).optional(),
   /** Original request and most recent follow-up. Absent when unrecorded. */
@@ -342,6 +356,7 @@ export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
 
 /** A follow-up message on a task that has stopped. Starts a new turn. */
 export const sendMessageRequestSchema = z.object({
+  requestId: z.uuid().optional(),
   text: z.string().trim().min(1).max(20_000),
 });
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
@@ -431,6 +446,7 @@ export const catalogQuerySchema = repoSearchSchema.extend({
 export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
+  conversationsAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),
   taskModels: z
     .object({
@@ -835,6 +851,7 @@ export const ROUTES = {
   suggestionAutomation: "/suggestions/automation",
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",
+  conversations: "/conversations",
   tasks: "/tasks",
   taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,

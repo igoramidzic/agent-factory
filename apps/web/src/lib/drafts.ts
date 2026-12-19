@@ -9,6 +9,7 @@ export interface SelectedRepo {
 }
 
 export interface Draft {
+  conversation?: boolean;
   model?: string;
   effort?: Effort;
   /** A specific model rather than the recommended set. */
@@ -52,6 +53,7 @@ export function readDraft(key: string): Draft {
       if (typeof saved?.text === "string")
         return {
           text: saved.text,
+          ...(saved.conversation === true && { conversation: true }),
           repo: readRepo(saved.repo),
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
           ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
@@ -66,7 +68,8 @@ export function readDraft(key: string): Draft {
 
 export function saveDraft(key: string, draft: Draft) {
   try {
-    if (!draft.text && !draft.repo && !draft.model) window.localStorage.removeItem(key);
+    if (!draft.text && !draft.repo && !draft.model && !draft.conversation)
+      window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, JSON.stringify(draft));
   } catch {
     // Keep editing in memory when browser storage is unavailable or full.

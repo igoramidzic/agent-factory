@@ -16,6 +16,7 @@ import {
   TASK_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
+  createConversationSchema,
   findTicket,
   generateTaskTitle,
   initialState,
@@ -100,6 +101,7 @@ export interface AppOptions {
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
   store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
+  conversationsEnabled?: boolean;
   taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
   titleModel?: (tlaId: string) => Promise<LanguageModel>;
@@ -360,8 +362,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.get("/health", () => ({ ok: true }));
   if (options.runners) await registerRunnerApi(app, store, options.runners);
 
-  const taskSeenBy = (taskId: string, userId: string): Promise<Task | null> =>
-    options.tasksVisibleToEveryone ? store.getTask(taskId) : store.getTaskForUser(taskId, userId);
+  const taskSeenBy = async (taskId: string, userId: string): Promise<Task | null> => {
+    if (!options.tasksVisibleToEveryone) return store.getTaskForUser(taskId, userId);
+    const task = await store.getTask(taskId);
+    return task?.options.workflow === "conversation" && task.requesterId !== userId ? null : task;
+  };
 
   /** A task the caller may look at. One they may not is indistinguishable from a missing one. */
   const visibleTask = async (request: FastifyRequest): Promise<Task> => {
@@ -438,6 +443,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const search = query.search?.toLowerCase();
     return {
+      ...(options.conversationsEnabled && { conversationsAvailable: true }),
       ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
@@ -466,8 +472,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     };
   }
 
-  async function submit(principal: Principal, input: unknown) {
-    const body = parse(createTaskRequestSchema, input);
+  async function submit(principal: Principal, input: unknown, conversation = false) {
+    const body: CreateTaskRequest = conversation
+      ? parse(createConversationSchema, input)
+      : parse(createTaskRequestSchema, input);
     if (body.model && !options.taskModels?.available.includes(body.model)) {
       throw new HttpError(400, "invalid_request", "Choose an available task model.");
     }
@@ -503,7 +511,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
       );
     }
-    return queueTask(principal, body, repo);
+    return queueTask(principal, body, repo, undefined, conversation);
   }
 
   async function queueTask(
@@ -511,6 +519,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     body: CreateTaskRequest,
     repo: Repo,
     jira?: { comment: string; key: string },
+    conversation = false,
   ) {
     if (!enabledRepo(repo))
       throw new HttpError(403, "provider_disabled", "Repository provider is disabled.");
@@ -527,6 +536,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // Reserve the name before the queue wakes a runner, even on a fast local worker.
       state: { ...initialState(), ticket, hasOpeningTitle: true },
       options: {
+        ...(conversation && { workflow: "conversation" }),
         ...(jira && { jiraIssue: jira.key }),
         ...(body.model && { model: body.model }),
         ...(body.effort && { effort: body.effort }),
@@ -536,7 +546,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...(body.pr !== undefined && { pullRequest: body.pr }),
       },
     });
-    if (options.titleModel && !task.replayed) {
+    if (!conversation && options.titleModel && !task.replayed) {
       const pending = nameTask(task, repo.tlaId, ticket)
         .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
         .finally(() => naming.delete(pending));
@@ -817,6 +827,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return detail(task, request);
       });
 
+      if (options.conversationsEnabled)
+        api.post("/conversations", async (request, reply) => {
+          const { task, created } = await submit(principalOf(request), request.body, true);
+          return reply.status(created ? 201 : 200).send(task);
+        });
+
       api.post("/tasks", async (request, reply) => {
         const { task, created } = await submit(principalOf(request), request.body);
         return reply.status(created ? 201 : 200).send(task);
@@ -973,6 +989,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages", async (request) => {
         const task = await ownTask(request);
         const body = parse(sendMessageRequestSchema, request.body);
+        if (task.options.workflow === "conversation" && !options.conversationsEnabled)
+          throw new HttpError(409, "conflict", "Conversations are disabled.");
         if (task.status === "awaiting_input") {
           throw new HttpError(
             409,
@@ -984,7 +1002,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(409, "conflict", "This task is being cancelled.");
         }
         // The store checks again under a lock, against the task as it is then.
-        return detail(await store.postMessage(task.id, body.text), request);
+        return detail(await store.postMessage(task.id, body.text, body.requestId), request);
       });
 
       api.post("/tasks/:id/workspace/extend", async (request) => {

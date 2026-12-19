@@ -3,7 +3,7 @@
  * request, including summaries. Keep original AI SDK assistant messages intact
  * for provider metadata (e.g. signed reasoning) and task recovery.
  */
-import { AgentError, type ModelUsage, type RunAgentOptions } from "../loop";
+import { AgentError, type ModelUsage, type ModelStepOptions } from "../loop";
 import {
   createAssistantMessageEventStream,
   getOverflowPatterns,
@@ -38,12 +38,13 @@ const args = z.record(z.string(), z.json());
 
 /** A single model step. Tools have schemas but no execute callback here. */
 export async function request(
-  options: RunAgentOptions<unknown>,
+  options: ModelStepOptions,
   instructions: string,
   messages: ModelMessage[],
   usage: ModelUsage,
   tools?: ToolSet,
   maxOutputTokens = options.maxOutputTokens,
+  onText?: (text: string) => Promise<void>,
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();
@@ -54,7 +55,7 @@ export async function request(
     tools,
     abortSignal: options.signal,
     maxRetries: 4,
-    streamRetries: 2,
+    streamRetries: onText ? 0 : 2,
     reasoning: options.effort,
     maxOutputTokens,
     // Provider errors may include request headers, bodies and model input.
@@ -70,6 +71,7 @@ export async function request(
       }
       throw new AgentError("no_result", "The model request failed.");
     }
+    if (onText && part.type === "text-delta") await onText(part.text);
     if (!tools) continue;
     if (part.type === "text-delta") text.set(part.id, (text.get(part.id) ?? "") + part.text);
     if (part.type === "text-end") {

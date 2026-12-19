@@ -281,12 +281,14 @@ function WorkingRow({ task }: { task: TaskDto }) {
         <TitleLink task={task} className="text-xs font-medium sm:text-sm" />
         <div className="flex shrink-0 items-center gap-3 text-xs max-sm:hidden">
           {/* The bar says where the task is. Its words are for hover and screen readers. */}
-          {!waiting && (
+          {!waiting && task.workflow !== "conversation" && (
             <span title={headline}>
               <Pipeline task={task} step={step} className="w-20" />
             </span>
           )}
-          <span className={cn(!waiting && "sr-only")}>{headline}</span>
+          <span className={cn(!waiting && task.workflow !== "conversation" && "sr-only")}>
+            {headline}
+          </span>
           <span className="w-16 text-right whitespace-nowrap text-muted-foreground tabular-nums">
             {time}
           </span>

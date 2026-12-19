@@ -635,3 +635,37 @@ it("replays compaction and updates the open context meter when the agent resumes
   await user.click(meter);
   expect(await screen.findByRole("tooltip")).toBeDefined();
 });
+
+it("replays and streams one private reply and accepts a follow-up without querying boxes", async () => {
+  const user = userEvent.setup();
+  const chat = { ...running, workflow: "conversation" as const };
+  const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>(async () => chat);
+  const listRunners = vi.fn();
+  const taskChanges = vi.fn();
+  const delta = (seq: number, text: string): EventDto => ({
+    seq,
+    taskId: chat.id,
+    type: "agent.message",
+    payload: { text, role: "author", messageId: "answer-1" },
+    createdAt: chat.createdAt,
+  });
+  openTask(chat, {
+    sendMessage,
+    listRunners,
+    taskChanges,
+    listEvents: async () => ({ events: [delta(1, "Hello ")] }),
+    async *streamEvents() {
+      yield delta(1, "Hello ");
+      yield delta(2, "there");
+    },
+  });
+  await screen.findByText("Hello there");
+  expect(screen.getByText("Private chat")).toBeDefined();
+  expect(screen.getByText("Answering")).toBeDefined();
+  await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "Why?{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1].requestId).toBeTruthy();
+  expect(sendMessage.mock.calls[0]?.[1].text).toBe("Why?");
+  expect(listRunners).not.toHaveBeenCalled();
+  expect(taskChanges).not.toHaveBeenCalled();
+});

@@ -422,7 +422,11 @@ function Item({
     case "message":
       return (
         <Row at={undefined} className="py-2">
-          {item.text && <AgentUpdate text={item.text} submission={item.submission} />}
+          {item.conversation ? (
+            <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
+          ) : (
+            item.text && <AgentUpdate text={item.text} submission={item.submission} />
+          )}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
           )}

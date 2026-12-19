@@ -247,6 +247,8 @@ export async function runTask(
 ): Promise<RunOutcome> {
   const task = await deps.store.getTask(taskId);
   if (!task) throw new Error(`Task ${taskId} does not exist.`);
+  if (task.options.workflow === "conversation")
+    throw new Error("Private conversations must run in the service.");
   const run = new TaskRun(deps, task, options.signal);
   const outcome = await run.execute();
   if (outcome === "completed" || outcome === "failed") {

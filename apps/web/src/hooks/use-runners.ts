@@ -32,7 +32,8 @@ export const isUp = (runner: RunnerDto): boolean =>
 
 /** The runner can be visible before the task's startup event arrives. */
 export function useTaskStep(task: TaskDto | undefined, step: string | undefined) {
-  const runners = useRunners(task?.status === "queued").data?.runners;
+  const runners = useRunners(task?.status === "queued" && task.workflow !== "conversation").data
+    ?.runners;
   if (
     task?.status === "queued" &&
     runners?.some((runner) => runner.task?.id === task.id && isUp(runner))

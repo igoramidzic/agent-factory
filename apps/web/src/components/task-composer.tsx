@@ -20,6 +20,7 @@ import { applyTaskChange } from "@/lib/task-updates";
 export function ComposerBox({
   ref,
   describedBy,
+  conversation = false,
   value,
   onChange,
   disabled = false,
@@ -28,6 +29,7 @@ export function ComposerBox({
   children,
 }: {
   ref?: Ref<HTMLTextAreaElement>;
+  conversation?: boolean;
   describedBy?: string | undefined;
   value: string;
   onChange?: (text: string) => void;
@@ -48,7 +50,9 @@ export function ComposerBox({
         autoFocus={autoFocus}
         rows={2}
         maxLength={20000}
-        placeholder="What would you like to change?"
+        placeholder={
+          conversation ? "What would you like to ask?" : "What would you like to change?"
+        }
         value={value}
         disabled={disabled}
         readOnly={readOnly}
@@ -65,13 +69,21 @@ export function ComposerBox({
   );
 }
 
-export function SendButton({ busy = false, disabled }: { busy?: boolean; disabled: boolean }) {
+export function SendButton({
+  busy = false,
+  disabled,
+  label = "Start task",
+}: {
+  busy?: boolean;
+  disabled: boolean;
+  label?: string;
+}) {
   return (
     <Button
       type="submit"
       size="icon"
-      aria-label="Start task"
-      title="Start task"
+      aria-label={label}
+      title={label}
       className="ml-auto"
       disabled={busy || disabled}
     >
@@ -91,6 +103,8 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, repo, setRepo, clear } = draft;
   const submission = prepareTask(draft);
+  const conversation = draft.conversation === true;
+  const retry = useRef<{ key: string; requestId: string } | null>(null);
   const [typed, setTyped] = useState("");
   // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
   useEffect(() => {
@@ -152,9 +166,15 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       model: string | undefined;
       effort: Effort | undefined;
     }) => {
+      const submit = (input: Parameters<typeof client.createTask>[0]) => {
+        if (!conversation) return client.createTask(input);
+        const key = JSON.stringify(input);
+        if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
+        return client.createConversation({ ...input, requestId: retry.current.requestId });
+      };
       if (!repo.ref && repo.provider === "github") {
         const ref = await client.addGitHubRepo(repo.slug);
-        return client.createTask({
+        return submit({
           prompt,
           ...ref,
           ...(model && { model }),
@@ -169,7 +189,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       }
       const ref = selectedRef(repo, current);
       if (!ref) throw new Error(`${repo.slug} is unavailable. Choose a repository again.`);
-      return client.createTask({
+      return submit({
         prompt,
         ...ref,
         ...(model && { model }),
@@ -179,7 +199,9 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     onSuccess: async (task) => {
       clear();
       applyTaskChange(queryClient, { kind: "upsert", task });
-      await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      // Let the chat subscribe immediately, even if catalog refresh is slow.
+      const refresh = queryClient.invalidateQueries({ queryKey: ["catalog"] });
+      if (!conversation) await refresh;
       await navigate(`/tasks/${task.id}`);
     },
   });
@@ -190,12 +212,48 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       className="grid min-w-0 grid-cols-1 gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (create.isPending || catalog.isPending) return;
+        if (
+          create.isPending ||
+          catalog.isPending ||
+          (conversation && !catalog.data?.conversationsAvailable)
+        )
+          return;
         if (submission.kind === "missing-repo") setMissingRepo(true);
         if (submission.kind === "ready") create.mutate({ ...submission, model, effort });
       }}
     >
+      {(catalog.data?.conversationsAvailable || conversation) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <div role="group" aria-label="Work mode" className="inline-flex gap-0.5 bg-muted p-0.5">
+            {[false, true].map((chat) => (
+              <Button
+                key={String(chat)}
+                type="button"
+                size="sm"
+                variant={conversation === chat ? "outline" : "ghost"}
+                aria-pressed={conversation === chat}
+                disabled={create.isPending}
+                onClick={() => {
+                  draft.setConversation(chat);
+                  create.reset();
+                  textarea.current?.focus();
+                }}
+              >
+                {chat ? "Private chat" : "Task"}
+              </Button>
+            ))}
+          </div>
+          {conversation && (
+            <span>
+              {!catalog.isPending && !catalog.data?.conversationsAvailable
+                ? "Private chat is unavailable."
+                : "Chat only. No box, repository access or changes."}
+            </span>
+          )}
+        </div>
+      )}
       <ComposerBox
+        conversation={conversation}
         ref={textarea}
         describedBy={missingRepo ? "repo-required" : undefined}
         value={prompt}
@@ -266,8 +324,13 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             />
           )}
           <SendButton
+            label={conversation ? "Start private chat" : "Start task"}
             busy={create.isPending}
-            disabled={catalog.isPending || submission.kind !== "ready"}
+            disabled={
+              catalog.isPending ||
+              submission.kind !== "ready" ||
+              (conversation && !catalog.data?.conversationsAvailable)
+            }
           />
         </div>
       </ComposerBox>

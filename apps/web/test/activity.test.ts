@@ -656,3 +656,18 @@ it("keeps only the active agent's context out of the timeline and clears it on s
   for (const bad of [{ limit: 0 }, { used: -1 }, { role: "reviewer" }, { tools: "oops" }])
     expect(summarize([start, event("task.log", { ...payload, ...bad })]).context).toBeUndefined();
 });
+
+it("joins private answer batches including whitespace, replaces a lost lease and avoids duplicate final text", () => {
+  const messageId = "answer-1";
+  const events = [
+    event("agent.message", { messageId, text: "interrupted" }),
+    event("task.status", { status: "running", messageId }),
+    event("agent.message", { messageId, text: "New" }),
+    event("agent.message", { messageId, text: " " }),
+    event("agent.message", { messageId, text: "answer" }),
+  ];
+  expect(buildTimeline(events)).toMatchObject([{ kind: "message", text: "New answer" }]);
+  expect(
+    buildTimeline([...events, event("task.completed", { messageId, summary: "New answer" })]),
+  ).toMatchObject([{ kind: "message", text: "New answer" }]);
+});

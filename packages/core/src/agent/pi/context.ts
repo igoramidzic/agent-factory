@@ -2,7 +2,7 @@ import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { LanguageModel, ModelMessage, ToolSet } from "ai";
 import type { AgentContext } from "../../api-contract";
 import { DEFAULT_CONTEXT_BUDGET } from "../../domain";
-import type { RunAgentOptions } from "../loop";
+import type { ModelStepOptions } from "../loop";
 
 // Static metadata only. Never instantiate Pi providers or resolve credentials.
 // Some factory aliases and older Vertex releases have left the bundled catalog.
@@ -28,7 +28,7 @@ const estimate = (text: string) => Math.ceil(text.length / 4);
 
 /** Estimate only new content between provider measurements. Rebuild after a cut. */
 export function estimateContext(
-  options: RunAgentOptions<unknown>,
+  options: ModelStepOptions,
   tools: ToolSet,
   messages: ModelMessage[],
   previous?: AgentContext,

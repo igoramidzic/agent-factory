@@ -15,6 +15,7 @@ export function useDraft(taskId?: string) {
 
   return {
     ...draft,
+    setConversation: (conversation: boolean) => update({ ...draft, conversation }),
     setModel: (choice: Pick<Draft, "model" | "effort" | "pinned">) =>
       update({ ...draft, ...choice }),
     setText: (text: string) => update({ ...draft, text }),

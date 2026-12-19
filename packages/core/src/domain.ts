@@ -88,6 +88,8 @@ export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
 export type FollowUpSource = Exclude<TaskSource, "mcp">;
 export interface TaskOptions {
+  /** Absent on legacy, box-backed work. Set only by the conversation endpoint. */
+  workflow?: "conversation";
   /** Pinned at creation for both roles and all subsequent turns. */
   model?: string;
   /** Thinking effort for both roles. Absent means the deployment default. */

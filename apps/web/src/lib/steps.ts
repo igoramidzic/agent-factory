@@ -30,7 +30,12 @@ export function isStarting(task: Pick<TaskDto, "status">, step: string | undefin
 }
 
 /** The one thing a queued or running task is doing now, in words. */
-export function nowDoing(task: Pick<TaskDto, "status">, step: string | undefined): string {
+export function nowDoing(
+  task: Pick<TaskDto, "status" | "workflow">,
+  step: string | undefined,
+): string {
+  if (task.workflow === "conversation")
+    return task.status === "queued" ? "Waiting to answer" : "Answering";
   if (task.status === "queued") {
     return isStarting(task, step) ? STEP_LABEL.container! : "Waiting for a free box";
   }

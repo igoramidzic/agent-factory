@@ -234,6 +234,8 @@ export const envSchema = z.object({
   AF_SIGNUP_ALLOW: z.string().default(""),
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
+  AF_CONVERSATIONS_ENABLED: flag(false),
+  AF_CONVERSATION_MAX: int(8),
   /**
    * Who can look at a task: the person who asked for it, or everyone signed in.
    * Either way only that person can answer, steer, cancel or delete it.

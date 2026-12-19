@@ -34,6 +34,7 @@ import {
   taskDetailSchema,
   type CatalogQuery,
   type CatalogResponse,
+  type CreateConversationRequest,
   type CreateTaskRequest,
   type EventDto,
   type EventsResponse,
@@ -114,6 +115,7 @@ export interface AgentFactoryClient {
   suggestionThreads(query: SuggestionThreadsQuery): Promise<SuggestionThreads>;
   startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
   setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
+  createConversation(request: CreateConversationRequest): Promise<TaskDetailDto>;
   createTask(request: CreateTaskRequest): Promise<TaskDetailDto>;
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
   getTask(id: string): Promise<TaskDetailDto>;
@@ -331,6 +333,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     setSuggestionDismissed: async (body) => {
       await request("PUT", ROUTES.suggestionDismissal, z.object({ ok: z.literal(true) }), { body });
     },
+    createConversation: (body) => request("POST", ROUTES.conversations, taskDetailSchema, { body }),
     createTask: (body) => request("POST", ROUTES.tasks, taskDetailSchema, { body }),
     listTasks: (opts = {}) =>
       request("GET", ROUTES.tasks, listTasksResponseSchema, {

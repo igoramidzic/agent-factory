@@ -1,6 +1,6 @@
 import type { AgentContext } from "../../api-contract";
 import { truncateMiddle } from "../tools";
-import { AgentError, type ModelUsage, type RunAgentOptions } from "../loop";
+import { AgentError, type ModelUsage, type ModelStepOptions } from "../loop";
 import { contentText, getSystemMessageText } from "@earendil-works/pi-ai";
 import type { ModelMessage } from "ai";
 import { descriptor, request } from "./model";
@@ -30,7 +30,7 @@ function visible(message: ModelMessage) {
 }
 
 export async function compactHistory(
-  options: RunAgentOptions<unknown>,
+  options: ModelStepOptions,
   messages: ModelMessage[],
   usage: ModelUsage,
   context: AgentContext,
@@ -44,7 +44,16 @@ export async function compactHistory(
   let cut = messages.length;
   while (cut > 1) {
     retained += JSON.stringify(messages[--cut]).length;
-    if (retained >= keep && messages[cut - 1]?.role === "tool") break;
+    const previous = messages[cut - 1];
+    // Tool-free chat can also cut between a complete answer and the next question.
+    if (
+      retained >= keep &&
+      (previous?.role === "tool" ||
+        (previous?.role === "assistant" &&
+          typeof previous.content === "string" &&
+          messages[cut]?.role === "user"))
+    )
+      break;
   }
   if (cut <= 1) return false;
 
@@ -90,7 +99,7 @@ export async function compactHistory(
   return true;
 }
 
-async function summarize(options: RunAgentOptions<unknown>, history: string, usage: ModelUsage) {
+async function summarize(options: ModelStepOptions, history: string, usage: ModelUsage) {
   // Import the summarizer only. No AgentSession, filesystem loader, login,
   // extensions, default tools or Pi-managed on-disk transcript.
   const { generateSummary } = await import("@earendil-works/pi-coding-agent").catch(() => {

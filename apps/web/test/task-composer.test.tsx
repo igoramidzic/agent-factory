@@ -35,8 +35,10 @@ function Destination() {
 function setup(
   projects: GitLabProjectDto[] = [],
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
+  chat = false,
 ) {
   const client = {
+    createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
     listTasks: async () => ({ tasks: [taskDetail({ tla: "FIN", repo: "ledger" })] }),
     gitlabStatus: async (): Promise<GitLabStatusResponse> => ({
       projects,
@@ -49,7 +51,11 @@ function setup(
       repos: [],
       catalogPath: null,
     }),
-    catalog: vi.fn(async () => ({ ...catalog, ...(taskModels && { taskModels }) })),
+    catalog: vi.fn(async () => ({
+      ...catalog,
+      ...(taskModels && { taskModels }),
+      ...(chat && { conversationsAvailable: true }),
+    })),
     setGitLabRepo: vi.fn(async () => {}),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
   };
@@ -62,6 +68,26 @@ function setup(
   );
   return { client, user: userEvent.setup(), input: screen.getByLabelText("Describe a task") };
 }
+
+it("opts into private chat and never submits the prompt as a box task", async () => {
+  const { client, user, input } = setup([], undefined, true);
+  await user.click(await screen.findByRole("button", { name: "Private chat" }));
+  await user.type(input, "Explain backoff");
+  expect(readDraft(draft).conversation).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Choose repository" }));
+  await user.click(
+    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("button"),
+  );
+  await user.click(screen.getByRole("button", { name: "Start private chat" }));
+  await screen.findByRole("heading", { name: "/tasks/chat" });
+  expect(client.createTask).not.toHaveBeenCalled();
+  expect(client.createConversation).toHaveBeenCalledWith({
+    prompt: "Explain backoff",
+    repo: "ledger",
+    tla: "FIN",
+    requestId: expect.any(String) as string,
+  });
+});
 
 it("shows the configured default and sends the chosen model with the task", async () => {
   const { user, client, input } = setup([], {

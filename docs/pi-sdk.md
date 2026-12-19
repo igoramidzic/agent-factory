@@ -17,6 +17,16 @@ With the default `vertex` provider, set either role to a bare Vertex model ID or
 
 Check team model overrides too. The registry also supports Google and Anthropic. Supply credentials only for approved providers and restrict outbound routes. A working AGY login says nothing about whether the worker identity can call Vertex. The API needs its own model access for [task titles](runners.md#task-titles-during-startup). Set `AF_TITLE_MODEL=off` on the service to skip that request.
 
+## Private chat in the API
+
+Private chat is opt-in. Apply [migration 0022](../packages/db/migrations/0022_conversations.sql) and upgrade every API, dispatcher and runner sharing the database before setting `AF_CONVERSATIONS_ENABLED=true` on the API. Older services can expose task data in shared views. Keep the updated readers in place when turning the flag off. Turning it off stops new chat submissions and processing. Pending turns wait until it is enabled again.
+
+The API needs access to the selected model, including team author defaults. `AF_TITLE_MODEL` does not control chat. Keep the service running with CPU available between requests so it can finish a turn after the browser disconnects. `AF_CONVERSATION_MAX` defaults to 8 concurrent turns across replicas sharing a schema. The new-task limit per user applies separately to chats and box tasks. The two queues still share database and model resources.
+
+Select **Private chat** in the composer, choose a repository and send a question. The selection identifies the project and team. The model receives your conversation, with no checkout, file tools, shell or publication access. Only the requester can view the chat through the app, including when team task sharing is on. The transcript and streamed text remain in PostgreSQL until the task is deleted. Treat them as private data when configuring database access, backups and model providers.
+
+The [service worker](../apps/api/src/conversations.ts) leases one task per model turn. The client creates a chat with `POST /v1/conversations` and a UUID request ID, then uses the existing task URLs for events, messages, cancellation and deletion. Use the same request ID for retries of a message. Reconnecting from the last event sequence replays missed text. A new running event for the same message ID replaces an interrupted attempt. Stop preserves the last complete transcript. Messages arriving after inference starts are picked up together in the next turn.
+
 ## Choose a model per task
 
 Set these variables on the **API service** to show a model picker beside the repository in the new-task composer. Use model IDs that the runner can access. For example,

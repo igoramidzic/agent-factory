@@ -200,9 +200,37 @@ function wrapMessage(text: string): string {
 export async function runAgent<Result>(
   options: RunAgentOptions<Result>,
 ): Promise<AgentRun<Result>> {
-  // API, dispatcher and other core consumers never need to load the runtime.
+  // Load the runtime only in processes that execute model turns.
   const { run } = await import("./pi");
   return run(options);
+}
+
+export type ModelStepOptions = Pick<
+  RunAgentOptions<unknown>,
+  | "model"
+  | "system"
+  | "role"
+  | "effort"
+  | "maxOutputTokens"
+  | "contextBudget"
+  | "signal"
+  | "onEvent"
+  | "onContext"
+>;
+
+export interface ConversationOptions {
+  model: LanguageModel;
+  effort?: Effort;
+  contextBudget?: number;
+  history: unknown;
+  prompt: string;
+  signal: AbortSignal;
+  onText: (text: string) => Promise<void>;
+}
+
+export async function runConversation(options: ConversationOptions) {
+  const { answer } = await import("./pi/conversation");
+  return answer(options);
 }
 
 export function errorMessage(error: unknown): string {

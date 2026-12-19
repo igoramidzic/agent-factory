@@ -3,6 +3,7 @@ import {
   AgentError,
   AgentInbox,
   runAgent,
+  runConversation,
   type AgentTool,
   type AgentEvent,
 } from "../src/agent/loop";
@@ -442,5 +443,41 @@ describe("embedded Pi", () => {
     expect(JSON.stringify(result.messages[1])).toContain("retained context");
     expect(result.messages.length).toBeLessThan(history.length);
     expect(result.usage.inputTokens).toBe(20);
+  });
+});
+
+describe("service chat", () => {
+  it("streams before completion and aborts mid-answer without accepting a partial transcript", async () => {
+    const controller = new AbortController();
+    const scripted = new ScriptedModel(() => [[{ text: "First" }, { text: " second" }]]);
+    const chunks: string[] = [];
+    await expect(
+      runConversation({
+        model: scripted.languageModel("chat"),
+        history: null,
+        prompt: "Hi",
+        signal: controller.signal,
+        onText: async (text) => {
+          chunks.push(text);
+          controller.abort();
+        },
+      }),
+    ).rejects.toThrow();
+    expect(chunks).toEqual(["First"]);
+    expect(scripted.requests[0]?.tools).toEqual([]);
+  });
+  it("rejects a tool call and an empty answer", async () => {
+    for (const part of [echo, { text: " " }]) {
+      const model = new ScriptedModel(() => [[part]]);
+      await expect(
+        runConversation({
+          model: model.languageModel("chat"),
+          history: null,
+          prompt: "Hi",
+          signal: new AbortController().signal,
+          onText: async () => {},
+        }),
+      ).rejects.toThrow();
+    }
   });
 });

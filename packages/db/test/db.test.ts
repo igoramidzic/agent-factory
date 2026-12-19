@@ -74,6 +74,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0019_clarification",
       "0020_runner_starts",
       "0021_provider_workspaces",
+      "0022_conversations",
     ]);
   });
 
@@ -525,6 +526,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0019_clarification",
         "0020_runner_starts",
         "0021_provider_workspaces",
+        "0022_conversations",
       ]);
     } finally {
       await fresh.cleanup();
@@ -1209,5 +1211,71 @@ describe.skipIf(!hasTestDatabase)("syncCatalog", () => {
     await syncCatalog(db.pool, config(), { scmProvider: "gitlab" });
     expect((await db.store.listCatalogForUser(ada.id)).map((t) => t.key)).toEqual(["OPN", "PAY"]);
     expect(names((await db.store.listCatalogForUser(ada.id))[1]!.repos)).toEqual(["api", "ledger"]);
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("conversation leases", () => {
+  it("upgrades existing rows and separates box slots from service leases in both directions", async () => {
+    const db = await createTestDatabase();
+    try {
+      const { pool, store } = db;
+      await pool.query(`ALTER TABLE tasks DROP CONSTRAINT conversation_lease;
+        DROP INDEX conversation_message_request;
+        DELETE FROM schema_migrations WHERE version='0022_conversations'`);
+      const user = await seedUser(db, "chat@example.com");
+      const box = await seedTask(db, user.id);
+      expect(await migrate(pool)).toEqual(["0022_conversations"]);
+      const create = () =>
+        store.createTask({
+          requesterId: user.id,
+          title: "Test",
+          prompt: "Hello",
+          state: initialState(),
+          options: { workflow: "conversation" },
+        });
+      const chat = await create();
+      const second = await create();
+      const owners = ["conversation:one", "conversation:two"];
+      const claims = await Promise.all(owners.map((id) => store.claimConversation(id, 60000, 1)));
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      const worker = owners[claims.findIndex(Boolean)]!;
+      expect(claims.find(Boolean)?.id).toBe(chat.id);
+      expect(await store.queueSnapshot(5)).toMatchObject({ running: 0, queued: [{ id: box.id }] });
+      expect(await store.reserveRunnerStart(box.id, 1, 10000)).toBeTruthy();
+      expect((await store.claimNextTask("box", 60000))?.id).toBe(box.id);
+      expect(await store.claimNextTask("box-2", 60000)).toBeNull();
+      await store.requestCancel(second.id);
+      await pool.query(
+        "UPDATE tasks SET lease_expires_at = now()-interval '1 second' WHERE id=$1",
+        [chat.id],
+      );
+      expect(await store.recoverExpired(3)).toBe(0);
+      expect(await store.heartbeat(chat.id, worker, 60000)).toMatchObject({ owned: false });
+      expect(await store.recoverConversations(3)).toBe(1);
+      const fresh = "conversation:fresh";
+      expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
+      const delta = { kind: "delta", text: "late" } as const;
+      expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
+      expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
+      expect((await store.claimConversation(worker, 60000, 1))?.id).toBe(chat.id);
+      await store.postMessage(chat.id, "one more thing", "key");
+      await store.writeConversation(chat.id, worker, {
+        kind: "complete",
+        through: 0,
+        text: "first",
+        messages: [],
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      });
+      expect(await store.getTask(chat.id)).toMatchObject({ status: "queued", state: { turn: 2 } });
+      expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
+      await store.requestCancel(chat.id);
+      expect(await store.writeConversation(chat.id, fresh, delta)).toBe(false);
+      expect(await store.getTask(chat.id)).toMatchObject({ status: "cancelled" });
+      expect(
+        (await store.listEvents(chat.id, 0, 100)).filter((e) => e.type === "agent.message"),
+      ).toEqual([]);
+    } finally {
+      await db.cleanup();
+    }
   });
 });

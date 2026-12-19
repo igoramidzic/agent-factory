@@ -41,6 +41,8 @@ function TaskDetail({ id }: { id: string }) {
   const now = useNow();
   const task = useTask(id);
   const feed = useTaskEvents(id);
+  const conversation = task.data?.workflow === "conversation";
+  const retry = useRef<{ text: string; requestId: string } | null>(null);
   const step = useTaskStep(task.data, feed.activity.step);
   const pendingInput = task.data?.pendingInput;
   const waiting = task.data?.status === "awaiting_input";
@@ -75,12 +77,17 @@ function TaskDetail({ id }: { id: string }) {
     onError: (error) => toast.error(errorMessage(error)),
   });
   const send = useMutation({
-    mutationFn: (text: string) => client.sendMessage(id, { text }),
+    mutationFn: (text: string) => {
+      if (!conversation) return client.sendMessage(id, { text });
+      if (retry.current?.text !== text) retry.current = { text, requestId: crypto.randomUUID() };
+      return client.sendMessage(id, { text, requestId: retry.current.requestId });
+    },
     onMutate: () => task.data?.status,
     onError: async (error) => {
       if (error instanceof ApiError && error.status === 409) await task.refetch();
     },
     onSuccess: (task) => {
+      retry.current = null;
       clearMessage();
       jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
@@ -99,7 +106,11 @@ function TaskDetail({ id }: { id: string }) {
   const unknown = !feed.loading && saved === undefined;
   // Once it stops, the conversation ends with the files it changed.
   const ended = !feed.loading && task.data !== undefined && !live;
-  const changes = useTaskChanges(id, panel !== "closed" || unknown || ended, saved);
+  const changes = useTaskChanges(
+    id,
+    !conversation && (panel !== "closed" || unknown || ended),
+    saved,
+  );
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
   // Without changes there is nothing to offer, whatever was chosen before.
   const changed = counts !== undefined && counts.files > 0;
@@ -172,7 +183,11 @@ function TaskDetail({ id }: { id: string }) {
   const cancelled = data.status === "cancelled";
   const text = message.trim();
   const canSend = !cancelling && !waiting && !send.isPending && (!!text || cancelled);
-  let placeholder = live ? "Steer the agents…" : "Ask for a follow-up…";
+  let placeholder = conversation
+    ? "Ask a follow-up…"
+    : live
+      ? "Steer the agents…"
+      : "Ask for a follow-up…";
   if (cancelling) placeholder = "Cancelling task…";
   else if (cancelled) placeholder = "Add instructions before resuming (optional)";
   else if (unanswered) placeholder = "Answer to continue…";
@@ -223,11 +238,13 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
         details={
-          <TaskContainers
-            taskId={data.id}
-            now={now}
-            working={data.status === "queued" || data.status === "running"}
-          />
+          !conversation && (
+            <TaskContainers
+              taskId={data.id}
+              now={now}
+              working={data.status === "queued" || data.status === "running"}
+            />
+          )
         }
         changes={
           listsFiles && (

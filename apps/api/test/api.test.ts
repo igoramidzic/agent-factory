@@ -14,7 +14,9 @@ import { syncCatalog } from "@af/db";
 import { createModelRegistry } from "@af/models";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ScriptedModel } from "@af/core/testing";
+import { startConversations } from "../src/conversations";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGitHubConnect } from "../src/github";
 import { buildApp } from "../src/app";
 import { titleOptions } from "../src/bootstrap";
@@ -152,6 +154,19 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   it("never exposes a machine GitHub login to token users", async () => {
     expect(await status(ada.githubStatus())).toBe(404);
     expect(await status(eve.addGitHubRepo("me/repo"))).toBe(404);
+  });
+
+  it("leaves the conversation endpoint disabled by default", async () => {
+    expect((await ada.catalog()).conversationsAvailable).toBeUndefined();
+    expect(
+      await status(
+        ada.createConversation({
+          repo: "ledger",
+          prompt: "Private",
+          requestId: crypto.randomUUID(),
+        }),
+      ),
+    ).toBe(404);
   });
 
   it("answers health checks without credentials and nothing else", async () => {
@@ -1181,6 +1196,54 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     }
   });
 
+  it("answers using a saved GitHub selection with GitLab disabled and no provider tools", async () => {
+    const localDb = await createTestDatabase();
+    const lookup = vi.fn(async (slug: string) => ({
+      slug,
+      description: "",
+      defaultBranch: "main",
+      archived: false,
+      canPush: true,
+    }));
+    const local = await buildApp({
+      store: localDb.store,
+      auth: createLocalAuth(localDb.store, { email: "chat@laptop.test", displayName: "Chat" }),
+      conversationsEnabled: true,
+      gitlabEnabled: false,
+      github: createGitHubConnect(localDb.store, {
+        status: async () => ({ login: "chat", projects: [] }),
+        get: lookup,
+      }),
+    });
+    const scripted = new ScriptedModel(() => [[{ text: "Hello" }]]);
+    const close = await startConversations(
+      localDb.store,
+      scripted,
+      loadEnv({ AF_PROFILE: "local" }),
+      vi.fn(),
+    );
+    try {
+      const api = createClient({ baseUrl: await local.listen({ host: "127.0.0.1", port: 0 }) });
+      const ref = await api.addGitHubRepo("chat/test");
+      lookup.mockClear();
+      const chat = await api.createConversation({
+        ...ref,
+        prompt: "Hi",
+        requestId: crypto.randomUUID(),
+      });
+      await vi.waitFor(async () => expect((await api.getTask(chat.id)).status).toBe("completed"), {
+        timeout: 5000,
+      });
+      expect(scripted.requests[0]?.tools).toEqual([]);
+      expect(lookup).not.toHaveBeenCalled();
+      await api.deleteTask(chat.id);
+    } finally {
+      await close();
+      await local.close();
+      await localDb.cleanup();
+    }
+  });
+
   it("treats every request as the one local user, who may use every TLA", async () => {
     expect((await client.me()).user).toMatchObject({
       email: "me@laptop.test",
@@ -1330,6 +1393,161 @@ describe.skipIf(!hasTestDatabase)("event streams", () => {
     } finally {
       await app.close();
       await db.cleanup();
+    }
+  });
+});
+
+describe.skipIf(!hasTestDatabase)("service conversations", () => {
+  let db: TestDatabase;
+  let app: FastifyInstance;
+  let owner: AgentFactoryClient;
+  let other: AgentFactoryClient;
+  const prompt = "Explain retries";
+  const input = { repo: "ledger", prompt, requestId: crypto.randomUUID() };
+  const warn = vi.fn();
+  const models = new ScriptedModel((_, run) => [[{ text: "Answer " }, { text: String(run) }]]);
+  const settings = loadEnv({ AF_CONVERSATION_MAX: "1" });
+  let stop: (() => Promise<void>) | undefined;
+  beforeAll(async () => {
+    db = await createTestDatabase();
+    await syncCatalog(db.pool, catalog, { scmProvider: "gitlab" });
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      conversationsEnabled: true,
+      tasksVisibleToEveryone: true,
+      maxActiveTasks: 1,
+    });
+    const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    async function client(email: string) {
+      const user = await db.store.findUserByEmail(email);
+      const token = generateToken();
+      await db.store.createApiToken({
+        userId: user!.id,
+        name: "test",
+        tokenHash: hashToken(token),
+      });
+      return createClient({ baseUrl, token });
+    }
+    owner = await client("ada@example.com");
+    other = await client("root@example.com");
+  });
+  afterAll(async () => {
+    await stop?.();
+    await app.close();
+    await db.cleanup();
+  });
+
+  it("streams and resumes a private chat with the only box occupied and the task quota full", async () => {
+    const { store } = db;
+    const box = await owner.createTask({ repo: "ledger", prompt: "busy" });
+    expect((await store.claimNextTask("box", 120000))?.id).toBe(box.id);
+    expect(await owner.catalog()).toMatchObject({ conversationsAvailable: true });
+    const feed = other.streamTaskUpdates(AbortSignal.timeout(10000))[Symbol.asyncIterator]();
+    await feed.next();
+    const chat = await owner.createConversation(input);
+    expect(chat.workflow).toBe("conversation");
+    expect((await owner.createConversation(input)).id).toBe(chat.id);
+    expect(await store.queueSnapshot(10)).toEqual({ running: 1, queued: [] });
+    expect(await store.reserveRunnerStart(chat.id, 10, 10000)).toBeNull();
+    expect(await store.claimNextTask("another", 10000)).toBeNull();
+    expect(await status(other.getTask(chat.id))).toBe(404);
+    expect(await status(other.listEvents(chat.id))).toBe(404);
+    expect(await status(other.streamEvents(chat.id)[Symbol.asyncIterator]().next())).toBe(404);
+    expect(await status(other.sendMessage(chat.id, { text: "hello" }))).toBe(404);
+    expect((await other.listTasks({ scope: "everyone" })).tasks.map((t) => t.id)).toEqual([box.id]);
+
+    stop = await startConversations(store, models, settings, warn);
+    const signal = AbortSignal.timeout(10000);
+    let cursor = 0;
+    for await (const event of owner.streamEvents(chat.id, { signal })) {
+      if (event.type === "agent.message") {
+        expect(event.payload.text).toBe("Answer ");
+        cursor = event.seq;
+        break;
+      }
+    }
+    const parts: string[] = [];
+    for await (const event of owner.streamEvents(chat.id, { signal, after: cursor })) {
+      expect(event.seq).toBeGreaterThan(cursor);
+      if (event.type === "agent.message") parts.push(String(event.payload.text));
+      if (event.type === "task.completed") break;
+    }
+    expect(parts.join("")).toBe("1");
+    await stop();
+    const message = { text: "Give an example", requestId: crypto.randomUUID() };
+    await owner.sendMessage(chat.id, message);
+    await owner.sendMessage(chat.id, message);
+    expect(await status(owner.sendMessage(chat.id, { ...message, text: "different" }))).toBe(409);
+    stop = await startConversations(store, models, settings, warn);
+    await vi.waitFor(
+      async () =>
+        expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed", turns: 2 }),
+      { timeout: 5000 },
+    );
+    expect(models.requests).toHaveLength(2);
+    expect(models.requests[1]?.tools).toEqual([]);
+    expect(JSON.stringify(models.requests[1]?.messages)).toContain("Answer 1");
+    expect(await store.loadTranscript(chat.id, "author")).toEqual([
+      { role: "user", content: prompt },
+      { role: "assistant", content: "Answer 1" },
+      { role: "user", content: message.text },
+      { role: "assistant", content: "Answer 2" },
+    ]);
+    expect(await store.queueSnapshot(10)).toEqual({ running: 1, queued: [] });
+    expect(warn).not.toHaveBeenCalled();
+    await owner.deleteTask(chat.id);
+    await store.updateTask(box.id, { status: "completed" });
+    expect((await feed.next()).value).toMatchObject({ kind: "upsert", task: { id: box.id } });
+    await feed.return?.();
+    await stop();
+    stop = undefined;
+  }, 15000);
+  it("stops an in-flight answer, resumes from saved context and keeps failures private", async () => {
+    const { store } = db;
+    const workerModels = new ScriptedModel((_, run) =>
+      run === 3
+        ? [[{ tool: "unexpected", input: { secret: "sensitive detail" } }]]
+        : [[{ text: "partial" }, { text: " answer" }]],
+    );
+    const warning = vi.fn();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const write = store.writeConversation.bind(store);
+    const batch = vi.spyOn(store, "writeConversation").mockImplementationOnce(async (...args) => {
+      const ok = await write(...args);
+      await held;
+      return ok;
+    });
+    stop = await startConversations(store, workerModels, settings, warning);
+    try {
+      const chat = await owner.createConversation({ ...input, requestId: crypto.randomUUID() });
+      await vi.waitFor(() => expect(batch).toHaveBeenCalled());
+      expect((await owner.getTask(chat.id)).status).toBe("running");
+      await owner.cancel(chat.id);
+      release();
+      await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("cancelled"));
+      expect(await store.loadTranscript(chat.id, "author")).toBeNull();
+      await owner.sendMessage(chat.id, { text: "Please resume" });
+      await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("completed"));
+      const saved = await store.loadTranscript(chat.id, "author");
+      expect(saved).toEqual([
+        { role: "user", content: prompt + "\n\nPlease resume" },
+        { role: "assistant", content: "partial answer" },
+      ]);
+      await owner.sendMessage(chat.id, { text: "Another question" });
+      await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
+      expect(await store.loadTranscript(chat.id, "author")).toEqual(saved);
+      expect(JSON.stringify(await owner.listEvents(chat.id))).not.toContain("sensitive detail");
+      expect(warning).toHaveBeenCalledTimes(1);
+      await owner.deleteTask(chat.id);
+    } finally {
+      release();
+      batch.mockRestore();
+      await stop();
+      stop = undefined;
     }
   });
 });

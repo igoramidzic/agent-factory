@@ -94,7 +94,7 @@ export function createRunnerCalls(
     if (owner?.workerId !== workerId && (await store.holdsLease(taskId, workerId))) {
       // Claimed before this process started.
       const task = await store.getTask(taskId);
-      if (task) {
+      if (task && task.options.workflow !== "conversation") {
         owner = { workerId, requesterId: task.requesterId };
         remember(owners, taskId, owner, OWNERS_KEPT);
       }

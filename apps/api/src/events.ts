@@ -71,11 +71,15 @@ export class EventHub {
         this.store,
         active.map((t) => t.id),
       );
-      for (const { id, activity, deletedByOwner } of batch) {
+      for (const { id, activity, deletedByOwner, private: privateTask } of batch) {
         const task = byId.get(id);
         const owner = task?.requesterId ?? deletedByOwner;
         if (!owner) continue; // Its delete notice follows.
-        const viewers = viewersAtRead.filter((sub) => this.shared || sub.userId === owner);
+        const viewers = viewersAtRead.filter(
+          (sub) =>
+            (this.shared && !privateTask && task?.options.workflow !== "conversation") ||
+            sub.userId === owner,
+        );
         if (!viewers.length) continue;
         const events = summaries.get(id) ?? [];
         const row = task && !activity ? await this.project(task) : null;

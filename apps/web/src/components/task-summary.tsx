@@ -226,7 +226,9 @@ export function TaskSummary({
           {task.result && !task.unansweredQuestions && <ResultAction result={task.result} />}
         </div>
         {/* Mount the bar at its measured widths. Only subsequent live updates transition. */}
-        {loading ? (
+        {task.workflow === "conversation" ? (
+          <span className="text-muted-foreground">Chat only. No repository access or changes.</span>
+        ) : loading ? (
           <div aria-hidden="true" className="h-11 sm:h-13" />
         ) : (
           <TimedPipeline timing={timing} status={status} />

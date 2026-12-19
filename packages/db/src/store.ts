@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   StoreError,
   initialState,
+  parseState,
   recoveredClarification,
   TERMINAL_STATUSES,
   type CatalogTla,
@@ -17,6 +18,7 @@ import {
   type InputKind,
   type InputRequest,
   type McpToken,
+  type ModelUsage,
   type NewInputRequest,
   type NewTask,
   type QueueSnapshot,
@@ -104,6 +106,8 @@ const REVIEW_URL = `COALESCE(
   CASE WHEN phase = 'resolve' THEN options #>> '{review,url}' END
 )`;
 
+const SERVICE = "options->>'workflow' = 'conversation'";
+const BOX = "options->>'workflow' IS DISTINCT FROM 'conversation'";
 const ACTIVE_TASK = "status IN ('queued', 'running', 'awaiting_input')";
 const MCP_TOKEN_FIELDS = 'id, name, mcp_expires_at AS "expiresAt", last_used_at AS "lastUsedAt"';
 
@@ -309,9 +313,14 @@ export class PgStore
     }));
   }
 
-  async saveTranscript(taskId: string, role: TranscriptKey, messages: unknown): Promise<void> {
+  async saveTranscript(
+    taskId: string,
+    role: TranscriptKey,
+    messages: unknown,
+    db: Queryable = this.pool,
+  ): Promise<void> {
     try {
-      await this.pool.query(
+      await db.query(
         `INSERT INTO task_transcripts (task_id, role, messages) VALUES ($1, $2, $3)
          ON CONFLICT (task_id, role) DO UPDATE
            SET messages = EXCLUDED.messages, updated_at = now()`,
@@ -435,6 +444,7 @@ export class PgStore
             JSON.stringify([
               repo?.id,
               input.prompt,
+              ...(options.workflow ? [{ workflow: options.workflow }] : []),
               options.baseBranch,
               options.pullRequest,
               options.maxReviewRounds,
@@ -461,7 +471,10 @@ export class PgStore
         }
       }
       if (maxActiveTasks !== undefined) {
-        checkCapacity(await this.countActiveTasks(requesterId, db), maxActiveTasks);
+        checkCapacity(
+          await this.countActiveTasks(requesterId, db, options.workflow === "conversation"),
+          maxActiveTasks,
+        );
       }
       const task = await this.insertTask(db, input);
       if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
@@ -501,7 +514,7 @@ export class PgStore
     );
     const task = rows[0]!;
     await this.insertEvent(db, task.id, "task.created", { title: input.title });
-    if (input.repo) {
+    if (input.repo && !input.options.workflow) {
       await this.insertEvent(db, task.id, "repo.resolved", {
         tla: input.repo.tlaKey,
         repo: input.repo.name,
@@ -522,12 +535,14 @@ export class PgStore
   }
 
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]> {
-    const values: unknown[] = [];
-    const where = ["true"];
-    if (filter.scope !== "everyone") {
-      values.push(userId);
-      where.push(filter.scope === "others" ? "requester_id <> $1" : "requester_id = $1");
-    }
+    const values: unknown[] = [userId];
+    const where = [
+      filter.scope === "everyone"
+        ? `(requester_id = $1 OR ${BOX})`
+        : filter.scope === "others"
+          ? `requester_id <> $1 AND ${BOX}`
+          : "requester_id = $1",
+    ];
     if (filter.statuses && filter.statuses.length > 0) {
       values.push(filter.statuses);
       where.push(`status = ANY($${values.length}::text[])`);
@@ -663,9 +678,22 @@ export class PgStore
     });
   }
 
-  async postMessage(taskId: string, text: string): Promise<Task> {
+  async postMessage(taskId: string, text: string, requestId?: string): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
+      const key = task.options.workflow === "conversation" ? requestId : undefined;
+      if (key) {
+        const prior = await db.query<{ text: string }>(
+          `SELECT payload->>'text' AS text FROM task_events
+           WHERE task_id=$1 AND type='user.message' AND payload ? 'requestId' AND payload->>'requestId'=$2`,
+          [taskId, key],
+        );
+        if (prior.rows[0]) {
+          if (prior.rows[0].text !== text)
+            throw new StoreError("conflict", "This request ID already belongs to another message.");
+          return mapTask(task);
+        }
+      }
       if (task.status === "awaiting_input") {
         throw new StoreError("conflict", `task ${taskId} is waiting for an answer to its question`);
       }
@@ -676,10 +704,10 @@ export class PgStore
         // Guidance for the turn in progress. The worker picks it up while it runs;
         // the row lock orders this against the run finishing, so a message that
         // lands just after the last look is still found (see requeueForMessages).
-        await this.insertEvent(db, taskId, "user.message", { text, steer: true });
+        await this.insertEvent(db, taskId, "user.message", { text, steer: true, requestId: key });
         return mapTask(task);
       }
-      return this.followUp(db, taskId, text);
+      return this.followUp(db, taskId, text, "manual", key);
     });
   }
 
@@ -690,9 +718,11 @@ export class PgStore
     taskId: string,
     text: string,
     source: FollowUpSource = "manual",
+    requestId?: string,
   ): Promise<Task> {
     await this.insertEvent(db, taskId, "user.message", {
       text,
+      requestId,
       ...(source === "automatic" && { source }),
     });
     return this.requeue(db, taskId, source);
@@ -720,6 +750,7 @@ export class PgStore
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
                         cancel_requested = false, attempts = 0,
+                        state = CASE WHEN ${SERVICE} THEN jsonb_set(state, '{turn}', to_jsonb(coalesce((state->>'turn')::int,1)+1)) ELSE state END,
                         options = jsonb_set(options, '{followUpSource}', to_jsonb($2::text)),
                         locked_by = NULL, lease_expires_at = NULL, updated_at = now()
        WHERE id = $1 RETURNING *`,
@@ -786,8 +817,110 @@ export class PgStore
 
   // ---- Work queue ---------------------------------------------------------
 
-  async claimNextTask(workerId: string, leaseMs: number, warm = false): Promise<Task | null> {
+  /** Every streamed batch and the final checkpoint are fenced by this attempt's lease. */
+  async writeConversation(
+    taskId: string,
+    workerId: string,
+    update:
+      | { kind: "delta"; text: string }
+      | {
+          kind: "complete";
+          through: number;
+          messages: unknown;
+          text: string;
+          usage: ModelUsage;
+        }
+      | { kind: "failed"; through: number }
+      | { kind: "shutdown" },
+  ): Promise<boolean> {
     return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `SELECT * FROM tasks
+        WHERE id=$1 AND ${SERVICE} AND status='running' AND locked_by=$2
+          AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+        [taskId, workerId],
+      );
+      const task = rows[0];
+      if (!task) return false;
+      if (task.cancel_requested) {
+        await this.cancelTask(db, taskId);
+        return false;
+      }
+      if (update.kind === "shutdown") {
+        await db.query(
+          `UPDATE tasks SET status='queued', locked_by=NULL, lease_expires_at=NULL,
+          updated_at=now() WHERE id=$1`,
+          [taskId],
+        );
+        await this.insertEvent(db, taskId, "task.status", { status: "queued" });
+        await this.notifyQueued(db);
+        return true;
+      }
+      const state = parseState(task.state);
+      const messageId = "answer-" + state.turn;
+      if (update.kind === "delta") {
+        await this.insertEvent(db, taskId, "agent.message", {
+          role: "author",
+          messageId,
+          text: update.text,
+        });
+        return true;
+      }
+      const success = update.kind === "complete";
+      const error = success ? null : "Could not finish the answer. Please try again.";
+      if (success) await this.saveTranscript(taskId, "author", update.messages, db);
+      await db.query(
+        `UPDATE tasks SET status=$2, error=$3, state=$4, locked_by=NULL, lease_expires_at=NULL,
+        updated_at=now(), finished_at=now() WHERE id=$1`,
+        [
+          taskId,
+          success ? "completed" : "failed",
+          error,
+          toJson({ ...state, lastMessageSeq: update.through }),
+        ],
+      );
+      if (success)
+        await this.insertEvent(db, taskId, "task.completed", {
+          turn: state.turn,
+          messageId,
+          summary: update.text,
+          usage: update.usage,
+        });
+      else await this.insertEvent(db, taskId, "task.failed", { error });
+      // Ordered against postMessage by the same row lock. Never strand a late steering message.
+      const unread = await db.query(
+        `SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1`,
+        [taskId, update.through],
+      );
+      if (unread.rowCount) await this.requeue(db, taskId);
+      return true;
+    });
+  }
+
+  async claimNextTask(workerId: string, leaseMs: number, warm = false): Promise<Task | null> {
+    return this.claim(workerId, leaseMs, warm);
+  }
+
+  async claimConversation(workerId: string, leaseMs: number, limit: number) {
+    return this.claim(workerId, leaseMs, false, limit);
+  }
+
+  private async claim(
+    workerId: string,
+    leaseMs: number,
+    warm: boolean,
+    conversationLimit?: number,
+  ): Promise<Task | null> {
+    return this.tx(async (db) => {
+      if (conversationLimit !== undefined) {
+        // Across replicas, serialize only service slot allocation, never inference.
+        await db.query("SELECT pg_advisory_xact_lock(726242, hashtext(current_schema()))");
+        const active = await db.query<{ full: boolean }>(
+          `SELECT count(*) >= $1 AS full FROM tasks WHERE status='running' AND ${SERVICE}`,
+          [conversationLimit],
+        );
+        if (active.rows[0]!.full) return null;
+      }
       const { rows } = await db.query<TaskRow>(
         `UPDATE tasks SET status = 'running', locked_by = $1,
                           warm_worker = CASE WHEN $3 THEN $1 ELSE NULL END,
@@ -801,9 +934,9 @@ export class PgStore
            -- FOR UPDATE would count as taken and skip. A runner started for that
            -- very task would then take another or find the queue empty and leave.
            SELECT id FROM tasks
-           WHERE status = 'queued' AND NOT cancel_requested
+           WHERE status = 'queued' AND NOT cancel_requested AND ${conversationLimit === undefined ? BOX : SERVICE}
              AND (warm_until IS NULL OR warm_until <= now())
-           ORDER BY created_at, id
+           ORDER BY ${conversationLimit === undefined ? "created_at" : "queued_at"}, id
            FOR NO KEY UPDATE SKIP LOCKED
            LIMIT 1
          )
@@ -812,7 +945,12 @@ export class PgStore
       );
       const task = rows[0];
       if (!task) return null;
-      await this.insertEvent(db, task.id, "task.status", { status: "running" });
+      await this.insertEvent(db, task.id, "task.status", {
+        status: "running",
+        ...(conversationLimit !== undefined && {
+          messageId: "answer-" + parseState(task.state).turn,
+        }),
+      });
       return mapTask(task);
     });
   }
@@ -826,8 +964,8 @@ export class PgStore
       await db.query("SELECT pg_advisory_xact_lock(726241, hashtext(current_schema()))");
       const { rows } = await db.query<{ full: boolean }>(
         `SELECT count(*) >= $1 AS full FROM tasks
-         WHERE status = 'running' OR (status = 'queued' AND
-           (dispatch_until > now() OR (warm_granted AND warm_until > now())))`,
+         WHERE ${BOX} AND (status = 'running' OR (status = 'queued' AND
+           (dispatch_until > now() OR (warm_granted AND warm_until > now()))))`,
         [maxRunners],
       );
       return rows[0]!.full ? null : reserve(db);
@@ -838,7 +976,7 @@ export class PgStore
     return !!(await this.withRunnerSlot(maxRunners, async (db) => {
       const result = await db.query(
         `UPDATE tasks SET warm_granted = true
-         WHERE id = $1 AND status = 'queued' AND NOT cancel_requested
+         WHERE id = $1 AND ${BOX} AND status = 'queued' AND NOT cancel_requested
            AND warm_until > now() AND NOT warm_granted`,
         [taskId],
       );
@@ -855,7 +993,7 @@ export class PgStore
       const { rows } = await db.query<{ dispatch_id: string }>(
         `UPDATE tasks SET dispatch_id = gen_random_uuid(),
            dispatch_until = now() + $2::double precision * interval '1 millisecond'
-         WHERE id = $1 AND status = 'queued' AND NOT cancel_requested
+         WHERE id = $1 AND ${BOX} AND status = 'queued' AND NOT cancel_requested
            AND (warm_until IS NULL OR warm_until <= now())
            AND (dispatch_until IS NULL OR dispatch_until <= now())
          RETURNING dispatch_id`,
@@ -921,8 +1059,8 @@ export class PgStore
          SELECT id FROM tasks WHERE warm_until > now() AND NOT warm_granted
          ORDER BY (status = 'queued') DESC, updated_at DESC, id
          OFFSET (SELECT greatest(0, least($1::int, $2::int - count(*))) FROM tasks
-           WHERE status = 'running' OR (status = 'queued' AND
-             (warm_granted OR warm_until IS NULL OR warm_until <= now())))
+           WHERE ${BOX} AND (status = 'running' OR (status = 'queued' AND
+             (warm_granted OR warm_until IS NULL OR warm_until <= now()))))
        ) AND warm_until > now() AND NOT warm_granted)`,
       [maxWarm, maxRunners],
     );
@@ -938,7 +1076,7 @@ export class PgStore
   ): Promise<"idle" | "claimed" | "gone"> {
     return this.tx(async (db) => {
       const { rows } = await db.query<{ status: string; warm_granted: boolean }>(
-        `SELECT status, warm_granted FROM tasks WHERE id = $1 AND warm_worker = $2
+        `SELECT status, warm_granted FROM tasks WHERE id = $1 AND ${BOX} AND warm_worker = $2
          AND warm_until > now() FOR NO KEY UPDATE`,
         [taskId, workerId],
       );
@@ -981,7 +1119,7 @@ export class PgStore
   async heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat> {
     const { rows } = await this.pool.query<{ cancel_requested: boolean }>(
       `UPDATE tasks SET lease_expires_at = now() + $3::double precision * interval '1 millisecond'
-       WHERE id = $1 AND locked_by = $2 AND status = 'running'
+       WHERE id = $1 AND locked_by = $2 AND status = 'running' AND (${BOX} OR lease_expires_at > now())
        RETURNING cancel_requested`,
       [taskId, workerId, leaseMs],
     );
@@ -1054,12 +1192,12 @@ export class PgStore
       warm_granted: boolean;
     }>(
       `SELECT r.running, q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
-       FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running') r
+       FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running' AND ${BOX}) r
        LEFT JOIN LATERAL (
          SELECT id, queued_at, created_at, warm_granted, warm_until > now() AS warm,
            dispatch_until > now() AS pending, dispatch_id IS NOT NULL AND dispatch_until <= now() AS retry
          FROM tasks
-         WHERE status = 'queued' AND NOT cancel_requested
+         WHERE status = 'queued' AND NOT cancel_requested AND ${BOX}
          ORDER BY created_at, id LIMIT $1
        ) q ON true
        ORDER BY q.created_at, q.id`,
@@ -1084,11 +1222,19 @@ export class PgStore
   }
 
   async recoverExpired(maxAttempts: number): Promise<number> {
+    return this.recover(maxAttempts, false);
+  }
+
+  async recoverConversations(maxAttempts: number): Promise<number> {
+    return this.recover(maxAttempts, true);
+  }
+
+  private async recover(maxAttempts: number, conversation: boolean): Promise<number> {
     return this.tx(async (db) => {
       const { rows } = await db.query<TaskRow>(
         // A running task with no lease at all has no worker either: treat it the same.
         `SELECT * FROM tasks
-         WHERE status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < now())
+         WHERE status = 'running' AND ${conversation ? SERVICE : BOX} AND (lease_expires_at IS NULL OR lease_expires_at < now())
          ORDER BY created_at FOR UPDATE SKIP LOCKED`,
       );
       let requeued = false;
@@ -1268,7 +1414,7 @@ export class PgStore
       const { rows } = await db.query<{ active: number; duplicate: boolean | null }>(
         `SELECT count(*)::int AS active,
                 bool_or(repo_id = $2 AND ${REVIEW_NUMBER} = $3) AS duplicate
-         FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK}`,
+         FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK} AND ${BOX}`,
         [requesterId, repo.id, number],
       );
       const { active, duplicate } = rows[0]!;
@@ -1625,9 +1771,13 @@ export class PgStore
     return Number(rows[0]!.count);
   }
 
-  async countActiveTasks(userId: string, db: Queryable = this.pool): Promise<number> {
+  async countActiveTasks(
+    userId: string,
+    db: Queryable = this.pool,
+    conversation = false,
+  ): Promise<number> {
     const { rows } = await db.query<{ count: string }>(
-      `SELECT count(*) FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK}`,
+      `SELECT count(*) FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK} AND ${conversation ? SERVICE : BOX}`,
       [userId],
     );
     return Number(rows[0]!.count);

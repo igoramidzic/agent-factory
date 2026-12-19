@@ -13,6 +13,8 @@ It is the same code as the deployed factory. A profile is only a set of defaults
 
 Local mode enables the [GitHub CLI connector](#source-control-github) and disables GitLab. To use GitLab locally, set `AF_GITLAB_ENABLED=true`, configure `GITLAB_TOKEN` and select `scmProvider: gitlab` for the relevant teams. Set `AF_GITHUB_ENABLED=false` to turn off GitHub. Plain git remains available in both profiles. Apply the same settings to the API and worker and restart both after a change.
 
+To try [private chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIONS_ENABLED=true` on the API after upgrading the local stack. The API needs model access. Chat works even when every box is busy.
+
 ## Quick start
 
 You need Node.js 24, pnpm (`corepack enable`), git, and Podman. Docker is not needed and is never used unless `AF_SANDBOX_RUNTIME=docker` asks for it.

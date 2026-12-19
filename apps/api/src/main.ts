@@ -26,6 +26,7 @@ import { createModelRegistry } from "@af/models";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
+import { startConversations } from "./conversations";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
 import { syncCatalogFile, titleOptions } from "./bootstrap";
@@ -171,7 +172,9 @@ const suggestions =
       })
     : undefined;
 
+const models = createModelRegistry(env);
 const app = await buildApp({
+  conversationsEnabled: env.AF_CONVERSATIONS_ENABLED,
   ...(env.AF_DEFAULT_MODEL && {
     taskModels: {
       available: env.AF_AVAILABLE_MODELS,
@@ -180,7 +183,7 @@ const app = await buildApp({
     },
   }),
   ticketPattern: env.AF_TICKET_PATTERN || undefined,
-  ...titleOptions(env, store, createModelRegistry(env)),
+  ...titleOptions(env, store, models),
   gitlabUrl: env.AF_SCM_GITLAB_URL,
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
@@ -321,13 +324,18 @@ function pollSuggestions() {
       scanning = undefined;
     });
 }
+const stopConversations = env.AF_CONVERSATIONS_ENABLED
+  ? await startConversations(store, models, env, () =>
+      app.log.warn("Conversation processing failed"),
+    )
+  : undefined;
 let stopping = false;
 const shutdown = async () => {
   if (stopping) return;
   stopping = true;
   clearInterval(timer);
   watcher?.close();
-  await app.close();
+  await Promise.all([app.close(), stopConversations?.()]);
   await scanning;
   await store.close();
   await pool.end();

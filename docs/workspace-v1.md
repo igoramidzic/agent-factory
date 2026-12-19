@@ -1,6 +1,6 @@
 # Agent Factory v1 · Web workspace implementation plan
 
-**Status — proposed, starting at step 0.** The web app runs background tasks today. This plan adds a persistent coding conversation, private drafts and an explicit Publish action. It does not change the behavior of existing tasks.
+**Status — private chat available behind a flag.** The [service runtime](pi-sdk.md#private-chat-in-the-api) supports conversation-only turns. The [API integration test](../apps/api/test/api.test.ts) covers streaming and follow-ups with the only box occupied, and the [store tests](../packages/db/test/db.test.ts) cover lease replacement and separate capacity limits. Deployment verification, repository tools, private drafts and explicit publication remain open. Existing background tasks keep their behavior.
 
 Start with the [first three pull requests](#suggested-first-three-pull-requests). Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
 

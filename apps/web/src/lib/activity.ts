@@ -400,6 +400,7 @@ export type TimelineItem = Base &
         kind: "message";
         role: AgentRole | undefined;
         text: string;
+        conversation?: boolean;
         submitted?: boolean;
         submission?: string;
         unanswered?: string;
@@ -542,6 +543,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   let pending: { id: string; payload: Payload; index: number } | undefined;
   const items: TimelineItem[] = [];
   let submission: number | undefined;
+  let answer: { id: string; item: Extract<TimelineItem, { kind: "message" }> } | undefined;
   // Some historical tool events have a step number to distinguish concurrent calls.
   const openTools = new Map<ToolItem, number | undefined>();
   for (const event of events) {
@@ -567,7 +569,33 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         }
         break;
       }
+      case "task.status": {
+        // A fresh lease restarts this same answer. Retire only its abandoned prefix.
+        if (answer && p["messageId"] === answer.id) {
+          items.splice(items.indexOf(answer.item), 1);
+          answer = undefined;
+        }
+        break;
+      }
       case "agent.message": {
+        const id = str(p, "messageId");
+        if (id && typeof p["text"] === "string") {
+          if (answer?.id === id) answer.item.text += p["text"];
+          else {
+            answer = {
+              id,
+              item: {
+                ...base,
+                kind: "message",
+                role: "author",
+                conversation: true,
+                text: p["text"],
+              },
+            };
+            items.push(answer.item);
+          }
+          break;
+        }
         const text = str(p, "text", "message", "content");
         if (text) items.push({ ...base, kind: "message", role: roleOf(p), text });
         break;
@@ -708,6 +736,11 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       }
       case "task.completed": {
         const summary = str(p, "summary", "message", "reason");
+        if (answer && p["messageId"] === answer.id) {
+          if (summary) answer.item.text = summary;
+          answer = undefined;
+          break;
+        }
         // Move the last submission to the final reply when the pipeline repeats it.
         const reply = submission !== undefined ? items[submission] : undefined;
         if (submission !== undefined && reply?.kind === "message" && reply.text === summary)
@@ -796,7 +829,8 @@ export function threadEntries(items: readonly TimelineItem[]) {
   for (const [index, item] of items.entries()) {
     if (
       index <= lastOutcome &&
-      (item.kind === "outcome" ||
+      ((item.kind === "message" && item.conversation) ||
+        item.kind === "outcome" ||
         item.kind === "user" ||
         item.kind === "answer" ||
         item.kind === "question" ||

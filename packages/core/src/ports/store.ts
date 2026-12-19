@@ -192,7 +192,9 @@ export interface ReviewTaskStore {
 
 /** A wakeup, or null when the listener has reconnected and changes may be missing. */
 export type TaskNotice =
-  { id: string; activity?: boolean; deletedByOwner?: string } | { reauthenticate: string } | null;
+  | { id: string; activity?: boolean; deletedByOwner?: string; private?: boolean }
+  | { reauthenticate: string }
+  | null;
 
 export interface TaskNames {
   requester: { displayName: string } | null;
@@ -278,7 +280,7 @@ export interface TaskStore extends PipelineStore {
    * Throws StoreError("conflict") while the task waits for an answer or is being
    * cancelled.
    */
-  postMessage(taskId: string, text: string): Promise<Task>;
+  postMessage(taskId: string, text: string, requestId?: string): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`
