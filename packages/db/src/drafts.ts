@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import {
+  content,
+  validateContent,
+  draftDiff,
+  StoreError,
+  type DraftAction,
+  type DraftContent,
+  type DraftRevision,
+  type RepositoryRevision,
+  type Draft,
+  type Repo,
+  type TaskChanges,
+  parseState,
+} from "@af/core";
+import type { TaskRow, ExecutionRow } from "./rows";
+
+type DB = Pick<pg.Pool, "query">;
+interface Row extends DraftContent {
+  parent: string | null;
+  turn: number;
+  action: string;
+  created_at: Date;
+  completed_at: Date | null;
+  base: RepositoryRevision;
+  slug: string;
+  requester_id: string;
+  repo_id: string;
+}
+function metadata(row: Row): DraftRevision {
+  const { id, parent, turn, action, digest } = row;
+  return {
+    id,
+    parent,
+    turn,
+    action,
+    digest,
+    createdAt: row.created_at.toISOString(),
+    completedAt: row.completed_at?.toISOString() ?? null,
+  };
+}
+export function conflict(): never {
+  throw new StoreError("conflict", "The draft or repository changed. Refresh before continuing.");
+}
+
+export async function versions(db: DB, taskId: string, turn?: number) {
+  const { rows } = await db.query<Row>(
+    `SELECT * FROM private_drafts WHERE task_id=$1 AND (completed_at IS NULL OR id=(
+ SELECT id FROM private_drafts WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY seq DESC LIMIT 1))`,
+    [taskId],
+  );
+  const current = rows.find((r) => r.completed_at);
+  const partial = rows.find((r) => !r.completed_at);
+  const active = partial?.turn === turn && partial ? partial : current;
+  return { current, partial, active };
+}
+
+export async function revision(db: DB, taskId: string, id: string | null) {
+  if (!id) return;
+  const row = (
+    await db.query<Row>(
+      "SELECT * FROM private_drafts WHERE task_id=$1 AND id=$2 AND completed_at IS NOT NULL",
+      [taskId, id],
+    )
+  ).rows[0];
+  if (!row) conflict();
+  return validateContent(row.base, row);
+}
+
+export async function checkpoint(db: DB, row: ExecutionRow, draft: DraftContent) {
+  const { current, active, partial } = await versions(db, row.task_id, row.turn);
+  if (
+    active?.id !== row.checkpoint.draftRevision ||
+    active?.digest !== row.checkpoint.digest ||
+    (partial && partial.turn !== row.turn)
+  )
+    conflict();
+  const data = validateContent(row.revision, draft);
+  await db.query(
+    `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'edit',$9,$10)
+ ON CONFLICT(task_id) WHERE completed_at IS NULL DO UPDATE SET id=excluded.id,digest=excluded.digest,files=excluded.files`,
+    [
+      data.id,
+      row.task_id,
+      row.requester_id,
+      row.repo_id,
+      row.slug,
+      row.revision,
+      current?.id ?? null,
+      row.turn,
+      data.digest,
+      JSON.stringify(data.files),
+    ],
+  );
+}
+
+export function ensureScope(task: TaskRow, repo: Repo | null, record?: Row) {
+  const state = parseState(task.state);
+  if (
+    !repo ||
+    task.options.workflow !== "conversation" ||
+    repo.tlaId !== task.tla_id ||
+    (state.pinnedSlug &&
+      (state.pinnedSlug !== repo.slug || state.pinnedProvider !== repo.scmProvider)) ||
+    (record &&
+      (record.requester_id !== task.requester_id ||
+        record.repo_id !== repo.id ||
+        record.slug !== repo.slug ||
+        record.base.provider !== repo.scmProvider ||
+        record.base.sha !== state.baseSha ||
+        record.base.ref !== state.baseBranch))
+  )
+    conflict();
+  return repo;
+}
+
+export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: DraftAction) {
+  const id = task.id;
+  const receipt = await db.query<{ same: boolean }>(
+    "SELECT input=$3::jsonb AS same FROM draft_actions WHERE task_id=$1 AND request_id=$2",
+    [id, action.requestId, action],
+  );
+  if (receipt.rows[0]) {
+    if (!receipt.rows[0].same) conflict();
+    return;
+  }
+  const { current, partial } = await versions(db, id);
+  const latest = partial ?? current;
+  if (
+    !latest ||
+    repo.readOnly ||
+    task.status === "running" ||
+    task.status === "queued" ||
+    action.expectedRevision !== (current?.id ?? null) ||
+    action.expectedPartial !== (partial?.id ?? null) ||
+    Boolean(partial) !== ["resume", "drop"].includes(action.action) ||
+    (action.action === "restore") !== Boolean(action.target)
+  )
+    conflict();
+  ensureScope(task, repo, latest);
+  await db.query("INSERT INTO draft_actions VALUES($1,$2,$3)", [id, action.requestId, action]);
+  if (partial)
+    await db.query("DELETE FROM private_drafts WHERE id=$1 AND task_id=$2", [partial.id, id]);
+  if (action.action === "drop") return { revision: current?.id ?? null, discard: true };
+  const source = partial
+    ? validateContent(partial.base, partial)
+    : await revision(db, id, action.target ?? (action.action === "undo" ? current!.parent : null));
+  const next = content(latest.base, randomUUID(), source?.files ?? []);
+  await db.query(
+    `INSERT INTO private_drafts(id,task_id,requester_id,repo_id,slug,base,parent,turn,action,digest,files,completed_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp())`,
+    [
+      next.id,
+      id,
+      task.requester_id,
+      repo.id,
+      repo.slug,
+      latest.base,
+      current?.id ?? null,
+      parseState(task.state).turn,
+      action.action,
+      next.digest,
+      JSON.stringify(next.files),
+    ],
+  );
+  return { revision: next.id, discard: action.action === "discard" };
+}
+
+export async function projectDraft(
+  db: DB,
+  task: TaskRow,
+  repo: Repo,
+  headSha: string | null,
+): Promise<TaskChanges> {
+  const { baseSha, baseBranch, turn } = parseState(task.state);
+  const { current, partial } = await versions(db, task.id);
+  const last = partial ?? current;
+  const result: TaskChanges = { branch: null, baseSha, baseBranch, files: [] };
+  if (!last) return result;
+  ensureScope(task, repo, last);
+  const saved = current ? validateContent(current.base, current) : undefined;
+  const parent = current && (await revision(db, task.id, current.parent));
+  result.files = draftDiff(saved?.files ?? []);
+  const history = await db.query<Row>(
+    "SELECT id,parent,turn,action,digest,created_at,completed_at FROM private_drafts WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY seq DESC",
+    [task.id],
+  );
+  const { rows } = await db.query<ExecutionRow>(
+    `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL AND NOT checkpoint?'edit' ORDER BY created_at DESC LIMIT 32`,
+    [task.id],
+  );
+  const checks: Draft["checks"] = rows.map((r) => ({
+    id: r.id,
+    turn: r.turn,
+    sha: r.revision.sha,
+    baseline: r.checkpoint.baseline,
+    revision: r.checkpoint.baseline ? null : (r.checkpoint.draftRevision ?? null),
+    digest: r.checkpoint.baseline ? null : (r.checkpoint.digest ?? null),
+    current:
+      !r.checkpoint.baseline &&
+      r.revision.sha === baseSha &&
+      r.checkpoint.draftRevision === saved?.id &&
+      r.checkpoint.digest === saved?.digest,
+    operation: r.operation,
+    result: r.result,
+  }));
+  const show = partial && (partial.turn !== turn || !["running", "queued"].includes(task.status));
+  result.draft = {
+    editable: !repo.readOnly,
+    id: task.id,
+    base: last.base,
+    headSha,
+    current: current ? metadata(current) : null,
+    history: history.rows.map(metadata),
+    latest: draftDiff(saved?.files ?? [], parent?.files),
+    partial: show
+      ? {
+          revision: metadata(partial),
+          files: draftDiff(validateContent(partial.base, partial).files, saved?.files),
+        }
+      : null,
+    checks,
+  };
+  return result;
+}

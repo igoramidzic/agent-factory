@@ -127,7 +127,10 @@ export function createRunnerCalls(
     if (call === "claimWork") {
       if (!options.executionLimits || !store.claimWork)
         throw new HttpError(403, "forbidden", "Execution disabled.");
-      const claim = await store.claimWork(workerId, as(call).leaseMs, options.executionLimits);
+      const claim = await store.claimWork(workerId, as(call).leaseMs, {
+        ...options.executionLimits,
+        drafts: options.executionLimits.drafts === true && as(call).limits.drafts === true,
+      });
       if (claim && !claim.execution) await owned(claim.id, workerId);
       return claim;
     }

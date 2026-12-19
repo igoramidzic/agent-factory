@@ -7,6 +7,8 @@ import { createTokenAuth } from "@af/api/auth";
 import { createSecretRunnerAuth } from "@af/api/runner-auth";
 import {
   loadEnv,
+  content,
+  type DraftContent,
   type ExecutionCommand,
   type ExecutionResult,
   type ExecutionUpdate,
@@ -80,22 +82,36 @@ async function fixture(provider = "git" as "git" | "gitlab") {
     command = "node -v",
     options: Partial<ExecutionCommand> = {},
     target = task,
+    proposal?: DraftContent,
   ) => {
     const owner = "conversation:" + randomUUID();
     expect((await store.claimConversation(owner, 30000, 1))?.id).toBe(target.id);
-    expect(await store.writeConversation(target.id, owner, { kind: "revision", revision })).toBe(
-      true,
-    );
+    expect(
+      await store.writeConversation(target.id, owner, {
+        kind: "revision",
+        revision,
+        pin: true,
+        slug: repo.slug,
+      }),
+    ).toBe(true);
     const request = {
       kind: "execute" as const,
       slug: repo.slug,
       headSha: git.head,
       request: {
+        ...(proposal && {
+          edit: {
+            edits: [
+              { action: "create" as const, path: "note.txt", old_text: null, new_text: "private" },
+            ],
+          },
+        }),
         operation: { cwd: ".", command, timeoutSeconds: 15, ...options },
         toolCallId: randomUUID(),
         revision,
       },
       checkpoint: {
+        ...(proposal && { proposal, editAllowed: true }),
         startedAt: Date.now(),
         through: 0,
         citations: [],
@@ -218,6 +234,52 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
     expect(await results()).toMatchObject([{ failure: "access", stdout: "" }]);
     expect(await update({ phase: "heartbeat" })).toBe("lost");
   });
+  it("requires both RPC peers to opt into GitLab draft claims and binds capture to the lease", async () => {
+    const { pool, git, task, store, queue } = await fixture("gitlab");
+    await pool.query("UPDATE repos SET read_only=false");
+    const token = "private-draft-rpc-token";
+    const caps = { ...limits, drafts: true };
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      runners: {
+        auth: createSecretRunnerAuth(token),
+        migrations: () => appliedMigrations(pool),
+        executionLimits: caps,
+      },
+    });
+    const url = await app.listen({ host: "127.0.0.1", port: 0 });
+    cleanup.push(() => app.close());
+    const runner = new RemoteStore({ url, token: async () => token, workerId: "leased" });
+    const proposal = content({ provider: "gitlab", ref: "main", sha: git.head }, randomUUID(), [
+      { path: "note.txt", mode: "100644", before: null, after: "private" },
+    ]);
+    await queue("Private file edit", {}, task, proposal);
+    expect(await runner.claimWork("", 30000, limits)).toBeNull();
+    const claim = (await runner.claimWork("", 30000, caps))!.execution!;
+    expect(claim.proposal).toEqual(proposal);
+    const update = (msg: ExecutionUpdate) => runner.executionUpdate(task.id, "", claim.lease, msg);
+    await update({ phase: "reused" });
+    await update({ phase: "running", actualSha: git.head });
+    await update({ phase: "progress", step: "capturing" });
+    const done: ExecutionUpdate = {
+      phase: "finish",
+      result: {
+        exitCode: 0,
+        actualSha: git.head,
+        warm: true,
+        stdout: "",
+        stderr: "",
+        durationMs: 5,
+        timing: { captureMs: 2 },
+        truncated: false,
+      },
+    };
+    expect(await update(done)).toBe("lost");
+    expect(await update({ ...done, captured: proposal.digest })).toBe("ok");
+    expect((await store.workingDraft((await store.getTask(task.id))!)).draft).toEqual(proposal);
+    expect(await update({ ...done, captured: proposal.digest })).toBe("lost");
+  });
   it("dispatches queued commands without appending launch diagnostics or claiming a background pipeline", async () => {
     const { store, queue, task } = await fixture();
     await queue();
@@ -295,6 +357,130 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
       vi.unstubAllGlobals();
     }
   });
+  it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
+    "reconstructs exact edits after box replacement without persisting setup or test writes",
+    async () => {
+      const { git, repo, task, store, pool, results } = await fixture();
+      await pool.query("UPDATE repos SET read_only=false,setup=$1", [
+        JSON.stringify(["echo incidental >src/auth.js; touch ready"]),
+      ]);
+      const revision = { provider: "git" as const, ref: "main", sha: git.head };
+      const env = loadEnv({
+        AF_PROFILE: "local",
+        AF_DB_SCHEMA: "t" + randomUUID().replaceAll("-", ""),
+        AF_DATA_DIR: join(git.path, ".scratch"),
+        AF_SANDBOX_IMAGE: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
+        AF_SANDBOX_RUNTIME: process.env.AF_TEST_SANDBOX_RUNTIME,
+        AF_CONVERSATION_EDITS: "true",
+        AF_RUNNER_MAX_WARM: "2",
+      });
+      const boxes = createSandboxProvider(env);
+      const runner = () => executionWorker(env, store, "runner", boxes, async () => null);
+      let worker = runner();
+      cleanup.push(() => worker.close());
+      let draft: DraftContent | undefined;
+      async function run(command: string, after?: string) {
+        const owner = "conversation:" + randomUUID();
+        expect((await store.claimConversation(owner, 30000, 1))?.id).toEqual(task.id);
+        await store.writeConversation(task.id, owner, {
+          kind: "revision",
+          revision,
+          pin: true,
+          slug: repo.slug,
+        });
+        const proposal = after
+          ? content(revision, randomUUID(), [
+              { path: "src/auth.js", mode: "100644", before: "original\n", after },
+            ])
+          : undefined;
+        const edit = after
+          ? {
+              edits: [
+                {
+                  path: "src/auth.js",
+                  action: "replace" as const,
+                  old_text: draft?.files[0]?.after ?? "original\n",
+                  new_text: after,
+                },
+              ],
+            }
+          : undefined;
+        await store.writeConversation(task.id, owner, {
+          kind: "execute",
+          slug: repo.slug,
+          headSha: git.head,
+          request: {
+            revision,
+            toolCallId: randomUUID(),
+            operation: { command, cwd: ".", timeoutSeconds: 20 },
+            edit,
+            digest: draft?.digest,
+            draftRevision: draft?.id,
+          },
+          checkpoint: {
+            editAllowed: true,
+            proposal,
+            through: 0,
+            startedAt: Date.now(),
+            usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+            citations: [],
+            timing: { firstTokenMs: 0, firstReadMs: 0, firstAnswerMs: null },
+          },
+        });
+        expect(await store.claimWork("legacy", 30000, limits)).toBeNull();
+        const claim = (await store.claimWork("runner", 30000, worker.limits))!.execution!;
+        expect(claim.draft).toEqual(draft);
+        await worker.run(claim, new AbortController().signal);
+        if (proposal) draft = proposal;
+        return (await results()).at(-1);
+      }
+      expect(await run("Private file edit", "throw Error('draft failure')\n")).toMatchObject({
+        exitCode: 0,
+        warm: false,
+      });
+      const failure = await run("test -e ready && node src/auth.js");
+      expect(failure?.exitCode).toBe(1);
+      expect(failure?.stderr).toContain("draft failure");
+      expect(await run("Private file edit", "console.log('fixed')\n")).toMatchObject({
+        exitCode: 0,
+        warm: true,
+      });
+      const first = await run("node src/auth.js && echo wrong > src/auth.js && touch stray");
+      expect(first).toMatchObject({ exitCode: 0, warm: false, stdout: "fixed\n" });
+      expect(await run("test ! -f stray && node src/auth.js")).toMatchObject({
+        exitCode: 0,
+        warm: true,
+        stdout: "fixed\n",
+      });
+      // Simulate damage to the warm volume copy before its validation.
+      const originalCreate = boxes.create.bind(boxes);
+      const prepare = vi.spyOn(boxes, "create").mockImplementationOnce(async (options) => {
+        const box = await originalCreate(options);
+        await box.exec("git rm -q -f -- src/auth.js");
+        return box;
+      });
+      expect(await run("node src/auth.js")).toMatchObject({
+        exitCode: 0,
+        warm: false,
+        stdout: "fixed\n",
+      });
+      expect(prepare).toHaveBeenCalledTimes(3);
+      prepare.mockRestore();
+      await worker.close();
+      expect(await boxes.list!()).toHaveLength(0);
+      env.AF_RUNNER_MAX_WARM = 0;
+      worker = runner();
+      expect(await run("test ! -f stray && node src/auth.js")).toMatchObject({
+        exitCode: 0,
+        warm: false,
+        stdout: "fixed\n",
+      });
+      expect(await boxes.list!()).toHaveLength(0);
+      const taskNow = await store.getTask(task.id);
+      expect((await store.workingDraft(taskNow!)).draft).toEqual(draft);
+    },
+    120000,
+  );
   it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
     "executes pinned, credential-free, disposable commands and cancels active processes",
     async () => {

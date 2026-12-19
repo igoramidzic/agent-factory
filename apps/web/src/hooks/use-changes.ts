@@ -4,17 +4,23 @@ import type { ChangeCounts } from "@/lib/activity";
 import { useSession } from "@/lib/session";
 
 /** The diff is read only while it is `wanted`, and again whenever the task saves a new one. */
-export function useTaskChanges(taskId: string, wanted: boolean, saved: ChangeCounts | undefined) {
+export function useTaskChanges(
+  taskId: string,
+  wanted: boolean,
+  saved: ChangeCounts | undefined,
+  revision?: number,
+) {
   const { client } = useSession();
   const queryClient = useQueryClient();
   useEffect(() => {
-    if (saved) void queryClient.invalidateQueries({ queryKey: ["task-changes", taskId] });
-  }, [queryClient, taskId, saved]);
+    if (saved || revision)
+      void queryClient.invalidateQueries({ queryKey: ["task-changes", taskId] });
+  }, [queryClient, taskId, saved, revision]);
   return useQuery({
     queryKey: ["task-changes", taskId],
     queryFn: () => client.taskChanges(taskId),
     enabled: wanted,
-    staleTime: Infinity,
+    staleTime: revision ? 0 : Infinity,
   });
 }
 

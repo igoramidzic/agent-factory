@@ -9,6 +9,13 @@ export * from "./errors";
 export * from "./follow";
 export {
   conversationEventSchema,
+  draftEventSchema,
+  draftActionSchema,
+  draftSchema,
+  type Draft,
+  type DraftAction,
+  type DraftRevision,
+  type DraftEvent,
   executionPayloadSchema,
   type ExecutionPayload,
   type ExecutionResult,

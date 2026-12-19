@@ -53,7 +53,7 @@ export function readDraft(key: string): Draft {
       if (typeof saved?.text === "string")
         return {
           text: saved.text,
-          ...(saved.conversation === true && { conversation: true }),
+          ...(typeof saved.conversation === "boolean" && { conversation: saved.conversation }),
           repo: readRepo(saved.repo),
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
           ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),

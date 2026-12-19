@@ -1,3 +1,4 @@
+import { DraftControls, type DraftView } from "./draft-controls";
 import type { FileDiff, TaskChanges } from "@af/core/api-contract";
 import {
   ChevronRightIcon,
@@ -449,7 +450,8 @@ function Files({
 
 /** The files a task has changed, and how. Updates in place while the author works. */
 export function ChangesPanel({
-  changes,
+  changes: source,
+  busy,
   error,
   target,
   full,
@@ -457,6 +459,7 @@ export function ChangesPanel({
   onClose,
 }: {
   changes: TaskChanges | undefined;
+  busy?: boolean;
   error?: string | undefined;
   target?: ChangesTarget | undefined;
   full: boolean;
@@ -464,6 +467,21 @@ export function ChangesPanel({
   onFull?: ((full: boolean) => void) | undefined;
   onClose: () => void;
 }) {
+  const [view, setView] = useState<DraftView>("All changes");
+  const draft = source?.draft;
+  const selected = view === "Partial" && !draft?.partial ? "All changes" : view;
+  const changes =
+    draft && source
+      ? {
+          ...source,
+          files:
+            selected === "Last edit"
+              ? draft.latest
+              : selected === "Partial"
+                ? draft.partial!.files
+                : source.files,
+        }
+      : source;
   const panel = useRef<HTMLElement>(null);
   const [showTree, setShowTree] = useState(true);
   const counts = changes && countChanges(changes.files);
@@ -541,13 +559,17 @@ export function ChangesPanel({
         </div>
         {changes && <Against changes={changes} />}
       </header>
+      {draft && <DraftControls draft={draft} view={selected} onView={setView} busy={!!busy} />}
+      {changes && !changes.files.length && (
+        <p className="p-4 text-muted-foreground">No unpublished changes in this view.</p>
+      )}
       {error && (
         <Alert variant="destructive" className="m-4 w-auto">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       {changes && changes.files.length > 0 && (
-        <Files files={changes.files} showTree={showTree} target={target} />
+        <Files key={selected} files={changes.files} showTree={showTree} target={target} />
       )}
       {!changes && !error && (
         <p role="status" className="px-4 py-10 text-center text-muted-foreground">

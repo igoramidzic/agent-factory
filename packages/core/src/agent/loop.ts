@@ -3,10 +3,12 @@ import type { LanguageModel, ModelMessage } from "ai";
 import type { z } from "zod";
 import type {
   FileCitation,
+  FileDiff,
   AgentContext,
   RepositoryRevision,
   RepositoryToolActivity,
 } from "../api-contract";
+import type { DraftContent } from "../pipeline/drafts";
 import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
 import type { RepositoryAccess } from "../ports/repository";
 import type { AgentRole } from "../domain";
@@ -226,6 +228,12 @@ export type ModelStepOptions = Pick<
 > & { modelMs?: number[] };
 
 export interface ConversationOptions {
+  drafts?: {
+    editable: boolean;
+    recovery: boolean;
+    current?: DraftContent;
+    diff: (turn: number | null) => Promise<FileDiff[]>;
+  };
   execution?: {
     turn: number;
     enabled: boolean;

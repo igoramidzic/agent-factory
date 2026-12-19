@@ -93,6 +93,8 @@ export const pipelineStateSchema = z.object({
   baseBranch: z.string().nullable(),
   baseSha: z.string().nullable(),
   pinnedConversation: z.boolean().optional(),
+  pinnedSlug: z.string().optional(),
+  pinnedProvider: z.string().optional(),
   branch: z.string().nullable(),
   plan: verifyPlanSchema.nullable(),
   /** Where the commands run, decided once from the base commit. Absent on older tasks. */

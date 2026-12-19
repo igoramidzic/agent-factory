@@ -58,6 +58,9 @@ export interface ExecutionRow {
 export function executionIdentity(row: ExecutionRow) {
   return {
     executionId: row.id,
+    ...(row.checkpoint.baseline
+      ? { baseline: true }
+      : { digest: row.checkpoint.digest, draftRevision: row.checkpoint.draftRevision }),
     turn: row.turn,
     messageId: "answer-" + row.turn,
     toolCallId: row.tool_call_id,

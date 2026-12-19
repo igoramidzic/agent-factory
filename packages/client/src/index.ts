@@ -8,6 +8,13 @@ export * from "./render";
 export * from "./style";
 export {
   conversationEventSchema,
+  draftEventSchema,
+  draftActionSchema,
+  draftSchema,
+  type Draft,
+  type DraftAction,
+  type DraftRevision,
+  type DraftEvent,
   executionPayloadSchema,
   type ExecutionPayload,
   type ExecutionResult,

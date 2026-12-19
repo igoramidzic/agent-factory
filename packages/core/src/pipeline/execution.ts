@@ -8,6 +8,9 @@ import type { ScmProvider } from "../ports/scm";
 import { planVerification, runSetup } from "./verify";
 import { shellQuote } from "./shell";
 
+import { materialize } from "./materialize";
+
+const preparedTree = new WeakMap<Sandbox, string>();
 type Send = (update: ExecutionUpdate) => Promise<void>;
 const now = () => Date.now();
 const elapsed = (at: number) => Math.max(0, now() - at);
@@ -151,7 +154,28 @@ export async function executeCommand(
   send: Send,
   signal: AbortSignal,
 ): Promise<ExecutionResult> {
-  const { repo, taskId, requesterId, revision } = claim;
+  const result = await executeAttempt(deps, claim, send, signal, true);
+  // Only a failed validation on a warm copy can fall back. No running
+  // transition has been sent, so the requested operation cannot run twice.
+  if (
+    result.warm &&
+    !signal.aborted &&
+    (result.failure === "restore" || result.failure === "setup")
+  ) {
+    const cold = await executeAttempt(deps, claim, send, signal, false);
+    cold.timing.reuseMs = result.timing.reuseMs;
+    return cold;
+  }
+  return result;
+}
+async function executeAttempt(
+  deps: ExecutionDeps,
+  claim: ExecutionClaim,
+  send: Send,
+  signal: AbortSignal,
+  allowWarm: boolean,
+): Promise<ExecutionResult> {
+  const { repo, taskId, requesterId, revision, draft, proposal } = claim;
   const { sandboxes, cache } = deps;
   const labels = { [TASK_LABEL]: taskId, [PRIVATE_LABEL]: "true" };
   const image = repo.sandboxImage ?? deps.image;
@@ -171,6 +195,13 @@ export async function executeCommand(
     if (sandboxes.id !== "docker") throw new Error("Isolation unavailable");
     const sha = commitShaSchema.parse(revision.sha);
     const op = commandSchema.parse(claim.operation);
+    if (
+      Boolean(claim.edit) !== Boolean(proposal) ||
+      claim.digest !== draft?.digest ||
+      claim.draftRevision !== draft?.id ||
+      (proposal && repo.readOnly)
+    )
+      throw new Error("Invalid private operation");
     stage = "access";
     const { scm, scope } = await deps.authorize();
     key = JSON.stringify([
@@ -185,11 +216,12 @@ export async function executeCommand(
       image,
       repo.setup,
       repo.verify,
+      proposal ? "clean-editor" : [draft?.id, draft?.digest],
     ]);
     signal.throwIfAborted();
     stage = "infrastructure";
     const provision = now();
-    seed = cache.take(key);
+    seed = allowWarm ? cache.take(key) : undefined;
     if (seed) {
       try {
         box = await sandboxes.create({
@@ -240,10 +272,18 @@ export async function executeCommand(
       result.timing.checkoutMs = elapsed(checkout);
       stage = "setup";
       await send({ phase: "setup" });
-      const start = now();
-      const setup = repo.setup ?? (await planVerification(guarded, repo)).setup;
+      const setup = proposal ? [] : (repo.setup ?? (await planVerification(guarded, repo)).setup);
+      if (draft && !proposal) {
+        stage = "restore";
+        await send({ phase: "progress", step: "restoring" });
+        const restoring = now();
+        preparedTree.set(seed, await materialize(seed, revision, draft, signal, "stage"));
+        result.timing.restoreMs = elapsed(restoring);
+        stage = "setup";
+      }
+      const settingUp = now();
       const checks = await runSetup(guarded, setup, deps.setupTimeoutMs);
-      result.timing.setupMs = elapsed(start);
+      result.timing.setupMs = elapsed(settingUp);
       if (checks.some((c) => c.exitCode !== 0)) throw new Error("Setup failed");
       signal.throwIfAborted();
       await seed.freeze();
@@ -255,13 +295,60 @@ export async function executeCommand(
     if (!box) throw new Error("Missing workspace");
     signal.throwIfAborted();
     stage = "setup";
-    const checked = await box.exec("git rev-parse HEAD && git diff --quiet HEAD --", {
-      signal,
-      timeoutMs: 15000,
-    });
+    if (draft && !proposal) {
+      stage = "restore";
+      // Reject a changed index. Undo tracked setup side effects in this
+      // disposable copy only, then validate the actual source again.
+      const tree = preparedTree.get(seed);
+      if (
+        !tree ||
+        (
+          await box.exec(
+            'test "$(git write-tree)" = ' +
+              tree +
+              " && git restore --worktree -- . && git diff --quiet --",
+            { signal, timeoutMs: 30000 },
+          )
+        ).exitCode !== 0 ||
+        (await materialize(box, revision, draft, signal, "verify")) !== tree
+      )
+        throw new Error("Workspace changed");
+    }
+    const checked = await box.exec(
+      draft && !proposal ? "git rev-parse HEAD" : "git rev-parse HEAD && git diff --quiet HEAD --",
+      {
+        signal,
+        timeoutMs: 15000,
+      },
+    );
     if (checked.exitCode !== 0 || checked.stdout.trim() !== sha)
       throw new Error("Workspace changed");
     result.actualSha = sha;
+    if (proposal) {
+      stage = "restore";
+      if (draft) {
+        await send({ phase: "progress", step: "restoring" });
+        const start = now();
+        await materialize(box, revision, draft, signal, "restore");
+        result.timing.restoreMs = elapsed(start);
+      }
+      stage = "access";
+      if ((await deps.authorize()).scope !== scope) throw new Error("Access changed");
+      await send({ phase: "running", actualSha: sha });
+      stage = "edit";
+      await send({ phase: "progress", step: "editing" });
+      const start = now();
+      if (draft) await materialize(box, revision, draft, signal, "reset");
+      await materialize(box, revision, proposal, signal, "restore");
+      result.timing.editMs = elapsed(start);
+      await send({ phase: "progress", step: "capturing" });
+      const capture = now();
+      await materialize(box, revision, proposal, signal, "verify");
+      result.timing.captureMs = elapsed(capture);
+      result.durationMs = elapsed(start);
+      result.exitCode = 0;
+      return result;
+    }
     stage = "start";
     const dir = await box.exec("realpath -e -- " + shellQuote(op.cwd), { signal, timeoutMs: 5000 });
     const path = dir.stdout.trim();

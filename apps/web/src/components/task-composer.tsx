@@ -103,7 +103,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, repo, setRepo, clear } = draft;
   const submission = prepareTask(draft);
-  const conversation = draft.conversation === true;
+
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   const [typed, setTyped] = useState("");
   // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
@@ -125,6 +125,16 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     queryFn: () => client.catalog(),
     staleTime: 60_000,
   });
+  const conversation = draft.conversation ?? catalog.data?.editingAvailable === true;
+  const readOnly =
+    repo &&
+    catalog.data?.tlas.some(
+      (tla) =>
+        (!repo.ref || tla.key === repo.ref.tla) &&
+        tla.repos.some(
+          (r) => r.readOnly && r.slug === repo.slug && (!repo.ref || r.name === repo.ref.repo),
+        ),
+    );
   const github = useQuery({
     queryKey: ["github"],
     queryFn: () => client.githubStatus(),
@@ -225,7 +235,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       {(catalog.data?.conversationsAvailable || conversation) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <div role="group" aria-label="Work mode" className="inline-flex gap-0.5 bg-muted p-0.5">
-            {[false, true].map((chat) => (
+            {[true, false].map((chat) => (
               <Button
                 key={String(chat)}
                 type="button"
@@ -239,7 +249,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
                   textarea.current?.focus();
                 }}
               >
-                {chat ? "Private chat" : "Task"}
+                {chat ? "Private chat" : "Background task"}
               </Button>
             ))}
           </div>
@@ -247,12 +257,21 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             <span>
               {!catalog.isPending && !catalog.data?.conversationsAvailable
                 ? "Private chat is unavailable."
-                : catalog.data?.executionAvailable
-                  ? "Ask about code or run checks in an isolated box. Changes are temporary."
-                  : "Ask about committed code. No commands or changes."}
+                : catalog.data?.editingAvailable
+                  ? readOnly
+                    ? "Read-only repository. You can ask questions and run isolated checks."
+                    : "Ask about code, edit privately and run checks. Nothing is published."
+                  : catalog.data?.executionAvailable
+                    ? "Ask about code or run checks in an isolated box. Changes are temporary."
+                    : "Ask about committed code. No commands or changes."}
             </span>
           )}
         </div>
+      )}
+      {!conversation && catalog.data?.editingAvailable && (
+        <p className="text-xs text-muted-foreground">
+          Background tasks can publish changes according to repository settings.
+        </p>
       )}
       <ComposerBox
         conversation={conversation}
@@ -261,7 +280,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         value={prompt}
         disabled={create.isPending}
         onChange={(text) => {
-          setPrompt(text);
+          setPrompt(text, conversation);
           if (!text.trim()) setMissingRepo(false);
         }}
       >

@@ -1,6 +1,6 @@
 # Agent Factory v1 · Web workspace implementation plan
 
-**Status — private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Enable [on-demand commands](runners.md#private-command-execution) separately on isolated runners. Persistent editing, private drafts and explicit publication remain open.
+**Status — private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Enable [on-demand commands](runners.md#private-command-execution) separately on isolated runners. [Private editing](#3-edit-test-and-keep-a-draft-across-turns) adds durable drafts behind `AF_CONVERSATION_EDITS`. Explicit publication remains open.
 
 Start with the [first three pull requests](#suggested-first-three-pull-requests). Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
 
@@ -10,7 +10,7 @@ Start with the [first three pull requests](#suggested-first-three-pull-requests)
 - [ ] [1. Protect private turns](#1-make-private-workspace-turns-a-first-class-execution-path) — enforce access and prevent unintended external writes.
 - [ ] [2. Ask and Plan](#2-ship-the-private-ask-and-plan-experience) — answer a follow-up with every box busy, then reconnect and resume.
   - [x] [Service repository tools](../packages/core/src/agent/repository.ts) — [four turns at capacity and event replay](../apps/api/test/repository-chat.test.ts), [provider isolation](../apps/api/test/repositories.test.ts) and [lease recovery](../packages/db/test/db.test.ts).
-- [ ] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
+- [x] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
 - [ ] [4. Publish](#4-add-explicit-recoverable-publication) — publish the reviewed revision exactly once, including after a retry. Start the coding pilot here.
 - [ ] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
 - [ ] [6. Respond](#6-reply-resolve-and-implement-feedback) — reply, resolve and apply selected feedback from the same chat.
@@ -51,6 +51,14 @@ GitHub requires both the local profile and local authentication. An explicit fla
 
 The default landing experience is the most recent accessible conversation or a new-chat composer. Keep the current task board available for monitoring legacy work. A chat URL restores the selected conversation. A review link restores the MR and selected thread or job after access checks.
 
+### Start a chat without a repository
+
+**Planned follow-up.** Let New chat accept a first message with the repository picker empty. Keep general questions, planning and follow-ups in a private chat under “No repository”. Keep the picker available from the header and composer. Never infer access from a URL, the last selection or a repository name in a message.
+
+When a request needs source, ask the developer to choose a repository. Attach the authorized project and pin its revision once under the task lock, preserving the task ID, transcript, event cursor and requester. Until then omit repository tools, execution, edits and publication. Make the repository optional only on the private creation contract, with capability detection for older servers. Preserve the existing background task requirements. Competing attachment requests cannot silently change the selected repository or move a draft.
+
+**Exit test** — Start a chat with an empty catalog, ask two questions and reload. Confirm zero provider calls and zero boxes. Request a code change, cancel the picker, then attach a permitted project and continue on the same URL. Verify access denial, a stale second tab and an older client.
+
 ## Proposed infrastructure for interactive chat
 
 In the [runner deployment](runners.md#how-it-works), the dispatcher starts or reuses a box before the main author loop runs. A box is a runner job with a checkout. Move ordinary chat into a bounded [Pi](pi-sdk.md) worker alongside the API and dispatcher. Give this worker model access and read-only tools. Keep repository commands out of the service. Persist the conversation in Cloud SQL so it can resume on a different instance.
@@ -77,7 +85,7 @@ Browser ── submit turn / reconnect via SSE ──► API ──► Cloud SQL
 
 **First implementation.** Add an execution destination for each runnable turn. Legacy tasks keep the current box pipeline. Workspace edits use the same box tools and stop at a private draft. Ask and Plan use a restricted service worker. Filter both the dispatcher and the runner claim queries so they cannot race the service worker. Centralize the claim for the next turn per task, regardless of destination. Give service conversations their own concurrency limit, independent of the box cap.
 
-**When a question needs a box.** Save the pending read request, ordered messages, expected draft revision and continuation in one transaction. Release the service lease and enqueue the same turn for a restricted read in the box. A unique tool-call ID ties the result to the turn. Resume with that result and preserve the original access policy. Do not start a second author or replay the developer's prompt as a new request. For the first release, keeping the existing editing loop inside the box avoids converting every shell command into a network call.
+**When a question needs a box.** Save the pending read request, ordered messages, expected draft revision and continuation in one transaction. Release the service lease and enqueue the same turn for a restricted read in the box. A unique tool-call ID ties the result to the turn. Resume with that result and preserve the original access policy. Do not start a second author or replay the developer's prompt as a new request. The service batches related file operations into one leased call and resumes Pi from its receipt.
 
 **Stop and resume.** Closing the browser detaches the viewer. Stop records cancellation, interrupts inference and any active command, and prevents late results from being applied after ownership changes. Cancellation does not reverse an external write. Reconcile any uncertain outcome before replay. Resume acquires a fresh lease and restores the last consistent state. A process restart is not expected to preserve a model stream or a shell process.
 
@@ -106,7 +114,7 @@ Keep the current warm policy initially. The [warm follow-up defaults](runners.md
 
 ## Main decisions
 
-1. **Treat a task as a conversation in the new experience.** Keep the task ID, events, permissions and URLs. A turn is one developer request and its outcome. A runner attempt is a replaceable execution of that work. One chat owns one repository and at most one active target branch or MR. A different independent change starts another chat. This keeps multiple related requests together without designing a multi-repository scheduler.
+1. **Treat a task as a conversation in the new experience.** Keep the task ID, events, permissions and URLs. A turn is one developer request and its outcome. A runner attempt is a replaceable execution of that work. A repository-backed chat owns one repository and at most one active target branch or MR. [Optional repository selection](#start-a-chat-without-a-repository) is planned for a later release. A different independent change starts another chat. This keeps multiple related requests together without designing a multi-repository scheduler.
 2. **Separate completion from publication.** A completed turn can leave an answer, a proposed plan or an unpublished draft. None of these closes the chat. Publish, reply, resolve and reopen are deliberate actions. An agent finishing work grants no permission to perform them.
 3. **Keep Cloud Run and Cloud SQL for PostgreSQL.** Preserve job dispatch, warm reuse, leases, cancellation and checkpoint restoration. Make the database authoritative for drafts and history. A warm checkout saves latency. It carries no guarantee that services, ignored files or dependencies survive.
 4. **Keep the new workflow opt-in during migration.** Existing tasks, CLI, MCP, integrations and automations retain their current behavior unless explicitly opted in. Make a workspace task recognizable to the worker before it can be claimed. Never send one to a worker that could interpret it as an automatic publishing task.
@@ -252,6 +260,8 @@ All 63 structured ranges resolved at the commit and all explicit inline path and
 
 ### 3. Edit, test and keep a draft across turns
 
+**Private editing decision.** Keep one Pi loop in the service. A batch describes exact text edits to a pinned, authorized tree. The service computes the expected file delta in memory. Only a leased offline box may materialize it and attest to the captured bytes. The background checkpoint stages the whole tree, so it cannot distinguish an intended edit from a test artifact. Private edits use a clean checkout without running project scripts. Checks restore the validated delta before setup and run in disposable copies. PostgreSQL owns both the recovery checkpoint and completed history. Only the final turn transaction advances the saved revision. No private operation enters the background review or publication pipeline.
+
 - Reuse the author loop, model registry, sandbox, file tools and verification logic. Restore the last saved draft over its pinned base before editing. Keep checks sourced from trusted configuration or the base commit, even if the agent edits test configuration.
 - Separate an in-progress recovery checkpoint from a completed draft. Store immutable draft revisions or an equivalent retained snapshot. Save base SHA, expected MR source head, branch, patch, digest, verification results, review state and producing turn. Write the completed draft pointer, turn outcome and event atomically. A successful answer-only turn leaves the draft intact.
 - On cancellation or failure, keep the last completed draft and identify partial progress separately. Offer resume of recoverable work or discard of the partial attempt. Never promote incomplete output silently. If the base or target moved, preserve the old draft, show the changed target and require a refresh or conflict-resolution turn.
@@ -260,6 +270,40 @@ All 63 structured ranges resolved at the commit and all explicit inline path and
 - Retain the warm follow-up path. Test the same sequence with warm reuse disabled. Instrument checkout, setup and model time separately before optimizing runner lifetimes.
 
 **Exit test** — Edit A, ask a question, edit B, cancel C, release the runner and resume. The draft contains A and B exactly. No external write has occurred. The user can discard the draft without closing the chat.
+
+#### Verified private drafts
+
+The [local workflow](local.md#edit-privately) uses the [same API and event cursor](workspace-api.md#private-drafts) for edits, checks and questions. See [Pi permissions](pi-sdk.md#private-editing) and [reconstruction](runners.md#reconstructing-private-drafts). Review, MR targets and required checks for publication belong to the next step.
+
+One browser session used GitHub `sindresorhus/escape-string-regexp` at `a7f7daba`, the configured Claude Opus 5.5 model, PostgreSQL and offline Podman with Node 24. The project needed no install. These are individual observations in milliseconds, not throughput targets. First token includes tool calls. After box measures the wait for first nonblank answer text after the last execution. Total starts at the service claim.
+
+| Turn                                                                        | Service queue | First token | After box | Total |
+| --------------------------------------------------------------------------- | ------------: | ----------: | --------: | ----: |
+| Explain escaping, no box                                                    |            21 |       10809 |         — | 17733 |
+| Recommend a change, no box                                                  |             8 |        3385 |         — |  7863 |
+| Change type error and check syntax                                          |             9 |        2458 |      2181 | 26531 |
+| Explain diff, no box                                                        |             9 |        2151 |         — |  3829 |
+| Add four tests and run them                                                 |            22 |        2862 |      4102 | 34393 |
+| Repeat test command warm                                                    |            17 |        2502 |      3540 |  8683 |
+| Locate new helper calls, no box                                             |            20 |        2746 |         — |  6721 |
+| After restart, hash files and run tests                                     |             5 |        3156 |      3383 | 10382 |
+| Add a fifth test and run cold                                               |             9 |        3147 |      3968 | 21675 |
+| After cancellation and explicit resume, check six tests and cite the helper |            26 |        4409 |      8041 | 18240 |
+| Introduce a failing expectation and observe exit 1                          |            15 |        3400 |      7091 | 25038 |
+| Fix it, six passes and zero skipped                                         |             4 |        3297 |      3534 | 17899 |
+
+| Selected operations         | Box queue | Provision or copy | Checkout | Restore | Setup | Edit | Capture | Command | Request through receipt |
+| --------------------------- | --------: | ----------------: | -------: | ------: | ----: | ---: | ------: | ------: | ----------------------: |
+| First edit                  |        15 |               663 |      435 |       — |     0 |  159 |     127 |       — |                    2411 |
+| Second edit, warm           |        18 |               418 |        — |     120 |     — |  285 |     139 |       — |                    1892 |
+| Four tests, cold            |        11 |               544 |      443 |     119 |     0 |    — |       — |     172 |                    2868 |
+| Same tests, warm            |        19 |               381 |        — |       — |     — |    — |       — |     191 |                    1860 |
+| Hash and test after restart |        18 |               640 |      417 |     129 |     0 |    — |       — |     176 |                    2814 |
+| Third edit, reuse disabled  |        18 |               614 |      384 |     123 |     0 |  257 |     114 |       — |                    2808 |
+
+Receipt time includes access checks, validation and release. Checkpoint writes took 2–5 ms and completed revision updates took 3–6 ms inside the transaction. Model and provider time dominated this small fixture. The first helper answer located the right lines but lacked structured references. Prioritizing changed files in the bounded preview yielded private citations on the resumed run.
+
+The accumulated diff held the one-line replacement and 19 new lines. Last edit isolated those 19 lines. Both reconstructed file hashes matched the independently hashed stored bytes after stopping the service and worker, disabling warm retention and reloading. Stopping the sixth-test edit during a delayed check left five tests saved. Resume created a new revision with no current checks. Undo, restoring turn five and discarding all left the same chat usable. The observed GitHub head stayed unchanged. [API tests](../apps/api/test/drafts.test.ts) cover dropping an attempt, two requesters, conflicting requests, moved heads and revocation. [Worker tests](../apps/worker/test/execution.test.ts) cover dirty setup and command copies, runner loss and remote RPC. No live GitLab or Cloud Run measurement was taken.
 
 ### 4. Add explicit, recoverable publication
 

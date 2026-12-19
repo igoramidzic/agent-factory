@@ -136,14 +136,30 @@ function TaskDetail({ id }: { id: string }) {
   const unknown = !feed.loading && saved === undefined;
   // Once it stops, the conversation ends with the files it changed.
   const ended = !feed.loading && task.data !== undefined && !live;
+  const draftEvent = conversation
+    ? feed.events.findLast(
+        (e) =>
+          e.type === "draft" &&
+          ["saved", "partial", "restored", "discarded", "conflict", "failed"].includes(
+            String(e.payload.phase),
+          ),
+      )
+    : undefined;
   const changes = useTaskChanges(
     id,
-    !conversation && (panel !== "closed" || unknown || ended),
+    conversation
+      ? Boolean(draftEvent) || panel !== "closed"
+      : panel !== "closed" || unknown || ended,
     saved,
+    conversation
+      ? ended
+        ? Math.max(transition?.seq ?? 0, draftEvent?.seq ?? 0)
+        : draftEvent?.seq
+      : undefined,
   );
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
   // Without changes there is nothing to offer, whatever was chosen before.
-  const changed = counts !== undefined && counts.files > 0;
+  const changed = Boolean(draftEvent) || (counts !== undefined && counts.files > 0);
   const shown = changed ? panel : "closed";
   const beside = shown !== "closed";
   const { history, showLatest, jumpToLatest } = useFollowLatest(
@@ -158,7 +174,8 @@ function TaskDetail({ id }: { id: string }) {
   useEffect(() => {
     atLatest.current = !showLatest;
   });
-  const edited = ended && changed ? changes.data?.files : undefined;
+  const edited =
+    ended && changed && !(conversation && changes.error) ? changes.data?.files : undefined;
   const listsFiles = edited !== undefined && edited.length > 0;
   const wasLive = useRef(false);
   useLayoutEffect(() => {
@@ -237,7 +254,8 @@ function TaskDetail({ id }: { id: string }) {
       state={shown}
       panel={
         <ChangesPanel
-          changes={changes.data}
+          changes={changes.error && conversation ? undefined : changes.data}
+          busy={live}
           error={changes.error ? errorMessage(changes.error) : undefined}
           target={target}
           full={shown === "full"}
@@ -282,15 +300,36 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
         changes={
-          listsFiles && (
-            <EditedFiles
-              files={edited}
-              onOpen={(path) => {
-                if (path) setTarget({ path });
-                setPanel("open");
-              }}
-            />
-          )
+          <>
+            {conversation && changed && (
+              <button
+                type="button"
+                onClick={() => setPanel("open")}
+                className="mb-2 text-xs font-medium text-muted-foreground underline-offset-4 hover:underline"
+              >
+                {changes.error
+                  ? "Draft unavailable"
+                  : changes.data?.draft?.partial
+                    ? "Interrupted · Review partial work"
+                    : changes.data?.draft?.current
+                      ? changes.data.files.length
+                        ? "Private draft · " + changes.data.draft.current.id.slice(0, 8)
+                        : "No unpublished changes"
+                      : draftEvent?.payload.phase === "conflict"
+                        ? "Branch changed"
+                        : "View changes"}
+              </button>
+            )}
+            {listsFiles && (
+              <EditedFiles
+                files={edited}
+                onOpen={(path) => {
+                  if (path) setTarget({ path });
+                  setPanel("open");
+                }}
+              />
+            )}
+          </>
         }
         question={
           pendingInput &&

@@ -1,11 +1,11 @@
 # Web workspace feature checklist
 
-The [implementation plan](workspace-v1.md) explains how to build and verify this workspace. This inventory records 127 ideas from the Factory research and Agent Factory design work. Each title links to a related Factory or GitLab reference, or to our own design. The descriptions explain how the idea would fit Agent Factory. Some combine features from multiple products.
+The [implementation plan](workspace-v1.md) explains how to build and verify this workspace. This inventory records 128 ideas from the Factory research and Agent Factory design work. Each title links to a related Factory or GitLab reference, or to our own design. The descriptions explain how the idea would fit Agent Factory. Some combine features from multiple products.
 
 | Decision                          | Count | How to use it                                                                                                   |
 | --------------------------------- | ----: | --------------------------------------------------------------------------------------------------------------- |
 | [V1](#v1-checklist)               |    35 | Check an item when the behavior is verified in the web workspace. Existing building blocks alone leave it open. |
-| [Consider later](#consider-later) |    41 | Revisit after pilot feedback. Move an accepted item into the plan with an exit test.                            |
+| [Consider later](#consider-later) |    42 | Revisit after pilot feedback. Move an accepted item into the plan with an exit test.                            |
 | [Out of scope](#out-of-scope)     |    51 | Keep for reference. No implementation is planned.                                                               |
 
 ## V1 checklist
@@ -28,7 +28,7 @@ The first pilot covers private conversation through publication. The full releas
 [Steps 1–2](workspace-v1.md#1-make-private-workspace-turns-a-first-class-execution-path) · 10 capabilities
 
 - [ ] **[Web workspace](https://docs.factory.com/factory-app/overview)** — Make the existing browser app the place to code, review and follow builds.
-- [ ] **[A chat that outlives the job](https://docs.factory.com/api-reference/sessions)** — Keep a timeline across questions, edits, tests and follow-ups. Reuse task messages and events. A finished run should leave the composer open.
+- [x] **[A chat that outlives the job](https://docs.factory.com/api-reference/sessions)** — Keep a timeline across questions, edits, tests and follow-ups. Reuse task messages and events. A finished run should leave the composer open.
 - [ ] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Group chats by repository and show which need an answer. Reuse task history and status.
 - [x] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. The [at-capacity API test](../apps/api/test/repository-chat.test.ts) and [browser smoke test](workspace-v1.md#verified-read-only-slice) cover read-only answers and follow-ups. [Performance trials](workspace-v1.md#repository-conversation-performance) measure reuse of authorized, revision-pinned evidence across questions.
 - [ ] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
@@ -40,12 +40,12 @@ The first pilot covers private conversation through publication. The full releas
 
 ### Editing and publishing
 
-[Steps 3–4](workspace-v1.md#3-edit-test-and-keep-a-draft-across-turns) · 6 capabilities
+[Steps 3–4](workspace-v1.md#3-edit-test-and-keep-a-draft-across-turns) · 6 capabilities · [Browser trial and recovery tests](workspace-v1.md#verified-private-drafts)
 
-- [ ] **[Edit and test in chat](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Ask for a change, run a focused test and ask for another edit. Reuse Pi and existing verification.
-- [ ] **[Changes beside chat](https://docs.factory.com/factory-app/overview)** — Inspect the accumulated diff alongside the conversation before publishing.
-- [ ] **[Cold resume with unpublished edits](workspace-v1.md)** — Restore the base commit, draft patch, conversation and test summary on a fresh runner. Detect a moved branch before applying edits.
-- [ ] **[Warm follow-ups](workspace-v1.md)** — Reuse the existing short runner window for speed. Never rely on it for saved work.
+- [x] **[Edit and test in chat](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Ask for a change, run a focused test and ask for another edit. Reuse Pi and existing verification.
+- [x] **[Changes beside chat](https://docs.factory.com/factory-app/overview)** — Inspect the accumulated diff alongside the conversation before publishing.
+- [x] **[Cold resume with unpublished edits](workspace-v1.md)** — Restore the base commit, draft patch, conversation and test summary on a fresh runner. Detect a moved branch before applying edits.
+- [x] **[Warm follow-ups](workspace-v1.md)** — Reuse the existing short runner window for speed. Never rely on it for saved work.
 - [ ] **[Explicit publish action](workspace-v1.md)** — Preview the destination, diff and public text. Require confirmation for each push or request update.
 - [ ] **[One writer per branch](workspace-v1.md)** — Serialize publication to the same branch and reject stale heads. Allow independent private drafts.
 
@@ -77,6 +77,8 @@ The first pilot covers private conversation through publication. The full releas
 Revisit [queueing, search, forks and conflict assistance](workspace-v1.md#web-enhancements-to-reconsider-after-the-first-pilot) first. Preserve existing behavior where an item extends a feature already in use.
 
 ### Coding conversations
+
+- **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Make project selection optional for a new private chat. Attach a repository later in the same conversation when code access is needed.
 
 - **[Queue the next instruction](https://docs.factory.com/changelog/release-notes)** — Queue a separate turn to run later while keeping live steering available for the current turn.
 - **[Fork a conversation](https://docs.factory.com/droid-cli/cli-reference)** — Try a competing approach from a copy without changing the original discussion.

@@ -43,6 +43,7 @@ type RepositoryRevision = {
   sha: string;
 };
 type FileCitation = {
+  draftRevision?: string;
   path: string;
   startLine: number;
   endLine: number;
@@ -54,6 +55,7 @@ type RepositoryTool =
   | "read_file"
   | "search_files"
   | "search_code"
+  | "read_diff"
   | "read_instructions";
 type RepositoryToolActivity = {
   tool: RepositoryTool;
@@ -85,6 +87,7 @@ type ConversationTiming = {
   };
 };
 type ConversationPayloads = {
+  draft: DraftEvent;
   execution: ExecutionPayload;
   "repo.resolved": { messageId: string; revision: RepositoryRevision };
   "agent.tool": RepositoryToolActivity & { role: "author"; messageId: string };
@@ -131,6 +134,8 @@ type ExecutionResult = {
   stderr: string;
   truncated: boolean;
   failure?:
+    | "restore"
+    | "edit"
     | "checkout"
     | "setup"
     | "start"
@@ -145,6 +150,9 @@ type ExecutionResult = {
   timing: {
     provisionMs?: number;
     checkoutMs?: number;
+    restoreMs?: number;
+    editMs?: number;
+    captureMs?: number;
     setupMs?: number;
     reuseMs?: number;
     firstOutputMs?: number;
@@ -152,6 +160,9 @@ type ExecutionResult = {
   };
 };
 type ExecutionPayload = {
+  baseline?: boolean;
+  draftRevision?: string;
+  digest?: string;
   executionId: string;
   turn: number;
   messageId: string;
@@ -230,6 +241,221 @@ For example, these are three selected `execution` payloads from a single turn, w
 - `client.cancel(id)` sends `POST /v1/tasks/:id/cancel`. Stop queued work immediately or wait for the active worker to stop. Resume by sending another message. An expired queue wait has no command result. For `uncertain`, the command may have run. A null exit code conveys no observed exit. Zero duration on lost or cancelled work means unknown. Captured output can be partial. Never retry on reconnect.
 - `requestedMs` starts at the first service claim. Provisioning `queueMs` starts at the box handoff. Result timings measure preparation, first output since command start and cleanup independently. `afterExecutionMs` measures from the persisted result to the first nonblank final response text. `totalMs` includes box waits and continuation. Timings omit stages that were skipped.
 - The existing authenticated `POST /internal/runner/call` adds `claimWork`, `executionUpdate` and `executionToken`. See the [RPC schemas](../packages/core/src/runner-contract.ts) and [claim and update types](../packages/core/src/ports/execution.ts). Only the assigned worker and current lease may report or request the scoped GitLab credential. The browser never receives a lease.
+
+## Private drafts
+
+The shared [schemas](../packages/core/src/api-contract.ts) and both client entry points add the following types. `CatalogResponse.editingAvailable?: boolean` enables private editing alongside private chat and execution. Repository entries can include `readOnly?: boolean`. Only the server can grant editing. Use the usual conversation messages. There is no public file-write endpoint. A citation with `draftRevision` refers to unpublished lines at that UUID over `sha`. Never link those lines to a provider URL.
+
+```ts
+type FileDiff = {
+  path: string;
+  oldPath: string | null;
+  status: "added" | "modified" | "deleted" | "renamed";
+  binary: boolean;
+  additions: number;
+  deletions: number;
+  diff: string | null;
+};
+type DraftRevision = {
+  id: string;
+  parent: string | null;
+  turn: number;
+  action: string;
+  digest: string;
+  createdAt: string;
+  completedAt: string | null;
+};
+type Draft = {
+  id: string;
+  editable?: boolean;
+  base: RepositoryRevision;
+  headSha: string | null;
+  current: DraftRevision | null;
+  history: DraftRevision[];
+  latest: FileDiff[];
+  partial: { revision: DraftRevision; files: FileDiff[] } | null;
+  checks: {
+    id: string;
+    baseline?: boolean;
+    turn: number;
+    sha: string;
+    revision: string | null;
+    digest: string | null;
+    current: boolean;
+    operation: ExecutionCommand;
+    result: ExecutionResult;
+  }[];
+};
+type TaskChanges = {
+  baseBranch: string | null;
+  baseSha: string | null;
+  branch: string | null;
+  files: FileDiff[];
+  draft?: Draft;
+};
+type DraftAction = {
+  requestId: string;
+  expectedRevision: string | null;
+  expectedPartial: string | null;
+  action: "restore" | "undo" | "discard" | "resume" | "drop";
+  target?: string;
+};
+type DraftEvent = {
+  turn: number;
+  messageId: string;
+  revision: string | null;
+  phase:
+    | "requested"
+    | "restoring"
+    | "editing"
+    | "capturing"
+    | "checkpoint"
+    | "saving"
+    | "saved"
+    | "partial"
+    | "restored"
+    | "discarded"
+    | "stale"
+    | "conflict"
+    | "failed";
+  executionId?: string;
+  toolCallId?: string;
+  files?: { path: string; action: string }[];
+  headSha?: string | null;
+  persistenceMs?: number;
+};
+```
+
+### Inspect changes
+
+`client.taskChanges(id)` calls `GET /v1/tasks/:id/changes`. The stable draft ID is the task ID. The private branch field stays null. Before the first captured change the optional draft can be absent. Top-level files compare the pin with the current save. Latest compares that revision with its parent. History lists completed revisions newest first. Ask the agent about a particular edit turn to retrieve its parent comparison with `read_diff`. Partial files compare an interrupted checkpoint with the last completed save, or with the pin if there is no save. A null hunk indicates an omitted large diff. Binary files are unsupported for edits.
+
+Checks list the last 32 completed command receipts. A current result requires an exact base, revision UUID and digest match. The flag identifies the tested inputs even on failure. Inspect exit, failure, output, truncation and test counts. An explicit base comparison has `baseline: true`, null draft fields and `current: false`. Older results remain in the event history.
+
+An illustrative first save with a syntax check returns
+
+```json
+{
+  "baseSha": "a7f7dabaf336bda98d2166848af15d9168b10bcf",
+  "baseBranch": "main",
+  "branch": null,
+  "files": [
+    {
+      "path": "note.md",
+      "oldPath": null,
+      "status": "added",
+      "binary": false,
+      "additions": 1,
+      "deletions": 0,
+      "diff": "@@ -1,0 +1,1 @@\n+Accepts strings only."
+    }
+  ],
+  "draft": {
+    "id": "84e4d578-8521-4fa2-b70a-632069234d87",
+    "editable": true,
+    "base": {
+      "provider": "github",
+      "ref": "main",
+      "sha": "a7f7dabaf336bda98d2166848af15d9168b10bcf"
+    },
+    "headSha": "a7f7dabaf336bda98d2166848af15d9168b10bcf",
+    "current": {
+      "id": "f7dbafe0-27a5-42e9-a3fb-22beab27b861",
+      "parent": null,
+      "turn": 3,
+      "action": "edit",
+      "digest": "ff159eb42cc7c2c15769289c5abe8b0594a3682c4c425afd75d81eb677ab6eb4",
+      "createdAt": "2026-12-19T09:22:00.120Z",
+      "completedAt": "2026-12-19T09:22:08.205Z"
+    },
+    "history": [
+      {
+        "id": "f7dbafe0-27a5-42e9-a3fb-22beab27b861",
+        "parent": null,
+        "turn": 3,
+        "action": "edit",
+        "digest": "ff159eb42cc7c2c15769289c5abe8b0594a3682c4c425afd75d81eb677ab6eb4",
+        "createdAt": "2026-12-19T09:22:00.120Z",
+        "completedAt": "2026-12-19T09:22:08.205Z"
+      }
+    ],
+    "partial": null,
+    "latest": [
+      {
+        "path": "note.md",
+        "oldPath": null,
+        "status": "added",
+        "binary": false,
+        "additions": 1,
+        "deletions": 0,
+        "diff": "@@ -1,0 +1,1 @@\n+Accepts strings only."
+      }
+    ],
+    "checks": [
+      {
+        "id": "1a888775-ce25-4b99-9ba3-9748608cf914",
+        "turn": 3,
+        "sha": "a7f7dabaf336bda98d2166848af15d9168b10bcf",
+        "revision": "f7dbafe0-27a5-42e9-a3fb-22beab27b861",
+        "digest": "ff159eb42cc7c2c15769289c5abe8b0594a3682c4c425afd75d81eb677ab6eb4",
+        "current": true,
+        "operation": {
+          "command": "node --check index.js",
+          "cwd": ".",
+          "timeoutSeconds": 30
+        },
+        "result": {
+          "exitCode": 0,
+          "stdout": "",
+          "stderr": "",
+          "durationMs": 149,
+          "truncated": false,
+          "warm": false,
+          "actualSha": "a7f7dabaf336bda98d2166848af15d9168b10bcf",
+          "timing": {
+            "restoreMs": 121,
+            "checkoutMs": 515
+          }
+        }
+      }
+    ]
+  }
+}
+```
+
+### Recover or change the saved revision
+
+`client.draftAction(id, body)` calls `POST /v1/tasks/:id/draft` and returns the authoritative `TaskChanges`. Confirm the specific action with the requester. Supply both observed UUIDs, including explicit nulls. For example, after an interruption following the save above, the requester can adopt the partial files with
+
+```json
+{
+  "action": "resume",
+  "requestId": "055e456a-bca8-47f1-aee5-2606973feaf6",
+  "expectedRevision": "f7dbafe0-27a5-42e9-a3fb-22beab27b861",
+  "expectedPartial": "d6d06ca2-30d2-4c55-83d1-46f0ec34037b"
+}
+```
+
+- Resume appends a revision from the checkpoint. Drop removes only partial work. Resolve a pending partial before another edit. Neither action reruns the request.
+- Restore requires `target` set to a completed UUID from this task. Omit it for every other action. Undo returns to the current revision's parent or the base. Discard returns to the base. Each appends a new revision and invalidates earlier checks. Deleting the chat removes its history.
+- Retry the identical action with its original request UUID. It returns the latest view without another transition. A changed payload for the same UUID, stale expectations, a busy chat, read-only policy or an invalid transition yields 409. Refresh and review again. Other users receive 404. The owner must still have repository access. Failed authorization yields 403.
+- Compare `headSha` with `base.sha`. A different value means the branch moved. Null means the head is unavailable. Edits require a matching head. Inspection or local history changes never repin the chat. Use a new chat to work on a newer head.
+
+### Replay editing activity
+
+Use the existing SSE cursor and `conversationEventSchema`. Pair a `draft` request with its `execution` by UUID. The latter reports waiting, preparation, output, release and continuation. Edits carry operation names and paths in draft events. An execution's optional revision and digest identify the input. The checkpoint identifies the captured output. For example, a saved payload for the preceding completed edit is
+
+```json
+{
+  "phase": "saved",
+  "turn": 3,
+  "messageId": "answer-3",
+  "revision": "f7dbafe0-27a5-42e9-a3fb-22beab27b861",
+  "persistenceMs": 3
+}
+```
+
+A checkpoint or saving event is provisional. Only saved, restored and discarded events reflect committed transitions. Refetch changes after these, a partial, failure, conflict or terminal turn. Invalidate old checks on stale. On reconnect apply each sequence once and refetch after a gap. Never resubmit an edit from a stream event. The shared client handles transport for web, CLI and MCP. Existing task consumers can ignore the new event and optional fields. No runner credentials or file bodies travel in draft activity.
 
 ## Example replay
 

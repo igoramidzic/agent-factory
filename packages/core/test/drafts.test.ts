@@ -1,0 +1,124 @@
+import { randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import {
+  content,
+  draftDiff,
+  overlay,
+  propose,
+  validateContent,
+  type Edits,
+  type RepositorySnapshot,
+} from "../src";
+
+const revision = { sha: "0".repeat(40), ref: "main", provider: "gitlab" as const };
+const snapshot: RepositorySnapshot = {
+  revision,
+  tree: async (dir) => {
+    if (dir) throw Error("No such directory");
+    return {
+      truncated: false,
+      entries: ["bin", "obsolete", "other", "link"].map((path, i) => ({
+        path,
+        mode: ["100755", "100644", "100644", "120000"][i]!,
+        id: String(i + 1).repeat(40),
+      })),
+    };
+  },
+  blob: async (id) => Buffer.from("source " + id[0] + "\n"),
+};
+const op = (
+  path: string,
+  action: Edits["edits"][number]["action"],
+  new_text: string | null = null,
+  old_text: string | null = null,
+) => ({ path, action, new_text, old_text });
+it("overlays only regular paths on the immutable provider tree and calculates per-turn hunks", async () => {
+  const first = await propose(
+    snapshot,
+    undefined,
+    {
+      edits: [
+        op("bin", "rename", "cmd"),
+        op("obsolete", "delete"),
+        op("tests/a", "create", "new\n"),
+      ],
+    },
+    randomUUID(),
+  );
+  const second = await propose(
+    snapshot,
+    first,
+    { edits: [op("cmd", "replace", "$1", "source")] },
+    randomUUID(),
+  );
+  expect(first.files.find((f) => f.path === "cmd")!.after).toEqual("source 1\n");
+  expect(draftDiff(second.files)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        status: "renamed",
+        path: "cmd",
+        oldPath: "bin",
+        additions: 1,
+        deletions: 1,
+      }),
+      expect.objectContaining({ status: "deleted", path: "obsolete" }),
+      expect.objectContaining({ status: "added", path: "tests/a" }),
+    ]),
+  );
+  expect(draftDiff(second.files, first.files)).toMatchObject([{ status: "modified", path: "cmd" }]);
+  expect(draftDiff(second.files, first.files)[0]!.diff).toContain("+$1 1");
+  const view = overlay(snapshot, second);
+  const tree = await view.tree("", true);
+  expect(tree.entries.map((e) => e.path)).toEqual(["cmd", "tests/a", "tests", "other", "link"]);
+  expect(tree.entries[0]!.mode).toBe("100755");
+  expect(Buffer.from(await view.blob(tree.entries[0]!.id)).toString()).toEqual("$1 1\n");
+  expect(Buffer.from(await view.blob("3".repeat(40))).toString()).toBe("source 3\n");
+  expect((await view.tree("tests", false)).entries.map((e) => e.path)).toEqual(["tests/a"]);
+  expect(() => validateContent({ ...revision, ref: "changed" }, first)).toThrow();
+  expect(() => overlay(snapshot, { ...first, files: [] })).toThrow();
+  expect(() => content(revision, first.id, [...first.files, ...first.files])).toThrow();
+});
+it("rejects unsafe, binary, ambiguous or oversized changes as one unit", async () => {
+  for (const item of [
+    op("link", "delete"),
+    op("other", "rename", "bin"),
+    op("bin", "create", "x"),
+    op("other", "replace", "y", "missing"),
+    op("x", "create", "x".repeat(262145)),
+    op("x", "create", "a\0b"),
+    op("x", "create", "ok", "unexpected"),
+    op("x\udfff", "create", "ok"),
+    op("x", "create", "ghp_" + "a".repeat(20)),
+    ...[
+      "abs/../tmp",
+      "/abs",
+      ".git/config",
+      "dir/.env",
+      "dist/a",
+      "node_modules/a",
+      "a\\..",
+      "a.log",
+      ".agent-factory.yml",
+    ].map((p) => op(p, "create", "x")),
+  ]) {
+    await expect(propose(snapshot, undefined, { edits: [item] }, randomUUID())).rejects.toThrow();
+  }
+  await expect(
+    propose(
+      { ...snapshot, tree: async () => ({ entries: [], truncated: true }) },
+      undefined,
+      { edits: [op("foo", "create", "x")] },
+      randomUUID(),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    propose(
+      snapshot,
+      undefined,
+      {
+        edits: Array.from({ length: 10 }, (_, i) => op("large" + i, "create", "x".repeat(250000))),
+      },
+      randomUUID(),
+    ),
+  ).rejects.toThrow();
+});

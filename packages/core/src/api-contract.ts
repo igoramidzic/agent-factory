@@ -154,6 +154,7 @@ export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
 export const fileCitationSchema = z
   .object({
     path: z.string().min(1),
+    draftRevision: z.uuid().optional(),
     startLine: z.number().int().positive(),
     endLine: z.number().int().positive(),
     sha: commitShaSchema,
@@ -167,6 +168,7 @@ const repositoryTool = z.enum([
   "search_files",
   "search_code",
   "read_instructions",
+  "read_diff",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 const activity = z.object({ tool: repositoryTool, toolCallId: z.string(), summary: z.string() });
@@ -202,6 +204,8 @@ export const executionResultSchema = z.object({
   truncated: z.boolean(),
   failure: z
     .enum([
+      "restore",
+      "edit",
       "checkout",
       "setup",
       "start",
@@ -218,6 +222,9 @@ export const executionResultSchema = z.object({
   timing: z.object({
     provisionMs: tokens.optional(),
     checkoutMs: tokens.optional(),
+    restoreMs: tokens.optional(),
+    editMs: tokens.optional(),
+    captureMs: tokens.optional(),
     setupMs: tokens.optional(),
     reuseMs: tokens.optional(),
     firstOutputMs: tokens.optional(),
@@ -231,6 +238,9 @@ export const executionOutputSchema = z.object({
 });
 export const executionPayloadSchema = z
   .object({
+    baseline: z.boolean().optional(),
+    draftRevision: z.uuid().optional(),
+    digest: z.string().optional(),
     executionId: z.uuid(),
     turn: tokens,
     messageId: z.string(),
@@ -285,8 +295,36 @@ const conversationTiming = z.object({
 export type ConversationTiming = z.infer<typeof conversationTiming>;
 const answerId = z.object({ messageId: z.string() });
 const author = answerId.extend({ role: z.literal("author") });
+export const draftEventSchema = z.object({
+  phase: z.enum([
+    "requested",
+    "restoring",
+    "editing",
+    "capturing",
+    "checkpoint",
+    "saving",
+    "saved",
+    "partial",
+    "restored",
+    "discarded",
+    "stale",
+    "conflict",
+    "failed",
+  ]),
+  turn: tokens,
+  messageId: z.string(),
+  revision: z.uuid().nullable(),
+  executionId: z.uuid().optional(),
+  toolCallId: z.string().optional(),
+  files: z.array(z.object({ path: z.string(), action: z.string() })).optional(),
+  headSha: commitShaSchema.nullable().optional(),
+  persistenceMs: tokens.optional(),
+});
+export type DraftEvent = z.infer<typeof draftEventSchema>;
+
 /** Narrow only conversation events. Existing box events share these names. */
 export const conversationEventSchema = z.discriminatedUnion("type", [
+  eventSchema.extend({ type: z.literal("draft"), payload: draftEventSchema }),
   eventSchema.extend({ type: z.literal("execution"), payload: executionPayloadSchema }),
   eventSchema.extend({
     type: z.literal("repo.resolved"),
@@ -572,6 +610,49 @@ export const fileDiffSchema = z.object({
 });
 export type FileDiff = z.infer<typeof fileDiffSchema>;
 
+export const draftActionSchema = z.strictObject({
+  requestId: z.uuid(),
+  expectedRevision: z.uuid().nullable(),
+  expectedPartial: z.uuid().nullable(),
+  action: z.enum(["restore", "undo", "discard", "resume", "drop"]),
+  target: z.uuid().optional(),
+});
+export type DraftAction = z.infer<typeof draftActionSchema>;
+const draftRevisionSchema = z.object({
+  id: z.uuid(),
+  parent: z.uuid().nullable(),
+  turn: tokens,
+  createdAt: z.string(),
+  completedAt: z.string().nullable(),
+  digest: z.string(),
+  action: z.string(),
+});
+export type DraftRevision = z.infer<typeof draftRevisionSchema>;
+export const draftSchema = z.object({
+  editable: z.boolean().optional(),
+  id: z.string(),
+  base: repositoryRevisionSchema,
+  headSha: commitShaSchema.nullable(),
+  current: draftRevisionSchema.nullable(),
+  history: z.array(draftRevisionSchema),
+  latest: z.array(fileDiffSchema),
+  partial: z.object({ revision: draftRevisionSchema, files: z.array(fileDiffSchema) }).nullable(),
+  checks: z.array(
+    z.object({
+      baseline: z.boolean().optional(),
+      id: z.uuid(),
+      turn: tokens,
+      sha: commitShaSchema,
+      revision: z.uuid().nullable(),
+      digest: z.string().nullable(),
+      current: z.boolean(),
+      operation: commandSchema,
+      result: executionResultSchema,
+    }),
+  ),
+});
+export type Draft = z.infer<typeof draftSchema>;
+
 /** What a task has changed so far, as last saved by its worker. */
 export const taskChangesSchema = z.object({
   /** The branch and commit the change is against. Null before work has started. */
@@ -579,6 +660,7 @@ export const taskChangesSchema = z.object({
   baseSha: z.string().nullable(),
   /** The branch the work is on, once there is one. */
   branch: z.string().nullable(),
+  draft: draftSchema.optional(),
   files: z.array(fileDiffSchema),
 });
 export type TaskChanges = z.infer<typeof taskChangesSchema>;
@@ -638,6 +720,7 @@ export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
   executionAvailable: z.boolean().optional(),
+  editingAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),
   taskModels: z
     .object({
@@ -671,6 +754,7 @@ export const catalogResponseSchema = z.object({
           slug: z.string(),
           description: z.string(),
           aliases: z.array(z.string()),
+          readOnly: z.boolean().optional(),
           scmProvider: z.string().optional(),
         }),
       ),
@@ -1047,6 +1131,7 @@ export const ROUTES = {
   taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,
   events: (id: string) => `/tasks/${encodeURIComponent(id)}/events`,
+  draft: (id: string) => `/tasks/${encodeURIComponent(id)}/draft`,
   changes: (id: string) => `/tasks/${encodeURIComponent(id)}/changes`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,

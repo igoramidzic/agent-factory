@@ -18,6 +18,8 @@ import {
   TASK_STATUSES,
   createTaskRequestSchema,
   createConversationSchema,
+  draftActionSchema,
+  type DraftAction,
   findTicket,
   generateTaskTitle,
   initialState,
@@ -84,6 +86,8 @@ import { ApiError } from "@af/client";
 import { handleMcpRequest } from "@af/mcp-server";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { z } from "zod";
+import type { PgStore } from "@af/db";
+import type { ConversationRepositories } from "./repositories";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
 import type { Suggestions } from "./suggestions";
@@ -104,6 +108,9 @@ export interface AppOptions {
   auth: AuthProvider;
   conversationsEnabled?: boolean;
   executionEnabled?: boolean;
+  editingEnabled?: boolean;
+  privateRepositories?: ConversationRepositories;
+  storeDraft?: PgStore["taskDraft"];
   taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
   titleModel?: (tlaId: string) => Promise<LanguageModel>;
@@ -446,7 +453,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const search = query.search?.toLowerCase();
     return {
       ...(options.conversationsEnabled && { conversationsAvailable: true }),
-      ...(options.conversationsEnabled && options.executionEnabled && { executionAvailable: true }),
+      ...(options.conversationsEnabled &&
+        options.executionEnabled && {
+          executionAvailable: true,
+          ...(options.editingEnabled && { editingAvailable: true }),
+        }),
       ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
@@ -468,6 +479,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
               slug: repo.slug,
               description: repo.description,
               aliases: repo.aliases,
+              ...(options.editingEnabled && repo.readOnly && { readOnly: true }),
               ...(github && { scmProvider: repo.scmProvider }),
             })),
         }))
@@ -879,8 +891,37 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return { events: events.map(toEventDto) };
       });
 
+      async function draft(task: Task, action?: DraftAction) {
+        if (
+          task.options.workflow !== "conversation" ||
+          !options.privateRepositories ||
+          !options.storeDraft ||
+          (action && !options.editingEnabled)
+        )
+          throw new HttpError(409, "conflict", "Private drafts are unavailable.");
+        const access = options.privateRepositories(task, AbortSignal.timeout(15000));
+        const { baseSha, baseBranch } = parseState(task.state);
+        let head: string | null = null;
+        try {
+          if (baseSha && baseBranch) {
+            head = (await access.resolve(baseBranch).catch(() => null))?.sha ?? null;
+            // A missing branch must not hide a still-authorized pinned commit.
+            if (!head) await access.open();
+          }
+          await access.authorize();
+        } catch {
+          throw new HttpError(403, "forbidden", "Repository access unavailable.");
+        }
+        const changes = await options.storeDraft(task.id, task.requesterId, head, action);
+        if (changes.draft && !options.editingEnabled) changes.draft.editable = false;
+        return changes;
+      }
+      api.post("/tasks/:id/draft", async (request) =>
+        draft(await ownTask(request), parse(draftActionSchema, request.body)),
+      );
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
         const task = await visibleTask(request);
+        if (task.options.workflow === "conversation" && options.storeDraft) return draft(task);
         const checkpoint = await store.loadCheckpoint(task.id);
         const { baseBranch, baseSha, pullRequest, branch } = parseState(task.state);
         return {

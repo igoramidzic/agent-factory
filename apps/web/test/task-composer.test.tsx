@@ -36,6 +36,7 @@ function setup(
   projects: GitLabProjectDto[] = [],
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
   chat = false,
+  editing = false,
 ) {
   const client = {
     createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
@@ -55,6 +56,7 @@ function setup(
       ...catalog,
       ...(taskModels && { taskModels }),
       ...(chat && { conversationsAvailable: true }),
+      ...(editing && { executionAvailable: true, editingAvailable: true }),
     })),
     setGitLabRepo: vi.fn(async () => {}),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
@@ -68,6 +70,18 @@ function setup(
   );
   return { client, user: userEvent.setup(), input: screen.getByLabelText("Describe a task") };
 }
+
+it("starts in private chat when editing is enabled and persists that intent with the prompt", async () => {
+  const { user, input } = setup([], undefined, true, true);
+  expect(
+    (await screen.findByRole("button", { name: "Private chat" })).getAttribute("aria-pressed"),
+  ).toBe("true");
+  await user.type(input, "Implement this privately");
+  expect(readDraft(draft).conversation).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Background task" }));
+  expect(readDraft(draft).conversation).toBe(false);
+  expect(screen.getByRole("button", { name: "Start task" })).toBeTruthy();
+});
 
 it("opts into private chat and never submits the prompt as a box task", async () => {
   const { client, user, input } = setup([], undefined, true);

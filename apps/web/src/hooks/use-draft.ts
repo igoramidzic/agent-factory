@@ -18,7 +18,8 @@ export function useDraft(taskId?: string) {
     setConversation: (conversation: boolean) => update({ ...draft, conversation }),
     setModel: (choice: Pick<Draft, "model" | "effort" | "pinned">) =>
       update({ ...draft, ...choice }),
-    setText: (text: string) => update({ ...draft, text }),
+    setText: (text: string, privateChat = false) =>
+      update({ ...draft, text, ...(privateChat && { conversation: true }) }),
     setRepo: (repo: Draft["repo"]) => update({ ...draft, repo }),
     clear: () => update(EMPTY_DRAFT),
   };

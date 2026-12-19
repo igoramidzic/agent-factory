@@ -20,7 +20,7 @@ type Settings = Pick<
   | "AF_CONTEXT_BUDGET"
   | "AF_WORKER_MAX_ATTEMPTS"
 > &
-  Partial<Pick<Env, "AF_CONVERSATION_EXECUTION">>;
+  Partial<Pick<Env, "AF_CONVERSATION_EXECUTION" | "AF_CONVERSATION_EDITS">>;
 
 /** PostgreSQL owns the queue. Notifications only shorten the wait between scans. */
 export async function startConversations(
@@ -98,14 +98,25 @@ export async function startConversations(
             state.baseBranch = prior.ref;
           }
         }
+        const working = await store.workingDraft({ ...task, state });
         const repository = repositories?.({ ...task, state }, signal);
+        const edits = enabled && env.AF_CONVERSATION_EDITS === true;
+        const editable =
+          edits && Boolean(working.repo && !working.repo.readOnly) && !working.recovery;
         const start = context.checkpoint?.startedAt ?? startedAt;
         const response = await runConversation({
-          execution: { ...context, turn, enabled },
+          execution: { ...context, turn, enabled: enabled && (!working.draft || edits) },
+          drafts: {
+            current: working.draft,
+            diff: working.diff,
+            editable,
+            recovery: working.recovery,
+          },
           startedAt: start,
           queueMs: task.queueMs,
           repository,
-          onRevision: (revision) => record({ kind: "revision", revision, pin: enabled }),
+          onRevision: (revision) =>
+            record({ kind: "revision", revision, pin: enabled, slug: working.repo?.slug }),
           onActivity: (activity) => record({ kind: "activity", activity }),
           model: models.languageModel(
             task.options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL,
@@ -121,7 +132,30 @@ export async function startConversations(
           const { revision } = response.pending;
           const repo = await store.getAccessibleRepo(task.requesterId, task.repoId);
           if (!repo) throw new Error("Repository unavailable");
-          const head = await repository.resolve(revision.ref);
+          const head = await repository.resolve(revision.ref).catch(() => null);
+          if (!head || (response.pending.edit && (!editable || head.sha !== revision.sha))) {
+            await record({
+              kind: "draft",
+              phase: "conflict",
+              headSha: head?.sha ?? null,
+              revision: working.draft?.id ?? null,
+            });
+            const text =
+              "The remote branch changed or is unavailable. This chat remains pinned to " +
+              revision.sha.slice(0, 8) +
+              (head ? " and the branch is now at " + head.sha.slice(0, 8) : "") +
+              ". Existing saved work is unchanged. Inspect Changes here or start a new chat on the current branch.";
+            await record({
+              kind: "complete",
+              through,
+              text,
+              revision,
+              messages: [...response.messages, { role: "assistant", content: text }],
+              timing: response.timing,
+              usage: response.usage,
+            });
+            return;
+          }
           await repository.authorize();
           signal.throwIfAborted();
           await record({
@@ -130,6 +164,8 @@ export async function startConversations(
             headSha: head.sha,
             slug: repo.slug,
             checkpoint: {
+              proposal: response.pending.proposal,
+              editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,
               through,
               startedAt: start,
               usage: response.usage,
@@ -139,7 +175,33 @@ export async function startConversations(
           });
           return;
         }
-        answer = response;
+        if (working.attempt && working.draft) {
+          if (
+            !editable ||
+            !repository ||
+            !response.revision ||
+            context.receipts.some((r) => r.turn === turn && r.edit && r.result.failure)
+          )
+            throw new Error("Incomplete edit");
+          const head = await repository.resolve(response.revision.ref).catch(() => null);
+          if (head?.sha !== response.revision.sha) {
+            await record({
+              kind: "draft",
+              phase: "conflict",
+              headSha: head?.sha ?? null,
+              revision: working.draft.id,
+            });
+            throw new Error("Branch changed");
+          }
+          await repository.authorize();
+          await record({
+            kind: "draft",
+            phase: "saving",
+            headSha: head.sha,
+            revision: working.draft.id,
+          });
+          answer = { ...response, saveDraft: working.draft.id };
+        } else answer = response;
       } catch {
         // Provider errors can contain private prompts and credentials.
         if (!signal.aborted) warn();

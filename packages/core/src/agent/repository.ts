@@ -1,3 +1,4 @@
+import { overlay } from "../pipeline/drafts";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import type { FileCitation, RepositoryTool, RepositoryToolActivity } from "../api-contract";
@@ -28,7 +29,7 @@ export const sensitive =
   /(?:-----BEGIN [\w ]*PRIVATE KEY-----|gh[pousr]_[\w-]{12,}|github_pat_|glpat-[\w-]+|AKIA[A-Z0-9]{16}|\bsk-[\w-]{16,}|\baf_(?:mcp_)?[\w-]{40,}|\bBearer\s+[\w.+/=-]{10,}|(?:https?|postgres(?:ql)?):\/\/[^/\s]+:[^/\s]+@|(?:token|api[_-]?key|password|secret|authorization)["']?\s*[:=]\s*(?:["'][^"'\n]{4,}|[\w+/=-]{8,}(?=\s*(?:$|[,;#]))))/im;
 const hidden =
   /^(?:\.git|\.env(?:\..*)?|\.npmrc|\.netrc|\.ssh|\.aws|\.pypirc|\.docker|\.kube|credentials(?:\..*)?|secrets?(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|key|p12|pfx|jks))$/i;
-function safePath(path: string) {
+export function safePath(path: string) {
   const parts = path.split("/");
   return (
     path.length <= 480 &&
@@ -67,6 +68,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   let discoveries = 0;
   let remaining = 64000;
   let snapshot: RepositorySnapshot | undefined;
+  let base: RepositorySnapshot | undefined;
   let reportError: Error | undefined;
   async function report(activity: RepositoryToolActivity) {
     try {
@@ -133,7 +135,8 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       const opened = await repository.open();
       const revision = repositoryRevisionSchema.parse(opened.revision);
       if (sensitive.test(revision.ref)) throw new RepositoryError("blocked");
-      snapshot = opened;
+      base = opened;
+      snapshot = input.drafts?.current ? overlay(opened, input.drafts.current) : opened;
       return JSON.stringify(revision);
     }));
   const revision = snapshot?.revision;
@@ -221,6 +224,21 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     paths,
     prior,
   );
+  // A changed test, lockfile or new path can rank behind eight unrelated
+  // committed sources. Prefer direct literal matches in the bounded overlay.
+  const changed = new Map(
+    input.drafts?.current?.files
+      .filter((f) => f.after !== null)
+      .map((f) => [f.path, f.after!.toLowerCase()]),
+  );
+  const mentioned = [...changed]
+    .filter(([path, text]) => terms.some((t) => path.toLowerCase().includes(t) || text.includes(t)))
+    .map(([path]) => path);
+  targets.splice(
+    0,
+    targets.length,
+    ...[...new Set([...mentioned.slice(0, 3), ...targets])].slice(0, 5),
+  );
   if (targets.length) {
     const preview = await activity(
       "read_file",
@@ -240,6 +258,12 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
                   (c) =>
                     [Math.max(1, c.startLine - 2), Math.min(rows.length, c.endLine + 2)] as const,
                 );
+              if (mentioned.includes(path)) {
+                const hit = rows.findIndex((line) =>
+                  terms.some((t) => line.toLowerCase().includes(t)),
+                );
+                selected.push([Math.max(1, hit - 12), Math.min(rows.length, hit + 50)]);
+              }
               if (focus && suggested.includes(path)) {
                 if (matches.some((e) => e.path === path) && rows.length <= 150)
                   selected.push([1, rows.length]);
@@ -317,6 +341,38 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     (action: string) =>
     ({ path }: { path: string }) =>
       safePath(path) ? action + " " + path : action;
+  if (input.drafts?.current) {
+    const { diff } = input.drafts;
+    add(
+      "read_diff",
+      "Inspect unpublished changes. Use turn null for accumulated, 0 for latest, or the number of an edit turn. Optional path and character offset for paging.",
+      z.strictObject({
+        turn: z.number().int().nonnegative().nullable(),
+        path: pathInput.nullable(),
+        offset: z.number().int().nonnegative(),
+      }),
+      () => "Read draft changes",
+      async ({ turn, path, offset }) => {
+        const files = await diff(turn);
+        const text = files
+          .filter((f) => !path || path === f.path)
+          .map((f) =>
+            [
+              f.status,
+              f.oldPath,
+              f.path,
+              "\n",
+              f.diff ?? "[Large diff omitted. Read the proposed file.]",
+            ].join(" "),
+          )
+          .join("\n");
+        return (
+          (text.slice(offset, offset + 10000) || "No changes here.") +
+          (text.length > offset + 10000 ? "\n[More available]" : "")
+        );
+      },
+    );
+  }
   add(
     "resolve_revision",
     "Resolve a branch or full commit ID to metadata. Null returns this turn's pinned revision. Looking up another ref never changes the files or citations.",
@@ -408,8 +464,14 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
         ? { entries: [target], truncated: false }
         : await discover(scope);
       const needle = query.toLowerCase();
+      const matchesDraft = new Set(
+        [...changed].filter(([, text]) => text.includes(needle)).map(([path]) => path),
+      );
       const rank = (e: Entry) =>
-        priority(e.path) + Number(e.path.toLowerCase().includes(needle)) * 4 + Number(index.has(e));
+        Number(matchesDraft.has(e.path)) * 20 +
+        priority(e.path) +
+        Number(e.path.toLowerCase().includes(needle)) * 4 +
+        Number(index.has(e));
       const files = entries.filter(regular).sort((a, b) => rank(b) - rank(a));
       let skipped = truncated || files.length > 8;
       const output: string[] = [];
@@ -472,6 +534,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     tools,
     revision,
     evidence,
+    base,
     knownPaths: paths.map((e) => e.path),
     context: context.join("\n"),
     exhausted: () => calls >= 26 || (metrics?.providerMs.length ?? 0) >= 100 || remaining < 256,

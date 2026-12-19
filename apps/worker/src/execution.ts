@@ -25,7 +25,11 @@ export function executionWorker(
     env.AF_RUNNER_IDLE_SECONDS * 1000,
   );
   return {
-    limits: { max: env.AF_RUNNER_MAX, perUser: env.AF_USER_MAX_ACTIVE_TASKS },
+    limits: {
+      drafts: env.AF_CONVERSATION_EDITS,
+      max: env.AF_RUNNER_MAX,
+      perUser: env.AF_USER_MAX_ACTIVE_TASKS,
+    },
     close: () => cache.close(),
     async run(claim: ExecutionClaim, stop: AbortSignal) {
       const { taskId, lease, repo, revision } = claim;
@@ -48,9 +52,10 @@ export function executionWorker(
               : env.GITLAB_TOKEN
             : undefined;
         if (revision.provider === "gitlab" && !token) throw new Error("Missing credential");
-        const scm = createScmRegistry(env, token ? { gitlabToken: token } : {}).get(
-          revision.provider,
-        );
+        const scm = createScmRegistry(
+          { ...env, AF_SCM_GIT_MODE: "read-only", AF_SCM_GITLAB_MODE: "read-only" },
+          token ? { gitlabToken: token } : {},
+        ).get(revision.provider);
         const snapshot =
           revision.provider === "gitlab"
             ? await openGitLabRepository(
@@ -122,7 +127,12 @@ export function executionWorker(
           result.stdout = "";
           result.stderr = "";
         }
-        await update({ phase: "finish", result });
+        if (signal.aborted && !result.failure) result.failure = "cancelled";
+        await update({
+          phase: "finish",
+          result,
+          ...(!result.failure && claim.proposal && { captured: claim.proposal.digest }),
+        });
       } finally {
         clearInterval(beat);
         cancel.abort();

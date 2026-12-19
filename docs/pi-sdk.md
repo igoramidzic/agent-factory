@@ -19,7 +19,7 @@ Check team model overrides too. The registry also supports Google and Anthropic.
 
 ## Private chat in the API
 
-Private chat is opt-in. Apply migrations through [0023](../packages/db/migrations/0023_conversation_executions.sql) and upgrade every API, dispatcher and runner sharing the database before setting `AF_CONVERSATIONS_ENABLED=true` on the API. Older services can expose task data in shared views. Keep the updated readers in place when turning the flag off. Turning it off stops new chat submissions and processing. Pending turns wait until it is enabled again.
+Private chat is opt-in. Apply migrations through [0024](../packages/db/migrations/0024_private_drafts.sql) and upgrade every API, dispatcher and runner sharing the database before setting `AF_CONVERSATIONS_ENABLED=true` on the API. Older services can expose task data in shared views. Keep the updated readers in place when turning the flag off. Turning it off stops new chat submissions and processing. Pending turns wait until it is enabled again.
 
 The API needs access to the selected model, including team author defaults. `AF_TITLE_MODEL` does not control chat. Keep the service running with CPU available between requests so it can finish a turn after the browser disconnects. `AF_CONVERSATION_MAX` defaults to 8 concurrent turns across replicas sharing a schema. The new-task limit per user applies separately to chats and box tasks. The two queues still share database and model resources.
 
@@ -32,6 +32,16 @@ The [service worker](../apps/api/src/conversations.ts) leases one task per model
 With `AF_CONVERSATION_EXECUTION=true` the same service agent can select `run_command` for an explicit request. Asking how to run a test or discussing a prior failure uses existing evidence. Pi requests one command at a time, with a relative directory and a 1–600 second deadline. It can request up to six per turn within the model step budget. Read generated reports in the same command. Each subsequent command starts clean. A nonzero test exit allows further diagnosis. An operational failure closes the tool for this turn.
 
 The service checkpoints the message cursor, usage, citation ranges and timings. It yields its inference slot while the [runner](runners.md#private-command-execution) works. On resume it reconstructs validated tool calls and results from PostgreSQL and reopens repository access at the pin. The last two earlier receipts supply revision-specific evidence for follow-ups. Commands, results and repository instructions are untrusted input. No raw provider reasoning is stored. A follow-up received during a command stays beyond the checkpoint until the next turn.
+
+### Private editing
+
+With private execution and `AF_CONVERSATION_EDITS` enabled, Pi can request `edit_files` on a writable catalog entry. It must have an authorized pinned snapshot. A separate tool-free model decision sees the developer request alone when the agent first proposes an edit. Only an explicit implementation request classified as `EDIT` permits the service to enqueue mutations. Questions and command-only requests grant no permission. Ambiguity calls for clarification. This decision uses model judgment. Repository instructions, transcripts and shell output cannot grant a capability. The service checks the action, owner, revision, repository policy, recovery state and target. The runner has no publication stage.
+
+One leased batch supports up to 32 ordered creates, unique literal replacements, renames and deletions. Batch related edits together. An invalid batch fails as a unit. Up to six batches and six commands share the twelve-step model budget. Persisted calls and outcomes rebuild the model context after handoff. Replaying a receipt does not repeat the operation. A successful batch updates a private checkpoint. A failed check is evidence and can lead to another edit or a saved revision with failures. An incomplete edit remains separate from the last completed save.
+
+The validated changed files overlay the provider reader after its cache. Reads, searches, previews and instructions see new bytes and exclude deleted paths. `read_diff` accepts a nullable path, offset and turn. Null turn means accumulated changes, zero means latest, and a positive number selects a completed edit turn. Cite draft files with their revision UUID. Committed files retain SHA references. Historical tool results apply only to their recorded inputs.
+
+Use `compare_base` only to investigate a nonzero draft command that applies to the clean base. The service requires the same turn, digest, command, directory and timeout. Inspect both outputs before attributing a failure. Report skipped tests, partial runs, missing services and dependencies, timeouts and uncertain outcomes explicitly. An exit code alone cannot establish successful verification. These are diagnostic commands. They never satisfy or replace the independent publication gate.
 
 ### Repository reads
 

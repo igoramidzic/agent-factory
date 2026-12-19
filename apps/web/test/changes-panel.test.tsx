@@ -69,6 +69,96 @@ function open(
 const panel = () => screen.findByRole("complementary", { name: "Changes" });
 const toggle = () => screen.findByRole("button", { name: /^Changes/ });
 
+it("reviews saved, latest and interrupted work and confirms a revision-fenced recovery", async () => {
+  const user = userEvent.setup();
+  const id = crypto.randomUUID();
+  const current = {
+    id,
+    turn: 1,
+    action: "edit",
+    digest: "digest",
+    createdAt: running.createdAt,
+    completedAt: running.createdAt,
+    parent: null,
+  };
+  const partial = { ...current, id: crypto.randomUUID(), completedAt: null, parent: id };
+  const state = {
+    id: running.id,
+    base: { provider: "git" as const, ref: "main", sha: "a".repeat(40) },
+    headSha: "b".repeat(40),
+    current,
+    history: [current],
+    partial: { revision: partial, files: [file("unfinished.ts")] },
+    latest: [file("latest.ts")],
+    checks: [
+      {
+        id,
+        turn: 1,
+        sha: "a".repeat(40),
+        current: false,
+        revision: null,
+        digest: null,
+        operation: { command: "node --test", cwd: ".", timeoutSeconds: 10 },
+        result: {
+          durationMs: 12,
+          warm: true,
+          exitCode: 1,
+          stdout: "",
+          stderr: "failure",
+          timing: {},
+          truncated: false,
+        },
+      },
+    ],
+  };
+  const first = changes([file("accumulated.ts")], { draft: state });
+  const next = changes([file("resumed.ts")], {
+    draft: {
+      ...state,
+      partial: null,
+      history: [{ ...current, id: partial.id }, current],
+      current: { ...current, id: partial.id },
+    },
+  });
+  const draftAction = vi.fn().mockResolvedValue(next);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  open(
+    { ...running, status: "completed", workflow: "conversation" },
+    {
+      events: [{ ...saved(1), type: "draft", payload: { phase: "partial", revision: partial.id } }],
+      taskChanges: async () => (draftAction.mock.calls.length ? next : first),
+      draftAction,
+    },
+  );
+  await user.click(await toggle());
+  await panel();
+  expect(await screen.findByText(/Branch moved/)).toBeTruthy();
+  await user.click(screen.getByText("Check history (1)"));
+  expect(screen.getByText(/Stale · Exit 1/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Last edit" }));
+  expect(screen.getAllByText("latest.ts").length).toBeGreaterThan(0);
+  await user.click(screen.getByRole("button", { name: "Partial" }));
+  expect(screen.getAllByText("unfinished.ts").length).toBeGreaterThan(0);
+  await user.click(screen.getByRole("button", { name: "Discard partial work" }));
+  expect(draftAction).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Resume partial work" }));
+  expect(draftAction).toHaveBeenCalledWith(
+    running.id,
+    expect.objectContaining({
+      action: "resume",
+      expectedRevision: id,
+      expectedPartial: partial.id,
+    }),
+  );
+  await user.click(await screen.findByText("Revision history (2)"));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Earlier revision" }), id);
+  await user.click(screen.getByRole("button", { name: "Restore" }));
+  expect(draftAction).toHaveBeenLastCalledWith(
+    running.id,
+    expect.objectContaining({ action: "restore", expectedRevision: partial.id, target: id }),
+  );
+  confirm.mockRestore();
+});
 it("remembers a manually opened panel only for that task", async () => {
   const user = userEvent.setup();
   const first = open(running, { events: [saved(1)] });

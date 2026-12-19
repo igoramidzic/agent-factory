@@ -39,6 +39,8 @@ This example runs the full suite on a machine with Podman. The subshell uses a r
 - `AF_TEST_SANDBOX_PROCESS=1` runs the shared [sandbox contract](../packages/core/src/testing/sandbox-contract.ts) directly on a POSIX host in a temporary directory. Run only trusted test code on your machine.
 - `AF_TEST_SANDBOX_RUNTIME=podman` or `docker` runs the same contract in temporary containers. It includes a 75-second command and uses `docker.io/library/node:24-bookworm` unless `AF_TEST_SANDBOX_IMAGE` is set. Each run gets a unique factory label. Keep cleanup scoped to fixtures created by that run.
 
+For private editing use the same disposable server and sandbox settings. `pnpm test packages/core/test/drafts.test.ts apps/api/test/drafts.test.ts apps/worker/test/execution.test.ts apps/web/test/changes-panel.test.tsx` exercises overlay validation, migration, authorization, cancellation and recovery, remote claims, real checkout and the panel. Use the full unfiltered run for coverage. The [browser trial](workspace-v1.md#verified-private-drafts) records separate live-model observations. Keep live tests on a dedicated schema and ports with private execution only.
+
 ## Decide what to test
 
 Start with the smallest real boundary that would expose a broken change. For a fix, run the regression against the original behavior and check that it fails for the expected reason. Keep the test when the fix lands.

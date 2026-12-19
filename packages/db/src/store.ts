@@ -1,3 +1,19 @@
+import {
+  checkpoint as checkpointDraft,
+  conflict,
+  ensureScope,
+  lifecycle,
+  projectDraft,
+  revision as savedRevision,
+  versions,
+} from "./drafts";
+import {
+  type DraftAction,
+  type DraftEvent,
+  validateContent,
+  draftDiff,
+  editSchema,
+} from "@af/core";
 import { createHash } from "node:crypto";
 import {
   StoreError,
@@ -854,6 +870,7 @@ export class PgStore
          WHERE id = $1 RETURNING *`,
       [taskId, toJson(initialState())],
     );
+    await this.interruptedDraft(db, taskId);
     await this.insertEvent(db, taskId, "task.cancelled", { reason });
     return mapTask(rows[0]!);
   }
@@ -874,14 +891,107 @@ export class PgStore
 
   // ---- Work queue ---------------------------------------------------------
 
+  private async draftEvent(
+    db: Queryable,
+    taskId: string,
+    turn: number,
+    phase: DraftEvent["phase"],
+    revision: string | null,
+    extra: Partial<DraftEvent> = {},
+  ) {
+    await this.insertEvent(db, taskId, "draft", {
+      ...extra,
+      turn,
+      messageId: "answer-" + turn,
+      phase,
+      revision,
+    });
+  }
+
+  private async interruptedDraft(db: Queryable, taskId: string) {
+    const { partial } = await versions(db, taskId);
+    if (partial) await this.draftEvent(db, taskId, partial.turn, "partial", partial.id);
+  }
+
+  async taskDraft(taskId: string, user: string, headSha: string | null, action?: DraftAction) {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (task.requester_id !== user || !task.repo_id) conflict();
+      const repo = ensureScope(task, await this.getAccessibleRepo(user, task.repo_id, db));
+      if (action) {
+        const changed = await lifecycle(db, task, repo, action);
+        if (changed) {
+          const { turn } = parseState(task.state);
+          if (action.action !== "drop")
+            await this.draftEvent(db, taskId, turn, "stale", changed.revision);
+          await this.draftEvent(
+            db,
+            taskId,
+            turn,
+            changed.discard ? "discarded" : "restored",
+            changed.revision,
+          );
+        }
+      }
+      return projectDraft(db, task, repo, headSha);
+    });
+  }
+
+  async workingDraft(task: Task) {
+    const { turn, baseSha, pinnedSlug, pinnedProvider } = parseState(task.state);
+    const { active, partial } = await versions(this.pool, task.id, turn);
+    const repo = task.repoId ? await this.getAccessibleRepo(task.requesterId, task.repoId) : null;
+    if (pinnedSlug && (repo?.slug !== pinnedSlug || repo.scmProvider !== pinnedProvider))
+      conflict();
+    if (
+      active &&
+      (!repo ||
+        active.requester_id !== task.requesterId ||
+        active.repo_id !== repo.id ||
+        active.slug !== repo.slug ||
+        active.base.provider !== repo.scmProvider ||
+        active.base.sha !== baseSha)
+    )
+      conflict();
+    const draft = active ? validateContent(active.base, active) : undefined;
+    return {
+      repo,
+      draft,
+      recovery: Boolean(partial && partial.turn !== turn),
+      attempt: partial?.turn === turn,
+      diff: async (which: number | null) => {
+        if (!draft) return [];
+        if (which === null) return draftDiff(draft.files);
+        const row =
+          which === 0
+            ? active
+            : (
+                await this.pool.query<typeof active & object>(
+                  "SELECT * FROM private_drafts WHERE task_id=$1 AND turn=$2 AND action='edit' AND completed_at IS NOT NULL ORDER BY seq DESC LIMIT 1",
+                  [task.id, which],
+                )
+              ).rows[0];
+        if (!row) return [];
+        return draftDiff(
+          validateContent(row.base, row).files,
+          (await savedRevision(this.pool, task.id, row.parent))?.files,
+        );
+      },
+    };
+  }
+
   async executionContext(taskId: string, turn: number) {
     const { rows } = await this.pool.query<ExecutionRow>(
-      `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY created_at DESC LIMIT 8`,
+      `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY created_at DESC LIMIT 14`,
       [taskId],
     );
     const latest = rows[0];
     const checkpoint = latest?.turn === turn ? latest.checkpoint : undefined;
     const receipts: ExecutionReceipt[] = rows.reverse().map((row) => ({
+      edit: row.checkpoint.edit,
+      baseline: row.checkpoint.baseline,
+      digest: row.checkpoint.digest,
+      draftRevision: row.checkpoint.draftRevision,
       turn: row.turn,
       toolCallId: row.tool_call_id,
       operation: row.operation,
@@ -928,10 +1038,19 @@ export class PgStore
           ? "failed"
           : "completed";
     await db.query(
-      "UPDATE conversation_executions SET phase=$2,result=$3,completed_at=clock_timestamp(),lease=NULL WHERE id=$1",
+      "UPDATE conversation_executions SET phase=$2,result=$3,checkpoint=checkpoint-'proposal',completed_at=clock_timestamp(),lease=NULL WHERE id=$1",
       [row.id, phase, toJson(result)],
     );
     const id = executionIdentity(row);
+    if (result.failure && (row.checkpoint.edit || result.failure === "restore"))
+      await this.draftEvent(
+        db,
+        row.task_id,
+        row.turn,
+        "failed",
+        row.checkpoint.draftRevision ?? null,
+        { executionId: row.id, toolCallId: row.tool_call_id },
+      );
     await this.insertEvent(db, row.task_id, "execution", { ...id, phase, result });
     if (row.worker_id)
       await this.insertEvent(db, row.task_id, "execution", { ...id, phase: "released" });
@@ -945,7 +1064,11 @@ export class PgStore
 
   private async executionRepo(db: Queryable, row: ExecutionRow) {
     const repo = await this.getAccessibleRepo(row.requester_id, row.repo_id, db);
-    return repo?.slug === row.slug && repo.scmProvider === row.revision.provider ? repo : null;
+    return repo?.slug === row.slug &&
+      repo.scmProvider === row.revision.provider &&
+      !(row.checkpoint.edit && repo.readOnly)
+      ? repo
+      : null;
   }
 
   async executionRequester(taskId: string, worker: string, lease: string) {
@@ -992,7 +1115,27 @@ export class PgStore
           (row.phase !== "running" || !result.actualSha || result.exitCode === null)
         )
           return "lost" as const;
+        if (row.checkpoint.proposal && !result.failure) {
+          if (update.captured !== row.checkpoint.proposal.digest || result.exitCode !== 0)
+            return "lost" as const;
+          const start = Date.now();
+          await checkpointDraft(db, row, row.checkpoint.proposal);
+          await this.draftEvent(db, taskId, row.turn, "checkpoint", row.checkpoint.proposal.id, {
+            executionId: row.id,
+            toolCallId: row.tool_call_id,
+            persistenceMs: Date.now() - start,
+          });
+        }
         await this.closeExecution(db, row, result);
+      } else if (update.phase === "progress") {
+        await this.draftEvent(
+          db,
+          taskId,
+          row.turn,
+          update.step,
+          row.checkpoint.proposal?.id ?? row.checkpoint.draftRevision ?? null,
+          { executionId: row.id, toolCallId: row.tool_call_id },
+        );
       } else if (update.phase === "output") {
         if (row.phase !== "running") return "lost" as const;
         if (row.batch >= update.batch) return "ok" as const;
@@ -1040,12 +1183,19 @@ export class PgStore
           headSha: string;
           slug: string;
         }
+      | {
+          kind: "draft";
+          phase: "conflict" | "saving";
+          headSha: string | null;
+          revision: string | null;
+        }
       | { kind: "delta"; text: string }
-      | { kind: "revision"; revision: RepositoryRevision; pin?: boolean }
+      | { kind: "revision"; revision: RepositoryRevision; pin?: boolean; slug?: string }
       | { kind: "activity"; activity: RepositoryToolActivity }
       | {
           kind: "complete";
           through: number;
+          saveDraft?: string;
           messages: unknown;
           text: string;
           usage: ModelUsage;
@@ -1081,6 +1231,12 @@ export class PgStore
       }
       const state = parseState(task.state);
       const messageId = "answer-" + state.turn;
+      if (update.kind === "draft") {
+        await this.draftEvent(db, taskId, state.turn, update.phase, update.revision, {
+          headSha: update.headSha,
+        });
+        return true;
+      }
       if (update.kind === "execute") {
         const { request, checkpoint, slug, headSha } = update;
         const repo =
@@ -1094,6 +1250,34 @@ export class PgStore
           state.baseBranch !== request.revision.ref
         )
           throw new StoreError("conflict", "Repository access changed.");
+        const { active, partial } = await versions(db, taskId, state.turn);
+        if (
+          active?.id !== request.draftRevision ||
+          active?.digest !== request.digest ||
+          Boolean(request.edit) !== Boolean(checkpoint.proposal)
+        )
+          conflict();
+        if (request.baseline) {
+          if (!active || request.edit) conflict();
+          const failed = await db.query(
+            `SELECT 1 FROM conversation_executions WHERE task_id=$1 AND turn=$2 AND operation=$3
+            AND checkpoint->>'digest'=$4 AND NOT checkpoint?'baseline' AND completed_at IS NOT NULL
+            AND NOT result?'failure' AND (result->>'exitCode')::int <> 0`,
+            [taskId, state.turn, request.operation, active.digest],
+          );
+          if (!failed.rowCount) conflict();
+        }
+        if (request.edit) {
+          if (
+            !checkpoint.editAllowed ||
+            repo.readOnly ||
+            headSha !== request.revision.sha ||
+            (partial && partial.turn !== state.turn)
+          )
+            conflict();
+          editSchema.parse(request.edit);
+          validateContent(request.revision, checkpoint.proposal!);
+        }
         const { rows } = await db.query<ExecutionRow>(
           `INSERT INTO conversation_executions (task_id,turn,tool_call_id,requester_id,repo_id,slug,revision,operation,checkpoint,phase)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued') ON CONFLICT DO NOTHING RETURNING *`,
@@ -1106,7 +1290,14 @@ export class PgStore
             slug,
             toJson(request.revision),
             toJson(commandSchema.parse(request.operation)),
-            toJson({ ...checkpoint, headSha }),
+            toJson({
+              ...checkpoint,
+              headSha,
+              edit: request.edit,
+              baseline: request.baseline,
+              digest: active?.digest,
+              draftRevision: active?.id,
+            }),
           ],
         );
         const row = rows[0];
@@ -1116,6 +1307,12 @@ export class PgStore
           [taskId, row.id],
         );
         const id = executionIdentity(row);
+        if (request.edit)
+          await this.draftEvent(db, taskId, state.turn, "requested", checkpoint.proposal!.id, {
+            executionId: row.id,
+            toolCallId: row.tool_call_id,
+            files: request.edit.edits.map(({ path, action }) => ({ path, action })),
+          });
         await this.insertEvent(db, taskId, "execution", {
           ...id,
           phase: "requested",
@@ -1134,7 +1331,13 @@ export class PgStore
           taskId,
           toJson({
             ...state,
-            ...(update.pin && { pinnedConversation: true }),
+            ...(update.pin && {
+              pinnedConversation: true,
+              ...(update.slug && {
+                pinnedSlug: update.slug,
+                pinnedProvider: update.revision.provider,
+              }),
+            }),
             baseBranch: update.revision.ref,
             baseSha: update.revision.sha,
           }),
@@ -1161,6 +1364,32 @@ export class PgStore
         });
         return true;
       }
+      if (update.kind === "complete" && update.saveDraft) {
+        const start = Date.now();
+        const { current, partial } = await versions(db, taskId, state.turn);
+        if (
+          !partial ||
+          partial.id !== update.saveDraft ||
+          partial.turn !== state.turn ||
+          partial.parent !== (current?.id ?? null)
+        )
+          conflict();
+        const repo = ensureScope(
+          task,
+          task.repo_id ? await this.getAccessibleRepo(task.requester_id, task.repo_id, db) : null,
+          partial,
+        );
+        if (repo.readOnly) conflict();
+        validateContent(partial.base, partial);
+        await db.query(
+          "UPDATE private_drafts SET completed_at=clock_timestamp() WHERE task_id=$1 AND id=$2 AND completed_at IS NULL",
+          [taskId, partial.id],
+        );
+        await this.draftEvent(db, taskId, state.turn, "stale", partial.id);
+        await this.draftEvent(db, taskId, state.turn, "saved", partial.id, {
+          persistenceMs: Date.now() - start,
+        });
+      } else await this.interruptedDraft(db, taskId);
       const success = update.kind === "complete";
       const error = success ? null : "Could not finish the answer. Please try again.";
       if (success) await this.saveTranscript(taskId, "author", update.messages, db);
@@ -1240,6 +1469,7 @@ export class PgStore
            -- very task would then take another or find the queue empty and leave.
            SELECT id AS candidate, queued_at AS submitted FROM tasks
            WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? RUNNABLE : conversationLimit === undefined ? BOX : INFERENCE}
+             ${limits && !limits.drafts ? "AND NOT EXISTS (SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id AND (e.checkpoint?'edit' OR e.checkpoint?'draftRevision'))" : ""}
              AND (warm_until IS NULL OR warm_until <= now())
              ${
                limits
@@ -1268,6 +1498,14 @@ export class PgStore
           await this.closeExecution(db, row, failedExecution("access"));
           return null;
         }
+        const { active } = await versions(db, task.id, row.turn);
+        if (
+          active?.id !== row.checkpoint.draftRevision ||
+          active?.digest !== row.checkpoint.digest
+        ) {
+          await this.closeExecution(db, row, failedExecution("restore"));
+          return null;
+        }
         await this.insertEvent(db, task.id, "execution", {
           ...executionIdentity(row),
           phase: "provisioning",
@@ -1284,6 +1522,15 @@ export class PgStore
             lease,
             revision: row.revision,
             operation: row.operation,
+            ...(row.checkpoint.baseline
+              ? { baseline: true }
+              : {
+                  draft: active && { id: active.id, digest: active.digest, files: active.files },
+                  digest: row.checkpoint.digest,
+                  draftRevision: row.checkpoint.draftRevision,
+                }),
+            proposal: row.checkpoint.proposal,
+            edit: row.checkpoint.edit,
             toolCallId: row.tool_call_id,
           },
         };
@@ -1625,10 +1872,13 @@ export class PgStore
           const error = `Worker lease expired ${attempts} times (max ${maxAttempts}); giving up`;
           await db.query(
             `UPDATE tasks SET status = 'failed', error = $2, attempts = $3, finished_at = now(),
+                              state=CASE WHEN ${SERVICE} THEN jsonb_set(coalesce(state,'{}'::jsonb),'{lastMessageSeq}',
+                               to_jsonb(coalesce((SELECT max(seq) FROM task_events WHERE task_id=$1 AND type='user.message'),0))) ELSE state END,
                               updated_at = now(), locked_by = NULL, lease_expires_at = NULL
              WHERE id = $1`,
             [task.id, error, attempts],
           );
+          await this.interruptedDraft(db, task.id);
           await this.insertEvent(db, task.id, "task.failed", { error });
         } else {
           await db.query(

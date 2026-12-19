@@ -174,7 +174,7 @@ export function TaskSummary({
         : nowDoing(task, step)
       : undefined;
   return (
-    <header className="z-10 min-w-0 shrink-0 border-b border-input bg-background text-xs">
+    <header className="@container/header z-10 min-w-0 shrink-0 border-b border-input bg-background text-xs">
       <div
         data-tour="heading"
         className="flex min-h-12 min-w-0 items-center gap-2 px-4 py-1.5 md:px-5"
@@ -182,7 +182,7 @@ export function TaskSummary({
         {/* Where the chat is, then its name, as a path. */}
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
           {target && (
-            <div className="flex max-w-40 min-w-0 shrink-0 items-center gap-2 text-muted-foreground max-md:hidden xl:max-w-64">
+            <div className="flex max-w-40 min-w-0 shrink-0 items-center gap-2 text-muted-foreground @max-[44rem]/header:hidden @min-[60rem]/header:max-w-64">
               <FolderGit2Icon aria-hidden="true" className="size-4 shrink-0" />
               <span className="sr-only">Repository:</span>
               <RepositoryLink compact label={target} url={taskRepoUrl(task)} />
@@ -213,7 +213,7 @@ export function TaskSummary({
               </div>
             </PopoverContent>
           </Popover>
-          <div className="flex shrink-0 items-center gap-1.5 text-xs max-sm:hidden">
+          <div className="flex shrink-0 items-center gap-1.5 text-xs @max-[38rem]/header:hidden">
             <TaskOrigin task={task} />
           </div>
         </div>
@@ -245,7 +245,10 @@ export function TaskSummary({
             </span>
           ) : (
             doing && (
-              <span title={doing} className="min-w-0 truncate text-muted-foreground max-sm:hidden">
+              <span
+                title={doing}
+                className="min-w-0 truncate text-muted-foreground @max-[33rem]/header:hidden"
+              >
                 {doing}
               </span>
             )

@@ -1,3 +1,4 @@
+import type { DraftContent, Edits } from "../pipeline/drafts";
 import { z } from "zod";
 import {
   executionOutputSchema,
@@ -13,11 +14,22 @@ import type { Repo } from "../domain";
 import type { ModelUsage } from "../agent/loop";
 
 export interface ExecutionRequest {
+  baseline?: boolean;
+  proposal?: DraftContent;
+  edit?: Edits;
+  draftRevision?: string;
+  digest?: string;
   toolCallId: string;
   operation: ExecutionCommand;
   revision: RepositoryRevision;
 }
 export interface ExecutionCheckpoint {
+  baseline?: boolean;
+  draftRevision?: string;
+  digest?: string;
+  edit?: Edits;
+  proposal?: DraftContent;
+  editAllowed?: boolean;
   headSha?: string;
   through: number;
   startedAt: number;
@@ -32,6 +44,8 @@ export interface ExecutionReceipt extends ExecutionRequest {
   completedAt: number;
 }
 export interface ExecutionClaim extends ExecutionRequest {
+  draft?: DraftContent;
+  proposal?: DraftContent;
   id: string;
   taskId: string;
   requesterId: string;
@@ -45,10 +59,16 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
     phase: z.literal("output"),
     batch: z.number().int().min(1).max(32),
   }),
-  z.object({ phase: z.literal("finish"), result: executionResultSchema }),
+  z.object({ phase: z.literal("progress"), step: z.enum(["restoring", "editing", "capturing"]) }),
+  z.object({
+    phase: z.literal("finish"),
+    result: executionResultSchema,
+    captured: z.string().optional(),
+  }),
 ]);
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
 export interface BoxLimits {
+  drafts?: boolean;
   max: number;
   perUser: number;
 }

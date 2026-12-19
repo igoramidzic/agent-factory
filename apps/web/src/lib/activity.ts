@@ -6,6 +6,7 @@ import { decisionOption, directDecisionPrompt, type DecisionPrompt } from "@af/c
 import {
   agentContextSchema,
   conversationEventSchema,
+  draftEventSchema,
   executionPayloadSchema,
   type ExecutionPayload,
   type ExecutionCommand,
@@ -303,6 +304,11 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
   const p = event.payload;
   const next: Activity = { ...previous, lastEventAt: event.createdAt };
   switch (event.type) {
+    case "draft": {
+      const data = draftEventSchema.safeParse(p).data;
+      if (data) next.step = "draft." + data.phase;
+      break;
+    }
     case "execution": {
       const payload = executionPayloadSchema.safeParse(p).data;
       if (payload && payload.phase !== "output") next.step = "execution." + payload.phase;
@@ -408,6 +414,9 @@ interface AnsweredQuestion {
 export type CommandItem = Base & {
   kind: "execution";
   id: string;
+  baseline?: boolean;
+  edits?: { path: string; action: string }[];
+  revision?: string;
   operation: ExecutionCommand;
   sha: string;
   headSha?: string;
@@ -567,6 +576,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   const prompts = new Map<string, DecisionPrompt>();
   let pending: { id: string; payload: Payload; index: number } | undefined;
   const items: TimelineItem[] = [];
+  const edits = new Map<string, CommandItem["edits"]>();
   const commands = new Map<string, CommandItem>();
   let submission: number | undefined;
   let answer: { id: string; item: Extract<TimelineItem, { kind: "message" }> } | undefined;
@@ -578,6 +588,11 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
     if (event.type === "step.started" || (event.type === "task.status" && p["status"] === "queued"))
       openTools.clear();
     switch (event.type) {
+      case "draft": {
+        const data = draftEventSchema.safeParse(p).data;
+        if (data?.executionId && data.files) edits.set(data.executionId, data.files);
+        break;
+      }
       case "execution": {
         const data = executionPayloadSchema.safeParse(p).data;
         if (!data) break;
@@ -587,6 +602,9 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             kind: "execution",
             id: data.executionId,
             operation: data.operation,
+            edits: edits.get(data.executionId),
+            baseline: data.baseline,
+            revision: data.draftRevision,
             sha: data.revision.sha,
             headSha: data.headSha,
             phase: data.phase,

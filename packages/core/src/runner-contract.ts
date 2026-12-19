@@ -54,7 +54,11 @@ const leaseMs = z.number().positive();
 export const RUNNER_CALLS = {
   claimWork: z.object({
     leaseMs: leaseMs.max(600000),
-    limits: z.object({ max: seq.positive(), perUser: seq.positive() }),
+    limits: z.object({
+      max: seq.positive(),
+      perUser: seq.positive(),
+      drafts: z.boolean().optional(),
+    }),
   }),
   executionUpdate: z.object({ lease: z.uuid(), update: executionUpdateSchema }),
   executionToken: z.object({ lease: z.uuid() }),

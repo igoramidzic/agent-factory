@@ -143,6 +143,8 @@ function Command({ item }: { item: CommandItem }) {
   const status = failure
     ? {
         checkout: "Checkout failed",
+        restore: "Could not restore draft",
+        edit: "Edit failed",
         setup: "Setup failed",
         infrastructure: "Box failed",
         timeout: "Timed out",
@@ -153,7 +155,9 @@ function Command({ item }: { item: CommandItem }) {
         expired: "Wait expired",
       }[failure]
     : result
-      ? "Exit " + result.exitCode
+      ? item.edits
+        ? "Applied"
+        : "Exit " + result.exitCode
       : STEP_LABEL["execution." + item.phase];
   const Icon = !result
     ? SquareTerminalIcon
@@ -177,7 +181,9 @@ function Command({ item }: { item: CommandItem }) {
               )}
             />
             <span className="min-w-0 flex-1 truncate text-left font-mono text-foreground">
-              {operation.command}
+              {item.edits
+                ? "Edit · " + item.edits.map((e) => e.path).join(", ")
+                : (item.baseline ? "Base · " : "") + operation.command}
             </span>
             <span role="status" className={cn("shrink-0", !result && "shimmer")}>
               {status}
@@ -190,9 +196,12 @@ function Command({ item }: { item: CommandItem }) {
       >
         <div className="mt-2 grid min-w-0 grid-cols-1 gap-2 text-xs">
           <code className="whitespace-pre-wrap wrap-anywhere">
-            {operation.cwd} $ {operation.command}
+            {item.edits
+              ? item.edits.map((e) => e.action + " " + e.path).join("\n")
+              : operation.cwd + " $ " + operation.command}
           </code>
           <span className="text-muted-foreground">
+            {item.revision && "Draft " + item.revision.slice(0, 8) + " · "}
             {sha.slice(0, 10)} · {operation.timeoutSeconds}s limit
             {result?.warm ? " · Reused setup" : ""}
             {headSha && headSha !== sha ? " · Branch moved to " + headSha.slice(0, 10) : ""}
@@ -524,11 +533,21 @@ function Item({
           {item.citations && (
             <Disclosure
               className="mt-2 text-xs text-muted-foreground"
-              summary={<>Sources · {item.citations[0]?.sha.slice(0, 8)}</>}
+              summary={
+                <>
+                  Sources ·{" "}
+                  {item.citations.some((c) => c.draftRevision)
+                    ? "Private draft"
+                    : item.citations[0]?.sha.slice(0, 8)}
+                </>
+              }
             >
               <ul className="font-mono text-xs">
                 {item.citations.map((c) => (
                   <li key={c.path + ":" + c.startLine}>
+                    {c.draftRevision
+                      ? "Draft " + c.draftRevision.slice(0, 8) + " · "
+                      : c.sha.slice(0, 8) + " · "}
                     {c.path}:{c.startLine}
                     {c.endLine !== c.startLine ? "–" + c.endLine : ""}
                   </li>

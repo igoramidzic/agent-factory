@@ -1,0 +1,267 @@
+import { createHash } from "node:crypto";
+import { structuredPatch } from "diff";
+import { z } from "zod";
+import { safePath, sensitive } from "../agent/repository";
+import { regular, parent } from "../agent/repository-index";
+import type { FileDiff, RepositoryRevision } from "../api-contract";
+import { MAX_FILE_DIFF_CHARS, MAX_TOTAL_DIFF_CHARS } from "../changes";
+import {
+  MAX_FILE_BYTES,
+  RepositoryError,
+  type RepositorySnapshot,
+  type RepositoryTree,
+} from "../ports/repository";
+
+export const editSchema = z.strictObject({
+  edits: z
+    .array(
+      z.strictObject({
+        action: z.enum(["create", "replace", "delete", "rename"]),
+        path: z.string().max(480),
+        old_text: z.string().nullable().describe("Unique exact text for replace, otherwise null"),
+        new_text: z
+          .string()
+          .nullable()
+          .describe(
+            "Replacement text, complete contents for create, destination path for rename, null for delete",
+          ),
+      }),
+    )
+    .min(1)
+    .max(32),
+});
+export type Edits = z.infer<typeof editSchema>;
+const editable = (path: string) =>
+  safePath(path) &&
+  !/\p{Cs}/u.test(path) &&
+  !/(?:^|\/)(?:\.agent-factory(?:\..*)?|\.gitmodules|\.gitattributes|node_modules|\.cache|coverage|dist|build|target|__pycache__|.*\.log)$/i.test(
+    path,
+  ) &&
+  !/(?:^|\/)(?:node_modules|\.cache|coverage|dist|build|target|__pycache__|\.agent-factory)\//i.test(
+    path,
+  );
+const pathType = z.string().refine(editable);
+const textType = z
+  .string()
+  .refine(
+    (s) =>
+      !/\p{Cs}/u.test(s) &&
+      Buffer.byteLength(s) <= MAX_FILE_BYTES &&
+      !s.includes("\0") &&
+      !sensitive.test(s),
+  );
+const file = z.strictObject({
+  path: pathType,
+  before: textType.nullable(),
+  after: textType.nullable(),
+  mode: z.enum(["100644", "100755"]),
+  from: pathType.optional(),
+});
+export type Delta = z.infer<typeof file>;
+export interface DraftContent {
+  id: string;
+  digest: string;
+  files: Delta[];
+}
+
+export function content(base: RepositoryRevision, id: string, files: Delta[]): DraftContent {
+  z.uuid().parse(id);
+  const data = z
+    .array(file)
+    .max(80)
+    .parse(files)
+    .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
+  if (
+    new Set(data.map((f) => f.path)).size !== data.length ||
+    data.some((f) => f.before === f.after) ||
+    Buffer.byteLength(JSON.stringify(data)) > 2 * 1024 * 1024
+  )
+    throw new Error("Invalid draft");
+  const digest = createHash("sha256")
+    .update(JSON.stringify([base.provider, base.ref, base.sha, data]))
+    .digest("hex");
+  return { id, digest, files: data };
+}
+export function validateContent(base: RepositoryRevision, draft: DraftContent) {
+  const actual = content(base, draft.id, draft.files);
+  if (actual.digest !== draft.digest) throw new Error("Draft integrity failure");
+  return actual;
+}
+
+/** Predict the exact allowed bytes. Only a box can apply and capture this batch. */
+export async function propose(
+  snapshot: RepositorySnapshot,
+  previous: DraftContent | undefined,
+  input: Edits,
+  id: string,
+) {
+  const files = new Map(previous?.files.map((f) => [f.path, { ...f }]));
+  async function get(path: string) {
+    pathType.parse(path);
+    const known = files.get(path);
+    if (known) return known;
+    let tree: RepositoryTree;
+    try {
+      tree = await snapshot.tree(parent(path), false);
+    } catch (error) {
+      // A new directory has no tree yet. Require proof of an absent ancestor.
+      let dir = parent(path);
+      while (dir) {
+        const up = parent(dir);
+        const ancestor = await snapshot.tree(up, false).catch(() => undefined);
+        if (ancestor) {
+          if (ancestor.truncated || ancestor.entries.some((e) => e.path === dir)) throw error;
+          break;
+        }
+        dir = up;
+      }
+      if (!dir) throw error;
+      tree = { entries: [], truncated: false };
+    }
+    const entry = tree.entries.find((e) => e.path === path);
+    if ((!entry && tree.truncated) || (entry && !regular(entry)))
+      throw new RepositoryError("blocked");
+    const before = entry
+      ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+          await snapshot.blob(entry.id),
+        )
+      : null;
+    const value: Delta = {
+      path,
+      before,
+      after: before,
+      mode: entry?.mode === "100755" ? "100755" : "100644",
+    };
+    files.set(path, value);
+    return value;
+  }
+  for (const { path, action, old_text: old, new_text: next } of editSchema.parse(input).edits) {
+    if ((action !== "replace" && old !== null) || (action === "delete" && next !== null))
+      throw new RepositoryError("range");
+    const f = await get(path);
+    if (action === "create" && f.after === null && next !== null) f.after = next;
+    else if (
+      action === "replace" &&
+      f.after !== null &&
+      old &&
+      next !== null &&
+      f.after.indexOf(old) >= 0 &&
+      f.after.indexOf(old) === f.after.lastIndexOf(old)
+    ) {
+      f.after = f.after.replace(old, () => next);
+    } else if (action === "delete" && f.after !== null) f.after = null;
+    else if (action === "rename" && f.after !== null && next) {
+      const dest = await get(next);
+      if (dest.after !== null || dest.before !== null) throw new RepositoryError("blocked");
+      if (f.from || f.before !== null) dest.from = f.from ?? path;
+      dest.after = f.after;
+      dest.mode = f.mode;
+      f.after = null;
+    } else throw new RepositoryError("range");
+    textType.nullable().parse(f.before);
+    textType.nullable().parse(f.after);
+  }
+  return content(
+    snapshot.revision,
+    id,
+    [...files.values()].filter((f) => f.before !== f.after),
+  );
+}
+
+/** Layer after the provider cache. No unpublished bytes enter shared cache keys. */
+export function overlay(snapshot: RepositorySnapshot, draft: DraftContent): RepositorySnapshot {
+  const blobs = new Map<string, Buffer>();
+  const additions = new Map<string, RepositoryTree["entries"][number]>();
+  const changed = new Set<string>();
+  for (const { path, after, mode } of validateContent(snapshot.revision, draft).files) {
+    changed.add(path);
+    if (after === null) continue;
+    const id = createHash("sha256")
+      .update(draft.id + ":" + path)
+      .digest("hex");
+    blobs.set(id, Buffer.from(after));
+    additions.set(path, { path, id, mode, size: Buffer.byteLength(after) });
+    for (let dir = parent(path); dir; dir = parent(dir))
+      additions.set(dir, { path: dir, id, mode: "040000" });
+  }
+  return {
+    revision: snapshot.revision,
+    async tree(dir, recursive) {
+      const entries = [...additions.values()].filter((e) =>
+        recursive ? !dir || e.path.startsWith(dir + "/") : parent(e.path) === dir,
+      );
+      let tree: RepositoryTree;
+      try {
+        tree = await snapshot.tree(dir, recursive);
+      } catch (e) {
+        if (!entries.length) throw e;
+        tree = { entries: [], truncated: true };
+      }
+      return {
+        entries: [
+          ...entries,
+          ...tree.entries.filter((e) => !changed.has(e.path) && !additions.has(e.path)),
+        ],
+        truncated: tree.truncated,
+      };
+    },
+    blob: async (id) => blobs.get(id) ?? snapshot.blob(id),
+  };
+}
+
+export function draftDiff(after: Delta[], before: Delta[] = []): FileDiff[] {
+  const a = new Map(before.map((f) => [f.path, f]));
+  const b = new Map(after.map((f) => [f.path, f]));
+  const paths = new Set([...a.keys(), ...b.keys()]);
+  const differences = new Map<string, { left: string | null; right: string | null }>();
+  for (const path of paths) {
+    const base = (a.get(path) ?? b.get(path))!.before;
+    const left = a.has(path) ? a.get(path)!.after : base;
+    const right = b.has(path) ? b.get(path)!.after : base;
+    if (left !== right) differences.set(path, { left, right });
+  }
+  const renames = new Map<string, string>();
+  for (const [path, v] of differences) {
+    if (v.left !== null) continue;
+    const from =
+      b.get(path)?.from ??
+      [...differences].find(([, f]) => f.right === null && f.left === v.right)?.[0];
+    if (from && differences.get(from)?.right === null && !renames.has(from))
+      renames.set(from, path);
+  }
+  const result: FileDiff[] = [];
+  let remaining = MAX_TOTAL_DIFF_CHARS;
+  for (const [path, v] of differences) {
+    if (renames.has(path)) continue;
+    const oldPath = [...renames].find(([, dest]) => dest === path)?.[0] ?? null;
+    const left = oldPath ? differences.get(oldPath)!.left : v.left;
+    const patch = structuredPatch(path, path, left ?? "", v.right ?? "", undefined, undefined, {
+      maxEditLength: 1500,
+      timeout: 40,
+    });
+    const lines = patch?.hunks.flatMap((h) => [
+      "@@ -" + h.oldStart + "," + h.oldLines + " +" + h.newStart + "," + h.newLines + " @@",
+      ...h.lines,
+    ]);
+    const diff = lines?.join("\n");
+    const count = (s: string | null) => (s ? s.split("\n").length - Number(s.endsWith("\n")) : 0);
+    const show = diff !== undefined && diff.length <= Math.min(remaining, MAX_FILE_DIFF_CHARS);
+    if (show) remaining -= diff.length;
+    result.push({
+      path,
+      oldPath,
+      binary: false,
+      status: oldPath
+        ? "renamed"
+        : left === null
+          ? "added"
+          : v.right === null
+            ? "deleted"
+            : "modified",
+      diff: show ? diff : null,
+      additions: lines?.filter((l) => l.startsWith("+")).length ?? count(v.right),
+      deletions: lines?.filter((l) => l.startsWith("-")).length ?? count(left),
+    });
+  }
+  return result;
+}

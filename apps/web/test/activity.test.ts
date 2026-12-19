@@ -15,6 +15,37 @@ function event(type: EventDto["type"], payload: Record<string, unknown> = {}): E
   return { seq, taskId: "t", type, payload, createdAt: new Date(seq * 1000).toISOString() };
 }
 
+it("replays private file activity separately from checks on the base", () => {
+  const executionId = crypto.randomUUID();
+  const id = { turn: 3, messageId: "answer-3", toolCallId: "file-1", executionId };
+  const revision = { provider: "git", ref: "main", sha: "a".repeat(40) };
+  const files = [{ action: "create", path: "test/new.ts" }];
+  const requested = event("draft", {
+    ...id,
+    phase: "requested",
+    files,
+    revision: crypto.randomUUID(),
+  });
+  const queued = event("execution", {
+    ...id,
+    phase: "requested",
+    revision,
+    operation: { command: "Private file edit", cwd: ".", timeoutSeconds: 90 },
+    requestedMs: 20,
+  });
+  const baseline = event("execution", {
+    ...queued.payload,
+    executionId: crypto.randomUUID(),
+    baseline: true,
+    operation: { command: "npm test", cwd: ".", timeoutSeconds: 90 },
+  });
+  expect(summarize([requested]).step).toBe("draft.requested");
+  expect(buildTimeline([requested, queued, baseline])).toMatchObject([
+    { edits: files },
+    { baseline: true, edits: undefined },
+  ]);
+});
+
 describe("summarize", () => {
   it("tracks the active role internally and clears it during checks", () => {
     const steps = ["implement", "verify", "review"].map((step) => event("step.started", { step }));

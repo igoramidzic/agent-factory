@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { content, draftDiff } from "../src/pipeline/drafts";
 import { ScriptedModel } from "../src/testing";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
 import { citedAnswer, repositoryTools } from "../src/agent/repository";
@@ -308,6 +309,37 @@ it("normalizes unique abbreviated references, merges overlaps and refuses ambigu
     [],
   );
   expect(citedAnswer("foo.ts:9", [source]).citations).toEqual([]);
+});
+
+it("finds matching committed and draft files inside a bounded search and removes deleted paths", async () => {
+  const files: Record<string, string> = { "deleted.ts": "oldFunction()" };
+  for (let i = 0; i < 15; i++) files["module" + i + ".ts"] = "noise";
+  files["resolveCurrentUser.ts"] = "resolveCurrentUser()";
+  const { input } = fixture(files);
+  input.prompt = "Where is resolveCurrentUser called?";
+  const current = content(revision, crypto.randomUUID(), [
+    { path: "deleted.ts", mode: "100644", before: "oldFunction()", after: null },
+    { path: "new.test.ts", mode: "100644", before: null, after: "test(resolveCurrentUser)" },
+  ]);
+  const repo = await open({
+    ...input,
+    drafts: {
+      current,
+      editable: true,
+      recovery: false,
+      diff: async () => draftDiff(current.files),
+    },
+  });
+  expect(repo.context).toContain("test(resolveCurrentUser)");
+  const search = await repo.run("search_code", { query: "resolveCurrentUser", path: "" });
+  expect(search.content).toContain("new.test.ts:1");
+  expect(search.content).toContain("resolveCurrentUser.ts:1");
+  expect(
+    (await repo.run("read_file", { path: "deleted.ts", startLine: 1, endLine: 1 })).isError,
+  ).toBe(true);
+  expect(
+    (await repo.run("read_diff", { turn: null, path: "new.test.ts", offset: 0 })).content,
+  ).toContain("+test(resolveCurrentUser)");
 });
 
 it("bounds directory discovery, favors source and preserves targeted reads after broad searches", async () => {
