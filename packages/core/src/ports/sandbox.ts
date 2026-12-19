@@ -6,6 +6,7 @@
  */
 
 export interface ExecOptions {
+  onOutput?: (stream: "stdout" | "stderr", chunk: Uint8Array) => void;
   cwd?: string;
   /** Visible to this one command only. Never persisted in the sandbox. */
   env?: Record<string, string>;
@@ -32,14 +33,20 @@ export interface Sandbox {
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
   /** Stop command groups before retaining a process workspace between turns. */
   quiesce?(): void;
+  /** Freeze a private setup volume before copying it into disposable commands. */
+  freeze?(): Promise<void>;
   /** Idempotent. */
   destroy(): Promise<void>;
 }
 
 /** The label that names the task a sandbox serves. The pipeline sets it on every one. */
 export const TASK_LABEL = "agent-factory.task";
+/** Ephemeral private volumes must never appear as manageable admin orphans. */
+export const PRIVATE_LABEL = "agent-factory.private";
 
 export interface SandboxSpec {
+  signal?: AbortSignal;
+  privateWorkspace?: "prepare" | { seed: string };
   image?: string;
   /** Free-form labels for tracing a sandbox back to its task. */
   labels?: Record<string, string>;

@@ -8,6 +8,10 @@ export * from "./render";
 export * from "./style";
 export {
   conversationEventSchema,
+  executionPayloadSchema,
+  type ExecutionPayload,
+  type ExecutionResult,
+  type ExecutionCommand,
   type ConversationEvent,
   type ConversationPayloads,
   type ConversationTiming,

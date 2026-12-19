@@ -5,6 +5,12 @@
 import { decisionOption, directDecisionPrompt, type DecisionPrompt } from "@af/core/domain";
 import {
   agentContextSchema,
+  conversationEventSchema,
+  executionPayloadSchema,
+  type ExecutionPayload,
+  type ExecutionCommand,
+  type ExecutionResult,
+  type FileCitation,
   type AgentContext,
   type EventDto,
   type TaskDto,
@@ -297,6 +303,11 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
   const p = event.payload;
   const next: Activity = { ...previous, lastEventAt: event.createdAt };
   switch (event.type) {
+    case "execution": {
+      const payload = executionPayloadSchema.safeParse(p).data;
+      if (payload && payload.phase !== "output") next.step = "execution." + payload.phase;
+      break;
+    }
     case "step.started": {
       const step = str(p, "step", "name") ?? "step";
       next.context = undefined;
@@ -321,6 +332,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
       const role = roleOf(p);
       if (role) next.agent = role;
       const name = str(p, "tool", "name") ?? "tool";
+      if (p["messageId"]) next.step = p["phase"] === "finished" ? "answer" : "inspect";
       if (p["phase"] === "finished") {
         if (previous.tool && previous.tool.name === name) {
           next.tool = { ...previous.tool, running: false };
@@ -393,45 +405,58 @@ interface AnsweredQuestion {
   note?: string;
 }
 
-export type TimelineItem = Base &
-  (
-    | { kind: "step"; step: string; detail: string | undefined }
-    | {
-        kind: "message";
-        role: AgentRole | undefined;
-        text: string;
-        conversation?: boolean;
-        submitted?: boolean;
-        submission?: string;
-        unanswered?: string;
-      }
-    | {
-        kind: "tool";
-        role: AgentRole | undefined;
-        name: string;
-        summary: string;
-        result: ToolResult | undefined;
-      }
-    | { kind: "checks"; checks: CheckResult[] }
-    | { kind: "review"; review: ReviewRound }
-    | { kind: "user"; text: string; steer: boolean; automatic: boolean }
-    | { kind: "question"; question: string }
-    | {
-        kind: "answer";
-        requestedAt?: string;
-        text: string | undefined;
-        responses?: AnsweredQuestion[];
-      }
-    | { kind: "repo"; target: string; reason: string | undefined }
-    | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
-    | { kind: "branch"; updated: boolean; branch: string; url: string | undefined }
-    | { kind: "log"; text: string; timing?: boolean }
-    | {
-        kind: "outcome";
-        outcome: "completed" | "failed" | "cancelled";
-        text: string | undefined;
-      }
-  );
+export type CommandItem = Base & {
+  kind: "execution";
+  id: string;
+  operation: ExecutionCommand;
+  sha: string;
+  headSha?: string;
+  phase: ExecutionPayload["phase"];
+  output: string;
+  result?: ExecutionResult;
+};
+export type TimelineItem =
+  | CommandItem
+  | (Base &
+      (
+        | { kind: "step"; step: string; detail: string | undefined }
+        | {
+            kind: "message";
+            role: AgentRole | undefined;
+            text: string;
+            conversation?: boolean;
+            citations?: FileCitation[];
+            submitted?: boolean;
+            submission?: string;
+            unanswered?: string;
+          }
+        | {
+            kind: "tool";
+            role: AgentRole | undefined;
+            name: string;
+            summary: string;
+            result: ToolResult | undefined;
+          }
+        | { kind: "checks"; checks: CheckResult[] }
+        | { kind: "review"; review: ReviewRound }
+        | { kind: "user"; text: string; steer: boolean; automatic: boolean }
+        | { kind: "question"; question: string }
+        | {
+            kind: "answer";
+            requestedAt?: string;
+            text: string | undefined;
+            responses?: AnsweredQuestion[];
+          }
+        | { kind: "repo"; target: string; reason: string | undefined }
+        | { kind: "pr"; updated: boolean; url: string | undefined; number: number | undefined }
+        | { kind: "branch"; updated: boolean; branch: string; url: string | undefined }
+        | { kind: "log"; text: string; timing?: boolean }
+        | {
+            kind: "outcome";
+            outcome: "completed" | "failed" | "cancelled";
+            text: string | undefined;
+          }
+      ));
 
 function stepDetail(p: Payload): string | undefined {
   const round = num(p, "round");
@@ -542,16 +567,44 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   const prompts = new Map<string, DecisionPrompt>();
   let pending: { id: string; payload: Payload; index: number } | undefined;
   const items: TimelineItem[] = [];
+  const commands = new Map<string, CommandItem>();
   let submission: number | undefined;
   let answer: { id: string; item: Extract<TimelineItem, { kind: "message" }> } | undefined;
   // Some historical tool events have a step number to distinguish concurrent calls.
-  const openTools = new Map<ToolItem, number | undefined>();
+  const openTools = new Map<ToolItem, string | number | undefined>();
   for (const event of events) {
     const p = event.payload;
     const base = { seq: event.seq, at: event.createdAt };
     if (event.type === "step.started" || (event.type === "task.status" && p["status"] === "queued"))
       openTools.clear();
     switch (event.type) {
+      case "execution": {
+        const data = executionPayloadSchema.safeParse(p).data;
+        if (!data) break;
+        if (data.phase === "requested") {
+          const item: CommandItem = {
+            ...base,
+            kind: "execution",
+            id: data.executionId,
+            operation: data.operation,
+            sha: data.revision.sha,
+            headSha: data.headSha,
+            phase: data.phase,
+            output: "",
+          };
+          commands.set(item.id, item);
+          items.push(item);
+        } else {
+          const item = commands.get(data.executionId);
+          if (!item || item.result) break;
+          if (data.phase === "output") item.output += data.text;
+          else if ("result" in data) {
+            item.phase = data.phase;
+            item.result = data.result;
+          } else item.phase = data.phase;
+        }
+        break;
+      }
       case "step.started":
         items.push({
           ...base,
@@ -603,7 +656,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "agent.tool": {
         const role = roleOf(p);
         const name = str(p, "tool", "name") ?? "tool";
-        const index = num(p, "stepIndex");
+        const index = str(p, "toolCallId") ?? num(p, "stepIndex");
         if (p["phase"] === "finished") {
           for (const [tool, stepIndex] of openTools) {
             if (tool.role !== role || tool.name !== name || stepIndex !== index) continue;
@@ -688,6 +741,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         break;
       }
       case "repo.resolved": {
+        if (p["messageId"]) break;
         const tla = str(p, "tla", "tlaKey");
         const repo = str(p, "repo", "repoName");
         items.push({
@@ -738,6 +792,9 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         const summary = str(p, "summary", "message", "reason");
         if (answer && p["messageId"] === answer.id) {
           if (summary) answer.item.text = summary;
+          const completed = conversationEventSchema.safeParse(event).data;
+          if (completed?.type === "task.completed" && completed.payload.citations?.length)
+            answer.item.citations = completed.payload.citations;
           answer = undefined;
           break;
         }
@@ -830,6 +887,7 @@ export function threadEntries(items: readonly TimelineItem[]) {
     if (
       index <= lastOutcome &&
       ((item.kind === "message" && item.conversation) ||
+        item.kind === "execution" ||
         item.kind === "outcome" ||
         item.kind === "user" ||
         item.kind === "answer" ||
@@ -941,6 +999,7 @@ function action(tool: ToolItem) {
         return "test";
       if (/^git diff\b/.test(tool.summary)) return "diff";
       return "command";
+    case "read_instructions":
     case "view_file":
     case "read_file":
     case "read":
@@ -956,6 +1015,7 @@ function action(tool: ToolItem) {
     case "grep_search":
     case "find_by_name":
       return "search";
+    case "list_files":
     case "list_dir":
       return "list";
     default:
@@ -984,6 +1044,10 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
 
 function actionLabel(kind: string, first: ToolItem, count: number, active: boolean): string {
   switch (kind) {
+    case "resolve_revision":
+      return active ? "Checking revision" : "Checked revision";
+    case "search_code":
+    case "search_files":
     case "search":
       return active ? "Searching code" : "Searched code";
     case "test":

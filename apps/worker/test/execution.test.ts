@@ -1,0 +1,409 @@
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { buildApp } from "@af/api";
+import { createTokenAuth } from "@af/api/auth";
+import { createSecretRunnerAuth } from "@af/api/runner-auth";
+import {
+  loadEnv,
+  type ExecutionCommand,
+  type ExecutionResult,
+  type ExecutionUpdate,
+} from "@af/core";
+import { createGitFixture } from "@af/core/testing";
+import { migrate, syncCatalog, appliedMigrations } from "@af/db";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { afterEach, it, expect, vi, describe } from "vitest";
+import { RemoteStore } from "../src/remote-store";
+import { createSandboxProvider } from "../src/providers";
+import { executionWorker } from "../src/execution";
+import { Dispatcher } from "../src/dispatcher";
+import { Worker } from "../src/worker";
+
+const limits = { max: 1, perUser: 1 };
+const cleanup: (() => Promise<unknown>)[] = [];
+afterEach(async () => {
+  for (const close of cleanup.splice(0).reverse()) await close();
+});
+
+async function fixture(provider = "git" as "git" | "gitlab") {
+  const git = await createGitFixture({
+    "src/auth.js": "original\n",
+    "fail.test.cjs": 'require("node:assert").equal(42,43)',
+  });
+  const db = await createTestDatabase();
+  const { store, pool } = db;
+  cleanup.push(
+    () => git.cleanup(),
+    () => db.cleanup(),
+  );
+  await syncCatalog(
+    pool,
+    {
+      version: 1,
+      defaults: { scmProvider: provider },
+      users: [{ email: "owner@example.com", name: "Owner", admin: false, scm: {} }],
+      tlas: [
+        {
+          key: "DEV",
+          name: "dev",
+          description: "",
+          members: ["owner@example.com"],
+          submission: "members",
+          repos: [
+            {
+              name: "auth",
+              slug: git.path,
+              description: "",
+              aliases: [],
+              setup: ["touch ready"],
+              readOnly: true,
+            },
+          ],
+        },
+      ],
+    },
+    { scmProvider: provider },
+  );
+  const user = (await store.findUserByEmail("owner@example.com"))!;
+  const repo = (await store.listReposForUser(user.id))[0]!;
+  const task = await store.createTask({
+    requesterId: user.id,
+    repo,
+    prompt: "private",
+    title: "check",
+    options: { workflow: "conversation" },
+  });
+  const revision = { provider, ref: "main", sha: git.head };
+  const queue = async (
+    command = "node -v",
+    options: Partial<ExecutionCommand> = {},
+    target = task,
+  ) => {
+    const owner = "conversation:" + randomUUID();
+    expect((await store.claimConversation(owner, 30000, 1))?.id).toBe(target.id);
+    expect(await store.writeConversation(target.id, owner, { kind: "revision", revision })).toBe(
+      true,
+    );
+    const request = {
+      kind: "execute" as const,
+      slug: repo.slug,
+      headSha: git.head,
+      request: {
+        operation: { cwd: ".", command, timeoutSeconds: 15, ...options },
+        toolCallId: randomUUID(),
+        revision,
+      },
+      checkpoint: {
+        startedAt: Date.now(),
+        through: 0,
+        citations: [],
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+        timing: { firstTokenMs: 1, firstReadMs: 2, firstAnswerMs: null },
+      },
+    };
+    expect(await store.writeConversation(target.id, owner, request)).toBe(true);
+    expect(await store.writeConversation(target.id, owner, request)).toBe(false);
+  };
+  const results = async () =>
+    (await store.executionContext(task.id, 1)).receipts.map((r) => r.result);
+  return { git, task, queue, store, pool, results, repo, user };
+}
+
+describe.skipIf(!hasTestDatabase)("private executions", () => {
+  it("upgrades an existing chat, fences a lost runner and never replays ambiguous work", async () => {
+    const { store, pool, task, git, queue, results } = await fixture();
+    await pool.query(
+      "ALTER TABLE tasks DROP COLUMN execution_id; DROP TABLE conversation_executions; DELETE FROM schema_migrations WHERE version='0023_conversation_executions'",
+    );
+    expect(await migrate(pool)).toEqual(["0023_conversation_executions"]);
+    await queue();
+    expect(await store.claimNextTask("legacy", 5000)).toBeNull();
+    expect(await store.claimConversation("conversation:two", 5000, 1)).toBeNull();
+    expect(await store.reserveRunnerStart(task.id, 1, 30000)).toBeTruthy();
+    const concurrent = await store.createTask({
+      requesterId: task.requesterId,
+      repo: (await store.listReposForUser(task.requesterId))[0]!,
+      prompt: "second",
+      title: "second",
+      options: {},
+    });
+    expect(await store.reserveRunnerStart(concurrent.id, 2, 30000, 1)).toBeNull();
+    await store.requestCancel(concurrent.id);
+    expect(await store.reserveRunnerStart(task.id, 1, 30000)).toBeNull();
+    const claims = await Promise.all(
+      ["one", "two"].map((id) => store.claimWork(id, 10000, limits)),
+    );
+    expect(claims.filter(Boolean)).toHaveLength(1);
+    const claim = claims.find(Boolean)!.execution!;
+    const owner = claims[0] ? "one" : "two";
+    const update = (msg: ExecutionUpdate) =>
+      store.executionUpdate(task.id, owner, claim.lease, msg);
+    expect(await update({ phase: "heartbeat" })).toBe("ok");
+    expect(await update({ phase: "running", actualSha: git.head })).toBe("lost");
+    expect(await update({ phase: "checkout" })).toBe("ok");
+    expect(await update({ phase: "setup" })).toBe("ok");
+    expect(await update({ phase: "running", actualSha: "a".repeat(40) })).toBe("lost");
+    expect(await update({ phase: "running", actualSha: git.head })).toBe("ok");
+    const chunk = { phase: "output", stream: "stdout", batch: 1, text: "evidence" } as const;
+    await update({ ...chunk, text: "evidence\napi_key=forgedsecret" });
+    await update(chunk);
+    await pool.query("UPDATE tasks SET lease_expires_at=now()-interval '1 second'");
+    expect(await update(chunk)).toBe("lost");
+    expect(await store.recoverExpired(5)).toBe(1);
+    expect((await results())[0]?.failure).toBe("uncertain");
+    expect((await results())[0]).toMatchObject({
+      stdout: "evidence\n[redacted]",
+      truncated: true,
+      actualSha: git.head,
+    });
+    expect(await store.claimWork(owner, 5000, limits)).toBeNull();
+    expect(
+      (await store.listEvents(task.id, 0, 100)).filter((e) => e.payload.phase === "output"),
+    ).toHaveLength(1);
+    await queue();
+    await pool.query("UPDATE tasks SET queued_at=now()-interval '31 minutes'");
+    await store.recoverConversations(1);
+    expect((await results()).at(-1)?.failure).toBe("expired");
+    await queue();
+    await pool.query("UPDATE repos SET active=false");
+    expect(await store.claimWork(owner, 5000, limits)).toBeNull();
+    expect((await results()).at(-1)?.failure).toBe("access");
+  });
+  it("scopes remote GitLab access and result writes to the active command lease", async () => {
+    const { pool, task, store, queue, user, results } = await fixture("gitlab");
+    const token = "private-runner-test-token-only";
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      runners: {
+        auth: createSecretRunnerAuth(token),
+        migrations: () => appliedMigrations(pool),
+        executionLimits: limits,
+        gitlabToken: async (id) => (id === user.id ? "gitlab-credential" : null),
+      },
+    });
+    const url = await app.listen({ host: "127.0.0.1", port: 0 });
+    cleanup.push(() => app.close());
+    const remote = (workerId: string) =>
+      new RemoteStore({ url, token: async () => token, workerId });
+    await queue();
+    const runner = remote("runner");
+    const claim = await runner.claimWork("", 30000, limits);
+    expect(JSON.stringify(claim)).not.toContain("private");
+    const lease = claim!.execution!.lease;
+    expect(await runner.executionToken(task.id, lease)).toBe("gitlab-credential");
+    await expect(remote("other").executionToken(task.id, lease)).rejects.toThrow();
+    await expect(runner.getTask(task.id)).rejects.toThrow();
+    await expect(runner.appendEvent(task.id, "execution", {})).rejects.toThrow();
+    expect(await remote("other").executionUpdate(task.id, "", lease, { phase: "heartbeat" })).toBe(
+      "lost",
+    );
+    const update = (change: ExecutionUpdate) => runner.executionUpdate(task.id, "", lease, change);
+    expect(await update({ phase: "reused" })).toBe("ok");
+    const forged: ExecutionResult = {
+      exitCode: 0,
+      warm: true,
+      stdout: "forged",
+      stderr: "",
+      durationMs: 1,
+      timing: {},
+      truncated: false,
+    };
+    expect(await update({ phase: "finish", result: forged })).toBe("lost");
+    await pool.query("DELETE FROM tla_members");
+    expect(await update({ phase: "heartbeat" })).toBe("access");
+    await update({ phase: "finish", result: forged });
+    expect(await results()).toMatchObject([{ failure: "access", stdout: "" }]);
+    expect(await update({ phase: "heartbeat" })).toBe("lost");
+  });
+  it("dispatches queued commands without appending launch diagnostics or claiming a background pipeline", async () => {
+    const { store, queue, task } = await fixture();
+    await queue();
+    let calls = 0;
+    const dispatcher = new Dispatcher({
+      store,
+      launch: async () => {
+        if (++calls === 1) throw new Error("private launch error");
+        return "private-job-id";
+      },
+      maxRunners: 1,
+      perUser: 1,
+      maxAttempts: 1,
+      startGraceMs: 60000,
+      pollMs: 30,
+      retryMs: 50,
+      log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+    });
+    await dispatcher.start();
+    try {
+      await vi.waitFor(() => expect(calls).toBe(2));
+    } finally {
+      await dispatcher.stop();
+    }
+    expect((await store.queueSnapshot(1)).queued[0]).toMatchObject({
+      execution: true,
+      pending: true,
+    });
+    const events = await store.listEvents(task.id, 0, 100);
+    expect(JSON.stringify(events)).not.toMatch(/private launch error|private-job-id|step.started/);
+    await store.requestCancel(task.id);
+    expect((await store.queueSnapshot(1)).queued).toHaveLength(0);
+  });
+  it("never requests a disabled GitLab credential or falls back to a service token on denial", async () => {
+    const { store, queue, results, git } = await fixture("gitlab");
+    const personal = vi.fn(async () => "personal-test-token");
+    const fetch = vi.fn(async () => new Response("unavailable", { status: 403 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      for (const enabled of [false, true]) {
+        const env = loadEnv({
+          AF_PROFILE: "cloud",
+          AF_GITHUB_ENABLED: "false",
+          AF_GITLAB_ENABLED: String(enabled),
+          AF_GITLAB_SIGNIN: "true",
+          GITLAB_TOKEN: "unused-token",
+          AF_SCM_GITLAB_URL: "https://gitlab.example.com",
+          AF_SANDBOX_PROVIDER: "docker",
+        });
+        const boxes = createSandboxProvider(env);
+        const create = vi
+          .spyOn(boxes, "create")
+          .mockRejectedValue(new Error("unexpected provision"));
+        const runner = executionWorker(env, store, "worker", boxes, personal);
+        await queue();
+        const claim = (await store.claimWork("worker", 30000, limits))!.execution!;
+        await runner.run(
+          { ...claim, repo: { ...claim.repo, slug: "group/project" } },
+          new AbortController().signal,
+        );
+        await runner.close();
+        expect((await results()).at(-1)?.failure).toBe("access");
+        expect(create).not.toHaveBeenCalled();
+        expect(fetch).toHaveBeenCalledTimes(Number(enabled));
+        expect(personal).toHaveBeenCalledTimes(Number(enabled));
+      }
+      expect(fetch).toHaveBeenCalledWith(
+        "https://gitlab.example.com/api/v4/projects/group%2Fproject/repository/commits/" + git.head,
+        expect.objectContaining({
+          method: "GET",
+          headers: { Authorization: "Bearer personal-test-token" },
+        }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
+    "executes pinned, credential-free, disposable commands and cancels active processes",
+    async () => {
+      const { git, task, store, queue, results, pool, repo } = await fixture();
+      const env = loadEnv({
+        AF_PROFILE: "local",
+        AF_DB_SCHEMA: "t" + randomUUID().replaceAll("-", ""),
+        AF_DATA_DIR: join(git.path, ".scratch"),
+        AF_SANDBOX_IMAGE: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
+        AF_SANDBOX_RUNTIME: process.env.AF_TEST_SANDBOX_RUNTIME,
+        AF_RUNNER_MAX: "1",
+        AF_SANDBOX_ENV: "PRIVATE_SENTINEL",
+      });
+      const boxes = createSandboxProvider(env, { PRIVATE_SENTINEL: "forbidden" });
+      const execution = executionWorker(env, store, "owner", boxes, async () => null);
+      const run = vi.fn(async () => "interrupted" as const);
+      const worker = new Worker({
+        store,
+        workerId: "owner",
+        run,
+        execution,
+        concurrency: 1,
+        leaseMs: 30000,
+        pollMs: 100,
+        maxAttempts: 2,
+        log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+      });
+      cleanup.push(
+        () => execution.close(),
+        () => worker.stop(),
+      );
+      await queue(
+        'test -e ready && test ! -d /sys/class/net/eth0 && test ! -S /var/run/docker.sock && test -z "$PRIVATE_SENTINEL$DATABASE_URL$AF_RUNNER_TOKEN" && test -z "$(git remote)" && cat src/auth.js && echo modified >src/auth.js && touch dirty && node --test fail.test.cjs',
+      );
+      await writeFile(join(git.path, "src/auth.js"), "new");
+      execFileSync("git", ["commit", "-am", "advance"], { cwd: git.path });
+      await worker.start();
+      async function done(n: number) {
+        await vi.waitFor(async () => expect(await results()).toHaveLength(n), {
+          timeout: 35000,
+          interval: 150,
+        });
+        return (await results()).at(-1)!;
+      }
+      const cold = await done(1);
+      expect(cold).toMatchObject({ exitCode: 1, warm: false, actualSha: git.head });
+      expect(cold.stdout).toContain("original");
+      expect(cold.stdout).toContain("42");
+      await queue("test ! -e ../dirty && cat auth.js; echo diagnostics >&2", { cwd: "src" });
+      expect(await done(2)).toMatchObject({
+        warm: true,
+        exitCode: 0,
+        stdout: "original\n",
+        stderr: "diagnostics\n",
+      });
+      const [seed] = await boxes.list!();
+      expect(seed).toBeDefined();
+      await boxes.remove!(seed!.id);
+      await queue("cat src/auth.js");
+      expect(await done(3)).toMatchObject({ exitCode: 0, stdout: "original\n", warm: false });
+      await store.updateTask(task.id, { status: "completed" });
+      const other = await store.upsertUser({
+        email: "second@example.com",
+        displayName: "Second",
+        isAdmin: true,
+        scmLogins: {},
+      });
+      const second = await store.createTask({
+        repo,
+        prompt: "second chat",
+        title: "second",
+        requesterId: other.id,
+        options: { workflow: "conversation" },
+      });
+      await queue("node -v", {}, second);
+      await vi.waitFor(
+        async () =>
+          expect((await store.executionContext(second.id, 1)).receipts).toMatchObject([
+            { result: { warm: false, exitCode: 0 } },
+          ]),
+        { timeout: 20000, interval: 150 },
+      );
+      await store.updateTask(second.id, { status: "completed" });
+      // At maxWarm=1 the second chat evicted the first. Clearing the
+      // second user's retained preparation cannot disturb the first chat.
+      expect(await boxes.list!()).toMatchObject([{ labels: { "agent-factory.task": second.id } }]);
+      await execution.close();
+      expect(await boxes.list!()).toHaveLength(0);
+      await store.postMessage(task.id, "continue");
+      await queue("echo started; sleep 60");
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await store.listEvents(task.id, 0, 200)).some((e) => e.payload.text === "started\n"),
+          ).toBe(true),
+        { timeout: 15000 },
+      );
+      await store.requestCancel(task.id);
+      expect(await done(4)).toMatchObject({ failure: "cancelled" });
+      expect((await store.getTask(task.id))?.status).toBe("cancelled");
+      await store.postMessage(task.id, "try again");
+      await queue("sleep 20", { timeoutSeconds: 1 });
+      expect(await done(5)).toMatchObject({ failure: "timeout" });
+      await pool.query("UPDATE repos SET setup='[\"exit 1\"]'");
+      await queue();
+      expect(await done(6)).toMatchObject({ failure: "setup" });
+      expect(run).not.toHaveBeenCalled();
+      expect(await boxes.list!()).toHaveLength(0);
+    },
+    100000,
+  );
+});

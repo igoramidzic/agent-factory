@@ -318,6 +318,7 @@ export const EVENT_TYPES = [
   "step.finished",
   "agent.message",
   "agent.tool",
+  "execution",
   "verify.result",
   "review.round",
   "pr.opened",

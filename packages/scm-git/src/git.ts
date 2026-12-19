@@ -86,12 +86,15 @@ function runGit(
   args: readonly string[],
   options: {
     cwd?: string;
+    signal?: AbortSignal;
+    limit?: number;
     env?: Record<string, string>;
     stdin?: string | Uint8Array;
   } = {},
 ): Promise<GitResult> {
   return new Promise((done, reject) => {
     const child = spawn(binary, [...args], {
+      signal: options.signal,
       ...(options.cwd ? { cwd: options.cwd } : {}),
       // Never wait on a prompt nobody can see: a missing credential is an error.
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...options.env },
@@ -100,7 +103,12 @@ function runGit(
     const out: Buffer[] = [];
     let stderr = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    let size = 0;
+    child.stdout.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (options.limit && size > options.limit) child.kill("SIGKILL");
+      else out.push(chunk);
+    });
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
     child.on("error", (error) => {
       clearTimeout(timer);
@@ -396,6 +404,46 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
       return {
         url: entry.url,
         headers: {},
+        // Fresh authenticated fetch. No other branches, history, mirror config
+        // or transport credentials enter the offline container.
+        snapshot: async (sha, signal) => {
+          if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(sha)) throw new Error("Invalid revision");
+          const cwd = join(reposDir, randomUUID());
+          await mkdir(cwd, { recursive: true, mode: 0o700 });
+          const run = async (args: string[], stdin?: string) => {
+            signal.throwIfAborted();
+            const result = await runGit(binary, args, {
+              cwd,
+              env: { ...options.env, GIT_DIR: cwd },
+              signal,
+              limit: 128 * 1024 * 1024,
+              ...(stdin && { stdin }),
+            });
+            if (result.exitCode !== 0) throw new Error("Snapshot unavailable");
+            return result.stdout;
+          };
+          try {
+            await run([
+              "init",
+              "--bare",
+              "--quiet",
+              ...(sha.length === 64 ? ["--object-format=sha256"] : []),
+            ]);
+            await run([
+              "fetch",
+              "--quiet",
+              "--no-tags",
+              "--no-recurse-submodules",
+              "--depth=1",
+              "--",
+              entry.url,
+              sha,
+            ]);
+            return await run(["pack-objects", "--stdout", "--revs"], sha + "\n");
+          } finally {
+            await rm(cwd, { recursive: true, force: true });
+          }
+        },
         bundle: () =>
           exclusive(entry, async () => {
             await refreshMirror(entry);

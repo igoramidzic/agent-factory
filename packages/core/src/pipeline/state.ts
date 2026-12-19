@@ -92,6 +92,7 @@ export const pipelineStateSchema = z.object({
   consumedInputs: z.array(z.string()),
   baseBranch: z.string().nullable(),
   baseSha: z.string().nullable(),
+  pinnedConversation: z.boolean().optional(),
   branch: z.string().nullable(),
   plan: verifyPlanSchema.nullable(),
   /** Where the commands run, decided once from the base commit. Absent on older tasks. */

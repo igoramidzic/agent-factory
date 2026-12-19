@@ -1,0 +1,68 @@
+import { z } from "zod";
+import {
+  executionOutputSchema,
+  executionResultSchema,
+  commitShaSchema,
+  type ExecutionCommand,
+  type RepositoryRevision,
+  type ConversationTiming,
+  type FileCitation,
+  type ExecutionResult,
+} from "../api-contract";
+import type { Repo } from "../domain";
+import type { ModelUsage } from "../agent/loop";
+
+export interface ExecutionRequest {
+  toolCallId: string;
+  operation: ExecutionCommand;
+  revision: RepositoryRevision;
+}
+export interface ExecutionCheckpoint {
+  headSha?: string;
+  through: number;
+  startedAt: number;
+  usage: ModelUsage;
+  timing: ConversationTiming;
+  citations: FileCitation[];
+}
+export interface ExecutionReceipt extends ExecutionRequest {
+  headSha?: string;
+  turn: number;
+  result: ExecutionResult;
+  completedAt: number;
+}
+export interface ExecutionClaim extends ExecutionRequest {
+  id: string;
+  taskId: string;
+  requesterId: string;
+  repo: Repo;
+  lease: string;
+}
+export const executionUpdateSchema = z.discriminatedUnion("phase", [
+  z.object({ phase: z.enum(["heartbeat", "checkout", "setup", "reused"]) }),
+  z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
+  executionOutputSchema.extend({
+    phase: z.literal("output"),
+    batch: z.number().int().min(1).max(32),
+  }),
+  z.object({ phase: z.literal("finish"), result: executionResultSchema }),
+]);
+export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
+export interface BoxLimits {
+  max: number;
+  perUser: number;
+}
+export interface WorkClaim {
+  id: string;
+  execution?: ExecutionClaim;
+}
+export interface ExecutionStore {
+  claimWork(workerId: string, leaseMs: number, limits: BoxLimits): Promise<WorkClaim | null>;
+  executionUpdate(
+    taskId: string,
+    workerId: string,
+    lease: string,
+    update: ExecutionUpdate,
+  ): Promise<"ok" | "cancelled" | "lost" | "access">;
+  executionRequester(taskId: string, workerId: string, lease: string): Promise<string | null>;
+}

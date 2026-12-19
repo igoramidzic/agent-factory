@@ -49,6 +49,7 @@ export class TailBuffer {
 }
 
 export interface RunOptions {
+  onOutput?: (stream: "stdout" | "stderr", chunk: Uint8Array) => void;
   env?: Record<string, string>;
   stdin?: string | Uint8Array;
   maxOutputBytes?: number;
@@ -91,8 +92,14 @@ export function run(
     const child = spawn(command, args, { ...process.env, ...options.env });
     const out = new TailBuffer(cap);
     const err = new TailBuffer(cap);
-    child.stdout?.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr?.on("data", (chunk: Buffer) => err.push(chunk));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      out.push(chunk);
+      options.onOutput?.("stdout", chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      err.push(chunk);
+      options.onOutput?.("stderr", chunk);
+    });
 
     let timedOut = false;
     let aborted = false;

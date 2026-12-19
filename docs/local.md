@@ -15,6 +15,14 @@ Local mode enables the [GitHub CLI connector](#source-control-github) and disabl
 
 To try [private chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIONS_ENABLED=true` on the API after upgrading the local stack. The API needs model access and [read access to the selected repository](pi-sdk.md#repository-reads). Chat reads committed files even when every box is busy. Use a local path for plain git or enable the appropriate hosting connector for network repositories.
 
+### Run checks in private chat
+
+Upgrade through migration `0023_conversation_executions` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside private chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
+
+For example, bake the package manager and a lockfile-matched pnpm store into the image at a fixed path outside the checkout. Set the same store path in the image for installation and configure catalog `setup: ["pnpm install --offline --frozen-lockfile"]`. Prepare the cache in a trusted build without running project scripts. For a dependency-free fixture use `setup: []`. Setup and commands cannot reach package registries or a host database. Check actual passed and skipped counts. No test database is injected. Read reports before the command exits.
+
+Ask a question, request a check, then expand the command for status and output. Stop works during the wait or the command. Send another message after Stop. Choose a new chat for a newer revision. See [runner limits and cleanup](runners.md#private-command-execution).
+
 ## Quick start
 
 You need Node.js 24, pnpm (`corepack enable`), git, and Podman. Docker is not needed and is never used unless `AF_SANDBOX_RUNTIME=docker` asks for it.

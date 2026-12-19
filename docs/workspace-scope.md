@@ -17,7 +17,7 @@ The first pilot covers private conversation through publication. The full releas
 [Steps 0–1](workspace-v1.md#0-establish-deployment-and-compatibility-constraints) · 6 capabilities
 
 - [ ] **[Action permissions](https://docs.factory.com/autonomy-and-safety/permission-rules)** — Separate reading, editing, executing and publishing. Confirm external writes and enforce team policy server-side.
-- [ ] **[Isolated execution](https://docs.factory.com/autonomy-and-safety/sandbox)** — Constrain file and network access. Verify actual runner isolation before exposing new tools.
+- [x] **[Isolated execution](https://docs.factory.com/autonomy-and-safety/sandbox)** — Constrain file and network access. [Verified on Podman](../apps/worker/test/execution.test.ts) with offline setup, a clean copy per command and no host credentials or mounts. Process runners cannot enable private execution.
 - [ ] **[Secret protection](https://docs.factory.com/autonomy-and-safety/droid-shield)** — Scan outgoing changes for credentials. Extend protection to CI excerpts before sending them to a model.
 - [ ] **[Sign-in and roles](https://docs.factory.com/enterprise/identity-and-access)** — Reuse existing identity and team membership. Recheck authorization on every project action.
 - [ ] **[Action history](https://docs.factory.com/enterprise/audit-log)** — Record the actor, target, authorized action, revision and result for external writes.
@@ -33,7 +33,7 @@ The first pilot covers private conversation through publication. The full releas
 - [x] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. The [at-capacity API test](../apps/api/test/repository-chat.test.ts) and [browser smoke test](workspace-v1.md#verified-read-only-slice) cover read-only answers and follow-ups. [Performance trials](workspace-v1.md#repository-conversation-performance) measure reuse of authorized, revision-pinned evidence across questions.
 - [ ] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
 - [ ] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
-- [ ] **[Live activity and results](https://docs.factory.com/droid-cli/settings)** — Show what is running, expandable tool output, test failures and the final answer. Reuse the event stream.
+- [x] **[Live activity and results](https://docs.factory.com/droid-cli/settings)** — Show what is running, expandable tool output, test failures and the final answer. [Private commands](workspace-v1.md#verified-private-execution) stream and replay in the same chat.
 - [ ] **[Long conversation memory](https://docs.factory.com/api-reference/sessions)** — Summarize older turns while preserving decisions and recent evidence. Reuse Pi compaction.
 - [ ] **[Attach context to a turn](workspace-v1.md)** — Bring a file, selected lines, screenshot or error excerpt into the conversation without retyping it.
 - [x] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Private chat reads root and ancestor `AGENTS.md` files at the pinned commit. [Tests](../packages/core/test/repository.test.ts) verify that guidance is untrusted and grants no additional tools.

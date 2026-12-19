@@ -116,6 +116,9 @@ let runners: RunnerApiOptions | undefined;
 if (env.AF_RUNNER_API) {
   const { AF_RUNNER_SERVICE_ACCOUNT: account } = env;
   runners = {
+    ...(env.AF_CONVERSATION_EXECUTION && {
+      executionLimits: { max: env.AF_RUNNER_MAX, perUser: env.AF_USER_MAX_ACTIVE_TASKS },
+    }),
     auth: env.AF_RUNNER_TOKEN
       ? createSecretRunnerAuth(env.AF_RUNNER_TOKEN)
       : createGoogleRunnerAuth({
@@ -179,6 +182,7 @@ const suggestions =
 const models = createModelRegistry(env);
 const app = await buildApp({
   conversationsEnabled: env.AF_CONVERSATIONS_ENABLED,
+  executionEnabled: env.AF_CONVERSATION_EXECUTION,
   ...(env.AF_DEFAULT_MODEL && {
     taskModels: {
       available: env.AF_AVAILABLE_MODELS,

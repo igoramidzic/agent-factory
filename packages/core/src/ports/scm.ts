@@ -14,6 +14,8 @@ export interface RepoInfo {
 
 /** Short-lived, read-only access for a single clone. */
 export interface CloneAccess {
+  /** Pack containing just the pinned commit and its tree, with no credential, remote or history. */
+  snapshot?: (sha: string, signal: AbortSignal) => Promise<Uint8Array>;
   url: string;
   /** Extra HTTP headers git must send, e.g. `Authorization`. Empty for public repos. */
   headers: Record<string, string>;

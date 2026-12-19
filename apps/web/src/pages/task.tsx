@@ -42,6 +42,36 @@ function TaskDetail({ id }: { id: string }) {
   const task = useTask(id);
   const feed = useTaskEvents(id);
   const conversation = task.data?.workflow === "conversation";
+  // The detail stream can outrun the shared list snapshot, particularly after
+  // reconnecting. Reconcile transitions without fetching on output chunks.
+  const transition = conversation
+    ? feed.events.findLast(
+        (e) =>
+          ["task.completed", "task.failed", "task.cancelled", "task.status"].includes(e.type) ||
+          (e.type === "execution" && ["queued", "provisioning"].includes(String(e.payload.phase))),
+      )
+    : undefined;
+  useEffect(() => {
+    if (!transition) return;
+    const expected =
+      transition.type === "task.status"
+        ? transition.payload.status
+        : transition.type === "execution"
+          ? transition.payload.phase === "queued"
+            ? "queued"
+            : "running"
+          : transition.type.slice(5);
+    const cached = queryClient.getQueryData<{ status: string }>(["tasks", "detail", id]);
+    if (cached?.status === expected) return;
+    const controller = new AbortController();
+    void client
+      .getTask(id)
+      .then((task) => {
+        if (!controller.signal.aborted) applyTaskChange(queryClient, { kind: "upsert", task });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [id, transition, queryClient, client]);
   const retry = useRef<{ text: string; requestId: string } | null>(null);
   const step = useTaskStep(task.data, feed.activity.step);
   const pendingInput = task.data?.pendingInput;

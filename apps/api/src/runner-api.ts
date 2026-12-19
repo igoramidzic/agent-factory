@@ -22,6 +22,8 @@ import {
   type InputKind,
   type NewInputRequest,
   type RunnerCall,
+  type ExecutionStore,
+  type BoxLimits,
   type RunnerHello,
   type RunnerRegistry,
   type RunnerRequest,
@@ -37,6 +39,7 @@ import type { RunnerAuth } from "./runner-auth";
 
 export interface RunnerApiOptions {
   auth: RunnerAuth;
+  executionLimits?: BoxLimits;
   /** The migrations applied to the database behind the store. */
   migrations: () => Promise<string[]>;
   /** The GitLab token of the person a task is for, refreshed if need be; null when there is none. */
@@ -56,6 +59,8 @@ const OWNERS_KEPT = 5000;
 /** Calls that must not happen twice when they are sent twice. The rest only read, or overwrite. */
 const ONCE: ReadonlySet<RunnerCall> = new Set([
   "claimNextTask",
+  "claimWork",
+  "executionUpdate",
   "pollWarmTask",
   "updateTask",
   "appendEvent",
@@ -81,7 +86,7 @@ function remember<K, V>(map: Map<K, V>, key: K, value: V, keep: number): void {
 type Args<C extends RunnerCall> = z.infer<(typeof RUNNER_CALLS)[C]>;
 
 export function createRunnerCalls(
-  store: TaskStore & Pick<RunnerRegistry, "reportRunner">,
+  store: TaskStore & Partial<ExecutionStore> & Pick<RunnerRegistry, "reportRunner">,
   options: RunnerApiOptions,
 ) {
   /** Who claimed each task last. A task that is done stays its worker's: it still writes to it. */
@@ -119,6 +124,22 @@ export function createRunnerCalls(
     const as = <C extends RunnerCall>(_call: C) => parsed.data as Args<C>;
 
     // The calls that are not about a task the worker already holds.
+    if (call === "claimWork") {
+      if (!options.executionLimits || !store.claimWork)
+        throw new HttpError(403, "forbidden", "Execution disabled.");
+      const claim = await store.claimWork(workerId, as(call).leaseMs, options.executionLimits);
+      if (claim && !claim.execution) await owned(claim.id, workerId);
+      return claim;
+    }
+    if (call === "executionUpdate" || call === "executionToken") {
+      if (!taskId || !store.executionUpdate || !store.executionRequester)
+        throw new HttpError(400, "invalid_request", "Missing execution.");
+      if (call === "executionUpdate")
+        return store.executionUpdate(taskId, workerId, as(call).lease, as(call).update);
+      const user = await store.executionRequester(taskId, workerId, as(call).lease);
+      if (!user) throw new HttpError(403, "forbidden", "Execution lease required.");
+      return (await options.gitlabToken?.(user)) ?? null;
+    }
     if (call === "claimNextTask") {
       const task = await store.claimNextTask(workerId, as(call).leaseMs, as(call).warm);
       if (task) {
@@ -209,13 +230,14 @@ export function createRunnerCalls(
     if (!ONCE.has(request.call)) return run(request, signal);
     const known = answers.get(request.workerId) ?? new Map<string, Promise<unknown>>();
     remember(answers, request.workerId, known, WORKERS_KEPT);
-    const before = known.get(request.requestId);
+    const key = JSON.stringify([request.call, request.taskId, request.requestId]);
+    const before = known.get(key);
     if (before) return before;
     const answer = run(request);
-    remember(known, request.requestId, answer, ANSWERS_KEPT);
+    remember(known, key, answer, ANSWERS_KEPT);
     answer.catch((error: unknown) => {
       // A refusal is an answer. Anything else (the database was away) may be tried again.
-      if (!(error instanceof StoreError)) known.delete(request.requestId);
+      if (!(error instanceof StoreError)) known.delete(key);
     });
     return answer;
   };
@@ -223,7 +245,7 @@ export function createRunnerCalls(
 
 export async function registerRunnerApi(
   app: FastifyInstance,
-  store: TaskStore & Pick<RunnerRegistry, "reportRunner">,
+  store: TaskStore & Partial<ExecutionStore> & Pick<RunnerRegistry, "reportRunner">,
   options: RunnerApiOptions,
 ): Promise<void> {
   const answer = createRunnerCalls(store, options);

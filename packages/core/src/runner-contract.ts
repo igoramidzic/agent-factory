@@ -7,6 +7,7 @@
  * not an API to build on. docs/runners.md says when it is used.
  */
 
+import { executionUpdateSchema, type ExecutionStore } from "./ports/execution";
 import { z } from "zod";
 import type { InputRequest, Task, TaskEvent } from "./domain";
 import type { RunnerRegistry } from "./ports/runners";
@@ -26,7 +27,8 @@ export const RUNNER_TOKEN_HEADER = "x-agent-factory-runner";
 export const RUNNER_GZIP_BYTES = 64 * 1024;
 
 /** The part of the store a worker that runs tasks needs, and all that a runner has. */
-export type RunnerStore = PipelineStore &
+export type RunnerStore = Partial<ExecutionStore> &
+  PipelineStore &
   Pick<
     TaskStore,
     | "claimNextTask"
@@ -50,6 +52,12 @@ const leaseMs = z.number().positive();
  * call carries them, and the service checks one against the other.
  */
 export const RUNNER_CALLS = {
+  claimWork: z.object({
+    leaseMs: leaseMs.max(600000),
+    limits: z.object({ max: seq.positive(), perUser: seq.positive() }),
+  }),
+  executionUpdate: z.object({ lease: z.uuid(), update: executionUpdateSchema }),
+  executionToken: z.object({ lease: z.uuid() }),
   claimNextTask: z.object({ leaseMs, warm: z.boolean().optional() }),
   pollWarmTask: z.object({
     leaseMs,

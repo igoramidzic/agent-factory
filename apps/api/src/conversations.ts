@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { parseState, runConversation, type Env, type ModelRegistry, type Task } from "@af/core";
+import {
+  repositoryRevisionSchema,
+  parseState,
+  runConversation,
+  type Env,
+  type ModelRegistry,
+  type Task,
+} from "@af/core";
 import type { PgStore } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
 
@@ -12,7 +19,8 @@ type Settings = Pick<
   | "AF_MODEL_EFFORT"
   | "AF_CONTEXT_BUDGET"
   | "AF_WORKER_MAX_ATTEMPTS"
->;
+> &
+  Partial<Pick<Env, "AF_CONVERSATION_EXECUTION">>;
 
 /** PostgreSQL owns the queue. Notifications only shorten the wait between scans. */
 export async function startConversations(
@@ -51,29 +59,53 @@ export async function startConversations(
     try {
       // A failed read must leave the turn for bounded lease recovery. Completing it
       // with a stale cursor would requeue the same unread messages indefinitely.
-      const { lastMessageSeq } = parseState(task.state);
-      const [history, updates, team] = await Promise.all([
+      const state = parseState(task.state);
+      const { lastMessageSeq, turn } = state;
+      const [history, allUpdates, team, context] = await Promise.all([
         store.loadTranscript(task.id, "author"),
         store.listMessages(task.id, lastMessageSeq),
         !task.options.model && task.tlaId ? store.getTla(task.tlaId) : null,
+        store.executionContext(task.id, turn),
       ]);
+      const updates = allUpdates.filter(
+        (m) => !context.checkpoint || m.seq <= context.checkpoint.through,
+      );
       const through = updates.at(-1)?.seq ?? lastMessageSeq;
       let answer;
       try {
-        const prompt = [...(history ? [] : [task.prompt]), ...updates.map((m) => m.text)].join(
-          "\n\n",
-        );
+        const prompt = [
+          ...(history ||
+          (turn > 1 && (env.AF_CONVERSATION_EXECUTION || context.receipts.length > 0))
+            ? []
+            : [task.prompt]),
+          ...updates.map((m) => m.text),
+        ].join("\n\n");
         async function record(update: Parameters<PgStore["writeConversation"]>[2]) {
           if (!(await store.writeConversation(task.id, worker, update))) {
             cancel.abort();
             signal.throwIfAborted();
           }
         }
-        answer = await runConversation({
-          startedAt,
+        const enabled = !!env.AF_CONVERSATION_EXECUTION;
+        // When enabling execution on an existing read-only chat, its next
+        // turn has already cleared the old task pin. Recover the last cited
+        // revision from the transcript before resolving any branch.
+        const last: unknown = Array.isArray(history) ? history.at(-1) : undefined;
+        if (enabled && !state.baseSha && last && typeof last === "object" && "revision" in last) {
+          const prior = repositoryRevisionSchema.safeParse(last.revision).data;
+          if (prior) {
+            state.baseSha = prior.sha;
+            state.baseBranch = prior.ref;
+          }
+        }
+        const repository = repositories?.({ ...task, state }, signal);
+        const start = context.checkpoint?.startedAt ?? startedAt;
+        const response = await runConversation({
+          execution: { ...context, turn, enabled },
+          startedAt: start,
           queueMs: task.queueMs,
-          repository: repositories?.(task, signal),
-          onRevision: (revision) => record({ kind: "revision", revision }),
+          repository,
+          onRevision: (revision) => record({ kind: "revision", revision, pin: enabled }),
           onActivity: (activity) => record({ kind: "activity", activity }),
           model: models.languageModel(
             task.options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL,
@@ -85,6 +117,29 @@ export async function startConversations(
           signal,
           onText: (text) => record({ kind: "delta", text }),
         });
+        if (response.pending && repository && task.repoId) {
+          const { revision } = response.pending;
+          const repo = await store.getAccessibleRepo(task.requesterId, task.repoId);
+          if (!repo) throw new Error("Repository unavailable");
+          const head = await repository.resolve(revision.ref);
+          await repository.authorize();
+          signal.throwIfAborted();
+          await record({
+            kind: "execute",
+            request: response.pending,
+            headSha: head.sha,
+            slug: repo.slug,
+            checkpoint: {
+              through,
+              startedAt: start,
+              usage: response.usage,
+              timing: response.timing,
+              citations: response.citations,
+            },
+          });
+          return;
+        }
+        answer = response;
       } catch {
         // Provider errors can contain private prompts and credentials.
         if (!signal.aborted) warn();

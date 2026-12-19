@@ -232,6 +232,7 @@ export interface QueueSnapshot {
   queued: {
     id: string;
     queuedAt: Date;
+    execution?: boolean;
     warm?: boolean;
     granted?: boolean;
     pending?: boolean;
@@ -302,7 +303,12 @@ export interface TaskStore extends PipelineStore {
   /** Only the dispatcher can allocate a running slot to an idle runner. */
   grantWarmTask(taskId: string, maxRunners?: number): Promise<boolean>;
   /** Reserve a slot before contacting the launcher. Only the winner gets a token. */
-  reserveRunnerStart(taskId: string, maxRunners: number, holdMs: number): Promise<string | null>;
+  reserveRunnerStart(
+    taskId: string,
+    maxRunners: number,
+    holdMs: number,
+    perUser?: number,
+  ): Promise<string | null>;
   /** Wait for arrival or back off after a failed start, only for this reservation. */
   finishRunnerStart(taskId: string, token: string, started: boolean, waitMs: number): Promise<void>;
   /** Extend only the current idle window, once per observed deadline. */

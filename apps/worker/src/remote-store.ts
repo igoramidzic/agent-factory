@@ -26,6 +26,10 @@ import {
   type NewInputRequest,
   type Repo,
   type RunnerCall,
+  type ExecutionStore,
+  type BoxLimits,
+  type WorkClaim,
+  type ExecutionUpdate,
   type RunnerHello,
   type ReportingRunnerStore,
   type RunnerReport,
@@ -213,6 +217,19 @@ export class RemoteStore implements ReportingRunnerStore {
 
   // ---- The queue ------------------------------------------------------------
 
+  async claimWork(_worker: string, leaseMs: number, limits: BoxLimits) {
+    const claim = (await this.call("claimWork", null, { leaseMs, limits })) as WorkClaim | null;
+    if (claim) this.current = claim.id;
+    return claim;
+  }
+  executionUpdate(taskId: string, _worker: string, lease: string, update: ExecutionUpdate) {
+    return this.call("executionUpdate", taskId, { lease, update }) as ReturnType<
+      ExecutionStore["executionUpdate"]
+    >;
+  }
+  executionToken(taskId: string, lease: string) {
+    return this.call("executionToken", taskId, { lease }) as Promise<string | null>;
+  }
   async claimNextTask(_workerId: string, leaseMs: number, warm?: boolean): Promise<Task | null> {
     const task = (await this.call("claimNextTask", null, { leaseMs, warm })) as Task | null;
     if (!task) return null;

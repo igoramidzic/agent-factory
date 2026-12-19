@@ -9,6 +9,10 @@ export * from "./errors";
 export * from "./follow";
 export {
   conversationEventSchema,
+  executionPayloadSchema,
+  type ExecutionPayload,
+  type ExecutionResult,
+  type ExecutionCommand,
   type ConversationEvent,
   type ConversationPayloads,
   type ConversationTiming,

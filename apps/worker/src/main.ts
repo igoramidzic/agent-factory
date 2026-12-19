@@ -34,6 +34,7 @@ import { RemoteStore } from "./remote-store";
 import { startReporter } from "./reporter";
 import { createRunnerLauncher } from "./runners";
 import { abandonedWhenUnleased, labelledByWorker } from "./sandboxes";
+import { executionWorker } from "./execution";
 import { Worker } from "./worker";
 
 loadDotEnv();
@@ -78,6 +79,7 @@ if (database && env.AF_WORKER_MODE === "dispatch") {
     store: database.store,
     launch: createRunnerLauncher(env, (line) => log.info({}, line)),
     maxRunners: env.AF_RUNNER_MAX,
+    perUser: env.AF_CONVERSATION_EXECUTION ? env.AF_USER_MAX_ACTIVE_TASKS : undefined,
     maxWarm: env.AF_RUNNER_MAX_WARM,
     maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
     startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
@@ -224,8 +226,22 @@ async function depsFor(taskId: string): Promise<PipelineDeps> {
   return { ...deps, scm: entry.scm, personalGitLab: !!token && jiraPersonalGitLab(env) };
 }
 
+if (env.AF_CONVERSATION_EXECUTION && sandboxes.id !== "docker")
+  throw new Error("Private execution needs an isolated Docker or Podman runner.");
 const runnerId = env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId;
+const execution = env.AF_CONVERSATION_EXECUTION
+  ? executionWorker(env, store, workerId, sandboxes, async (claim) => {
+      if (remote) return remote.executionToken(claim.taskId, claim.lease);
+      const { key } = await resolveSecretKey(database!.pool, env.AF_SECRET_KEY);
+      return currentGitLabToken({
+        store: database!.store,
+        secrets: createSecretBox(key),
+        userId: claim.requesterId,
+      });
+    })
+  : undefined;
 const worker = new Worker({
+  execution,
   runnerId,
   store,
   run: async (taskId, signal) => runTask(await depsFor(taskId), taskId, { signal }),
@@ -295,6 +311,7 @@ const shutdown = async (signal: string) => {
   }, SHUTDOWN_DEADLINE_MS).unref();
   try {
     await worker.stop();
+    await execution?.close();
     await warmWorkspace?.close();
     await reporter?.stop();
     await database?.close();

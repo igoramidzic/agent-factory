@@ -11,13 +11,14 @@ import {
   GitBranchIcon,
   GitPullRequestIcon,
 } from "lucide-react";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useState, useRef, useLayoutEffect, type ReactNode } from "react";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import {
   threadEntries,
   toolLabel,
   updatePreview,
   type ToolItem,
+  type CommandItem,
   type ThreadEntry as Entry,
   type CheckResult,
   type ReviewRound,
@@ -115,6 +116,97 @@ function Disclosure({
   );
 }
 
+function Terminal({ text }: { text: string }) {
+  const pane = useRef<HTMLPreElement>(null);
+  const end = useRef(true);
+  useLayoutEffect(() => {
+    if (pane.current && end.current) pane.current.scrollTop = pane.current.scrollHeight;
+  }, [text]);
+  return (
+    <pre
+      ref={pane}
+      tabIndex={0}
+      aria-label="Command output"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        end.current = el.scrollHeight - el.clientHeight - el.scrollTop < 20;
+      }}
+      className="max-h-64 min-w-0 overflow-auto overscroll-contain bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere"
+    >
+      {text}
+    </pre>
+  );
+}
+function Command({ item }: { item: CommandItem }) {
+  const { operation, sha, headSha, result } = item;
+  const failure = result?.failure;
+  const status = failure
+    ? {
+        checkout: "Checkout failed",
+        setup: "Setup failed",
+        infrastructure: "Box failed",
+        timeout: "Timed out",
+        start: "Could not start",
+        access: "Access unavailable",
+        uncertain: "Outcome unknown",
+        cancelled: "Cancelled",
+        expired: "Wait expired",
+      }[failure]
+    : result
+      ? "Exit " + result.exitCode
+      : STEP_LABEL["execution." + item.phase];
+  const Icon = !result
+    ? SquareTerminalIcon
+    : failure || result.exitCode !== 0
+      ? CircleXIcon
+      : CircleCheckIcon;
+  const tail =
+    result && (!item.output || result.truncated)
+      ? [result.stdout, result.stderr].filter(Boolean).join("\n")
+      : "";
+  return (
+    <Row at={undefined}>
+      <Disclosure
+        className="min-w-0 text-xs text-muted-foreground hover:text-foreground"
+        summary={
+          <>
+            <Icon
+              className={cn(
+                "size-4 shrink-0",
+                result && (failure || result.exitCode !== 0 ? "text-negative" : "text-positive"),
+              )}
+            />
+            <span className="min-w-0 flex-1 truncate text-left font-mono text-foreground">
+              {operation.command}
+            </span>
+            <span role="status" className={cn("shrink-0", !result && "shimmer")}>
+              {status}
+            </span>
+            {!!result?.durationMs && (
+              <span className="shrink-0 tabular-nums">{formatDuration(result.durationMs)}</span>
+            )}
+          </>
+        }
+      >
+        <div className="mt-2 grid min-w-0 grid-cols-1 gap-2 text-xs">
+          <code className="whitespace-pre-wrap wrap-anywhere">
+            {operation.cwd} $ {operation.command}
+          </code>
+          <span className="text-muted-foreground">
+            {sha.slice(0, 10)} · {operation.timeoutSeconds}s limit
+            {result?.warm ? " · Reused setup" : ""}
+            {headSha && headSha !== sha ? " · Branch moved to " + headSha.slice(0, 10) : ""}
+          </span>
+          {failure === "uncertain" && (
+            <p>The box stopped responding. The command may have run. It was not retried.</p>
+          )}
+          {result?.truncated && <p>Output shortened. Only partial output is available.</p>}
+          {(tail || item.output) && <Terminal text={tail || item.output} />}
+        </div>
+      </Disclosure>
+    </Row>
+  );
+}
 function ToolLine({ item }: { item: ToolItem }) {
   const result = item.result;
   return (
@@ -327,6 +419,8 @@ function Item({
   const at = sameMinute ? undefined : item.at;
 
   switch (item.kind) {
+    case "execution":
+      return <Command item={item} />;
     case "work":
       if (item.items.every((entry) => entry.kind === "agent")) return null;
       return (
@@ -426,6 +520,21 @@ function Item({
             <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
           ) : (
             item.text && <AgentUpdate text={item.text} submission={item.submission} />
+          )}
+          {item.citations && (
+            <Disclosure
+              className="mt-2 text-xs text-muted-foreground"
+              summary={<>Sources · {item.citations[0]?.sha.slice(0, 8)}</>}
+            >
+              <ul className="font-mono text-xs">
+                {item.citations.map((c) => (
+                  <li key={c.path + ":" + c.startLine}>
+                    {c.path}:{c.startLine}
+                    {c.endLine !== c.startLine ? "–" + c.endLine : ""}
+                  </li>
+                ))}
+              </ul>
+            </Disclosure>
           )}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />

@@ -11,6 +11,9 @@ import {
   errorMessage,
   type RunOutcome,
   type RunnerStore,
+  type ExecutionClaim,
+  type BoxLimits,
+  type WorkClaim,
 } from "@af/core";
 
 export { SHUTDOWN_REASON };
@@ -24,6 +27,10 @@ export interface WorkerLogger {
 
 export interface WorkerOptions {
   store: RunnerStore;
+  execution?: {
+    limits: BoxLimits;
+    run: (claim: ExecutionClaim, signal: AbortSignal) => Promise<void>;
+  };
   /** Runs the pipeline for one task until it finishes, waits on a human, or is aborted. */
   run(taskId: string, signal: AbortSignal): Promise<RunOutcome>;
   workerId: string;
@@ -159,16 +166,20 @@ export class Worker {
             return;
           }
           while (!this.stopping && this.active.size < this.options.concurrency) {
-            const task = await this.options.store.claimNextTask(
-              this.options.workerId,
-              this.options.leaseMs,
-              Boolean(this.options.idleMs),
-            );
+            const { execution, store, workerId, leaseMs } = this.options;
+            const task: WorkClaim | null =
+              execution && store.claimWork
+                ? await store.claimWork(workerId, leaseMs, execution.limits)
+                : await store.claimNextTask(
+                    this.options.workerId,
+                    this.options.leaseMs,
+                    Boolean(this.options.idleMs),
+                  );
             if (!task) {
               sawEmpty = true;
               break;
             }
-            this.launch(task.id);
+            this.launch(task.id, task.execution);
           }
         } while (this.pumpAgain && !this.stopping);
       } catch (error) {
@@ -191,9 +202,15 @@ export class Worker {
     })();
   }
 
-  private launch(taskId: string): void {
+  private launch(taskId: string, execution?: ExecutionClaim): void {
     const controller = new AbortController();
-    const done = this.execute(taskId, controller).finally(() => {
+    const done = (
+      execution
+        ? this.options
+            .execution!.run(execution, controller.signal)
+            .catch(() => this.options.log.error({ taskId }, "Execution interrupted"))
+        : this.execute(taskId, controller)
+    ).finally(() => {
       this.active.delete(taskId);
       if (!this.stopping) this.pump();
     });

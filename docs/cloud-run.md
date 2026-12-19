@@ -8,6 +8,8 @@ Some platforms run one container per service, route one port to it, and give it 
 - the **agent** runs [embedded Pi](pi-sdk.md) in the worker;
 - state is in **PostgreSQL**, outside the container, as always.
 
+**Leave `AF_CONVERSATION_EXECUTION=false` in this process-based configuration.** The process sandbox shares the worker identity. An execution-enabled worker requires a separate Docker or Podman boundary. Private repository questions can still use `AF_CONVERSATIONS_ENABLED`. For GitLab, keep GitHub disabled. Apply [migration 0023](../packages/db/migrations/0023_conversation_executions.sql), upgrade all queue readers, and keep private execution off until a compatible isolated runner, trusted offline image, authenticated runner calls and GitLab read access are available. Never mount a host runtime socket or job credentials into a command box. The [runner contract](runners.md#private-command-execution) has local and simulated remote coverage. Live Cloud Run and company overrides remain unverified.
+
 ## What you give up
 
 With the container adapter every task gets a machine of its own, and nothing that can push or read the database is ever inside it. Here there is one machine:

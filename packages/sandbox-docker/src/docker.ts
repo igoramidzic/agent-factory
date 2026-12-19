@@ -98,7 +98,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
   const runtime = options.runtime ?? "docker";
   const spawn = options.spawn ?? defaultSpawn;
   const scope = { runtime, spawn, factoryId: options.factoryId };
-  const workdir = posix.resolve("/", options.workdir ?? "/workspace");
+  const defaultWorkdir = posix.resolve("/", options.workdir ?? "/workspace");
   const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
   const volumes = options.volumes ?? [];
   for (const volume of volumes) {
@@ -119,7 +119,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
   async function removeContainer(name: string): Promise<void> {
     // --volumes: the workdir's volume goes with the container on every path. --rm
     // alone leaves it behind when the container is removed while it still runs.
-    const result = await cli(["rm", "-f", "--volumes", name]);
+    const result = await cli(["rm", "-f", "--volumes", name], { timeoutMs: 15000 });
     if (result.exitCode === 0) return;
     const message = describe(result);
     // --rm containers can vanish between the check and the removal.
@@ -127,13 +127,17 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     throw new SandboxRuntimeError(`${runtime} rm failed for ${name}: ${message}`);
   }
 
-  function makeSandbox(name: string): Sandbox {
+  function makeSandbox(name: string, workdir: string, isolated: boolean): Sandbox {
     const resolvePath = (path: string): string => posix.resolve(workdir, path);
     let destroyed: Promise<void> | undefined;
 
     return {
       id: name,
       workdir,
+      async freeze() {
+        const stopped = await cli(["kill", name], { timeoutMs: 15000 });
+        if (stopped.exitCode !== 0) throw new SandboxRuntimeError("Could not freeze workspace");
+      },
 
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
         const env = execOptions.env ?? {};
@@ -150,10 +154,15 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         const result = await cli(args, {
           env,
           stdin: execOptions.stdin,
+          onOutput: execOptions.onOutput,
           maxOutputBytes,
           signal: execOptions.signal,
           timeoutMs: execOptions.timeoutMs,
           onInterrupt: async () => {
+            if (isolated) {
+              await cli(["kill", name], { timeoutMs: 5000 });
+              return;
+            }
             await cli(["exec", name, "bash", "-c", KILL_TREE, "af-kill", pidFile]);
           },
         });
@@ -211,7 +220,22 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const name = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
-      const args = ["run", "-d", "--rm", "--name", name];
+      const isolated = spec.privateWorkspace;
+      const workdir = isolated === "prepare" ? "/af-seed" : defaultWorkdir;
+      const args = ["run", "-d", ...(isolated === "prepare" ? [] : ["--rm"]), "--name", name];
+      if (isolated) {
+        if (runtime === "podman") args.push("--http-proxy=false");
+        // Docker can populate proxy variables from the CLI profile independently of the image.
+        for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"]) {
+          args.push("--env", name + "=", "--env", name.toLowerCase() + "=");
+        }
+        args.push("--entrypoint", "sleep");
+        if (typeof isolated === "object") {
+          if (!/^af-sbx-[a-f0-9]{16}$/.test(isolated.seed))
+            throw new SandboxRuntimeError("Invalid workspace");
+          args.push("--volumes-from", isolated.seed + ":ro");
+        }
+      }
       for (const [key, value] of Object.entries(spec.labels ?? {})) {
         if (key === FACTORY_LABEL || key === CREATED_LABEL || key.includes("=") || key === "")
           continue;
@@ -224,7 +248,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         `${CREATED_LABEL}=${Date.now()}`,
         "--init",
         "--network",
-        options.network ?? "bridge",
+        isolated ? "none" : (options.network ?? "bridge"),
         "--pids-limit",
         String(options.pidsLimit ?? 1024),
         // No capabilities, no privilege escalation, and no mount of anything on the
@@ -234,14 +258,17 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         "--security-opt",
         "no-new-privileges",
       );
-      for (const volume of volumes) args.push("--volume", volume);
+      if (!isolated) for (const volume of volumes) args.push("--volume", volume);
       // The workdir is a volume of the container's own, made by the runtime and
       // removed with the container. An image that runs as someone other than root
       // could not create a directory at the top of its filesystem itself.
-      if (!volumes.some((volume) => posix.resolve("/", volume.split(":")[1] ?? "") === workdir)) {
+      if (
+        isolated ||
+        !volumes.some((volume) => posix.resolve("/", volume.split(":")[1] ?? "") === workdir)
+      ) {
         args.push("--volume", workdir);
       }
-      const containerEnv = options.env ?? {};
+      const containerEnv = isolated ? {} : (options.env ?? {});
       for (const key of Object.keys(containerEnv)) {
         if (!ENV_NAME.test(key))
           throw new SandboxRuntimeError(`Invalid environment variable name "${key}".`);
@@ -252,25 +279,32 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       if (options.cpus) args.push("--cpus", options.cpus);
       // No --workdir here: podman refuses to start when it does not exist yet, unlike docker.
       // Every exec passes its own --workdir, and the directory is created right after start.
-      args.push(spec.image ?? options.image, "sleep", "infinity");
+      args.push(spec.image ?? options.image, ...(isolated ? [] : ["sleep"]), "infinity");
 
-      const started = await cli(args, { env: containerEnv });
+      const started = await cli(args, {
+        env: containerEnv,
+        ...(isolated && { timeoutMs: 120000, signal: spec.signal }),
+      });
       if (started.exitCode !== 0) {
+        if (isolated) await removeContainer(name).catch(() => undefined);
         throw new SandboxRuntimeError(`${runtime} run failed: ${describe(started)}`);
       }
 
-      const sandbox = makeSandbox(name);
+      const sandbox = makeSandbox(name, workdir, !!isolated);
       // Writing a file is the test: the image's user has to be able to work there.
       const prepare = () =>
-        cli([
-          "exec",
-          name,
-          "sh",
-          "-c",
-          'mkdir -p -- "$1" && find "$1" -mindepth 1 -delete && touch -- "$1/.af-probe" && rm -f -- "$1/.af-probe"',
-          "af-prepare",
-          workdir,
-        ]);
+        cli(
+          [
+            "exec",
+            name,
+            "sh",
+            "-c",
+            'mkdir -p -- "$1" && find "$1" -mindepth 1 -delete && touch -- "$1/.af-probe" && rm -f -- "$1/.af-probe"',
+            "af-prepare",
+            workdir,
+          ],
+          isolated ? { signal: spec.signal, timeoutMs: 15000 } : {},
+        );
       let prepared = await prepare();
       if (prepared.exitCode !== 0) {
         // The image's user may not write there (docker hands a new volume to root).
@@ -294,7 +328,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           `Could not prepare ${workdir} in ${name}: ${describe(prepared)}. The image's user cannot write there; check which user the sandbox image (AF_SANDBOX_IMAGE) runs as.`,
         );
       }
-      for (const file of options.files ?? []) {
+      for (const file of isolated ? [] : (options.files ?? [])) {
         const target = posix.resolve("/", file.target);
         const made = await cli(["exec", name, "mkdir", "-p", "--", posix.dirname(target)]);
         const copied =
@@ -304,6 +338,15 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           throw new SandboxRuntimeError(
             `Could not copy ${file.source} to ${target} in the sandbox: ${describe(copied)}`,
           );
+        }
+      }
+      if (typeof isolated === "object") {
+        const copy = await sandbox
+          .exec("cp -a /af-seed/. .", { timeoutMs: 90000, signal: spec.signal })
+          .catch(() => null);
+        if (copy?.exitCode !== 0) {
+          await sandbox.destroy();
+          throw new SandboxRuntimeError("Could not restore workspace");
         }
       }
       return sandbox;

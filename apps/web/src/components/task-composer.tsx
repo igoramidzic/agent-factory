@@ -247,7 +247,9 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             <span>
               {!catalog.isPending && !catalog.data?.conversationsAvailable
                 ? "Private chat is unavailable."
-                : "Chat only. No box, repository access or changes."}
+                : catalog.data?.executionAvailable
+                  ? "Ask about code or run checks in an isolated box. Changes are temporary."
+                  : "Ask about committed code. No commands or changes."}
             </span>
           )}
         </div>

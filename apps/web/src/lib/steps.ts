@@ -2,6 +2,19 @@ import type { TaskDto } from "@af/core/api-contract";
 
 /** What each pipeline step is called on screen. */
 export const STEP_LABEL: Record<string, string> = {
+  inspect: "Inspecting files",
+  answer: "Answering",
+  "execution.requested": "Requesting a box",
+  "execution.queued": "Waiting for a free box",
+  "execution.provisioning": "Preparing a box",
+  "execution.checkout": "Checking out the repository",
+  "execution.setup": "Preparing dependencies",
+  "execution.reused": "Reusing prepared workspace",
+  "execution.running": "Running command",
+  "execution.completed": "Reading results",
+  "execution.failed": "Reading results",
+  "execution.released": "Reading results",
+  "execution.continuing": "Continuing answer",
   idle: "Idle",
   container: "Starting a box",
   resolve: "Checking the repository",
@@ -35,7 +48,10 @@ export function nowDoing(
   step: string | undefined,
 ): string {
   if (task.workflow === "conversation")
-    return task.status === "queued" ? "Waiting to answer" : "Answering";
+    return (
+      ((step === "inspect" || step?.startsWith("execution.")) && STEP_LABEL[step]) ||
+      (task.status === "queued" ? "Waiting to answer" : "Answering")
+    );
   if (task.status === "queued") {
     return isStarting(task, step) ? STEP_LABEL.container! : "Waiting for a free box";
   }

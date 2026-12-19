@@ -14,6 +14,7 @@ import {
   gitlabProjectPathSchema,
   createMcpTokenSchema,
   TASK_LABEL,
+  PRIVATE_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
   createConversationSchema,
@@ -102,6 +103,7 @@ export interface AppOptions {
   store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
   conversationsEnabled?: boolean;
+  executionEnabled?: boolean;
   taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
   titleModel?: (tlaId: string) => Promise<LanguageModel>;
@@ -444,6 +446,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const search = query.search?.toLowerCase();
     return {
       ...(options.conversationsEnabled && { conversationsAvailable: true }),
+      ...(options.conversationsEnabled && options.executionEnabled && { executionAvailable: true }),
       ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
@@ -1208,6 +1211,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
         const visible: { info: (typeof listed)[number]; task: Task | null }[] = [];
         for (const info of listed) {
+          if (info.labels[PRIVATE_LABEL] === "true") continue;
           const taskId = info.labels[TASK_LABEL];
           const task =
             taskId && idParams.safeParse({ id: taskId }).success

@@ -1,4 +1,9 @@
 import type {
+  ExecutionCommand,
+  ExecutionCheckpoint,
+  ExecutionPayload,
+  ExecutionResult,
+  RepositoryRevision,
   DismissedSuggestion,
   InputAnswer,
   InputKind,
@@ -32,7 +37,36 @@ export function mapDismissedSuggestion(row: DismissedSuggestionRow): DismissedSu
     : { ...mr, kind: row.kind, revision: row.revision };
 }
 
+export interface ExecutionRow {
+  id: string;
+  task_id: string;
+  turn: number;
+  tool_call_id: string;
+  requester_id: string;
+  repo_id: string;
+  slug: string;
+  revision: RepositoryRevision;
+  operation: ExecutionCommand;
+  checkpoint: ExecutionCheckpoint;
+  phase: ExecutionPayload["phase"];
+  lease: string;
+  worker_id: string;
+  batch: number;
+  result: ExecutionResult;
+  completed_at: Date;
+}
+export function executionIdentity(row: ExecutionRow) {
+  return {
+    executionId: row.id,
+    turn: row.turn,
+    messageId: "answer-" + row.turn,
+    toolCallId: row.tool_call_id,
+    revision: row.revision,
+  };
+}
+
 export interface TaskRow {
+  execution_id: string | null;
   id: string;
   requester_id: string;
   tla_id: string | null;

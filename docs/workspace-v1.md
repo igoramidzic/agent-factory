@@ -1,6 +1,6 @@
 # Agent Factory v1 · Web workspace implementation plan
 
-**Status — read-only private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Editing, handoff to a box, private drafts and explicit publication remain open.
+**Status — private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Enable [on-demand commands](runners.md#private-command-execution) separately on isolated runners. Persistent editing, private drafts and explicit publication remain open.
 
 Start with the [first three pull requests](#suggested-first-three-pull-requests). Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
 
@@ -192,6 +192,30 @@ A second run used the GitHub API against this repository at `ecd5dc9` with live 
 | Second alternative |               3535 |                   861 |             33073 |      46096 |                    8 |
 
 All 25 structured references matched existing lines at the pinned commit. The model located the authentication hook and traced the HTTP path. The final turn correctly expanded the second proposal from the previous answer. Turns two and four exhausted the read budget and disclosed gaps in coverage. Some abbreviated inline references lacked full paths and were excluded from structured citations. The model made assumptions about deployment behavior that source inspection alone could not establish.
+
+#### Verified private execution
+
+The [API](../apps/api/src/conversations.ts) keeps a single conversation and hands off individual calls to [the runner](../apps/worker/src/execution.ts). On a live browser run against GitHub at `55d61a3e`, `anthropic:claude-opus-5-5` answered all six requests in one private chat. A dedicated PostgreSQL queue, Podman and a Node 24 image with an offline dependency store kept this separate from background work. The API restarted between questions. All 33 structured citation ranges existed at the pinned commit. Some test files were unavailable to the reader, so inferred coverage still needed confirmation.
+
+These are individual observations in milliseconds. The service clock starts at the first claim. The queue column measures the preceding wait for that claim.
+
+| Turn                  | Service queue | First model output | Requested box | Total in service | Result       |
+| --------------------- | ------------: | -----------------: | ------------: | ---------------: | ------------ |
+| Locate authentication |            21 |               3350 |             — |             7384 | 7 citations  |
+| Identify tests        |             8 |               4386 |             — |            20685 | 7 citations  |
+| Run auth tests        |            10 |               3754 |          6407 |            22511 | Cold, exit 0 |
+| Explain results       |             9 |               3126 |             — |             8552 | No rerun     |
+| Run API suite         |             7 |               2982 |          3874 |            17477 | Warm, exit 0 |
+| Improve coverage      |            11 |               2802 |             — |            12329 | 10 citations |
+
+| Command | Box queue | Provision | Checkout | Setup | Restore | First output |  Run | Release | Result to answer |
+| ------- | --------: | --------: | -------: | ----: | ------: | -----------: | ---: | ------: | ---------------: |
+| Auth    |        14 |      2135 |      893 |  2024 |       — |          174 | 1899 |     629 |             7229 |
+| API     |        74 |         — |        — |     — |    1769 |          179 | 3368 |     607 |             6811 |
+
+From the request event to the first persisted output took 6,502 ms cold and 2,970 ms warm. The results arrived after 8,853 ms and 6,768 ms respectively. Provisioning includes the disposable copy. First output starts at command launch. Result to answer starts at durable completion. Authorization and service work also contribute to total time. These commands ran different suites, so the totals do not measure an isolated speedup.
+
+The model chose `pnpm test` with the API, MCP, Jira, OIDC sign-in and runner auth test files, then `pnpm --filter @af/api test`. Output and answers agreed on 11 passed and 69 skipped, then 41 passed and 99 skipped. Database credentials were intentionally absent. Database-backed verification runs separately. Expanding output, reloading and continuing worked on the same task. A separate run exercised Stop, a deliberate assertion failure and loss of the runner after launch. The lease expired without a second launch. [Integration coverage](../apps/worker/test/execution.test.ts) checks recovery of the accepted output and isolation between commands.
 
 #### Repository conversation performance
 

@@ -7,6 +7,7 @@ import type {
   RepositoryRevision,
   RepositoryToolActivity,
 } from "../api-contract";
+import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
 import type { RepositoryAccess } from "../ports/repository";
 import type { AgentRole } from "../domain";
 import type { Effort } from "../ports/model";
@@ -225,6 +226,12 @@ export type ModelStepOptions = Pick<
 > & { modelMs?: number[] };
 
 export interface ConversationOptions {
+  execution?: {
+    turn: number;
+    enabled: boolean;
+    receipts: ExecutionReceipt[];
+    checkpoint?: ExecutionCheckpoint;
+  };
   repository?: RepositoryAccess;
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };
   onActivity?: (activity: RepositoryToolActivity) => Promise<void>;

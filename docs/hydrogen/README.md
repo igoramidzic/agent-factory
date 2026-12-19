@@ -51,6 +51,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [38 · Provider workspaces](38-provider-workspaces.md)                                 | Private catalog synchronization and workspace uniqueness                |
 | [39 · Private conversation isolation](39-private-conversations.md)                    | Company-only task readers and box queue queries                         |
 | [40 · GitLab access for private chat](40-conversation-repository-access.md)           | Company-only GitLab credential and repository filters                   |
+| [41 · Private execution runners](41-private-execution-runners.md)                     | Company runner isolation and private RPC restrictions                   |
 
 ## Report
 

@@ -180,7 +180,86 @@ export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
   }),
 ]);
 export type RepositoryToolActivity = z.infer<typeof repositoryToolActivitySchema>;
+export const commandSchema = z.strictObject({
+  command: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .regex(/^[^\p{Cc}\p{Cf}]+$/u),
+  cwd: z
+    .string()
+    .max(480)
+    .regex(/^(?:\.|[\w@+-][\w.@+-]*(?:\/[\w@+-][\w.@+-]*)*)$/),
+  timeoutSeconds: z.number().int().min(1).max(600),
+});
+export type ExecutionCommand = z.infer<typeof commandSchema>;
+export const executionResultSchema = z.object({
+  exitCode: z.number().int().nullable(),
+  durationMs: tokens,
+  stdout: z.string().max(8192),
+  stderr: z.string().max(8192),
+  truncated: z.boolean(),
+  failure: z
+    .enum([
+      "checkout",
+      "setup",
+      "start",
+      "infrastructure",
+      "timeout",
+      "uncertain",
+      "access",
+      "cancelled",
+      "expired",
+    ])
+    .optional(),
+  actualSha: commitShaSchema.optional(),
+  warm: z.boolean(),
+  timing: z.object({
+    provisionMs: tokens.optional(),
+    checkoutMs: tokens.optional(),
+    setupMs: tokens.optional(),
+    reuseMs: tokens.optional(),
+    firstOutputMs: tokens.optional(),
+    releaseMs: tokens.optional(),
+  }),
+});
+export type ExecutionResult = z.infer<typeof executionResultSchema>;
+export const executionOutputSchema = z.object({
+  stream: z.enum(["stdout", "stderr"]),
+  text: z.string().min(1).max(4096),
+});
+export const executionPayloadSchema = z
+  .object({
+    executionId: z.uuid(),
+    turn: tokens,
+    messageId: z.string(),
+    toolCallId: z.string(),
+    revision: repositoryRevisionSchema,
+  })
+  .and(
+    z.discriminatedUnion("phase", [
+      z.object({
+        phase: z.literal("requested"),
+        operation: commandSchema,
+        headSha: commitShaSchema.optional(),
+        requestedMs: tokens,
+      }),
+      z.object({ phase: z.literal("provisioning"), queueMs: tokens }),
+      z.object({
+        phase: z.enum(["queued", "checkout", "setup", "reused", "released", "continuing"]),
+      }),
+      z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
+      executionOutputSchema.extend({ phase: z.literal("output") }),
+      z.object({
+        phase: z.enum(["completed", "failed", "cancelled", "expired"]),
+        result: executionResultSchema,
+      }),
+    ]),
+  );
+export type ExecutionPayload = z.infer<typeof executionPayloadSchema>;
 const conversationTiming = z.object({
+  afterExecutionMs: tokens.optional(),
   firstTokenMs: tokens.nullable(),
   firstReadMs: tokens.nullable(),
   firstAnswerMs: tokens.nullable(),
@@ -208,6 +287,7 @@ const answerId = z.object({ messageId: z.string() });
 const author = answerId.extend({ role: z.literal("author") });
 /** Narrow only conversation events. Existing box events share these names. */
 export const conversationEventSchema = z.discriminatedUnion("type", [
+  eventSchema.extend({ type: z.literal("execution"), payload: executionPayloadSchema }),
   eventSchema.extend({
     type: z.literal("repo.resolved"),
     payload: answerId.extend({ revision: repositoryRevisionSchema }),
@@ -557,6 +637,7 @@ export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
+  executionAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),
   taskModels: z
     .object({

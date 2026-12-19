@@ -28,6 +28,7 @@ export interface DispatcherOptions {
   launch: RunnerLauncher;
   /** Runners at once: tasks running, plus runners started that have not taken a task yet. */
   maxRunners: number;
+  perUser?: number;
   maxWarm?: number;
   maxAttempts: number;
   /**
@@ -136,6 +137,7 @@ export class Dispatcher {
         task.id,
         maxRunners,
         LAUNCH_TIMEOUT_MS + startGraceMs,
+        this.options.perUser,
       );
       if (!token) continue;
       used++;
@@ -146,6 +148,7 @@ export class Dispatcher {
         const message = errorMessage(error);
         log.error({ taskId: task.id, error: message }, "could not start a runner");
         await store.finishRunnerStart(task.id, token, false, this.options.retryMs ?? 30_000);
+        if (task.execution) continue;
         await this.tell(
           task.id,
           `Could not start a runner for this task; trying again shortly. ${message}`,
@@ -154,6 +157,7 @@ export class Dispatcher {
       }
       // A database error after launch must never be mistaken for a failed launch.
       await store.finishRunnerStart(task.id, token, true, startGraceMs);
+      if (task.execution) continue;
       if (runner) {
         await store.runnerStarted?.(runner, task.id).catch((error: unknown) => {
           log.warn({ runner, error: errorMessage(error) }, "could not note a runner's start");
