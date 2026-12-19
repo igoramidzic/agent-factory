@@ -62,7 +62,7 @@ print_logs() {
           line = (msg ?? "") + fields;
         }
         if (line === undefined) line = JSON.stringify(e.protoPayload ?? e);
-        // Which copy said it: each revision, and each instance of it, has its own embedded database.
+        // Identify overlapping dispatchers during a rollout.
         const revision = e.resource?.labels?.revision_name;
         const instance = e.labels?.instanceId;
         const who = revision ? ` [${revision}${instance ? " " + instance.slice(-6) : ""}]` : "";
@@ -155,7 +155,7 @@ cmd_task() {
 }
 
 cmd_restarts() {
-  echo "== Starts and stops of $AF_DEBUG_SERVICE (last ${1:-1440} min; a start empties an embedded database)"
+  echo "== Starts and stops of $AF_DEBUG_SERVICE (last ${1:-1440} min)"
   read_logs "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"$AF_DEBUG_SERVICE\" AND (textPayload:\"[start]\" OR jsonPayload.msg:(\"worker started\" OR \"shutting down\" OR \"listening\"))" "${1:-1440}"
 }
 

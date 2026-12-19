@@ -64,9 +64,9 @@ Idle runners consume no dispatch slots. The dispatcher keeps up to two, evicting
 
 Set `AF_RUNNER_IDLE_SECONDS=0` on the **job** to disable retention. Set `AF_RUNNER_MAX_WARM` on the **dispatcher** to limit idle runners. The idle window counts toward the job timeout and the compute bill. At the example rates below a full five minutes costs about $0.013 per runner. Deploy the service with migrations through `0016_workspace_extensions` before updating the runner image.
 
-## Without a shared database
+## Runner storage
 
-A runner normally uses the service's database. While that database is inside the service's own container (`AF_DB_EMBEDDED`, see [cloud-run.md](cloud-run.md)), a runner cannot reach it. Then it can ask the service instead:
+By default, runners connect directly to the same external PostgreSQL database and schema as the service. To keep database credentials and connectivity on the service alone, use the authenticated runner API instead.
 
 ```
  service                                            runner
@@ -79,8 +79,6 @@ A runner normally uses the service's database. While that database is inside the
 - **Who may ask.** On Google Cloud the runner sends an identity token of its service account, made for this purpose only, and the service checks its signature and that the account is its own (or `AF_RUNNER_SERVICE_ACCOUNT`). Elsewhere, or where the service cannot reach Google's public keys: one secret of at least 24 characters in `AF_RUNNER_TOKEN` on both. People's API tokens are not accepted there, nor the other way round.
 - **What it may touch.** Only the task it claimed last, while it holds it. It gets the GitLab token of that task's requester, and nobody else's.
 - **When the network fails.** Calls are repeated for about half a minute, and a repeated write is done once. A runner that cannot reach the service for longer loses its task, which goes back in the queue.
-
-The database still lives and dies with the service's container. A restart empties it, and a runner working at that moment stops, because its task no longer exists. The service must stay at exactly one instance. To leave this arrangement, give both the same real database and remove the two settings, in any order: the runner API works with any database.
 
 ## Watching them
 
@@ -102,16 +100,16 @@ scripts/debug-runners.sh all > runners-debug.txt
 
 `all` runs every check below in turn, so one file holds everything. Each one also runs alone; minutes say how far back to look (60 by default):
 
-| Command            | Shows                                                                                                            | Answers                                                         |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `config`           | The service's min/max instances and revisions with traffic, the `AF_` settings of service and job, retries       | Is there one instance and one revision? Is the job set right?   |
-| `revisions`        | The last revisions with their minimum instances, and which revisions and instances logged in the last 30 minutes | Is an old revision still up, dispatching from its own database? |
-| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                             | Is it this service, or something else with the same rights?     |
-| `executions`       | The job's last executions and whether they succeeded                                                             | Are runners failing, or ending with nothing to do?              |
-| `dispatcher [MIN]` | What the service logged about runners: `runner started` (with `taskId` and `again`), failed starts, recovery     | Which tasks keep getting runners?                               |
-| `runner [NAME]`    | The whole log of one execution, the newest by default                                                            | Did the runner reach the service, and what did it claim?        |
-| `task ID [MIN]`    | Every line of the service and the runners that names a task                                                      | What happened to one task, from both sides?                     |
-| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                            | Was the embedded database emptied?                              |
+| Command            | Shows                                                                                                            | Answers                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `config`           | The service's min/max instances and revisions with traffic, the `AF_` settings of service and job, retries       | Is there one instance and one revision? Is the job set right? |
+| `revisions`        | The last revisions with their minimum instances, and which revisions and instances logged in the last 30 minutes | Is an old revision still dispatching?                         |
+| `who [MIN]`        | Who started each execution of the job, from the audit log, with the caller's address                             | Is it this service, or something else with the same rights?   |
+| `executions`       | The job's last executions and whether they succeeded                                                             | Are runners failing, or ending with nothing to do?            |
+| `dispatcher [MIN]` | What the service logged about runners: `runner started` (with `taskId` and `again`), failed starts, recovery     | Which tasks keep getting runners?                             |
+| `runner [NAME]`    | The whole log of one execution, the newest by default                                                            | Did the runner reach the service, and what did it claim?      |
+| `task ID [MIN]`    | Every line of the service and the runners that names a task                                                      | What happened to one task, from both sides?                   |
+| `restarts [MIN]`   | When the service's container started or stopped (last day by default)                                            | Did a restart interrupt the dispatcher?                       |
 
 Secrets are not printed: a setting named like a token, key or password shows only `(set)`.
 
@@ -119,8 +117,8 @@ Secrets are not printed: a setting named like a token, key or password shows onl
 
 **Runners that keep ending with "Found nothing to do".** The dispatcher starts a runner for each queued task, and another when the task is still queued `AF_RUNNER_START_SECONDS` (180) later. A steady beat at that interval means a task that stays queued but that no runner takes. In order:
 
-1. `who`: every execution should come from the service's own account. Anything else is a second dispatcher, with its own database: stop that one.
-2. `revisions`: only the revision with the traffic should still be logging. `maxScale` 1 holds per revision, and an old revision with a minimum of instances can stay up after a deploy, with its own embedded database and its own dispatcher. That one sees tasks queued before the deploy; its runners reach the new revision through `AF_STORE_URL`, find its queue empty and exit. Every log line says which revision and instance wrote it.
+1. `who`: check whether another service or account is starting jobs.
+2. `revisions`: check for older dispatchers still running during a rollout. Confirm each active dispatcher and its runners use the same queue and compatible images. With direct connections, compare database and schema settings. With `AF_STORE_URL`, check which service the runners reach.
 3. `dispatcher`: the `taskId`s with `again: true` are the tasks no runner takes. Look at each with `task ID` and in the web app.
 4. `runner`: an execution from the same moment. It should say it found the queue empty, or why it could not ask.
 
@@ -147,19 +145,17 @@ Secrets are not printed: a setting named like a token, key or password shows onl
 
 **The job.** The same image as the service, with:
 
-| Setting            | Value                                                                                                                     |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Command            | `node scripts/start.mjs runner`, or the image's own command with `AF_START_ROLES=runner` in the environment               |
-| CPU and memory     | 2 CPUs, 4 GiB. This is now the size of one task, not of all of them                                                       |
-| Tasks, parallelism | 1 and 1. Each execution is one runner                                                                                     |
-| Retries            | 0. The factory requeues a task itself; a retried execution would only find the queue empty                                |
-| Task timeout       | Long: 4 hours. The platform's default (10 minutes) would kill every task                                                  |
-| Service account    | The service's own, so the database, the model and the code host know it already                                           |
-| Environment        | Everything the service has, plus `AF_DB_EMBEDDED=false`. The same database connection and network settings as the service |
+| Setting            | Value                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Command            | `node scripts/start.mjs runner`, or the image's own command with `AF_START_ROLES=runner` in the environment |
+| CPU and memory     | 2 CPUs, 4 GiB. This is now the size of one task, not of all of them                                         |
+| Tasks, parallelism | 1 and 1. Each execution is one runner                                                                       |
+| Retries            | 0. The factory requeues a task itself; a retried execution would only find the queue empty                  |
+| Task timeout       | Long: 4 hours. The platform's default (10 minutes) would kill every task                                    |
+| Service account    | The service's own, so the database, the model and the code host know it already                             |
+| Environment        | Same database and schema as the service, or [runner API access](#runner-storage)                            |
 
 **The service** gets `AF_WORKER_MODE=dispatch` and `AF_RUNNER_CLOUD_RUN_JOB`, and its service account gets `roles/run.jobsExecutor` on the job (`roles/run.invoker` works too: the permission is `run.jobs.run`, and nothing is overridden per execution, so no more is needed). Then it can shrink: 1 CPU and 1 GiB hold the API and the dispatcher. It still needs its CPU always allocated and one instance: the dispatcher watches the queue between requests.
-
-**One database for both.** A runner is another machine. It cannot reach a database inside the service's container, so either `AF_DB_EMBEDDED` is off, or the runners ask the service ("Without a shared database" above). With neither, `scripts/start.mjs` refuses to start a dispatcher.
 
 **The job's image has to follow the service's.** A Cloud Run job keeps the image it was last deployed with. A pipeline that deploys only the service leaves the runners on old code, so every deploy must update both, the service first: it migrates the database. Where each application must have a repository and a pipeline of its own, the runner's pipeline should deploy the service's image rather than build one: [agent-factory-runner](https://github.com/igoramidzic/agent-factory-runner) is that pipeline, started by the service's with the version to deploy.
 
@@ -183,7 +179,7 @@ So the fixed cost about halves, and tasks stop competing for one machine. Gettin
 - The Cloud Run call against a stand-in for the API: the request it sends and the errors it explains.
 - `node scripts/start.mjs runner` and a dispatcher with `AF_RUNNER=process` on macOS, with an empty queue: both start, the runner exits with 0, the dispatcher stops on `SIGTERM`.
 - `AF_START_ROLES=runner node scripts/start.mjs` on macOS against four databases: never migrated and one migration behind (it refuses, exit code 1), matching, and one ahead (it warns and works).
-- The image, as a service of 1 CPU and 1 GiB with its embedded database and separate runner containers that use `AF_STORE_URL`, with a stand-in for the Cloud Run API, a scripted agent and a shared secret: tasks from request to pushed branch, several at once, cancelling one in progress, a service restarted in the middle, a wrong token. The service used about 250 MB. The Containers page was checked against these.
+
 - Not yet run: anything on Cloud Run itself, a Google identity token checked against Google's real keys (tests use made-up keys), and a real model in a separate runner.
 
 ## Not built yet

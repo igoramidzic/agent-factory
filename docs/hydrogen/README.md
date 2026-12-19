@@ -47,6 +47,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [34 · Runner starts](34-runner-starts.md)                                             | Job task count, retries and independent launch paths                    |
 | [35 · Dispatcher revisions](35-dispatcher-revisions.md)                               | Older dispatchers sharing a queue during service rollouts               |
 | [36 · Task page versions](36-task-page-versions.md)                                   | Web bundle and API versions during a release                            |
+| [37 · External PostgreSQL](37-external-postgres.md)                                   | Image overrides and startup checks that require PostgreSQL binaries     |
 
 ## Report
 

@@ -361,8 +361,6 @@ export const envSchema = z.object({
   /** A runner that has not taken a task this long after it was started is started again. */
   AF_RUNNER_START_SECONDS: int(180),
 
-  // Runners without a database: they ask the service for everything instead. For
-  // while the service's database is inside its own container (AF_DB_EMBEDDED).
   /**
    * On a runner: the service's address, path prefix included, e.g.
    * `https://apps.example.com/agent-factory`. The runner then uses no database

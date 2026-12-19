@@ -23,15 +23,6 @@ RUN apt-get update && \
       bash ca-certificates curl git jq procps ripgrep util-linux && \
     rm -rf /var/lib/apt/lists/*
 
-# PostgreSQL, for AF_DB_EMBEDDED below: a database inside this container, for a
-# deployment whose own database is not ready yet. Debian would also create and
-# start a cluster of its own on install; it is told not to.
-RUN mkdir -p /etc/postgresql-common/createcluster.d && \
-    echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.d/no-main-cluster.conf && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends postgresql && \
-    rm -rf /var/lib/apt/lists/*
-
 # What tasks need beyond Node: they run inside this container, so a tool that is not
 # here is "command not found" for the agent. Python with pip and venv, and a compiler
 # for the npm and Python packages that build native code. libicu: .NET needs it.
@@ -147,12 +138,6 @@ ENV NODE_ENV=production \
     AF_DATA_DIR=/tmp/agent-factory \
     AF_CONFIG_PATH=deploy/cloud-run/factory.yaml \
     AF_WORKER_CONCURRENCY=1
-
-# The database: a PostgreSQL server started inside this container, empty, at every
-# start (scripts/start.mjs). Everything the factory stored is lost when the container
-# stops, and DATABASE_URL and the AF_DB_* settings are not used. Set AF_DB_EMBEDDED
-# to false on the platform to use the database those settings name.
-ENV AF_DB_EMBEDDED=true
 
 # SITE 4: the proxy this container reaches the outside through, if there is one.
 # Uncomment and fill in. NO_PROXY must keep the metadata server and internal hosts direct.

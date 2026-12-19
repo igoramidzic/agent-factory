@@ -23,19 +23,19 @@ The service does not have to be the machine tasks run on. With [runners](runners
 
 ## What the platform has to provide
 
-| Setting               | Value                                                                                                                                                                                           |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Kind                  | A **service**, not a job: it listens on a port and never finishes                                                                                                                               |
-| Container port        | `8080`                                                                                                                                                                                          |
-| CPU allocation        | **Always allocated** (Cloud Run: "instance-based billing", annotation `run.googleapis.com/cpu-throttling: "false"`). The worker works when no request is open; throttled, it stalls             |
-| Instances             | Minimum **1**, maximum **1**. Each instance has its own worker and its own files; more than one is untested here                                                                                |
-| CPU and memory        | 2 CPUs and 4 GiB to start (1 CPU and 1 GiB with [runners](runners.md)). The repository checkout, its dependencies and `/tmp` all count as memory                                                |
-| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                                            |
-| Execution environment | Second generation on Cloud Run: full Linux, for the repository toolchains                                                                                                                       |
-| Health check          | `GET /health` answers `{"ok":true}`                                                                                                                                                             |
-| Stop                  | `SIGTERM`, then at least 60 s: the worker hands its tasks back before it exits                                                                                                                  |
-| Database              | None while `AF_DB_EMBEDDED` is on (the image's default; see below). Otherwise PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY) |
-| Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                                         |
+| Setting               | Value                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind                  | A **service**, not a job: it listens on a port and never finishes                                                                                                                   |
+| Container port        | `8080`                                                                                                                                                                              |
+| CPU allocation        | **Always allocated** (Cloud Run: "instance-based billing", annotation `run.googleapis.com/cpu-throttling: "false"`). The worker works when no request is open; throttled, it stalls |
+| Instances             | Minimum **1**, maximum **1**. Each instance has its own worker and its own files; more than one is untested here                                                                    |
+| CPU and memory        | 2 CPUs and 4 GiB to start (1 CPU and 1 GiB with [runners](runners.md)). The repository checkout, its dependencies and `/tmp` all count as memory                                    |
+| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                                |
+| Execution environment | Second generation on Cloud Run: full Linux, for the repository toolchains                                                                                                           |
+| Health check          | `GET /health` answers `{"ok":true}`                                                                                                                                                 |
+| Stop                  | `SIGTERM`, then at least 60 s: the worker hands its tasks back before it exits                                                                                                      |
+| Database              | PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY)                                                                   |
+| Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                                             |
 
 Allow enough request concurrency for one open task stream per signed-in browser tab, one additional event stream per open task detail or log view, and regular API requests. For example, 100 tabs with 30 detail pages use 130 simultaneous streams before ordinary requests. Forward `/v1/tasks/stream` without buffering, just like the per-task event stream.
 
@@ -55,17 +55,11 @@ To reduce memory pressure during Kaniko snapshots, the image builds the web app 
 
 Where the build cannot reach Microsoft, set `DOTNET_INSTALL_URL` and `DOTNET_FEED` to mirrors, or `DOTNET_CHANNELS` to nothing for an image without .NET (`SITE 5` in the `Dockerfile`).
 
-## A database inside the container
+## Database
 
-With `AF_DB_EMBEDDED=true`, which the image sets, `scripts/start.mjs` starts a PostgreSQL server inside the container before the API and the worker, empty, on `127.0.0.1`, with a password made up at every start. Both programs use it; `DATABASE_URL` and the `AF_DB_*` settings are ignored, and the log says so in a line that starts with `[start] AF_DB_EMBEDDED`.
+Configure an external PostgreSQL database before starting the service. For Cloud SQL, use the connection settings below and give the service access to the instance. The API applies migrations before the worker starts. Restarting the container leaves saved state in PostgreSQL.
 
-It is for the time before the deployment's own database can be used:
-
-- **Everything is lost when the container stops**: accounts, tasks, transcripts, repositories added in the web app. People sign in again after every deploy or restart. Branches and merge requests already pushed to GitLab stay.
-- **One instance only.** A second instance would have a database of its own. Keep the maximum at 1.
-- The data is in `AF_DATA_DIR`, which on Cloud Run is memory: it counts against the instance's memory.
-
-To use the real database, set `AF_DB_EMBEDDED` to `false` on the platform, next to the `DATABASE_URL` or `AF_DB_*` settings, and redeploy. Nothing carries over from the embedded one.
+For [separate runners](runners.md#runner-storage), use the same database and schema or let runners access storage through the authenticated service API.
 
 ## Environment
 
@@ -82,7 +76,6 @@ Set by the image (change only with a reason):
 | `AF_DATA_DIR`           | `/tmp/agent-factory`            |
 | `AF_CONFIG_PATH`        | `deploy/cloud-run/factory.yaml` |
 | `AF_WORKER_CONCURRENCY` | `1`                             |
-| `AF_DB_EMBEDDED`        | `true`                          |
 
 Set by the platform:
 
