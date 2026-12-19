@@ -1,0 +1,141 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { createGitHubScm, githubDirectory } from "../src";
+
+const { run } = vi.hoisted(() => ({
+  run: vi.fn<(binary: string, args: string[], body: unknown) => unknown>(),
+}));
+vi.mock("node:child_process", () => ({
+  execFile(
+    binary: string,
+    args: string[],
+    _options: unknown,
+    done: (error: Error | null, stdout: string, stderr: string) => void,
+  ) {
+    return {
+      stdin: {
+        on: vi.fn(),
+        end(body?: string) {
+          const result = run(binary, args, body && JSON.parse(body));
+          if (typeof result === "number")
+            done(new Error(), "", "gh: failure (HTTP " + result + ")");
+          else done(null, JSON.stringify(result), "");
+        },
+      },
+    };
+  },
+}));
+const slug = "me/demo";
+const scm = createGitHubScm({ dataDir: "unused" });
+const input = { title: "test", body: "details", draft: true, head: "work/a", base: "main" };
+const pr = {
+  number: 3,
+  html_url: "url",
+  title: "test",
+  state: "open",
+  draft: true,
+  user: { login: "me" },
+  head: { ref: "work/a", sha: "hash", repo: { id: 1 } },
+  base: { ref: "main", repo: { id: 1 } },
+};
+beforeEach(() => {
+  run.mockReset();
+});
+
+it("uses the host git bundle for GitHub and rejects other hosts", async () => {
+  expect(await scm.getCloneAccess(slug)).toMatchObject({
+    url: "https://github.com/me/demo.git",
+    headers: {},
+  });
+  expect((await scm.getCloneAccess(slug)).bundle).toBeTypeOf("function");
+  expect(() => scm.getCloneAccess("https://example.org/x/y")).toThrow(/GitHub/);
+  expect(() => scm.getBranchHead("me/..", "main")).toThrow(/GitHub/);
+  expect(() => scm.getRepo("/tmp/path")).toThrow(/GitHub/);
+});
+
+it("creates a draft via stdin and reuses a matching PR even after a race", async () => {
+  run.mockReturnValueOnce([]).mockReturnValueOnce(pr);
+  expect(await scm.openPullRequest(slug, input)).toEqual({
+    number: 3,
+    url: "url",
+    authorLogin: "me",
+  });
+  expect(run).toHaveBeenCalledWith(
+    "gh",
+    expect.arrayContaining(["POST", "repos/me/demo/pulls", "--input", "-"]),
+    input,
+  );
+  expect(run.mock.calls[0]?.[1].at(-1)).toContain("head=me%3Awork%2Fa&base=main");
+  run.mockReturnValueOnce([]).mockReturnValueOnce(422).mockReturnValueOnce([pr]);
+  expect(await scm.openPullRequest(slug, input)).toMatchObject({ number: 3 });
+  run.mockReturnValueOnce([pr]);
+  await scm.openPullRequest(slug, input);
+  expect(run).toHaveBeenCalledTimes(6);
+});
+
+it("distinguishes missing, inaccessible, merged and fork PRs", async () => {
+  run
+    .mockReturnValueOnce(404)
+    .mockReturnValueOnce(403)
+    .mockReturnValueOnce({ ...pr, merged_at: "today" })
+    .mockReturnValueOnce([{ ...pr, head: { ...pr.head, repo: null } }]);
+  expect(await scm.getPullRequest(slug, 3)).toBeNull();
+  await expect(scm.getPullRequest(slug, 3)).rejects.toThrow(/403/);
+  expect(await scm.getPullRequest(slug, 3)).toMatchObject({ state: "merged", sameRepo: true });
+  expect(await scm.listOpenPullRequests(slug, 10)).toMatchObject([
+    { sameRepo: false, headSha: "hash", draft: true },
+  ]);
+});
+
+it("updates, comments and skips ineligible reviewers", async () => {
+  run.mockReturnValue({});
+  await scm.updatePullRequest(slug, 3, { title: "next" });
+  await scm.commentOnPullRequest(slug, 3, "done");
+  expect(run).toHaveBeenCalledWith(
+    "gh",
+    expect.arrayContaining(["PATCH", "repos/me/demo/pulls/3"]),
+    { title: "next" },
+  );
+  expect(run).toHaveBeenCalledWith(
+    "gh",
+    expect.arrayContaining(["POST", "repos/me/demo/issues/3/comments"]),
+    { body: "done" },
+  );
+  run.mockReturnValueOnce(422);
+  expect(await scm.requestReviewers(slug, 3, ["me", "alice"])).toMatchObject({
+    requested: ["alice"],
+    skipped: [{ login: "me" }],
+  });
+});
+
+it("blocks writes in read-only mode", async () => {
+  const reader = createGitHubScm({ dataDir: "unused", mode: "read-only" });
+  await expect(reader.openPullRequest(slug, input)).rejects.toThrow(/read-only/);
+  await expect(reader.commentOnPullRequest(slug, 3, "no")).rejects.toThrow(/read-only/);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("lists all GitHub pages and projects only picker fields", async () => {
+  const item = {
+    full_name: "me/demo",
+    default_branch: "main",
+    permissions: { push: true },
+    archived: false,
+    description: null,
+    extra: "private",
+  };
+  run
+    .mockReturnValueOnce({ login: "me" })
+    .mockReturnValueOnce([[item], [{ ...item, full_name: "me/other", permissions: {} }]])
+    .mockReturnValueOnce(item);
+  const status = await githubDirectory.status();
+  expect(status.login).toBe("me");
+  expect(status.projects.map((p) => p.canPush)).toEqual([true, false]);
+  expect(run.mock.calls[1]?.[1]).toContain("--paginate");
+  expect(await githubDirectory.get("me/demo")).toEqual({
+    slug: "me/demo",
+    description: "",
+    defaultBranch: "main",
+    canPush: true,
+    archived: false,
+  });
+});

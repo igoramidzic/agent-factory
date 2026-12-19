@@ -37,6 +37,8 @@ describe("profiles", () => {
     const env = loadEnv({});
     expect(env).toMatchObject({
       AF_PROFILE: "cloud",
+      AF_GITHUB_ENABLED: false,
+      AF_GITLAB_ENABLED: true,
       AF_AUTH_PROVIDER: "token",
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "docker",
@@ -48,6 +50,8 @@ describe("profiles", () => {
   it("the local profile uses Podman with no sign-in", () => {
     expect(loadEnv({ AF_PROFILE: "local" })).toMatchObject({
       AF_PROFILE: "local",
+      AF_GITHUB_ENABLED: true,
+      AF_GITLAB_ENABLED: false,
       AF_AUTH_PROVIDER: "local",
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "podman",

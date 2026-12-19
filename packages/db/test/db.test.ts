@@ -73,7 +73,55 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0018_jira_demo",
       "0019_clarification",
       "0020_runner_starts",
+      "0021_provider_workspaces",
     ]);
+  });
+
+  it("can upgrade a database that already has the provider index", async () => {
+    const existing = await createTestDatabase();
+    try {
+      await existing.pool.query(
+        "DELETE FROM schema_migrations WHERE version='0021_provider_workspaces'",
+      );
+      expect(await migrate(existing.pool)).toEqual(["0021_provider_workspaces"]);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("upgrades an existing GitLab workspace and keeps each provider independent", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { pool, store } = existing;
+      const user = await seedUser(existing, "workspace17@example.com");
+      await pool.query(`DROP INDEX tlas_owner_provider_key;
+        CREATE UNIQUE INDEX tlas_owner_key ON tlas(owner_user_id) WHERE owner_user_id IS NOT NULL;
+        DELETE FROM schema_migrations WHERE version='0021_provider_workspaces'`);
+      await pool.query(
+        `INSERT INTO tlas(key,name,owner_user_id,settings) VALUES ('gitlab','GitLab',$1,'{"scmProvider":"gitlab"}')`,
+        [user.id],
+      );
+      expect(await migrate(pool)).toEqual(["0021_provider_workspaces"]);
+      for (const [provider, name] of [
+        ["github", "one"],
+        ["gitlab", "one"],
+        ["github", "two"],
+      ] as const) {
+        await store.syncWorkspace({
+          userId: user.id,
+          provider,
+          key: provider,
+          name: provider,
+          append: provider === "github",
+          repos: [{ name, slug: "me/" + name, description: "", defaultBranch: "main" }],
+        });
+      }
+      expect(
+        (await store.listReposForUser(user.id)).map((r) => r.tlaKey + "/" + r.name).sort(),
+      ).toEqual(["github/one", "github/two", "gitlab/one"]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("preserves queued tasks and their queue time when upgrading from 0019", async () => {
@@ -476,6 +524,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0018_jira_demo",
         "0019_clarification",
         "0020_runner_starts",
+        "0021_provider_workspaces",
       ]);
     } finally {
       await fresh.cleanup();

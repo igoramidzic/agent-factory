@@ -1,7 +1,6 @@
 /**
- * Source-control port. Two adapters: plain git (packages/scm-git), which pushes a
- * branch and stops there; and GitLab (packages/scm-gitlab), which pushes with git
- * and opens merge requests through the API.
+ * Plain git publishes a branch. GitHub adds pull requests through the local
+ * GitHub CLI. GitLab opens merge requests through its API.
  *
  * The write credential never leaves the adapter: branches are published from file
  * contents, by the adapter, so no sandbox ever holds a credential that can push.

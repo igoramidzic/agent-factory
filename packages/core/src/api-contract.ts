@@ -392,6 +392,7 @@ export const meResponseSchema = z.object({
   seesAllTasks: z.boolean().default(false),
   suggestionsAvailable: z.boolean().optional(),
   jiraDemo: z.boolean().optional(),
+  gitlabAvailable: z.boolean().optional(),
 });
 export type MeResponse = z.infer<typeof meResponseSchema>;
 
@@ -430,6 +431,7 @@ export const catalogQuerySchema = repoSearchSchema.extend({
 export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
+  githubAvailable: z.boolean().optional(),
   taskModels: z
     .object({
       /** Listed from lightest to strongest. */
@@ -462,6 +464,7 @@ export const catalogResponseSchema = z.object({
           slug: z.string(),
           description: z.string(),
           aliases: z.array(z.string()),
+          scmProvider: z.string().optional(),
         }),
       ),
     }),
@@ -627,6 +630,28 @@ export const gitlabProjectSchema = z.object({
   state: z.enum(["available", "added", "catalog"]),
 });
 export type GitLabProjectDto = z.infer<typeof gitlabProjectSchema>;
+
+export const githubStatusSchema = z.object({
+  login: z.string(),
+  projects: z.array(
+    z.object({
+      slug: z.string(),
+      description: z.string(),
+      defaultBranch: z.string(),
+      archived: z.boolean(),
+      canPush: z.boolean(),
+    }),
+  ),
+});
+export type GitHubStatusResponse = z.infer<typeof githubStatusSchema>;
+export const githubRepoRequestSchema = z.object({
+  slug: z
+    .string()
+    .max(256)
+    .regex(/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/)
+    .refine((slug) => !/\/\.{1,2}$/.test(slug)),
+});
+export const githubRepoResponseSchema = z.object({ tla: z.string(), repo: z.string() });
 
 export const gitlabStatusSchema = z.object({
   /** The instance the factory talks to. */
@@ -826,6 +851,8 @@ export const ROUTES = {
   authOidc: "/auth/oidc",
   authLogout: "/auth/logout",
   gitlab: "/gitlab",
+  github: "/github",
+  githubRepos: "/github/repos",
   gitlabRepos: "/gitlab/repos",
   runners: "/runners",
   runnerHistory: "/runners/history",

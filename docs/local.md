@@ -11,7 +11,7 @@ It is the same code as the deployed factory. A profile is only a set of defaults
 | `AF_SANDBOX_IMAGE`             | `node:24-bookworm`                  | `agent-factory-sandbox:latest`                      |
 | `scmProvider` (in the catalog) | `gitlab`: opens merge requests      | `git` in the local catalog example: pushes a branch |
 
-Both profiles accept the same model settings. To open GitLab merge requests locally, use `scmProvider: gitlab` in the catalog and configure `GITLAB_TOKEN`. One catalog can include teams on plain git and on GitLab.
+Local mode enables the [GitHub CLI connector](#source-control-github) and disables GitLab. To use GitLab locally, set `AF_GITLAB_ENABLED=true`, configure `GITLAB_TOKEN` and select `scmProvider: gitlab` for the relevant teams. Set `AF_GITHUB_ENABLED=false` to turn off GitHub. Plain git remains available in both profiles. Apply the same settings to the API and worker and restart both after a change.
 
 ## Quick start
 
@@ -97,6 +97,35 @@ Keep the API key out of `AF_SANDBOX_ENV` and sandbox files.
 
 Choose a model available to your account for each role. An explicit prefix selects the provider even when `AF_MODEL_PROVIDER` defaults to Vertex. Check for `authorModel` and `reviewerModel` overrides in your catalog. You can also use `google:` or `vertex:` for Gemini with the corresponding credentials.
 
+## Source control: GitHub
+
+Use your personal GitHub.com account with the local profile and local authentication. Run `gh auth status --hostname github.com` on the worker. If needed, sign in with `gh auth login --hostname github.com`. The CLI uses its active account, so check for `GH_TOKEN` or `GITHUB_TOKEN` overrides in the worker environment.
+
+Open **Tasks → Choose repository**. The picker shows the signed-in GitHub login and searches repository names and descriptions locally. Archived repositories and repositories without push access appear disabled. Submitting a task for a new repository adds it to your personal GitHub workspace. If both connectors are enabled, their workspaces stay separate.
+
+MCP `list_repos` reads the saved catalog and the same GitHub directory as the picker. New GitHub choices use `github:owner/repo`. It labels archived repositories, projects without a default branch and repositories without push access. Listing saves nothing. On explicit selection, `submit_task` takes the full `github:owner/repo` value as `repo` with no `tla`. The picker and MCP use the same permission check and workspace. A GitHub lookup failure leaves the catalog visible with a warning.
+
+The API and worker must use the same GitHub CLI account. After switching accounts, refresh the picker before submitting. The API applies migration `0021_provider_workspaces` on startup with automatic migrations enabled. Update API instances together because versions before 0021 use the old workspace index.
+
+Existing catalog entries take precedence, including plain Git entries that already point to GitHub. For automatic pull requests on those repositories, set `scmProvider: github` under `defaults` or on their team in `config/factory.yaml`. The catalog also lets you specify checks or make a repository read-only.
+
+```yaml
+version: 1
+defaults:
+  scmProvider: github
+tlas:
+  - key: DEV
+    name: Personal
+    repos:
+      - name: demo
+        slug: your-login/demo
+        readOnly: true
+```
+
+An HTTPS clone URL such as `https://github.com/your-login/demo.git` works too. With `readOnly: true` the task ends with a patch. Remove that line to allow publishing when `AF_SCM_GIT_MODE=read-write`. The worker uses the same Git mirrors, author settings and bundle transfer as plain git. It runs `gh` on the host for HTTPS credentials and API calls. Leave credentials out of sandbox files and environment variables.
+
+A publishing task pushes a branch and opens or reuses a pull request. Follow-ups can update the branch and post comments. Use `pnpm af submit --repo DEV/demo --pr 12 "Update the tests"` to work on a same-repository PR. GitLab discussion threads and automatic suggestions remain GitLab-specific.
+
 ## Source control: plain git
 
 The worker uses the `git` on this machine with your own credentials: whatever lets you `git push` from a terminal (an SSH key, a credential helper). There is no token in `.env` and no API.
@@ -157,4 +186,4 @@ This was developed and run on Linux with Docker; the code paths for Podman are t
 ## What differs from the cloud profile
 
 - **No sign-in.** The API refuses to start with local auth on anything but a loopback address. Any program on this machine that can reach `127.0.0.1:8080` can submit tasks as you. Requests from web pages elsewhere are refused: the API answers only when addressed as `localhost` or `127.0.0.1`, and only to pages served from this machine.
-- **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: gitlab`).
+- **No pull request with plain git.** `--pr` and "work on PR #12" need an SCM that has pull or merge requests (`scmProvider: github` or `gitlab`).

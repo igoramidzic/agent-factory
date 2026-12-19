@@ -208,7 +208,7 @@ function Board({
   onOpen: (open: OpenSuggestion) => void;
 }) {
   const [params] = useSearchParams();
-  const { seesAllTasks, user } = useSession();
+  const { seesAllTasks, user, gitlabAvailable } = useSession();
   const { query, tasks, loadMore } = useTaskList("mine");
   // What was seen when the screen was shown. Opening a result marks it for the next time.
   const [seen, setSeen] = useState(() => readSeenResults(user.id));
@@ -234,10 +234,12 @@ function Board({
             onSeenAll={(tasks) => setSeen(markSeen(user.id, tasks))}
             empty={!tasks.length && !query.error}
             suggestions={
-              <TaskSuggestions
-                selected={open?.key}
-                onOpen={(key, index) => onOpen({ key, index })}
-              />
+              gitlabAvailable !== false && (
+                <TaskSuggestions
+                  selected={open?.key}
+                  onOpen={(key, index) => onOpen({ key, index })}
+                />
+              )
             }
           />
           <Older query={query} loadMore={loadMore} />
@@ -286,7 +288,8 @@ export function TasksPage() {
   if (!touring && toured && (search || params.get("tasks") === "team")) setToured(false);
   // The open merge request is in the address, so Back and Forward step through them.
   const [, setParams] = useSearchParams();
-  const key = params.get("mr") ?? undefined;
+  const { gitlabAvailable } = useSession();
+  const key = gitlabAvailable === false ? undefined : (params.get("mr") ?? undefined);
   const [index, setIndex] = useState(0);
   const open = useMemo(() => (key ? { key, index } : undefined), [key, index]);
   const setOpen = useCallback(

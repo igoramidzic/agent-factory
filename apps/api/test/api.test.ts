@@ -15,6 +15,7 @@ import { createModelRegistry } from "@af/models";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createGitHubConnect } from "../src/github";
 import { buildApp } from "../src/app";
 import { titleOptions } from "../src/bootstrap";
 import {
@@ -119,6 +120,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     app = await buildApp({
       store: db.store,
       auth: createAuthProvider("token", db.store),
+      github: createGitHubConnect(db.store),
       pingIntervalMs: 200,
       gitlabUrl: "https://gitlab.example.test/code/",
       sandboxes: {
@@ -145,6 +147,11 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
   afterAll(async () => {
     await app.close();
     await db.cleanup();
+  });
+
+  it("never exposes a machine GitHub login to token users", async () => {
+    expect(await status(ada.githubStatus())).toBe(404);
+    expect(await status(eve.addGitHubRepo("me/repo"))).toBe(404);
   });
 
   it("answers health checks without credentials and nothing else", async () => {
@@ -1111,6 +1118,19 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     app = await buildApp({
       store: db.store,
       auth: createAuthProvider("local", db.store, { email: "me@laptop.test", displayName: "Me" }),
+      github: createGitHubConnect(db.store, {
+        status: async () => ({ login: "me", projects: [] }),
+        get: async (slug) => {
+          if (slug === "me/failed") throw new Error("private error");
+          return {
+            slug,
+            description: "",
+            defaultBranch: "main",
+            archived: false,
+            canPush: slug !== "me/locked",
+          };
+        },
+      }),
     });
     await app.listen({ host: "127.0.0.1", port: 0 });
     // No token at all.
@@ -1122,6 +1142,43 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
   afterAll(async () => {
     await app.close();
     await db.cleanup();
+  });
+
+  it("hides disabled providers and refuses direct submissions for saved repositories", async () => {
+    const isolated = await buildApp({
+      store: db.store,
+      auth: createAuthProvider("local", db.store, {
+        email: "isolated@laptop.test",
+        displayName: "Isolated",
+      }),
+      gitlabEnabled: false,
+      github: createGitHubConnect(db.store, {
+        status: async () => ({ login: "me", projects: [] }),
+        get: async () => {
+          throw new Error("unexpected discovery");
+        },
+      }),
+    });
+    try {
+      expect(
+        (await isolated.inject({ method: "GET", url: "/v1/catalog?discover=gitlab" })).json(),
+      ).toMatchObject({ githubAvailable: true, tlas: [] });
+      expect((await isolated.inject({ method: "GET", url: "/v1/me" })).json()).toMatchObject({
+        gitlabAvailable: false,
+      });
+      expect((await isolated.inject({ method: "GET", url: "/v1/gitlab" })).statusCode).toBe(404);
+      expect(
+        (
+          await isolated.inject({
+            method: "POST",
+            url: "/v1/tasks",
+            payload: { repo: "PAY/ledger", prompt: "Test" },
+          })
+        ).statusCode,
+      ).toBe(400);
+    } finally {
+      await isolated.close();
+    }
   });
 
   it("treats every request as the one local user, who may use every TLA", async () => {
@@ -1138,6 +1195,27 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     expect(rows).toHaveLength(1);
     // Without a sandbox provider the routes are simply not there.
     expect(await status(client.listSandboxes())).toBe(404);
+  });
+
+  it("discovers and adds a local GitHub repo without confusing it with a matching GitLab slug", async () => {
+    expect((await client.catalog()).githubAvailable).toBe(true);
+    expect(await client.githubStatus()).toEqual({ login: "me", projects: [] });
+    expect(await status(client.addGitHubRepo("../path"))).toBe(400);
+    expect(await status(client.addGitHubRepo("me/locked"))).toBe(403);
+    expect(await status(client.addGitHubRepo("me/failed"))).toBe(502);
+    const ref = await client.addGitHubRepo("acme/ledger");
+    expect(ref).toEqual({ tla: "github", repo: "acme/ledger" });
+    expect(await client.addGitHubRepo("acme/ledger")).toEqual(ref);
+    const task = await client.createTask({ ...ref, prompt: "GitHub task" });
+    expect(task).toMatchObject({ tla: "github", repo: "acme/ledger" });
+    expect(
+      (
+        await app.inject({
+          url: "/v1/github",
+          headers: { host: "localhost", origin: "https://example.com" },
+        })
+      ).statusCode,
+    ).toBe(401);
   });
 
   it("reads completion even when local auth reuses the same principal", async () => {

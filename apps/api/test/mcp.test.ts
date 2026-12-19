@@ -12,6 +12,7 @@ import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
+import { createGitHubConnect } from "../src/github";
 import { createGitLabConnect } from "../src/gitlab";
 import { createLocalAuth, createTokenAuth, generateToken, hashToken } from "../src/auth";
 
@@ -180,6 +181,106 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     expect((await start()).structuredContent).toMatchObject({
       task: { id: task.id, status: "cancelled" },
     });
+  });
+
+  it("lists local GitHub choices without adding them and connects only the selected writable project", async () => {
+    const project = {
+      slug: "test/ledger",
+      description: "GitHub project",
+      defaultBranch: "main",
+      archived: false,
+      canPush: true,
+    };
+    const projects = [
+      project,
+      { ...project, slug: "me/read", canPush: false },
+      { ...project, slug: "me/empty", defaultBranch: "" },
+      { ...project, slug: "me/old", archived: true },
+    ];
+    const status = vi.fn(async () => ({ login: "me", projects }));
+    const get = vi.fn(async (slug: string) => projects.find((p) => p.slug === slug)!);
+    const github = createGitHubConnect(db.store, { status, get });
+    await app.close();
+    app = await buildApp({
+      store: db.store,
+      auth: createLocalAuth(db.store, { email: "ada@example.com", displayName: "Ada" }),
+      github,
+    });
+    baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    const agent = await connect();
+    const api = createClient({ baseUrl });
+    const before = await api.catalog();
+    const list = () => agent.callTool({ name: "list_repos" });
+    const result = await list();
+    expect(result.structuredContent).toMatchObject({
+      tlas: [{ key: "PAY", repos: [{ slug: "test/ledger", scmProvider: "gitlab" }] }],
+      github: [
+        { repo: "github:test/ledger", slug: "test/ledger" },
+        { slug: "me/read", blocked: "No push access" },
+        { slug: "me/empty", blocked: "No default branch" },
+        { slug: "me/old", blocked: "Archived" },
+      ],
+    });
+    expect(JSON.stringify(result.content)).toContain("github:test/ledger");
+    expect(JSON.stringify(result.content)).toContain("No push access");
+    expect(get).not.toHaveBeenCalled();
+    expect(await api.catalog()).toEqual(before);
+    const submit = (repo: string, extra = {}) =>
+      agent.callTool({ name: "submit_task", arguments: { repo, prompt: "fix", ...extra } });
+    expect((await submit("github:../bad")).isError).toBe(true);
+    expect((await submit("github:test/ledger", { tla: "PAY" })).isError).toBe(true);
+    expect(get).not.toHaveBeenCalled();
+    for (const slug of ["me/read", "me/empty", "me/old"]) {
+      expect((await submit("github:" + slug)).isError).toBe(true);
+    }
+    expect(await api.catalog()).toEqual(before);
+    expect((await api.listTasks()).tasks).toEqual([]);
+    const request_id = randomUUID();
+    const started = await submit("github:test/ledger", { request_id });
+    expect(started.structuredContent).toMatchObject({
+      task: { tla: "github", repo: "test/ledger", startSource: "mcp" },
+    });
+    expect((await submit("github:test/ledger", { request_id })).structuredContent).toEqual(
+      started.structuredContent,
+    );
+    expect((await api.listTasks()).tasks).toHaveLength(1);
+    const after = await list();
+    const saved = (await api.catalog()).tlas;
+    expect(after.structuredContent).toMatchObject({
+      tlas: saved,
+      github: [{ slug: "me/read" }, { slug: "me/empty" }, { slug: "me/old" }],
+    });
+    status.mockRejectedValueOnce(new Error("secret"));
+    const partial = await list();
+    expect(partial.structuredContent).toMatchObject({ tlas: saved });
+    expect(JSON.stringify(partial.content)).toContain("GitHub discovery unavailable");
+    expect(JSON.stringify(partial)).not.toContain("secret");
+  });
+
+  it("never exposes the machine's GitHub directory to a token client", async () => {
+    const status = vi.fn();
+    const get = vi.fn();
+    await app.close();
+    app = await buildApp({
+      store: db.store,
+      auth: createTokenAuth(db.store),
+      github: createGitHubConnect(db.store, { status, get }),
+    });
+    baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    const agent = await connect((await login("ada")).token);
+    expect((await agent.callTool({ name: "list_repos" })).structuredContent).not.toHaveProperty(
+      "github",
+    );
+    expect(
+      (
+        await agent.callTool({
+          name: "submit_task",
+          arguments: { repo: "github:test/ledger", prompt: "fix" },
+        })
+      ).isError,
+    ).toBe(true);
+    expect(status).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
   });
 
   async function gitlabFactory(shared = false) {

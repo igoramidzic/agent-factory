@@ -69,6 +69,7 @@ function Signed({
             user: me.data.user,
             seesAllTasks: me.data.seesAllTasks,
             jiraDemo: me.data.jiraDemo,
+            gitlabAvailable: me.data.gitlabAvailable,
             suggestionsAvailable: me.data.suggestionsAvailable,
             ...clients,
             signOut: token

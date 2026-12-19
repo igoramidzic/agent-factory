@@ -22,3 +22,11 @@ it("keeps credentials and local paths out of repository links", () => {
   ).toBe("https://example.test/group/tools");
   expect(repositoryUrl({ scmProvider: "git", slug: "~/code/tools" })).toBeNull();
 });
+
+it("links only GitHub projects on github.com", () => {
+  const link = (slug: string) => repositoryUrl({ scmProvider: "github", slug });
+  expect(link("me/demo")).toBe("https://github.com/me/demo");
+  expect(link("https://github.com/me/demo.git")).toBe(link("me/demo"));
+  expect(link("https://example.org/me/demo")).toBeNull();
+  expect(link("me/..")).toBeNull();
+});

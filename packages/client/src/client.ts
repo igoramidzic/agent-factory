@@ -22,6 +22,9 @@ import {
   type SuggestionThreadsQuery,
   listTasksResponseSchema,
   meResponseSchema,
+  githubStatusSchema,
+  githubRepoResponseSchema,
+  type GitHubStatusResponse,
   gitlabStatusSchema,
   runnerDetailResponseSchema,
   runnerHistoryResponseSchema,
@@ -128,7 +131,9 @@ export interface AgentFactoryClient {
   cancel(id: string): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
-  /** A local factory's GitLab connection: whether the token works and what it can reach. */
+  /** Repositories visible to the local worker's GitHub CLI account. */
+  githubStatus(): Promise<GitHubStatusResponse>;
+  addGitHubRepo(slug: string): Promise<{ tla: string; repo: string }>;
   gitlabStatus(opts?: { search?: string }): Promise<GitLabStatusResponse>;
   /** Adds a GitLab project to the repositories tasks can use, or takes it out. */
   setGitLabRepo(slug: string, added: boolean): Promise<void>;
@@ -356,6 +361,9 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     deleteTask: async (taskId) => {
       await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
     },
+    githubStatus: () => request("GET", ROUTES.github, githubStatusSchema),
+    addGitHubRepo: (slug) =>
+      request("PUT", ROUTES.githubRepos, githubRepoResponseSchema, { body: { slug } }),
     gitlabStatus: (opts = {}) =>
       request("GET", ROUTES.gitlab, gitlabStatusSchema, { query: { search: opts.search } }),
     setGitLabRepo: async (slug, added) => {

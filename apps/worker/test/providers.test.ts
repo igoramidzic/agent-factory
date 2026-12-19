@@ -19,6 +19,26 @@ describe("worker configuration", () => {
     expect(() => factory.get("gitlab")).toThrow(/GITLAB_TOKEN/);
   });
 
+  it("blocks disabled providers even with credentials and honors local overrides", () => {
+    const env = loadEnv({ AF_PROFILE: "local", GITLAB_TOKEN: "unused", AF_GITLAB_SIGNIN: "true" });
+    expect(env.GITLAB_TOKEN).toBeUndefined();
+    expect(env.AF_GITLAB_SIGNIN).toBe(false);
+    expect(() => createScmRegistry(env, { gitlabToken: "personal" }).get("gitlab")).toThrow(
+      /disabled/,
+    );
+    const alternate = createScmRegistry(
+      loadEnv({
+        AF_PROFILE: "local",
+        AF_GITHUB_ENABLED: "false",
+        AF_GITLAB_ENABLED: "true",
+        GITLAB_TOKEN: "test",
+      }),
+    );
+    expect(alternate.get("gitlab").opensPullRequests).toBe(true);
+    expect(() => alternate.get("github")).toThrow(/disabled/);
+    expect(loadEnv({ AF_GITHUB_ENABLED: "true" }).AF_GITHUB_ENABLED).toBe(false);
+  });
+
   it("rejects invalid sandboxes instead of silently running on the host", () => {
     const local = loadEnv({ AF_PROFILE: "local", AF_SANDBOX_VOLUMES: "cache:/cache" });
     expect(createSandboxProvider(local, {}).id).toBe("docker");
@@ -84,4 +104,18 @@ describe("worker configuration", () => {
       ticketPattern: "ABC-\\d+",
     });
   });
+});
+
+it("reserves the GitHub CLI for a local user and keeps tokens on the host", () => {
+  expect(() => createScmRegistry(loadEnv({})).get("github")).toThrow(/local/);
+  const local = loadEnv({ AF_PROFILE: "local", AF_SCM_GIT_MODE: "read-only" });
+  expect(createScmRegistry(local).get("github")).toMatchObject({
+    canWrite: false,
+    opensPullRequests: true,
+  });
+  for (const key of ["GH_TOKEN", "GITHUB_TOKEN"]) {
+    expect(() => createSandboxProvider({ ...local, AF_SANDBOX_ENV: key + "=secret" }, {})).toThrow(
+      key,
+    );
+  }
 });

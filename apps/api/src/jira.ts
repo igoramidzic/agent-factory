@@ -41,7 +41,7 @@ async function receive(jira: JiraService, id: string, intake: Intake) {
         id,
         "This requires personal GitLab sign-in in Agent Factory. Connect your account and try again.",
       );
-  } else if (!intake.local || request.repo.scmProvider !== "git") {
+  } else if (!intake.local || !["git", "github"].includes(request.repo.scmProvider)) {
     return jira.reply(
       id,
       "Choose a GitLab repository connected to your account. Machine Git credentials are only available in single-user local mode.",

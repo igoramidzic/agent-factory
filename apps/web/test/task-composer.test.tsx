@@ -278,3 +278,63 @@ it("refuses to submit if the selected catalog entry was reassigned", async () =>
   await user.click(screen.getByRole("button", { name: "Clear repository" }));
   expect(readDraft(draft)).toEqual({ text: "Update docs", repo: null });
 });
+
+it("searches the local GitHub account, saves the provider and submits the exact workspace ref", async () => {
+  const user = userEvent.setup();
+  const item = {
+    slug: "me/fresh",
+    description: "Calendar",
+    canPush: true,
+    archived: false,
+    defaultBranch: "main",
+  };
+  const gitlabStatus = vi.fn();
+  const addGitHubRepo = vi.fn(async () => ({ tla: "github", repo: "me/fresh" }));
+  const createTask = vi.fn(async () => taskDetail({ id: "created" }));
+  const githubStatus = vi.fn(async () => ({
+    login: "me",
+    projects: [item, { ...item, slug: "me/old", archived: true }, { ...item, slug: "me/listed" }],
+  }));
+  renderPage(
+    <Routes>
+      <Route path="/" element={<TaskComposer />} />
+      <Route path="/tasks/:id" element={<Destination />} />
+    </Routes>,
+    {
+      path: "*",
+      session: { gitlabAvailable: false },
+      client: {
+        listTasks: async () => ({ tasks: [] }),
+        catalog: async () => ({
+          githubAvailable: true,
+          tlas: [
+            {
+              ...catalog.tlas[0]!,
+              repos: [
+                { ...ledger, scmProvider: "github", slug: "https://github.com/me/listed.git" },
+              ],
+            },
+          ],
+        }),
+        githubStatus,
+        addGitHubRepo,
+        createTask,
+        gitlabStatus,
+      },
+    },
+  );
+  expect(githubStatus).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Choose repository" }));
+  await screen.findByText("GitHub · @me");
+  expect(gitlabStatus).not.toHaveBeenCalled();
+  expect(screen.getAllByRole("button", { name: /listed/ })).toHaveLength(1);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /Archived/ }).disabled).toBe(true);
+  await user.type(screen.getByRole("searchbox"), "fresh");
+  expect(screen.queryByText("me/old")).toBeNull();
+  await user.click(screen.getByRole("button", { name: /me\/fresh/ }));
+  expect(readDraft(draft).repo).toEqual({ slug: "me/fresh", provider: "github" });
+  await user.type(screen.getByLabelText("Describe a task"), "Fix dates{Enter}");
+  await screen.findByText("/tasks/created");
+  expect(addGitHubRepo).toHaveBeenCalledWith("me/fresh");
+  expect(createTask).toHaveBeenCalledWith({ tla: "github", repo: "me/fresh", prompt: "Fix dates" });
+});

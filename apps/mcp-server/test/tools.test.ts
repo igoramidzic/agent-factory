@@ -44,6 +44,8 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     getRunner: vi.fn(() => Promise.reject(new Error("not used"))),
     listSandboxes: vi.fn(() => Promise.resolve({ runtime: "podman", sandboxes: [] })),
     removeSandbox: vi.fn(() => Promise.resolve()),
+    githubStatus: vi.fn(),
+    addGitHubRepo: vi.fn(),
     gitlabStatus: vi.fn(),
     setGitLabRepo: vi.fn(() => Promise.resolve()),
     streamTaskUpdates: vi.fn(async function* () {}),
@@ -224,6 +226,45 @@ describe("handlers", () => {
     });
     const text = textOf((await toolsFor(fake)["get_task"]?.call({ task_id: ID })) as never);
     expect(text).toMatch(/Ask the user how to proceed/);
+  });
+
+  it("uses the same GitHub choices over stdio and preserves configured Git remotes", async () => {
+    const project = { slug: "me/new", canPush: true, archived: false, defaultBranch: "main" };
+    const fake = fakeClient({
+      catalog: vi.fn().mockResolvedValue({
+        githubAvailable: true,
+        tlas: [
+          {
+            key: "DEV",
+            name: "Team",
+            repos: [
+              {
+                name: "known",
+                scmProvider: "git",
+                slug: "git@github.com:Me/Known.git",
+                aliases: [],
+              },
+            ],
+          },
+        ],
+      }),
+      githubStatus: vi
+        .fn()
+        .mockResolvedValue({ projects: [project, { ...project, slug: "me/known" }] }),
+      addGitHubRepo: vi.fn().mockResolvedValue({ tla: "github-2", repo: project.slug }),
+    });
+    const tools = toolsFor(fake);
+    const result = await tools["list_repos"]!.call({});
+    expect(result.structuredContent?.github).toEqual([{ slug: "me/new", repo: "github:me/new" }]);
+    expect(fake.addGitHubRepo).not.toHaveBeenCalled();
+    await tools["submit_task"]!.call({ repo: "github:me/new", prompt: "test" });
+    expect(fake.addGitHubRepo).toHaveBeenCalledWith("me/new");
+    expect(fake.createTask).toHaveBeenCalledWith({
+      via: "mcp",
+      tla: "github-2",
+      repo: "me/new",
+      prompt: "test",
+    });
   });
 
   it("cancel_task and list_repos call through", async () => {

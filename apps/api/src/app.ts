@@ -29,6 +29,7 @@ import {
   gitlabLoginRequestSchema,
   gitlabOAuthLoginRequestSchema,
   oidcLoginRequestSchema,
+  githubRepoRequestSchema,
   gitlabRepoRequestSchema,
   replyRequestSchema,
   workspaceWindowSchema,
@@ -90,6 +91,7 @@ import { HttpError, publicError } from "./errors";
 import { taskActivity, NameLookup, toMcpTokenDto, toEventDto, toInputDto, toTaskDto } from "./dto";
 import { EventHub } from "./events";
 import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
+import type { createGitHubConnect } from "./github";
 import { registerJiraDemo } from "./jira";
 import type { WebApp } from "./web";
 
@@ -108,6 +110,8 @@ export interface AppOptions {
    * (the sandboxes are not containers here): those routes answer 404.
    */
   sandboxes?: { provider: Pick<SandboxProvider, "list" | "remove">; runtime: string };
+  gitlabEnabled?: boolean;
+  github?: ReturnType<typeof createGitHubConnect>;
   /** The configured project directory. Absent: the GitLab routes answer 404. */
   gitlab?: GitLabConnect;
   suggestions?: Suggestions;
@@ -274,6 +278,17 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
+  if (
+    options.gitlabEnabled === false &&
+    (options.gitlab || options.gitlabSignIn || options.suggestions)
+  ) {
+    throw new Error("GitLab services cannot be registered while GitLab is disabled.");
+  }
+  const github = auth.id === "local" ? options.github : undefined;
+  const enabledRepo = (repo: Repo) =>
+    repo.scmProvider === "github"
+      ? !!github
+      : repo.scmProvider !== "gitlab" || options.gitlabEnabled !== false;
   const pingIntervalMs = options.pingIntervalMs ?? 15_000;
   const app = Fastify({
     logger: options.logLevel ? { level: options.logLevel } : false,
@@ -409,7 +424,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const taskGitLab = auth.id === "local" || options.gitlab?.perUser ? options.gitlab : undefined;
 
   async function catalog(userId: string, query: CatalogQuery = {}): Promise<CatalogResponse> {
-    const tlas = await store.listCatalogForUser(userId);
+    const tlas = (await store.listCatalogForUser(userId))
+      .map((tla) => ({ ...tla, repos: tla.repos.filter(enabledRepo) }))
+      .filter((tla) => tla.repos.length);
     let additional: Omit<CatalogResponse, "tlas"> = {};
     if (query.discover === "gitlab" && options.gitlab) {
       additional = taskGitLab
@@ -421,6 +438,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const search = query.search?.toLowerCase();
     return {
+      ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
       tlas: (query.cursor ? [] : tlas)
@@ -441,6 +459,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
               slug: repo.slug,
               description: repo.description,
               aliases: repo.aliases,
+              ...(github && { scmProvider: repo.scmProvider }),
             })),
         }))
         .filter((tla) => !search || tla.repos.length),
@@ -471,7 +490,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         parse(gitlabProjectPathSchema, body.repo.slice("gitlab:".length)),
       );
     } else {
-      repo = resolveRepo(await store.listReposForUser(principal.userId), body.repo, body.tla);
+      repo = resolveRepo(
+        (await store.listReposForUser(principal.userId)).filter(enabledRepo),
+        body.repo,
+        body.tla,
+      );
     }
     if (!repo) {
       throw new HttpError(
@@ -489,6 +512,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     repo: Repo,
     jira?: { comment: string; key: string },
   ) {
+    if (!enabledRepo(repo))
+      throw new HttpError(403, "provider_disabled", "Repository provider is disabled.");
     const ticket = findTicket([body.prompt], options.ticketPattern);
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
@@ -673,6 +698,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         return handleMcpRequest(message, request.body, {
           catalog: (query) => call(() => catalog(principal.userId, query)),
+          ...(github && {
+            githubStatus: () => call(() => github.status()),
+            addGitHubRepo: (slug: string) => call(() => github.add(principal.userId, slug)),
+          }),
           createTask: (input) => call(async () => (await submit(principal, input)).task),
           listTasks: (input) => call(() => listTasks(principal, { ...input, scope: "mine" })),
           getTask: (id) =>
@@ -718,6 +747,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             isAdmin: principal.isAdmin,
             onboardingCompleted: user.onboardingCompleted,
           },
+          ...(options.gitlabEnabled === false && { gitlabAvailable: false }),
           ...(demo && { jiraDemo: true }),
           seesAllTasks: options.tasksVisibleToEveryone ?? false,
           suggestionsAvailable: !!options.suggestions,
@@ -1210,6 +1240,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         await options.sandboxes?.provider.remove?.(id);
         return { ok: true as const };
+      });
+
+      api.get("/github", async (request, reply) => {
+        if (!github) throw new HttpError(404, "not_found", "Not found.");
+        principalOf(request);
+        reply.header("cache-control", "private, no-store");
+        return github.status();
+      });
+      api.put("/github/repos", async (request) => {
+        if (!github) throw new HttpError(404, "not_found", "Not found.");
+        const { slug } = parse(githubRepoRequestSchema, request.body);
+        return github.add(principalOf(request).userId, slug);
       });
 
       api.get("/gitlab", async (request): Promise<GitLabStatusResponse> => {

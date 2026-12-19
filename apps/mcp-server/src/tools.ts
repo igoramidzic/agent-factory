@@ -18,7 +18,7 @@ import {
   type RenderContext,
 } from "@af/client";
 import type { EventDto, InputRequestDto, TaskDetailDto } from "@af/core";
-import { repoSearchSchema } from "@af/core/api-contract";
+import { githubRepoRequestSchema, repoSearchSchema } from "@af/core/api-contract";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
@@ -138,7 +138,73 @@ const taskId = z
 export type IntakeClient = Pick<
   AgentFactoryClient,
   "catalog" | "createTask" | "getTask" | "listTasks"
->;
+> &
+  Partial<Pick<AgentFactoryClient, "githubStatus" | "addGitHubRepo">>;
+
+async function listRepos(client: IntakeClient, args: z.infer<typeof repoSearchSchema>) {
+  const catalog = await client.catalog({ discover: "gitlab", ...args });
+  const lines = catalog.tlas.length ? renderCatalog(catalog, ctx) : [];
+  if (catalog.gitlab?.length) {
+    lines.push("Additional GitLab projects (use gitlab:group/project without tla):");
+    for (const project of catalog.gitlab) {
+      lines.push(project.repo ? "  " + project.repo : `  ${project.slug} — ${project.blocked}`);
+    }
+  }
+  if (catalog.warning) lines.push(catalog.warning);
+  if (catalog.nextCursor) {
+    lines.push(
+      `More GitLab projects: call list_repos with cursor "${catalog.nextCursor}" and the same search and scope.`,
+    );
+  }
+  if (args.cursor || !catalog.githubAvailable || !client.githubStatus) {
+    return ok(lines.join("\n") || "No repositories found.", { ...catalog });
+  }
+  const search = args.search?.toLowerCase();
+
+  // Like the picker, only offer discovery for repositories outside the catalog.
+  // A GitLab repository can have the same owner/name as a GitHub repository.
+  const cloneUrl = /^(https:\/\/github\.com\/|git@github\.com:)/i;
+  const seen = new Set<string>();
+  for (const { repos } of catalog.tlas) {
+    for (const { scmProvider, slug } of repos) {
+      if (scmProvider === "github" || (scmProvider === "git" && cloneUrl.test(slug))) {
+        seen.add(
+          slug
+            .toLowerCase()
+            .replace(cloneUrl, "")
+            .replace(/\.git$/, ""),
+        );
+      }
+    }
+  }
+  const directory = await client.githubStatus().catch(() => null);
+  if (!directory) {
+    const warning = "GitHub discovery unavailable. Check gh auth status on the local machine.";
+    return ok([...lines, "", warning].join("\n"), { ...catalog, warning });
+  }
+  const github = directory.projects
+    .filter(
+      (project) =>
+        !seen.has(project.slug.toLowerCase()) &&
+        (!search || (project.slug + " " + project.description).toLowerCase().includes(search)),
+    )
+    .map(({ slug, archived, defaultBranch, canPush }) => {
+      const blocked = archived
+        ? "Archived"
+        : !defaultBranch
+          ? "No default branch"
+          : !canPush
+            ? "No push access"
+            : null;
+      return blocked ? { slug, blocked } : { slug, repo: "github:" + slug };
+    });
+  lines.push("", "Additional GitHub repositories (use github:owner/repo without tla):");
+  if (!github.length) lines.push("  None");
+  for (const choice of github) {
+    lines.push(choice.blocked ? "  " + choice.slug + " — " + choice.blocked : "  " + choice.repo);
+  }
+  return ok(lines.join("\n").trim(), { ...catalog, github });
+}
 
 /** Hosted connections can start and inspect work. Only the full stdio server can
  * read event logs, relay decisions or control work that has already started. */
@@ -168,6 +234,7 @@ export function createIntakeTools(
           ),
         prompt: z
           .string()
+          .trim()
           .min(1)
           .max(20_000)
           .describe("What to change, in plain language, with enough context for an engineer."),
@@ -177,7 +244,7 @@ export function createIntakeTools(
           .trim()
           .min(1)
           .describe(
-            "User-selected TLA/repo, unique name or alias. For a new GitLab project use the exact gitlab:group/subgroup/project from list_repos without tla. This connects it on submission.",
+            "User-selected TLA/repo, unique name or alias. For a new project use the exact gitlab:group/subgroup/project or github:owner/repo from list_repos without tla. This connects it on submission.",
           ),
         base_branch: z
           .string()
@@ -203,12 +270,23 @@ export function createIntakeTools(
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       async run(args) {
+        let target = { repo: args.repo, ...(args.tla ? { tla: args.tla } : {}) };
+        if (/^github:/i.test(args.repo)) {
+          if (!client.addGitHubRepo) return errorResult("GitHub discovery is unavailable.");
+          const parsed = githubRepoRequestSchema.safeParse({
+            slug: args.repo.slice("github:".length),
+          });
+          if (!parsed.success || args.tla) {
+            return errorResult("Use github:owner/repo without a separate tla.");
+          }
+          // The same call as the picker rechecks permissions and preserves catalog overrides.
+          target = await client.addGitHubRepo(parsed.data.slug);
+        }
         const task = await client.createTask({
           via: "mcp",
           ...(args.request_id && { requestId: args.request_id }),
           prompt: args.prompt,
-          ...(args.tla ? { tla: args.tla } : {}),
-          repo: args.repo,
+          ...target,
           ...(args.base_branch ? { baseBranch: args.base_branch } : {}),
           ...(args.max_review_rounds ? { maxReviewRounds: args.max_review_rounds } : {}),
           ...(args.pr ? { pr: args.pr } : {}),
@@ -287,28 +365,10 @@ export function createIntakeTools(
       name: "list_repos",
       title: "List repositories",
       description:
-        "List saved repositories and discover GitLab projects without connecting them. Use scope all for every visible project. Follow nextCursor until null. Only submit an explicitly selected repository. Blocked projects are informational.",
+        "List saved repositories and discover GitLab and local GitHub projects without connecting them. Use scope all for every visible GitLab project. Follow nextCursor until null. Only submit an explicitly selected repository. Blocked projects are informational.",
       shape: repoSearchSchema.shape,
       annotations: { readOnlyHint: true, openWorldHint: true },
-      async run(args) {
-        const catalog = await client.catalog({ discover: "gitlab", ...args });
-        const lines = catalog.tlas.length ? renderCatalog(catalog, ctx) : [];
-        if (catalog.gitlab?.length) {
-          lines.push("Additional GitLab projects (use gitlab:group/project without tla):");
-          for (const project of catalog.gitlab) {
-            lines.push(
-              project.repo ? "  " + project.repo : `  ${project.slug} — ${project.blocked}`,
-            );
-          }
-        }
-        if (catalog.warning) lines.push(catalog.warning);
-        if (catalog.nextCursor) {
-          lines.push(
-            `More GitLab projects: call list_repos with cursor "${catalog.nextCursor}" and the same search and scope.`,
-          );
-        }
-        return ok(lines.join("\n") || "No repositories found.", { ...catalog });
-      },
+      run: (args) => listRepos(client, args),
     }),
   ];
 }

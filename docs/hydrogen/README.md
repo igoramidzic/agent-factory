@@ -48,6 +48,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [35 · Dispatcher revisions](35-dispatcher-revisions.md)                               | Older dispatchers sharing a queue during service rollouts               |
 | [36 · Task page versions](36-task-page-versions.md)                                   | Web bundle and API versions during a release                            |
 | [37 · External PostgreSQL](37-external-postgres.md)                                   | Image overrides and startup checks that require PostgreSQL binaries     |
+| [38 · Provider workspaces](38-provider-workspaces.md)                                 | Private catalog synchronization and workspace uniqueness                |
 
 ## Report
 

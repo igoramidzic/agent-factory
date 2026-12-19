@@ -16,6 +16,7 @@ import { TasksPage } from "../src/pages/tasks";
 const session = {
   user: { id: "me", displayName: "Pat", email: "pat@example.com", onboardingCompleted: true },
   seesAllTasks: true,
+  gitlabAvailable: true,
   jiraDemo: true,
   client: { startSuggestion: vi.fn(), setSuggestionDismissed: vi.fn() },
 };
@@ -38,6 +39,7 @@ let query: QueryClient;
 const suggestionKey = ["suggestions", "me"];
 beforeEach(() => {
   vi.clearAllMocks();
+  session.gitlabAvailable = true;
   session.seesAllTasks = true;
   session.user.onboardingCompleted = true;
   query = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
@@ -133,6 +135,14 @@ function firstVisit() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("omits GitLab suggestions and stale review links when the connector is disabled", () => {
+  session.gitlabAvailable = false;
+  query.setQueryData(suggestionKey, { suggestions: [feedback] });
+  expect(render("/tasks?mr=team/ledger!42")).not.toMatch(
+    /Suggested from your merge requests|Connect GitLab|Export ledger entries/,
+  );
+});
 
 it("enables the catalog and GitLab projects before the repository picker opens", () => {
   expect(render()).toContain("Choose repository");

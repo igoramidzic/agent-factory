@@ -3,7 +3,8 @@ import { EFFORTS, type Effort } from "@af/core/domain";
 
 export interface SelectedRepo {
   slug: string;
-  /** Absent until a newly selected GitLab project is added to the catalog. */
+  provider?: "github";
+  /** Absent until a newly selected project is added to the catalog. */
   ref?: { tla: string; repo: string } | undefined;
 }
 
@@ -34,11 +35,13 @@ function readRepo(value: unknown): SelectedRepo | null {
   if (!value || typeof value !== "object" || !("slug" in value)) return null;
   const { slug } = value;
   if (typeof slug !== "string" || !slug.trim()) return null;
-  if (!("ref" in value)) return { slug };
+  const provider =
+    "provider" in value && value.provider === "github" ? { provider: "github" as const } : {};
+  if (!("ref" in value)) return { slug, ...provider };
   const { ref } = value;
   if (!ref || typeof ref !== "object" || !("tla" in ref) || !("repo" in ref)) return null;
   if (typeof ref.tla !== "string" || typeof ref.repo !== "string") return null;
-  return { slug, ref: { tla: ref.tla, repo: ref.repo } };
+  return { slug, ...provider, ref: { tla: ref.tla, repo: ref.repo } };
 }
 
 export function readDraft(key: string): Draft {
@@ -77,7 +80,9 @@ export function selectedRef(selection: SelectedRepo, catalog: CatalogResponse) {
     if (ref && tla.key !== ref.tla) continue;
     const match = tla.repos.find(
       (entry) =>
-        (!ref || entry.name === ref.repo) && entry.slug.toLowerCase() === slug.toLowerCase(),
+        (ref || entry.scmProvider !== "github") &&
+        (!ref || entry.name === ref.repo) &&
+        entry.slug.toLowerCase() === slug.toLowerCase(),
     );
     if (match) return { tla: tla.key, repo: match.name };
   }

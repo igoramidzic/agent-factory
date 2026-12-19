@@ -1,3 +1,4 @@
+import { githubProject } from "@af/scm-git";
 import {
   recoveredClarification,
   clarificationPrompts,
@@ -39,6 +40,8 @@ export function repositoryUrl(
       const parts = projectPath(repo.slug, gitlabUrl).split("/");
       if (parts.some((part) => part === "." || part === "..")) return null;
       url.pathname = [url.pathname.replace(/\/+$/, ""), ...parts.map(encodeURIComponent)].join("/");
+    } else if (repo.scmProvider === "github") {
+      url = new URL("https://github.com/" + githubProject(repo.slug));
     } else if (repo.scmProvider === "git" && /^https?:\/\//i.test(repo.slug)) {
       url = new URL(repo.slug);
       url.pathname = url.pathname.replace(/\.git\/?$/, "");

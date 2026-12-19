@@ -126,13 +126,14 @@ const flag = (fallback: boolean) =>
  *   local  One machine: no sign-in, sandboxes
  *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
  *
- * Which SCM a TLA uses (`gitlab` opens merge requests, `git` pushes branches) is the catalog's `scmProvider`, so all can be in use at
- * once under either profile.
+ * The catalog selects git or gitlab per TLA. Local users can also select github.
  */
 export const PROFILES = {
   cloud: {},
   local: {
     AF_AUTH_PROVIDER: "local",
+    AF_GITHUB_ENABLED: "true",
+    AF_GITLAB_ENABLED: "false",
     AF_JIRA_DEMO: "true",
     AF_SANDBOX_PROVIDER: "docker",
     AF_SANDBOX_RUNTIME: "podman",
@@ -196,6 +197,8 @@ export const envSchema = z.object({
    * Who may sign up: AF_SIGNUP and AF_SIGNUP_ALLOW, by GitLab username.
    */
   AF_GITLAB_SIGNIN: flag(false),
+  AF_GITHUB_ENABLED: flag(false),
+  AF_GITLAB_ENABLED: flag(true),
   /**
    * With AF_GITLAB_SIGNIN: the application ID of an OAuth application registered
    * in GitLab (scope api, not confidential, so it has no secret). The sign-in page
@@ -460,6 +463,13 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
   const env = envSchema.parse({ ...PROFILES[profile], ...cleaned });
+  // Host gh credentials are only usable by the single-user local service.
+  if (env.AF_PROFILE !== "local" || env.AF_AUTH_PROVIDER !== "local") env.AF_GITHUB_ENABLED = false;
+  if (!env.AF_GITLAB_ENABLED) {
+    env.AF_GITLAB_SIGNIN = false;
+    delete env.AF_GITLAB_OAUTH_CLIENT_ID;
+    delete env.GITLAB_TOKEN;
+  }
   const models = env.AF_AVAILABLE_MODELS;
   if (env.AF_DEFAULT_MODEL && !models.includes(env.AF_DEFAULT_MODEL)) {
     throw new Error("AF_DEFAULT_MODEL must be listed in AF_AVAILABLE_MODELS.");

@@ -429,6 +429,8 @@ export interface AccountStore {
     name: string;
     /** Compute changes against the locked workspace to preserve concurrent selections. */
     repos: WorkspaceRepo[] | ((current: WorkspaceRepo[]) => WorkspaceRepo[]);
+    /** Keep other repositories when adding a single project. */
+    append?: boolean;
   }): Promise<void>;
   /** Active repos in the person's own workspace. */
   countWorkspaceRepos(userId: string): Promise<number>;

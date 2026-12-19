@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useNavigate } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelPicker } from "@/components/model-picker";
-import { RepositorySearch } from "@/components/repository-search";
+import { groupRepos, RepoPicker } from "@/components/repo-picker";
 import { useDraft } from "@/hooks/use-draft";
+import { useRecentTasks } from "@/hooks/use-tasks";
+import { gitlabUnavailable, useGitLab } from "@/hooks/use-gitlab";
 import { prepareTask, selectedRef, type SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { currentChoice, type Effort } from "@/lib/models";
@@ -84,10 +86,12 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const { client } = useSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const [missingRepo, setMissingRepo] = useState(false);
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, repo, setRepo, clear } = draft;
   const submission = prepareTask(draft);
+  const [typed, setTyped] = useState("");
   // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
   useEffect(() => {
     const input = textarea.current;
@@ -96,16 +100,46 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     const end = input.value.length;
     input.setSelectionRange(end, end);
   }, [guided]);
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(typed.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: () => client.catalog(),
     staleTime: 60_000,
+  });
+  const github = useQuery({
+    queryKey: ["github"],
+    queryFn: () => client.githubStatus(),
+    enabled: open && catalog.data?.githubAvailable === true,
+    staleTime: 60000,
+    retry: false,
   });
   const models = catalog.data?.taskModels;
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
   // Only the slider offers thinking levels; otherwise the deployment default applies.
   const effort = models && models.available.length > 2 ? choice?.effort : undefined;
+  const recent = useRecentTasks();
+  const gitlab = useGitLab(search);
+  const searching = search !== typed.trim() || gitlab.isPlaceholderData;
+  const problem = catalog.error ?? (gitlabUnavailable(gitlab.error) ? null : gitlab.error);
+
+  const groups = useMemo(
+    () =>
+      groupRepos({
+        tasks: recent ?? [],
+        catalog: catalog.data,
+        github: github.data,
+        gitlab: searching ? undefined : gitlab.data,
+        search: typed,
+      }),
+    [recent, catalog.data, github.data, gitlab.data, searching, typed],
+  );
+
   const create = useMutation({
     mutationFn: async ({
       prompt,
@@ -118,6 +152,15 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       model: string | undefined;
       effort: Effort | undefined;
     }) => {
+      if (!repo.ref && repo.provider === "github") {
+        const ref = await client.addGitHubRepo(repo.slug);
+        return client.createTask({
+          prompt,
+          ...ref,
+          ...(model && { model }),
+          ...(effort && { effort }),
+        });
+      }
       if (!repo.ref) await client.setGitLabRepo(repo.slug, true);
       const current = await client.catalog();
       if (model && !current.taskModels?.available.includes(model)) {
@@ -167,19 +210,30 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             models ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]" : "contents"
           }
         >
-          <RepositorySearch
-            catalog={catalog.data}
-            catalogError={catalog.error}
-            loading={catalog.isPending}
+          <RepoPicker
+            open={open}
+            onOpenChange={setOpen}
             disabled={create.isPending}
             invalid={missingRepo}
             value={repo}
             onChange={(choice) => {
               setMissingRepo(false);
-              setRepo({ slug: choice.slug, ref: choice.ref });
+              setRepo({ slug: choice.slug, ref: choice.ref, provider: choice.provider });
               create.reset();
               textarea.current?.focus();
             }}
+            groups={groups}
+            search={typed}
+            onSearch={setTyped}
+            githubAccount={github.data?.login}
+            loading={github.isFetching || searching || gitlab.isFetching || catalog.isPending}
+            problem={
+              problem
+                ? errorMessage(problem)
+                : github.error
+                  ? errorMessage(github.error)
+                  : (gitlab.data?.problem ?? null)
+            }
           />
           {repo && (
             <Button

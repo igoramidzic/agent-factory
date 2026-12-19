@@ -23,7 +23,7 @@ A service where engineers hand coding tasks to background agents. The requester 
                 v          v           v          v
             +--------------------------------------------+
             | Ports                                      |
-            |  SCM      -> GitLab, or plain git          |
+            |  SCM      -> GitLab, GitHub or plain git   |
             |  Model    -> AI SDK (Google, Claude)       |
             |  Sandbox  -> OCI containers (Docker/Podman)|
             |  Auth     -> per-user API tokens           |
@@ -35,15 +35,15 @@ A service where engineers hand coding tasks to background agents. The requester 
 
 The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of defaults; every setting can still be set on its own.
 
-|                | `AF_PROFILE=cloud` (the default, and what is deployed)               | `AF_PROFILE=local`                                   |
-| -------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
-| The agent      | [Embedded Pi](docs/pi-sdk.md) in the worker                          | [Embedded Pi](docs/pi-sdk.md) in the worker          |
-| Sandboxes      | Docker containers                                                    | Podman (or Docker) containers on this machine        |
-| Sign-in        | API tokens, GitLab or OIDC sign-in                                   | None: the API listens on this machine only           |
-| Source control | GitLab: opens merge requests                                         | Plain git with your own credentials: pushes a branch |
-| Start it       | [Local setup](#local-setup) below, or [Cloud Run](docs/cloud-run.md) | `pnpm dev`: see [docs/local.md](docs/local.md)       |
+|                | `AF_PROFILE=cloud` (the default, and what is deployed)               | `AF_PROFILE=local`                             |
+| -------------- | -------------------------------------------------------------------- | ---------------------------------------------- |
+| The agent      | [Embedded Pi](docs/pi-sdk.md) in the worker                          | [Embedded Pi](docs/pi-sdk.md) in the worker    |
+| Sandboxes      | Docker containers                                                    | Podman (or Docker) containers on this machine  |
+| Sign-in        | API tokens, GitLab or OIDC sign-in                                   | None: the API listens on this machine only     |
+| Source control | GitLab: opens merge requests                                         | GitHub CLI pull requests or plain git branches |
+| Start it       | [Local setup](#local-setup) below, or [Cloud Run](docs/cloud-run.md) | `pnpm dev`: see [docs/local.md](docs/local.md) |
 
-The cloud profile applies when `AF_PROFILE` is unset. Source control is chosen per TLA in the catalog (`scmProvider: gitlab` or `git`), so one factory can do both at once.
+The cloud profile applies when `AF_PROFILE` is unset. Cloud enables GitLab and excludes the local GitHub CLI. Local mode enables [GitHub pull requests](docs/local.md#source-control-github) and disables GitLab by default. Choose an enabled provider per team with `scmProvider`. Plain git is always available.
 
 Task state lives in PostgreSQL and nowhere else. A client can disconnect at any point, reconnect from another machine, and see every task, its status and its full history.
 
@@ -62,7 +62,7 @@ On GitLab, people can sign in with GitLab itself and need no access token: see `
 | `packages/core`            | Domain model, ports, API contract, config layer, Pi adapter and sandbox tools, repo resolution, review protocol, pipeline.                        |
 | `packages/db`              | PostgreSQL store, migrations, catalog sync, LISTEN/NOTIFY.                                                                                        |
 | `packages/client`          | Typed client for the public API, shared by the CLI and the MCP server.                                                                            |
-| `packages/scm-git`         | SCM port on plain git: host credentials, bundles for the sandbox, pushes a branch and opens nothing.                                              |
+| `packages/scm-git`         | Plain git pushes branches. The local GitHub adapter adds pull requests using the GitHub CLI.                                                      |
 | `packages/scm-gitlab`      | SCM port on GitLab: git for the code, the API for merge requests, one access token. Also what the token can reach.                                |
 | `packages/sandbox-docker`  | Sandbox port on OCI containers through the `docker` or `podman` CLI.                                                                              |
 | `packages/sandbox-process` | Sandbox port without a container runtime: directories and child processes in the worker's own container ([docs/cloud-run.md](docs/cloud-run.md)). |
@@ -298,7 +298,8 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_SANDBOX_NETWORK`, `AF_SANDBOX_MEMORY`, `AF_SANDBOX_CPUS`              | `bridge`, `3g`, `2`                             | Sandbox limits. The network setting is for containers only.                                                                                                      |
 | `AF_WORKER_MODE`, `AF_RUNNER`, `AF_RUNNER_CLOUD_RUN_JOB`, `AF_RUNNER_MAX` | `run`, `cloud-run-job`, none, `4`               | Where tasks run: in this worker, or on runners with a configurable idle window. See [docs/runners.md](docs/runners.md).                                          |
 | `AF_RUNNER_IDLE_SECONDS`, `AF_RUNNER_MAX_WARM`                            | `300`, `2`                                      | Idle window on process runners and limit on idle runners in the dispatcher. Set the window to zero to disable reuse.                                             |
-| `AF_RUNNER_API`, `AF_STORE_URL`, `AF_RUNNER_TOKEN`                        | `false`, none, none                             | Runners that ask the service instead of a database. See [docs/runners.md](docs/runners.md#runner-storage).                                            |
+| `AF_GITLAB_ENABLED`, `AF_GITHUB_ENABLED`                                  | Cloud: true, false. Local: false, true          | Enable discovery and execution on each provider. GitHub requires both local profile and local authentication.                                                    |
+| `AF_RUNNER_API`, `AF_STORE_URL`, `AF_RUNNER_TOKEN`                        | `false`, none, none                             | Runners that ask the service instead of a database. See [docs/runners.md](docs/runners.md#runner-storage).                                                       |
 | `AF_TASKS_VISIBLE_TO`                                                     | `requester`                                     | `everyone`: all signed-in people can look at all tasks. Only a task's requester can change it.                                                                   |
 | `AF_WORKER_CONCURRENCY`                                                   | `2`                                             | Tasks one worker runs at once.                                                                                                                                   |
 | `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`                       | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                                                                    |
@@ -408,7 +409,7 @@ The pipeline calls one [agent contract](packages/core/src/agent/loop.ts). All Pi
 
 ### Add an SCM adapter
 
-GitLab and plain git are there; `packages/scm-gitlab` is the smallest to read. For another host:
+See `packages/scm-git/src/github.ts` for an adapter that adds pull requests to plain git. For another host:
 
 1. Create a package, as `packages/scm-gitlab` is, and implement `ScmProvider` from `packages/core/src/ports/scm.ts`: `getRepo`, `getBranchHead`, `getCloneAccess`, `publishBranch` (create a commit on a new branch from a list of file changes), `openPullRequest`, `requestReviewers`, and the `canWrite` flag.
 2. Register it in `createScmRegistry` in `apps/worker/src/providers.ts` by adding an entry to the factories map. Add its settings to the env schema in `packages/core/src/config.ts`.

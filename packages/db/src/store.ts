@@ -1562,7 +1562,7 @@ export class PgStore
       const { rows } = await db.query<{ id: string }>(
         `INSERT INTO tlas (key, name, description, settings, active, owner_user_id)
          VALUES ($1, $2, 'Repositories you connected', $3, true, $4)
-         ON CONFLICT (owner_user_id) WHERE owner_user_id IS NOT NULL DO UPDATE
+         ON CONFLICT (owner_user_id, (settings->>'scmProvider')) WHERE owner_user_id IS NOT NULL DO UPDATE
            SET key = EXCLUDED.key, name = EXCLUDED.name, settings = EXCLUDED.settings,
                active = true
          RETURNING id`,
@@ -1603,11 +1603,12 @@ export class PgStore
           [tlaId, repo.name, repo.slug, input.provider, repo.description, repo.defaultBranch],
         );
       }
-      await db.query(
-        `UPDATE repos SET active = false
+      if (!input.append)
+        await db.query(
+          `UPDATE repos SET active = false
          WHERE tla_id = $1 AND active AND lower(slug) <> ALL($2::text[])`,
-        [tlaId, repos.map((repo) => repo.slug.toLowerCase())],
-      );
+          [tlaId, repos.map((repo) => repo.slug.toLowerCase())],
+        );
       await db.query(
         "UPDATE scm_accounts SET repos_synced_at = now() WHERE user_id = $1 AND provider = $2",
         [input.userId, input.provider],

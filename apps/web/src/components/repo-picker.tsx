@@ -1,4 +1,9 @@
-import type { CatalogResponse, GitLabStatusResponse, TaskDto } from "@af/core/api-contract";
+import type {
+  CatalogResponse,
+  GitHubStatusResponse,
+  GitLabStatusResponse,
+  TaskDto,
+} from "@af/core/api-contract";
 import { CheckIcon, ChevronDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
@@ -26,6 +31,14 @@ export interface RepoGroup {
   choices: RepoChoice[];
 }
 
+const githubKey = (slug: string) =>
+  "github:" +
+  slug
+    .toLowerCase()
+    .replace(/^(https:\/\/github\.com\/|git@github\.com:)/, "")
+    .replace(/\.git$/, "");
+const selectedKey = (value: SelectedRepo | null) =>
+  value?.provider === "github" ? githubKey(value.slug) : value?.slug.toLowerCase();
 const matches = (choice: RepoChoice, search: string) =>
   search === "" ||
   `${choice.slug} ${choice.ref?.tla ?? ""}/${choice.ref?.repo ?? ""} ${choice.description}`
@@ -40,10 +53,12 @@ export function groupRepos({
   tasks,
   catalog,
   gitlab,
+  github,
   search,
 }: {
   tasks: TaskDto[];
   catalog: CatalogResponse | undefined;
+  github?: GitHubStatusResponse;
   gitlab: GitLabStatusResponse | undefined;
   search: string;
 }): RepoGroup[] {
@@ -54,8 +69,13 @@ export function groupRepos({
 
   for (const tla of catalog?.tlas ?? []) {
     for (const repo of tla.repos) {
+      const isGithub =
+        repo.scmProvider === "github" ||
+        (repo.scmProvider === "git" &&
+          /^(https:\/\/github\.com\/|git@github\.com:)/i.test(repo.slug));
       const choice: RepoChoice = {
-        key: repo.slug.toLowerCase(),
+        key: isGithub ? githubKey(repo.slug) : repo.slug.toLowerCase(),
+        ...(isGithub && { provider: "github" as const }),
         slug: repo.slug,
         description: repo.description,
         ref: { tla: tla.key, repo: repo.name },
@@ -112,9 +132,31 @@ export function groupRepos({
     yours.push(choice);
   }
 
+  const discovered: RepoChoice[] = [];
+  for (const project of github?.projects ?? []) {
+    const key = githubKey(project.slug);
+    if (bySlug.has(key)) continue;
+    const choice: RepoChoice = {
+      key,
+      slug: project.slug,
+      description: project.description,
+      provider: "github",
+    };
+    if (!matches(choice, needle)) continue;
+    const blocked = project.archived
+      ? "Archived"
+      : !project.defaultBranch
+        ? "No default branch"
+        : !project.canPush
+          ? "No push access"
+          : undefined;
+    if (blocked) others.push({ ...choice, blocked });
+    else discovered.push(choice);
+  }
   return [
     { heading: "Recently used", choices: recent },
     { heading: "You can work on", choices: yours },
+    { heading: "GitHub", choices: discovered },
     { heading: "No access to push", choices: others },
   ].filter((group) => group.choices.length > 0);
 }
@@ -132,6 +174,7 @@ export function RepoPicker({
   onSearch,
   loading,
   problem,
+  githubAccount,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -143,6 +186,7 @@ export function RepoPicker({
   search: string;
   onSearch: (search: string) => void;
   loading: boolean;
+  githubAccount?: string;
   problem: string | null;
 }) {
   const picked = useRef(false);
@@ -204,6 +248,12 @@ export function RepoPicker({
             if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
           }}
         />
+        {githubAccount && (
+          <div className="flex items-center gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />{" "}
+            <span className="truncate">GitHub · @{githubAccount}</span>
+          </div>
+        )}
         <div className="max-h-72 overflow-y-auto">
           {!groups.length && (
             <div role="status" className="py-6 text-center text-xs">
@@ -228,7 +278,7 @@ export function RepoPicker({
                   type="button"
                   variant="ghost"
                   className="h-auto w-full justify-start px-2 py-2 text-left font-normal focus-visible:bg-muted focus-visible:ring-inset"
-                  aria-pressed={value?.slug.toLowerCase() === choice.key}
+                  aria-pressed={selectedKey(value) === choice.key}
                   disabled={choice.blocked !== undefined}
                   onClick={() => {
                     picked.current = true;
@@ -237,12 +287,13 @@ export function RepoPicker({
                     onSearch("");
                   }}
                 >
-                  <CheckIcon
-                    className={cn(value?.slug.toLowerCase() !== choice.key && "invisible")}
-                  />
+                  <CheckIcon className={cn(selectedKey(value) !== choice.key && "invisible")} />
                   <span className="grid min-w-0 gap-0.5">
                     <span className="wrap-anywhere whitespace-normal font-mono" title={choice.slug}>
                       {label(choice.slug)}
+                      {choice.provider === "github" && group.heading !== "GitHub" && (
+                        <span className="ml-2 font-sans text-xs text-muted-foreground">GitHub</span>
+                      )}
                     </span>
                     {(choice.blocked ?? choice.description) && (
                       <span className="truncate text-[0.6875rem] text-muted-foreground">

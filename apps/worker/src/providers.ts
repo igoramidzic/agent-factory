@@ -18,13 +18,14 @@ import {
 } from "@af/core";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createProcessSandboxProvider } from "@af/sandbox-process";
-import { createGitScm } from "@af/scm-git";
+import { createGitScm, createGitHubScm } from "@af/scm-git";
 import { createGitLabScm } from "@af/scm-gitlab";
 
 /**
  * SCM providers are created on first use, so a TLA on plain git does not need
  * GitLab credentials, and one catalog can have TLAs on both.
  *
+ *   github  local GitHub CLI account for git and pull requests
  *   gitlab  git for the code and the GitLab API for merge requests, one token
  *   git     plain git with this machine's own credentials: pushes a branch
  */
@@ -49,7 +50,19 @@ export function createScmRegistry(env: Env, overrides: ScmOverrides = {}): ScmRe
           .map((option) => option.trim())
           .filter(Boolean),
       }),
+    github: () => {
+      if (env.AF_PROFILE !== "local" || env.AF_AUTH_PROVIDER !== "local") {
+        throw new Error("GitHub CLI access requires the local profile and local authentication.");
+      }
+      if (!env.AF_GITHUB_ENABLED) throw new Error("GitHub is disabled.");
+      return createGitHubScm({
+        dataDir: resolveDataDir(env),
+        mode: env.AF_SCM_GIT_MODE,
+        author: { name: env.AF_SCM_GIT_AUTHOR_NAME, email: env.AF_SCM_GIT_AUTHOR_EMAIL },
+      });
+    },
     gitlab: () => {
+      if (!env.AF_GITLAB_ENABLED) throw new Error("GitLab is disabled.");
       if (!gitlabToken) {
         throw new Error(
           overrides.gitlabMissing ??
@@ -93,7 +106,7 @@ export function createSandboxProvider(
   const files = parseFileList(env.AF_SANDBOX_FILES, projectRoot());
   // Reject common credential mounts. Trusted operators still control file contents.
   const credentials =
-    /(?:^|[/\\])(?:application_default_credentials\.json|\.gcloud|\.config[/\\]gcloud|\.gemini|\.pi|\.aws|\.ssh|\.netrc)(?:[/\\]|$)/i;
+    /(?:^|[/\\])(?:\.config[/\\]gh|application_default_credentials\.json|\.gcloud|\.config[/\\]gcloud|\.gemini|\.pi|\.aws|\.ssh|\.netrc)(?:[/\\]|$)/i;
   if (
     files.some(
       (f) =>
@@ -120,6 +133,8 @@ export function createSandboxProvider(
     "ANTHROPIC_API_KEY",
     "AF_RUNNER_TOKEN",
     "GITLAB_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
     "AF_SECRET_KEY",
     "DATABASE_URL",
     "AF_BOOTSTRAP_TOKEN",

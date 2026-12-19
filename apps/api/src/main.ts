@@ -1,3 +1,4 @@
+import { createGitHubConnect } from "./github";
 import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { userInfo } from "node:os";
@@ -140,7 +141,7 @@ const factoryDirectory = env.GITLAB_TOKEN
   ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
   : null;
 const gitlab =
-  local || oidcSignIn || gitlabSignIn
+  env.AF_GITLAB_ENABLED && (local || oidcSignIn || gitlabSignIn)
     ? createGitLabConnect({
         url: env.AF_SCM_GITLAB_URL,
         directory: gitlabSignIn
@@ -194,6 +195,8 @@ const app = await buildApp({
       runtime: env.AF_SANDBOX_RUNTIME,
     },
   }),
+  gitlabEnabled: env.AF_GITLAB_ENABLED,
+  ...(env.AF_GITHUB_ENABLED && { github: createGitHubConnect(store) }),
   ...(gitlab && { gitlab }),
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),

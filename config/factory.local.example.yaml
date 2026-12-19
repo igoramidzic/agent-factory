@@ -6,7 +6,10 @@ version: 1
 
 defaults:
   # git: fetch and push with this machine's own git credentials; tasks end with a branch.
-  # gitlab: the same, plus merge requests, with GITLAB_TOKEN from .env. Slugs are
+  # github: the picker discovers repositories through the local gh login.
+  #         For catalog entries with automatic pull requests, use owner/repo or
+  #         https://github.com/owner/repo.git as the slug.
+  # gitlab: the same, plus merge requests, with AF_GITLAB_ENABLED=true and GITLAB_TOKEN. Slugs are
   #         then project paths (my-group/payments-api) or clone URLs.
   # Also settable per TLA.
   scmProvider: git
