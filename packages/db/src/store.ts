@@ -965,26 +965,26 @@ export class PgStore
         );
         if (active.rows[0]!.full) return null;
       }
-      const { rows } = await db.query<TaskRow>(
+      const { rows } = await db.query<TaskRow & { queue_ms: number }>(
         `UPDATE tasks SET status = 'running', locked_by = $1,
                           warm_worker = CASE WHEN $3 THEN $1 ELSE NULL END,
                           warm_runner_id = NULL, warm_extensions = 0,
                           warm_until = NULL, warm_expires_at = NULL, warm_granted = false,
                           lease_expires_at = now() + $2::double precision * interval '1 millisecond',
                           started_at = COALESCE(started_at, now()), updated_at = now()
-         WHERE id = (
+         FROM (
            -- NO KEY UPDATE, not UPDATE: a row being written that refers to the task
            -- (an event, a runner's record) holds a KEY SHARE lock on it, which
            -- FOR UPDATE would count as taken and skip. A runner started for that
            -- very task would then take another or find the queue empty and leave.
-           SELECT id FROM tasks
+           SELECT id AS candidate, queued_at AS submitted FROM tasks
            WHERE status = 'queued' AND NOT cancel_requested AND ${conversationLimit === undefined ? BOX : SERVICE}
              AND (warm_until IS NULL OR warm_until <= now())
            ORDER BY ${conversationLimit === undefined ? "created_at" : "queued_at"}, id
            FOR NO KEY UPDATE SKIP LOCKED
            LIMIT 1
-         )
-         RETURNING *`,
+         ) pending WHERE tasks.id = pending.candidate
+         RETURNING tasks.*, greatest(0, extract(epoch from now()-pending.submitted)*1000)::float8 AS queue_ms`,
         [workerId, leaseMs, warm],
       );
       const task = rows[0];
@@ -995,7 +995,10 @@ export class PgStore
           messageId: "answer-" + parseState(task.state).turn,
         }),
       });
-      return mapTask(task);
+      return {
+        ...mapTask(task),
+        ...(conversationLimit !== undefined && { queueMs: Math.round(task.queue_ms) }),
+      };
     });
   }
 

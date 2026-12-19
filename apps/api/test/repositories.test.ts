@@ -51,10 +51,10 @@ it("keeps disabled providers silent and routes only local GitHub to the CLI", as
   });
   expect(githubOpen).not.toHaveBeenCalled();
   expect((await open(local)).revision.provider).toBe("github");
-  expect(githubOpen).toHaveBeenCalledWith(repo.slug, "main", signal);
+  expect(githubOpen).toHaveBeenCalledWith(repo.slug, "main", signal, expect.any(Function));
   const access = conversationRepositories({ getAccessibleRepo }, local)(task, signal);
   await access.resolve("release/next");
-  expect(githubOpen).toHaveBeenCalledWith(repo.slug, "release/next", signal);
+  expect(githubOpen).toHaveBeenCalledWith(repo.slug, "release/next", signal, expect.any(Function));
   expect(gitlabOpen).not.toHaveBeenCalled();
 });
 
@@ -130,8 +130,71 @@ it("keeps shared deployments scoped to their selected catalog entry and bounds c
     repo.slug,
     "main",
     signal,
+    expect.any(Function),
   );
   for (let i = 0; i < 129; i++) await reader.blob(String(i));
   await reader.blob("0");
   expect(blob).toHaveBeenCalledTimes(130);
+});
+
+it("bounds concurrent provider operations, accounts for each request and cancels queued reads", async () => {
+  const env = loadEnv({ GITLAB_TOKEN: "shared" });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const get = vi.fn<typeof fetch>(async (url) => {
+    if (typeof url === "string" && url.includes("/branches/"))
+      return Response.json({ commit: { id: sha } });
+    await hold;
+    return new Response("ok");
+  });
+  vi.stubGlobal("fetch", get);
+  const controller = new AbortController();
+  const service = conversationRepositories({ getAccessibleRepo: async () => repo }, env);
+  const reader = service(task, controller.signal);
+  const opened = await reader.open();
+  const keys = Array.from({ length: 6 }, (_, n) => String(n).repeat(40));
+  const pending = Promise.allSettled(keys.map((k) => opened.blob(k)));
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(5));
+  controller.abort();
+  release();
+  const results = await pending;
+  expect(results.slice(4).every((r) => r.status === "rejected")).toBe(true);
+  expect(get).toHaveBeenCalledTimes(5);
+  const other = service({ ...task, requesterId: "another" }, signal);
+  const fresh = await other.open();
+  await fresh.blob(keys[0]!);
+  await fresh.blob(keys[0]!);
+  expect(other.metrics).toMatchObject({ cacheMisses: 1, cacheHits: 1 });
+  for (let i = 0; i < 98; i++) await fresh.blob((i + 1).toString(16).padStart(40, "0"));
+  await expect(fresh.blob(id)).rejects.toMatchObject({ code: "limit" });
+  expect(other.metrics?.providerMs).toHaveLength(100);
+  expect(get).toHaveBeenCalledTimes(105);
+});
+
+it("partitions identical object IDs by repository and team for the same requester", async () => {
+  const env = loadEnv({ GITLAB_TOKEN: "shared" });
+  let selected = repo;
+  const blob = vi.fn(async () => Buffer.from(selected.slug));
+  vi.spyOn(gitlab, "openGitLabRepository").mockResolvedValue({
+    revision: { provider: "gitlab", sha, ref: "main" },
+    tree: async () => ({ entries: [], truncated: false }),
+    blob,
+  });
+  const service = conversationRepositories({ getAccessibleRepo: async () => selected }, env);
+  for (const next of [
+    repo,
+    { ...repo, id: "other", slug: "org/new" },
+    { ...repo, tlaId: "other-team" },
+  ]) {
+    selected = next;
+    const access = service({ ...task, repoId: next.id, tlaId: next.tlaId }, signal);
+    const opened = await access.open();
+    await access.authorize();
+    expect((await opened.blob(id)).toString()).toBe(next.slug);
+    await opened.blob(id);
+    expect(access.metrics).toMatchObject({ cacheMisses: 1, cacheHits: 1 });
+  }
+  expect(blob).toHaveBeenCalledTimes(3);
 });

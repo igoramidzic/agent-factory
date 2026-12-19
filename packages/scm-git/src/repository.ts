@@ -4,6 +4,8 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
+  directRead,
+  type ProviderRequest,
   commitShaSchema,
   MAX_FILE_BYTES,
   MAX_TREE_ENTRIES,
@@ -22,6 +24,7 @@ export async function openGitRepository(
   location: string,
   requested: string | undefined,
   signal: AbortSignal,
+  request: ProviderRequest = directRead,
 ): Promise<RepositorySnapshot> {
   const root = location.startsWith("file://") ? fileURLToPath(location) : location;
   if (!isAbsolute(root)) throw new RepositoryError("unsupported");
@@ -31,10 +34,8 @@ export async function openGitRepository(
     () => root,
   );
   const git = async (args: string[], maxBuffer = 4096) => {
-    const { stdout } = await run(
-      "git",
-      ["--no-pager", "--no-replace-objects", "--git-dir=" + dir, ...args],
-      {
+    const { stdout } = await request(() =>
+      run("git", ["--no-pager", "--no-replace-objects", "--git-dir=" + dir, ...args], {
         signal,
         timeout: 10000,
         maxBuffer,
@@ -47,7 +48,7 @@ export async function openGitRepository(
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_OPTIONAL_LOCKS: "0",
         },
-      },
+      }),
     );
     return stdout;
   };
@@ -106,9 +107,11 @@ export async function openGitHubRepository(
   slug: string,
   requested: string | undefined,
   signal: AbortSignal,
+  request: ProviderRequest = directRead,
 ): Promise<RepositorySnapshot> {
   const base = "repos/" + githubProject(slug);
-  const read = async <T>(path: string) => (await githubRead(base + path, signal)) as T;
+  const read = async <T>(path: string) =>
+    (await request(() => githubRead(base + path, signal))) as T;
   const ref = repositoryRefSchema.parse(
     requested ?? (await read<{ default_branch: string }>("")).default_branch,
   );

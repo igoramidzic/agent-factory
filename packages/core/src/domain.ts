@@ -145,6 +145,7 @@ export interface Task {
   warmExtensions?: number;
   attempts: number;
   createdAt: Date;
+  queueMs?: number;
   updatedAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;

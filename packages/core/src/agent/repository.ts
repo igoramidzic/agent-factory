@@ -1,16 +1,16 @@
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import type { FileCitation, RepositoryTool, RepositoryToolActivity } from "../api-contract";
-import { commitShaSchema, repositoryRevisionSchema, repositoryRefSchema } from "../api-contract";
+import { repositoryRevisionSchema, repositoryRefSchema } from "../api-contract";
 import {
   MAX_FILE_BYTES,
-  MAX_TREE_ENTRIES,
   readErrors,
   RepositoryError,
   type RepositorySnapshot,
-  type RepositoryTree,
 } from "../ports/repository";
 import type { AgentTool, ConversationOptions, ToolOutput } from "./loop";
+
+import { repositoryIndex, parent, priority, regular, type Entry } from "./repository-index";
 
 const pathInput = z.string().max(480);
 const directory = z.strictObject({
@@ -22,9 +22,6 @@ const range = z.strictObject({
   startLine: z.number().int().positive().nullable().default(null),
   endLine: z.number().int().positive().nullable().default(null),
 });
-type Entry = RepositoryTree["entries"][number];
-const regular = (entry: Entry) => entry.mode === "100644" || entry.mode === "100755";
-const parent = (path: string) => path.split("/").slice(0, -1).join("/");
 // Defense in depth for accidentally committed credentials. Service credentials
 // stay inside provider adapters. Never attempt to summarize blocked files.
 const sensitive =
@@ -61,10 +58,13 @@ function decode(bytes: Uint8Array) {
 /** One turn, one snapshot. Nothing from the provider is ever executable. */
 export async function repositoryTools(input: ConversationOptions, firstRead: () => void) {
   const { repository, signal } = input;
+  const metrics = repository?.metrics;
+
   const tools: AgentTool[] = [];
   const evidence: FileCitation[] = [];
   let calls = 0;
-  let reads = 0;
+  let discoveryLeft = 16000;
+  let discoveries = 0;
   let remaining = 64000;
   let snapshot: RepositorySnapshot | undefined;
   let reportError: Error | undefined;
@@ -79,26 +79,42 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   async function activity(
     tool: RepositoryTool,
     summary: string,
-    work: () => Promise<string>,
+    work: (ranges: FileCitation[]) => Promise<string>,
   ): Promise<ToolOutput> {
     signal.throwIfAborted();
-    if (++calls > 26) return { content: readErrors.limit, isError: true };
+    if (metrics) metrics.toolCalls++;
+    if (++calls > 26) {
+      if (metrics) metrics.limited = true;
+      return { content: readErrors.limit, isError: true };
+    }
     const started = Date.now();
     const base = { tool, summary, toolCallId: "read-" + calls };
     await report({ ...base, phase: "started" });
-    const evidenceStart = evidence.length;
+    const ranges: FileCitation[] = [];
     let content: string;
     let error: string | undefined;
     try {
       signal.throwIfAborted();
-      if (remaining < 14000) throw new RepositoryError("limit");
+      const broad = tool === "search_code" || tool === "search_files" || tool === "list_files";
+      if (broad && (++discoveries > 12 || discoveryLeft < 256))
+        throw new RepositoryError("discovery");
+      if (remaining < 256) throw new RepositoryError("limit");
       if (snapshot) await repository!.authorize();
-      content = await work();
+      content = await work(ranges);
+      if (broad) {
+        if (content.length > discoveryLeft) throw new RepositoryError("discovery");
+        discoveryLeft -= content.length;
+      }
+      if (content.length > remaining) throw new RepositoryError("limit");
+      evidence.push(...ranges);
       remaining -= content.length;
+      if (metrics) metrics.resultBytes += Buffer.byteLength(content);
     } catch (cause) {
       signal.throwIfAborted();
-      evidence.length = evidenceStart;
+
       error = cause instanceof RepositoryError ? readErrors[cause.code] : readErrors.unavailable;
+      if (metrics && (error === readErrors.limit || error === readErrors.discovery))
+        metrics.limited = true;
       content = error;
     }
     signal.throwIfAborted();
@@ -124,35 +140,27 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   if (!revision) return { tools, evidence, context: resolved?.content, revision };
   await input.onRevision?.(revision);
 
-  function budget() {
-    signal.throwIfAborted();
-    if (++reads > 100) throw new RepositoryError("limit");
+  const index = repositoryIndex(snapshot!, repository!, signal, firstRead, safePath, decode);
+  const { tree, lines, find } = index;
+  async function discover(folder: string) {
+    try {
+      return await tree(folder, true);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof RepositoryError) throw error;
+      // Oversized recursive responses can exceed the transport buffer.
+      // Show the shallow level as partial, keeping the same commit.
+      return { ...(await tree(folder)), truncated: true };
+    }
   }
-  async function tree(path: string, recursive = false) {
-    budget();
-    const result = await snapshot!.tree(path, recursive);
-    firstRead();
-    const entries = result.entries
-      .slice(0, MAX_TREE_ENTRIES)
-      .filter(
-        (e) =>
-          (regular(e) || e.mode === "040000") &&
-          safePath(e.path) &&
-          (recursive ? !path || e.path.startsWith(path + "/") : parent(e.path) === path) &&
-          commitShaSchema.safeParse(e.id).success,
-      );
-    return { entries, truncated: result.truncated || entries.length < result.entries.length };
-  }
-  async function lines(entry: Entry) {
-    if (!regular(entry)) throw new RepositoryError("blocked");
-    if (entry.size !== undefined && entry.size > MAX_FILE_BYTES) throw new RepositoryError("size");
-    budget();
-    const text = decode(await snapshot!.blob(entry.id));
-    const rows = text.split("\n");
-    if (rows.at(-1) === "") rows.pop();
-    return rows;
-  }
-  function excerpt(path: string, rows: string[], start: number, end: number, max: number) {
+  function excerpt(
+    ranges: FileCitation[],
+    path: string,
+    rows: string[],
+    start: number,
+    end: number,
+    max: number,
+  ) {
     if (end < start || start > rows.length) throw new RepositoryError("range");
     let text = path + "\n";
     let next = start;
@@ -162,37 +170,146 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       text += line;
     }
     if (next === start) throw new RepositoryError("size");
-    evidence.push({ path, startLine: start, endLine: next - 1, sha: revision!.sha });
+    ranges.push({ path, startLine: start, endLine: next - 1, sha: revision!.sha });
     return text + (next <= Math.min(end, rows.length) ? partial : "");
   }
-  async function instructions(path: string) {
+  async function instructions(path: string, ranges: FileCitation[], automatic = false) {
     let text = "";
     for (let current = path; ; current = parent(current)) {
       const file = current ? current + "/AGENTS.md" : "AGENTS.md";
-      const entry = (await tree(current)).entries.find((e) => e.path === file);
-      if (entry && regular(entry)) {
-        const rows = await lines(entry);
-        if (rows.length)
-          text = excerpt(file, rows, 1, rows.length, 4000 - text.length) + "\n" + text;
+      if (
+        !automatic ||
+        (!evidence.some((c) => c.path === file) && !ranges.some((c) => c.path === file))
+      ) {
+        const entry = await find(file);
+        if (entry && regular(entry)) {
+          const rows = await lines(entry);
+          if (rows?.length)
+            text = excerpt(ranges, file, rows, 1, rows.length, 4000 - text.length) + "\n" + text;
+        }
       }
       if (!current || text.length >= 3400) break;
     }
-    return text || "No applicable AGENTS.md found in the inspected directories.";
+    return text || (automatic ? "" : "No applicable AGENTS.md found in the inspected directories.");
   }
-  const root = await activity("read_instructions", "Inspect AGENTS.md", () => instructions(""));
+  let paths: Entry[] = [];
+  const root = await activity(
+    "read_instructions",
+    "Inspect AGENTS.md and repository layout",
+    async (ranges) => {
+      // GitLab paginates even small recursive listings. Defer those until search.
+      if (revision.provider !== "gitlab") {
+        const listing = await tree("", true).catch(() => undefined);
+        paths = listing?.entries.filter(regular) ?? [];
+      }
+      return instructions("", ranges);
+    },
+  );
+  const context = [root.content];
+  const previous = input.previous;
+  const current =
+    previous?.revision.sha === revision.sha && previous.revision.provider === revision.provider;
+  if (previous && !current)
+    context.push(
+      "Revision changed. Previous answers are historical only. Verify current claims afresh.",
+    );
+  const prior = current
+    ? previous.citations.filter((c) => c.sha === revision.sha && safePath(c.path))
+    : [];
+  const { matches, neighbors, relevant, focus, suggested, targets, terms } = previewPaths(
+    input.prompt,
+    paths,
+    prior,
+  );
+  if (targets.length) {
+    const preview = await activity(
+      "read_file",
+      "Inspect relevant source ranges",
+      async (ranges) => {
+        const snippets = await Promise.all(
+          targets.map(async (path) => {
+            try {
+              const entry = await find(path);
+              if (!entry || !regular(entry)) return;
+              const rows = await lines(entry);
+              if (!rows?.length) return;
+              const selected = prior
+                .filter((c) => c.path === path)
+                .slice(0, 16)
+                .map(
+                  (c) =>
+                    [Math.max(1, c.startLine - 2), Math.min(rows.length, c.endLine + 2)] as const,
+                );
+              if (focus && suggested.includes(path)) {
+                if (matches.some((e) => e.path === path) && rows.length <= 150)
+                  selected.push([1, rows.length]);
+                else {
+                  const hits = rows.flatMap((line, i) => {
+                    const lower = line.toLowerCase();
+                    if (!lower.includes(focus) || lower.trim().startsWith("import ")) return [];
+                    const score =
+                      Number(terms.some((term) => lower.includes(term))) +
+                      Number(lower.includes(focus + ".")) +
+                      Number(lower.includes("("));
+                    return [{ i, score }];
+                  });
+                  for (const { i } of hits.sort((a, b) => b.score - a.score)) {
+                    if (!selected.some(([start, end]) => start <= i + 1 && end >= i + 1))
+                      selected.push([Math.max(1, i - 10), i + 24]);
+                    if (selected.length >= 3) break;
+                  }
+                }
+              }
+              const local: FileCitation[] = [];
+              let text = "";
+              for (const [start, end] of combineRanges(selected)) {
+                if (text.length >= 4400) break;
+                text += excerpt(local, path, rows, start, end, 5000 - text.length);
+              }
+              if (text) return { text, local };
+            } catch {
+              signal.throwIfAborted();
+            }
+            return undefined;
+          }),
+        );
+        let text = "";
+        for (const item of snippets) {
+          if (item && text.length + item.text.length <= 12500) {
+            text += item.text;
+            ranges.push(...item.local);
+          }
+        }
+        for (const dir of new Set(ranges.map((c) => parent(c.path)))) {
+          if (dir && text.length < 12500) text += await instructions(dir, ranges, true);
+        }
+        return text || "No preview available.";
+      },
+    );
+    context.push(preview.content);
+  }
+  const hints = [...new Set([...matches, ...neighbors, ...relevant].map((e) => e.path))]
+    .slice(0, 32)
+    .join("\n");
+  if (hints) {
+    const layout = "Partial source paths\n" + hints.slice(0, 1500);
+    context.push(layout);
+    remaining -= layout.length;
+    if (metrics) metrics.resultBytes += Buffer.byteLength(layout);
+  }
   function add<T>(
     name: RepositoryTool,
     description: string,
     schema: z.ZodType<T>,
     summary: (args: T) => string,
-    run: (args: T) => Promise<string>,
+    run: (args: T, ranges: FileCitation[]) => Promise<string>,
   ) {
     const definition: AgentTool<T> = {
       name,
       description,
       schema,
       describe: summary,
-      run: (args) => activity(name, summary(args), () => run(args)),
+      run: (args) => activity(name, summary(args), (ranges) => run(args, ranges)),
     };
     tools.push(definition);
   }
@@ -217,7 +334,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     "Inspect AGENTS.md in a directory and its ancestors.",
     directory,
     label("Inspect repository instructions"),
-    (args) => instructions(dir(args.path)),
+    (args, ranges) => instructions(dir(args.path), ranges),
   );
   add(
     "list_files",
@@ -241,16 +358,17 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     "Read numbered lines with applicable guidance. Inclusive, one-based startLine and endLine. Null for default. Up to 200 lines.",
     range,
     label("Read"),
-    async (args) => {
+    async (args, ranges) => {
       const path = validPath(args.path);
       const folder = parent(path);
-      const entry = (await tree(folder)).entries.find((e) => e.path === path);
-      if (!entry) throw new RepositoryError("missing");
+      const entry = await find(path);
+      if (!entry || !regular(entry)) throw new RepositoryError("missing");
       const rows = await lines(entry);
-      if (!rows.length) return "Empty file.";
-      const guidance = folder && !path.endsWith("/AGENTS.md") ? await instructions(folder) : "";
+      if (!rows?.length) return "Empty file.";
+      const guidance =
+        folder && !path.endsWith("/AGENTS.md") ? await instructions(folder, ranges, true) : "";
       return (
-        excerpt(path, rows, args.startLine ?? 1, args.endLine ?? rows.length, 9000) +
+        excerpt(ranges, path, rows, args.startLine ?? 1, args.endLine ?? rows.length, 9000) +
         "\n" +
         guidance
       );
@@ -262,11 +380,12 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     search,
     () => "Search filenames",
     async (args) => {
-      const { entries, truncated } = await tree(dir(args.path), true);
+      const { entries, truncated } = await discover(dir(args.path));
       const matches = entries.filter(
         (e) => regular(e) && e.path.toLowerCase().includes(args.query.toLowerCase()),
       );
       const shown = matches
+        .sort((a, b) => priority(b.path) - priority(a.path))
         .slice(0, 40)
         .map((e) => e.path)
         .join("\n");
@@ -278,56 +397,74 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   );
   add(
     "search_code",
-    "Find literal text, case-insensitive. Searches up to 24 likely files and returns up to 20 matching lines. Narrow path for better coverage.",
-    search,
+    "Literal text in one file or up to 8 likely files under a directory. Use a file path for reliable coverage. Up to 20 lines including context.",
+    search.extend({ path: pathInput.default("").describe("File or directory, empty for root") }),
     () => "Search code",
-    async (args) => {
-      const { entries, truncated } = await tree(dir(args.path), true);
-      const query = args.query.toLowerCase();
+    async ({ path, query }, ranges) => {
+      const scope = dir(path === "/" ? path : path.replace(/\/$/, ""));
+      const target = scope ? await find(scope) : undefined;
+      const single = target && regular(target);
+      const { entries, truncated } = single
+        ? { entries: [target], truncated: false }
+        : await discover(scope);
+      const needle = query.toLowerCase();
       const rank = (e: Entry) =>
-        Number(e.path.toLowerCase().includes(query)) * 4 +
-        Number(/\.(?:[cm]?[jt]sx?|py|go|java|kt|cs|rs|rb|php|cpp|c|swift)$/i.test(e.path)) * 2 +
-        Number(!/(?:test|spec|fixture|vendor|lock)/i.test(e.path));
+        priority(e.path) + Number(e.path.toLowerCase().includes(needle)) * 4 + Number(index.has(e));
       const files = entries.filter(regular).sort((a, b) => rank(b) - rank(a));
-      const matches: string[] = [];
+      let skipped = truncated || files.length > 8;
+      const output: string[] = [];
       let length = 0;
-      let skipped = truncated || files.length > 24;
-      for (let i = 0; i < Math.min(files.length, 24) && matches.length < 20; i += 4) {
+      for (
+        let i = 0;
+        i < Math.min(8, files.length) && output.length < 20 && length < 4200;
+        i += 4
+      ) {
         const batch = await Promise.all(
           files.slice(i, i + 4).map(async (file) => {
             try {
-              return { file, rows: await lines(file) };
-            } catch (error) {
+              return await lines(file, !single);
+            } catch (e) {
               signal.throwIfAborted();
-              if (error instanceof RepositoryError && error.code === "size") {
-                skipped = true;
-                return null;
-              }
-              throw error;
+              if (single || !(e instanceof RepositoryError) || e.code !== "size") throw e;
+              return undefined;
             }
           }),
         );
-        for (const item of batch) {
-          if (!item) continue;
-          const path = item.file.path;
-          for (const [index, line] of item.rows.entries()) {
-            if (matches.length >= 20 || length >= 8500) {
+        for (const [offset, rows] of batch.entries()) {
+          if (!rows) {
+            skipped = true;
+            continue;
+          }
+          const path = files[i + offset]!.path;
+          let last = -1;
+          for (const [n, line] of rows.entries()) {
+            if (!line.toLowerCase().includes(needle)) continue;
+            for (let j = Math.max(last + 1, n - 1); j <= Math.min(n + 1, rows.length - 1); j++) {
+              const row = rows[j]!;
+              const start = Math.max(0, row.toLowerCase().indexOf(needle) - 90);
+              const result = path + ":" + (j + 1) + " " + row.slice(start, start + 300);
+              if (output.length >= 20 || length + result.length > 4200) {
+                length = 4200;
+                skipped = true;
+                break;
+              }
+              length += result.length + 1;
+              output.push(result);
+              last = j;
+              ranges.push({ path, startLine: j + 1, endLine: j + 1, sha: revision.sha });
+            }
+            if (output.length >= 20 || length >= 4200) {
               skipped = true;
               break;
             }
-            const at = line.toLowerCase().indexOf(query);
-            if (at === -1) continue;
-            matches.push(
-              path + ":" + (index + 1) + " " + line.slice(Math.max(0, at - 100), at + 200),
-            );
-            length += matches.at(-1)!.length;
-            evidence.push({ path, startLine: index + 1, endLine: index + 1, sha: revision.sha });
           }
         }
       }
       return (
-        (matches.join("\n") || "No matches in the files searched.") +
-        (skipped || matches.length === 20 ? partial : "")
+        (output.join("\n") || "No matches in the files searched.") +
+        (skipped
+          ? "\n[Partial results. Use a specific file path or read_file for exact lines.]"
+          : "")
       );
     },
   );
@@ -335,52 +472,57 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     tools,
     revision,
     evidence,
-    context: root.content,
-    exhausted: () => calls >= 26 || reads >= 100 || remaining < 14000,
+    knownPaths: paths.map((e) => e.path),
+    context: context.join("\n"),
+    exhausted: () => calls >= 26 || (metrics?.providerMs.length ?? 0) >= 100 || remaining < 256,
     checkReporting() {
       if (reportError) throw reportError;
     },
   };
 }
 
-/** Only attest to ranges that were actually returned in this attempt. */
-export function citedAnswer(text: string, evidence: FileCitation[]) {
-  const citations: FileCitation[] = [];
-  for (const match of text.matchAll(/:(\d{1,7})(?:-(\d{1,7}))?(?![\w-])/gu)) {
-    const startLine = Number(match[1]);
-    const endLine = Number(match[2] ?? match[1]);
-    const source = evidence.find((c) => {
-      const offset = match.index - c.path.length;
-      return (
-        offset >= 0 &&
-        (offset === 0 || /[\s(\x60\x5b]/u.test(text[offset - 1]!)) &&
-        text.startsWith(c.path, offset) &&
-        c.startLine <= startLine &&
-        startLine <= endLine &&
-        endLine <= c.endLine
-      );
-    });
-    if (
-      source &&
-      !citations.some(
-        (c) => c.path === source.path && c.startLine === startLine && c.endLine === endLine,
-      )
-    )
-      citations.push({ ...source, startLine, endLine });
-    if (citations.length === 20) break;
+// Coalesce nearby follow-up context before rendering numbered lines.
+function combineRanges(selected: (readonly [number, number])[]) {
+  const merged: [number, number][] = [];
+  for (const [start, end] of selected.sort(([a], [b]) => a - b)) {
+    const last = merged.at(-1);
+    if (last && last[1] + 1 >= start) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
   }
-  if (!citations.length) {
-    for (const c of evidence) {
-      if (!c.path.endsWith("AGENTS.md") && !citations.some((other) => other.path === c.path))
-        citations.push(c);
-      if (citations.length === 3) break;
-    }
-    if (citations.length)
-      text +=
-        "\n\nFiles inspected\n" +
-        citations
-          .map((c) => "- \x60" + c.path + ":" + c.startLine + "-" + c.endLine + "\x60")
-          .join("\n");
-  }
-  return { text, citations };
+  return merged;
 }
+
+// A matching source basename and nearby entry points can often answer the
+// opening question without first asking the model how to navigate the tree.
+function previewPaths(prompt: string, paths: Entry[], prior: FileCitation[]) {
+  const terms = Array.from(new Set(prompt.toLowerCase().match(/[a-z][a-z0-9]{3,}/g)))
+    .filter(
+      (t) =>
+        !/^(?:what|where|when|which|this|that|with|from|have|your|file|code|show|does|would|about|more|repository|explain|please|through)$/.test(
+          t,
+        ),
+    )
+    .slice(0, 12);
+  const relevant = paths.filter((e) => priority(e.path) > 0);
+  const matches = relevant.filter((e) => {
+    const stem = e.path.split("/").pop()!.split(".")[0]!.toLowerCase();
+    return (
+      stem.length >= 4 &&
+      terms.some((t) => t.startsWith(stem) || (!prior.length && stem.startsWith(t)))
+    );
+  });
+  const folder = matches[0] && parent(matches[0].path);
+  const neighbors = relevant.filter(
+    (e) =>
+      parent(e.path) === folder &&
+      /^(?:app|server|main|index|router)\./.test(e.path.split("/").pop()!),
+  );
+  const focus = matches[0]?.path.split("/").pop()!.split(".")[0]!.toLowerCase();
+  const suggested = [...new Set([...matches.slice(0, 2), ...neighbors].map((e) => e.path))].slice(
+    0,
+    4,
+  );
+  const targets = [...new Set([...suggested, ...prior.map((c) => c.path)])].slice(0, 5);
+  return { matches, neighbors, relevant, focus, suggested, targets, terms };
+}
+export { citedAnswer } from "./citations";

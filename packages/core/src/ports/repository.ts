@@ -1,4 +1,4 @@
-import type { RepositoryRevision } from "../api-contract";
+import type { ConversationTiming, RepositoryRevision } from "../api-contract";
 
 /** No checkout, transport credentials, write methods or model-selected remote. */
 export interface RepositorySnapshot {
@@ -16,7 +16,12 @@ export interface RepositoryTree {
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_TREE_ENTRIES = 5000;
 
+export type RepositoryMetrics = NonNullable<ConversationTiming["repository"]>;
+export type ProviderRequest = <T>(read: () => Promise<T>) => Promise<T>;
+export const directRead: ProviderRequest = (read) => read();
+
 export interface RepositoryAccess {
+  metrics?: RepositoryMetrics;
   /** Fresh provider lookup for this attempt, including on cache hits. */
   open(): Promise<RepositorySnapshot>;
   /** Metadata lookup only. Never changes the file snapshot. */
@@ -33,6 +38,7 @@ export const readErrors = {
   blocked: "This path cannot be read in private chat.",
   size: "This file is binary, too large or contains sensitive data.",
   range: "The requested line range is outside the file.",
+  discovery: "Discovery limit reached. Use read_file on a specific path.",
   limit: "Repository read limit reached. Narrow the request in a follow-up.",
 };
 export class RepositoryError extends Error {

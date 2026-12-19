@@ -133,13 +133,13 @@ it.skipIf(!hasTestDatabase)(
           ];
         if (turn === 4)
           return [
-            [read],
             [
               {
-                text: "Pass the verifier as a dependency for deterministic tests. See src/auth.ts:1.",
+                text: "Pass the verifier as a dependency for deterministic tests. See auth.ts:1.",
               },
             ],
           ];
+        if (turn === 5) return [[{ text: "Previous location src/auth.ts:2 needs verification." }]];
         return [[{ text: "I no longer have repository access." }]];
       });
       const warn = vi.fn();
@@ -213,16 +213,21 @@ it.skipIf(!hasTestDatabase)(
             .filter((e) => e.type === "agent.message")
             .map((e) => e.payload.text)
             .join(""),
-        ).toBe(payload.summary);
+        ).toBe(i === 3 ? payload.summary.replace("src/auth.ts", "auth.ts") : payload.summary);
+        expect(payload.timing?.queueMs).toBeGreaterThanOrEqual(0);
+        expect(payload.timing?.resolutionMs).toBeGreaterThanOrEqual(0);
+        expect(payload.timing?.totalMs).toBeGreaterThanOrEqual(payload.timing!.firstVisibleMs!);
+        expect(payload.timing?.repository?.limited).toBe(false);
+        if (i === 3) {
+          expect(payload.timing?.modelMs).toHaveLength(1);
+          expect(payload.timing?.repository?.providerMs).toHaveLength(1);
+          expect(payload.timing?.repository?.cacheMisses).toBe(0);
+          expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("verifyBearer");
+        }
         const tools = turn.filter((e) => e.type === "agent.tool").map((e) => e.payload);
-        for (const [n, t] of tools.entries()) {
-          if (n % 2)
-            expect(t).toMatchObject({
-              toolCallId: tools[n - 1]!.toolCallId,
-              phase: "finished",
-              isError: false,
-            });
-          else expect(t.phase).toBe("started");
+        for (const start of tools.filter((t) => t.phase === "started")) {
+          const pair = tools.filter((t) => t.toolCallId === start.toolCallId);
+          expect(pair).toMatchObject([{ phase: "started" }, { phase: "finished", isError: false }]);
         }
         expect(tools.length % 2).toBe(0);
         expect(payload.timing?.firstReadMs).toBeTypeOf("number");
@@ -253,6 +258,27 @@ it.skipIf(!hasTestDatabase)(
       await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
       expect(git("status", "--porcelain")).toEqual(before);
       expect(git("rev-parse", "HEAD")).toEqual(sha);
+      // Advance the same branch. Old answers stay visible, but the old
+      // inspected range cannot support a new citation at the new SHA.
+      await writeFile(join(root, auth), "changed\n");
+      git("add", auth);
+      git(
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        "advance",
+      );
+      const moved = git("rev-parse", "HEAD");
+      expect(moved).not.toBe(sha);
+      await owner.sendMessage(chat.id, { text: "Is the previous location still valid?" });
+      await consume("task.completed");
+      const latest = JSON.stringify(models.requests.at(-1)?.messages);
+      expect(latest).toContain("Revision changed");
+      expect(latest).not.toContain("verifyBearer");
+      expect(events.at(-1)?.payload).toMatchObject({ revision: { sha: moved }, citations: [] });
       // A catalog revocation must win over a warm cache and old task ownership.
       await db.pool.query("DELETE FROM tla_members");
       await owner.sendMessage(chat.id, { text: "Check again" });

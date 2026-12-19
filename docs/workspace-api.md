@@ -66,6 +66,22 @@ type ConversationTiming = {
   firstTokenMs: number | null;
   firstReadMs: number | null;
   firstAnswerMs: number | null;
+  firstVisibleMs?: number | null;
+  queueMs?: number;
+  resolutionMs?: number;
+  modelMs?: number[];
+  totalMs?: number;
+  repository?: {
+    authorizationMs: number;
+    providerMs: number[];
+    cacheHits: number;
+    cacheMisses: number;
+    files: number;
+    bytes: number;
+    resultBytes: number;
+    toolCalls: number;
+    limited: boolean;
+  };
 };
 type ConversationPayloads = {
   "repo.resolved": { messageId: string; revision: RepositoryRevision };
@@ -84,11 +100,21 @@ type ConversationPayloads = {
 ```
 
 - The existing `user.message` payload is `{ text: string, requestId?: string, steer?: true }`. A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
-- `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. An interrupted tool can have no finish event.
+- `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. No workspace setup runs. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
 - Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. Old completions can omit all three optional fields. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
-- Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. They are checked against lines read at that SHA. Treat every string as untrusted. Raw tool output, search terms and credentials are absent from activity.
+- Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. The final summary normalizes supported abbreviations. A verified range must be covered without gaps by inspected lines at that SHA. Overlapping citations can share one structured entry. Unsupported references may remain in prose. A verified location does not validate the claim. Treat every string as untrusted. Raw tool output, search terms and credentials are absent from activity.
 - Timing values are milliseconds from the start of the service attempt to the first streamed model output (including tool calls), first successful tree or file read, and first nonblank text in the final answer step. Null means unobserved. Queue and network delivery time are separate.
+
+### Reading completion timings
+
+Both shared client entry points re-export `ConversationTiming` and parse these additive fields. Older completions remain readable. Counters cover the successful attempt, including automatic reads. They carry no source text, queries, prompts or reasoning.
+
+- `queueMs` measures time in the current queue stay up to the claim. Other milestones start at service execution. `resolutionMs` includes context loading, initial authorization and provider resolution. `firstReadMs` includes successful cached tree reads. `firstTokenMs` counts model activity, including tool input or reasoning deltas, without exposing those deltas.
+- `firstVisibleMs` records the first persisted nonblank text delta, including provisional narration. `firstAnswerMs` records the first nonblank model text of the final step. Use the latter as a proxy for useful answer latency and review the actual answer. Neither measures browser rendering. `totalMs` ends after answer assembly, before the final transaction and network delivery.
+- `modelMs` gives elapsed time per AI SDK step, including compaction, SDK retries and streaming backpressure. Its length counts logical model round trips. Use completion `usage` for input, output and cached tokens. Use `agent.tool.durationMs` for individual tool calls.
+- `repository.authorizationMs` sums catalog checks. `providerMs` has one duration per underlying repository request or local git invocation, including pagination and resolution. Parallel times can overlap. `toolCalls` counts logical operations. `limited` flags a rejected operation due to a budget. A partial search alone does not indicate exhaustion.
+- `cacheHits` includes local index lookups, shared in-flight reads within the attempt and process cache hits. `cacheMisses` counts loads of immutable objects. Compute the hit rate as hits divided by hits plus misses when nonzero. Ref and access checks are excluded. `files` counts distinct decoded paths, `bytes` counts blob bytes received by the turn index, and `resultBytes` counts successful UTF-8 tool output and layout hints.
 
 ## Example replay
 

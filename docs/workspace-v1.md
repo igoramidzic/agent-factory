@@ -193,6 +193,37 @@ A second run used the GitHub API against this repository at `ecd5dc9` with live 
 
 All 25 structured references matched existing lines at the pinned commit. The model located the authentication hook and traced the HTTP path. The final turn correctly expanded the second proposal from the previous answer. Turns two and four exhausted the read budget and disclosed gaps in coverage. Some abbreviated inline references lacked full paths and were excluded from structured citations. The model made assumptions about deployment behavior that source inspection alone could not establish.
 
+#### Repository conversation performance
+
+PR 2.1 reduced mean time to the first text of the final answer from **32.08 s to 9.14 s** across two four-turn trials, a 71.5% reduction against the original run above. The instrumented rerun of PR 2 averaged 26.69 s, giving a 65.8% reduction against that comparison. The final answer step is a proxy for useful content. A short introduction can precede the first substantive claim. Tool activity, reasoning and earlier narration do not count.
+
+All trials below used GitHub at the full commit ID for `ecd5dc9`, `anthropic:claude-opus-5-5` and medium effort. A separate PostgreSQL database held four background task claims for all four slots. Each trial created a new requester-only conversation. Cold starts with an empty service cache. Warm starts a second chat on the same service and revision. The model provider manages its own cache. The original run did not record all counters, so the Before rows use a fresh instrumented run with the original retrieval and prompt behavior.
+
+Times are milliseconds. Read, output and answer start at service execution. Total runs from client submission through the completion event. Tools include automatic reads. Requests count actual GitHub calls, including commit resolution. Hit rates use immutable-object lookups and also count turn-local index reuse after optimization. Input includes cached tokens.
+
+| Run    | Question       | Read | Output | Answer | Total | Model steps | Tools | Requests | Hit rate | Input | Cached | Output tokens | Citations | Limit hit |
+| ------ | -------------- | ---: | -----: | -----: | ----: | ----------: | ----: | -------: | -------: | ----: | -----: | ------------: | --------: | --------- |
+| Before | Authentication |  796 |   3442 |  26763 | 34374 |           5 |    12 |       38 |    60.6% | 63552 |  23787 |          2808 |        20 | No        |
+| Before | Lifecycle      |  385 |   3250 |  25954 | 38955 |           4 |    13 |        8 |    96.0% | 54472 |  21148 |          4250 |        20 | Yes       |
+| Before | Improvements   |  359 |   4081 |  29342 | 38749 |           4 |     8 |        5 |    98.2% | 67561 |  46341 |          3792 |        18 | No        |
+| Before | Second option  |  337 |   3092 |  24712 | 40232 |           4 |     8 |       20 |    66.7% | 49804 |  35927 |          3812 |        13 | No        |
+| Cold   | Authentication |  815 |   5325 |   5327 |  9494 |           1 |     3 |        9 |    60.0% |  8855 |      0 |           753 |         6 | No        |
+| Cold   | Lifecycle      |  397 |   3356 |   9545 | 14567 |           1 |     3 |        1 |     100% |  7244 |      0 |          1512 |        15 | No        |
+| Cold   | Improvements   |  421 |   3270 |  11143 | 16002 |           1 |     3 |        1 |     100% |  8212 |      0 |          1543 |         6 | No        |
+| Cold   | Second option  |  327 |   2803 |   7880 | 12569 |           1 |     3 |        1 |     100% |  8881 |      0 |          1214 |         7 | No        |
+| Warm   | Authentication |  350 |   2730 |   2730 |  7288 |           1 |     3 |        1 |     100% |  8855 |   8851 |           714 |         6 | No        |
+| Warm   | Lifecycle      |  339 |   4176 |  13372 | 13404 |           2 |     6 |        1 |     100% | 16846 |   7227 |          1219 |         9 | No        |
+| Warm   | Improvements   |  326 |   2931 |  14202 | 18311 |           1 |     3 |        1 |     100% |  8957 |      0 |          1918 |         6 | No        |
+| Warm   | Second option  |  359 |   2870 |   8902 | 13753 |           1 |     3 |        1 |     100% |  9554 |      0 |          1400 |         8 | No        |
+
+**Where time went.** Before optimization the first turn spent 25.30 s in five model steps and about 8.9 s in repository activity. The lifecycle turn hit the old limit despite 96 cache hits and just eight provider requests. Four searches in that turn tried to list files as directories. With the [new retrieval limits](pi-sdk.md#limits-and-deployment), four questions needed 12 cold or four warm requests, down from 71. Average input fell 83.6%. Model steps still accounted for 100.31 s of 105.39 s of client elapsed time across the eight turns, including stream handling. The slowest turn reached its answer at 14.20 s despite a 326 ms first read and a single model call. A cache hit cannot eliminate inference.
+
+Across eight optimized observations the median and maximum were 355/815 ms for the first read, 3,101/5,325 ms for model output, 9,224/14,202 ms for answer text and 13,579/18,311 ms for completion. Queue waits were 4–16 ms. Two samples per question do not establish a stable p95. Exploratory runs during tuning included follow-ups over 15 s when the model chose to investigate further. The live timings precede final defensive limits for large indexes and partial trees. Those paths have fixture coverage.
+
+**Answer review.** Both chats located the auth port, local and token adapters, scoped hook and request principal. The cold lifecycle answer stopped short of error handling. Its second recommendation proposed expiring the local principal cache. The next answer correctly identified the suggestion and corrected the mistaken implication that expiry would respect demotion. The resolver grants local admin again. The warm chat expanded its second suggestion about unrecognized 4xx errors and narrowed an earlier overstatement about all 4xx errors. The local adapter's conditional Host check alone cannot establish that a headerless request reaches it in deployment. The rate limiter's construction site alone also does not establish where it stores counters. These remain reasons to check interpretation independently.
+
+All 63 structured ranges resolved at the commit and all explicit inline path and line references in the two final trials had structured coverage. The tool boundary exposed only pinned reads. No conversation acquired a runner, allocated a box, checked out source, ran setup or wrote to the repository. A second principal could not read the events. Replay reached the same completion cursor and the background queue retained its four claims. The claims exercised scheduling isolation. They did not simulate resource contention from four executing builds.
+
 **Before rollout** apply migration 0022 and keep all readers and claimants compatible. No new migration is needed for repository reads. Confirm the [provider requirements and limits](pi-sdk.md#repository-reads), approval to pass source to the model, service CPU between requests, live access on the target instance and retention policy. Verify live provider and model behavior, cancellation and p50/p95 under expected concurrency before expanding the pilot. The full Ask and Plan milestone also needs plan persistence, explicit editing and the restricted handoff described above.
 
 ### 3. Edit, test and keep a draft across turns

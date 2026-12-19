@@ -5,6 +5,8 @@ import {
   type Env,
   type Repo,
   type RepositoryAccess,
+  type RepositoryMetrics,
+  type ProviderRequest,
   type RepositorySnapshot,
   type RepositoryTree,
   type Task,
@@ -28,15 +30,18 @@ export function conversationRepositories(
   const cache = new Map<string, { value: RepositoryTree | Uint8Array; bytes: number }>();
   let bytes = 0;
   async function cached<T extends RepositoryTree | Uint8Array>(
+    metrics: RepositoryMetrics,
     key: string,
     load: () => Promise<T>,
   ) {
     const hit = cache.get(key);
     if (hit) {
+      metrics.cacheHits++;
       cache.delete(key);
       cache.set(key, hit);
       return hit.value as T;
     }
+    metrics.cacheMisses++;
     const value = await load();
     const size = value instanceof Uint8Array ? value.byteLength : JSON.stringify(value).length * 2;
     if (!cache.has(key)) {
@@ -52,13 +57,51 @@ export function conversationRepositories(
   }
 
   return (task, signal) => {
+    const metrics: RepositoryMetrics = {
+      authorizationMs: 0,
+      providerMs: [],
+      cacheHits: 0,
+      cacheMisses: 0,
+      files: 0,
+      bytes: 0,
+      resultBytes: 0,
+      toolCalls: 0,
+      limited: false,
+    };
+    let active = 0;
+    let reserved = 0;
+    const waiting: (() => void)[] = [];
+    const request: ProviderRequest = async (read) => {
+      signal.throwIfAborted();
+      if (++reserved > 100) {
+        metrics.limited = true;
+        throw new RepositoryError("limit");
+      }
+      if (active >= 4) await new Promise<void>((resolve) => waiting.push(resolve));
+      else active++;
+      const index = signal.aborted ? -1 : metrics.providerMs.push(0) - 1;
+      const start = Date.now();
+      try {
+        signal.throwIfAborted();
+        const value = await read();
+        signal.throwIfAborted();
+        return value;
+      } finally {
+        if (index >= 0) metrics.providerMs[index] = Math.max(0, Date.now() - start);
+        const next = waiting.shift();
+        if (next) next();
+        else active--;
+      }
+    };
     let selected: Repo | undefined;
     let personal: string | undefined;
     const user = task.requesterId;
     const { baseBranch, baseSha } = parseState(task.state);
     async function current() {
       signal.throwIfAborted();
+      const start = Date.now();
       const repo = task.repoId && (await store.getAccessibleRepo(user, task.repoId));
+      metrics.authorizationMs += Math.max(0, Date.now() - start);
       if (
         !repo ||
         repo.tlaId !== task.tlaId ||
@@ -79,19 +122,21 @@ export function conversationRepositories(
             env.AF_AUTH_PROVIDER === "local" &&
             env.AF_GITHUB_ENABLED
           )
-            return openGitHubRepository(repo.slug, ref, signal);
+            return openGitHubRepository(repo.slug, ref, signal, request);
           break;
         case "gitlab": {
           if (!env.AF_GITLAB_ENABLED) break;
           // A missing or expired personal token must never fall back to the service account.
           const token = env.AF_GITLAB_SIGNIN ? await personalToken?.(user) : env.GITLAB_TOKEN;
           if (!token) break;
+          if (personal && token !== personal) throw new RepositoryError("unavailable");
           if (env.AF_GITLAB_SIGNIN) personal = token;
           return openGitLabRepository(
             { url: env.AF_SCM_GITLAB_URL, token },
             repo.slug,
             ref,
             signal,
+            request,
           );
         }
         case "git":
@@ -102,11 +147,13 @@ export function conversationRepositories(
             }),
             ref,
             signal,
+            request,
           );
       }
       throw new RepositoryError("unavailable");
     }
     return {
+      metrics,
       async resolve(ref) {
         return (await open(await current(), ref)).revision;
       },
@@ -131,8 +178,10 @@ export function conversationRepositories(
         return {
           revision,
           tree: (dir, recursive) =>
-            cached(prefix + JSON.stringify([dir, recursive]), () => snapshot.tree(dir, recursive)),
-          blob: (id) => cached(prefix + id, () => snapshot.blob(id)),
+            cached(metrics, prefix + JSON.stringify([dir, recursive]), () =>
+              snapshot.tree(dir, recursive),
+            ),
+          blob: (id) => cached(metrics, prefix + id, () => snapshot.blob(id)),
         };
       },
     };

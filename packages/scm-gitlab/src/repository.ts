@@ -1,4 +1,6 @@
 import {
+  directRead,
+  type ProviderRequest,
   commitShaSchema,
   gitlabProjectPathSchema,
   MAX_FILE_BYTES,
@@ -36,18 +38,21 @@ export async function openGitLabRepository(
   slug: string,
   requested: string | undefined,
   signal: AbortSignal,
+  request: ProviderRequest = directRead,
 ): Promise<RepositorySnapshot> {
   const project = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
   const base = options.url.replace(/\/+$/, "") + "/api/v4/projects/" + encodeURIComponent(project);
   const read = async (path: string, limit: number) => {
-    const bytes = await bounded(
-      await (options.fetch ?? fetch)(base + path, {
-        method: "GET",
-        redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-        headers: { Authorization: "Bearer " + options.token },
-      }),
-      limit,
+    const bytes = await request(async () =>
+      bounded(
+        await (options.fetch ?? fetch)(base + path, {
+          method: "GET",
+          redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+          headers: { Authorization: "Bearer " + options.token },
+        }),
+        limit,
+      ),
     );
     if (bytes.includes(options.token)) throw new RepositoryError("size");
     return bytes;

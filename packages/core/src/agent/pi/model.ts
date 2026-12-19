@@ -49,6 +49,7 @@ export async function request(
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();
+  const step = options.modelMs?.push(0);
   const result = streamText({
     model: options.model,
     instructions,
@@ -111,6 +112,7 @@ export async function request(
   usage.cachedInputTokens += cacheRead;
 
   const response = await result.response;
+  if (step) options.modelMs![step - 1] = Math.max(0, Date.now() - timestamp);
   const content: AssistantMessage["content"] = [];
   const ids = new Set<string>();
   for (const message of response.messages) {

@@ -184,6 +184,24 @@ const conversationTiming = z.object({
   firstTokenMs: tokens.nullable(),
   firstReadMs: tokens.nullable(),
   firstAnswerMs: tokens.nullable(),
+  firstVisibleMs: tokens.nullable().optional(),
+  queueMs: tokens.optional(),
+  totalMs: tokens.optional(),
+  resolutionMs: tokens.optional(),
+  modelMs: z.array(tokens).max(14).optional(),
+  repository: z
+    .object({
+      authorizationMs: tokens,
+      providerMs: z.array(tokens).max(100),
+      cacheHits: tokens,
+      cacheMisses: tokens,
+      files: tokens,
+      bytes: tokens,
+      resultBytes: tokens,
+      toolCalls: tokens,
+      limited: z.boolean(),
+    })
+    .optional(),
 });
 export type ConversationTiming = z.infer<typeof conversationTiming>;
 const answerId = z.object({ messageId: z.string() });

@@ -71,6 +71,7 @@ export async function startConversations(
         }
         answer = await runConversation({
           startedAt,
+          queueMs: task.queueMs,
           repository: repositories?.(task, signal),
           onRevision: (revision) => record({ kind: "revision", revision }),
           onActivity: (activity) => record({ kind: "activity", activity }),

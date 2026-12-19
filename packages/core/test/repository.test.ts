@@ -83,7 +83,7 @@ it("only offers the six read tools to Pi, isolates untrusted instructions and pe
   expect(answer.text).not.toContain("Checking");
   expect(answer.messages).toEqual([
     { role: "user", content: input.prompt },
-    { role: "assistant", content: answer.text },
+    { role: "assistant", content: answer.text, revision, citations: answer.citations },
   ]);
   expect(events.filter((e) => e.phase === "finished")).toHaveLength(5);
 });
@@ -282,4 +282,183 @@ it("never dispatches shell or write requests and honors cancellation inside a pr
     runConversation({ ...input, signal: controller.signal, model: next.languageModel("chat") }),
   ).rejects.toThrow();
   expect(next.requests).toHaveLength(1);
+});
+
+it("reuses the snapshot for overlapping reads and handles literal file scopes", async () => {
+  const { input, blob, tree } = fixture();
+  const repo = await open(input);
+  const scope = { path: "src/a.ts" };
+  expect((await repo.run("search_code", { ...scope, query: "second" })).content).toContain(
+    "src/a.ts:2",
+  );
+  await Promise.all([
+    repo.run("read_file", { ...scope, startLine: 1, endLine: 2 }),
+    repo.run("read_file", { ...scope, startLine: 2, endLine: 3 }),
+  ]);
+  expect(blob).toHaveBeenCalledTimes(1);
+  expect(tree).toHaveBeenCalledTimes(1);
+});
+
+it("normalizes unique abbreviated references, merges overlaps and refuses ambiguous or unseen ranges", () => {
+  const source = { path: "src/sub/foo.ts", startLine: 1, endLine: 8, sha };
+  const result = citedAnswer("See `foo.ts:2-4` and sub/foo.ts#L4-L6 or foo.ts:7-9.", [source]);
+  expect(result.text).toContain("src/sub/foo.ts:2-4");
+  expect(result.citations).toEqual([{ ...source, startLine: 2, endLine: 6 }]);
+  expect(citedAnswer("foo.ts:1", [source, { ...source, path: "other/foo.ts" }]).citations).toEqual(
+    [],
+  );
+  expect(citedAnswer("foo.ts:9", [source]).citations).toEqual([]);
+});
+
+it("bounds directory discovery, favors source and preserves targeted reads after broad searches", async () => {
+  const files: Record<string, string> = {
+    "src/vendor/out.ts": "skip",
+    "src/test/spec.ts": "skip",
+    "src/generated/types.ts": "skip",
+  };
+  for (let i = 0; i < 90; i++) files["src/module" + i + ".ts"] = "before\nneedle" + i + "\nafter";
+  const { input, blob } = fixture(files);
+  const repo = await open(input);
+  const result = await repo.run("search_code", { path: "src/", query: "needle" });
+  expect(result.content).toContain(
+    "src/module0.ts:1 before\nsrc/module0.ts:2 needle0\nsrc/module0.ts:3 after",
+  );
+  expect(result.content).toContain("Partial");
+  expect(blob.mock.calls.length).toBeLessThanOrEqual(8);
+  for (let i = 0; i < 9; i++) await repo.run("search_code", { query: "module" + i, path: "src" });
+  expect(blob.mock.calls.length).toBeLessThanOrEqual(24);
+  expect((await repo.run("read_file", { path: "src/module89.ts" })).content).toContain("needle89");
+  expect((await repo.run("search_code", { path: "/", query: "needle" })).isError).toBe(true);
+});
+
+it("falls back to a targeted listing for a truncated tree and never infers coverage from a partial page", async () => {
+  const { input, tree } = fixture();
+  tree.mockResolvedValueOnce({ entries: [], truncated: true });
+  const repo = await open(input);
+  expect((await repo.run("search_files", { path: "", query: "a.ts" })).content).toContain(
+    "Partial",
+  );
+  expect((await repo.run("read_file", { path: "src/a.ts" })).content).toContain("1: first");
+  expect(tree).toHaveBeenCalledWith("src", false);
+});
+
+it("never attests a failed parallel result or accepts a gap between inspected ranges", async () => {
+  const { input } = fixture();
+  const repo = await open(input);
+  const path = "src/a.ts";
+  const results = await Promise.all(
+    [1, 3, 4].map((n) => repo.run("read_file", { path, startLine: n, endLine: n })),
+  );
+  expect(results.map((r) => r.isError)).toEqual([false, false, true]);
+  expect(citedAnswer("a.ts:1-3", repo.evidence).citations).toEqual([]);
+  expect(citedAnswer("a.ts:1", repo.evidence, ["other/a.ts"]).citations).toEqual([]);
+  const answer = citedAnswer("See `./src/a.ts:1,3` and `:1`.", repo.evidence);
+  expect(answer.citations).toHaveLength(2);
+  expect(answer.text).toEqual("See `src/a.ts:1`, `src/a.ts:3` and `src/a.ts:1`.");
+  expect(citedAnswer("src/a.ts:1\n`:3`", repo.evidence).citations).toHaveLength(1);
+});
+
+it("aborts parallel exploration without forwarding late results or starting another batch", async () => {
+  const { input, blob } = fixture(
+    Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`src/f${n}.ts`, "body"])),
+  );
+  const controller = new AbortController();
+  let release!: (result: Buffer<ArrayBuffer>) => void;
+  const blocked = new Promise<Buffer<ArrayBuffer>>((resolve) => {
+    release = resolve;
+  });
+  blob.mockImplementation(() => blocked);
+  const repo = await open({ ...input, signal: controller.signal });
+  const pending = repo.run("search_code", { query: "body", path: "src" });
+  await vi.waitFor(() => expect(blob).toHaveBeenCalledTimes(4));
+  controller.abort();
+  release(Buffer.from("body"));
+  await expect(pending).rejects.toThrow();
+  expect(blob).toHaveBeenCalledTimes(4);
+  expect(repo.evidence).toEqual([]);
+});
+
+it("limits successful concurrent context and never cites rejected excerpts", async () => {
+  const files = Object.fromEntries(
+    Array.from({ length: 18 }, (_, i) => [
+      "lib/f" + i + ".ts",
+      ("x".repeat(80) + "\n").repeat(200),
+    ]),
+  );
+  const { input } = fixture(files);
+  const repo = await open(input);
+  const results = await Promise.all(
+    Object.keys(files).map((path) => repo.run("read_file", { path })),
+  );
+  const success = results.filter((r) => !r.isError);
+  expect(success.reduce((sum, r) => sum + r.content.length, 0)).toBeLessThanOrEqual(64000);
+  expect(success.length).toBeLessThan(results.length);
+  expect(repo.evidence.map((c) => c.path).sort()).toEqual(
+    success.map((r) => r.content.split("\n")[0]).sort(),
+  );
+});
+
+it("previews basename matches and nearby entry points, with bounded untrusted evidence", async () => {
+  const { input, blob } = fixture({
+    "service/parser.ts": "function parse(){}",
+    "service/main.ts": "import parser\nparser.execute()",
+    "service/AGENTS.md": "nested",
+    "service/dist/parser.ts": "ignored",
+    "service/test/parser.ts": "ignored",
+  });
+  const model = new ScriptedModel(() => [[{ text: "See parser.ts:1 and main.ts:2." }]]);
+  const answer = await runConversation({
+    ...input,
+    prompt: "Where is the parser?",
+    model: model.languageModel("chat"),
+  });
+  expect(blob).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(model.requests[0]?.messages)).toContain("parser.execute");
+  expect(JSON.stringify(model.requests[0]?.messages)).toContain("nested");
+  expect(answer.citations.map((c) => c.path)).toEqual(["service/main.ts"]);
+  expect(answer.timing.modelMs).toHaveLength(1);
+  expect(answer.timing.firstVisibleMs).toBeTypeOf("number");
+  expect(JSON.stringify(answer.timing)).not.toMatch(/parser|nested/);
+  await expect(runConversation({ ...input, contextBudget: 1, prompt: "parser" })).rejects.toThrow(
+    /too large/,
+  );
+});
+
+it("falls back to partial shallow results on oversized recursive responses", async () => {
+  const { input, tree } = fixture({ "lib.ts": "text" });
+  tree
+    .mockRejectedValueOnce(new Error("buffer"))
+    .mockResolvedValueOnce({
+      entries: [{ path: "lib.ts", mode: "100644", id: sha }],
+      truncated: false,
+    })
+    .mockRejectedValueOnce(new Error("buffer"));
+  const repo = await open(input);
+  expect((await repo.run("search_files", { query: "lib" })).content).toMatch(/lib.ts.*\n\[Partial/);
+});
+
+it("keeps targeted reads available when the discovery call quota is used", async () => {
+  const { input } = fixture();
+  const repo = await open(input);
+  for (let i = 0; i < 12; i++) await repo.run("list_files", { path: "src" });
+  expect((await repo.run("search_files", { query: "a" })).content).toBe(readErrors.discovery);
+  expect((await repo.run("read_file", { path: "src/a.ts" })).content).toContain("second");
+});
+
+it("does not infer same-line shorthand across another named source", () => {
+  const source = { path: "src/foo.ts", sha, startLine: 1, endLine: 5 };
+  expect(citedAnswer("See `foo.ts:1`, then `bar.ts` at `:3`.", [source]).citations).toEqual([
+    { ...source, endLine: 1 },
+  ]);
+  expect(citedAnswer("See `other dir/foo.ts:1`.", [source]).citations).toEqual([]);
+});
+
+it("bounds the decoded line index even for very small lines", async () => {
+  const { input } = fixture({ one: "\n".repeat(255000), two: "\n".repeat(255000) });
+  const repo = await open(input);
+  expect((await repo.run("read_file", { path: "one", startLine: 254999 })).content).toContain(
+    "255000:",
+  );
+  expect((await repo.run("read_file", { path: "two" })).content).toEqual(readErrors.limit);
+  expect(repo.evidence.map((c) => c.path)).toEqual(["one"]);
 });
