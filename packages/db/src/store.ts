@@ -19,6 +19,10 @@ import {
   type InputRequest,
   type McpToken,
   type ModelUsage,
+  type RepositoryToolActivity,
+  type RepositoryRevision,
+  type FileCitation,
+  type ConversationTiming,
   type NewInputRequest,
   type NewTask,
   type QueueSnapshot,
@@ -416,6 +420,15 @@ export class PgStore
     return rows[0] ? mapUser(rows[0]) : null;
   }
 
+  async getAccessibleRepo(userId: string, repoId: string): Promise<Repo | null> {
+    const { rows } = await this.pool.query<RepoRow>(
+      `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id
+       WHERE r.id=$2 AND r.active AND t.active AND ${USER_MAY_USE_TLA}`,
+      [userId, repoId],
+    );
+    return rows[0] ? mapRepo(rows[0]) : null;
+  }
+
   async listReposForUser(userId: string): Promise<Repo[]> {
     const { rows } = await this.pool.query<RepoRow>(
       `SELECT ${REPO_COLUMNS} FROM repos r JOIN tlas t ON t.id = r.tla_id
@@ -750,7 +763,9 @@ export class PgStore
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
                         cancel_requested = false, attempts = 0,
-                        state = CASE WHEN ${SERVICE} THEN jsonb_set(state, '{turn}', to_jsonb(coalesce((state->>'turn')::int,1)+1)) ELSE state END,
+                        state = CASE WHEN ${SERVICE} THEN jsonb_set(
+                          state || '{"baseBranch":null,"baseSha":null}'::jsonb,
+                          '{turn}', to_jsonb(coalesce((state->>'turn')::int,1)+1)) ELSE state END,
                         options = jsonb_set(options, '{followUpSource}', to_jsonb($2::text)),
                         locked_by = NULL, lease_expires_at = NULL, updated_at = now()
        WHERE id = $1 RETURNING *`,
@@ -823,12 +838,17 @@ export class PgStore
     workerId: string,
     update:
       | { kind: "delta"; text: string }
+      | { kind: "revision"; revision: RepositoryRevision }
+      | { kind: "activity"; activity: RepositoryToolActivity }
       | {
           kind: "complete";
           through: number;
           messages: unknown;
           text: string;
           usage: ModelUsage;
+          revision?: RepositoryRevision;
+          citations?: FileCitation[];
+          timing?: ConversationTiming;
         }
       | { kind: "failed"; through: number }
       | { kind: "shutdown" },
@@ -858,6 +878,27 @@ export class PgStore
       }
       const state = parseState(task.state);
       const messageId = "answer-" + state.turn;
+      if (update.kind === "revision") {
+        // A replacement lease for the same turn resumes at the original commit.
+        if (state.baseSha && state.baseSha !== update.revision.sha) return false;
+        await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [
+          taskId,
+          toJson({ ...state, baseBranch: update.revision.ref, baseSha: update.revision.sha }),
+        ]);
+        await this.insertEvent(db, taskId, "repo.resolved", {
+          messageId,
+          revision: update.revision,
+        });
+        return true;
+      }
+      if (update.kind === "activity") {
+        await this.insertEvent(db, taskId, "agent.tool", {
+          role: "author",
+          messageId,
+          ...update.activity,
+        });
+        return true;
+      }
       if (update.kind === "delta") {
         await this.insertEvent(db, taskId, "agent.message", {
           role: "author",
@@ -885,6 +926,9 @@ export class PgStore
           messageId,
           summary: update.text,
           usage: update.usage,
+          revision: update.revision,
+          citations: update.citations,
+          timing: update.timing,
         });
       else await this.insertEvent(db, taskId, "task.failed", { error });
       // Ordered against postMessage by the same row lock. Never strand a late steering message.

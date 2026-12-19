@@ -43,6 +43,25 @@ export const createTaskRequestSchema = z.object({
 });
 export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
 
+/** Accept only a simple branch name or a full SHA. No git revision expressions. */
+export const repositoryRefSchema = z
+  .string()
+  .min(1)
+  .max(250)
+  .regex(/^[\w][\w./-]*$/)
+  .refine((ref) =>
+    ref
+      .split("/")
+      .every(
+        (part) =>
+          part &&
+          !part.startsWith(".") &&
+          !part.endsWith(".") &&
+          !part.endsWith(".lock") &&
+          !part.includes(".."),
+      ),
+  );
+
 /** A distinct route keeps older servers from treating private prompts as box tasks. */
 export const createConversationSchema = createTaskRequestSchema
   .pick({
@@ -52,7 +71,7 @@ export const createConversationSchema = createTaskRequestSchema
     model: true,
     effort: true,
   })
-  .extend({ requestId: z.uuid() })
+  .extend({ requestId: z.uuid(), baseBranch: repositoryRefSchema.optional() })
   .strict();
 export type CreateConversationRequest = z.infer<typeof createConversationSchema>;
 
@@ -124,6 +143,79 @@ export const eventSchema = z.object({
   createdAt: z.string(),
 });
 export type EventDto = z.infer<typeof eventSchema>;
+
+export const commitShaSchema = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/);
+export const repositoryRevisionSchema = z.object({
+  provider: z.enum(["git", "github", "gitlab"]),
+  ref: repositoryRefSchema,
+  sha: commitShaSchema,
+});
+export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
+export const fileCitationSchema = z
+  .object({
+    path: z.string().min(1),
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    sha: commitShaSchema,
+  })
+  .refine((c) => c.endLine >= c.startLine);
+export type FileCitation = z.infer<typeof fileCitationSchema>;
+const repositoryTool = z.enum([
+  "resolve_revision",
+  "list_files",
+  "read_file",
+  "search_files",
+  "search_code",
+  "read_instructions",
+]);
+export type RepositoryTool = z.infer<typeof repositoryTool>;
+const activity = z.object({ tool: repositoryTool, toolCallId: z.string(), summary: z.string() });
+export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
+  activity.extend({ phase: z.literal("started") }),
+  activity.extend({
+    phase: z.literal("finished"),
+    durationMs: tokens,
+    isError: z.boolean(),
+    error: z.string().optional(),
+  }),
+]);
+export type RepositoryToolActivity = z.infer<typeof repositoryToolActivitySchema>;
+const conversationTiming = z.object({
+  firstTokenMs: tokens.nullable(),
+  firstReadMs: tokens.nullable(),
+  firstAnswerMs: tokens.nullable(),
+});
+export type ConversationTiming = z.infer<typeof conversationTiming>;
+const answerId = z.object({ messageId: z.string() });
+const author = answerId.extend({ role: z.literal("author") });
+/** Narrow only conversation events. Existing box events share these names. */
+export const conversationEventSchema = z.discriminatedUnion("type", [
+  eventSchema.extend({
+    type: z.literal("repo.resolved"),
+    payload: answerId.extend({ revision: repositoryRevisionSchema }),
+  }),
+  eventSchema.extend({
+    type: z.literal("agent.tool"),
+    payload: author.and(repositoryToolActivitySchema),
+  }),
+  eventSchema.extend({
+    type: z.literal("agent.message"),
+    payload: author.extend({ text: z.string() }),
+  }),
+  eventSchema.extend({
+    type: z.literal("task.completed"),
+    payload: answerId.extend({
+      turn: tokens,
+      summary: z.string(),
+      usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens }),
+      revision: repositoryRevisionSchema.optional(),
+      citations: z.array(fileCitationSchema).optional(),
+      timing: conversationTiming.optional(),
+    }),
+  }),
+]);
+export type ConversationEvent = z.infer<typeof conversationEventSchema>;
+export type ConversationPayloads = { [E in ConversationEvent as E["type"]]: E["payload"] };
 
 const automationKind = z.enum(AUTOMATION_KINDS);
 const taskSource = z.enum(TASK_SOURCES);

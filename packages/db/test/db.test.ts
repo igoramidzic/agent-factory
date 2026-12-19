@@ -1240,6 +1240,10 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
       expect(claims.filter(Boolean)).toHaveLength(1);
       const worker = owners[claims.findIndex(Boolean)]!;
       expect(claims.find(Boolean)?.id).toBe(chat.id);
+      const revision = { provider: "git", ref: "main", sha: "a".repeat(40) } as const;
+      expect(await store.writeConversation(chat.id, worker, { kind: "revision", revision })).toBe(
+        true,
+      );
       expect(await store.queueSnapshot(5)).toMatchObject({ running: 0, queued: [{ id: box.id }] });
       expect(await store.reserveRunnerStart(box.id, 1, 10000)).toBeTruthy();
       expect((await store.claimNextTask("box", 60000))?.id).toBe(box.id);
@@ -1253,7 +1257,22 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
       expect(await store.heartbeat(chat.id, worker, 60000)).toMatchObject({ owned: false });
       expect(await store.recoverConversations(3)).toBe(1);
       const fresh = "conversation:fresh";
-      expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
+      expect(await store.claimConversation(fresh, 60000, 1)).toMatchObject({
+        id: chat.id,
+        state: { baseBranch: "main", baseSha: revision.sha },
+      });
+      expect(
+        await store.writeConversation(chat.id, fresh, {
+          kind: "revision",
+          revision: { ...revision, sha: "b".repeat(40) },
+        }),
+      ).toBe(false);
+      expect(
+        await store.writeConversation(chat.id, worker, {
+          kind: "activity",
+          activity: { tool: "read_file", summary: "late", phase: "started", toolCallId: "read-1" },
+        }),
+      ).toBe(false);
       const delta = { kind: "delta", text: "late" } as const;
       expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
       expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
@@ -1266,7 +1285,10 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
         messages: [],
         usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
       });
-      expect(await store.getTask(chat.id)).toMatchObject({ status: "queued", state: { turn: 2 } });
+      expect(await store.getTask(chat.id)).toMatchObject({
+        status: "queued",
+        state: { turn: 2, baseSha: null, baseBranch: null },
+      });
       expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
       await store.requestCancel(chat.id);
       expect(await store.writeConversation(chat.id, fresh, delta)).toBe(false);

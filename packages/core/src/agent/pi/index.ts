@@ -1,6 +1,5 @@
 import {
   AgentError,
-  toStrictSchema,
   type AgentRun,
   type AgentEvent,
   SUBMIT_REMINDER,
@@ -9,19 +8,13 @@ import {
 } from "../loop";
 import { runAgentLoop, type AgentTool as PiTool } from "@earendil-works/pi-agent-core";
 import { contentText, type UserMessage } from "@earendil-works/pi-ai";
-import { jsonSchema, tool, type JSONSchema7, type ModelMessage, type ToolSet } from "ai";
-import { z } from "zod";
+import type { ModelMessage, ToolSet } from "ai";
+import { declareTool, result } from "./tools";
 import { estimateContext, measuredContext } from "./context";
 import { compactHistory } from "./compact";
 import { ContextOverflow, descriptor, request } from "./model";
 
 const user = (content: string): UserMessage => ({ role: "user", content, timestamp: Date.now() });
-const result = (text: string, isError = false) => ({
-  content: [{ type: "text" as const, text }],
-  details: null,
-  isError,
-});
-
 /** Only this run's factory-supplied functions are callable. Never register a
  * Pi builtin, even if its name happens to match a factory tool. */
 export async function run<Result>(options: RunAgentOptions<Result>): Promise<AgentRun<Result>> {
@@ -51,50 +44,30 @@ export async function run<Result>(options: RunAgentOptions<Result>): Promise<Age
     }
   };
   const tools: PiTool[] = [...options.tools, finish].map((definition) => {
-    const { name, description, schema } = definition;
-    declarations[name] = tool({
-      description,
-      strict: true,
-      inputSchema: jsonSchema(toStrictSchema(z.toJSONSchema(schema)) as JSONSchema7),
+    return declareTool(declarations, definition, async (_id, input) => {
+      signal?.throwIfAborted();
+      if (submitted) return result("Already submitted.", true);
+      if (!("run" in definition)) {
+        if (inbox?.pending)
+          return result("Read the pending requester message before submitting.", true);
+        submitted = { value: finish.schema.parse(input) };
+        return { ...result("Submitted."), terminate: true };
+      }
+      const parsed = definition.schema.parse(input);
+      await report({
+        type: "tool",
+        role,
+        tool: definition.name,
+        summary: definition.describe(parsed),
+      });
+      signal?.throwIfAborted();
+      try {
+        const output = await definition.run(parsed, signal);
+        return result(output.content, output.isError);
+      } catch {
+        return result("The sandbox operation failed.", true);
+      }
     });
-    return {
-      name,
-      label: name,
-      description,
-      parameters: toStrictSchema(z.toJSONSchema(schema, { io: "input" })) as object,
-      // Pi can coerce inputs. Enforce the original schema before coercion,
-      // returning field names without copying invalid values into errors.
-      prepareArguments(input) {
-        const validation = schema.safeParse(input);
-        if (!validation.success) {
-          const fields = validation.error.issues
-            .slice(0, 6)
-            .map((issue) => issue.path.join(".") || "(root)")
-            .join(", ");
-          throw new Error(`Invalid arguments at ${fields}. Check the tool schema.`);
-        }
-        return input;
-      },
-      async execute(_id, input) {
-        signal?.throwIfAborted();
-        if (submitted) return result("Already submitted.", true);
-        if (!("run" in definition)) {
-          if (inbox?.pending)
-            return result("Read the pending requester message before submitting.", true);
-          submitted = { value: finish.schema.parse(input) };
-          return { ...result("Submitted."), terminate: true };
-        }
-        const parsed = definition.schema.parse(input);
-        await report({ type: "tool", role, tool: name, summary: definition.describe(parsed) });
-        signal?.throwIfAborted();
-        try {
-          const output = await definition.run(parsed, signal);
-          return result(output.content, output.isError);
-        } catch {
-          return result("The sandbox operation failed.", true);
-        }
-      },
-    };
   });
   let context: ReturnType<typeof estimateContext> | undefined;
   let counted = 0;

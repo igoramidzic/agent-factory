@@ -45,6 +45,7 @@ export async function request(
   tools?: ToolSet,
   maxOutputTokens = options.maxOutputTokens,
   onText?: (text: string) => Promise<void>,
+  onFirstOutput?: () => void,
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();
@@ -70,6 +71,16 @@ export async function request(
         throw new ContextOverflow();
       }
       throw new AgentError("no_result", "The model request failed.");
+    }
+    if (
+      onFirstOutput &&
+      (part.type === "text-delta" ||
+        part.type === "tool-call" ||
+        part.type === "tool-input-delta" ||
+        part.type === "reasoning-delta")
+    ) {
+      onFirstOutput();
+      onFirstOutput = undefined;
     }
     if (onText && part.type === "text-delta") await onText(part.text);
     if (!tools) continue;

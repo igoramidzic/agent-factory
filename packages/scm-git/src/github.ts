@@ -47,7 +47,13 @@ class GitHubError extends Error {
 }
 
 // Keep PR bodies off the command line and credentials in the host's gh session.
-function request(path: string, method: string, body?: unknown, paginate = false): Promise<unknown> {
+function request(
+  path: string,
+  method: string,
+  body?: unknown,
+  paginate = false,
+  signal?: AbortSignal,
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const args = ["api", "--hostname", "github.com", "--method", method, path];
     if (paginate) args.push("--paginate", "--slurp");
@@ -55,7 +61,7 @@ function request(path: string, method: string, body?: unknown, paginate = false)
     const child = execFile(
       "gh",
       args,
-      { timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
+      { signal, timeout: signal ? 15000 : 60000, maxBuffer: (signal ? 4 : 16) * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error)
           return reject(new GitHubError(Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined));
@@ -70,6 +76,9 @@ function request(path: string, method: string, body?: unknown, paginate = false)
     child.stdin?.end(JSON.stringify(body));
   });
 }
+
+export const githubRead = (path: string, signal: AbortSignal) =>
+  request(path, "GET", undefined, false, signal);
 
 export function createGitHubScm(
   options: Pick<GitScmOptions, "dataDir" | "mode" | "author">,

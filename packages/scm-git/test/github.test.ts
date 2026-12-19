@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { createGitHubScm, githubDirectory } from "../src";
+import { createGitHubScm, githubDirectory, openGitHubRepository } from "../src";
 
 const { run } = vi.hoisted(() => ({
   run: vi.fn<(binary: string, args: string[], body: unknown) => unknown>(),
@@ -137,5 +137,57 @@ it("lists all GitHub pages and projects only picker fields", async () => {
     defaultBranch: "main",
     canPush: true,
     archived: false,
+  });
+});
+
+it("reads a GitHub tree and regular blob with only fixed GET requests at the resolved head", async () => {
+  const sha = "a".repeat(40),
+    root = "b".repeat(40),
+    src = "c".repeat(40),
+    id = "d".repeat(40);
+  const signal = new AbortController().signal;
+  run
+    .mockReturnValueOnce({ default_branch: "release/test" })
+    .mockReturnValueOnce({ object: { sha } })
+    .mockReturnValueOnce({ sha, tree: { sha: root } })
+    .mockReturnValueOnce({ tree: [{ mode: "040000", path: "src", sha: src }], truncated: false })
+    .mockReturnValueOnce({
+      tree: [{ mode: "100644", path: "a.ts", sha: id, size: 3 }],
+      truncated: true,
+    })
+    .mockReturnValueOnce({ sha: id, encoding: "base64", content: "YWJj", size: 3 })
+    .mockReturnValueOnce({ sha: id, encoding: "base64", size: 9999999 });
+  const snapshot = await openGitHubRepository(slug, undefined, signal);
+  expect(snapshot.revision).toEqual({ provider: "github", ref: "release/test", sha });
+  expect(await snapshot.tree("src", true)).toEqual({
+    entries: [{ mode: "100644", path: "src/a.ts", id, size: 3 }],
+    truncated: true,
+  });
+  expect((await snapshot.blob(id)).toString()).toEqual("abc");
+  await expect(snapshot.blob(id)).rejects.toMatchObject({ code: "size" });
+  expect(run.mock.calls.map(([, args]) => args.at(-1))).toEqual(
+    [
+      "",
+      "/git/ref/heads/release/test",
+      "/git/commits/" + sha,
+      "/git/trees/" + root,
+      "/git/trees/" + src + "?recursive=1",
+      "/git/blobs/" + id,
+      "/git/blobs/" + id,
+    ].map((path) => "repos/" + slug + path),
+  );
+  for (const [binary, args, body] of run.mock.calls) {
+    expect(binary).toBe("gh");
+    expect(args.slice(0, -1)).toEqual(["api", "--hostname", "github.com", "--method", "GET"]);
+    expect(body).toBeUndefined();
+  }
+  run
+    .mockReturnValueOnce({ sha, tree: { sha: root } })
+    .mockReturnValueOnce({ tree: [], truncated: false });
+  const pinned = await openGitHubRepository(slug, sha, signal);
+  await expect(pinned.tree("missing", false)).rejects.toMatchObject({ code: "missing" });
+  run.mockReturnValueOnce({ sha: root });
+  await expect(openGitHubRepository(slug, sha, signal)).rejects.toMatchObject({
+    code: "unavailable",
   });
 });

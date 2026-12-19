@@ -30,13 +30,13 @@ The first pilot covers private conversation through publication. The full releas
 - [ ] **[Web workspace](https://docs.factory.com/factory-app/overview)** — Make the existing browser app the place to code, review and follow builds.
 - [ ] **[A chat that outlives the job](https://docs.factory.com/api-reference/sessions)** — Keep a timeline across questions, edits, tests and follow-ups. Reuse task messages and events. A finished run should leave the composer open.
 - [ ] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Group chats by repository and show which need an answer. Reuse task history and status.
-- [ ] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. Enforce read-only tools for this option.
+- [x] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. The [at-capacity API test](../apps/api/test/repository-chat.test.ts) and [browser smoke test](workspace-v1.md#verified-read-only-slice) cover read-only answers and follow-ups.
 - [ ] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
 - [ ] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
 - [ ] **[Live activity and results](https://docs.factory.com/droid-cli/settings)** — Show what is running, expandable tool output, test failures and the final answer. Reuse the event stream.
 - [ ] **[Long conversation memory](https://docs.factory.com/api-reference/sessions)** — Summarize older turns while preserving decisions and recent evidence. Reuse Pi compaction.
 - [ ] **[Attach context to a turn](workspace-v1.md)** — Bring a file, selected lines, screenshot or error excerpt into the conversation without retyping it.
-- [ ] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Load relevant `AGENTS.md` guidance from a trusted revision when working in a repository.
+- [x] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Private chat reads root and ancestor `AGENTS.md` files at the pinned commit. [Tests](../packages/core/test/repository.test.ts) verify that guidance is untrusted and grants no additional tools.
 
 ### Editing and publishing
 

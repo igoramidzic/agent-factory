@@ -1,7 +1,8 @@
 /** The pipeline's agent contract. Keep SDK-specific types inside the Pi adapter. */
 import type { LanguageModel, ModelMessage } from "ai";
 import type { z } from "zod";
-import type { AgentContext } from "../api-contract";
+import type { AgentContext, RepositoryRevision, RepositoryToolActivity } from "../api-contract";
+import type { RepositoryAccess } from "../ports/repository";
 import type { AgentRole } from "../domain";
 import type { Effort } from "../ports/model";
 
@@ -219,6 +220,10 @@ export type ModelStepOptions = Pick<
 >;
 
 export interface ConversationOptions {
+  repository?: RepositoryAccess;
+  onActivity?: (activity: RepositoryToolActivity) => Promise<void>;
+  onRevision?: (revision: RepositoryRevision) => Promise<void>;
+  startedAt?: number;
   model: LanguageModel;
   effort?: Effort;
   contextBudget?: number;

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGitScm, findReviewUrl, resolveRemoteUrl } from "../src";
+import { createGitScm, findReviewUrl, resolveRemoteUrl, openGitRepository } from "../src";
 
 const run = promisify(execFile);
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -353,4 +353,22 @@ describe("one mirror, two adapters", () => {
       ),
     ).toEqual([head, head, head, head]);
   });
+});
+
+it("pins local object reads across a moving branch without creating a mirror", async () => {
+  const signal = new AbortController().signal;
+  const reader = await openGitRepository(origin, undefined, signal);
+  const sha = git(origin, "rev-parse", "HEAD");
+  expect(reader.revision).toEqual({ provider: "git", ref: "trunk", sha: await sha });
+  await commit({ "src/old.txt": "changed\n" }, "head moved");
+  const { entries } = await reader.tree("", true);
+  const file = entries.find((e) => e.path === "src/old.txt")!;
+  expect(file).toMatchObject({ mode: "100644", size: 4 });
+  expect((await reader.blob(file.id)).toString()).toEqual("old\n");
+  const pinned = await openGitRepository("file://" + origin, await sha, signal);
+  expect((await pinned.tree("src", false)).entries).toEqual([file]);
+  await expect(
+    openGitRepository("git@example.test:org/repo", undefined, signal),
+  ).rejects.toMatchObject({ code: "unsupported" });
+  await expect(openGitRepository(origin, "--help", signal)).rejects.toThrow();
 });

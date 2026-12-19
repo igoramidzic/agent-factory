@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseState, runConversation, type Env, type ModelRegistry, type Task } from "@af/core";
 import type { PgStore } from "@af/db";
+import type { ConversationRepositories } from "./repositories";
 
 const LEASE_MS = 30_000;
 
@@ -19,6 +20,7 @@ export async function startConversations(
   models: ModelRegistry,
   env: Settings,
   warn: () => void,
+  repositories?: ConversationRepositories,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
@@ -27,6 +29,7 @@ export async function startConversations(
   let requested = false;
 
   async function execute(task: Task, worker: string) {
+    const startedAt = Date.now();
     const cancel = new AbortController();
     const signal = AbortSignal.any([stop.signal, cancel.signal, AbortSignal.timeout(300_000)]);
     const watching = store
@@ -60,7 +63,17 @@ export async function startConversations(
         const prompt = [...(history ? [] : [task.prompt]), ...updates.map((m) => m.text)].join(
           "\n\n",
         );
+        async function record(update: Parameters<PgStore["writeConversation"]>[2]) {
+          if (!(await store.writeConversation(task.id, worker, update))) {
+            cancel.abort();
+            signal.throwIfAborted();
+          }
+        }
         answer = await runConversation({
+          startedAt,
+          repository: repositories?.(task, signal),
+          onRevision: (revision) => record({ kind: "revision", revision }),
+          onActivity: (activity) => record({ kind: "activity", activity }),
           model: models.languageModel(
             task.options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL,
           ),
@@ -69,12 +82,7 @@ export async function startConversations(
           history,
           prompt,
           signal,
-          async onText(text) {
-            if (!(await store.writeConversation(task.id, worker, { kind: "delta", text }))) {
-              cancel.abort();
-              signal.throwIfAborted();
-            }
-          },
+          onText: (text) => record({ kind: "delta", text }),
         });
       } catch {
         // Provider errors can contain private prompts and credentials.

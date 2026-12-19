@@ -1,6 +1,6 @@
 # Agent Factory v1 · Web workspace implementation plan
 
-**Status — private chat available behind a flag.** The [service runtime](pi-sdk.md#private-chat-in-the-api) supports conversation-only turns. The [API integration test](../apps/api/test/api.test.ts) covers streaming and follow-ups with the only box occupied, and the [store tests](../packages/db/test/db.test.ts) cover lease replacement and separate capacity limits. Deployment verification, repository tools, private drafts and explicit publication remain open. Existing background tasks keep their behavior.
+**Status — read-only private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Editing, handoff to a box, private drafts and explicit publication remain open.
 
 Start with the [first three pull requests](#suggested-first-three-pull-requests). Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
 
@@ -9,6 +9,7 @@ Start with the [first three pull requests](#suggested-first-three-pull-requests)
 - [ ] [0. Verify the baseline](#0-establish-deployment-and-compatibility-constraints) — record the existing write paths, runner isolation and latency.
 - [ ] [1. Protect private turns](#1-make-private-workspace-turns-a-first-class-execution-path) — enforce access and prevent unintended external writes.
 - [ ] [2. Ask and Plan](#2-ship-the-private-ask-and-plan-experience) — answer a follow-up with every box busy, then reconnect and resume.
+  - [x] [Service repository tools](../packages/core/src/agent/repository.ts) — [four turns at capacity and event replay](../apps/api/test/repository-chat.test.ts), [provider isolation](../apps/api/test/repositories.test.ts) and [lease recovery](../packages/db/test/db.test.ts).
 - [ ] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
 - [ ] [4. Publish](#4-add-explicit-recoverable-publication) — publish the reviewed revision exactly once, including after a retry. Start the coding pilot here.
 - [ ] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
@@ -165,6 +166,34 @@ Each numbered section is a deliverable that can be reviewed and demonstrated. Th
 - Preserve a compact record of decisions, open questions and current draft identity across model compaction. Store the public transcript separately from private model/tool state. Treat retrieved code, comments and logs as evidence, never as new permissions.
 
 **Exit test** — Ask a code question, revise a plan twice, interrupt, reconnect and resume. Repeat a transcript-only follow-up with every box slot occupied. The answer starts without acquiring a box. No setup scripts, edits, pushes or comments occur. A long conversation still knows the chosen approach after compaction. Old activity replays without duplicated messages.
+
+#### Verified read-only slice
+
+The API's existing conversation queue runs the Pi loop. The service resolves the commit, records it on the task and in the event log, reads root guidance, and dispatches only repository tools. File reads include nearer guidance. The service checks citations against numbered lines from that attempt and commits the final text, usage, revision, citations and timing with the transcript. The browser can disconnect without releasing the lease. Conversation history uses the same task ID and SSE cursor. A request that needs execution ends with an explanation of the limitation.
+
+The [PostgreSQL test](../apps/api/test/repository-chat.test.ts) holds the only box and asks about authentication, the request lifecycle, improvements and the second alternative. It checks committed content, context, stable IDs, reconnects, privacy, revoked access and absence of runner activity. A browser smoke test with the scripted model showed file activity and inline references to committed code, a follow-up and both answers after reload. The [git](../packages/scm-git/test/git.test.ts) test moves a real fixture branch. The [GitHub](../packages/scm-git/test/github.test.ts) and [GitLab](../packages/scm-gitlab/test/repository.test.ts) tests simulate the remote boundary.
+
+One local scripted run recorded the following milliseconds from service start. Set `AF_TEST_TIMINGS=1` and run the API test with `--silent=false` to repeat. First answer means the first nonblank text of the final model step. This measures service overhead with local git. It excludes submission and network delivery and does not predict hosted inference latency or answer quality.
+
+| Turn               | First model output | First repository read | First answer text |
+| ------------------ | -----------------: | --------------------: | ----------------: |
+| Authentication     |                154 |                   132 |               218 |
+| Request lifecycle  |                 25 |                    21 |                30 |
+| Improvements       |                 27 |                    23 |                31 |
+| Second alternative |                 22 |                    20 |                26 |
+
+A second run used the GitHub API against this repository at `ecd5dc9` with live `anthropic:claude-opus-5-5` inference. Four background claims held all four slots in an isolated PostgreSQL queue. The conversation acquired no runner. The first three times below start at service execution. Completion runs from client submission through receipt of the final SSE event. All times are milliseconds from one run.
+
+| Turn               | First model output | First repository read | First answer text | Completion | Structured citations |
+| ------------------ | -----------------: | --------------------: | ----------------: | ---------: | -------------------: |
+| Authentication     |               9589 |                  1185 |             33298 |      36519 |                    9 |
+| Request lifecycle  |               2746 |                   715 |             29918 |      39602 |                    3 |
+| Improvements       |               3951 |                   702 |             32050 |      43341 |                    5 |
+| Second alternative |               3535 |                   861 |             33073 |      46096 |                    8 |
+
+All 25 structured references matched existing lines at the pinned commit. The model located the authentication hook and traced the HTTP path. The final turn correctly expanded the second proposal from the previous answer. Turns two and four exhausted the read budget and disclosed gaps in coverage. Some abbreviated inline references lacked full paths and were excluded from structured citations. The model made assumptions about deployment behavior that source inspection alone could not establish.
+
+**Before rollout** apply migration 0022 and keep all readers and claimants compatible. No new migration is needed for repository reads. Confirm the [provider requirements and limits](pi-sdk.md#repository-reads), approval to pass source to the model, service CPU between requests, live access on the target instance and retention policy. Verify live provider and model behavior, cancellation and p50/p95 under expected concurrency before expanding the pilot. The full Ask and Plan milestone also needs plan persistence, explicit editing and the restricted handoff described above.
 
 ### 3. Edit, test and keep a draft across turns
 

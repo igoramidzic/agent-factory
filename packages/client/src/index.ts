@@ -6,3 +6,13 @@ export * from "./errors";
 export * from "./follow";
 export * from "./render";
 export * from "./style";
+export {
+  conversationEventSchema,
+  type ConversationEvent,
+  type ConversationPayloads,
+  type ConversationTiming,
+  type FileCitation,
+  type RepositoryRevision,
+  type RepositoryTool,
+  type RepositoryToolActivity,
+} from "@af/core/api-contract";

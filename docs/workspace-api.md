@@ -1,0 +1,209 @@
+# Private conversation API
+
+Use the existing client from `@af/client/browser`. Check `(await client.catalog()).conversationsAvailable === true`. Only the requester can read the conversation. A conversation is a task with `workflow === "conversation"`. Never fall back to creating a background task.
+
+```ts
+type CreateConversationRequest = {
+  requestId: string; // UUID, reuse only for retries of this request
+  repo: string;
+  tla?: string;
+  baseBranch?: string; // branch or full commit SHA, defaults to the repository default
+  prompt: string;
+  model?: string;
+  effort?: "low" | "medium" | "high";
+};
+
+const chat = await client.createConversation({
+  requestId: crypto.randomUUID(),
+  tla: "API",
+  repo: "ledger",
+  prompt: "Where is authentication handled in this repository?",
+});
+// After the initial task.completed event
+await client.sendMessage(chat.id, {
+  requestId: crypto.randomUUID(),
+  text: "Walk me through the request lifecycle.",
+});
+```
+
+Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messages`. Both return `TaskDetailDto`. Wait for the first answer before sending a separate follow-up. Concurrent unread messages can be grouped. The opening prompt lives on the task. Later prompts appear in `user.message` events.
+
+The follow-up type is `SendMessageRequest = { text: string, requestId?: string }`. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A new turn clears these fields. Use the events for historical revisions.
+
+## Events
+
+Use `client.streamEvents(id, { after, signal })` for SSE or `client.listEvents(id, { after, limit })` for history. Both return the same events in increasing `seq` order. Resume after the last applied sequence. Gaps are normal across tasks. The full event envelope is `{ seq: number, taskId: string, type: TaskEventType, payload: Record<string, unknown>, createdAt: string }` with an ISO timestamp. List-row activity is a reduced projection. Use the task event feed for the transcript.
+
+The following payloads apply only to conversations. Import the repository types and `conversationEventSchema` from `@af/core/api-contract` or `@af/client/browser`. Use `conversationEventSchema.safeParse(event)` to narrow the four event kinds below. Ignore other events in this parser. Existing task lifecycle and cancellation events still apply.
+
+```ts
+type RepositoryRevision = {
+  provider: "git" | "github" | "gitlab";
+  ref: string;
+  sha: string;
+};
+type FileCitation = {
+  path: string;
+  startLine: number;
+  endLine: number;
+  sha: string;
+};
+type RepositoryTool =
+  | "resolve_revision"
+  | "list_files"
+  | "read_file"
+  | "search_files"
+  | "search_code"
+  | "read_instructions";
+type RepositoryToolActivity = {
+  tool: RepositoryTool;
+  toolCallId: string;
+  summary: string;
+} & (
+  { phase: "started" } | { phase: "finished"; durationMs: number; isError: boolean; error?: string }
+);
+type ConversationTiming = {
+  firstTokenMs: number | null;
+  firstReadMs: number | null;
+  firstAnswerMs: number | null;
+};
+type ConversationPayloads = {
+  "repo.resolved": { messageId: string; revision: RepositoryRevision };
+  "agent.tool": RepositoryToolActivity & { role: "author"; messageId: string };
+  "agent.message": { role: "author"; messageId: string; text: string };
+  "task.completed": {
+    turn: number;
+    messageId: string;
+    summary: string;
+    usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number };
+    revision?: RepositoryRevision;
+    citations?: FileCitation[];
+    timing?: ConversationTiming;
+  };
+};
+```
+
+- The existing `user.message` payload is `{ text: string, requestId?: string, steer?: true }`. A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
+- `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. An interrupted tool can have no finish event.
+- `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. No workspace setup runs. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
+- Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. Old completions can omit all three optional fields. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
+- Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. They are checked against lines read at that SHA. Treat every string as untrusted. Raw tool output, search terms and credentials are absent from activity.
+- Timing values are milliseconds from the start of the service attempt to the first streamed model output (including tool calls), first successful tree or file read, and first nonblank text in the final answer step. Null means unobserved. Queue and network delivery time are separate.
+
+## Example replay
+
+```json
+[
+  {
+    "seq": 101,
+    "taskId": "c1",
+    "type": "task.status",
+    "createdAt": "2026-12-19T14:00:00.000Z",
+    "payload": { "status": "running", "messageId": "answer-1" }
+  },
+  {
+    "seq": 102,
+    "taskId": "c1",
+    "type": "repo.resolved",
+    "createdAt": "2026-12-19T14:00:00.105Z",
+    "payload": {
+      "messageId": "answer-1",
+      "revision": {
+        "provider": "github",
+        "ref": "main",
+        "sha": "b4d287ac50ea98de435adc24b2a0b8d94efc71d1"
+      }
+    }
+  },
+  {
+    "seq": 110,
+    "taskId": "c1",
+    "type": "agent.tool",
+    "createdAt": "2026-12-19T14:00:01.100Z",
+    "payload": {
+      "role": "author",
+      "messageId": "answer-1",
+      "tool": "read_file",
+      "toolCallId": "read-3",
+      "phase": "started",
+      "summary": "Read src/auth.ts"
+    }
+  },
+  {
+    "seq": 111,
+    "taskId": "c1",
+    "type": "agent.tool",
+    "createdAt": "2026-12-19T14:00:01.182Z",
+    "payload": {
+      "role": "author",
+      "messageId": "answer-1",
+      "tool": "read_file",
+      "toolCallId": "read-3",
+      "phase": "finished",
+      "summary": "Read src/auth.ts",
+      "durationMs": 82,
+      "isError": false
+    }
+  },
+  {
+    "seq": 112,
+    "taskId": "c1",
+    "type": "agent.message",
+    "createdAt": "2026-12-19T14:00:01.550Z",
+    "payload": { "role": "author", "messageId": "answer-1", "text": "The request hook " }
+  },
+  {
+    "seq": 113,
+    "taskId": "c1",
+    "type": "agent.message",
+    "createdAt": "2026-12-19T14:00:01.630Z",
+    "payload": {
+      "role": "author",
+      "messageId": "answer-1",
+      "text": "validates the bearer token in `src/auth.ts:12-18`."
+    }
+  },
+  {
+    "seq": 114,
+    "taskId": "c1",
+    "type": "task.completed",
+    "createdAt": "2026-12-19T14:00:01.660Z",
+    "payload": {
+      "messageId": "answer-1",
+      "turn": 1,
+      "summary": "The request hook validates the bearer token in `src/auth.ts:12-18`.",
+      "usage": { "inputTokens": 2487, "outputTokens": 108, "cachedInputTokens": 0 },
+      "revision": {
+        "provider": "github",
+        "ref": "main",
+        "sha": "b4d287ac50ea98de435adc24b2a0b8d94efc71d1"
+      },
+      "citations": [
+        {
+          "path": "src/auth.ts",
+          "startLine": 12,
+          "endLine": 18,
+          "sha": "b4d287ac50ea98de435adc24b2a0b8d94efc71d1"
+        }
+      ],
+      "timing": { "firstTokenMs": 810, "firstReadMs": 230, "firstAnswerMs": 1550 }
+    }
+  }
+]
+```
+
+Example failed tool payload, recoverable within the same answer.
+
+```json
+{
+  "role": "author",
+  "messageId": "answer-2",
+  "tool": "read_file",
+  "toolCallId": "read-4",
+  "phase": "finished",
+  "summary": "Read src/old.ts",
+  "durationMs": 3,
+  "isError": true,
+  "error": "File or directory not found at this revision."
+}
+```

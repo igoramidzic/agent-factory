@@ -23,3 +23,4 @@ export {
   sealGitLabCredentials,
 } from "./oauth";
 export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } from "./oauth";
+export { openGitLabRepository } from "./repository";

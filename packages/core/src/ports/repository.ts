@@ -1,0 +1,42 @@
+import type { RepositoryRevision } from "../api-contract";
+
+/** No checkout, transport credentials, write methods or model-selected remote. */
+export interface RepositorySnapshot {
+  revision: RepositoryRevision;
+  tree(directory: string, recursive: boolean): Promise<RepositoryTree>;
+  /** Only called for an object listed as a regular file in this snapshot. */
+  blob(id: string): Promise<Uint8Array>;
+}
+
+export interface RepositoryTree {
+  entries: { path: string; mode: string; id: string; size?: number }[];
+  truncated: boolean;
+}
+
+export const MAX_FILE_BYTES = 256 * 1024;
+export const MAX_TREE_ENTRIES = 5000;
+
+export interface RepositoryAccess {
+  /** Fresh provider lookup for this attempt, including on cache hits. */
+  open(): Promise<RepositorySnapshot>;
+  /** Metadata lookup only. Never changes the file snapshot. */
+  resolve(ref: string): Promise<RepositoryRevision>;
+  /** Recheck the requester's current catalog permissions before each tool. */
+  authorize(): Promise<void>;
+}
+
+/** Only fixed, public errors can cross the repository boundary. */
+export const readErrors = {
+  unavailable: "Repository or revision unavailable. Check your access and the selected branch.",
+  unsupported: "This repository cannot be read without a box. Private chat cannot start one.",
+  missing: "File or directory not found at this revision.",
+  blocked: "This path cannot be read in private chat.",
+  size: "This file is binary, too large or contains sensitive data.",
+  range: "The requested line range is outside the file.",
+  limit: "Repository read limit reached. Narrow the request in a follow-up.",
+};
+export class RepositoryError extends Error {
+  constructor(readonly code: keyof typeof readErrors) {
+    super(readErrors[code]);
+  }
+}

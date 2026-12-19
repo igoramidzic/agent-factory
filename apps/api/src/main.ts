@@ -27,6 +27,7 @@ import { readGitIdentity } from "@af/scm-git";
 import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
 import { startConversations } from "./conversations";
+import { conversationRepositories } from "./repositories";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
 import { syncCatalogFile, titleOptions } from "./bootstrap";
@@ -71,16 +72,19 @@ const containers =
 // Each person's own GitLab token instead of one for the factory. The key their
 // tokens are sealed under may live in the database, so the schema comes first.
 let gitlabSignIn: GitLabSignIn | undefined;
+let conversationToken: ((userId: string) => Promise<string | null>) | undefined;
 let secretKeySource: "configured" | "database" | undefined;
 if (env.AF_GITLAB_SIGNIN) {
   if (local) throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
   if (env.AF_AUTO_MIGRATE) await migrate(pool);
   const secret = await resolveSecretKey(pool, env.AF_SECRET_KEY);
   secretKeySource = secret.source;
+  const secrets = createSecretBox(secret.key);
+  conversationToken = (userId) => currentGitLabToken({ store, secrets, userId });
   gitlabSignIn = createGitLabSignIn({
     url: env.AF_SCM_GITLAB_URL,
     store,
-    secrets: createSecretBox(secret.key),
+    secrets,
     signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
     ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
   });
@@ -325,8 +329,12 @@ function pollSuggestions() {
     });
 }
 const stopConversations = env.AF_CONVERSATIONS_ENABLED
-  ? await startConversations(store, models, env, () =>
-      app.log.warn("Conversation processing failed"),
+  ? await startConversations(
+      store,
+      models,
+      env,
+      () => app.log.warn("Conversation processing failed"),
+      conversationRepositories(store, env, conversationToken),
     )
   : undefined;
 let stopping = false;
