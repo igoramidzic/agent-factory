@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { MarkdownPreview } from "@/components/markdown";
-import { Pipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
 import { STATUS } from "@/components/status-badge";
 import { TaskOrigin } from "@/components/task-origin";
@@ -280,15 +279,7 @@ function WorkingRow({ task }: { task: TaskDto }) {
         />
         <TitleLink task={task} className="text-xs font-medium sm:text-sm" />
         <div className="flex shrink-0 items-center gap-3 text-xs max-sm:hidden">
-          {/* The bar says where the task is. Its words are for hover and screen readers. */}
-          {!waiting && task.workflow !== "conversation" && (
-            <span title={headline}>
-              <Pipeline task={task} step={step} className="w-20" />
-            </span>
-          )}
-          <span className={cn(!waiting && task.workflow !== "conversation" && "sr-only")}>
-            {headline}
-          </span>
+          <span>{headline}</span>
           <span className="w-16 text-right whitespace-nowrap text-muted-foreground tabular-nums">
             {time}
           </span>

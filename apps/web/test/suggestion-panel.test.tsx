@@ -265,7 +265,7 @@ it("keeps the next suggestion usable while dismissal is saving and closes after 
     finishSave();
   }
   await waitFor(() => expect(setSuggestionDismissed).toHaveBeenCalledTimes(2));
-  screen.getByRole("heading", { name: "Tasks" });
+  screen.getByRole("heading", { name: "What should we work on?" });
 });
 
 it("puts a whole merge request away from its row", async () => {

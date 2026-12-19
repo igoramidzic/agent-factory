@@ -116,7 +116,11 @@ function TaskDetail({ id }: { id: string }) {
   const changed = counts !== undefined && counts.files > 0;
   const shown = changed ? panel : "closed";
   const beside = shown !== "closed";
-  const { showLatest, jumpToLatest } = useFollowLatest(feed.events.length, live, waiting);
+  const { history, showLatest, jumpToLatest } = useFollowLatest(
+    feed.loading ? 0 : feed.events.length + 1,
+    live,
+    waiting,
+  );
 
   const changesButton = useRef<HTMLButtonElement>(null);
   // The conversation gets narrower and so longer. Keep its end in view if it was.
@@ -133,7 +137,7 @@ function TaskDetail({ id }: { id: string }) {
       wasLive.current = false;
       if (atLatest.current) jumpToLatest();
     }
-  }, [live, listsFiles]);
+  }, [live, listsFiles, jumpToLatest]);
   const [target, setTarget] = useState<ChangesTarget>();
   const wasBeside = useRef(beside);
   useEffect(() => {
@@ -146,7 +150,7 @@ function TaskDetail({ id }: { id: string }) {
       if (performance.now() < until) frame = requestAnimationFrame(follow);
     });
     return () => cancelAnimationFrame(frame);
-  }, [beside]);
+  }, [beside, jumpToLatest]);
 
   if (task.error) {
     const missing = task.error instanceof ApiError && task.error.status === 404;
@@ -227,6 +231,7 @@ function TaskDetail({ id }: { id: string }) {
         cancelling={cancelling}
         onCancel={send.isPending ? undefined : () => cancel.mutate()}
         onLatest={showLatest ? jumpToLatest : undefined}
+        history={history}
         actions={
           changed && (
             <ChangesButton

@@ -22,9 +22,11 @@ export function useFlip(root: RefObject<HTMLElement | null>, enabled = true) {
     if (!container) return;
     const rows = [...container.querySelectorAll<HTMLElement>("[data-flip]")];
     const places = new Map<string, Place>();
+    // Measured from the list itself, so that scrolling the page moves nothing.
+    const origin = container.getBoundingClientRect().top;
     for (const row of rows)
       places.set(row.dataset.flip!, {
-        top: row.getBoundingClientRect().top + window.scrollY,
+        top: row.getBoundingClientRect().top - origin,
         group: row.dataset.flipGroup,
       });
     const previous = before.current;

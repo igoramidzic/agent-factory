@@ -27,7 +27,7 @@ const EDGE = 12;
 const ARROW = 12;
 /** How long the page keeps moving up to make room for a card: what it shows may still be loading. */
 const FIT_MS = 2000;
-/** The header stays put over the page as it scrolls. */
+/** On a narrow window a bar stays put over the page as it scrolls. */
 const HEADER = 56;
 /** A new page is shown whole for a moment, before everything but one element dims. */
 const SETTLE_MS = 900;
@@ -208,6 +208,15 @@ export function TourGuide({ tour }: { tour: TaskTour }) {
 
 type Box = Record<"left" | "top" | "right" | "bottom", number>;
 
+/** The nearest part of the page that scrolls the element: the window itself never does. */
+function scrollerOf(element: HTMLElement): HTMLElement | undefined {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const { overflowY } = getComputedStyle(parent);
+    if (overflowY === "auto" || overflowY === "scroll") return parent;
+  }
+  return undefined;
+}
+
 /** The outline around a step's element, inside the window. */
 function outline(element: HTMLElement, { live }: TourStep): Box {
   const box = element.getBoundingClientRect();
@@ -292,7 +301,7 @@ function Guide({ tour, step }: { tour: TaskTour; step: TourStep }) {
         const over = box.bottom + spaceFor(card.current) - window.innerHeight;
         const fits = over > 0 && over <= box.top - HEADER - MARGIN;
         if (fits && elapsed < arrives + FIT_MS)
-          window.scrollBy(0, still ? over : Math.ceil(over / 4));
+          scrollerOf(element)?.scrollBy(0, still ? over : Math.ceil(over / 4));
       }
       const to = outline(element, step);
       const box = there || !travels ? to : between(from, to, (elapsed - leaves) / MOVING.travel);

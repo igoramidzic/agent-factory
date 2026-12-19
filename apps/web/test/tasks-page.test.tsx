@@ -64,6 +64,11 @@ function render(path = "/tasks") {
   );
 }
 
+/** The page itself, without the sidebar, which lists every one of the person's chats. */
+function pageOf(html: string) {
+  return html.slice(html.indexOf("<main"));
+}
+
 function task(id: string, status: TaskDto["status"]): TaskDto {
   return {
     id,
@@ -162,7 +167,7 @@ it("opens the tour on the composer alone and adds the rest of the page as it goe
 
   const first = render();
   expect(first).toContain("Describe a task");
-  expect(first).toMatch(/<nav[^>]*invisible/);
+  expect(first).toMatch(/data-slot="sidebar"[^>]*invisible opacity-0/);
   // The request is only written once the box is clicked.
   expect(first).not.toMatch(
     /Clear the search field|Choose repository|Start task|My task|Suggested from|Team task/,
@@ -178,8 +183,10 @@ it("opens the tour on the composer alone and adds the rest of the page as it goe
   expect(tasks).toContain("Improve keyboard navigation");
   expect(tasks).toContain("Clear the search field with Escape");
   expect(tasks).not.toMatch(
-    /<nav[^>]*invisible|My task|Team task|Export ledger entries|Automatic MR task settings/,
+    /data-slot="sidebar"[^>]*invisible opacity-0|My task|Team task|Export ledger entries|Automatic MR task settings/,
   );
+  // The sidebar lists the same pretend work, to look at only.
+  expect(tasks).toMatch(/<nav aria-label="Chats" inert="".*Clear the search field.*<main/);
 
   expect(render("/tasks?q=team")).toContain("Team task");
   remember(key, "done");
@@ -236,10 +243,10 @@ it("lets the account remember completion when storage is blocked", () => {
   expect(render()).toContain("invisible opacity-0");
 });
 
-it("keeps debugging and Jira out of the header without probing box endpoints", () => {
+it("keeps debugging and Jira out of the sidebar without probing box endpoints", () => {
   const html = render();
   expect(html).not.toMatch(/href="\/(containers|jira)"/);
-  expect(html).toContain('aria-label="Your tasks"');
+  expect(html).toContain('aria-label="New chat"');
   expect(html).toContain("Describe a task");
   expect(html).not.toMatch(
     /Loading tasks|skeleton|Everyone else|>Mine<|Nothing to pick up|Filter tasks|tablist/,
@@ -260,13 +267,18 @@ it("shows your tasks or the team's, most pressing first, and ignores retired sta
   // Yours stay in front. The team's are one press away, and a search looks through both.
   const mine = render();
   expect(mine).toMatch(
-    /aria-label="Your tasks" aria-current="page".*href="\/tasks\?tasks=team".*Waiting work/,
+    /aria-label="New chat" aria-current="page".*href="\/tasks\?tasks=team".*Waiting work/,
   );
   expect(mine).not.toContain("Team work");
   const team = render("/tasks?tasks=team");
   expect(team).toMatch(/aria-labelledby="team-finished".*Team work/);
-  expect(team).not.toMatch(/Waiting work|Suggested from/);
-  expect(render("/tasks?q=finished")).not.toMatch(/aria-current="page"|Team work|Waiting work/);
+  expect(pageOf(team)).not.toMatch(/Waiting work|Suggested from/);
+  // The sidebar keeps listing your chats, whatever the page shows.
+  expect(team).toMatch(/<nav aria-label="Chats".*Waiting work.*<main/);
+  const found = render("/tasks?q=finished");
+  expect(found).not.toMatch(/aria-current="page"|Team work/);
+  expect(pageOf(found)).toContain("Finished work");
+  expect(pageOf(found)).not.toContain("Waiting work");
   expect(render("/tasks?q=work")).toMatch(/Results for “work”.*Waiting work.*Team work/);
   session.seesAllTasks = false;
   expect(render("/tasks?tasks=team")).not.toMatch(/Team work|tasks=team/);
@@ -301,7 +313,20 @@ it("asks for answers first, then shows work under way, new results and the log",
   // The team's are to look at: nothing to answer, and no news of their own.
   const team = render("/tasks?tasks=team");
   expect(team).toMatch(/Waiting for an answer.*Team asked.*Finished.*Team done/);
-  expect(team).not.toMatch(/>Answer<|New results|Needs your answer|Asked</);
+  expect(pageOf(team)).not.toMatch(/>Answer<|New results|Needs your answer|Asked</);
+});
+
+it("says in words what each task under way is doing, with no bar to read it from", () => {
+  seedTasks("mine", [
+    task("Coding", "running"),
+    task("Queued", "queued"),
+    { ...task("Chatting", "running"), workflow: "conversation" },
+  ]);
+  const page = pageOf(render());
+  expect(page).toMatch(/Coding.*<span>Starting<\/span>/);
+  expect(page).toMatch(/Queued.*<span>Waiting to start<\/span>/);
+  expect(page).toMatch(/Chatting.*<span>Answering<\/span>/);
+  expect(page).not.toMatch(/aria-label="Pipeline"|\((?:current|pending)\)/);
 });
 
 it("lists active and finished work together, with nothing to expand", () => {

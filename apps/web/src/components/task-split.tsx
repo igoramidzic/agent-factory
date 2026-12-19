@@ -1,34 +1,37 @@
 import {
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import { useSideBySide, type PanelState } from "@/hooks/use-changes";
+import { cn } from "@/lib/utils";
 
 const SLIDE_MS = 200;
-const PAGE = "64rem";
-// Half the window, with its gap to the window's edge.
-const WIDTH = "clamp(26rem, 50cqw - 1.5rem, 72rem)";
-/** The page's own padding above its content, in pixels. */
-const PAGE_PADDING = 24;
-const TAKEN = "(var(--panel-width) + 1.5rem)";
+// Half of what the sidebar leaves.
+const WIDTH = "clamp(26rem, 50cqw, 72rem)";
+/** Neither side is dragged narrower than this, in pixels. */
+const NARROWEST = 352;
+const KEY_STEP = 32;
+const WIDTH_KEY = "agent-factory.panel-width";
 
-// Where the page sits with the panel closed: centered.
-const CENTERED = `max(0px, (100cqw - ${PAGE}) / 2)`;
-// With it open: only as far left as the panel needs, then narrower.
-const BESIDE = `max(0px, min(${CENTERED}, 100cqw - ${PAGE} - ${TAKEN}))`;
+function rememberedWidth(): number | null {
+  try {
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
+    return Number.isFinite(saved) && saved >= NARROWEST ? saved : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * A page with a panel to its right, such as a task and its changes. Opening it moves the page over to make
- * room, with the panel riding along on its right edge, level with the progress bar:
- * --panel-open eases from 0 to 1, and everything follows it. --panel-full does the
- * same from there to a panel that fills the window, with the page, at the width it
- * has, pushed out to the left. The page scrolls as ever. The panel stays in view
- * and scrolls by itself. Where there is no room for both, it slides over the page.
- * A page without a task's progress bar has the panel start level with its content.
+ * A page with a panel to its right, such as a chat and its changes. Each scrolls by itself, so the
+ * panel stays put while the conversation moves. Opening the panel takes its width from
+ * the page. The edge between them drags to share the room differently, and the choice is kept.
+ * `full` gives the panel all of it. Where there is no room for both, the panel covers the page.
  */
 export function TaskSplit({
   state,
@@ -38,7 +41,7 @@ export function TaskSplit({
 }: {
   state: PanelState;
   panel: ReactNode;
-  /** How wide the panel is beside the page. Half the window unless given. */
+  /** How wide the panel is beside the page until it is dragged. Half the room unless given. */
   width?: string;
   children: ReactNode;
 }) {
@@ -64,111 +67,95 @@ export function TaskSplit({
     };
   }, [open]);
 
-  // With the page out of sight, its scrollbar would move nothing anyone can see. The
-  // panel takes the room kept for it, and the site header keeps its contents in place.
+  const [dragged, setDragged] = useState(rememberedWidth);
+  const [dragging, setDragging] = useState(false);
+  const resize = (next: number) => {
+    const room = root.current?.clientWidth ?? 0;
+    const width = Math.round(Math.max(NARROWEST, Math.min(next, room - NARROWEST)));
+    setDragged(width);
+    try {
+      localStorage.setItem(WIDTH_KEY, String(width));
+    } catch {
+      // It still holds until the page is left.
+    }
+  };
+  const onDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (!dragging || !root.current) return;
+    resize(root.current.getBoundingClientRect().right - event.clientX);
+  };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const current = event.currentTarget.parentElement?.clientWidth ?? NARROWEST;
+    resize(current + (event.key === "ArrowLeft" ? KEY_STEP : -KEY_STEP));
+  };
+
+  // The panel covers the page: nothing behind it can be reached.
   const covered = full || (open && !docked);
-  useLayoutEffect(() => {
-    if (!covered) return;
-    const page = document.documentElement;
-    page.style.setProperty("--scrollbar", `${window.innerWidth - page.clientWidth}px`);
-    page.style.overflow = "hidden";
-    page.style.scrollbarGutter = "auto";
-    return () => {
-      for (const name of ["--scrollbar", "overflow", "scrollbar-gutter"])
-        page.style.removeProperty(name);
-    };
-  }, [covered]);
-
-  useLayoutEffect(() => {
-    const split = root.current;
-    const progress = split?.querySelector<HTMLElement>("[data-slot=task-progress]");
-    const history = split?.querySelector<HTMLElement>("[data-slot=task-history]");
-    if (!mounted || !docked || !split) return;
-    const measure = () => {
-      const top = split.getBoundingClientRect().top;
-      // The bar sticks to the header, so ask what follows it where it belongs.
-      const above =
-        progress && history
-          ? history.getBoundingClientRect().top - progress.offsetHeight - top
-          : PAGE_PADDING;
-      split.style.setProperty("--above", `${above}px`);
-      split.style.setProperty("--panel-top", `${top + above}px`);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    for (const element of [document.body, split, progress, history])
-      if (element) observer.observe(element);
-    window.addEventListener("scroll", measure, { passive: true });
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("scroll", measure);
-      window.removeEventListener("resize", measure);
-    };
-  }, [mounted, docked]);
-
+  const beside = docked && !full;
   const style = {
-    "--panel-width": width,
-    "--panel-open": open && docked ? 1 : 0,
-    "--panel-full": full && docked ? 1 : 0,
-    "--stuck": "calc(var(--header-height) - 1px)",
+    // Never so wide that the page has no room left, whatever was dragged on a wider window.
+    "--panel-width": dragged ? `min(${dragged}px, 100cqw - ${NARROWEST}px)` : width,
   } as CSSProperties;
 
   return (
-    // Clipped so the closed panel, past the page's edge, adds no scroll.
-    <div className="@container overflow-x-clip">
-      <div
-        ref={root}
-        style={style}
-        className="transition-[--panel-open,--panel-full] duration-200 ease-out motion-reduce:transition-none"
-      >
-        <div
-          style={{
-            width: `min(${PAGE}, 100cqw - ${TAKEN} * var(--panel-open))`,
-            marginLeft: `calc(${CENTERED} + (${BESIDE} - ${CENTERED}) * var(--panel-open) - (${BESIDE} + min(${PAGE}, 100cqw - ${TAKEN})) * var(--panel-full))`,
-          }}
-          className="relative"
-        >
-          <div inert={covered}>{children}</div>
-          {mounted &&
-            (docked ? (
-              // The page's own padding is the gap before it.
-              <div
-                style={{
-                  width:
-                    "calc(var(--panel-width) + (100cqw - var(--panel-width)) * var(--panel-full))",
-                  // Through the room the page leaves under its last row, so the panel
-                  // stays put at the end of the page instead of being pushed up by it.
-                  bottom: "calc(-1 * var(--page-end, 0px))",
-                }}
-                className="pointer-events-none absolute top-0 left-full z-11"
-              >
-                <div
-                  inert={!open}
-                  data-state={open ? "open" : "closed"}
-                  style={{
-                    // Under the header's border when it fills the window, on it otherwise.
-                    top: "calc(var(--stuck) + 1px * var(--panel-full))",
-                    marginTop: "calc(var(--above, 0px) * (1 - var(--panel-full)))",
-                    height:
-                      "calc(100dvh - var(--stuck) - 1px * var(--panel-full) - (max(0px, var(--panel-top, 0px) - var(--stuck)) + 1.5rem) * (1 - var(--panel-full)))",
-                  }}
-                  className="pointer-events-auto sticky transition-[opacity,translate] duration-200 ease-out data-[state=closed]:translate-x-4 data-[state=closed]:opacity-0 motion-reduce:transition-none starting:translate-x-4 starting:opacity-0"
-                >
-                  {panel}
-                </div>
-              </div>
-            ) : (
-              <div
-                inert={!open}
-                data-state={open ? "open" : "closed"}
-                className="fixed inset-x-0 top-(--header-height) bottom-0 z-11 transition-[translate] duration-200 ease-out data-[state=closed]:translate-x-full motion-reduce:transition-none starting:translate-x-full"
-              >
-                {panel}
-              </div>
-            ))}
-        </div>
+    <div
+      ref={root}
+      style={style}
+      className={cn(
+        "@container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden",
+        dragging && "cursor-col-resize select-none",
+      )}
+    >
+      <div inert={covered} className="h-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+        {children}
       </div>
+      {mounted && (
+        <div
+          inert={!open}
+          data-state={open ? "open" : "closed"}
+          className={cn(
+            "h-full shrink-0 overflow-hidden bg-background motion-reduce:transition-none",
+            beside
+              ? "relative w-(--panel-width) border-l border-input transition-[width,opacity] duration-200 ease-out data-[state=closed]:w-0 data-[state=closed]:opacity-0 starting:w-0 starting:opacity-0"
+              : "absolute inset-0 z-11 transition-[translate,opacity] duration-200 ease-out data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
+            dragging && "transition-none",
+          )}
+        >
+          {beside && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize panel"
+              tabIndex={0}
+              title="Drag to resize"
+              className={cn(
+                "absolute inset-y-0 -left-px z-12 w-1.5 cursor-col-resize touch-none outline-none transition-colors hover:bg-foreground/25 focus-visible:bg-ring",
+                dragging && "bg-foreground/40",
+              )}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setDragging(true);
+              }}
+              onPointerMove={onDrag}
+              onPointerUp={() => setDragging(false)}
+              onPointerCancel={() => setDragging(false)}
+              onDoubleClick={() => {
+                setDragged(null);
+                try {
+                  localStorage.removeItem(WIDTH_KEY);
+                } catch {
+                  // Nothing was kept to forget.
+                }
+              }}
+              onKeyDown={onKey}
+            />
+          )}
+          {/* At its full width from the start, so nothing in it reflows as it slides. */}
+          <div className={cn("h-full", beside ? "w-(--panel-width)" : "w-full")}>{panel}</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -208,6 +208,7 @@ it("links a task to each runner that worked on it, preferring history over local
       runnerHistory,
     },
   });
+  await user.click(await screen.findByRole("button", { name: "Chat details" }));
   await user.click(await screen.findByRole("button", { name: "2 boxes" }));
   const previous = await screen.findByRole("link", { name: /Stopped responding/ });
   expect(previous.getAttribute("href")).toBe("/containers/previous");

@@ -8,7 +8,7 @@ import {
   BoxIcon,
   Columns3Icon,
   CornerDownLeftIcon,
-  ListIcon,
+  SquarePenIcon,
   PackageOpenIcon,
   LogOutIcon,
   PaletteIcon,
@@ -42,7 +42,6 @@ import { useRecentTasks } from "@/hooks/use-tasks";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { taskList } from "@/lib/task-list";
-import { cn } from "@/lib/utils";
 import { isDarkTheme, isTheme, THEME_LABELS, THEME_OPTIONS, type Theme } from "@/lib/theme";
 
 function ThemeOptions({ current, close }: { current: Theme; close: () => void }) {
@@ -114,9 +113,9 @@ function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: Ac
   // commands (including Log out) as the default for Enter.
   const actions = [
     {
-      label: "Go to your tasks",
-      keywords: ["go to tasks"],
-      icon: ListIcon,
+      label: "New chat",
+      keywords: ["go to tasks", "go to your tasks", "start a task", "home"],
+      icon: SquarePenIcon,
       run: () => go("/tasks"),
     },
     {
@@ -288,10 +287,10 @@ export function CommandPalette({
           aria-label="Search tasks and commands"
           aria-keyshortcuts="Meta+K Control+K"
           disabled={disabled}
-          className="min-w-8 shrink cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground sm:w-60"
+          className="h-8 min-w-0 flex-1 cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground"
         >
           <SearchIcon />
-          <span className={cn("truncate", !search && "hidden sm:block")}>{search || "Search"}</span>
+          <span className="truncate">{search || "Search"}</span>
           <Kbd className="ml-auto h-4.5 shrink-0 text-[0.6875rem] max-sm:hidden">
             {mac ? "⌘ K" : "Ctrl K"}
           </Kbd>

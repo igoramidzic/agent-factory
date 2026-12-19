@@ -1,8 +1,7 @@
 import type { TaskDto } from "@af/core/api-contract";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { Pipeline } from "../src/components/pipeline";
-import { TaskSummary } from "../src/components/task-summary";
+import { TaskFacts, TaskSummary } from "../src/components/task-summary";
 import { taskDetail } from "./task-detail";
 
 function render(overrides: Partial<TaskDto>, loading = false, cancelling = false) {
@@ -19,6 +18,10 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
   );
 }
 
+/** What "Chat details" lists once it is opened. */
+const facts = (overrides: Partial<TaskDto>) =>
+  renderToStaticMarkup(<TaskFacts task={taskDetail({ status: "running", ...overrides })} />);
+
 it("shows the current step without a speaker label and keeps header cancellation only for pending questions", () => {
   expect(render({})).toContain("Writing the change");
   expect(render({})).not.toMatch(/Coding agent|Review agent/);
@@ -33,7 +36,8 @@ it.each(["completed", "failed", "cancelled"] as const)(
   "keeps %s task history visible without a delete action",
   (status) => {
     const html = render({ status });
-    expect(html).toContain("Pipeline");
+    // What happened is in the conversation: the header only says how it ended.
+    expect(html).not.toMatch(/Pipeline|Writing the change|22s/);
     expect(html).not.toContain("Delete");
     expect(html).not.toContain("Cancel task");
     expect(html).not.toContain("Coding agent");
@@ -46,23 +50,22 @@ it("keeps shared tasks read-only", () => {
 });
 
 it("links the published result and keeps the branch copyable", () => {
-  const html = render({
-    status: "completed",
-    result: {
-      kind: "pull_request",
-      url: "https://github.com/team/docs/pull/25",
-      number: 25,
-      branch: "docs-update",
-      draft: false,
-      reviewerRequested: null,
-    },
-  });
+  const published = {
+    kind: "pull_request",
+    url: "https://github.com/team/docs/pull/25",
+    number: 25,
+    branch: "docs-update",
+    draft: false,
+    reviewerRequested: null,
+  } as const;
+  const html = render({ status: "completed", result: published });
   expect(html).toContain("View pull request #25");
-  expect(html).toContain("Copy branch");
-  expect(html).toContain("Pipeline");
-  expect(html).not.toContain('aria-current="step"');
-  expect(html).toContain("16s");
-  expect(html).toContain("(skipped)");
+  // The branch waits with the chat's other details.
+  expect(html).not.toContain("docs-update");
+  expect(facts({ status: "completed", result: published })).toMatch(
+    /Branch.*docs-update.*aria-label="Copy branch"/,
+  );
+  expect(html).toMatch(/data-tour="progress".*Done.*View pull request #25/);
 });
 
 it("offers to open a merge request only when the branch has a link", () => {
@@ -76,7 +79,7 @@ it("offers to open a merge request only when the branch has a link", () => {
   expect(render({ status: "completed", result: { ...branch, url: null } })).not.toContain("href=");
 });
 
-it("keeps the result action with the timed stages on a shared task", () => {
+it("keeps the result action on a shared task", () => {
   const html = render({
     mine: false,
     status: "completed",
@@ -89,53 +92,88 @@ it("keeps the result action with the timed stages on a shared task", () => {
       reviewerRequested: null,
     },
   });
-  expect(html).toMatch(
-    /aria-label="Task progress".*View draft merge request !9.*aria-label="Pipeline"/,
-  );
+  expect(html).toContain("View draft merge request !9");
   expect(html).not.toContain("Delete");
 });
 
-it("marks just the current stage, including paused and stopped states", () => {
-  expect(render({}).match(/aria-current="step"/g)).toHaveLength(1);
-  expect(render({ status: "awaiting_input" })).toContain("(waiting)");
+it("says what a working task is doing and for how long, until it pauses or stops", () => {
+  const working = render({});
+  expect(working).toMatch(/<\/h1>.*data-tour="progress".*Working.*Writing the change.*22s/);
+  expect(render({ status: "queued" })).toMatch(/data-tour="progress".*Waiting for a free box/);
+  // A question stops the clock: the badge alone says what it waits for.
+  const waiting = render({ status: "awaiting_input" });
+  expect(waiting).toContain("Needs input");
+  expect(waiting).not.toMatch(/Writing the change|22s/);
   const stopping = render({}, false, true);
   expect(stopping).toContain("Cancelling…");
-  expect(stopping).not.toContain("Cancel task");
-  expect(stopping).not.toContain("Working");
+  expect(stopping).not.toMatch(/Cancel task|Working|Writing the change/);
 });
 
-it("shows a single setup segment on both progress bars", () => {
-  const compact = renderToStaticMarkup(
-    <Pipeline task={{ status: "queued", phase: "resolve" }} step="container" />,
+it("waits for history before saying what a task is doing on reload", () => {
+  const loading = render({}, true);
+  expect(loading).not.toMatch(/Writing the change|22s/);
+  expect(render({})).toContain("22s");
+});
+
+it("heads a chat with one line: where it is, its name, then how it stands", () => {
+  const chat = {
+    title: "Export ledger entries",
+    repoSlug: "team/ledger",
+    model: "sonnet",
+    effort: "high",
+  } as const;
+  const html = render(chat);
+  expect(html).toMatch(
+    /<header.*Repository:.*team\/ledger.*<h1[^>]*title="Export ledger entries".*aria-label="Chat details".*Working.*Writing the change/,
   );
-  for (const html of [compact, render({})]) {
-    expect(html.match(/<li\b/g)).toHaveLength(4);
-    expect(html).toContain("Set up");
-  }
-  expect(render({})).toContain('title="6s"');
+  expect(html).not.toMatch(/<section|aria-label="Task progress"|aria-label="Pipeline"|Time worked/);
+  // The rest is a click away, so the line stays short.
+  expect(html).not.toMatch(/Model|High|<dl/);
 });
 
-it("distinguishes cancelled stages from errors on both progress bars", () => {
-  const compact = (status: "failed" | "cancelled") =>
-    renderToStaticMarkup(<Pipeline task={{ status, phase: "implement" }} />);
-  for (const html of [compact("cancelled"), render({ status: "cancelled" })]) {
-    expect(html).toContain("(cancelled)");
-    expect(html).not.toContain("negative");
-    expect(html).not.toContain('aria-current="step"');
-  }
-  for (const html of [compact("failed"), render({ status: "failed" })]) {
-    expect(html).toContain("(failed)");
-    expect(html).toContain("bg-negative");
-  }
+it("lists a chat's repository, model and requester in its details", () => {
+  const mine = facts({ repoSlug: "team/ledger", model: "sonnet", effort: "high" });
+  expect(mine).toMatch(/Repository.*team\/ledger.*Model.*High/);
+  expect(mine).not.toMatch(/Asked by|Branch/);
+  // Someone else's chat says whose it is.
+  expect(facts({ mine: false, requester: { displayName: "Sam" } })).toMatch(/Asked by.*Sam/);
+  expect(facts({ mine: false, requester: undefined })).toMatch(/Asked by.*someone else/);
 });
 
-it("waits for history before mounting the timed pipeline on reload", () => {
-  for (const status of ["running", "completed"] as const) {
-    const loading = render({ status }, true);
-    expect(loading).not.toContain('aria-label="Pipeline"');
-    expect(loading).not.toContain("22s");
-    const ready = render({ status });
-    expect(ready).toContain('aria-label="Pipeline"');
-    expect(ready).toContain("22s");
-  }
+it("marks a private chat as one, and says when it is answering", () => {
+  const working = render({ workflow: "conversation" });
+  expect(working).toMatch(/Private chat.*data-tour="progress".*Answering/);
+  const done = render({ workflow: "conversation", status: "completed" });
+  expect(done).toContain("Private chat");
+  expect(done).not.toContain("Answering");
+});
+
+it("puts the page's own actions before the result, and says when work is being stopped", () => {
+  const task = taskDetail({
+    status: "completed",
+    result: {
+      kind: "pull_request",
+      url: "https://github.com/team/docs/pull/25",
+      number: 25,
+      branch: "docs-update",
+      draft: false,
+      reviewerRequested: null,
+    },
+  });
+  const html = renderToStaticMarkup(
+    <TaskSummary
+      task={task}
+      step={undefined}
+      timing={{ stage: "publish", durations: {} }}
+      loading={false}
+      cancelling={false}
+      actions={<button type="button">Changes</button>}
+    >
+      <span>Started from Jira</span>
+    </TaskSummary>,
+  );
+  expect(html).toMatch(/Done.*>Changes<\/button>.*View pull request #25/);
+  // What the page adds about the task is listed with its details, not in the line.
+  expect(html).not.toContain("Started from Jira");
+  expect(render({}, false, true)).toMatch(/role="status"[^>]*>.*Cancelling…/);
 });

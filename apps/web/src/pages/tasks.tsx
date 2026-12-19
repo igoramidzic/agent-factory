@@ -312,7 +312,7 @@ export function TasksPage() {
 
   if (!tour.shows("tasks"))
     return (
-      <Page className="grid-cols-1 pt-[16svh]">
+      <Page className="max-w-3xl grid-cols-1 pt-[16svh]">
         <h1 className="sr-only">Tasks</h1>
         <PracticeComposer tour={tour} />
       </Page>
@@ -324,9 +324,23 @@ export function TasksPage() {
       width={SUGGESTION_PANEL_WIDTH}
       panel={<SuggestionPanel open={board ? open : undefined} onOpen={setOpen} />}
     >
-      <Page className="grid-cols-1">
-        <h1 className="sr-only">Tasks</h1>
-        <TaskComposer guided={touring && !tour.finishing} />
+      <Page className="grid-cols-1 pb-[20svh]">
+        {/* A new chat starts here: the question, and the box to answer it in. */}
+        <div
+          className={cn(
+            "mx-auto grid w-full max-w-3xl grid-cols-1 gap-5",
+            board && !search && "pt-[clamp(0.5rem,9svh,6rem)] pb-2",
+          )}
+        >
+          {!board || search ? (
+            <h1 className="sr-only">Tasks</h1>
+          ) : (
+            <h1 className="text-center text-2xl font-semibold tracking-tight text-balance">
+              What should we work on?
+            </h1>
+          )}
+          <TaskComposer guided={touring && !tour.finishing} />
+        </div>
         {touring ? (
           <PracticeBoard sentAt={tour.startedAt} leaving={tour.finishing} />
         ) : (

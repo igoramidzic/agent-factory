@@ -107,7 +107,7 @@ it("waits for a click after the first edit and then follows later saves", async 
   expect(screen.queryByRole("button", { name: /^Changes/ })).toBeNull();
   expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
 
-  const split = document.querySelector<HTMLElement>("[style*='--panel-open:']")!;
+  const split = document.querySelector<HTMLElement>("[style*='--panel-width:']")!;
   const closedLayout = split.style.cssText;
   emit(saved(1));
   expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
@@ -154,12 +154,10 @@ it("fills the window and comes back with Escape", async () => {
   const conversation = screen.getByText("Update docs", { selector: "p" }).closest("[inert]");
   expect(conversation).toBeNull();
   await user.click(region.getByRole("button", { name: "Maximize changes" }));
-  // The page behind it has no scrollbar until it is back.
-  expect(document.documentElement.style.overflow).toBe("hidden");
+  // The conversation behind it is out of reach until it is back.
   expect(screen.getByText("Update docs", { selector: "p" }).closest("[inert]")).not.toBeNull();
   await user.keyboard("{Escape}");
   expect(screen.getByText("Update docs", { selector: "p" }).closest("[inert]")).toBeNull();
-  expect(document.documentElement.style.overflow).toBe("");
   region.getByRole("button", { name: "Maximize changes" });
 
   // Someone writing a message keeps the panel. Elsewhere, Escape closes it.

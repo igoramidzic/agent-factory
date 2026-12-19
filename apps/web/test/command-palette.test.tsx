@@ -52,7 +52,7 @@ it.each(["/tasks", "/tasks/123", "/containers"])(
     await user.click(draft);
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("dialog", { name: "Command palette" });
-    expect(screen.getByRole("option", { name: "Go to your tasks" })).toBeDefined();
+    expect(screen.getByRole("option", { name: "New chat" })).toBeDefined();
     expect(screen.queryByRole("option", { name: "Go to Jira" })).toBeNull();
     expect(screen.getByRole("option", { name: "Go to boxes" })).toBeDefined();
     expect(screen.getByRole("option", { name: /Change theme/ })).toBeDefined();

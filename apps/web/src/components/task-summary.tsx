@@ -3,6 +3,7 @@ import {
   ArrowUpRightIcon,
   CopyIcon,
   CpuIcon,
+  EllipsisIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitPullRequestIcon,
@@ -13,36 +14,36 @@ import {
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { ContextMeter } from "@/components/context-meter";
-import { TimedPipeline } from "@/components/pipeline";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
+import { TaskTitle } from "@/components/task-title";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { StageTiming } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
-import { cn } from "@/lib/utils";
 
-/** One fact about the task: what it is, said by its icon and to screen readers. */
+/** One line of the chat's details: what it is, then its value. */
 function Fact({
   icon: Icon,
   label,
-  className,
   children,
 }: {
   icon: LucideIcon;
   label: string;
-  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className={cn("flex min-h-7 max-w-full min-w-0 items-center gap-1.5", className)}>
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="sr-only">{label}:</span>
-      {children}
+    <div className="flex min-h-7 min-w-0 items-center gap-2">
+      <dt className="flex w-24 shrink-0 items-center gap-1.5 text-muted-foreground">
+        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+        {label}
+      </dt>
+      <dd className="flex min-w-0 flex-1 items-center gap-1">{children}</dd>
     </div>
   );
 }
@@ -99,6 +100,45 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
   );
 }
 
+/** What there is to know about a chat beyond its name: where it works, on what, and for whom. */
+export function TaskFacts({ task }: { task: TaskDto }) {
+  const target = taskTarget(task);
+  return (
+    <dl className="grid grid-cols-1 gap-0.5">
+      {target && (
+        <Fact icon={FolderGit2Icon} label="Repository">
+          <RepositoryLink label={target} url={taskRepoUrl(task)} />
+        </Fact>
+      )}
+      {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
+        <Fact icon={GitBranchIcon} label="Branch">
+          <code className="min-w-0 wrap-anywhere select-all">{task.result.branch}</code>
+          <CopyBranch value={task.result.branch} />
+        </Fact>
+      )}
+      {task.model && (
+        <Fact icon={CpuIcon} label="Model">
+          <span className="min-w-0 truncate">
+            {modelName(task.model)}
+            {task.effort && (
+              <span className="text-muted-foreground"> · {EFFORT_LABELS[task.effort]}</span>
+            )}
+          </span>
+        </Fact>
+      )}
+      {!task.mine && (
+        <Fact icon={UserIcon} label="Asked by">
+          <span className="min-w-0 truncate">{task.requester?.displayName ?? "someone else"}</span>
+        </Fact>
+      )}
+    </dl>
+  );
+}
+
+/**
+ * The bar over a chat, in one line: where it is and what it is called, then how it stands
+ * and what can be done about it. Everything else about it waits behind "Chat details".
+ */
 export function TaskSummary({
   task,
   step,
@@ -117,9 +157,9 @@ export function TaskSummary({
   loading: boolean;
   cancelling: boolean;
   onCancel?: (() => void) | undefined;
-  /** More buttons for the progress bar, which stays in view. */
+  /** More buttons for the header, which stays in view. */
   actions?: ReactNode;
-  /** More about the task, in line under its title. */
+  /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
   const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
@@ -127,113 +167,110 @@ export function TaskSummary({
   const status = displayStatus(task);
   const meter = task.status === "running" && !loading && !cancelling ? context : undefined;
   const target = taskTarget(task);
+  const doing =
+    active && !cancelling && !loading && task.status !== "awaiting_input"
+      ? meter?.compacting
+        ? "compacting"
+        : nowDoing(task, step)
+      : undefined;
   return (
-    <>
-      <div data-tour="heading" className="mb-4 min-w-0 text-xs">
-        {/* One fact per item, each led by its own icon, so they read apart when they wrap. */}
-        <div className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 text-muted-foreground">
-          {target && (
-            <Fact icon={FolderGit2Icon} label="Repository">
-              <RepositoryLink label={target} url={taskRepoUrl(task)} />
-            </Fact>
-          )}
-          {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
-            <Fact icon={GitBranchIcon} label="Branch" className="max-sm:order-last max-sm:w-full">
-              <code className="min-w-0 truncate select-all">{task.result.branch}</code>
-              <CopyBranch value={task.result.branch} />
-            </Fact>
-          )}
-          {task.model && (
-            <Fact icon={CpuIcon} label="Model">
-              <span
-                className="min-w-0 truncate"
-                title={`${modelName(task.model)}${task.effort ? `, ${EFFORT_LABELS[task.effort].toLowerCase()} thinking` : ""}`}
-              >
-                {modelName(task.model)}
-                {task.effort && (
-                  <span className="text-muted-foreground/70"> · {EFFORT_LABELS[task.effort]}</span>
-                )}
-              </span>
-            </Fact>
-          )}
-          {!task.mine && (
-            <Fact icon={UserIcon} label="Asked by">
-              <span className="min-w-0 truncate">
-                {task.requester?.displayName ?? "someone else"}
-              </span>
-            </Fact>
-          )}
-          <TaskOrigin task={task} />
-          {children}
-        </div>
-      </div>
-
-      <section
-        aria-label="Task progress"
-        data-slot="task-progress"
-        data-tour="progress"
-        className="@container sticky top-[calc(var(--header-height)-1px)] z-10 grid grid-cols-1 gap-3 border-y border-input bg-[color-mix(in_oklab,var(--muted)_40%,var(--card))] px-4 py-3 text-xs shadow-[0_4px_8px_-4px_rgb(0_0_0/0.16)] max-md:-mx-4 md:border-x md:px-5 md:py-4 dark:bg-card dark:shadow-black/50"
+    <header className="z-10 min-w-0 shrink-0 border-b border-input bg-background text-xs">
+      <div
+        data-tour="heading"
+        className="flex min-h-12 min-w-0 items-center gap-2 px-4 py-1.5 md:px-5"
       >
-        {/* Beside an open panel there is less room: the step is cut short, not the buttons moved. */}
-        <div className="flex min-h-7 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap sm:gap-x-3">
+        {/* Where the chat is, then its name, as a path. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          {target && (
+            <div className="flex max-w-40 min-w-0 shrink-0 items-center gap-2 text-muted-foreground max-md:hidden xl:max-w-64">
+              <FolderGit2Icon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="sr-only">Repository:</span>
+              <RepositoryLink compact label={target} url={taskRepoUrl(task)} />
+              <span aria-hidden="true" className="text-muted-foreground/60">
+                /
+              </span>
+            </div>
+          )}
+          <h1 title={task.title} className="min-w-0 font-medium tracking-tight">
+            <TaskTitle key={task.id} title={task.title} className="block truncate" />
+          </h1>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title="Chat details"
+                aria-label="Chat details"
+                className="shrink-0 text-muted-foreground"
+              >
+                <EllipsisIcon />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" aria-label="Chat details" className="w-80 gap-1 p-3">
+              <TaskFacts task={task} />
+              <div className="flex min-h-7 items-center text-muted-foreground empty:hidden">
+                {children}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <div className="flex shrink-0 items-center gap-1.5 text-xs max-sm:hidden">
+            <TaskOrigin task={task} />
+          </div>
+        </div>
+        {/* How it stands, and while it works, what it is doing right now. */}
+        <div
+          data-slot="task-progress"
+          data-tour="progress"
+          className="flex max-w-[45%] min-w-0 items-center gap-2 pl-2"
+        >
           {cancelling ? (
             <span
               role="status"
-              className="inline-flex h-6 items-center gap-1.5 bg-muted px-2 font-medium text-muted-foreground"
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 bg-muted px-2 font-medium text-muted-foreground"
             >
               <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
             </span>
           ) : (
             <StatusBadge
+              compact
               mine={task.mine}
               status={status}
               starting={loading || isStarting(task, step)}
             />
           )}
-          {active &&
-            !cancelling &&
-            !loading &&
-            task.status !== "awaiting_input" &&
-            (meter?.compacting ? (
-              <span
-                role="status"
-                className="min-w-0 text-muted-foreground max-sm:order-last max-sm:w-full"
-              >
-                <span className="font-medium text-foreground">Automatically compacting.</span> This
-                may take a couple of minutes.
-              </span>
-            ) : (
-              <span className="min-w-0 truncate text-muted-foreground max-sm:order-last max-sm:w-full">
-                {nowDoing(task, step)}
-              </span>
-            ))}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            {meter && <ContextMeter context={meter} />}
-            <span className="font-mono text-[0.75rem] text-muted-foreground tabular-nums sm:text-[0.8125rem]">
-              {loading ? "…" : formatElapsed(elapsed)}
+          {doing === "compacting" ? (
+            <span role="status" className="min-w-0 truncate text-muted-foreground max-lg:hidden">
+              <span className="font-medium text-foreground">Automatically compacting.</span> This
+              may take a couple of minutes.
             </span>
-          </span>
-          {actions}
-          {task.unansweredQuestions && (
-            <span className="hidden sm:inline text-muted-foreground">No changes</span>
+          ) : (
+            doing && (
+              <span title={doing} className="min-w-0 truncate text-muted-foreground max-sm:hidden">
+                {doing}
+              </span>
+            )
           )}
+          {doing && (
+            <span className="shrink-0 font-mono text-[0.75rem] text-muted-foreground tabular-nums">
+              {formatElapsed(elapsed)}
+            </span>
+          )}
+          {meter && <ContextMeter context={meter} />}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 empty:hidden">
+          {task.unansweredQuestions && (
+            <span className="text-muted-foreground max-sm:hidden">No changes</span>
+          )}
+          {actions}
           {onCancel && task.mine && status === "awaiting_input" && !cancelling && (
             <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
               <SquareIcon data-icon="inline-start" />{" "}
-              <span className="sm:@max-md:sr-only max-[350px]:sr-only">Cancel task</span>
+              <span className="max-[350px]:sr-only">Cancel task</span>
             </Button>
           )}
           {task.result && !task.unansweredQuestions && <ResultAction result={task.result} />}
         </div>
-        {/* Mount the bar at its measured widths. Only subsequent live updates transition. */}
-        {task.workflow === "conversation" ? (
-          <span className="text-muted-foreground">Chat only. No repository access or changes.</span>
-        ) : loading ? (
-          <div aria-hidden="true" className="h-11 sm:h-13" />
-        ) : (
-          <TimedPipeline timing={timing} status={status} />
-        )}
-      </section>
-    </>
+      </div>
+    </header>
   );
 }

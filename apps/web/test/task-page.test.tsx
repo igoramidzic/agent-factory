@@ -70,10 +70,12 @@ it.each(["completed", "failed"] as const)("still requires a message for a %s tas
   expect(html).toMatch(/<button[^>]*type="submit"[^>]* disabled=/);
 });
 
-it("puts a single decision in the sticky chat composer without bulk or pagination controls", () => {
+it("puts a single decision in the docked chat composer without bulk or pagination controls", () => {
   const html = render({ status: "awaiting_input", pendingInput });
   expect(html).toContain("Needs input");
-  expect(html).toMatch(/sticky bottom-0.*<form.*Should shipping be free\?.*<textarea.*Your answer/);
+  expect(html).toMatch(
+    /data-slot="task-history".*data-slot="task-composer".*<form.*Should shipping be free\?.*<textarea.*Your answer/,
+  );
   expect(html).toMatch(
     /Should shipping be free\?.*The ad and checkout disagree on the minimum.*Choose an answer/,
   );

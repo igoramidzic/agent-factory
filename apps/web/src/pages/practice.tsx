@@ -79,17 +79,16 @@ function useSentFrom(from: SentFrom | null) {
   return page;
 }
 
-/** The page itself keeps still, so that what the guide points at does too. */
-const STILL =
-  "[&>[data-slot=task-page]]:h-[calc(100dvh-var(--header-height))] [&>[data-slot=task-page]]:min-h-0 [&_[data-slot=task-history]]:relative [&_[data-slot=task-history]]:min-h-0 [&_[data-slot=task-history]]:overflow-x-hidden [&_[data-slot=task-history]]:overflow-y-auto [&_[data-slot=task-history]]:[scrollbar-width:none]";
+/** The page keeps still by itself. Its scrollbar would only draw the eye from what the guide points at. */
+const STILL = "h-full [&_[data-slot=task-history]]:[scrollbar-width:none]";
 
 /** What the steps before the work starts leave out, hidden in place so that nothing moves. */
 const PARTS =
-  "[&_[data-tour=progress]]:transition-[opacity,translate,visibility] [&_[data-tour=progress]]:delay-300 [&_[data-tour=progress]]:duration-700 [&_[data-slot=task-history]]:transition-colors [&_[data-slot=task-history]]:duration-700";
+  "[&_[data-tour=progress]]:transition-[opacity,translate,visibility] [&_[data-tour=progress]]:delay-300 [&_[data-tour=progress]]:duration-700";
 const NO_PROGRESS =
   "[&_[data-tour=progress]]:invisible [&_[data-tour=progress]]:translate-y-3 [&_[data-tour=progress]]:opacity-0";
 const NO_ACTIVITY =
-  "[&_[data-slot=task-history]]:border-transparent [&_[data-slot=task-history]]:bg-transparent [&_[data-slot=task-history]>:not([data-tour=asked])]:invisible [&_[data-slot=task-history]+*]:invisible";
+  "[&_[data-slot=task-thread]>:not([data-tour=asked])]:invisible [&_[data-slot=task-composer]]:invisible";
 
 export function PracticePage() {
   const tour = useOutletContext<TaskTour>();

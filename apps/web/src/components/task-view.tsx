@@ -1,9 +1,7 @@
-import { ArrowDownIcon, ArrowLeftIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { ArrowDownIcon } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
 import { TaskSummary } from "@/components/task-summary";
-import { TaskTitle } from "@/components/task-title";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -46,42 +44,56 @@ function Request({ text }: { text: string }) {
   );
 }
 
-/** Keeps the newest of `count` entries in view until the reader scrolls away from it. */
+/** How near the end still counts as reading the newest, in pixels. */
+const NEAR_END = 48;
+
+/**
+ * Keeps the newest of `count` entries in view until the reader scrolls away from it. A
+ * chat opens on its newest entry. `history` goes on the element that scrolls.
+ */
 export function useFollowLatest(count: number, live: boolean, waiting: boolean) {
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const pinned = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
-  const jumpToLatest = () => {
+  const jumpToLatest = useCallback(() => {
     pinned.current = true;
-    window.scrollTo({ top: document.documentElement.scrollHeight });
-  };
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, [scroller]);
 
-  // Follow the newest event while the reader is at the bottom; leave them alone otherwise.
+  // Follow the newest event while the reader is at the end; leave them alone otherwise.
   useEffect(() => {
+    if (!scroller) return;
     const onScroll = () => {
       pinned.current =
-        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48;
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
       setShowLatest(!pinned.current);
     };
     const observer = new ResizeObserver(onScroll);
-    observer.observe(document.body);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    observer.observe(scroller);
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+    scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       observer.disconnect();
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      scroller.removeEventListener("scroll", onScroll);
     };
-  }, []);
+  }, [scroller]);
   const wasLive = useRef(false);
+  const landed = useRef(false);
   useLayoutEffect(() => {
-    if ((live || wasLive.current) && pinned.current) jumpToLatest();
+    // Arriving, the conversation is read from where it has got to.
+    const arriving = !landed.current && scroller !== null && count > 0;
+    if (arriving) landed.current = true;
+    if ((arriving || live || wasLive.current) && pinned.current) jumpToLatest();
     wasLive.current = live;
-  }, [count, live, waiting]);
+  }, [count, live, waiting, scroller, jumpToLatest]);
 
-  return { showLatest, jumpToLatest };
+  return { history: setScroller, showLatest, jumpToLatest };
 }
 
-/** A task's page, from what is known about it. The tour shows its practice task here too. */
+/**
+ * A chat, from what is known about its task: what it is and how far along, the conversation,
+ * which scrolls by itself, and the composer under it. The tour shows its practice task here too.
+ */
 export function TaskView({
   task,
   step,
@@ -93,6 +105,7 @@ export function TaskView({
   cancelling,
   onCancel,
   onLatest,
+  history,
   actions,
   details,
   changes,
@@ -111,7 +124,9 @@ export function TaskView({
   onCancel?: (() => void) | undefined;
   /** Scrolls to the newest activity. Absent while it is in view. */
   onLatest?: (() => void) | undefined;
-  /** More buttons for the progress bar. */
+  /** Given the element the conversation scrolls in. */
+  history?: ((element: HTMLElement | null) => void) | undefined;
+  /** More buttons for the header. */
   actions?: ReactNode;
   /** More about the task, in line under its title. */
   details?: ReactNode;
@@ -128,31 +143,8 @@ export function TaskView({
   return (
     <div
       data-slot="task-page"
-      className="mx-auto flex min-h-[calc(100dvh-var(--header-height))] w-full max-w-5xl flex-col px-4 pt-5 wrap-anywhere [--thread-bg:color-mix(in_oklab,var(--muted)_75%,var(--card))] md:px-6 dark:[--thread-bg:var(--background)]"
+      className="flex h-full min-h-0 w-full min-w-0 flex-col wrap-anywhere [--thread-bg:var(--background)]"
     >
-      <div data-tour="heading" className="mb-2 grid grid-cols-1 gap-2">
-        <Button
-          asChild
-          variant="ghost"
-          size="xs"
-          className="-ml-2 justify-self-start text-muted-foreground"
-        >
-          <Link to="/tasks">
-            <ArrowLeftIcon data-icon="inline-start" /> Tasks
-          </Link>
-        </Button>
-        <h1
-          title={task.title}
-          className="min-w-0 text-xl leading-snug font-semibold tracking-tight wrap-anywhere"
-        >
-          <TaskTitle
-            key={task.id}
-            title={task.title}
-            className="line-clamp-2 sm:truncate sm:block"
-          />
-        </h1>
-      </div>
-
       <TaskSummary
         task={task}
         step={step}
@@ -167,50 +159,59 @@ export function TaskView({
       </TaskSummary>
 
       <div
+        ref={history}
         data-slot="task-history"
-        className="grid flex-1 grid-cols-1 content-start gap-3 bg-(--thread-bg) px-4 pt-3 pb-5 max-md:-mx-4 md:border-x md:border-input md:px-5 [&_:is(button,a,textarea)]:scroll-mt-56 [&_:is(button,a,textarea)]:scroll-mb-40"
+        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8"
       >
-        <RequesterMessage
-          at={task.createdAt}
-          requester={
-            task.startSource === "automatic"
-              ? "MR automation"
-              : task.startSource === "mcp"
-                ? `${author} via MCP`
-                : author
-          }
+        <div
+          data-slot="task-thread"
+          className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
         >
-          <Request text={task.prompt} />
-        </RequesterMessage>
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-        {loading ? (
-          <p role="status" className="text-xs text-muted-foreground">
-            Loading activity…
-          </p>
-        ) : items.length === 0 && !error ? (
-          <p className="text-xs text-muted-foreground">No activity yet.</p>
-        ) : (
-          <Timeline
-            items={items}
-            live={live && !context?.compacting}
-            requester={mine ? undefined : requester}
-          />
-        )}
-        {task.error &&
-          !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
+          <RequesterMessage
+            at={task.createdAt}
+            requester={
+              task.startSource === "automatic"
+                ? "MR automation"
+                : task.startSource === "mcp"
+                  ? `${author} via MCP`
+                  : author
+            }
+          >
+            <Request text={task.prompt} />
+          </RequesterMessage>
+          {error && (
             <Alert variant="destructive">
-              <AlertDescription className="whitespace-pre-wrap">{task.error}</AlertDescription>
+              <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-        {changes}
-        {question}
+          {loading ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              Loading activity…
+            </p>
+          ) : items.length === 0 && !error ? (
+            <p className="text-xs text-muted-foreground">No activity yet.</p>
+          ) : (
+            <Timeline
+              items={items}
+              live={live && !context?.compacting}
+              requester={mine ? undefined : requester}
+            />
+          )}
+          {task.error &&
+            !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
+              <Alert variant="destructive">
+                <AlertDescription className="whitespace-pre-wrap">{task.error}</AlertDescription>
+              </Alert>
+            )}
+          {changes}
+          {question}
+        </div>
       </div>
 
-      <div className="sticky bottom-0 z-10 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] max-md:-mx-4 md:border-x md:border-input md:px-5">
+      <div
+        data-slot="task-composer"
+        className="relative z-10 shrink-0 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6"
+      >
         <div
           aria-hidden="true"
           className={cn(
@@ -231,7 +232,7 @@ export function TaskView({
             <ArrowDownIcon />
           </Button>
         )}
-        {children}
+        <div className="mx-auto w-full max-w-3xl">{children}</div>
       </div>
     </div>
   );

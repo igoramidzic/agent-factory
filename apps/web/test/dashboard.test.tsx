@@ -274,7 +274,7 @@ it("switches between personal and team work from the header", async () => {
   await user.click(team);
   expect(team.getAttribute("aria-current")).toBe("page");
   await screen.findByText("Team project");
-  await user.click(nav.getByRole("link", { name: "Your tasks" }));
+  await user.click(nav.getByRole("link", { name: "New chat" }));
   await screen.findByText(/No tasks yet/);
   expect(screen.queryByText("Team project")).toBeNull();
 });

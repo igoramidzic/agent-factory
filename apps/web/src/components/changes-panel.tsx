@@ -485,15 +485,14 @@ export function ChangesPanel({
     <aside
       ref={panel}
       aria-label="Changes"
-      className={cn(
-        "@container flex h-full flex-col overflow-hidden border-input bg-background text-xs",
-        // Filling the window, it goes to the edges and needs no frame.
-        !full && "border max-lg:border-0",
-      )}
+      className="@container flex h-full flex-col overflow-hidden bg-background text-xs"
     >
-      <header className="grid shrink-0 gap-1 border-b border-input bg-card px-4 py-2">
+      <header className="grid shrink-0 gap-1 border-b border-input bg-card px-4 pt-2.5 pb-2">
         <div className="flex min-h-7 items-center gap-2">
-          <h2 className="text-sm font-semibold">Changes</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <FileDiffIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+            Changes
+          </h2>
           {counts && counts.files > 0 && (
             <>
               <span className="truncate text-muted-foreground">

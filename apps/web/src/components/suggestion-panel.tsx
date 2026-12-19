@@ -316,7 +316,7 @@ export function SuggestionPanel({
       tabIndex={-1}
       aria-label={`Merge request ${name}`}
       // A shade apart from the page, so it reads as a sheet laid beside it.
-      className="flex h-full flex-col overflow-hidden border border-input bg-[color-mix(in_oklab,var(--muted)_75%,var(--card))] text-xs shadow-[0_8px_30px_-12px_rgb(0_0_0/0.25)] outline-none max-lg:border-0"
+      className="flex h-full flex-col overflow-hidden bg-[color-mix(in_oklab,var(--muted)_75%,var(--card))] text-xs outline-none"
     >
       <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-input bg-card px-4 py-2">
         <span className="min-w-0 truncate text-muted-foreground">

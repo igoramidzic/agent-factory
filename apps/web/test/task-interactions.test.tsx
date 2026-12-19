@@ -542,6 +542,7 @@ it("copies the published branch, and offers no containers when there are none", 
     },
     listSandboxes: async () => ({ runtime: "podman", sandboxes: [] }),
   });
+  await user.click(await screen.findByRole("button", { name: "Chat details" }));
   await user.click(await screen.findByRole("button", { name: "Copy branch" }));
   expect(await navigator.clipboard.readText()).toBe(result.branch);
   expect(screen.queryByRole("button", { name: /box/i })).toBeNull();
@@ -555,7 +556,7 @@ it("only sends the workspace deadline once the owner is viewing a nearly expired
   const extendWorkspace = vi.fn().mockResolvedValue(taskDetail());
   const task = taskDetail({ status: "completed", warmExpiresAt, canExtendWorkspace: true });
   openTask(task, { extendWorkspace });
-  await screen.findByRole("region", { name: "Task progress" });
+  await screen.findByRole("heading", { name: "Update docs" });
   const check = () => document.dispatchEvent(new Event("visibilitychange"));
   visibility.mockReturnValue("visible");
   check();
@@ -576,7 +577,7 @@ it("never extends someone else’s workspace even on a stale grant", async () =>
   openTask(taskDetail({ mine: false, warmExpiresAt, canExtendWorkspace: true }), {
     extendWorkspace,
   });
-  await screen.findByRole("region", { name: "Task progress" });
+  await screen.findByRole("heading", { name: "Update docs" });
   document.dispatchEvent(new Event("visibilitychange"));
   expect(extendWorkspace).not.toHaveBeenCalled();
 });

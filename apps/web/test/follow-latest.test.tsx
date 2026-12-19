@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, it } from "vitest";
+import "./dom";
+import { useFollowLatest } from "../src/components/task-view";
+
+/** A conversation taller than its box. jsdom lays nothing out, so the heights are given. */
+function Conversation({ count, live }: { count: number; live: boolean }) {
+  const { history, showLatest, jumpToLatest } = useFollowLatest(count, live, false);
+  return (
+    <>
+      <div
+        data-testid="history"
+        ref={(element) => {
+          if (element) {
+            Object.defineProperty(element, "clientHeight", { configurable: true, value: 200 });
+            Object.defineProperty(element, "scrollHeight", {
+              configurable: true,
+              get: () => 200 + count * 100,
+            });
+          }
+          history(element);
+        }}
+      />
+      {showLatest && (
+        <button type="button" onClick={jumpToLatest}>
+          Jump to latest
+        </button>
+      )}
+    </>
+  );
+}
+
+const history = () => screen.getByTestId("history");
+function scrollTo(top: number) {
+  history().scrollTop = top;
+  fireEvent.scroll(history());
+}
+
+it("opens a chat on its newest entry and follows new ones while the reader stays there", () => {
+  const view = render(<Conversation count={0} live />);
+  // The conversation arrives: it is read from where it has got to.
+  view.rerender(<Conversation count={8} live />);
+  expect(history().scrollTop).toBe(1000);
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+
+  view.rerender(<Conversation count={9} live />);
+  expect(history().scrollTop).toBe(1100);
+  // Within a few pixels of the end still counts as being there.
+  scrollTo(870);
+  view.rerender(<Conversation count={10} live />);
+  expect(history().scrollTop).toBe(1200);
+});
+
+it("leaves a reader who scrolled back alone until they ask for the latest", async () => {
+  const user = userEvent.setup();
+  const view = render(<Conversation count={8} live />);
+  act(() => scrollTo(300));
+  const jump = screen.getByRole("button", { name: "Jump to latest" });
+  view.rerender(<Conversation count={12} live />);
+  expect(history().scrollTop).toBe(300);
+
+  await user.click(jump);
+  expect(history().scrollTop).toBe(1400);
+  act(() => scrollTo(1400));
+  expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+  view.rerender(<Conversation count={13} live />);
+  expect(history().scrollTop).toBe(1500);
+});
+
+it("shows the end of the work once more as it finishes, then stays where it is put", () => {
+  const view = render(<Conversation count={8} live />);
+  // The outcome arrives as the task stops being live.
+  view.rerender(<Conversation count={9} live={false} />);
+  expect(history().scrollTop).toBe(1100);
+  view.rerender(<Conversation count={10} live={false} />);
+  expect(history().scrollTop).toBe(1100);
+});

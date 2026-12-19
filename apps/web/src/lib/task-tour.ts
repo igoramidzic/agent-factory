@@ -74,13 +74,13 @@ const CONTENT = [
     page: "task",
     target: "progress",
     title: "Follow its progress here",
-    body: "A task is set up, implemented, reviewed and then published as a merge request. You’ll see the stage it’s in and how long each one takes.",
+    body: "A task is set up, implemented, reviewed and then published as a merge request. What it is doing right now shows here, next to its status.",
     next: "Watch it work",
   },
   {
     id: "container",
     page: "task",
-    target: "stage-setup",
+    target: "progress",
     align: "end",
     live: true,
     title: "First, a clean machine",
@@ -89,7 +89,7 @@ const CONTENT = [
   {
     id: "code",
     page: "task",
-    target: "stage-implement",
+    target: "progress",
     align: "end",
     live: true,
     title: "An agent writes the change",
@@ -107,7 +107,7 @@ const CONTENT = [
   {
     id: "review",
     page: "task",
-    target: "stage-review",
+    target: "progress",
     align: "end",
     live: true,
     title: "A second agent checks it",
@@ -116,7 +116,7 @@ const CONTENT = [
   {
     id: "publish",
     page: "task",
-    target: "stage-publish",
+    target: "progress",
     align: "end",
     live: true,
     title: "Then it’s published",

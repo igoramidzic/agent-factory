@@ -31,8 +31,8 @@ function remembered(taskId: string): PanelState | undefined {
   }
 }
 
-/** Below this there is no room beside the conversation, so the panel covers it. */
-const SIDE_BY_SIDE = "(min-width: 64rem)";
+/** Below this the sidebar leaves no room beside the conversation, so the panel covers it. */
+const SIDE_BY_SIDE = "(min-width: 72rem)";
 
 function watchWidth(onChange: () => void) {
   const media = window.matchMedia(SIDE_BY_SIDE);
