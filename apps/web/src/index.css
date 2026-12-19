@@ -122,6 +122,7 @@
 .mint,
 .github-light,
 .lavender,
+.mario,
 .nord,
 .dracula,
 .gruvbox,
@@ -211,6 +212,25 @@
   --warning: #905912;
   --info: #325fb0;
   --selection: #fbd9e6;
+}
+
+.mario {
+  --background: #eaf6ff;
+  --foreground: #112b50;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #c81020;
+  --primary-foreground: #ffffff;
+  --muted: #d7ecff;
+  --muted-foreground: #405879;
+  --accent: #ffdf70;
+  --border: #b4d6f4;
+  --input: #87b4df;
+  --positive: #006b32;
+  --negative: #a31244;
+  --warning: #815000;
+  --info: #0054ad;
+  --selection: #a2d4ff;
 }
 
 .nord {
