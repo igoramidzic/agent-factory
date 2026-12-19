@@ -31,6 +31,10 @@ A service where engineers hand coding tasks to background agents. The requester 
             +--------------------------------------------+
 ```
 
+## Web workspace roadmap
+
+The [v1 implementation plan](docs/workspace-v1.md) covers persistent chat, Agent Factory Boxes, private drafts, publishing, GitLab review and CI. See the [feature checklist](docs/workspace-scope.md) for the 35 v1 capabilities and deferred ideas.
+
 ## Two ways to run it
 
 The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of defaults; every setting can still be set on its own.

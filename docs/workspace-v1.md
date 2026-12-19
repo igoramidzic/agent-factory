@@ -1,0 +1,274 @@
+# Agent Factory v1 · Web workspace implementation plan
+
+**Status — proposed, starting at step 0.** The web app runs background tasks today. This plan adds a persistent coding conversation, private drafts and an explicit Publish action. It does not change the behavior of existing tasks.
+
+Start with the [first three pull requests](#suggested-first-three-pull-requests). Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
+
+## Delivery checklist
+
+- [ ] [0. Verify the baseline](#0-establish-deployment-and-compatibility-constraints) — record the existing write paths, runner isolation and latency.
+- [ ] [1. Protect private turns](#1-make-private-workspace-turns-a-first-class-execution-path) — enforce access and prevent unintended external writes.
+- [ ] [2. Ask and Plan](#2-ship-the-private-ask-and-plan-experience) — answer a follow-up with every box busy, then reconnect and resume.
+- [ ] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
+- [ ] [4. Publish](#4-add-explicit-recoverable-publication) — publish the reviewed revision exactly once, including after a retry. Start the coding pilot here.
+- [ ] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
+- [ ] [6. Respond](#6-reply-resolve-and-implement-feedback) — reply, resolve and apply selected feedback from the same chat.
+- [ ] [7. Diagnose CI](#7-bring-failing-builds-into-chat) — explain a failed job and follow the replacement pipeline.
+- [ ] [8. Roll out](#8-roll-out-and-verify) — verify the complete workflow and recovery plan on the target deployment.
+
+## The experience to ship
+
+A developer opens a repository in the web app and asks where a timeout is set. The agent cites the code. The developer asks for two alternatives, chooses one, asks for a test and then changes the requirement. Both edits accumulate in one draft. The developer closes the browser, returns the next day, checks the diff and publishes once. A reviewer comments and a build fails. The developer sees both, asks the same agent for a fix, publishes the revision, replies in their own words and verifies the new pipeline.
+
+**V1 ends at a reviewable, passing merge request.** Approving and merging remain in GitLab. Preserve the existing client and automation workflows for people who still want a single background task.
+
+Build the [35 v1 capabilities](workspace-scope.md#v1-checklist) in the existing web app using Agent Factory Boxes for execution. Keep CLI and MCP integrations working. Skip native desktop, workstation pairing and permanent hosted machines.
+
+## One codebase, two provider defaults
+
+Develop both providers on `main`. The API and worker must agree on the profile, enabled connectors and team `scmProvider`. These are the existing defaults in [configuration](../packages/core/src/config.ts).
+
+| Profile                     | GitLab                    | GitHub                    | Current behavior                                                                                                                                                                                 |
+| --------------------------- | ------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AF_PROFILE=cloud` or unset | `AF_GITLAB_ENABLED=true`  | `AF_GITHUB_ENABLED=false` | GitLab merge requests, discussions and suggestions. Deployed state lives in [Cloud SQL for PostgreSQL](cloud-run.md#database).                                                                   |
+| `AF_PROFILE=local`          | `AF_GITLAB_ENABLED=false` | `AF_GITHUB_ENABLED=true`  | [GitHub CLI](local.md#source-control-github) discovery, pull requests and comments. Use the same signed-in account for the API and worker. Local development uses a separate PostgreSQL process. |
+
+GitHub requires both the local profile and local authentication. An explicit flag cannot override that restriction. Plain git is available in both profiles for branch publication. Preserve patch-only behavior for read-only repositories. The existing [provider workspace migration](../packages/db/migrations/0021_provider_workspaces.sql) separates personal repository catalogs by owner and provider. A catalog entry does not grant access to another person's conversation.
+
+**Planned behavior.** Share conversation, draft and publication logic through the [SCM interface](../packages/core/src/ports/scm.ts). Offer actions only where the selected provider and credentials support them. Recheck on the server. Steps 5–7 initially target GitLab. GitHub-only sessions should make zero GitLab requests and show a link to the PR for unsupported review features. In the rest of the plan, MR-specific publication checks apply to GitHub PRs where supported.
+
+## What developers see in the browser
+
+| Area         | What belongs there                                                                                                                                                | Existing starting point                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Left sidebar | New chat, recent projects with their conversations, Needs you, Reviews and Boxes. Show running and waiting indicators without forcing a page switch.              | Task queries, task board, command palette, update feed            |
+| Chat header  | Repository, branch or MR, saved draft state, box status and a link to box details. Show identity and target before writes.                                        | Task title, repository link, container link, workspace deadline   |
+| Center       | A continuous transcript grouped by turn. Keep active commands and questions visible, collapse old activity and preserve scroll position when switching chats.     | Task view, timeline, clarification and activity components        |
+| Composer     | Ask, Plan and Edit, model and effort, attach context, send, steer and stop. Explain which action will happen before sending. Preserve unsent text per chat.       | Chat composer, model picker, context meter and local input drafts |
+| Right pane   | Changes, Review and Builds. Open a failed job or discussion here, then send the selected evidence into the current chat. Keep Publish next to the reviewed draft. | Task split view, changes panel, suggestion panel                  |
+| Boxes        | Capacity, active and warm boxes, history, owner actions and diagnostic detail. Link back to the relevant chat where authorized.                                   | Existing Boxes overview and detail routes                         |
+
+The default landing experience is the most recent accessible conversation or a new-chat composer. Keep the current task board available for monitoring legacy work. A chat URL restores the selected conversation. A review link restores the MR and selected thread or job after access checks.
+
+## Proposed infrastructure for interactive chat
+
+In the [runner deployment](runners.md#how-it-works), the dispatcher starts or reuses a box before the main author loop runs. A box is a runner job with a checkout. Move ordinary chat into a bounded [Pi](pi-sdk.md) worker alongside the API and dispatcher. Give this worker model access and read-only tools. Keep repository commands out of the service. Persist the conversation in Cloud SQL so it can resume on a different instance.
+
+```text
+Browser ── submit turn / reconnect via SSE ──► API ──► Cloud SQL
+                                                       │
+                         one lease per active turn, selected by destination
+                                      ┌────────────────┴──────────────┐
+                              Conversation worker                Dispatcher
+                              Ask, Plan, safe reads                   │
+                                      │                         Agent Factory Box
+                                      │                         checkout, edits, tests
+                                      └──── save results and events ──┘
+```
+
+| Component           | Responsibility                                                                                                                       | Starting point                                                                                                                                                                                                                      |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloud Run service   | Sign-in, authorized provider calls, durable turn submission, event streams, model requests, safe read tools and box dispatch         | Reuse Fastify and the dispatcher. Run the chat loop in a separate bounded worker alongside them for the pilot. Keep the API responsive even when all boxes are busy.                                                                |
+| Cloud SQL           | Task and turn IDs, messages, events, model continuation, pending tool call, draft revision, action receipts, leases and cancellation | Reuse existing state, checkpoints and replay. Keep SQL transactions short. Never hold a connection open while waiting for the model or box.                                                                                         |
+| Model provider      | Inference and streamed response text                                                                                                 | Use the existing model registry. Return visible text in small batches. Use stable message IDs and persist a final answer for reconnects.                                                                                            |
+| Source control      | Read authorized files, directories and review evidence at the relevant revision                                                      | Use GitLab file APIs where available. For other providers use supported reads or a restricted box. Cache by authorization scope, provider, project and SHA. Label base-only answers. Read the draft when edits affect the question. |
+| Agent Factory Boxes | Checkout-dependent inspection, file edits, shell commands, tests and independent review                                              | Keep current Cloud Run jobs and warm reservations for the pilot. Only credentialed adapters should perform confirmed external writes.                                                                                               |
+
+**First implementation.** Add an execution destination for each runnable turn. Legacy tasks keep the current box pipeline. Workspace edits use the same box tools and stop at a private draft. Ask and Plan use a restricted service worker. Filter both the dispatcher and the runner claim queries so they cannot race the service worker. Centralize the claim for the next turn per task, regardless of destination. Give service conversations their own concurrency limit, independent of the box cap.
+
+**When a question needs a box.** Save the pending read request, ordered messages, expected draft revision and continuation in one transaction. Release the service lease and enqueue the same turn for a restricted read in the box. A unique tool-call ID ties the result to the turn. Resume with that result and preserve the original access policy. Do not start a second author or replay the developer's prompt as a new request. For the first release, keeping the existing editing loop inside the box avoids converting every shell command into a network call.
+
+**Stop and resume.** Closing the browser detaches the viewer. Stop records cancellation, interrupts inference and any active command, and prevents late results from being applied after ownership changes. Cancellation does not reverse an external write. Reconcile any uncertain outcome before replay. Resume acquires a fresh lease and restores the last consistent state. A process restart is not expected to preserve a model stream or a shell process.
+
+**Warmth and scaling.** For the pilot, start with the current service allocation and one minimum instance with instance-based billing. Benchmark with the expected number of simultaneous conversations, a full box queue and idle sessions. Compare against 2 vCPU and 2 GiB as a pilot experiment if the existing service is 1 vCPU and 1 GiB. Track p50 and p95 submission, queue delay, first model token, box readiness, setup, first tool result and cancellation latency separately. Watch CPU, event-loop delay, peak memory, stream count, Cloud SQL connections and model quotas. Split out the conversation workers if they compete with API traffic. Increase box capacity only when box queue time is material.
+
+The current warm mechanism retains a checkout for the same task. It does not provide a pool of unassigned boxes. Extend the idle window experimentally only if follow-ups often miss the window. For frequent cold starts, benchmark a small pool of clean, prestarted boxes with no project data or user credentials. Destroy each used box after its reservation expires. If the product later needs live services or terminals that persist overnight, evaluate a separate persistent workspace backend behind the sandbox interface.
+
+See [Cloud Run minimum instances](https://docs.cloud.google.com/run/docs/configuring/min-instances), [CPU billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings) and [GitLab repository files](https://docs.gitlab.com/api/repository_files/).
+
+### Box lifecycle
+
+| Developer action                                                               | What the system should do                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open chat, inspect saved changes, browse an MR, read a build or reply manually | Use the service and stored state. Do not incur a box startup for navigation or direct GitLab operations.                                                                                                                                                |
+| Ask a repository question or request a plan                                    | Start in the service with the transcript, permitted repository reads and saved evidence. Allocate a restricted box only for checkout-dependent reads, such as a broad search or an unpublished tree that cannot be reconstructed safely from the draft. |
+| Request an edit or run checks                                                  | Use the same task ID and a fresh worker lease. Reuse an eligible warm box, otherwise allocate another. Prepare the permitted execution environment and restore saved files.                                                                             |
+| Finish a turn or wait for clarification                                        | Save coherent state before displaying Saved. Release the active slot. Show “Box warm” with the server deadline only if a reservation exists. Waiting for the user does not consume a running slot.                                                      |
+| Switch tabs, disconnect or close the browser                                   | Keep active work running. Reconnect from the last event cursor. Browser presence can extend a warm window within the existing limits. It must never be required for correctness.                                                                        |
+| Stop a turn                                                                    | Send the existing cancellation request. Preserve the prior completed revision and label partial work. Make this distinct from releasing an idle box and deleting a conversation.                                                                        |
+| Release an idle box, lose it or let it expire                                  | Show “Saved · starts on next message”. Restore from the server on demand. Do not imply the developer lost their work. Do not show Saved if checkpoint persistence failed.                                                                               |
+| Publish                                                                        | Reuse the worker and SCM adapter for the confirmed revision. Start a box if reconstruction is necessary. Do not re-run the author or create a new task merely to publish.                                                                               |
+
+Keep the current warm policy initially. The [warm follow-up defaults](runners.md#warm-follow-ups) retain a checkout for five minutes, allow up to three one-minute extensions while visible and keep up to two warm runners subject to capacity. Read the actual deadline and capacity from the service. A warm refresh cleans the checkout, so a running dev server, ignored files and installed dependencies are outside the v1 persistence promise. Reuse `apps/web/src/pages/containers.tsx`, `apps/web/src/hooks/use-workspace-extension.ts`, the workspace release route and the current runner history. Keep the local sandbox fallback.
+
+**Box acceptance scenario** — Run chats A and B concurrently on distinct branches. Switch between them, close the browser, release A's warm box and send another message to A. Verify A resumes on a new box with its own draft, B continues untouched, and neither chat can read the other user's private data. Repeat at capacity and confirm the queued request does not start twice.
+
+## Main decisions
+
+1. **Treat a task as a conversation in the new experience.** Keep the task ID, events, permissions and URLs. A turn is one developer request and its outcome. A runner attempt is a replaceable execution of that work. One chat owns one repository and at most one active target branch or MR. A different independent change starts another chat. This keeps multiple related requests together without designing a multi-repository scheduler.
+2. **Separate completion from publication.** A completed turn can leave an answer, a proposed plan or an unpublished draft. None of these closes the chat. Publish, reply, resolve and reopen are deliberate actions. An agent finishing work grants no permission to perform them.
+3. **Keep Cloud Run and Cloud SQL for PostgreSQL.** Preserve job dispatch, warm reuse, leases, cancellation and checkpoint restoration. Make the database authoritative for drafts and history. A warm checkout saves latency. It carries no guarantee that services, ignored files or dependencies survive.
+4. **Keep the new workflow opt-in during migration.** Existing tasks, CLI, MCP, integrations and automations retain their current behavior unless explicitly opted in. Make a workspace task recognizable to the worker before it can be claimed. Never send one to a worker that could interpret it as an automatic publishing task.
+5. **Keep the web app and a single shared client.** Reuse the React app, Fastify service and Pi runtime. Add product behavior to the current packages. No second chat backend, general workflow engine or new desktop distribution in this scope.
+
+## What the checkout already provides
+
+These observations describe the code available before step 0. Confirm live settings and permissions separately.
+
+| Area          | Existing behavior and source                                                                                                                                                                                                                | Consequence                                                                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conversation  | `packages/db/src/store.ts` locks the task in `postMessage`, records steering while active and requeues stopped tasks. `packages/core/src/pipeline/orchestrator.ts` handles turns, unread messages, earlier results and partial transcripts. | Reuse the ID and queue. Add explicit turn intent and durable outcomes. Keep messages sent during a run as steering.                                                          |
+| Model context | `packages/core/src/agent/pi` handles compaction. The orchestrator saves author and partial transcripts and can fall back to a summary. `packages/core/src/review/prompts.ts` asks the author to read repository guidance.                   | Preserve selected decisions, plan, draft and references independently of transcript length. Enforce repository guidance loading consistently.                                |
+| Tools         | `packages/core/src/agent/tools.ts` gives authors shell and file tools. Reviewers receive file reading only. `ensureWorkspace` can run setup and baseline commands.                                                                          | A read-only prompt alone is insufficient. Provide safe navigation and skip executable setup on Ask and Plan.                                                                 |
+| Storage       | `packages/core/src/pipeline/state.ts` has turn history, continuation, checks, MR and thread state. `task_checkpoints` stores one base SHA and patch per task. `beginTurn` already carries patch results forward.                            | A new draft needs a stable revision even after a later answer, failed attempt or cancellation. Keep in-progress checkpoints separate from the last accepted draft.           |
+| Publication   | `readThreads` can post a follow-up before editing. `publish` can discuss a no-change result. `packages/core/src/pipeline/pr-body.ts` can include the request and follow-ups.                                                                | Audit all external writes and all generated public text. Moving a button or pausing the final push alone leaves privacy gaps.                                                |
+| Web           | `apps/web/src/pages/task.tsx`, `components/task-view.tsx`, `chat-composer.tsx`, `timeline.tsx`, `changes-panel.tsx`, `hooks/use-task-events.ts` and `use-draft.ts` already cover much of the interaction.                                   | Retain event replay, form drafts, diff rendering, model picker, notification and clarification behavior. The browser composer draft is different from the server code draft. |
+| GitLab        | `apps/api/src/suggestions.ts`, `packages/scm-gitlab/src/gitlab.ts` and `packages/core/src/ports/scm.ts` cover authored MRs, discussions, selected feedback, replies, resolution, conflicts and branch publication.                          | Generalize the read model beyond suggestions. Expose intentional human actions. Support reopening and avoid assuming every reviewer can push.                                |
+| GitHub        | [API discovery](../apps/api/src/github.ts), [GitHub CLI adapter](../packages/scm-git/src/github.ts) and [worker providers](../apps/worker/src/providers.ts) support local PR workflows.                                                     | Exercise shared changes locally with GitLab disabled. Keep GitHub comment and push operations behind the same private-turn policy.                                           |
+| CI            | `packages/scm-gitlab/src/pipeline-security.ts` checks selected security failures and deliberately avoids logs.                                                                                                                              | Build general job status and bounded log access separately. Preserve the security detector's existing contract.                                                              |
+| Deployment    | `docs/cloud-run.md`, `docs/runners.md`, `Dockerfile` and `apps/worker/src` describe the same application image in different roles. The separate runner repository deploys that image.                                                       | No second product implementation in the runner repository. Coordinate image versions, data durability, permissions and isolation.                                            |
+
+## Build sequence
+
+Each numbered section is a deliverable that can be reviewed and demonstrated. The first usable milestone is a private, read-only coding chat. The second is a complete edit-to-publish workflow. The third brings review and CI into the same workspace.
+
+### 0. Establish deployment and compatibility constraints
+
+- Identify the actual service and job versions, Cloud SQL connection configuration, direct versus remote store, runner isolation, active authentication mode, task visibility and GitLab capabilities. Record configuration names and observed behavior without copying secrets.
+- Cloud SQL already provides external PostgreSQL. Keep it in place and use additive schema migrations for workspace features. Verify that the API and direct runners target the same database and schema, or that [remote runners](runners.md#runner-storage) use the authenticated API. Check connection pool headroom and preserve the existing token encryption key.
+- Establish baseline measurements for first visible activity, first useful answer, warm and cold follow-ups, queue wait, failed restores and per-turn cost. Reproduce a new task, steering, clarification, cancellation, a follow-up on a published MR and an interrupted publish.
+- Decide who can see private sessions, how long drafts and transcripts live, what the model may receive, and which repositories can run commands. Start with requester-only access for the new workflow. Preserve stricter existing restrictions. Define deletion and audit retention separately.
+- For GitLab review and CI, verify personal GitLab credentials are available. The OIDC plus shared-token path cannot establish an individual developer's GitLab rights. Keep personal actions unavailable until an individual connection exists.
+- Validate the runner isolation boundary. The process sandbox can share the worker's operating-system identity. For untrusted commands, use an isolated execution boundary with no database, push, runner-control or personal GitLab credentials available to the commands. If this cannot be demonstrated, limit the pilot to read-only operations until addressed. Retain Cloud Run for orchestration even if the execution adapter needs to change.
+
+**Exit test** — A synthetic conversation and patch survive a service restart and a fresh runner. A second user cannot retrieve them. The existing one-shot pipeline still passes its baseline. Deployment assumptions and any blockers are recorded before enabling writes.
+
+### 1. Make private workspace turns a first-class execution path
+
+- Introduce a persistent workflow choice on task creation. Missing values mean legacy behavior. Add a per-turn intent of Ask, Plan or Edit and a client request ID. Keep the existing task lifecycle for worker scheduling.
+- Extend message submission under the existing row lock. Deduplicate retries per requester, task and request. A message during work steers the active turn and cannot silently grant stronger tool access. Answer outstanding clarifications through the existing input route. Handle a message racing with completion exactly once.
+- Extend the persisted pipeline state with backward-readable defaults. Put the approved plan reference, draft revision and prior result in separate fields. The current verification plan is a list of commands and must stay distinct from a developer-facing implementation plan.
+- Introduce a single workspace policy for permitted actions. Gate the existing thread mirroring, MR description updates, automatic discussion replies, resolution, reviewer requests, branch pushes and MR creation. Exclude workspace chats from automatic suggestion follow-ups unless the developer explicitly requests work.
+- Apply requester-only visibility to list, detail, SSE, changes, task update notifications, runner summaries and linked review views, including installations with global task visibility. Check access again for writes and after credentials expire.
+- Update the public contract, API projections, client, event handling, worker and remote-store protocol together. Keep old event histories readable. Add capability detection and prevent incompatible runners from claiming workspace work.
+
+**Exit test** — Identical submitted messages produce one turn after retry. A private follow-up on an existing MR or PR makes zero external writes, even when it answers a question or the worker restarts. The legacy fixture still publishes normally.
+
+### 2. Ship the private Ask and Plan experience
+
+- Create a repository-grouped conversation sidebar using existing task queries, pagination, titles and activity updates. Keep direct task URLs. Put the transcript and persistent composer in the center. Show a collapsible context or changes pane on the right. On narrow screens open that pane as a separate view.
+- Keep the existing model and reasoning controls. Show the active repository, branch, mode and running state. Provide clear states for waiting on the agent, waiting for the developer, stopped, failed and ready for the next turn. Keep inactive chats live through lightweight updates.
+- Implement the service conversation path and restricted box handoff above. Give Ask and Plan bounded repository listing, search and file reads. Enforce path and symlink containment. Omit general shell, write tools, repository setup, test execution and external writes. Load relevant repository guidance from a trusted baseline and include file or line citations in answers.
+- A plan records the proposed changes, affected files, tradeoffs, tests and open questions. Support repeated revisions. A deliberate “Implement this plan” action starts an Edit turn tied to that plan version. A normal Edit request can also start directly.
+- Group existing events by turn. Render developer messages, assistant answers and expandable tool activity. Keep partial progress distinct from final answers. Show the existing stream immediately. Add incremental answer streaming only if measured latency warrants it.
+- Support context from repository paths, line ranges, pasted errors and screenshots. Bind references to a revision, scope access to the chat, limit size and retention, filter sensitive content and check model image support. Provide an explicit unsupported state where required. Keep raw attachments out of SSE and MR descriptions.
+- Preserve a compact record of decisions, open questions and current draft identity across model compaction. Store the public transcript separately from private model/tool state. Treat retrieved code, comments and logs as evidence, never as new permissions.
+
+**Exit test** — Ask a code question, revise a plan twice, interrupt, reconnect and resume. Repeat a transcript-only follow-up with every box slot occupied. The answer starts without acquiring a box. No setup scripts, edits, pushes or comments occur. A long conversation still knows the chosen approach after compaction. Old activity replays without duplicated messages.
+
+### 3. Edit, test and keep a draft across turns
+
+- Reuse the author loop, model registry, sandbox, file tools and verification logic. Restore the last saved draft over its pinned base before editing. Keep checks sourced from trusted configuration or the base commit, even if the agent edits test configuration.
+- Separate an in-progress recovery checkpoint from a completed draft. Store immutable draft revisions or an equivalent retained snapshot. Save base SHA, expected MR source head, branch, patch, digest, verification results, review state and producing turn. Write the completed draft pointer, turn outcome and event atomically. A successful answer-only turn leaves the draft intact.
+- On cancellation or failure, keep the last completed draft and identify partial progress separately. Offer resume of recoverable work or discard of the partial attempt. Never promote incomplete output silently. If the base or target moved, preserve the old draft, show the changed target and require a refresh or conflict-resolution turn.
+- Display the accumulated unpublished diff and, when requested, what changed in the latest edit. On an existing MR distinguish the full MR diff from the proposed changes on top of its head. Show binary, oversized and omitted files explicitly. Block publication if the reviewed file set and outbound payload differ.
+- Use focused tests during iteration. Run required verification and the independent reviewer for the exact proposed revision before publication. Reuse valid checks when inputs match. Separate new regressions from baseline failures. If review causes edits, create a new revision and invalidate stale checks and approvals. Preserve existing escalation and policy rules.
+- Retain the warm follow-up path. Test the same sequence with warm reuse disabled. Instrument checkout, setup and model time separately before optimizing runner lifetimes.
+
+**Exit test** — Edit A, ask a question, edit B, cancel C, release the runner and resume. The draft contains A and B exactly. No external write has occurred. The user can discard the draft without closing the chat.
+
+### 4. Add explicit, recoverable publication
+
+- Show the exact destination, proposed commit, files, checks, reviewer outcome, title and editable MR description. Generate public text only from approved fields. Exclude prompts, transcript excerpts, logs, private decisions and attachments. Scan outbound content and block suspected secrets pending correction.
+- Create a publish action bound to the actor, task, draft digest, base, target and expected branch head. Disable duplicate submits in the client and enforce uniqueness in the store. Queue it independently of normal chat text. Never interpret “looks good” as permission to publish.
+- Serialize branch writes by provider, canonical host, repository and branch across tasks. A task lease alone cannot prevent two conversations targeting the same branch. Use a short renewable write reservation and an expected-head check at the actual push. For a new branch require that it does not yet exist. Never force a changed branch to match an older draft.
+- Recheck user access, current MR state, source and target branches, head, verification and draft identity immediately before the side effect. Refuse closed, moved or unsupported targets. Preserve the draft on failure. Use the existing branch-only path for plain git and preserve read-only restrictions.
+- Record intent before the outbound operation, then record push and MR results separately. On timeout or crash, reconcile the remote commit and existing MR before retrying. If a push succeeded but MR creation failed, offer to finish creating the MR without rerunning the model or pushing again.
+- Update the chat's published base and MR link after success. Leave the composer open. Show an audit entry with actor, target, revision, time and result. Keep credentials and sensitive payloads out of it.
+
+**Exit test** — Double-click Publish, lose the response after push, restart the worker and retry. One intended commit and one MR exist. A concurrent external push blocks publication without dropping the developer's draft.
+
+**Pilot A** — Developers can now replace the basic coding-chat loop, including publication. Pilot on a small set of repositories before expanding GitLab writes.
+
+### 5. Build the GitLab review workspace
+
+This read-only work can start after step 1 if a second engineer is available. Writing fixes depends on steps 3 and 4.
+
+- Add a personal MR read service alongside suggestions. List authored MRs and review requests separately, including changes created outside Agent Factory. Paginate and deduplicate using instance, project and MR IID. Keep suggestions as shortcuts to actionable items.
+- Parse pasted links against the configured GitLab origin. Resolve project and MR together under the user's credentials. Reject mismatched projects. Do not fetch arbitrary URLs. An MR number alone is insufficient across repositories.
+- Show source and target, readiness, conflicts, approvals, discussions, current checks, timestamps and a versioned GitLab diff. Preserve unavailable, checking and unknown states. A missing check must never appear as passing. Allow read-only review where push access is absent.
+- Open the developer's existing linked conversation or start a private review chat. Bind its context to the MR revision. Keep review of another person's change read-only unless an explicit supported edit is requested. Never repurpose a different developer's chat.
+- Refresh on focus, manual request and after actions. Poll active MRs conservatively, back off on rate limits and stop polling hidden views. Cache by user and project. Compare the latest head before applying feedback.
+
+**Exit test** — An externally created MR appears under Reviews, opens from its URL and can be discussed without writes. A new push in GitLab marks the earlier context stale. A user losing access cannot continue reading cached discussions.
+
+### 6. Reply, resolve and implement feedback
+
+- Reuse the discussions adapter and thread UI. Add explicit reply, resolve and reopen operations for existing threads. Show the posting identity and editable text. Human replies go directly through the authenticated API without a runner or model call.
+- Recheck project, MR, thread, permissions and resolution state. Handle outdated line anchors and already-resolved threads. After an ambiguous timeout, reload the discussion and reconcile before offering a retry. Give each action its own audit record.
+- Let the developer select specific discussions and send those IDs to the linked chat. Re-fetch the selected notes server-side. Extend the existing suggestion model where it groups a whole comment category. Never silently include unselected comments or drop stale selections.
+- Present a proposed edit through the same draft and Publish flow. An agent may suggest a reply. Posting it and resolving the thread remain separate decisions. Existing conflict support stays available without turning on automatic remediation.
+
+**Exit test** — Choose two of four discussions. The agent addresses only those two. After publishing, the user replies, resolves one thread and reopens it. The other threads remain untouched.
+
+### 7. Bring failing builds into chat
+
+- Add general pipeline and job reads beside the existing security-specific detection. Bind pipeline and job IDs to the authorized project and MR revision. Distinguish branch pipelines, merged-result pipelines, superseded runs and unsupported cross-project cases. Label local verification separately from GitLab CI.
+- Show stage, job, status, timing and a link to GitLab. Fetch a bounded log excerpt only when requested. Limit bytes, time and output. Strip control sequences and redact credentials before returning or logging content. Keep raw traces out of task events, transcripts, telemetry and the database. If safe extraction is unavailable, retain status and direct links only.
+- “Explain failure” creates an Ask turn with the selected job reference and sanitized evidence. Show the failing command, relevant error lines, likely cause and confidence. Separate likely infrastructure or flaky-test failures from code regressions. Avoid making an edit when the evidence is insufficient.
+- “Fix in chat” starts an Edit turn. Recheck the revision first, run relevant local checks, present a draft and use the normal publishing path. Follow the pipeline for the new commit. Never treat a successful old pipeline as proof for the new revision.
+- Handle missing access, erased logs, retries, delayed pipeline creation and cancellation. Defer automatic repair loops and retry/cancel controls.
+
+**Exit test** — A deliberately failing job produces a sanitized diagnosis. A correction goes through one explicit update. The new pipeline turns green in the workspace. A planted test secret never reaches the browser, model, history or audit log.
+
+### 8. Roll out and verify
+
+1. Introduce additive migrations and compatible readers first. Test fresh install and upgrade with real legacy-shaped fixtures. Deploy the service and compatible runner image with workspace creation off. Drain or exclude old workers and retained runners before enabling it.
+2. Enable private read-only sessions for a pilot team. Expand to drafts and explicit publication, then MR reads, human discussion actions and CI traces. Use independent switches so disabling trace access does not disable chat.
+3. Roll back by disabling new actions and leaving saved sessions readable on a compatible release. Do not downgrade a worker onto unfamiliar tasks or discard draft storage. Reconcile in-flight actions before resuming writes.
+4. Validate the complete scenario at the top of this document against a dedicated test project on the target GitLab version. Include one real cold runner, one service restart, an expired credential and two developers targeting the same branch.
+5. Track first useful answer time, restoration failures, publish conflicts, duplicate external actions, stale CI attribution and how often developers still need GitLab. Compare with the step 0 baseline. Any unintended write, cross-user disclosure or lost completed draft blocks expansion.
+
+## Implementation boundaries
+
+| Layer      | Proposed change                                                                                                                                                                                                                                                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core       | Keep workspace behavior in `packages/core/src/pipeline`. Separate turn dispatch, read-only execution, draft finalization and publication policy into focused modules. Keep tool capabilities, contracts and SCM interfaces in core.                                                                                                          |
+| Storage    | Extend task options and versioned state with compatible defaults. Add durable draft revisions, action receipts and branch reservations with transactional uniqueness and ownership checks. Persist a turn record keyed by task and turn if needed for explicit intent, client request ID and outcome. Do not duplicate the entire event log. |
+| Public API | Extend task creation and messaging, preserve reply, cancel, events and changes. Add draft inspection/discard, prepare/publish and action-status operations. Add authenticated MR list/detail/diff, discussions, pipeline, jobs and excerpt reads. Keep GitLab-specific detail separate from generic task results.                            |
+| Client     | Update `packages/core/src/api-contract.ts`, `apps/api/src/app.ts`, DTOs and `packages/client` together. Verify CLI and MCP consumers. Add no new automatic actions for existing integrations.                                                                                                                                                |
+| Worker     | Maintain `packages/core/src/runner-contract.ts`, `apps/api/src/runner-api.ts` and `apps/worker/src/remote-store.ts` in lockstep. Verify current lease ownership on new mutations, including after replacement. Distinguish cancellation, graceful shutdown and lease loss.                                                                   |
+| UI         | Keep task URLs, build the workspace around existing components and query hooks, and handle new event types in both live and replay paths. Keep team views free of private session data.                                                                                                                                                      |
+| GitLab     | Implement provider calls in `packages/scm-gitlab`. Keep personal credentials server-side. Distinguish access to read a project, see logs, comment and push. Preserve existing non-GitLab adapters.                                                                                                                                           |
+
+## Test strategy
+
+- **Core** — Extend pipeline, tools, prompts, feedback, Pi and changes tests. Cover zero writes in private modes, compaction, mixed turns, trusted checks, draft restoration, stale approvals and interrupted publish.
+- **Database** — Use isolated PostgreSQL with required DB tests. Exercise migrations, two tabs, two concurrent workers, lease expiry, atomic task and event updates, deletion and rollback.
+- **API and clients** — Validate owner and different-principal requests, global visibility settings, expired credentials, retries, SSE cursor replay, old tasks and existing CLI and MCP flows.
+- **Worker and sandbox** — Exercise both direct and remote stores, cancellation, warm reuse, cold reconstruction and runner replacement. Run real sandbox integration and target-environment isolation tests separately.
+- **Provider isolation** — Run shared turn tests against GitHub-only, GitLab-only and plain git fixtures. Assert disabled providers receive no calls. Exercise read-only behavior, wrong accounts, stale heads and ambiguous PR creation results.
+- **GitLab** — Test paginated and stale responses, partial failures, duplicate requests, permission changes, deleted threads, malformed logs and mismatched pipeline revisions. Use a dedicated non-production project for live acceptance.
+- **Web** — Test keyboard navigation, saved composer drafts, long chats, narrow and wide layouts, light and dark themes, reconnection, empty states, errors and confirmation dialogs.
+- **Repository checks during implementation** — Follow the [testing guide](testing.md). Run focused suites, database-backed tests, `pnpm check`, `pnpm build` for bundled changes and the coverage gate. Follow the repository's 85% changed executable line requirement. Record any skipped integrations before rollout.
+
+## Suggested first three pull requests
+
+1. **Characterize today's behavior.** Start with [pipeline](../packages/core/test/pipeline.test.ts), [feedback](../packages/core/test/feedback.test.ts) and [worker end-to-end](../apps/worker/test/e2e.test.ts) tests. Add regression fixtures for follow-ups that write discussion text, patch carryover, steering during completion, cold recovery, and interrupted publication. Document the verified deployment constraints. No product behavior change.
+2. **Add a private workflow behind a disabled flag.** Extend task and runner contracts, enforce private visibility, separate legacy publication policy and prove private turns cannot write externally. Ship compatible readers before creating new tasks.
+3. **Deliver one complete Ask turn in the existing task page.** Pick a repo, ask, inspect citations, ask a follow-up, stop, refresh and resume. Verify no setup, model-directed shell or external writes. Verify a context-only follow-up starts no box even when every box slot is occupied. Measure first-token time separately from checkout latency.
+
+## Reference material
+
+- [Factory App](https://docs.factory.com/factory-app/overview) and [Code Review](https://docs.factory.com/factory-app/code-review) describe the product experience used as a reference.
+- [GitLab merge requests](https://docs.gitlab.com/api/merge_requests/), [discussions](https://docs.gitlab.com/api/discussions/) and [jobs](https://docs.gitlab.com/api/jobs/) describe the provider operations to validate against the deployed instance.
+- [Cloud Run service identity](https://cloud.google.com/run/docs/securing/service-identity) covers service identity configuration. The actual isolation boundary and identity permissions must be verified for this deployment.
+
+## Web enhancements to reconsider after the first pilot
+
+Keep these browser enhancements outside the initial 35. Revisit them after the coding pilot and update the [scope checklist](workspace-scope.md) if priorities change.
+
+- **Queue next** — Add a distinct ordered request queue after step 1. The present message path steers the current turn and can combine unread messages. Queued work should start one turn at a time and pause on unresolved questions or errors.
+- **Search** — Start with project and title matching. Add requester-scoped full-text search of the visible conversation after retention and deletion rules are in place. Exclude raw model traces.
+- **Fork** — After step 3, link a new task to a saved turn and immutable draft revision. Give it a separate branch and box, with no inherited pending actions or approvals.
+- **Merge conflict assistance** — Retain existing conflict suggestions. If promoted, add a dedicated preview that exposes the new target and resolution before running checks and requesting publication.
