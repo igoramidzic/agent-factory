@@ -1,4 +1,4 @@
-import { Columns3Icon, SquarePenIcon, type LucideIcon } from "lucide-react";
+import { SquarePenIcon, type LucideIcon } from "lucide-react";
 
 export interface SlashCommand {
   name: string;
@@ -17,13 +17,6 @@ export function navigationCommands(go: (to: string) => void) {
       keywords: ["go to tasks", "go to your tasks", "start a task", "home"],
       icon: SquarePenIcon,
       run: () => go("/tasks"),
-    },
-    {
-      name: "/tasks",
-      label: "Task board",
-      keywords: ["earlier", "suggestions", "results", "activity"],
-      icon: Columns3Icon,
-      run: () => go("/tasks?tasks=mine"),
     },
   ];
 }

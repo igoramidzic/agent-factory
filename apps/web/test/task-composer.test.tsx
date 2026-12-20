@@ -82,7 +82,7 @@ it("opens the model picker from a slash command before a repository is selected"
   await user.type(input, "/");
   expect(screen.queryByRole("option", { name: /archive/i })).toBeNull();
   expect(screen.queryByRole("option", { name: /boxes/i })).toBeNull();
-  expect(screen.getByRole("option", { name: "tasks Task board" })).toBeDefined();
+  expect(screen.queryByRole("option", { name: /^tasks / })).toBeNull();
   await user.keyboard("mod{Enter}");
   await screen.findByRole("slider", { name: "Thinking" });
   expect(input).toHaveProperty("value", "");

@@ -1,6 +1,6 @@
 # Coding in chat
 
-Open **New chat** and type a question or request at the bottom of the screen. Press Enter to send or Shift+Enter for another line. Find past chats in the sidebar or open **Task board** from the command palette for earlier results and suggestions.
+Open **New chat** and type a question or request at the bottom of the screen. Press Enter to send or Shift+Enter for another line. Find past chats in the sidebar or search for them with ⌘K or Ctrl+K.
 
 ## Projects and repositories
 
@@ -20,7 +20,7 @@ Messages sent while work is running steer the current turn. Stop work, review an
 
 Type `/` at the start of a message to see the commands for that chat. Keep typing to filter them, then use ↑ and ↓ to highlight a command and Enter to run it. You can also click a command. Press Escape to keep the text in the message box.
 
-Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. You can undo the action or open the archived chat and use `/unarchive`. Use `/new` to start a chat or `/tasks` to open the task board.
+Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. You can undo the action or open the archived chat and use `/unarchive`. Use `/new` to start a chat.
 
 ## Changing models
 

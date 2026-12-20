@@ -53,6 +53,7 @@ it.each(["/tasks", "/tasks/123", "/containers"])(
     await user.keyboard("{Control>}k{/Control}");
     await screen.findByRole("dialog", { name: "Command palette" });
     expect(screen.getByRole("option", { name: "New chat" })).toBeDefined();
+    expect(screen.queryByRole("option", { name: "Task board" })).toBeNull();
     expect(screen.queryByRole("option", { name: "Go to Jira" })).toBeNull();
     expect(screen.getByRole("option", { name: "Go to boxes" })).toBeDefined();
     expect(screen.getByRole("option", { name: /Change theme/ })).toBeDefined();
@@ -144,11 +145,11 @@ it.each(["what's new", "changelog", "release notes"])(
 );
 
 it.each([
-  ["board", "Task board", "/tasks?tasks=mine"],
+  ["home", "New chat", "/tasks"],
   ["containers", "Go to boxes", "/containers"],
   ["jira", "Go to Jira", "/jira"],
 ])("finds %s from the palette", async (term, label, path) => {
-  const { user } = setup("/tasks", null, true);
+  const { user } = setup("/tasks/123", null, true);
   await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
   await user.keyboard(term);
   await user.click(await screen.findByRole("option", { name: label }));

@@ -679,6 +679,8 @@ it("navigates slash commands in the message box and archives without sending a m
   const list = screen.getByRole("listbox", { name: "Slash commands" });
   expect(box.getAttribute("aria-controls")).toBe(list.id);
   const options = within(list).getAllByRole("option");
+  expect(within(list).queryByRole("option", { name: /^tasks / })).toBeNull();
+  expect(within(list).getByRole("option", { name: "new New chat" })).toBeDefined();
   expect(list.textContent).not.toContain("/");
   const selected = () => within(list).getByRole("option", { selected: true });
   expect(selected()).toBe(options[0]);
@@ -760,10 +762,10 @@ it("leaves dismissed commands, paths and multiline input available as normal tex
   await user.keyboard("{Shift>}{Enter}{/Shift}check /tasks");
   expect(screen.queryByRole("listbox")).toBeNull();
   await user.clear(box);
-  await user.keyboard("/tasks/src{Control>}{Enter}{/Control}");
+  await user.keyboard("/changes/src{Control>}{Enter}{/Control}");
   expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
     running.id,
-    expect.objectContaining({ text: "/tasks/src", queue: true }),
+    expect.objectContaining({ text: "/changes/src", queue: true }),
   );
 });
 
