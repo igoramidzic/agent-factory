@@ -135,6 +135,7 @@ type ConversationPayloads = {
 };
 ```
 
+- To edit a pending message, call `client.actOnQueuedMessage(id, { seq, action: "edit", text })` with the original `message.queued` sequence. Apply `message.edited` by replacing only the text of the row identified by `queuedSeq`. This preserves its position and model settings. Actions on messages that have already left the queue return 409.
 - A `user.message` carries `text`, optional `requestId`, `steer` and [model settings](#model-and-thinking-changes). A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
 - `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.

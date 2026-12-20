@@ -884,6 +884,31 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await db.store.requeueForMessages(task.id, batch[0]!.seq)).toBe(false);
   });
 
+  it("edits pending text in place for both steering and ordered delivery", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Review changes" });
+    for (const text of ["First", "Same", "Same", "Last"])
+      await ada.sendMessage(task.id, { text, queue: true });
+    const rows = (await ada.listEvents(task.id)).events.filter((e) => e.type === "message.queued");
+    const edit = { seq: rows[1]!.seq, action: "edit" as const, text: "Middle" };
+    expect(await status(eve.actOnQueuedMessage(task.id, edit))).toBe(404);
+    expect(await status(ada.actOnQueuedMessage(task.id, { ...edit, text: "   " }))).toBe(400);
+    await ada.actOnQueuedMessage(task.id, edit);
+    await ada.actOnQueuedMessage(task.id, { ...edit, text: "  Revised  " });
+    expect(await db.store.listMessages(task.id, 0)).toEqual([]);
+    const seq = rows[2]!.seq;
+    await ada.actOnQueuedMessage(task.id, { ...edit, seq, text: "Urgent" });
+    await ada.actOnQueuedMessage(task.id, { seq, action: "steer" });
+    expect(await status(ada.actOnQueuedMessage(task.id, { ...edit, seq }))).toBe(409);
+    const sent = await db.store.listMessages(task.id, 0);
+    expect(sent).toMatchObject([{ text: "Urgent", steer: true }]);
+    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
+    await db.store.requeueForMessages(task.id, sent[0]!.seq);
+    expect(await db.store.listMessages(task.id, sent[0]!.seq)).toMatchObject([
+      { text: "First\n\nRevised\n\nLast", steer: false },
+    ]);
+    expect(await status(ada.actOnQueuedMessage(task.id, edit))).toBe(409);
+  });
+
   it("removes or steers only pending entries and rejects stale actions", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Add a flag" });
     for (const text of ["Omit", "Keep", "Now", "Keep"])

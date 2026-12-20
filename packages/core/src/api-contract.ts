@@ -845,10 +845,14 @@ export const sendMessageRequestSchema = z.object({
 });
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 
-export const queuedMessageActionSchema = z.strictObject({
-  seq: z.int().positive(),
-  action: z.enum(["steer", "remove"]),
-});
+export const queuedMessageActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({ seq: z.int().positive(), action: z.enum(["steer", "remove"]) }),
+  z.strictObject({
+    seq: z.int().positive(),
+    action: z.literal("edit"),
+    text: sendMessageRequestSchema.shape.text,
+  }),
+]);
 export type QueuedMessageAction = z.infer<typeof queuedMessageActionSchema>;
 
 export const eventsQuerySchema = z.object({

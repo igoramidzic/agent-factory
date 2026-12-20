@@ -22,7 +22,12 @@ const plan: ImplementationPlan = {
 };
 const chat = { intent: "plan", ref: "topic", execute: true, edit: true, images: true } as const;
 
-function setup(overrides: Partial<TaskDetailDto> = {}, queued: string[] = [], switched = false) {
+function setup(
+  overrides: Partial<TaskDetailDto> = {},
+  queued: string[] = [],
+  switched = false,
+  delivered?: Promise<void>,
+) {
   vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
     turns: 3,
@@ -85,7 +90,15 @@ function setup(overrides: Partial<TaskDetailDto> = {}, queued: string[] = [], sw
               })),
       }),
       async *streamEvents() {
-        yield* [];
+        if (!delivered) return;
+        await delivered;
+        yield {
+          type: "user.message",
+          seq: queued.length + 1,
+          taskId: task.id,
+          createdAt: task.createdAt,
+          payload: { text: queued.join("\n\n"), queuedCount: queued.length },
+        };
       },
     },
   });
@@ -333,4 +346,68 @@ it("keeps the recommended slider in chat and lets a pinned model return to Defau
   await waitFor(() => expect(input()).toHaveProperty("value", ""));
   await user.click(button("Task model"));
   await screen.findByRole("slider", { name: "Model and thinking" });
+});
+
+it("edits the selected queue row without changing the composer draft", async () => {
+  const { user, task, actOnQueuedMessage, sendMessage } = setup({ status: "running" }, [
+    "First",
+    "Middle",
+    "Last",
+  ]);
+  await screen.findByRole("list", { name: "Queued messages" });
+  await user.type(input(), "Unsent draft");
+  async function edit() {
+    await user.click(button("Message options: Middle"));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit message" }));
+    await screen.findByText("Editing queued message");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("list", { name: "Queued messages" }).textContent).not.toContain(
+      "Middle",
+    );
+    expect(document.activeElement).toBe(input());
+    return input();
+  }
+  const original = await edit();
+  expect(original).toHaveProperty("value", "Middle");
+  await user.clear(original);
+  expect(button("Save")).toHaveProperty("disabled", true);
+  await user.keyboard("{Escape}");
+  expect(input()).toHaveProperty("value", "Unsent draft");
+  expect(actOnQueuedMessage).not.toHaveBeenCalled();
+  const field = await edit();
+  await user.clear(field);
+  await user.type(field, "New middle");
+  actOnQueuedMessage.mockRejectedValueOnce(new Error("Offline"));
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(button("Save")).toHaveProperty("disabled", false));
+  expect(field).toHaveProperty("value", "New middle");
+  await user.keyboard("{Meta>}{Enter}{/Meta}");
+  await waitFor(() => expect(input()).toHaveProperty("value", "Unsent draft"));
+  expect(actOnQueuedMessage).toHaveBeenCalledTimes(2);
+  expect(actOnQueuedMessage).toHaveBeenLastCalledWith(task.id, {
+    action: "edit",
+    seq: 2,
+    text: "New middle",
+  });
+  expect(input()).toHaveProperty("value", "Unsent draft");
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("keeps unsaved text available when delivery wins the race with an edit", async () => {
+  let deliver!: () => void;
+  const delivery = new Promise<void>((resolve) => {
+    deliver = resolve;
+  });
+  const { user, actOnQueuedMessage } = setup({ status: "running" }, ["Pending"], false, delivery);
+  await user.click(await screen.findByRole("button", { name: "Message options: Pending" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit message" }));
+  await screen.findByText("Editing queued message");
+  const field = input();
+  await user.clear(field);
+  await user.type(field, "Changed");
+  deliver();
+  await screen.findByText(/has left the queue/);
+  expect(field).toHaveProperty("value", "Changed");
+  expect(button("Save")).toHaveProperty("disabled", true);
+  expect(actOnQueuedMessage).not.toHaveBeenCalled();
 });

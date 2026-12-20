@@ -764,3 +764,22 @@ it("replays the queue independently of steering until delivery or cancellation",
   ).toEqual([]);
   expect(summarize([...events, event("task.cancelled")]).queuedMessages).toEqual([]);
 });
+
+it("replays edits at the original queue position with its model settings", () => {
+  const middle = event("message.queued", { text: "Same", model: "second", effort: "high" });
+  const events = [
+    event("message.queued", { text: "Same" }),
+    middle,
+    event("message.queued", { text: "Last" }),
+  ];
+  const edit = event("message.edited", { queuedSeq: middle.seq, text: "Changed" });
+  expect(summarize([...events, edit]).queuedMessages).toMatchObject([
+    { text: "Same" },
+    { seq: middle.seq, text: "Changed", model: "second", effort: "high" },
+    { text: "Last" },
+  ]);
+  expect(
+    summarize([...events, event("message.removed", { queuedSeq: middle.seq }), edit])
+      .queuedMessages,
+  ).toHaveLength(2);
+});

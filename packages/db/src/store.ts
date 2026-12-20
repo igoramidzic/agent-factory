@@ -1146,7 +1146,12 @@ export class PgStore
       seq: string;
       payload: Pick<MessageTurn, "model" | "effort"> & { text: string; previousModel?: string };
     }>(
-      `SELECT q.seq, q.payload FROM task_events q
+      `SELECT q.seq, q.payload || COALESCE((
+         SELECT jsonb_build_object('text', e.payload->>'text')
+         FROM task_events e WHERE e.task_id=q.task_id AND e.type='message.edited'
+           AND e.seq > q.seq AND e.payload->>'queuedSeq'=q.seq::text
+         ORDER BY e.seq DESC LIMIT 1
+       ), '{}'::jsonb) AS payload FROM task_events q
        WHERE q.task_id=$1 AND q.type='message.queued' AND q.seq > COALESCE((
          SELECT max(seq) FROM task_events WHERE task_id=$1 AND
            (type='task.cancelled' OR (type='user.message' AND payload ? 'queuedCount'))
@@ -1159,7 +1164,8 @@ export class PgStore
     return rows;
   }
 
-  async actOnQueuedMessage(taskId: string, { seq, action }: QueuedMessageAction): Promise<Task> {
+  async actOnQueuedMessage(taskId: string, input: QueuedMessageAction): Promise<Task> {
+    const { seq, action } = input;
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       await unlocked(db, task);
@@ -1173,7 +1179,9 @@ export class PgStore
         (row) => Number(row.seq) === seq,
       );
       if (!message) throw new StoreError("conflict", "This message is no longer queued.");
-      if (action === "steer")
+      if (action === "edit")
+        await this.insertEvent(db, taskId, "message.edited", { queuedSeq: seq, text: input.text });
+      else if (action === "steer")
         await this.insertEvent(db, taskId, "user.message", {
           text: message.payload.text,
           steer: true,

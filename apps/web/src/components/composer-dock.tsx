@@ -25,6 +25,7 @@ export interface ComposerConfig {
   /** Called on Enter or the form's submit button. Check whether sending is allowed first. */
   onSend: () => void;
   onQueue?: (() => void) | undefined;
+  onCancelEdit?: () => void;
   disabled?: boolean;
   readOnly?: boolean;
   describedBy?: string | undefined;
@@ -91,6 +92,7 @@ export function ComposerForm({
   onChange,
   onSend,
   onQueue,
+  onCancelEdit,
   disabled = false,
   readOnly = false,
   describedBy,
@@ -139,7 +141,14 @@ export function ComposerForm({
           className="max-h-[min(40dvh,16rem)] min-h-[4.5rem] resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10"
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape" && onCancelEdit && !readOnly) {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancelEdit();
+              return;
+            }
+            if (event.key !== "Enter" || event.shiftKey) return;
             event.preventDefault();
             if (event.repeat || !value.trim() || readOnly) return;
             if ((event.metaKey || event.ctrlKey) && onQueue) onQueue();

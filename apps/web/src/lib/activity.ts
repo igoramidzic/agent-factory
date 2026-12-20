@@ -326,6 +326,14 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
           },
         ];
       break;
+    case "message.edited": {
+      const { queuedSeq, text } = p;
+      if (typeof text === "string")
+        next.queuedMessages = previous.queuedMessages.map((m) =>
+          m.seq === queuedSeq ? { ...m, text } : m,
+        );
+      break;
+    }
     case "message.removed":
     case "user.message":
       if (p.queuedSeq)

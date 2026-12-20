@@ -333,6 +333,7 @@ export const EVENT_TYPES = [
   /** A follow-up message from the requester; starts a new turn of the conversation. */
   "user.message",
   "message.queued",
+  "message.edited",
   "message.removed",
   "step.started",
   "step.finished",

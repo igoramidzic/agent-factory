@@ -24,7 +24,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { MessageQueue, QueueButton } from "@/components/message-queue";
+import {
+  MessageQueue,
+  QueueButton,
+  QueueEditor,
+  type QueueEntry,
+} from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker } from "@/components/model-picker";
 import { ComposerAction } from "@/components/chat-composer";
@@ -151,11 +156,13 @@ function TaskDetail({ id }: { id: string }) {
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
+  const [editing, setEditing] = useState<QueueEntry>();
   const queuedAction = useMutation({
     mutationFn: (input: QueuedMessageAction) => client.actOnQueuedMessage(id, input),
     onError: (error) => toast.error(errorMessage(error)),
     onSuccess: (_, input) => {
       if (input.action === "steer") jumpToLatest();
+      if (input.action === "edit") setEditing(undefined);
     },
   });
   const send = useMutation({
@@ -584,17 +591,27 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
       >
-        {pendingInput && mine && feed.activity.queuedMessages.length > 0 && (
+        {editing && mine && (
+          <QueueEditor
+            message={editing}
+            messages={feed.activity.queuedMessages}
+            busy={queuedAction.isPending}
+            onCancel={() => setEditing(undefined)}
+            onAction={queuedAction.mutate}
+          />
+        )}
+        {!editing && pendingInput && mine && feed.activity.queuedMessages.length > 0 && (
           <div className="mx-3 border border-input text-xs">
             <MessageQueue
               messages={feed.activity.queuedMessages}
               onAction={queuedAction.mutate}
+              onEdit={setEditing}
               busy={queuedAction.isPending || cancelling}
               waiting
             />
           </div>
         )}
-        {pendingInput && mine && (
+        {!editing && pendingInput && mine && (
           <PendingInput
             key={pendingInput.id}
             taskId={data.id}
@@ -603,7 +620,7 @@ function TaskDetail({ id }: { id: string }) {
             questions={data.clarificationQuestions}
           />
         )}
-        {mine && !pendingInput && (
+        {!editing && mine && !pendingInput && (
           <>
             {selection?.unavailable ? (
               <p role="alert" className="mb-2 text-xs text-negative">
@@ -640,7 +657,8 @@ function TaskDetail({ id }: { id: string }) {
                     <MessageQueue
                       messages={feed.activity.queuedMessages}
                       onAction={queuedAction.mutate}
-                      busy={queuedAction.isPending || cancelling || locked}
+                      onEdit={setEditing}
+                      busy={queuedAction.isPending || cancelling || locked || send.isPending}
                       waiting={waiting}
                     />
                   )
