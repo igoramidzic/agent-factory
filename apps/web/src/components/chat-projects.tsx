@@ -1,19 +1,17 @@
-import type { ChatProject, TaskDto } from "@af/core/api-contract";
+import type { ChatProject } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   EllipsisIcon,
   FolderIcon,
-  FolderInputIcon,
   FolderPlusIcon,
   LayersIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,7 +36,6 @@ import { Input } from "@/components/ui/input";
 import { projectKey, useChatProjects, useProjectParam } from "@/hooks/use-chat-projects";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
-import { applyTaskChange } from "@/lib/task-updates";
 
 type Change = { action: "create" } | { action: "rename" | "delete"; project: ChatProject };
 
@@ -240,75 +237,8 @@ export function ProjectActions({ project }: { project: ChatProject }) {
   );
 }
 
-function ProjectOptions({
-  projects,
-  selected,
-  choose,
-  children,
-}: {
-  projects: ChatProject[];
-  selected?: string | null;
-  choose: (id: string | null) => void;
-  children?: ReactNode;
-}) {
-  return (
-    <DropdownMenuContent align="start" className="w-56 max-w-[calc(100vw-2rem)]">
-      <DropdownMenuLabel>{children ? "Project" : "Move to project"}</DropdownMenuLabel>
-      <DropdownMenuRadioGroup
-        value={selected ?? ""}
-        onValueChange={(value) => choose(value || null)}
-      >
-        <DropdownMenuRadioItem value="">No project</DropdownMenuRadioItem>
-        {projects.map((project) => (
-          <DropdownMenuRadioItem key={project.id} value={project.id}>
-            <FolderIcon />
-            <span className="min-w-0 truncate" title={project.name}>
-              {project.name}
-            </span>
-          </DropdownMenuRadioItem>
-        ))}
-      </DropdownMenuRadioGroup>
-      {children}
-    </DropdownMenuContent>
-  );
-}
-
-export function MoveChat({ task, projects }: { task: TaskDto; projects: ChatProject[] }) {
-  const { client } = useSession();
-  const cache = useQueryClient();
-  const move = useMutation({
-    mutationFn: (projectId: string | null) => client.moveChat(task.id, { projectId }),
-    onSuccess: (task) => applyTaskChange(cache, { kind: "upsert", task }),
-    onError: (error) => toast.error(errorMessage(error)),
-  });
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          title="Move to project"
-          aria-label={"Move " + task.title + " to project"}
-          disabled={move.isPending}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <FolderInputIcon className="size-3.5" />
-        </Button>
-      </DropdownMenuTrigger>
-      <ProjectOptions
-        projects={projects}
-        selected={task.projectId}
-        choose={(id) => {
-          if ((task.projectId ?? null) !== id) move.mutate(id);
-        }}
-      />
-    </DropdownMenu>
-  );
-}
-
 /** Selection lives in the new-chat URL. Changing it keeps the unsent prompt. */
-export function ProjectPicker() {
+export function ProjectPicker({ disabled = false }: { disabled?: boolean }) {
   const { available, projects } = useChatProjects();
   const { selected, choose } = useProjectParam();
   const [open, setOpen] = useState(false);
@@ -328,29 +258,47 @@ export function ProjectPicker() {
             variant="ghost"
             size="sm"
             ref={trigger}
+            disabled={disabled}
             title={label}
             aria-label={selected ? "Project, " + label : label}
-            className="min-w-0 max-w-full shrink font-normal text-muted-foreground"
+            className="min-w-0 max-w-full font-normal text-muted-foreground"
           >
-            <LayersIcon />
+            <LayersIcon className="size-3.5" />
             <span className="truncate">{label}</span>
-            <ChevronDownIcon className="size-3 text-muted-foreground/70" />
+            <ChevronDownIcon className="size-3 text-muted-foreground" />
           </Button>
         </DropdownMenuTrigger>
-        <ProjectOptions projects={list} selected={selected} choose={choose}>
-          {projects.error && (
-            <DropdownMenuItem onSelect={() => void projects.refetch()}>
-              Retry projects
+        {!disabled && (
+          <DropdownMenuContent align="start" className="w-56 max-w-[calc(100vw-2rem)]">
+            <DropdownMenuLabel>Project</DropdownMenuLabel>
+            <DropdownMenuRadioGroup
+              value={selected ?? ""}
+              onValueChange={(value) => choose(value || null)}
+            >
+              <DropdownMenuRadioItem value="">No project</DropdownMenuRadioItem>
+              {list.map((project) => (
+                <DropdownMenuRadioItem key={project.id} value={project.id}>
+                  <FolderIcon />
+                  <span className="min-w-0 truncate" title={project.name}>
+                    {project.name}
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            {projects.error && (
+              <DropdownMenuItem onSelect={() => void projects.refetch()}>
+                Retry projects
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setOpen(true)}>
+              <FolderPlusIcon />
+              New project
             </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setOpen(true)}>
-            <FolderPlusIcon />
-            New project
-          </DropdownMenuItem>
-        </ProjectOptions>
+          </DropdownMenuContent>
+        )}
       </DropdownMenu>
-      {open && (
+      {open && !disabled && (
         <ProjectDialog
           trigger={trigger}
           change={{ action: "create" }}

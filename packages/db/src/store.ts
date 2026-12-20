@@ -550,19 +550,6 @@ export class PgStore
     if (!project.rowCount) throw new StoreError("not_found", "No such project.");
   }
 
-  async moveChat(user: string, id: string, projectId: string | null) {
-    return this.tx(async (db) => {
-      if (projectId) await this.checkProject(db, user, projectId);
-      const { rows } = await db.query<TaskRow>(
-        `UPDATE tasks SET project_id=$3 WHERE requester_id=$1 AND id=$2
-          AND options->>'workflow'='conversation' AND NOT (options ? 'reviewOnly') RETURNING *`,
-        [user, id, projectId],
-      );
-      if (!rows[0]) throw new StoreError("not_found", "No such chat.");
-      return mapTask(rows[0]);
-    });
-  }
-
   private async checkSources(db: Queryable, user: string, primary: Repo, context: ChatSource[]) {
     for (const item of [primary, ...context]) {
       const repo = await this.getAccessibleRepo(user, item.id, db);

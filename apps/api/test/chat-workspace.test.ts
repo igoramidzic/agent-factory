@@ -92,10 +92,10 @@ it.skipIf(!hasTestDatabase)(
         const token = generateToken();
         const user = (await store.findUserByEmail(name + "@example.com"))!;
         await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name });
-        return createClient({ token, baseUrl });
+        return { token, api: createClient({ token, baseUrl }) };
       }
-      const owner = await client("owner"),
-        admin = await client("admin");
+      const { api: owner, token } = await client("owner");
+      const { api: admin } = await client("admin");
       expect(await owner.catalog()).toMatchObject({ chatWorkspace: true });
       const project = await owner.saveChatProject({ name: "  Launch  " });
       expect(project.name).toBe("Launch");
@@ -111,6 +111,11 @@ it.skipIf(!hasTestDatabase)(
       await expect(admin.deleteChatProject(project.id)).rejects.toMatchObject({ status: 404 });
       const body = { requestId: newId(), prompt: "Help me think", projectId: project.id };
       await expect(admin.createConversation(body)).rejects.toMatchObject({ status: 404 });
+      await expect(
+        owner.createConversation({ ...body, projectId: theirs.id }),
+      ).rejects.toMatchObject({
+        status: 404,
+      });
       await expect(
         owner.createConversation({ ...body, turn: { intent: "edit" } }),
       ).rejects.toMatchObject({ status: 400 });
@@ -133,16 +138,18 @@ it.skipIf(!hasTestDatabase)(
       ).rejects.toMatchObject({ status: 409 });
       await expect(admin.getTask(id)).rejects.toMatchObject({ status: 404 });
       await expect(admin.listEvents(id)).rejects.toMatchObject({ status: 404 });
-      await expect(admin.moveChat(id, { projectId: null })).rejects.toMatchObject({ status: 404 });
-      await expect(owner.moveChat(id, { projectId: theirs.id })).rejects.toMatchObject({
-        status: 404,
+      const move = await app.inject({
+        method: "PUT",
+        url: `/v1/conversations/${id}/project`,
+        headers: { authorization: `Bearer ${token}` },
+        payload: { projectId: null },
       });
-      expect(await owner.moveChat(id, { projectId: null })).not.toHaveProperty("projectId");
+      expect(move.statusCode).toBe(404);
+      expect((await owner.getTask(id)).projectId).toBe(project.id);
       await owner.saveChatProject({ ...project, name: "Launch plan" });
       expect((await owner.chatProjects()).projects).toEqual([
         { id: project.id, name: "Launch plan" },
       ]);
-      await owner.moveChat(id, { projectId: project.id });
       expect((await owner.listTasks()).tasks[0]?.projectId).toBe(project.id);
       await owner.deleteChatProject(project.id);
       expect(await owner.getTask(id)).not.toHaveProperty("projectId");

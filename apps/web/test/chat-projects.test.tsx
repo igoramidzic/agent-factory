@@ -20,11 +20,13 @@ function page({
   chats = [],
   route = "/tasks",
   client = {},
+  submitting = false,
 }: {
   initial?: ChatProject[];
   chats?: TaskDetailDto[];
   route?: string;
   client?: Partial<AgentFactoryClient>;
+  submitting?: boolean;
 } = {}) {
   let projects = initial;
   let tasks = chats;
@@ -40,7 +42,7 @@ function page({
           }}
         >
           <textarea aria-label="Prompt" />
-          <ProjectPicker />
+          <ProjectPicker disabled={submitting} />
         </form>
         <p data-testid="location">{location.pathname + location.search}</p>
       </>
@@ -54,10 +56,6 @@ function page({
   const remove = vi.fn(async (id: string) => {
     projects = projects.filter((p) => p.id !== id);
     tasks = tasks.map((t) => (t.projectId === id ? { ...t, projectId: undefined } : t));
-  });
-  const move = vi.fn(async (id: string, { projectId }: { projectId: string | null }) => {
-    tasks = tasks.map((t) => (t.id === id ? { ...t, projectId: projectId ?? undefined } : t));
-    return tasks.find((t) => t.id === id)!;
   });
   const load = vi.fn(async () => ({ projects }));
   const view = renderPage(
@@ -83,12 +81,11 @@ function page({
         chatProjects: load,
         saveChatProject: save,
         deleteChatProject: remove,
-        moveChat: move,
         ...client,
       },
     },
   );
-  return { user: userEvent.setup(), view, send, save, remove, move, load };
+  return { user: userEvent.setup(), view, send, save, remove, load };
 }
 
 const button = (name: string) => screen.findByRole("button", { name });
@@ -112,7 +109,7 @@ it("groups chats independently of repository, folds projects and keeps unknown f
   expect(
     within(screen.getByRole("list", { name: "No repository" })).getByRole("link", { name: /Old/ }),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Move (Review|Team|Automation)/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Move .* to project/ })).toBeNull();
   await user.click(await button("Launch"));
   expect(screen.queryByRole("link", { name: /Sketch/ })).toBeNull();
   view.unmount();
@@ -121,8 +118,8 @@ it("groups chats independently of repository, folds projects and keeps unknown f
   expect(screen.getByRole("link", { name: /Web/ })).toBeTruthy();
 });
 
-it("creates and renames a project in the drawer, opens its chat and leaves all chats on deletion", async () => {
-  const { user, save, remove, move } = page({ initial: [], chats: [chat("Notes")] });
+it("creates and renames a project in the drawer and starts a new chat in it", async () => {
+  const { user, save } = page({ initial: [] });
   await user.click(await button("Open sidebar"));
   await user.click(await button("New project"));
   await screen.findByRole("dialog", { name: "New project" });
@@ -141,50 +138,57 @@ it("creates and renames a project in the drawer, opens its chat and leaves all c
   await user.click(await button("Save name"));
   await button("Design");
   expect(save).toHaveBeenLastCalledWith({ id: "new", name: "Design" });
-  await user.click(await button("Move Notes to project"));
-  await user.click(await screen.findByRole("menuitemradio", { name: "Design" }));
-  expect(move).toHaveBeenCalledWith("Notes", { projectId: "new" });
-  await within(await screen.findByRole("list", { name: "Design" })).findByRole("link", {
-    name: /Notes/,
-  });
   await user.click(screen.getByRole("link", { name: "New chat in Design" }));
   expect(drawer().dataset.state).toBe("closed");
   expect(location()).toBe("/tasks?project=new");
   await button("Project, Design");
+});
+
+it("keeps existing chats available and clears the selection after deleting their project", async () => {
+  const { user, remove } = page({
+    route: "/tasks?project=alpha",
+    chats: [chat("Notes", { projectId: first.id })],
+  });
+  await within(await screen.findByRole("list", { name: "Launch" })).findByRole("link", {
+    name: /Notes/,
+  });
   await user.click(await button("Open sidebar"));
-  await user.click(await button("Options for Design"));
+  await user.click(await button("Options for Launch"));
   await user.click(await screen.findByRole("menuitem", { name: "Delete project" }));
   const dialog = await screen.findByRole("dialog", { name: "Delete project?" });
   expect(dialog.textContent).toContain("will stay in Chats");
   expect(remove).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Delete project" }));
-  expect(remove).toHaveBeenCalledWith("new");
+  expect(remove).toHaveBeenCalledWith(first.id);
   await within(await screen.findByRole("list", { name: "No repository" })).findByRole("link", {
     name: /Notes/,
   });
-  expect(screen.queryByRole("button", { name: "Design" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Launch" })).toBeNull();
   expect(location()).toBe("/tasks");
 });
 
-it("moves an existing chat between projects and back to its repository", async () => {
-  const { user, move } = page({
-    chats: [chat("Fix", { projectId: first.id, repoSlug: "team/docs" })],
+it("keeps project selection exclusive to new chats", async () => {
+  const { user } = page({
+    route: "/tasks/Fix",
+    chats: [chat("Fix", { projectId: first.id }), chat("Other")],
   });
-  await user.click(await button("Move Fix to project"));
-  expect(
-    (await screen.findByRole("menuitemradio", { name: "Launch" })).getAttribute("aria-checked"),
-  ).toBe("true");
-  await user.click(screen.getByRole("menuitemradio", { name: "Billing" }));
-  expect(move).toHaveBeenCalledWith("Fix", { projectId: second.id });
-  await within(await screen.findByRole("list", { name: "Billing" })).findByRole("link", {
-    name: /Fix/,
-  });
-  await user.click(await button("Move Fix to project"));
-  await user.click(await screen.findByRole("menuitemradio", { name: "No project" }));
-  expect(move).toHaveBeenLastCalledWith("Fix", { projectId: null });
-  await within(await screen.findByRole("list", { name: "team/docs" })).findByRole("link", {
-    name: /Fix/,
-  });
+  const list = within(await screen.findByRole("list", { name: "Launch" }));
+  const link = list.getByRole("link", { name: /Fix/ });
+  expect(link.getAttribute("aria-current")).toBe("page");
+  expect(list.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Project(?:,|$)/ })).toBeNull();
+  await user.click(screen.getByRole("link", { name: "New chat in Billing" }));
+  await button("Project, Billing");
+  expect(list.getByRole("link", { name: /Fix/ })).toBeTruthy();
+});
+
+it("locks project selection while the first message is being sent", async () => {
+  const { user } = page({ route: "/tasks?project=alpha", submitting: true });
+  const picker = await button("Project, Launch");
+  expect(picker.hasAttribute("disabled")).toBe(true);
+  await user.click(picker);
+  expect(screen.queryByRole("menuitemradio")).toBeNull();
+  expect(location()).toBe("/tasks?project=alpha");
 });
 
 it("keeps other URL options and unsent text when picking and creating projects", async () => {

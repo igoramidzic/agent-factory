@@ -264,7 +264,6 @@ export interface TaskStore extends PipelineStore {
   chatProjects(user: string): Promise<ChatProject[]>;
   saveChatProject(user: string, project: { id?: string; name: string }): Promise<ChatProject>;
   deleteChatProject(user: string, id: string): Promise<void>;
-  moveChat(user: string, id: string, projectId: string | null): Promise<Task>;
   setChatRepositories(
     user: string,
     id: string,

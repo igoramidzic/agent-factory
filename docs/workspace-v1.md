@@ -41,22 +41,22 @@ GitHub requires both the local profile and local authentication. An explicit fla
 
 ## What developers see in the browser
 
-| Area         | What belongs there                                                                                                                                                | Existing starting point                                           |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Left sidebar | New chat, recent projects with their conversations, Needs you, Reviews and Boxes. Show running and waiting indicators without forcing a page switch.              | Task queries, task board, command palette, update feed            |
-| Chat header  | Repository, branch or MR, saved draft state, box status and a link to box details. Show identity and target before writes.                                        | Task title, repository link, container link, workspace deadline   |
-| Center       | A continuous transcript grouped by turn. Keep active commands and questions visible, collapse old activity and preserve scroll position when switching chats.     | Task view, timeline, clarification and activity components        |
-| Composer     | Ask, Plan and Edit, model and effort, attach context, send, steer and stop. Explain which action will happen before sending. Preserve unsent text per chat.       | Chat composer, model picker, context meter and local input drafts |
-| Right pane   | Changes, Review and Builds. Open a failed job or discussion here, then send the selected evidence into the current chat. Keep Publish next to the reviewed draft. | Task split view, changes panel, suggestion panel                  |
-| Boxes        | Capacity, active and warm boxes, history, owner actions and diagnostic detail. Link back to the relevant chat where authorized.                                   | Existing Boxes overview and detail routes                         |
+| Area         | What belongs there                                                                                                                                                | Existing starting point                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Left sidebar | New chat, recent projects with their conversations, Needs you, Reviews and Boxes. Show running and waiting indicators without forcing a page switch.              | Task queries, task board, command palette, update feed          |
+| Chat header  | Repository, branch or MR, saved draft state, box status and a link to box details. Show identity and target before writes.                                        | Task title, repository link, container link, workspace deadline |
+| Center       | A continuous transcript grouped by turn. Keep active commands and questions visible, collapse old activity and preserve scroll position when switching chats.     | Task view, timeline, clarification and activity components      |
+| Composer     | One text input, model and effort, send, steer and stop. Show project and repository setup above the first message only.                                           |
+| Right pane   | Changes, Review and Builds. Open a failed job or discussion here, then send the selected evidence into the current chat. Keep Publish next to the reviewed draft. | Task split view, changes panel, suggestion panel                |
+| Boxes        | Capacity, active and warm boxes, history, owner actions and diagnostic detail. Link back to the relevant chat where authorized.                                   | Existing Boxes overview and detail routes                       |
 
 The default landing experience is the most recent accessible conversation or a new-chat composer. Keep the current task board available for monitoring legacy work. A chat URL restores the selected conversation. A review link restores the MR and selected thread or job after access checks.
 
 ### Start a chat without a repository
 
-**Implemented.** [New chat](workspace-chat.md#projects-and-repositories) works with an empty catalog. Ask accepts text and supported attachments. The user can attach a working repository and up to four read-only sources at creation or between turns. Only the working repository can receive edits, checks and publication. Personal folders organize chats independently of source access.
+**Implemented.** [New chat](workspace-chat.md#projects-and-repositories) works with an empty catalog. The browser accepts text and offers a working repository and up to four read-only sources before the first send. Only the working repository can receive edits, checks and publication. Personal folders organize chats independently of source access.
 
-The [API integration test](../apps/api/test/chat-workspace.test.ts) exercises two messages with no repository calls or command box, attachment in the same chat, separate commit pins and citations for overlapping paths, access revocation, retry identity and stale selections. [Browser tests](../apps/web/test/chat-repositories.test.tsx) cover selection, reload and cancellation. [Project tests](../apps/web/test/chat-projects.test.tsx) cover folders and ownership in the sidebar. Apply [0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade all conversation workers before advertising `chatWorkspace`.
+The [API integration test](../apps/api/test/chat-workspace.test.ts) exercises two messages with no repository calls or command box, attachment in the same chat, separate commit pins and citations for overlapping paths, access revocation, retry identity and stale selections. [Browser tests](../apps/web/test/chat-repositories.test.tsx) cover initial selection and the plain follow-up composer. [Project tests](../apps/web/test/chat-projects.test.tsx) cover folders and ownership in the sidebar. Apply [0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade all conversation workers before advertising `chatWorkspace`.
 
 ## Proposed infrastructure for interactive chat
 

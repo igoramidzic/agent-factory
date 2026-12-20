@@ -53,7 +53,6 @@ import {
   chatProjectSchema,
   type ChatProject,
   type saveChatProjectSchema,
-  type moveChatSchema,
   type setChatRepositoriesSchema,
   errorResponseSchema,
   eventSchema,
@@ -176,7 +175,6 @@ export interface AgentFactoryClient {
   chatProjects(): Promise<{ projects: ChatProject[] }>;
   saveChatProject(request: z.infer<typeof saveChatProjectSchema>): Promise<ChatProject>;
   deleteChatProject(id: string): Promise<void>;
-  moveChat(id: string, request: z.infer<typeof moveChatSchema>): Promise<TaskDetailDto>;
   setChatRepositories(
     id: string,
     request: z.infer<typeof setChatRepositoriesSchema>,
@@ -421,7 +419,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     deleteChatProject: async (id) => {
       await request("DELETE", ROUTES.chatProject(id), z.object({ ok: z.literal(true) }));
     },
-    moveChat: (id, body) => request("PUT", ROUTES.moveChat(id), taskDetailSchema, { body }),
     setChatRepositories: (id, body) =>
       request("PUT", ROUTES.chatRepositories(id), taskDetailSchema, { body }),
     createConversation: (body) => request("POST", ROUTES.conversations, taskDetailSchema, { body }),

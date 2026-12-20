@@ -75,7 +75,6 @@ export const saveChatProjectSchema = chatProjectSchema.extend({
     .max(80)
     .refine((name) => !/\p{Cc}/u.test(name)),
 });
-export const moveChatSchema = z.strictObject({ projectId: z.uuid().nullable() });
 const chatRepositorySchema = z.strictObject({
   tla: z.string().trim().min(1),
   repo: createTaskRequestSchema.shape.repo,
@@ -1365,7 +1364,6 @@ export const ROUTES = {
   conversations: "/conversations",
   chatProjects: "/chat-projects",
   chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
-  moveChat: (id: string) => `/conversations/${encodeURIComponent(id)}/project`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,
   tasks: "/tasks",
   taskUpdates: "/tasks/stream",

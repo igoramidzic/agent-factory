@@ -42,8 +42,9 @@ When `catalog.chatWorkspace` is true, omit `repo`, `tla`, `baseBranch` and `cont
 | `chatProjects()`                                     | GET `/chat-projects`                  | List the requester's projects as `{ projects: [{ id, name }] }`.                                            |
 | `saveChatProject({ name, id? })`                     | POST `/chat-projects`                 | Create or rename a folder. Names are trimmed, 1–80 characters and unique per owner ignoring case.           |
 | `deleteChatProject(id)`                              | DELETE `/chat-projects/:id`           | Unfile the chats and delete their folder.                                                                   |
-| `moveChat(id, { projectId })`                        | PUT `/conversations/:id/project`      | Assign a folder or pass null. Returns updated task detail.                                                  |
 | `setChatRepositories(id, { version, repositories })` | PUT `/conversations/:id/repositories` | Save one to five distinct catalog selections as ordered `{ tla, repo }` pairs. Returns updated task detail. |
+
+Choose the project at creation. It cannot be reassigned. The browser only offers repository selection before sending the first message. API clients can update repositories between turns.
 
 Use `detail.chat.repositories` for the ordered selection with slugs. Send the latest `detail.chat.scopeVersion` as `version` when changing repositories and as `scopeVersion` on messages. Version zero is implicit for unchanged chats. A stale update returns 409. Reload and confirm the selection before sending a new request. Reuse the original version and request ID to retry a submitted turn.
 

@@ -76,32 +76,21 @@ function setup(
   };
 }
 
-it("uses one chat composer, saves the mode with the prompt and attaches source lines to a plan", async () => {
+it("uses a single text input for questions and changes without modes or attachments", async () => {
   const { user, input, client } = setup([], undefined, true, true, true);
-  await user.click(await screen.findByRole("button", { name: "Plan" }));
-  expect(screen.queryByRole("group", { name: "Work mode" })).toBeNull();
-  await user.type(input, "Plan the change");
-  expect(readDraft(draft)).toMatchObject({ conversation: true, intent: "plan" });
+  await screen.findByRole("button", { name: "Send message" });
+  for (const name of ["Ask", "Plan", "Edit", "Attach context"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  await user.type(input, "Fix the retry logic");
+  expect(readDraft(draft)).not.toHaveProperty("intent");
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   await user.click(
     within(await screen.findByRole("group", { name: "Recently used" })).getByRole("button"),
   );
-  await user.click(screen.getByRole("button", { name: "Attach context" }));
-  await user.type(screen.getByLabelText("Repository path"), "src/auth.ts");
-  const end = screen.getByLabelText("Last line");
-  await user.clear(end);
-  await user.type(end, "5");
-  await user.click(screen.getByRole("button", { name: "Attach to message" }));
-  expect(localStorage.getItem(draft)).not.toContain("src/auth.ts");
-  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await user.type(input, "{Enter}");
   await screen.findByRole("heading", { name: "/tasks/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
-    expect.objectContaining({
-      turn: {
-        intent: "plan",
-        attachment: { kind: "source", path: "src/auth.ts", startLine: 1, endLine: 5 },
-      },
-    }),
+    expect.objectContaining({ turn: { intent: "edit" } }),
   );
   expect(client.createTask).not.toHaveBeenCalled();
 });

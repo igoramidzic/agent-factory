@@ -30,14 +30,14 @@ The checkmarks record local implementation and verification, including real Post
 
 - [x] **[Web workspace](https://docs.factory.com/factory-app/overview)** — Make the existing browser app the place to code, review and follow builds.
 - [x] **[A chat that outlives the job](https://docs.factory.com/api-reference/sessions)** — Keep a timeline across questions, edits, tests and follow-ups. Reuse task messages and events. A finished run should leave the composer open.
-- [x] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Create personal projects in the sidebar and move chats into them. Group remaining chats by repository and show which need an answer.
-- [x] **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Ask a general question, then attach a working repository and optional read-only sources in the same conversation.
+- [x] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Create personal projects in the sidebar and choose one before sending. Group remaining chats by repository and show which need an answer.
+- [x] **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Ask a general question, or include a working repository and optional read-only sources at creation.
 - [x] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. The [at-capacity API test](../apps/api/test/repository-chat.test.ts) and [browser smoke test](workspace-v1.md#verified-read-only-slice) cover read-only answers and follow-ups. [Performance trials](workspace-v1.md#repository-conversation-performance) measure reuse of authorized, revision-pinned evidence across questions.
 - [x] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
 - [x] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
 - [x] **[Live activity and results](https://docs.factory.com/droid-cli/settings)** — Show what is running, expandable tool output, test failures and the final answer. [Private commands](workspace-v1.md#verified-private-execution) stream and replay in the same chat.
 - [x] **[Long conversation memory](https://docs.factory.com/api-reference/sessions)** — Summarize older turns while preserving decisions and recent evidence. Reuse Pi compaction.
-- [x] **[Attach context to a turn](workspace-v1.md)** — Bring a file, selected lines, screenshot or error excerpt into the conversation without retyping it.
+- [x] **[API context for a turn](workspace-chat.md#attaching-context)** — API clients can provide source lines, an excerpt or a screenshot. The web composer accepts text only.
 - [x] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Chat reads root and ancestor `AGENTS.md` files at the pinned commit. [Tests](../packages/core/test/repository.test.ts) verify that guidance is untrusted and grants no additional tools.
 
 ### Editing and publishing

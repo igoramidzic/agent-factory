@@ -71,7 +71,7 @@ const input = () => screen.getByRole("textbox", { name: "Message the agents" });
 
 it("offers approval only for the latest completed plan and posts its exact id once", async () => {
   const { sendMessage, user, task } = setup();
-  await screen.findByText("Branch · topic");
+  expect(screen.queryByText("Branch · topic")).toBeNull();
   await user.click(await screen.findByRole("button", { name: "Implement this plan" }));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
   expect(sendMessage).toHaveBeenCalledWith(task.id, {
@@ -80,87 +80,28 @@ it("offers approval only for the latest completed plan and posts its exact id on
     requestId: expect.any(String) as string,
   });
 });
-it("keeps the text draft while switching intents and sends an excerpt on revision", async () => {
-  const { sendMessage, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Ask" }));
+it("sends plain follow-ups without requiring a mode or attachment", async () => {
+  const { user, sendMessage } = setup();
+  const approve = await screen.findByRole("button", { name: "Implement this plan" });
   await user.type(input(), "Check failure");
-  await user.click(button("Revise plan"));
-  expect(document.activeElement).toBe(input());
-  expect(input()).toHaveProperty("value", "Check failure");
-  expect(button("Implement this plan")).toHaveProperty("disabled", true);
-  await user.click(button("Attach context"));
-  await user.click(button("Paste text"));
-  await user.type(screen.getByLabelText(/Error or excerpt/), "ECONNREFUSED");
-  await user.click(button("Attach to message"));
-  await user.click(button("Remove attachment"));
-  await user.click(button("Attach context"));
-  await user.click(button("Paste text"));
-  await user.type(screen.getByLabelText(/Error or excerpt/), "ETIMEDOUT");
-  await user.click(button("Attach to message"));
-  expect(JSON.stringify(localStorage)).not.toContain("ETIMEDOUT");
+  expect(approve).toHaveProperty("disabled", true);
+  for (const name of ["Ask", "Plan", "Edit", "Attach context", "Revise plan"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
   await user.click(button("Send"));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
-    text: "Check failure",
-    turn: { intent: "plan", attachment: { kind: "excerpt", text: "ETIMEDOUT" } },
-  });
+  expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "edit" });
 });
-it("shows unavailable screenshot input, limits permissions and hides stale plan actions", async () => {
-  const { user } = setup({
-    turns: 4,
-    chat: { ...chat, images: false, edit: false, execute: false },
-  });
-  await user.click(await screen.findByRole("button", { name: "Attach context" }));
-  await user.click(button("Screenshot"));
-  expect(screen.getByText(/unavailable for this model/)).toBeDefined();
-  expect(button("Attach to message")).toHaveProperty("disabled", true);
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  for (const name of ["Edit", "Run checks", "Implement this plan", "Revise plan"])
-    expect(screen.queryByRole("button", { name })).toBeNull();
-});
-it("previews a sanitized screenshot and requires a review before sending it", async () => {
-  const { user, sendMessage } = setup({ chat: { ...chat, edit: false } });
-  const bitmap = { width: 640, height: 480, close: vi.fn() };
-  vi.stubGlobal(
-    "createImageBitmap",
-    vi.fn(async () => bitmap),
-  );
-  const drawImage = vi.fn();
-  const png = "a".repeat(64);
-  const canvas = HTMLCanvasElement.prototype;
-  const context = vi
-    .spyOn(canvas, "getContext")
-    .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
-  const url = vi.spyOn(canvas, "toDataURL").mockReturnValue("data:image/png;base64," + png);
-  try {
-    await user.click(await screen.findByRole("button", { name: "Run checks" }));
-    await user.click(button("Attach context"));
-    await user.click(button("Screenshot"));
-    await user.upload(
-      screen.getByLabelText(/PNG or JPEG/),
-      new File(["data"], "shot.jpg", { type: "image/jpeg" }),
-    );
-    await screen.findByAltText("Screenshot preview");
-    expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 640, 480);
-    expect(bitmap.close).toHaveBeenCalledOnce();
-    expect(button("Attach to message")).toHaveProperty("disabled", true);
-    await user.click(screen.getByRole("checkbox"));
-    await user.click(button("Attach to message"));
-    await user.type(input(), "Run the failing check{Enter}");
-    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-    expect(sendMessage.mock.calls[0]?.[1]?.turn).toEqual({
-      intent: "edit",
-      attachment: { kind: "screenshot", png, reviewed: true },
-    });
-  } finally {
-    context.mockRestore();
-    url.mockRestore();
-  }
+it("keeps read-only conversations read-only and hides stale approvals", async () => {
+  const { user, sendMessage } = setup({ turns: 4, chat: { ...chat, edit: false, execute: false } });
+  await screen.findByText("Add retry.");
+  expect(screen.queryByRole("button", { name: "Implement this plan" })).toBeNull();
+  await user.type(input(), "How does this work?{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "ask" });
 });
 it("keeps steering in the active mode, stops and resumes without an approval", async () => {
   const { user, cancel, sendMessage } = setup({ status: "running" });
-  await screen.findByText(/Send guidance/);
+  await screen.findByRole("textbox", { name: "Message the agents" });
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   await user.type(input(), "Skip the third option{Enter}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
@@ -169,5 +110,5 @@ it("keeps steering in the active mode, stops and resumes without an approval", a
   await waitFor(() => expect(cancel).toHaveBeenCalledTimes(1));
   await user.click(await screen.findByRole("button", { name: "Resume task" }));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
-  expect(sendMessage.mock.calls[1]?.[1]?.turn).toEqual({ intent: "plan" });
+  expect(sendMessage.mock.calls[1]?.[1]?.turn).toEqual({ intent: "edit" });
 });

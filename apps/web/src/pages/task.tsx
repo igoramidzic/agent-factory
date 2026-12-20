@@ -1,10 +1,4 @@
-import {
-  implementationPlanSchema,
-  type ChatAttachment,
-  type ChatTurn,
-} from "@af/core/api-contract";
-import { ChatRepositories } from "@/components/chat-repositories";
-import { ChatTurnControls } from "@/components/chat-turn";
+import { implementationPlanSchema, type ChatTurn } from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon } from "lucide-react";
@@ -115,14 +109,8 @@ function TaskDetail({ id }: { id: string }) {
     }
     return history;
   }, [feed.events, pendingInput, unanswered, recovered]);
-  const draft = useDraft(id);
-  const { text: message, setText: setMessage, clear: clearMessage } = draft;
-  const [attachment, setAttachment] = useState<ChatAttachment>();
-  const composer = useRef<HTMLTextAreaElement>(null);
+  const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
   const chat = task.data?.chat;
-  const mode = draft.intent ?? chat?.intent ?? "ask";
-  const general = chat?.repositories?.length === 0;
-  const intent = general || (mode === "edit" && !chat?.execute) ? "ask" : mode;
   const live = task.data ? isActive(task.data) : false;
 
   useWorkspaceExtension(task.data);
@@ -135,16 +123,11 @@ function TaskDetail({ id }: { id: string }) {
     mutationFn: (input: string | { text: string; turn: ChatTurn }) => {
       const text = typeof input === "string" ? input : input.text;
       if (!conversation) return client.sendMessage(id, { text });
-      const turn =
-        typeof input !== "string"
-          ? input.turn
-          : !chat
-            ? undefined
-            : live
-              ? chat.intent
-                ? { intent: chat.intent }
-                : undefined
-              : { intent, attachment };
+      // Steering keeps the active turn's permissions. The service checks the
+      // request before any edits on an execution-enabled follow-up.
+      const intent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
+      const turn: ChatTurn | undefined =
+        typeof input !== "string" ? input.turn : intent ? { intent } : undefined;
       const scopeVersion = chat?.scopeVersion;
       const key = JSON.stringify([text, turn, scopeVersion]);
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
@@ -162,7 +145,6 @@ function TaskDetail({ id }: { id: string }) {
     onSuccess: (task) => {
       retry.current = null;
       clearMessage();
-      setAttachment(undefined);
       jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
     },
@@ -296,22 +278,11 @@ function TaskDetail({ id }: { id: string }) {
         ).data
       : undefined;
   const plan = chat?.repositories && chat.planId !== proposal?.id ? undefined : proposal;
-  let placeholder =
-    chat && live
-      ? "Steer this turn…"
-      : chat && intent === "plan"
-        ? plan
-          ? "Revise this plan…"
-          : "What would you like to plan?"
-        : chat && intent === "edit"
-          ? chat.edit
-            ? "Describe an edit or check…"
-            : "What should I check?"
-          : conversation
-            ? "Ask a follow-up…"
-            : live
-              ? "Steer the agents…"
-              : "Ask for a follow-up…";
+  let placeholder = conversation
+    ? "Send a message…"
+    : live
+      ? "Steer the agents…"
+      : "Ask for a follow-up…";
   if (cancelling) placeholder = "Cancelling task…";
   else if (cancelled) placeholder = "Add instructions before resuming (optional)";
   else if (unanswered) placeholder = "Answer to continue…";
@@ -383,35 +354,21 @@ function TaskDetail({ id }: { id: string }) {
         }
         changes={
           <>
-            {plan && plan.turn === data.turns && (
-              <div className="flex flex-wrap gap-2 py-2">
+            {plan && plan.turn === data.turns && chat?.edit && !changes.data?.draft?.partial && (
+              <div className="py-2">
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  disabled={locked || send.isPending}
-                  onClick={() => {
-                    draft.setIntent("plan");
-                    composer.current?.focus();
-                  }}
+                  disabled={!!text || locked || send.isPending}
+                  onClick={() =>
+                    send.mutate({
+                      text: "Implement plan " + plan.version + " in my draft.",
+                      turn: { intent: "edit", approvedPlanId: plan.id },
+                    })
+                  }
                 >
-                  Revise plan
+                  Implement this plan
                 </Button>
-                {chat?.edit && !changes.data?.draft?.partial && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={!!text || !!attachment || locked || send.isPending}
-                    onClick={() =>
-                      send.mutate({
-                        text: "Implement plan " + plan.version + " in my draft.",
-                        turn: { intent: "edit", approvedPlanId: plan.id },
-                      })
-                    }
-                  >
-                    Implement this plan
-                  </Button>
-                )}
               </div>
             )}
             {reviewUrl && (
@@ -495,7 +452,6 @@ function TaskDetail({ id }: { id: string }) {
               />
             ) : (
               <ChatComposer
-                inputRef={composer}
                 value={message}
                 onChange={setMessage}
                 label="Message the agents"
@@ -507,49 +463,7 @@ function TaskDetail({ id }: { id: string }) {
                 onSend={() => {
                   if (canSend) send.mutate(text || "Continue where you left off.");
                 }}
-              >
-                {chat && (
-                  <>
-                    {(chat.ref || chat.repositories) && (
-                      <div className="flex min-w-0 flex-wrap items-center gap-2 px-2 pt-2 text-xs text-muted-foreground">
-                        {chat.repositories && chat.scopeVersion !== undefined && (
-                          <ChatRepositories
-                            id={id}
-                            repositories={chat.repositories}
-                            version={chat.scopeVersion}
-                            disabled={live || locked || send.isPending}
-                          />
-                        )}
-                        {chat.ref && <span className="truncate">Branch · {chat.ref}</span>}
-                      </div>
-                    )}
-                    {live ? (
-                      <p className="px-2 pt-2 text-xs text-muted-foreground">
-                        {chat.intent === "plan"
-                          ? "Planning"
-                          : chat.intent === "ask"
-                            ? "Answering"
-                            : chat.intent === "edit" && chat.edit
-                              ? "Editing"
-                              : "Working"}{" "}
-                        · Send guidance or stop this turn.
-                      </p>
-                    ) : (
-                      <ChatTurnControls
-                        general={general}
-                        value={intent}
-                        onChange={draft.setIntent}
-                        execute={chat.execute}
-                        edit={chat.edit}
-                        images={chat.images}
-                        attachment={attachment}
-                        onAttach={setAttachment}
-                        disabled={locked || send.isPending}
-                      />
-                    )}
-                  </>
-                )}
-              </ChatComposer>
+              />
             )}
             {send.error && !staleConflict && (
               <p role="alert" className="mt-1.5 text-xs text-negative">

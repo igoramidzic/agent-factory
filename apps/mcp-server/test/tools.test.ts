@@ -33,7 +33,6 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     chatProjects: vi.fn(),
     saveChatProject: vi.fn(),
     deleteChatProject: vi.fn(),
-    moveChat: vi.fn(),
     setChatRepositories: vi.fn(),
     createConversation: vi.fn(),
     createTask: vi.fn(() => Promise.resolve(makeTask({ status: "queued", phase: "resolve" }))),

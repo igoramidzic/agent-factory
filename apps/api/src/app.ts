@@ -31,7 +31,6 @@ import {
   createTaskRequestSchema,
   createConversationSchema,
   saveChatProjectSchema,
-  moveChatSchema,
   setChatRepositoriesSchema,
   type CreateConversationRequest,
   type ChatSource,
@@ -1088,11 +1087,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             parse(idParams, request.params).id,
           );
           return { ok: true };
-        });
-        api.put("/conversations/:id/project", async (request) => {
-          const task = await ownTask(request);
-          const { projectId } = parse(moveChatSchema, request.body);
-          return detail(await store.moveChat(task.requesterId, task.id, projectId), request);
         });
         api.put("/conversations/:id/repositories", async (request) => {
           const task = await ownTask(request);

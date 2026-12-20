@@ -15,7 +15,6 @@ export function useDraft(taskId?: string) {
 
   return {
     ...draft,
-    setIntent: (intent: NonNullable<Draft["intent"]>) => update({ ...draft, intent }),
     setModel: (choice: Pick<Draft, "model" | "effort" | "pinned">) =>
       update({ ...draft, ...choice }),
     setText: (text: string, conversation = false) =>
@@ -25,7 +24,6 @@ export function useDraft(taskId?: string) {
         ...draft,
         repo: repo ?? null,
         contextRepos,
-        ...(!repo && draft.intent && { intent: "ask" as const }),
       }),
     clear: () => update(EMPTY_DRAFT),
   };

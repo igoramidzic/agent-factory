@@ -75,17 +75,17 @@ it("starts a general chat in the chosen project without guessing a repository or
   await screen.findByRole("button", { name: "Project, Checkout" });
   missing("Plan");
   missing("Edit");
-  await user.click(button("Attach context"));
-  missing("Source lines");
-  await user.type(screen.getByLabelText(/Error or excerpt/), "No such file");
-  await user.click(button("Attach to message"));
+  missing("Ask");
+  missing("Attach context");
+  const form = screen.getByRole("form", { name: "Start a chat" });
+  expect(form.querySelector("button")).toBe(button("Project, Checkout"));
   await user.type(screen.getByRole("textbox", { name: "Message" }), "What does that mean?{Enter}");
   await screen.findByRole("heading", { name: "Conversation opened" });
   expect(createConversation).toHaveBeenCalledWith({
     projectId,
     requestId: expect.any(String) as string,
     prompt: "What does that mean?",
-    turn: { intent: "ask", attachment: { kind: "excerpt", text: "No such file" } },
+    turn: { intent: "ask" },
   });
   for (const action of [gitlabStatus, githubStatus, createTask])
     expect(action).not.toHaveBeenCalled();
@@ -93,11 +93,11 @@ it("starts a general chat in the chosen project without guessing a repository or
 
 it("keeps a primary edit target, saves four read-only sources and submits their exact refs", async () => {
   const { createConversation, user } = setup();
-  await screen.findByRole("button", { name: "Ask" });
+  await screen.findByRole("button", { name: "Add repositories" });
   await user.click(button("Add repositories"));
   await selection(user, "api");
   await user.click(button("Done"));
-  await user.click(button("Edit"));
+  missing("Edit");
   await user.click(button("1 included repository"));
   missing("team/api");
   await user.click(await screen.findByRole("button", { name: "team/ui" }));
@@ -121,14 +121,14 @@ it("keeps a primary edit target, saves four read-only sources and submits their 
   );
 });
 
-it("returns to Ask without promoting a read-only source when the primary is cleared", async () => {
+it("returns to general chat without promoting a read-only source when the primary is cleared", async () => {
   const { user, createConversation } = setup();
-  await screen.findByRole("button", { name: "Ask" });
+  await screen.findByRole("button", { name: "Add repositories" });
   await user.click(button("Add repositories"));
   await selection(user, "api");
   await selection(user, "ui");
   await user.click(button("Done"));
-  await user.click(button("Edit"));
+  missing("Edit");
   await user.click(button("2 included repositories"));
   await user.click(button("Clear all repositories"));
   await user.click(button("Done"));
@@ -252,25 +252,12 @@ function existing(count = 0, running = false) {
     repositories: repos.slice(0, count),
     scopeVersion: count,
   };
-  let task = taskDetail({
+  const task = taskDetail({
     workflow: "conversation",
     status: running ? "running" : "completed",
     chat,
   });
   const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>(async () => task);
-  const save = vi.fn<AgentFactoryClient["setChatRepositories"]>(async (_, scope) => {
-    task = {
-      ...task,
-      chat: {
-        ...chat,
-        edit: true,
-        execute: true,
-        scopeVersion: scope.version + 1,
-        repositories: scope.repositories.map((r) => ({ ...r, slug: "team/" + r.repo })),
-      },
-    };
-    return task;
-  });
   renderPage(<TaskPage />, {
     path: "/tasks/:id",
     route: "/tasks/" + task.id,
@@ -278,7 +265,7 @@ function existing(count = 0, running = false) {
     client: {
       getTask: async () => task,
       sendMessage,
-      setChatRepositories: save,
+
       listEvents: async () => ({ events: [] }),
       async *streamEvents() {
         yield* [];
@@ -287,58 +274,33 @@ function existing(count = 0, running = false) {
       listTasks: async () => ({ tasks: [] }),
     },
   });
-  return { sendMessage, save, id: task.id, user: userEvent.setup() };
+  return { sendMessage, id: task.id, user: userEvent.setup() };
 }
 
-it("attaches repositories to an existing chat only on save and keeps its unsent message", async () => {
-  const { sendMessage, save, id, user } = existing();
-  const field = await screen.findByRole("textbox", { name: "Message the agents" });
-  await user.type(field, "Draft an API plan");
-  await user.click(button("Add repositories"));
-  await selection(user, "ui");
-  await user.click(button("Cancel"));
-  expect(save).not.toHaveBeenCalled();
-  missing("Plan");
-  await user.click(button("Add repositories"));
-  await selection(user, "api");
-  await selection(user, "docs");
-  await user.click(button("Save repositories"));
-  await screen.findByRole("button", { name: "2 included repositories" });
-  expect(save).toHaveBeenCalledWith(id, { version: 0, repositories: [refs[0], refs[2]] });
-  expect(field).toHaveProperty("value", "Draft an API plan");
-  await user.click(button("Plan"));
-  await user.click(button("Send"));
-  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(sendMessage).toHaveBeenCalledWith(
-    id,
-    expect.objectContaining({
-      text: "Draft an API plan",
-      scopeVersion: 1,
-      turn: { intent: "plan" },
-    }),
-  );
-});
-
-it("keeps the primary fixed and surfaces a stale-tab conflict when removing a source", async () => {
-  const { save, id, user } = existing(2);
-  save.mockRejectedValueOnce(new ApiError(409, "conflict", "Repositories changed elsewhere."));
-  await user.click(await screen.findByRole("button", { name: "2 included repositories" }));
-  missing("Clear all repositories");
-  missing("Clear repository");
-  expect(button("Save repositories")).toHaveProperty("disabled", true);
-  await user.click(button("Remove source team/ui"));
-  await user.click(button("Save repositories"));
-  expect(await screen.findByRole("alert")).toHaveProperty(
-    "textContent",
-    "Repositories changed elsewhere.",
-  );
-  expect(save).toHaveBeenCalledWith(id, { version: 2, repositories: [refs[0]] });
-});
-
-it("does not change repositories mid-turn", async () => {
-  existing(1, true);
-  expect(await screen.findByRole("button", { name: "1 included repository" })).toHaveProperty(
-    "disabled",
-    true,
-  );
-});
+it.each([0, 1, 2])(
+  "hides setup after the first prompt and preserves %i selected repositories",
+  async (count) => {
+    const { sendMessage, id, user } = existing(count);
+    const field = await screen.findByRole("textbox", { name: "Message the agents" });
+    for (const name of [
+      "Ask",
+      "Edit",
+      "Plan",
+      "Add repositories",
+      "1 included repository",
+      "2 included repositories",
+      "Project",
+      "Attach context",
+    ])
+      missing(name);
+    await user.type(field, "What changed?{Enter}");
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith(id, {
+        text: "What changed?",
+        requestId: expect.any(String) as string,
+        turn: { intent: count ? "edit" : "ask" },
+        ...(count ? { scopeVersion: count } : {}),
+      }),
+    );
+  },
+);

@@ -1,5 +1,3 @@
-import type { ChatAttachment } from "@af/core/api-contract";
-import { ChatTurnControls } from "@/components/chat-turn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
@@ -46,7 +44,7 @@ export function ComposerBox({
   return (
     <div
       data-tour="composer"
-      className="border bg-card text-card-foreground shadow-xs transition-[border-color,box-shadow] duration-300 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50"
+      className="relative rounded-none border bg-card text-card-foreground shadow-xs transition-colors focus-within:border-ring/60 dark:bg-muted"
     >
       <Textarea
         ref={ref}
@@ -55,13 +53,11 @@ export function ComposerBox({
         autoFocus={autoFocus}
         rows={2}
         maxLength={20000}
-        placeholder={
-          conversation ? "Describe a task or ask a question" : "What would you like to change?"
-        }
+        placeholder={conversation ? "Do anything" : "What would you like to change?"}
         value={value}
         disabled={disabled}
         readOnly={readOnly}
-        className="max-h-64 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent"
+        className="max-h-[min(40dvh,16rem)] resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent"
         onChange={(event) => onChange?.(event.target.value)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -108,7 +104,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, repo, clear } = draft;
   const repositories = repo ? [repo, ...(draft.contextRepos ?? [])] : [];
-  const [attachment, setAttachment] = useState<ChatAttachment>();
 
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
@@ -134,8 +129,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     (conversation && !catalog.data?.conversationsAvailable) ||
     (!workspace && repositories.length > 1);
   const modes = conversation && catalog.data?.chatModes;
-  const execute = catalog.data?.executionAvailable === true;
-  const intent = general || (!execute && draft.intent === "edit") ? "ask" : (draft.intent ?? "ask");
+
   const readOnly =
     repo &&
     catalog.data?.tlas.some(
@@ -176,7 +170,11 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         ...primary,
         ...(contextRepos.length && { contextRepos }),
         ...(projectId && { projectId }),
-        ...(modes && { turn: { intent, attachment } }),
+        ...(modes && {
+          turn: {
+            intent: primary && current.executionAvailable ? ("edit" as const) : ("ask" as const),
+          },
+        }),
       };
       const key = JSON.stringify(chat);
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
@@ -184,7 +182,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     },
     onSuccess: async (task) => {
       clear();
-      setAttachment(undefined);
       applyTaskChange(queryClient, { kind: "upsert", task });
       // Let the chat subscribe immediately, even if catalog refresh is slow.
       const refresh = queryClient.invalidateQueries({ queryKey: ["catalog"] });
@@ -195,7 +192,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
 
   function selectRepositories(next: SelectedRepo[]) {
     setMissingRepo(false);
-    if (repo && next[0]?.slug !== repo.slug) setAttachment(undefined);
     draft.setRepositories(next);
     create.reset();
     if (!workspace) textarea.current?.focus();
@@ -230,6 +226,20 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
                   : "Ask about committed code without running commands or changing files."}
         </p>
       )}
+      {workspace && (
+        <div
+          className="mx-3 -mb-2 flex min-w-0 flex-wrap items-center gap-x-1 border border-b-0 bg-muted px-1.5 py-1 text-xs dark:bg-card"
+          role="group"
+          aria-label="Chat setup"
+        >
+          <ProjectPicker disabled={create.isPending} />
+          <NewChatRepositories
+            selected={repositories}
+            disabled={create.isPending}
+            onChange={selectRepositories}
+          />
+        </div>
+      )}
       <ComposerBox
         conversation={conversation}
         ref={textarea}
@@ -241,25 +251,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           if (!text.trim()) setMissingRepo(false);
         }}
       >
-        {modes && (
-          <div className={workspace ? "min-w-0" : "min-w-0 basis-full"}>
-            <ChatTurnControls
-              compact={workspace}
-              general={general}
-              value={intent}
-              onChange={(mode) => {
-                draft.setIntent(mode);
-                create.reset();
-              }}
-              execute={execute}
-              edit={!readOnly && !!catalog.data?.editingAvailable}
-              images={!!catalog.data?.imageModels?.includes(model ?? "")}
-              attachment={attachment}
-              onAttach={setAttachment}
-              disabled={create.isPending}
-            />
-          </div>
-        )}
         {!workspace && (
           <div
             className={
@@ -284,7 +275,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
               value={choice}
               disabled={create.isPending}
               onChange={(value) => {
-                if (attachment?.kind === "screenshot") setAttachment(undefined);
                 draft.setModel(value);
                 create.reset();
               }}
@@ -299,16 +289,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           />
         </div>
       </ComposerBox>
-      {workspace && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
-          <ProjectPicker />
-          <NewChatRepositories
-            selected={repositories}
-            disabled={create.isPending}
-            onChange={selectRepositories}
-          />
-        </div>
-      )}
       {catalog.data && draft.model && draft.model !== model && !create.error && (
         <p role="status" className="text-xs text-muted-foreground">
           Your saved model is unavailable. The current default will be used.

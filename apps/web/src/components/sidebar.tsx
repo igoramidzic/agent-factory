@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link, useMatch, useSearchParams } from "react-router";
-import { MoveChat, NewProject, ProjectActions } from "@/components/chat-projects";
+import { NewProject, ProjectActions } from "@/components/chat-projects";
 import { useChatProjects } from "@/hooks/use-chat-projects";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { LoadMore } from "@/components/load-more";
@@ -88,20 +88,18 @@ function ChatGlyph({ state }: { state: ChatState }) {
 
 function ChatRow({
   task,
-  projects,
   state,
   open,
   now,
 }: {
   task: TaskDto;
-  projects: ChatProject[];
   state: ChatState;
   open: boolean;
   now: number;
 }) {
   const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
   return (
-    <li className="flex min-w-0 items-center">
+    <li className="min-w-0">
       <Link
         to={`/tasks/${task.id}`}
         title={task.title}
@@ -125,15 +123,11 @@ function ChatRow({
           {shortAge(lastActivity(task), now)}
         </span>
       </Link>
-      {projects.length > 0 && task.mine && task.workflow === "conversation" && !task.reviewOnly && (
-        <MoveChat task={task} projects={projects} />
-      )}
     </li>
   );
 }
 
 function GroupChats({
-  projects,
   group,
   folded,
   onFold,
@@ -142,7 +136,6 @@ function GroupChats({
   now,
 }: {
   group: ChatGroup;
-  projects: ChatProject[];
   folded: boolean;
   onFold: () => void;
   states: ReadonlyMap<string, ChatState>;
@@ -190,7 +183,6 @@ function GroupChats({
             <ChatRow
               key={task.id}
               task={task}
-              projects={projects}
               state={states.get(task.id) ?? "done"}
               open={task.id === openId}
               now={now}
@@ -259,7 +251,6 @@ function ChatList({
         <GroupChats
           key={group.key}
           group={group}
-          projects={projects}
           folded={folded.includes(group.key)}
           onFold={() => onFold(group.key)}
           states={states}
