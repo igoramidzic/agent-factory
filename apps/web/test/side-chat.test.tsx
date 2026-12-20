@@ -262,10 +262,9 @@ it("recovers history and failed questions and never automatically resends a fail
 
 it("does not offer or load side chats when viewing someone else's task", async () => {
   const sideChats = vi.fn();
-  const user = userEvent.setup();
   open({ getTask: async () => ({ ...task, mine: false }), sideChats });
-  await user.click(await screen.findByRole("button", { name: "Show panel" }));
-  screen.getByRole("button", { name: "Changes" });
+  await screen.findByText("This task doesn't exist.");
+  expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Side chat" })).toBeNull();
   expect(sideChats).not.toHaveBeenCalled();
 });

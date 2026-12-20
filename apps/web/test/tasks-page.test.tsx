@@ -39,7 +39,6 @@ const suggestionKey = ["suggestions", "me"];
 beforeEach(() => {
   vi.clearAllMocks();
   session.gitlabAvailable = true;
-  session.seesAllTasks = true;
   query = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
 });
 
@@ -160,7 +159,7 @@ it("keeps debugging and Jira out of the sidebar without probing box endpoints", 
   expect(query.getQueryState(["runners"])).toBeUndefined();
 });
 
-it("shows your tasks or the team's, most pressing first, and ignores retired status tabs", () => {
+it("keeps search and retired team links on your own tasks even with legacy sharing", () => {
   seedTasks("mine", [task("Finished work", "completed"), task("Waiting work", "queued")]);
   const html = render("/?filter=failed");
   expect(html).toMatch(
@@ -169,24 +168,19 @@ it("shows your tasks or the team's, most pressing first, and ignores retired sta
   expect(html).not.toMatch(/tablist|tasks=team|skeleton|>Mine</);
 
   seedTasks("others", [{ ...task("Team work", "failed"), mine: false }]);
-  // Yours stay in front. The team's are one press away, and a search looks through both.
   const mine = render();
-  expect(mine).toMatch(
-    /aria-label="New chat" aria-current="page".*href="\/\?tasks=team".*Waiting work/,
-  );
-  expect(mine).not.toContain("Team work");
+  expect(mine).toMatch(/aria-label="New chat" aria-current="page".*Waiting work/);
+  expect(mine).not.toMatch(/Team work|tasks=team/);
   const team = render("/?tasks=team");
-  expect(team).toMatch(/aria-labelledby="team-finished".*Team work/);
-  expect(pageOf(team)).not.toMatch(/Waiting work|Suggested from/);
-  // The sidebar keeps listing your chats, whatever the page shows.
-  expect(team).toMatch(/<nav aria-label="Chats".*Waiting work.*<main/);
+  expect(pageOf(team)).toContain("Waiting work");
+  expect(team).not.toMatch(/Team work|tasks=team/);
   const found = render("/?q=finished");
   expect(found).not.toMatch(/aria-current="page"|Team work/);
   expect(pageOf(found)).toContain("Finished work");
   expect(pageOf(found)).not.toContain("Waiting work");
-  expect(render("/?q=work")).toMatch(/Results for “work”.*Waiting work.*Team work/);
-  session.seesAllTasks = false;
-  expect(render("/?tasks=team")).not.toMatch(/Team work|tasks=team/);
+  const results = render("/?q=work");
+  expect(results).toMatch(/Results for “work”.*Waiting work/);
+  expect(results).not.toContain("Team work");
 });
 
 it("keeps the new chat clear of history and activity, including inside a project", () => {
@@ -234,12 +228,7 @@ it("asks for answers first, then shows work under way, new results and the log",
   expect(html).toMatch(/id="earlier".*Stopped/);
   // Rows carry one line of a question or an error. The rest is on the task.
   expect(html).not.toMatch(/- A|Setup failed\s+more|Team asked/);
-  expect(html).toMatch(/tasks=team/);
-
-  // The team's are to look at: nothing to answer, and no news of their own.
-  const team = render("/?tasks=team");
-  expect(team).toMatch(/Waiting for an answer.*Team asked.*Finished.*Team done/);
-  expect(pageOf(team)).not.toMatch(/>Answer<|New results|Needs your answer|Asked</);
+  expect(html).not.toMatch(/tasks=team|Team done/);
 });
 
 it("says in words what each task under way is doing, with no bar to read it from", () => {
@@ -605,10 +594,7 @@ it("shares one personal list across the shell, composer and history and includes
       .getQueryCache()
       .findAll({ queryKey: ["tasks"] })
       .map((q) => q.queryKey),
-  ).toEqual([
-    ["tasks", "all", "mine"],
-    ["tasks", "all", "others"],
-  ]);
+  ).toEqual([["tasks", "all", "mine"]]);
 });
 
 it("restores only this user's suggestions as stale and persists committed changes", () => {

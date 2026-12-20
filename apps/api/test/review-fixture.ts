@@ -325,7 +325,6 @@ export async function reviewFixture(
       storeDraft: store.taskDraft.bind(store),
     }),
     gitlabEnabled: true,
-    tasksVisibleToEveryone: true,
     maxActiveTasks: 1,
     reviews,
     ...(web && { web }),

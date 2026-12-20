@@ -405,8 +405,9 @@ function TaskDetail({ id }: { id: string }) {
     return () => cancelAnimationFrame(frame);
   }, [beside, jumpToLatest]);
 
-  if (task.error) {
-    const missing = task.error instanceof ApiError && task.error.status === 404;
+  if (task.error || task.data?.mine === false) {
+    const missing =
+      task.data?.mine === false || (task.error instanceof ApiError && task.error.status === 404);
     return (
       <Page className="justify-items-start">
         <Alert variant="destructive">

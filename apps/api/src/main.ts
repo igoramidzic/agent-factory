@@ -270,7 +270,6 @@ const app = await buildApp({
         jiraPersonalGitLab: async (user: string) => !!(await gitlabSignIn.directoryForUser(user)),
       }),
   }),
-  tasksVisibleToEveryone: env.AF_TASKS_VISIBLE_TO === "everyone",
   ...(env.AF_WORKER_MODE === "dispatch" && {
     dispatch: {
       max: env.AF_RUNNER_MAX,

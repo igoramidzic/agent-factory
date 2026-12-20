@@ -49,8 +49,10 @@ it("blocks sending only while the worker is cancelling, then allows a restart wi
   expect(stopped).not.toMatch(/<button[^>]*type="submit"[^>]* disabled=/);
 });
 
-it("keeps cancelled tasks read-only for other viewers", () => {
-  const html = render({ mine: false });
+it("hides another user’s cached task on a direct link", () => {
+  const html = render({ mine: false, title: "Private task", prompt: "Private prompt" });
+  expect(html).not.toMatch(/Private task|Private prompt/);
+  expect(html).toContain("doesn&#x27;t exist");
   expect(html).not.toContain("You can follow");
   expect(html).not.toContain("can steer it");
   expect(html).not.toContain("Resume task");

@@ -67,7 +67,6 @@ async function setup(provider: "git" | "github" | "gitlab" = "git", offline = fa
     conversationsEnabled: true,
     editingEnabled: true,
     executionEnabled: true,
-    tasksVisibleToEveryone: true,
     publicationProviders: providers,
     submitPublication: store.submitPublication.bind(store),
     storeDraft: store.taskDraft.bind(store),

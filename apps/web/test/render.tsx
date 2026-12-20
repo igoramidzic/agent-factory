@@ -38,7 +38,6 @@ export function renderPage(
       email: "pat@example.com",
       isAdmin: false,
     },
-    seesAllTasks: false,
     signOut: null,
     client: { ...createClient(options), ...client },
     account: createAccountClient(options),

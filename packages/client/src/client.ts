@@ -135,7 +135,7 @@ export interface StreamTuning {
 }
 
 export interface ListTasksOptions {
-  /** In shared views, `everyone` includes the viewer and `others` excludes them. */
+  /** Legacy scopes: `everyone` returns only your tasks and `others` returns none. */
   scope?: "mine" | "everyone" | "others" | undefined;
   /** Supplement the unfiltered first page with older active tasks. */
   includeActive?: boolean;

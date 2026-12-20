@@ -86,7 +86,6 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
       store,
       auth: createTokenAuth(store),
       suggestions,
-      tasksVisibleToEveryone: true,
       maxActiveTasks: 1,
       taskModels: { default: "fast", available: ["fast", "deep"] },
     });
@@ -119,9 +118,7 @@ describe.skipIf(!hasTestDatabase)("GitLab suggestions", () => {
     };
   }
 
-  it("checks ownership on shared credentials even when everyone can read each other's tasks", async ({
-    onTestFinished,
-  }) => {
+  it("checks ownership on shared credentials", async ({ onTestFinished }) => {
     const { ada, eve, store, baseUrl, listAuthored, listThreads, cleanup } = await setup(true);
     onTestFinished(cleanup);
     const original = await ada.createTask({ repo: "ledger", prompt: "Add retries." });

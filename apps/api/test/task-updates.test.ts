@@ -12,20 +12,19 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),
-      tasksVisibleToEveryone: true,
       pingIntervalMs: 50,
     });
     const abort = new AbortController();
     try {
       const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
-      const users = await Promise.all(
-        Array.from({ length: 100 }, async (_, i) => {
-          const user = await db.store.upsertUser({
-            email: `viewer${i}@example.com`,
-            displayName: `Viewer ${i}`,
-            isAdmin: false,
-            scmLogins: {},
-          });
+      const user = await db.store.upsertUser({
+        email: "viewer@example.com",
+        displayName: "Viewer",
+        isAdmin: false,
+        scmLogins: {},
+      });
+      const feeds = await Promise.all(
+        Array.from({ length: 100 }, async () => {
           const token = generateToken();
           await db.store.createApiToken({
             userId: user.id,
@@ -35,7 +34,7 @@ it.skipIf(!hasTestDatabase)(
           const client = createClient({ baseUrl, token });
           const feed = client.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
           expect((await feed.next()).value).toEqual({ kind: "sync" });
-          return { user, feed };
+          return feed;
         }),
       );
       const reads = vi.spyOn(db.pool, "query");
@@ -43,16 +42,16 @@ it.skipIf(!hasTestDatabase)(
       expect(reads).not.toHaveBeenCalled();
       const projections = vi.spyOn(db.store, "listTasksById");
       const task = await db.store.createTask({
-        requesterId: users[0]!.user.id,
+        requesterId: user.id,
         prompt: "live",
         title: "live",
         options: {},
       });
       await Promise.all(
-        users.map(async ({ feed }, i) => {
+        feeds.map(async (feed) => {
           expect((await feed.next()).value).toMatchObject({
             kind: "upsert",
-            task: { id: task.id, mine: i === 0 },
+            task: { id: task.id, mine: true },
           });
         }),
       );

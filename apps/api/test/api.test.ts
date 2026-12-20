@@ -462,6 +462,15 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect((await ada.getTask(created.id)).id).toBe(created.id);
     expect((await ada.listTasks()).tasks.map((task) => task.id)).toContain(created.id);
 
+    for (const path of ["", `/${created.id}`, `/${created.id}/events`]) {
+      const response = await app.inject({
+        url: "/v1/tasks" + path,
+        headers: { authorization: `Bearer ${adaToken}` },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toBe("private, no-store");
+    }
+
     // Someone else's task looks exactly like a task that does not exist.
     expect(await status(eve.getTask(created.id))).toBe(404);
     expect(await status(eve.listEvents(created.id))).toBe(404);
@@ -476,17 +485,19 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(stream.status).toBe(404);
   });
 
-  it("can show everyone's tasks to everyone, and still lets only the requester change one", async () => {
-    const open = await buildApp({
+  it("keeps task threads private even with legacy sharing enabled", async () => {
+    const legacyOptions = {
+      tasksVisibleToEveryone: true,
       store: db.store,
       auth: createTokenAuth(db.store),
-      tasksVisibleToEveryone: true,
       dispatch: {
         max: 2,
         startGraceMs: 60_000,
         usage: () => ({ cpus: 1, cpuPercent: null, memUsedMb: 1, memLimitMb: 2 }),
       },
-    });
+    };
+    const open = await buildApp(legacyOptions);
+    const abort = new AbortController();
     try {
       await open.listen({ host: "127.0.0.1", port: 0 });
       const at = `http://127.0.0.1:${(open.server.address() as AddressInfo).port}`;
@@ -497,21 +508,12 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         await as("eve@example.com"),
         await as("root@example.com"),
       ];
-      const abort = new AbortController();
-      const feed = other.streamTaskUpdates(abort.signal)[Symbol.asyncIterator]();
+      const feed = admin
+        .streamTaskUpdates(AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]))
+        [Symbol.asyncIterator]();
       expect((await feed.next()).value).toEqual({ kind: "sync" });
-      const task = await owner.createTask({ repo: "PAY/ledger", prompt: "Seen by all" });
-      expect((await feed.next()).value).toMatchObject({
-        kind: "upsert",
-        task: { id: task.id, mine: false },
-      });
-      abort.abort();
-      expect(task).toMatchObject({ mine: true });
-      expect(
-        (await owner.listTasks({ scope: "others" })).tasks.map((entry) => entry.id),
-      ).not.toContain(task.id);
-      const name = (await owner.me()).user.displayName;
-      await db.store.runnerStarted("seen-by-all", task.id);
+      const task = await owner.createTask({ repo: "PAY/ledger", prompt: "Private work" });
+      await db.store.runnerStarted("private-runner", task.id);
       const newer = await owner.createTask({ repo: "PAY/ledger", prompt: "Newer task" });
       await owner.cancel(newer.id);
       const firstPage = { limit: 1, includeActive: true };
@@ -519,38 +521,26 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         tasks: [{ id: newer.id }],
         olderActive: [{ id: task.id, mine: true }],
       });
-      expect(await other.listTasks({ ...firstPage, scope: "others" })).toMatchObject({
-        tasks: [{ id: newer.id }],
-        olderActive: [{ id: task.id, mine: false }],
-      });
-      expect(await eve.listTasks({ ...firstPage, scope: "others" })).toEqual({ tasks: [] });
-      await owner.deleteTask(newer.id);
-
       for (const person of [other, admin]) {
-        expect(await person.me()).toMatchObject({ seesAllTasks: true });
-        expect(await person.getTask(task.id)).toMatchObject({
-          mine: false,
-          requester: { displayName: name },
-        });
-        expect((await person.listEvents(task.id)).events.length).toBeGreaterThan(0);
-        const ids = async (scope?: "everyone" | "others") =>
-          (await person.listTasks({ scope })).tasks.map((entry) => entry.id);
-        expect(await ids("everyone")).toContain(task.id);
-        expect(await ids("others")).toContain(task.id);
-        expect(await ids()).not.toContain(task.id);
+        expect((await person.listTasks({ ...firstPage, scope: "others" })).tasks).toEqual([]);
+        expect((await person.listTasks({ ...firstPage, scope: "everyone" })).tasks).toEqual([]);
+        expect(await person.me()).toMatchObject({ seesAllTasks: false });
+        expect(await status(person.getTask(task.id))).toBe(404);
+        expect(await status(person.listEvents(task.id))).toBe(404);
+        expect(await status(person.streamEvents(task.id)[Symbol.asyncIterator]().next())).toBe(404);
         expect((await person.listRunners()).runners[0]).toMatchObject({
-          task: { id: task.id, mine: false },
-          othersTask: false,
+          task: null,
+          othersTask: true,
         });
-
-        expect(await status(person.reply(task.id, { choice: "1" }))).toBe(403);
-        expect(await status(person.sendMessage(task.id, { text: "do it my way" }))).toBe(403);
-        expect(await status(person.cancel(task.id))).toBe(403);
-        expect(await status(person.extendWorkspace(task.id, new Date().toISOString()))).toBe(403);
-        expect(await status(person.releaseWorkspace(task.id, new Date().toISOString()))).toBe(403);
-        expect(await status(person.deleteTask(task.id))).toBe(403);
-        expect(await status(person.setArchived(task.id, true))).toBe(403);
+        expect(await status(person.reply(task.id, { choice: "1" }))).toBe(404);
+        expect(await status(person.sendMessage(task.id, { text: "do it my way" }))).toBe(404);
+        expect(await status(person.cancel(task.id))).toBe(404);
+        expect(await status(person.extendWorkspace(task.id, new Date().toISOString()))).toBe(404);
+        expect(await status(person.releaseWorkspace(task.id, new Date().toISOString()))).toBe(404);
+        expect(await status(person.deleteTask(task.id))).toBe(404);
+        expect(await status(person.setArchived(task.id, true))).toBe(404);
       }
+      await owner.deleteTask(newer.id);
       // Work in progress stays in sight. Once stopped, its owner can put it away.
       expect(await status(owner.setArchived(task.id, true))).toBe(409);
       expect((await owner.cancel(task.id)).status).toBe("cancelled");
@@ -559,6 +549,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       expect((await owner.setArchived(task.id, true)).archivedAt).toEqual(expect.any(String));
       expect(await listed(owner)).not.toContain(task.id);
       expect(await listed(other)).not.toContain(task.id);
+      expect(await listed(other, true)).not.toContain(task.id);
       expect(await listed(owner, true)).toEqual([task.id]);
       expect(await owner.getTask(task.id)).toMatchObject({ status: "cancelled" });
       // Working on it again brings it back.
@@ -568,13 +559,18 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       expect(await listed(owner)).toContain(task.id);
       expect((await owner.cancel(task.id)).status).toBe("cancelled");
 
-      // Switched off, asking for everyone's still gives one's own.
-      expect((await eve.listTasks({ scope: "everyone" })).tasks).toEqual([]);
-      expect((await eve.listTasks({ scope: "others" })).tasks).toEqual([]);
-      expect((await ada.listTasks({ scope: "others" })).tasks).toEqual([]);
-      expect(await eve.me()).toMatchObject({ seesAllTasks: false });
       await owner.deleteTask(task.id);
+      // The next update must be the subscriber's own, even after another user's deletions.
+      const mine = await admin.createTask({ repo: "PAY/ledger", prompt: "My own work" });
+      expect((await feed.next()).value).toMatchObject({
+        kind: "upsert",
+        task: { id: mine.id, mine: true },
+      });
+      expect(await listed(admin)).toContain(mine.id);
+      await admin.cancel(mine.id);
+      await admin.deleteTask(mine.id);
     } finally {
+      abort.abort();
       await open.close();
     }
   });
@@ -1508,7 +1504,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       auth: createTokenAuth(db.store),
       conversationsEnabled: true,
       taskModels: { available: ["first", "second"], default: "first" },
-      tasksVisibleToEveryone: true,
       maxActiveTasks: 1,
     });
     const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -1618,7 +1613,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     expect(await status(other.listEvents(chat.id))).toBe(404);
     expect(await status(other.streamEvents(chat.id)[Symbol.asyncIterator]().next())).toBe(404);
     expect(await status(other.sendMessage(chat.id, { text: "hello" }))).toBe(404);
-    expect((await other.listTasks({ scope: "everyone" })).tasks.map((t) => t.id)).toEqual([box.id]);
+    expect((await other.listTasks({ scope: "everyone" })).tasks).toEqual([]);
 
     stop = await startConversations(store, models, settings, warn);
     const signal = AbortSignal.timeout(10000);
@@ -1661,7 +1656,12 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     expect(warn).not.toHaveBeenCalled();
     await owner.deleteTask(chat.id);
     await store.updateTask(box.id, { status: "completed" });
-    expect((await feed.next()).value).toMatchObject({ kind: "upsert", task: { id: box.id } });
+    const own = await other.createTask({ repo: "ledger", prompt: "My task" });
+    expect((await feed.next()).value).toMatchObject({
+      kind: "upsert",
+      task: { id: own.id, mine: true },
+    });
+    await other.cancel(own.id);
     await feed.return?.();
     await stop();
     stop = undefined;

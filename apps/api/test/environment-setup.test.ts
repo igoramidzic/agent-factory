@@ -179,7 +179,6 @@ it.skipIf(!hasTestDatabase)(
       executionEnabled: true,
       editingEnabled: true,
       privateRepositories: repositories,
-      tasksVisibleToEveryone: true,
       gitlabEnabled: false,
       storeDraft: store.taskDraft.bind(store),
       submitPublication: store.submitPublication.bind(store),

@@ -26,7 +26,6 @@ it.skipIf(!hasTestDatabase)(
       conversationsEnabled: true,
       executionEnabled: true,
       maxActiveTasks: 1,
-      tasksVisibleToEveryone: true,
       sandboxes: {
         runtime: "podman",
         provider: {

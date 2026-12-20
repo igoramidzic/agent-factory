@@ -33,7 +33,7 @@ export interface JiraService {
 }
 
 export interface JiraDemoStore extends JiraService {
-  board(viewer: string, seesAll: boolean): Promise<JiraBoard>;
+  board(viewer: string): Promise<JiraBoard>;
   change(user: string, change: JiraChange): Promise<{ id: number; commentId?: string }>;
 }
 

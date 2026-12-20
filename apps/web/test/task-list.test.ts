@@ -89,6 +89,8 @@ describe("live task cache", () => {
     cache.setQueryData(mine, initial);
     cache.setQueryData(team, { pages: [{ tasks: [] }], pageParams: [""] });
     cache.setQueryData(detail, row);
+    applyTaskChange(cache, { kind: "upsert", task: { ...done, mine: false } });
+    expect(cache.getQueryData(detail)).toEqual(row);
     applyTaskChange(cache, { kind: "upsert", task: done });
     applyTaskChange(cache, { kind: "upsert", task: row });
     expect(cache.getQueryData(detail)).toEqual(done);

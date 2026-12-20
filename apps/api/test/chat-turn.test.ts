@@ -59,7 +59,6 @@ it.skipIf(!hasTestDatabase)(
       editingEnabled: true,
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
-      tasksVisibleToEveryone: true,
     });
     let stop: (() => Promise<void>) | undefined;
     const requestId = () => crypto.randomUUID();

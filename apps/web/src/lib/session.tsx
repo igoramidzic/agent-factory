@@ -35,8 +35,6 @@ export function writeToken(token: string | null): void {
 
 export interface Session {
   user: MeResponse["user"];
-  /** Other people's tasks can be looked at here. */
-  seesAllTasks: boolean;
   gitlabAvailable?: boolean | undefined;
   jiraDemo?: boolean | undefined;
   reviewsAvailable?: boolean | undefined;

@@ -79,7 +79,6 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
     editingEnabled: executionEnabled,
     privateRepositories: repositories,
     gitlabEnabled: false,
-    tasksVisibleToEveryone: true,
     storeDraft: store.taskDraft.bind(store),
     submitPublication: store.submitPublication.bind(store),
     publicationProviders: ["git"],

@@ -14,7 +14,6 @@ import {
   PanelLeftCloseIcon,
   SlidersHorizontalIcon,
   SquarePenIcon,
-  UsersIcon,
   XIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -41,7 +40,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useAllTasks, useRecentTasks } from "@/hooks/use-tasks";
+import { useAllTasks } from "@/hooks/use-tasks";
 import { readSeenResults } from "@/lib/seen-results";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -439,7 +438,7 @@ function ChatList({
   onPrefs: (change: (prefs: SidebarPrefs) => SidebarPrefs) => void;
 }) {
   const { user } = useSession();
-  const query = useAllTasks("mine");
+  const query = useAllTasks();
   const openId = useMatch("/c/:id")?.params.id;
   const tasks = useMemo(
     () => query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ?? [],
@@ -585,38 +584,14 @@ function ChatList({
   );
 }
 
-function TeamLink({ active }: { active: boolean }) {
-  const tasks = useRecentTasks("others");
-  if (!tasks?.length && !active) return null;
-  const working = tasks?.filter((task) => task.status === "running").length ?? 0;
-  const label = working ? `Team tasks, ${working} working` : "Team tasks";
-  return (
-    <Link
-      to="/?tasks=team"
-      aria-label={label}
-      aria-current={active ? "page" : undefined}
-      className={cn(ITEM, CURRENT)}
-    >
-      <UsersIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate">Team tasks</span>
-      {working > 0 && (
-        <span className="shrink-0 text-[0.75rem] text-muted-foreground">{working} working</span>
-      )}
-    </Link>
-  );
-}
-
 /** Which of the sidebar's own pages is open. */
 function useWhere() {
-  const { seesAllTasks, reviewsAvailable } = useSession();
+  const { reviewsAvailable } = useSession();
   const reviews = !!useMatch("/reviews/*");
   const [params] = useSearchParams();
   const onBoard = !!useMatch("/") && !params.get("q")?.trim();
-  const team = seesAllTasks && params.get("tasks") === "team";
   return {
-    home: onBoard && !team && !params.has("environments"),
-    team: onBoard && team,
-    seesAllTasks,
+    home: onBoard && !params.has("environments"),
     reviewsAvailable,
     reviews,
   };
@@ -728,7 +703,6 @@ export function Sidebar({
                 Reviews
               </Link>
             )}
-            {where.seesAllTasks && <TeamLink active={where.team} />}
           </nav>
         </div>
         <ChatList

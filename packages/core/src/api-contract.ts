@@ -768,7 +768,7 @@ export type IssuedMcpToken = z.infer<typeof issuedMcpTokenSchema>;
 export const mcpTokensSchema = z.array(mcpTokenSchema);
 
 export const listTasksQuerySchema = z.object({
-  /** Shared views include or exclude the viewer's tasks only where `seesAllTasks` is enabled. */
+  /** Legacy scopes: `everyone` returns only the caller’s tasks and `others` returns none. */
   scope: z.enum(["mine", "everyone", "others"]).default("mine"),
   includeActivity: z.literal("true").optional(),
   includeActive: z.literal("true").optional(),
@@ -1077,7 +1077,7 @@ export const meResponseSchema = z.object({
     displayName: z.string(),
     isAdmin: z.boolean(),
   }),
-  /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
+  /** Always false. Retained for older clients. */
   seesAllTasks: z.boolean().default(false),
   reviewsAvailable: z.boolean().optional(),
   suggestionsAvailable: z.boolean().optional(),

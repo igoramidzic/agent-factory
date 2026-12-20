@@ -46,7 +46,6 @@ export const entry: ChangelogNote = {
   points: [
     "Each merge request is one row: open it to read what it needs and start a task.",
     "Dismissing a suggestion now opens the next one without leaving the page blank.",
-    "Everyone else’s tasks are a press away, under Team.",
   ],
   Demo,
   action: { label: "See your suggestions", to: "/" },

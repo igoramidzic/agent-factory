@@ -262,7 +262,7 @@ pnpm admin token revoke <email>
 
 **Live task updates.** The web app opens one authenticated `GET /v1/tasks/stream` connection per tab. On each `sync`, including after reconnects, it reads a snapshot with `includeActivity=true`. The stream sends changed task rows, activity summaries and deletions within the same visibility rules as the list. Idle pings need no task queries. An open task also uses its own replayable event stream for the full timeline.
 
-**Visibility.** A user sees and controls only their own tasks. Another user's task id returns 404, the same as an id that does not exist. With `AF_TASKS_VISIBLE_TO=everyone`, everyone signed in can look at every task and container, including the code in a task's activity, whatever repositories they may use themselves. Only the person who asked for a task can answer, steer, cancel or delete it (others get 403), admins included. `GET /v1/tasks?scope=everyone` lists them all. `scope=others` lists only other people’s tasks and returns an empty list when sharing is off. Without `scope` the API returns only your own tasks.
+**Visibility.** Only the requester can see or change a chat or background task. Other accounts, including admins, receive 404 for its ID and event history. The API ignores the retired `AF_TASKS_VISIBLE_TO` setting. For older clients, `GET /v1/tasks?scope=everyone` returns only the caller's tasks and `scope=others` returns an empty list.
 
 ## Using it from another agent (MCP)
 
@@ -308,7 +308,6 @@ There are two layers, and nothing outside the config layer in `packages/core/src
 | `AF_RUNNER_IDLE_SECONDS`, `AF_RUNNER_MAX_WARM`                            | `300`, `2`                                      | Idle window on process runners and limit on idle runners in the dispatcher. Set the window to zero to disable reuse.                                             |
 | `AF_GITLAB_ENABLED`, `AF_GITHUB_ENABLED`                                  | Cloud: true, false. Local: false, true          | Enable discovery and execution on each provider. GitHub requires both local profile and local authentication.                                                    |
 | `AF_RUNNER_API`, `AF_STORE_URL`, `AF_RUNNER_TOKEN`                        | `false`, none, none                             | Runners that ask the service instead of a database. See [docs/runners.md](docs/runners.md#runner-storage).                                                       |
-| `AF_TASKS_VISIBLE_TO`                                                     | `requester`                                     | `everyone`: all signed-in people can look at all tasks. Only a task's requester can change it.                                                                   |
 | `AF_WORKER_CONCURRENCY`                                                   | `2`                                             | Tasks one worker runs at once.                                                                                                                                   |
 | `AF_WORKER_LEASE_SECONDS`, `AF_WORKER_MAX_ATTEMPTS`                       | `120`, `3`                                      | Crash recovery: lease length and how often a task is retried.                                                                                                    |
 | `AF_MAX_REVIEW_ROUNDS`                                                    | `3`                                             | Review rounds before disagreements go to the requester.                                                                                                          |
@@ -365,13 +364,13 @@ Each scan can start tasks across multiple merge requests in connected, writable 
 
 While Tasks is visible, the app refreshes suggestions about every two minutes when available, regardless of automation settings. GitLab [filters by author across projects](https://docs.gitlab.com/api/merge_requests/#list-merge-requests). The API looks at up to 200 recently updated open merge requests per author. It checks up to 12 uncached merge requests per poll, three at a time, sharing unchanged previews for five minutes. It skips discussion reads on merge requests with no comments and reads at most 200 discussion items per request. Closed requests, forks, read-only repositories and merge requests with your work in progress are excluded.
 
-With local auth or a personal GitLab connection, the app can add a writable project to your workspace when you start the task. With a shared factory token, suggestions use your authorized catalog repositories and match either your configured `scm.gitlab` login or merge requests the factory opened for your tasks. A shared task list keeps suggestions and dismissals private to each requester.
+With local auth or a personal GitLab connection, the app can add a writable project to your workspace when you start the task. With a shared factory token, suggestions use your authorized catalog repositories and match either your configured `scm.gitlab` login or merge requests the factory opened for your tasks. Suggestions and dismissals are private to each requester.
 
-**Mine** shows tasks waiting for input, active work and recent results together. When sharing is enabled, **Everyone else** appears below it if there are tasks to show. Each list expands independently. Open a task to read its request and activity, answer questions, send follow-ups or cancel an active run. Your profile menu contains **Notifications** and **Theme**.
+Your task list shows tasks waiting for input, active work and recent results together. Open a task to read its request and activity, answer questions, send follow-ups or cancel an active run. Your profile menu contains **Notifications** and **Theme**.
 
 Where containers are available, open one from **Containers** or from its task to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
 
-**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured (`AF_GITLAB_OAUTH_CLIENT_ID`), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. Either way the API decides what a token may see, and that is only the tasks its owner created, unless `AF_TASKS_VISIBLE_TO=everyone`. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
+**Signing in.** An API with local auth (`AF_PROFILE=local`) asks for nothing and the app opens straight away. Otherwise: with GitLab OAuth configured (`AF_GITLAB_OAUTH_CLIENT_ID`), the app goes to GitLab on its own and comes back signed in. With the company identity provider configured (`AF_OIDC_ISSUER`), it goes there instead. Without either, paste an API token from `pnpm admin token create`. A token can access only its owner’s tasks. The token is kept in the browser's local storage; "Sign out" revokes it at the API.
 
 **Locally**, next to a running API:
 
@@ -404,7 +403,7 @@ The order of precedence is: `setup`/`verify` in the catalog, then this file, the
 - The clone credential is passed only in the environment of the single `git clone` command, not written to the container's git config. Git hooks are disabled in the workspace.
 - The verification plan comes from the base commit, and the pipeline runs the checks itself rather than trusting the agent's account of them.
 - Sandboxes are ephemeral: one container per run, destroyed when the run ends or waits on a human.
-- Users control only their own tasks, and see only those unless `AF_TASKS_VISIBLE_TO=everyone`. TLA membership decides which repositories a user can target.
+- Users see and control only their own tasks. TLA membership decides which repositories a user can target.
 - API tokens are shown once and stored as SHA-256 hashes.
 
 Container isolation is weaker than a microVM.

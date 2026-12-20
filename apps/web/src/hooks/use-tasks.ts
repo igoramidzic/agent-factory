@@ -6,22 +6,24 @@ import { PAGE_SIZE, type TaskPage } from "@/lib/task-updates";
 
 export { isActive } from "@/lib/task-list";
 
-export function useAllTasks(scope: "mine" | "others") {
+export function useAllTasks() {
   const { client } = useSession();
   const enabled = useContext(TasksReady);
   return useInfiniteQuery({
-    queryKey: ["tasks", "all", scope],
+    queryKey: ["tasks", "all", "mine"],
     enabled,
     queryFn: async ({ pageParam }): Promise<TaskPage> => {
       const page = await client.listTasks({
         limit: PAGE_SIZE,
-        scope,
+        scope: "mine",
         includeActivity: true,
         ...(pageParam ? { before: pageParam } : { includeActive: true }),
       });
       const last = page.tasks.at(-1);
       return {
         ...page,
+        tasks: page.tasks.filter((task) => task.mine),
+        ...(page.olderActive && { olderActive: page.olderActive.filter((task) => task.mine) }),
         ...(last && page.tasks.length === PAGE_SIZE && { beforeNext: last.createdAt }),
       };
     },
@@ -32,8 +34,8 @@ export function useAllTasks(scope: "mine" | "others") {
 }
 
 /** The composer and notifications share the list's first page. */
-export function useRecentTasks(scope: "mine" | "others" = "mine") {
-  const first = useAllTasks(scope).data?.pages[0];
+export function useRecentTasks() {
+  const first = useAllTasks().data?.pages[0];
   return useMemo(() => first && [...first.tasks, ...(first.olderActive ?? [])], [first]);
 }
 

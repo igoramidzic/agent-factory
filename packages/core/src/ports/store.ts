@@ -226,8 +226,6 @@ export interface ListedTask extends Task {
 }
 
 export interface TaskListFilter {
-  /** Defaults to this user's tasks. The caller authorizes shared views. */
-  scope?: "mine" | "everyone" | "others";
   statuses?: TaskStatus[];
   /** Only archived tasks. Without it, only those that are not. */
   archived?: boolean;

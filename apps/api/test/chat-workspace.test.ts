@@ -36,7 +36,6 @@ it.skipIf(!hasTestDatabase)(
       executionEnabled: true,
       editingEnabled: true,
       privateRepositories: repositories,
-      tasksVisibleToEveryone: true,
       gitlabEnabled: false,
     });
     const models = new ScriptedModel((_, __, request) => {

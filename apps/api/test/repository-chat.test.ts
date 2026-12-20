@@ -37,7 +37,6 @@ it.skipIf(!hasTestDatabase)(
       auth: createTokenAuth(store),
       conversationsEnabled: true,
       gitlabEnabled: false,
-      tasksVisibleToEveryone: true,
       maxActiveTasks: 1,
     });
     let stop: (() => Promise<void>) | undefined;

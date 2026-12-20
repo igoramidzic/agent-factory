@@ -892,13 +892,7 @@ export class PgStore
 
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]> {
     const values: unknown[] = [userId];
-    const where = [
-      filter.scope === "everyone"
-        ? `(requester_id = $1 OR ${BOX})`
-        : filter.scope === "others"
-          ? `requester_id <> $1 AND ${BOX}`
-          : "requester_id = $1",
-    ];
+    const where = ["requester_id = $1"];
     where.push(filter.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL");
     if (filter.statuses && filter.statuses.length > 0) {
       values.push(filter.statuses);
@@ -928,8 +922,7 @@ export class PgStore
   }
 
   private async listWithNames(select: string, values: unknown[]): Promise<ListedTask[]> {
-    // Limit before joining. A shared page can have a different author and
-    // repository on every row.
+    // Limit before joining names and repositories.
     const { rows } = await this.pool.query<
       TaskRow & {
         exact_time: string;

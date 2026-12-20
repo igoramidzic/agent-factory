@@ -31,11 +31,9 @@ import { useSession } from "@/lib/session";
 import { taskList } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
-type Scope = "mine" | "others";
-
-/** Every task of one scope that has arrived so far, most pressing first. */
-function useTaskList(scope: Scope, search = "") {
-  const query = useAllTasks(scope);
+/** All loaded tasks for the current user, most pressing first. */
+function useTaskList(search: string) {
+  const query = useAllTasks();
   const tasks = useMemo(
     () =>
       taskList(
@@ -70,6 +68,7 @@ function LoadError({ error }: { error: unknown }) {
  * opened, and moves to the log the next time this screen is shown, never under the cursor.
  */
 function YourTasks({
+  now,
   tasks,
   seen,
   onSeen,
@@ -77,6 +76,7 @@ function YourTasks({
   suggestions,
   empty,
 }: {
+  now: number;
   tasks: readonly TaskDto[];
   seen: SeenResults;
   onSeen: (tasks: readonly TaskDto[]) => void;
@@ -84,7 +84,6 @@ function YourTasks({
   suggestions: React.ReactNode;
   empty: boolean;
 }) {
-  const now = useNow(10_000);
   const { answer, working, results, earlier } = useMemo(
     () => groupTasks(tasks, seen),
     [tasks, seen],
@@ -136,65 +135,6 @@ function YourTasks({
   );
 }
 
-/** Everyone else's tasks, to look at: no news, no suggestions and nothing to press. */
-function TeamTasks() {
-  const now = useNow(10_000);
-  const { query, tasks, loadMore } = useTaskList("others");
-  const { answer, working, earlier } = useMemo(() => groupTasks(tasks), [tasks]);
-  if (query.isPending) return null;
-  return (
-    <>
-      <LoadError error={query.error} />
-      {answer.length > 0 && (
-        <TaskSection id="team-answer" title="Waiting for an answer" count={answer.length}>
-          <WorkingRows tasks={answer} />
-        </TaskSection>
-      )}
-      {working.length > 0 && (
-        <TaskSection id="team-working" title="Working" count={working.length}>
-          <WorkingRows tasks={working} />
-        </TaskSection>
-      )}
-      {earlier.length > 0 && (
-        <TaskSection id="team-finished" title="Finished">
-          <LogRows tasks={earlier} now={now} />
-        </TaskSection>
-      )}
-      {!tasks.length && !query.error && (
-        <p role="status" className="text-xs text-muted-foreground">
-          No one on your team has run a task yet.
-        </p>
-      )}
-      <Older query={query} loadMore={loadMore} />
-    </>
-  );
-}
-
-/** One flat list of everything that matches, the person's own first. */
-function SearchResults({ search, team }: { search: string; team: boolean }) {
-  const now = useNow(10_000);
-  const mine = useTaskList("mine", search);
-  const others = useTaskList(team ? "others" : "mine", search);
-  if (mine.query.isPending) return null;
-  const tasks = team ? [...mine.tasks, ...others.tasks] : mine.tasks;
-  const searching = mine.query.hasNextPage || (team && others.query.hasNextPage);
-  return (
-    <TaskSection id="results-for" title={`Results for “${search.trim()}”`} count={tasks.length}>
-      <LoadError error={mine.query.error ?? (team ? others.query.error : null)} />
-      {tasks.length ? (
-        <LogRows tasks={tasks} now={now} />
-      ) : (
-        <p role="status" className="text-xs text-muted-foreground">
-          {searching ? "Searching…" : `No tasks match “${search.trim()}”.`}
-        </p>
-      )}
-      {/* Older tasks are looked through as they arrive. */}
-      <Older {...mine} />
-      {team && <Older {...others} />}
-    </TaskSection>
-  );
-}
-
 function Board({
   search,
   open,
@@ -204,9 +144,9 @@ function Board({
   open: OpenSuggestion | undefined;
   onOpen: (open: OpenSuggestion) => void;
 }) {
-  const [params] = useSearchParams();
-  const { seesAllTasks, user, gitlabAvailable } = useSession();
-  const { query, tasks, loadMore } = useTaskList("mine");
+  const { user, gitlabAvailable } = useSession();
+  const { query, tasks, loadMore } = useTaskList(search);
+  const now = useNow(10_000);
   // What was seen when the screen was shown. Opening a result marks it for the next time.
   const [seen, setSeen] = useState(() => readSeenResults(user.id));
   const root = useRef<HTMLDivElement>(null);
@@ -214,17 +154,25 @@ function Board({
   useFlip(root, !searching);
   if (query.isPending) return null;
 
-  const scope: Scope = seesAllTasks && params.get("tasks") === "team" ? "others" : "mine";
   return (
     <div ref={root} className="grid min-w-0 animate-reveal gap-6 motion-reduce:animate-none">
       {searching ? (
-        <SearchResults search={search} team={seesAllTasks} />
-      ) : scope === "others" ? (
-        <TeamTasks />
+        <TaskSection id="results-for" title={`Results for “${search.trim()}”`} count={tasks.length}>
+          <LoadError error={query.error} />
+          {tasks.length ? (
+            <LogRows tasks={tasks} now={now} />
+          ) : (
+            <p role="status" className="text-xs text-muted-foreground">
+              {query.hasNextPage ? "Searching…" : `No tasks match “${search.trim()}”.`}
+            </p>
+          )}
+          <Older query={query} loadMore={loadMore} />
+        </TaskSection>
       ) : (
         <>
           <LoadError error={query.error} />
           <YourTasks
+            now={now}
             tasks={tasks}
             seen={seen}
             onSeen={(tasks) => void markSeen(user.id, tasks)}

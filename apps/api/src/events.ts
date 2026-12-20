@@ -15,7 +15,6 @@ export class EventHub {
 
   constructor(
     private readonly store: TaskStore,
-    private readonly shared: boolean,
     private readonly project: (task: ListedTask) => Promise<TaskDetailDto>,
     private readonly log: (error: unknown) => void,
   ) {}
@@ -63,32 +62,25 @@ export class EventHub {
       const byId = new Map(tasks.map((task) => [task.id, task]));
       const owners = new Set(viewersAtRead.map((sub) => sub.userId));
       const active = tasks.filter(
-        (t) =>
-          (this.shared || owners.has(t.requesterId)) &&
-          (t.status === "queued" || t.status === "running"),
+        (t) => owners.has(t.requesterId) && (t.status === "queued" || t.status === "running"),
       );
       const summaries = await taskActivity(
         this.store,
         active.map((t) => t.id),
       );
-      for (const { id, activity, deletedByOwner, private: privateTask } of batch) {
+      for (const { id, activity, deletedByOwner } of batch) {
         const task = byId.get(id);
         const owner = task?.requesterId ?? deletedByOwner;
         if (!owner) continue; // Its delete notice follows.
-        const viewers = viewersAtRead.filter(
-          (sub) =>
-            (this.shared && !privateTask && task?.options.workflow !== "conversation") ||
-            sub.userId === owner,
-        );
+        const viewers = viewersAtRead.filter((sub) => sub.userId === owner);
         if (!viewers.length) continue;
         const events = summaries.get(id) ?? [];
         const row = task && !activity ? await this.project(task) : null;
         for (const sub of viewers) {
           if (!this.subscribers.has(sub)) continue;
-          const mine = sub.userId === owner;
-          if (!task) sub.send({ kind: "deleted", id, mine });
-          else if (row) sub.send({ kind: "upsert", task: { ...row, mine, activity: events } });
-          else sub.send({ kind: "activity", id, mine, activity: events });
+          if (!task) sub.send({ kind: "deleted", id, mine: true });
+          else if (row) sub.send({ kind: "upsert", task: { ...row, activity: events } });
+          else sub.send({ kind: "activity", id, mine: true, activity: events });
         }
       }
     } catch (error) {

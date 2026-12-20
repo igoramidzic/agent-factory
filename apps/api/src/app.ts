@@ -185,8 +185,6 @@ export interface AppOptions {
     /** Where a runner's own output can be read, by its id. */
     logsUrl?: (id: string) => string | null;
   };
-  /** Everyone signed in can look at every task. Only its requester can change it, ever. */
-  tasksVisibleToEveryone?: boolean;
   logLevel?: string;
   /** How often an idle stream sends a keep-alive comment and re-checks for events. */
   pingIntervalMs?: number;
@@ -194,7 +192,7 @@ export interface AppOptions {
 
 const STREAM_HEADERS = {
   "content-type": "text/event-stream; charset=utf-8",
-  "cache-control": "no-cache, no-transform",
+  "cache-control": "private, no-store, no-transform",
   connection: "keep-alive",
   "x-accel-buffering": "no",
 };
@@ -435,33 +433,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   app.get("/health", () => ({ ok: true }));
   if (options.runners) await registerRunnerApi(app, store, options.runners);
 
-  const taskSeenBy = async (taskId: string, userId: string): Promise<Task | null> => {
-    if (!options.tasksVisibleToEveryone) return store.getTaskForUser(taskId, userId);
-    const task = await store.getTask(taskId);
-    return task?.options.workflow === "conversation" && task.requesterId !== userId ? null : task;
-  };
-
-  /** A task the caller may look at. One they may not is indistinguishable from a missing one. */
-  const visibleTask = async (request: FastifyRequest): Promise<Task> => {
+  /** Unowned task IDs are indistinguishable from missing ones, including for admins. */
+  const ownTask = async (request: FastifyRequest): Promise<Task> => {
     const params = idParams.safeParse(request.params);
     const task = params.success
-      ? await taskSeenBy(params.data.id, principalOf(request).userId)
+      ? await store.getTaskForUser(params.data.id, principalOf(request).userId)
       : null;
     if (!task) throw new HttpError(404, "not_found", "No such task.");
-    return task;
-  };
-
-  /** A task the caller may change: their own, and nobody else's, admin or not. */
-  const ownTask = async (request: FastifyRequest): Promise<Task> => {
-    const task = await visibleTask(request);
-    if (task.requesterId !== principalOf(request).userId) {
-      const requester = await store.getUser(task.requesterId);
-      throw new HttpError(
-        403,
-        "not_yours",
-        `This task is ${requester?.displayName ?? "someone else"}'s. Only they can answer, steer, cancel or delete it.`,
-      );
-    }
     return task;
   };
 
@@ -543,7 +521,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     projectDetail(task, principalOf(request).userId);
   const hub = new EventHub(
     store,
-    options.tasksVisibleToEveryone ?? false,
     (task) => projectDetail(task, task.requesterId, task.names),
     (error) => app.log.error(error, "task updates failed"),
   );
@@ -880,12 +857,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const [createdAt, id] = parse(taskCursor, query.cursor.split("|"));
       after = { createdAt, id };
     }
-    if (query.scope === "others" && !options.tasksVisibleToEveryone) return { tasks: [] };
-    const scope = options.tasksVisibleToEveryone ? query.scope : "mine";
+    if (query.scope === "others") return { tasks: [] };
     const tasks = await store.listTasksForUser(principal.userId, {
       limit: query.limit + 1,
       ...(after && { after }),
-      scope,
       ...(statuses && { statuses }),
       ...(query.archived && { archived: true }),
       ...(before && { before }),
@@ -897,7 +872,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const older =
       query.includeActive && !statuses && !before && !after && last && hasMore
         ? await store.listTasksForUser(principal.userId, {
-            scope,
             after: { createdAt: last.createdAtExact, id: last.id },
             limit: query.limit,
             statuses: ["queued", "running", "awaiting_input"],
@@ -926,7 +900,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   await app.register(
     async (api) => {
-      api.addHook("onRequest", async (request) => {
+      api.addHook("onRequest", async (request, reply) => {
+        if (request.routeOptions.url?.startsWith(API_PREFIX + ROUTES.tasks)) {
+          reply.header("cache-control", "private, no-store");
+        }
         const mcp = request.routeOptions.url === API_PREFIX + ROUTES.mcp;
         // Only native clients. No browser origin is trusted to invoke tools.
         if (mcp && request.headers.origin !== undefined) {
@@ -1028,7 +1005,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (demo && deliver) {
         api.get(ROUTES.jira, async (request, reply) => {
           reply.header("cache-control", "private, no-store");
-          return demo.board(principalOf(request).userId, options.tasksVisibleToEveryone ?? false);
+          return demo.board(principalOf(request).userId);
         });
         api.post(ROUTES.jira, async (request) => {
           const change = parse(jiraChangeSchema, request.body);
@@ -1057,7 +1034,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           },
           ...(options.gitlabEnabled === false && { gitlabAvailable: false }),
           ...(demo && { jiraDemo: true }),
-          seesAllTasks: options.tasksVisibleToEveryone ?? false,
+          seesAllTasks: false,
           suggestionsAvailable: !!options.suggestions,
           ...(reviews && (await reviews.available(principal.userId)) && { reviewsAvailable: true }),
         };
@@ -1277,7 +1254,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         else send({ kind: "sync" });
       });
 
-      api.get("/tasks/:id", async (request) => detail(await visibleTask(request), request));
+      api.get("/tasks/:id", async (request) => detail(await ownTask(request), request));
 
       if (sideChats) {
         const sideTask = async (request: FastifyRequest) => {
@@ -1285,8 +1262,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           if (task.options.reviewOnly) throw new HttpError(404, "not_found", "No such task.");
           return task;
         };
-        api.get("/tasks/:id/side-chats", async (request, reply) => {
-          reply.header("cache-control", "private, no-store");
+        api.get("/tasks/:id/side-chats", async (request) => {
           const task = await sideTask(request);
           const history = await sideChats.history(
             task,
@@ -1294,8 +1270,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           );
           return { ...history, models: options.taskModels };
         });
-        api.post("/tasks/:id/side-chats", async (request, reply) => {
-          reply.header("cache-control", "private, no-store");
+        api.post("/tasks/:id/side-chats", async (request) => {
           const task = await sideTask(request);
           const input = parse(sideQuestionSchema, request.body);
           if (input.model && !options.taskModels?.available.includes(input.model))
@@ -1305,7 +1280,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       }
 
       api.get("/tasks/:id/events", async (request): Promise<EventsResponse> => {
-        const task = await visibleTask(request);
+        const task = await ownTask(request);
         const query = parse(eventsQuerySchema, request.query);
         const events = await store.listEvents(task.id, query.after, query.limit);
         return { events: events.map(toEventDto) };
@@ -1419,7 +1394,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
-        const task = await visibleTask(request);
+        const task = await ownTask(request);
         if (task.options.workflow === "conversation" && options.storeDraft) return draft(task);
         const checkpoint = await store.loadCheckpoint(task.id);
         const { baseBranch, baseSha, pullRequest, branch } = parseState(task.state);
@@ -1435,7 +1410,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       api.get("/tasks/:id/events/stream", async (request, reply) => {
-        const task = await visibleTask(request);
+        const task = await ownTask(request);
         const query = parse(eventsQuerySchema.pick({ after: true }), request.query);
         // A reconnecting EventSource says where it got to; that beats the query string.
         const lastEventId = Number(request.headers["last-event-id"]);
@@ -1623,7 +1598,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         names: NameLookup,
         startGraceMs: number,
       ): Promise<RunnerDto> => {
-        const task = runner.taskId ? await taskSeenBy(runner.taskId, userId) : null;
+        const task = runner.taskId ? await store.getTaskForUser(runner.taskId, userId) : null;
         const work =
           task?.status === "running"
             ? await store.currentWork(task.id)
@@ -1687,7 +1662,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
         if (query.task !== undefined) {
           // Whose containers a task had says something about it: only to those who may see it.
-          if (!(await taskSeenBy(query.task, userId))) {
+          if (!(await store.getTaskForUser(query.task, userId))) {
             throw new HttpError(404, "not_found", "No such task.");
           }
           return {
@@ -1742,7 +1717,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const tasks: RunnerDetailResponse["tasks"] = [];
         for (const [taskId, span] of spans) {
-          const task = await taskSeenBy(taskId, userId);
+          const task = await store.getTaskForUser(taskId, userId);
           if (!task) continue;
           tasks.push({
             id: task.id,
@@ -1799,7 +1774,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           const taskId = info.labels[TASK_LABEL];
           const task =
             taskId && idParams.safeParse({ id: taskId }).success
-              ? await taskSeenBy(taskId, principal.userId)
+              ? await store.getTaskForUser(taskId, principal.userId)
               : null;
           if (task || principal.isAdmin) visible.push({ info, task });
         }

@@ -20,7 +20,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function dashboard(client: Partial<AgentFactoryClient>, route = "/", seesAllTasks = false) {
+function dashboard(client: Partial<AgentFactoryClient>, route = "/") {
   return renderPage(
     <Routes>
       <Route element={<AppShell />}>
@@ -31,7 +31,7 @@ function dashboard(client: Partial<AgentFactoryClient>, route = "/", seesAllTask
     {
       path: "*",
       route,
-      session: { suggestionsAvailable: false, seesAllTasks },
+      session: { suggestionsAvailable: false },
       client: {
         async *streamTaskUpdates() {
           yield { kind: "sync" };
@@ -264,26 +264,15 @@ it("requests browser notification permission only when enabled and delivers a ba
   expect(readNotifyPref()).toBe(false);
 });
 
-it("switches between personal and team work from the header", async () => {
-  const user = userEvent.setup();
-  dashboard(
-    {
-      listTasks: async (options) => ({
-        tasks:
-          options?.scope === "others"
-            ? [taskDetail({ title: "Team project", mine: false, status: "running" })]
-            : [],
-      }),
-    },
-    "/",
-    true,
-  );
-  const nav = within(screen.getByRole("navigation", { name: "Main" }));
-  const team = await nav.findByRole("link", { name: /Team tasks.*1 working/ });
-  await user.click(team);
-  expect(team.getAttribute("aria-current")).toBe("page");
-  await screen.findByText("Team project");
-  await user.click(nav.getByRole("link", { name: "New chat" }));
+it("requests only the signed-in user's tasks even from an old team link", async () => {
+  const foreign = taskDetail({ title: "Team project", mine: false, status: "running" });
+  const listTasks = vi.fn<AgentFactoryClient["listTasks"]>().mockResolvedValue({
+    tasks: [foreign],
+    olderActive: [{ ...foreign, id: "older", title: "Older project" }],
+  });
+  dashboard({ listTasks }, "/?tasks=team");
   await screen.findByText(/No tasks yet/);
-  expect(screen.queryByText("Team project")).toBeNull();
+  expect(listTasks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: "mine" }));
+  expect(screen.queryByRole("link", { name: /Team tasks/ })).toBeNull();
+  expect(screen.queryByText(/Team project|Older project/)).toBeNull();
 });

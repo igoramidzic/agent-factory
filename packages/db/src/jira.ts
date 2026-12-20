@@ -14,7 +14,7 @@ const conflict = () =>
 export class PgJiraDemo implements JiraDemoStore {
   constructor(private readonly pool: pg.Pool) {}
 
-  async board(viewer: string, seesAll: boolean): Promise<JiraBoard> {
+  async board(viewer: string): Promise<JiraBoard> {
     const people = await this.pool.query<JiraBoard["people"][number]>(
       `
       SELECT p.id,coalesce(u.display_name,p.sample_name) AS name,p.user_id IS NULL AS sample
@@ -31,9 +31,9 @@ export class PgJiraDemo implements JiraDemoStore {
         to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
         CASE WHEN t.id IS NOT NULL THEN json_build_object('id',t.id,'status',t.status,
           'mr',CASE WHEN t.result->>'kind'='pull_request' THEN t.result->>'url' END) END AS task
-      FROM jira_comments c LEFT JOIN tasks t ON t.id=c.task_id AND ($2 OR t.requester_id=$1)
+      FROM jira_comments c LEFT JOIN tasks t ON t.id=c.task_id AND t.requester_id=$1
       ORDER BY c.created_at,c.id`,
-      [viewer, seesAll],
+      [viewer],
     );
     return { people: people.rows, issues: issues.rows, comments: comments.rows };
   }

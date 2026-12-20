@@ -27,7 +27,6 @@ it.skipIf(!hasTestDatabase)(
       auth: createTokenAuth(store),
       conversationsEnabled: true,
       sideChats: createSideChats(store, models, env),
-      tasksVisibleToEveryone: true,
       taskModels,
     });
     try {
@@ -172,36 +171,40 @@ it.skipIf(!hasTestDatabase)(
       expect(JSON.stringify(after)).not.toContain(answer.text);
       expect(JSON.stringify(after)).not.toContain(input.question);
 
-      // A shared background task still has private side conversations. Only
-      // the confirmed text becomes visible, through a normal follow-up.
-      const shared = await store.createTask({
+      // Only the confirmed text joins the owner's background task history.
+      const background = await store.createTask({
         requesterId: before!.requesterId,
         prompt: "Review retries",
         title: "Retries",
         options: {},
       });
-      await store.updateTask(shared.id, { status: "completed" });
-      expect(await owner.sideChats(shared.id)).toMatchObject({
+      await store.updateTask(background.id, { status: "completed" });
+      expect(await owner.sideChats(background.id)).toMatchObject({
         models: taskModels,
         mainModel: env.AF_AUTHOR_MODEL,
       });
-      expect((await other.getTask(shared.id)).sideChatAvailable).toBeUndefined();
-      await expect(other.sideChats(shared.id)).rejects.toMatchObject({ status: 403 });
-      await expect(other.askSideChat(shared.id, input)).rejects.toMatchObject({ status: 403 });
+      await expect(other.getTask(background.id)).rejects.toMatchObject({ status: 404 });
+      await expect(other.sideChats(background.id)).rejects.toMatchObject({ status: 404 });
+      await expect(other.askSideChat(background.id, input)).rejects.toMatchObject({ status: 404 });
       await expect(
-        owner.sendMessage(shared.id, { ...send, turn: undefined }),
+        owner.sendMessage(background.id, { ...send, turn: undefined }),
       ).rejects.toMatchObject({ status: 409 });
-      const sharedAnswer = await owner.askSideChat(shared.id, input);
+      const answerForTask = await owner.askSideChat(background.id, input);
       expect(models.requests.at(-1)?.model).toBe(env.AF_AUTHOR_MODEL);
-      const share = { sideChatId: chatId, requestId: sharedAnswer.id, text: sharedAnswer.question };
-      expect((await owner.sendMessage(shared.id, share)).status).toBe("queued");
-      await owner.sendMessage(shared.id, share);
-      const visible = await listAllEvents(other, shared.id);
+      const share = {
+        sideChatId: chatId,
+        requestId: answerForTask.id,
+        text: answerForTask.question,
+      };
+      expect((await owner.sendMessage(background.id, share)).status).toBe("queued");
+      await owner.sendMessage(background.id, share);
+      await expect(other.listEvents(background.id)).rejects.toMatchObject({ status: 404 });
+      const visible = await listAllEvents(owner, background.id);
       expect(visible.filter((e) => e.type === "user.message")).toMatchObject([
         { payload: { text: input.question, sideChatId: chatId } },
       ]);
-      expect(JSON.stringify(visible)).not.toContain(sharedAnswer.text);
-      await expect(other.sideChats(shared.id, chatId)).rejects.toMatchObject({ status: 403 });
+      expect(JSON.stringify(visible)).not.toContain(answerForTask.text);
+      await expect(other.sideChats(background.id, chatId)).rejects.toMatchObject({ status: 404 });
     } finally {
       await app.close();
       await db.cleanup();

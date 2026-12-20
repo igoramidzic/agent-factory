@@ -49,7 +49,7 @@ export function patchPages(data: Pages, update: Change): Pages {
       if (!isActive(task)) return data;
       first.olderActive = [task, ...(first.olderActive ?? [])];
     } else {
-      // Keep the loaded window bounded even on a shared dashboard open all day.
+      // Keep the loaded window bounded even on a dashboard open all day.
       let carry: TaskDto | undefined = task;
       for (const page of pages) {
         const rows: TaskDto[] = [carry, ...page.tasks].sort(
@@ -72,7 +72,8 @@ export function patchPages(data: Pages, update: Change): Pages {
  * older response can overwrite the change, even on the very first load. */
 export function applyTaskChange(cache: QueryClient, change: Change) {
   const { id, mine } = change.kind === "upsert" ? change.task : change;
-  const list = ["tasks", "all", mine ? "mine" : "others"];
+  if (!mine) return;
+  const list = ["tasks", "all", "mine"];
   const detail = ["tasks", "detail", id];
   for (const key of change.kind === "activity" ? [list] : [list, detail]) {
     const query = cache.getQueryCache().find({ queryKey: key, exact: true });

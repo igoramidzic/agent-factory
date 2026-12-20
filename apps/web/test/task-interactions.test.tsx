@@ -373,7 +373,8 @@ it("only lets the requester decide, even by keyboard shortcut", async () => {
   const user = userEvent.setup();
   const reply = vi.fn();
   openTask({ ...waiting, mine: false, requester: { displayName: "Jo" } }, { reply });
-  await screen.findByText("Waiting for Jo's answer");
+  await screen.findByText("This task doesn't exist.");
+  expect(screen.queryByText("Waiting for Jo's answer")).toBeNull();
   await user.keyboard("1{Enter}");
   expect(reply).not.toHaveBeenCalled();
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -575,7 +576,7 @@ it("never extends someone else’s workspace even on a stale grant", async () =>
   openTask(taskDetail({ mine: false, warmExpiresAt, canExtendWorkspace: true }), {
     extendWorkspace,
   });
-  await screen.findByRole("heading", { name: "Update docs" });
+  await screen.findByText("This task doesn't exist.");
   document.dispatchEvent(new Event("visibilitychange"));
   expect(extendWorkspace).not.toHaveBeenCalled();
 });

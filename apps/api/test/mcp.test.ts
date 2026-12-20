@@ -83,7 +83,6 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
       store: db.store,
       auth: createTokenAuth(db.store),
       maxActiveTasks: 1,
-      tasksVisibleToEveryone: true,
     });
     baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
   });
@@ -94,7 +93,7 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     await db.cleanup();
   });
 
-  it("offers only intake tools, connects to the real queue and keeps shared tasks private", async () => {
+  it("offers only intake tools, connects to the real queue and keeps tasks private", async () => {
     const ada = await login("ada");
     const eve = await login("eve");
     const { token } = await ada.account.createMcpToken("Antigravity");
@@ -144,7 +143,7 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
       (await agent.callTool({ name: "get_task", arguments: { task_id: task.id } }))
         .structuredContent,
     ).toMatchObject({ task: { id: task.id } });
-    expect((await eve.api.getTask(task.id)).mine).toBe(false);
+    await expect(eve.api.getTask(task.id)).rejects.toMatchObject({ status: 404 });
     expect(
       (await other.callTool({ name: "get_task", arguments: { task_id: task.id } })).isError,
     ).toBe(true);
