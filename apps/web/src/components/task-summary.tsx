@@ -297,7 +297,6 @@ export function TaskSummary({
   const active = isActive(task);
   const status = displayStatus(task);
   const meter = task.status === "running" && !loading && !cancelling ? context : undefined;
-  const target = taskTarget(task);
   const branch =
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
@@ -336,18 +335,7 @@ export function TaskSummary({
           "transition-[padding] duration-300 ease-panel motion-reduce:transition-none lg:group-data-[sidebar=collapsed]/workspace:pl-12",
         )}
       >
-        {/* Where the chat is, then its name, as a path. */}
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          {target && (
-            <div className="flex max-w-40 min-w-0 shrink-0 items-center gap-2 text-muted-foreground @max-[44rem]/header:hidden @min-[60rem]/header:max-w-64">
-              <FolderGit2Icon aria-hidden="true" className="size-4 shrink-0" />
-              <span className="sr-only">Repository:</span>
-              <RepositoryLink compact label={target} url={taskRepoUrl(task)} />
-              <span aria-hidden="true" className="text-muted-foreground/60">
-                /
-              </span>
-            </div>
-          )}
           <h1 title={task.title} className="min-w-0 font-medium tracking-tight">
             <TaskTitle key={task.id} title={task.title} className="block truncate" />
           </h1>

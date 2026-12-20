@@ -117,7 +117,7 @@ it("waits for history before saying what a task is doing on reload", () => {
   expect(render({})).toContain("22s");
 });
 
-it("heads a chat with one line: where it is, its name, then what it is doing", () => {
+it("starts the chat header with the title and omits the repository", () => {
   const chat = {
     title: "Export ledger entries",
     repoSlug: "team/ledger",
@@ -126,8 +126,9 @@ it("heads a chat with one line: where it is, its name, then what it is doing", (
   } as const;
   const html = render(chat);
   expect(html).toMatch(
-    /<header.*Repository:.*team\/ledger.*<h1[^>]*title="Export ledger entries".*aria-label="Chat options".*Writing the change.*aria-label="Chat details"/,
+    /<header.*<h1[^>]*title="Export ledger entries".*aria-label="Chat options".*Writing the change.*aria-label="Chat details"/,
   );
+  expect(html).not.toMatch(/Repository:|team\/ledger/);
   expect(html).not.toMatch(/<section|aria-label="Task progress"|aria-label="Pipeline"|Time worked/);
   // The rest is a click away, so the line stays short.
   expect(html).not.toMatch(/Model|High|<dl/);
