@@ -149,7 +149,8 @@ it("saves selected repositories, switches target for this chat and submits the e
   });
   expect(createConversation).not.toHaveBeenCalled();
   expect(prompt().value).toBe("Update checkout");
-  await user.click(await button("Work in DEV/ui"));
+  await user.click(await button("Environment, Checkout"));
+  await user.click(await button("Edit targets"));
   await user.click(screen.getByRole("menuitemradio", { name: "DEV/data" }));
   expect(readDraft(key)).toMatchObject({ environment: { id, version: 1 }, repo: { ref: refs[3] } });
   await user.click(await button("Send message"));
@@ -298,7 +299,7 @@ it("updates and deletes the selected version, preserving the chat text", async (
   await screen.findByText("No saved environments yet.");
   expect(deleteEnvironment).toHaveBeenCalledWith(id, 2);
   await user.keyboard("{Escape}");
-  await button("Add repositories");
+  expect(screen.queryByRole("button", { name: "Add repositories" })).toBeNull();
   await waitFor(() =>
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Environment"),
   );
@@ -363,18 +364,26 @@ it("keeps failed writes editable, refuses missing catalog entries until removed"
   await button("Edit Checkout");
 });
 
-it("retries a failed list and lets the user leave the environment", async () => {
+it("requires an environment and retries a failed list without exposing repo controls", async () => {
   const environments = vi
     .fn<AgentFactoryClient["environments"]>()
     .mockRejectedValueOnce(new Error("Unavailable"))
     .mockResolvedValue([base]);
-  const { user } = setup([], { environments });
-  await user.click(await button("Environment"));
+  const { user, createConversation } = setup([], { environments });
+  const trigger = await button("Environment");
+  expect(screen.queryByRole("button", { name: "Add repositories" })).toBeNull();
+  await user.type(prompt(), "Keep this{Enter}");
+  expect((await button("Send message")).hasAttribute("disabled")).toBe(true);
+  expect(createConversation).not.toHaveBeenCalled();
+  await user.click(trigger);
   await user.click(await button("Retry"));
   await user.click(await option("Checkout"));
-  await user.click(await button("Clear environment"));
-  await button("Add repositories");
-  expect(readDraft(key).repo).toBeNull();
+  await user.hover(await button("Environment, Checkout"));
+  expect(
+    screen.queryByRole("button", { name: /^Work in |Add repositories|Clear environment/ }),
+  ).toBeNull();
+  expect((await button("Send message")).hasAttribute("disabled")).toBe(false);
+  expect(prompt().value).toBe("Keep this");
 });
 
 it("keeps a saved environment ready for a regular message without a separate Prepare action", async () => {
@@ -460,7 +469,7 @@ it("returns focus to the environment picker after cancelling direct setup", asyn
   const { user } = setup();
   const trigger = await button("Environment");
   await user.click(trigger);
-  await user.click(await button("New environment"));
+  await user.click(await button("Create environment"));
   await screen.findByRole("dialog", { name: "Create an environment" });
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -473,7 +482,7 @@ it("starts read-only guided setup without saving, clearing a prompt or leaving a
   await user.type(prompt(), "My other question");
   await user.click(await button("Environment"));
   await screen.findByText("No saved environments yet.");
-  await user.click(await button("New environment"));
+  await user.click(await button("Create environment"));
   await screen.findByRole("dialog", { name: "Create an environment" });
   for (const name of ["team/api", "team/ui"])
     await user.click(await screen.findByRole("checkbox", { name }));
@@ -496,7 +505,8 @@ it("explicitly launches two edit targets and leaves another repository for conte
   const { user, createConversation } = setup([{ ...base, repositories: refs.slice(0, 3) }]);
   await user.click(await button("Environment"));
   await user.click(await option("Checkout"));
-  await user.click(await button("Work in DEV/api"));
+  await user.click(await button("Environment, Checkout"));
+  await user.click(await button("Edit targets"));
   await user.click(await screen.findByRole("menuitemcheckbox", { name: "DEV/ui" }));
   await user.keyboard("{Escape}");
   await screen.findByText(/2 linked chats/);

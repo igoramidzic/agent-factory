@@ -1,10 +1,11 @@
 import type { AgentFactoryClient } from "@af/client/browser";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDownIcon, FolderIcon, XIcon } from "lucide-react";
+import { FolderIcon } from "lucide-react";
 import { useState } from "react";
+import { RepositoryTrigger, repositoryIconClass } from "@/components/repo-picker";
 import { RepositorySearch } from "@/components/repository-search";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { Popover, PopoverContent } from "@/components/ui/popover";
 import { MAX_CONTEXT_REPOS, selectedRef, type SelectedRepo } from "@/lib/drafts";
 import { useSession } from "@/lib/session";
 
@@ -49,62 +50,23 @@ export function RepositoryChoices({
   });
   const primary = selected[0];
   return (
-    <>
-      <RepositorySearch
-        chat
-        inline={multiple}
-        disabled={disabled}
-        invalid={invalid}
-        value={multiple ? null : (primary ?? null)}
-        selected={multiple ? selected : []}
-        full={multiple && selected.length > MAX_CONTEXT_REPOS}
-        onChange={({ slug, ref, provider }) =>
-          onChange([...(multiple ? selected : []), { slug, ref, provider }])
-        }
-        // Read-only sources are never promoted: taking out the primary clears them all.
-        onRemove={(index) => onChange(index ? selected.filter((_, i) => i !== index) : [])}
-        catalog={catalog.data}
-        catalogError={catalog.error}
-        loading={catalog.isPending}
-      />
-      {!multiple && primary && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Clear repository"
-          title="Clear repository"
-          disabled={disabled}
-          onClick={() => onChange([])}
-        >
-          <XIcon />
-        </Button>
-      )}
-    </>
-  );
-}
-
-function RepositoryButton({ count, disabled }: { count: number; disabled: boolean }) {
-  return (
-    <PopoverTrigger asChild>
-      <Button
-        type="button"
-        disabled={disabled}
-        size="sm"
-        variant="ghost"
-        className="min-w-0 max-w-full font-normal text-foreground"
-      >
-        <FolderIcon className="size-3.5" />
-        <span className="truncate">
-          {!count
-            ? "Add repositories"
-            : count === 1
-              ? "1 included repository"
-              : count + " included repositories"}
-        </span>
-        <ChevronDownIcon className="size-3 text-muted-foreground" />
-      </Button>
-    </PopoverTrigger>
+    <RepositorySearch
+      chat
+      inline={multiple}
+      disabled={disabled}
+      invalid={invalid}
+      value={multiple ? null : (primary ?? null)}
+      selected={multiple ? selected : []}
+      full={multiple && selected.length > MAX_CONTEXT_REPOS}
+      onChange={({ slug, ref, provider }) =>
+        onChange([...(multiple ? selected : []), { slug, ref, provider }])
+      }
+      // Read-only sources are never promoted: taking out the primary clears them all.
+      onRemove={(index) => onChange(index ? selected.filter((_, i) => i !== index) : [])}
+      catalog={catalog.data}
+      catalogError={catalog.error}
+      loading={catalog.isPending}
+    />
   );
 }
 
@@ -120,10 +82,32 @@ export function NewChatRepositories({
   onChange: (next: SelectedRepo[]) => void;
   disabled: boolean;
 }) {
+  const count = selected.length;
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <RepositoryButton count={selected.length} disabled={disabled} />
+      <RepositoryTrigger
+        label="Clear all repositories"
+        disabled={disabled}
+        clear={count && !open ? () => onChange([]) : undefined}
+      >
+        <Button
+          type="button"
+          disabled={disabled}
+          size="sm"
+          variant="ghost"
+          className="min-w-0 max-w-full font-normal text-foreground"
+        >
+          <FolderIcon className={repositoryIconClass + " size-3.5"} />
+          <span className="truncate">
+            {!count
+              ? "Add repositories"
+              : count === 1
+                ? "1 included repository"
+                : count + " included repositories"}
+          </span>
+        </Button>
+      </RepositoryTrigger>
       <PopoverContent
         align="start"
         collisionPadding={12}

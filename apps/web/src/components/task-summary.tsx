@@ -1,7 +1,7 @@
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
 import {
   ArrowUpRightIcon,
-  BoxesIcon,
+  CloudIcon,
   CopyIcon,
   EllipsisIcon,
   FileTextIcon,
@@ -132,7 +132,7 @@ export function TaskFacts({ task }: { task: TaskDto }) {
   return (
     <dl className="grid grid-cols-1 text-muted-foreground">
       {task.environment && (
-        <Fact icon={BoxesIcon} label="Environment">
+        <Fact icon={CloudIcon} label="Environment">
           <span className="min-w-0 wrap-anywhere">
             {task.environment.name} · v{task.environment.version}
             <span className="block text-[0.6875rem]">

@@ -1,5 +1,5 @@
 import {
-  BoxesIcon,
+  CloudIcon,
   FileDiffIcon,
   FileTextIcon,
   Maximize2Icon,
@@ -78,7 +78,7 @@ export function SidePanel({
   const picked: { id: string; label: string; icon: LucideIcon }[] = sourceLabel
     ? [{ id: "source", label: sourceLabel, icon: FileTextIcon }]
     : environment
-      ? [{ id: "environment", label: "Environment", icon: BoxesIcon }]
+      ? [{ id: "environment", label: "Environment", icon: CloudIcon }]
       : tools.filter((tool) => tool.id === tab);
   // With nothing picked, the panel is a new tab of its own: closing it puts the panel away.
   const tabs = picked.length

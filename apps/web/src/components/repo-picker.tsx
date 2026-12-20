@@ -4,8 +4,8 @@ import type {
   GitLabStatusResponse,
   TaskDto,
 } from "@af/core/api-contract";
-import { CheckIcon, ChevronsUpDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
-import { useRef } from "react";
+import { CheckIcon, GitBranchIcon, LoaderIcon, XIcon } from "lucide-react";
+import { useRef, type ReactElement } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -222,6 +222,51 @@ function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
   );
 }
 
+/** The clear action occupies the leading icon slot without nesting buttons. */
+export function RepositoryTrigger({
+  children,
+  clear,
+  disabled,
+  label,
+}: {
+  children: ReactElement;
+  clear: (() => void) | undefined;
+  disabled: boolean;
+  label: string;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div
+      className={clear ? "group/repo relative flex min-w-0 max-w-full" : "contents"}
+      data-clearable={clear ? "" : undefined}
+    >
+      <PopoverTrigger ref={trigger} asChild>
+        {children}
+      </PopoverTrigger>
+      {clear && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="absolute top-1/2 left-0.5 -translate-y-1/2 rounded-full opacity-0 hover:bg-foreground/10 group-hover/repo:opacity-100 group-has-focus-visible/repo:opacity-100 [@media(hover:none)]:opacity-100"
+          aria-label={label}
+          title={label}
+          disabled={disabled}
+          onClick={() => {
+            clear();
+            trigger.current?.focus();
+          }}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export const repositoryIconClass =
+  "group-hover/repo:opacity-0 group-has-focus-visible/repo:opacity-0 [@media(hover:none)]:group-data-clearable/repo:opacity-0";
+
 /**
  * A searchable list of repositories, the shadcn combobox: type to search, arrows to move
  * and Enter or a click to pick. Searching is done by the caller, so the list shows
@@ -359,7 +404,11 @@ export function RepoPicker({
         onOpenChange(next);
       }}
     >
-      <PopoverTrigger asChild>
+      <RepositoryTrigger
+        label="Clear repository"
+        disabled={disabled}
+        clear={value && onRemove ? () => onRemove(0) : undefined}
+      >
         <Button
           disabled={disabled}
           aria-label={value ? `Repository: ${value.slug}` : "Choose repository"}
@@ -371,11 +420,10 @@ export function RepoPicker({
           aria-expanded={open}
           className="h-auto min-h-8 min-w-0 shrink py-1 text-left font-normal"
         >
-          <GitBranchIcon className="text-muted-foreground" />
+          <GitBranchIcon className={repositoryIconClass + " text-muted-foreground"} />
           <span className="truncate">{value ? repositoryLabel(value) : "Choose repository"}</span>
-          <ChevronsUpDownIcon className="text-muted-foreground" />
         </Button>
-      </PopoverTrigger>
+      </RepositoryTrigger>
       <PopoverContent
         align="start"
         collisionPadding={12}

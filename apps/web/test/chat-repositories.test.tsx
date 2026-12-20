@@ -134,6 +134,17 @@ it("keeps a primary edit target, saves four read-only sources and submits their 
   );
 });
 
+it("clears repositories from the leading icon without opening the picker", async () => {
+  const { user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Add repositories" }));
+  await selection(user, "api");
+  await user.click(button("Done"));
+  await user.hover(button("1 included repository"));
+  await user.click(button("Clear all repositories"));
+  expect(button("Add repositories")).toBe(document.activeElement);
+  missing("Done");
+});
+
 it("returns to general chat without promoting a read-only source when the primary is cleared", async () => {
   const { user, createConversation } = setup();
   await screen.findByRole("button", { name: "Add repositories" });

@@ -126,6 +126,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const envTrigger = useRef<HTMLButtonElement>(null);
   const environments = useEnvironments(environmentSupport, draft.environment, repositories);
   const unavailable =
+    (environmentSupport && !draft.environment) ||
     !!environments.problem ||
     (targets.length > 0 &&
       (!catalog.data?.editingAvailable ||
@@ -161,7 +162,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         conversation !== !!current.conversationsAvailable ||
         !!modes !== !!current.chatModes ||
         workspace !== !!current.chatWorkspace ||
-        (draft.environment && !current.workspaceEnvironments)
+        (workspace && environmentSupport !== !!current.workspaceEnvironments)
       ) {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("Chat settings changed. Review your message before sending.");
@@ -299,7 +300,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
                   disabled={create.isPending}
                 />
               )}
-              {!draft.environment && (
+              {!environmentSupport && !draft.environment && (
                 <NewChatRepositories
                   selected={repositories}
                   disabled={create.isPending}

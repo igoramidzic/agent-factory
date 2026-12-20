@@ -1,7 +1,7 @@
 import type { TaskDto } from "@af/core/api-contract";
 import {
   ArchiveIcon,
-  BoxesIcon,
+  CloudIcon,
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronsDownUpIcon,
@@ -291,7 +291,7 @@ function EnvironmentFolder({
         className={cn(ITEM, "text-[0.8125rem] text-foreground/80")}
         onClick={onFold}
       >
-        <BoxesIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <CloudIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {folded && <NeedsYouCount count={waiting} />}
         <ChevronDownIcon
@@ -751,7 +751,7 @@ export function Sidebar({
                 aria-current={where.environments ? "page" : undefined}
                 className={cn(ITEM, CURRENT)}
               >
-                <BoxesIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                <CloudIcon aria-hidden="true" className="size-4 text-muted-foreground" />
                 Environments
               </Link>
             )}

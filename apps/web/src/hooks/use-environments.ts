@@ -34,7 +34,7 @@ export function useEnvironments(
     if (!enabled) return "Saved environments are unavailable here.";
     if (list.isPending) return "Checking your environment…";
     if (list.error) return "Could not check your environment. Open the picker to retry.";
-    if (!selected) return "This environment is no longer available. Choose another or clear it.";
+    if (!selected) return "This environment is no longer available. Choose another environment.";
     // Never register a repository from an incomplete draft when restoring an environment.
     if (
       selected.version !== selection.version ||
