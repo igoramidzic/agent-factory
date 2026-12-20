@@ -462,10 +462,11 @@ export function ChangesPanel({
   busy?: boolean;
   error?: string | undefined;
   target?: ChangesTarget | undefined;
-  full: boolean;
+  full?: boolean;
   /** Absent where it cannot fill the window. */
   onFull?: ((full: boolean) => void) | undefined;
-  onClose: () => void;
+  /** Absent inside the side panel, which has its own controls for this and for Escape. */
+  onClose?: (() => void) | undefined;
 }) {
   const [view, setView] = useState<DraftView>("All changes");
   const draft = source?.draft;
@@ -489,7 +490,7 @@ export function ChangesPanel({
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
     const typing =
       event.target instanceof HTMLTextAreaElement && !panel.current?.contains(event.target);
-    if (event.key !== "Escape" || event.defaultPrevented || typing || !onFull) return;
+    if (event.key !== "Escape" || event.defaultPrevented || typing || !onFull || !onClose) return;
     event.preventDefault();
     if (full) onFull(false);
     else onClose();
@@ -505,7 +506,12 @@ export function ChangesPanel({
       aria-label="Changes"
       className="@container flex h-full flex-col overflow-hidden bg-background text-xs"
     >
-      <header className="grid shrink-0 gap-1 border-b border-input bg-card px-4 pt-2.5 pb-2">
+      <header
+        className={cn(
+          "grid shrink-0 gap-1 border-b border-input px-4 pt-2.5 pb-2",
+          onClose && "bg-card",
+        )}
+      >
         <div className="flex min-h-7 items-center gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <FileDiffIcon aria-hidden="true" className="size-4 text-muted-foreground" />
@@ -545,16 +551,18 @@ export function ChangesPanel({
                 {full ? <Minimize2Icon /> : <Maximize2Icon />}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close changes"
-              title="Close (Esc)"
-              onClick={onClose}
-            >
-              <XIcon />
-            </Button>
+            {onClose && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close changes"
+                title="Close (Esc)"
+                onClick={onClose}
+              >
+                <XIcon />
+              </Button>
+            )}
           </div>
         </div>
         {changes && <Against changes={changes} />}

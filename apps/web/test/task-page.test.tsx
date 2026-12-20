@@ -72,7 +72,8 @@ it.each(["completed", "failed"] as const)("still requires a message for a %s tas
 
 it("puts a single decision in the docked chat composer without bulk or pagination controls", () => {
   const html = render({ status: "awaiting_input", pendingInput });
-  expect(html).toContain("Needs input");
+  // The question says what it waits for: the bar carries no status.
+  expect(html).not.toMatch(/Needs input|data-slot="status-badge"/);
   expect(html).toMatch(
     /data-slot="task-history".*data-slot="task-composer".*<form.*Should shipping be free\?.*<textarea.*Your answer/,
   );

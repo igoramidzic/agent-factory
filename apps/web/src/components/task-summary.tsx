@@ -10,18 +10,18 @@ import {
   GitPullRequestIcon,
   HashIcon,
   LinkIcon,
+  ListIcon,
   PanelRightIcon,
   SquareIcon,
   UserIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { toast } from "sonner";
 import { ContextMeter } from "@/components/context-meter";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
-import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -36,7 +36,7 @@ import type { StageTiming, CommandItem } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
-import { isStarting, nowDoing } from "@/lib/steps";
+import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
@@ -168,9 +168,16 @@ export interface DetailsRail {
   onToggle: () => void;
 }
 
+/** The panel beside the chat, and how to show it. Absent where a chat has none. */
+export interface PanelToggle {
+  open: boolean;
+  onToggle: () => void;
+  ref?: Ref<HTMLButtonElement>;
+}
+
 /**
- * The bar over a chat, in one line: where it is and what it is called, then how it stands
- * and what can be done about it. Its menu archives or copies it. Everything else about it is
+ * The bar over a chat, in one line: where it is and what it is called, what it is doing
+ * while it works, and what can be done about it. Its menu archives or copies it. Everything else about it is
  * listed beside the conversation, or waits behind "Chat details" where there is no room.
  */
 export function TaskSummary({
@@ -186,6 +193,7 @@ export function TaskSummary({
   menu,
   transcript,
   rail,
+  panel,
   children,
 }: {
   task: TaskDto;
@@ -203,6 +211,7 @@ export function TaskSummary({
   /** The conversation as Markdown, to copy. */
   transcript?: (() => string) | undefined;
   rail?: DetailsRail | undefined;
+  panel?: PanelToggle | undefined;
   /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
@@ -230,7 +239,7 @@ export function TaskSummary({
         rail?.docked && rail.open && "bg-muted text-foreground",
       )}
     >
-      <PanelRightIcon />
+      <ListIcon />
     </Button>
   );
   const doing =
@@ -305,7 +314,7 @@ export function TaskSummary({
             <TaskOrigin task={task} />
           </div>
         </div>
-        {/* How it stands, and while it works, what it is doing right now. */}
+        {/* While it works, what it is doing right now. How it ended is in the conversation. */}
         <div
           data-slot="task-progress"
           data-tour="progress"
@@ -318,14 +327,7 @@ export function TaskSummary({
             >
               <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
             </span>
-          ) : (
-            <StatusBadge
-              compact
-              mine={task.mine}
-              status={status}
-              starting={loading || isStarting(task, step)}
-            />
-          )}
+          ) : null}
           {command ? null : doing === "compacting" ? (
             <span role="status" className="min-w-0 truncate text-muted-foreground max-lg:hidden">
               <span className="font-medium text-foreground">Automatically compacting.</span> This
@@ -370,6 +372,20 @@ export function TaskSummary({
               <TaskDetails task={task}>{children}</TaskDetails>
             </PopoverContent>
           </Popover>
+        )}
+        {panel && !panel.open && (
+          <Button
+            ref={panel.ref}
+            variant="ghost"
+            size="icon-sm"
+            title="Show panel"
+            aria-label="Show panel"
+            aria-expanded={false}
+            onClick={panel.onToggle}
+            className="shrink-0 text-muted-foreground"
+          >
+            <PanelRightIcon />
+          </Button>
         )}
       </div>
       {doing && command && (

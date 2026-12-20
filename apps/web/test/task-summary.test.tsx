@@ -65,7 +65,8 @@ it("links the published result and keeps the branch copyable", () => {
   expect(facts({ status: "completed", result: published })).toMatch(
     /Branch.*docs-update.*aria-label="Copy branch"/,
   );
-  expect(html).toMatch(/data-tour="progress".*Done.*View pull request #25/);
+  // How it ended is in the conversation, not in the bar.
+  expect(html).not.toMatch(/Done|data-slot="status-badge"/);
 });
 
 it("offers to open a merge request only when the branch has a link", () => {
@@ -98,11 +99,11 @@ it("keeps the result action on a shared task", () => {
 
 it("says what a working task is doing and for how long, until it pauses or stops", () => {
   const working = render({});
-  expect(working).toMatch(/<\/h1>.*data-tour="progress".*Working.*Writing the change.*22s/);
+  expect(working).toMatch(/<\/h1>.*data-tour="progress".*Writing the change.*22s/);
+  expect(working).not.toMatch(/Working|data-slot="status-badge"/);
   expect(render({ status: "queued" })).toMatch(/data-tour="progress".*Waiting for a free box/);
-  // A question stops the clock: the badge alone says what it waits for.
+  // A question stops the clock: the question itself says what it waits for.
   const waiting = render({ status: "awaiting_input" });
-  expect(waiting).toContain("Needs input");
   expect(waiting).not.toMatch(/Writing the change|22s/);
   const stopping = render({}, false, true);
   expect(stopping).toContain("Cancelling…");
@@ -115,7 +116,7 @@ it("waits for history before saying what a task is doing on reload", () => {
   expect(render({})).toContain("22s");
 });
 
-it("heads a chat with one line: where it is, its name, then how it stands", () => {
+it("heads a chat with one line: where it is, its name, then what it is doing", () => {
   const chat = {
     title: "Export ledger entries",
     repoSlug: "team/ledger",
@@ -124,7 +125,7 @@ it("heads a chat with one line: where it is, its name, then how it stands", () =
   } as const;
   const html = render(chat);
   expect(html).toMatch(
-    /<header.*Repository:.*team\/ledger.*<h1[^>]*title="Export ledger entries".*aria-label="Chat options".*Working.*Writing the change.*aria-label="Chat details"/,
+    /<header.*Repository:.*team\/ledger.*<h1[^>]*title="Export ledger entries".*aria-label="Chat options".*Writing the change.*aria-label="Chat details"/,
   );
   expect(html).not.toMatch(/<section|aria-label="Task progress"|aria-label="Pipeline"|Time worked/);
   // The rest is a click away, so the line stays short.
@@ -172,7 +173,7 @@ it("puts the page's own actions before the result, and says when work is being s
       <span>Started from Jira</span>
     </TaskSummary>,
   );
-  expect(html).toMatch(/Done.*>Changes<\/button>.*View pull request #25/);
+  expect(html).toMatch(/>Changes<\/button>.*View pull request #25/);
   // What the page adds about the task is listed with its details, not in the line.
   expect(html).not.toContain("Started from Jira");
   expect(render({}, false, true)).toMatch(/role="status"[^>]*>.*Cancelling…/);

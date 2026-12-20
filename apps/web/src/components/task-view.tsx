@@ -1,7 +1,7 @@
 import { ArrowDownIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
-import { TaskDetails, TaskSummary } from "@/components/task-summary";
+import { TaskDetails, TaskSummary, type PanelToggle } from "@/components/task-summary";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -158,7 +158,7 @@ export function TaskView({
   actions,
   menu,
   details,
-  panelOpen = false,
+  panel,
   changes,
   question,
   children,
@@ -183,8 +183,8 @@ export function TaskView({
   menu?: ReactNode;
   /** More about the task, listed with its details. */
   details?: ReactNode;
-  /** A panel is open beside the chat, in the room its details would take. */
-  panelOpen?: boolean;
+  /** The panel beside the chat. While it is open it covers the details. */
+  panel?: PanelToggle | undefined;
   /** What came of it, after the last activity. */
   changes?: ReactNode;
   question?: ReactNode;
@@ -197,7 +197,9 @@ export function TaskView({
   const author = mine ? "You" : requester;
   const wide = useSideBySide();
   const [detailsShown, toggleDetails] = useDetailsShown();
-  const docked = wide && !panelOpen;
+  const docked = wide && !panel?.open;
+  // The details stay where they are under an open panel, which covers them.
+  const listed = wide && detailsShown;
   const railOpen = docked && detailsShown;
   return (
     <div
@@ -224,12 +226,19 @@ export function TaskView({
         menu={menu}
         transcript={loading ? undefined : () => chatMarkdown(task, items)}
         rail={{ docked, open: railOpen, onToggle: toggleDetails }}
+        panel={panel}
       >
         {details}
       </TaskSummary>
 
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* The conversation leaves room for the details listed beside it. */}
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
+            railOpen && "pr-68",
+          )}
+        >
           <div
             ref={history}
             data-slot="task-history"
@@ -310,17 +319,16 @@ export function TaskView({
           </div>
         </div>
         {wide && (
+          // Held to the right edge of the room the chat and its panel share, not to the chat:
+          // it stays put while a panel opens over it. It starts where it falls, under the bar.
           <aside
             aria-label="Chat details"
             inert={!railOpen}
-            data-state={railOpen ? "open" : "closed"}
-            className="group/rail w-68 shrink-0 overflow-hidden bg-(--thread-bg) text-xs transition-[width] duration-300 ease-panel data-[state=closed]:w-0 motion-reduce:transition-none"
+            data-state={listed ? "open" : "closed"}
+            className="absolute right-0 max-h-[calc(100%-3.5rem)] w-68 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none"
           >
-            {/* At its full width throughout, so nothing in it reflows as the room opens. */}
-            <div className="h-full w-68 overflow-y-auto px-5 pt-5 pb-8 transition-[translate,opacity] duration-300 ease-panel group-data-[state=closed]/rail:translate-x-6 group-data-[state=closed]/rail:opacity-0 motion-reduce:transition-none">
-              <h2 className="mb-2 text-muted-foreground/80">Details</h2>
-              <TaskDetails task={task}>{details}</TaskDetails>
-            </div>
+            <h2 className="mb-2 text-muted-foreground/80">Details</h2>
+            <TaskDetails task={task}>{details}</TaskDetails>
           </aside>
         )}
       </div>

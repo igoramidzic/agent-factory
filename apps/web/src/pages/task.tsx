@@ -5,12 +5,13 @@ import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon, FileDiffIcon } from "lu
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
-import { ChangesButton, ChangesPanel, type ChangesTarget } from "@/components/changes-panel";
+import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
 import { PublicationButton, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput, QuestionForm } from "@/components/pending-input";
+import { PANEL_TOOLS, SidePanel } from "@/components/side-panel";
 import { TaskContainers } from "@/components/task-containers";
 import { TaskSplit } from "@/components/task-split";
 import { TaskView, useFollowLatest } from "@/components/task-view";
@@ -19,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ChatComposer } from "@/components/chat-composer";
-import { useChangesPanel, useTaskChanges } from "@/hooks/use-changes";
+import { useChangesPanel, usePanelTab, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
@@ -172,6 +173,15 @@ function TaskDetail({ id }: { id: string }) {
   }, [user.id, id, finishedAt]);
   const saved = feed.activity.changes;
   const [panel, setPanel] = useChangesPanel(id);
+  const [tab, setTab] = usePanelTab(
+    id,
+    PANEL_TOOLS.map((tool) => tool.id),
+  );
+  const viewing = panel !== "closed" && tab === "changes";
+  const openChanges = () => {
+    setTab("changes");
+    setPanel(panel === "full" ? "full" : "open");
+  };
   // Every save says what it holds. Tasks from before that are asked once.
   const unknown = !feed.loading && saved === undefined;
   // Once it stops, the conversation ends with the files it changed.
@@ -188,9 +198,7 @@ function TaskDetail({ id }: { id: string }) {
     : undefined;
   const changes = useTaskChanges(
     id,
-    conversation
-      ? Boolean(draftEvent) || panel !== "closed"
-      : panel !== "closed" || unknown || ended,
+    conversation ? Boolean(draftEvent) || viewing : viewing || unknown || ended,
     saved,
     conversation
       ? ended
@@ -204,9 +212,8 @@ function TaskDetail({ id }: { id: string }) {
     publication?.phase === "uncertain" ||
     publication?.phase === "missing";
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
-  // Without changes there is nothing to offer, whatever was chosen before.
   const changed = Boolean(draftEvent) || (counts !== undefined && counts.files > 0);
-  const shown = changed ? panel : "closed";
+  const shown = panel;
   const beside = shown !== "closed";
   const { history, showLatest, jumpToLatest } = useFollowLatest(
     feed.loading ? 0 : feed.events.length + 1,
@@ -215,7 +222,7 @@ function TaskDetail({ id }: { id: string }) {
     user.id + ":" + id,
   );
 
-  const changesButton = useRef<HTMLButtonElement>(null);
+  const panelButton = useRef<HTMLButtonElement>(null);
   // The conversation gets narrower and so longer. Keep its end in view if it was.
   const atLatest = useRef(true);
   useEffect(() => {
@@ -312,19 +319,24 @@ function TaskDetail({ id }: { id: string }) {
     <TaskSplit
       state={shown}
       panel={
-        <ChangesPanel
-          changes={changes.error && conversation ? undefined : changes.data}
-          busy={live || locked}
-          error={changes.error ? errorMessage(changes.error) : undefined}
-          target={target}
+        <SidePanel
+          tab={tab}
+          onTab={setTab}
           full={shown === "full"}
           onFull={(full) => setPanel(full ? "full" : "open")}
           onClose={() => {
             setPanel("closed");
             // Once the conversation can take the focus again.
-            requestAnimationFrame(() => changesButton.current?.focus({ preventScroll: true }));
+            requestAnimationFrame(() => panelButton.current?.focus({ preventScroll: true }));
           }}
-        />
+        >
+          <ChangesPanel
+            changes={changes.error && conversation ? undefined : changes.data}
+            busy={live || locked}
+            error={changes.error ? errorMessage(changes.error) : undefined}
+            target={target}
+          />
+        </SidePanel>
       }
     >
       <TaskView
@@ -339,7 +351,11 @@ function TaskDetail({ id }: { id: string }) {
         onCancel={send.isPending ? undefined : () => cancel.mutate()}
         onLatest={showLatest ? jumpToLatest : undefined}
         history={history}
-        panelOpen={beside}
+        panel={{
+          open: beside,
+          onToggle: () => setPanel(beside ? "closed" : "open"),
+          ref: panelButton,
+        }}
         menu={
           mine &&
           (data.archivedAt ? (
@@ -359,7 +375,7 @@ function TaskDetail({ id }: { id: string }) {
           ))
         }
         actions={
-          (changed || data.archivedAt) && (
+          ((changed && conversation && mine) || data.archivedAt) && (
             <>
               {data.archivedAt && <span className="text-muted-foreground">Archived</span>}
               {conversation && mine && !changes.error && changes.data?.draft && (
@@ -367,14 +383,6 @@ function TaskDetail({ id }: { id: string }) {
                   draft={changes.data.draft}
                   busy={live}
                   hasChanges={!!changes.data.files.length}
-                />
-              )}
-              {changed && (
-                <ChangesButton
-                  ref={changesButton}
-                  open={beside}
-                  counts={counts}
-                  onClick={() => setPanel(beside ? "closed" : "open")}
                 />
               )}
             </>
@@ -386,12 +394,12 @@ function TaskDetail({ id }: { id: string }) {
               {changed && (
                 <button
                   type="button"
-                  aria-label="Open changes"
-                  onClick={() => setPanel("open")}
+                  onClick={openChanges}
                   className="flex h-8 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                 >
                   <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
                   Changes
+                  {counts && counts.files > 0 && <LineCounts {...counts} />}
                 </button>
               )}
               {!conversation && (
@@ -440,7 +448,7 @@ function TaskDetail({ id }: { id: string }) {
             {conversation && changed && (
               <button
                 type="button"
-                onClick={() => setPanel("open")}
+                onClick={openChanges}
                 className="mb-2 text-xs font-medium text-muted-foreground underline-offset-4 hover:underline"
               >
                 {changes.error
@@ -461,7 +469,7 @@ function TaskDetail({ id }: { id: string }) {
                 files={edited}
                 onOpen={(path) => {
                   if (path) setTarget({ path });
-                  setPanel("open");
+                  openChanges();
                 }}
               />
             )}

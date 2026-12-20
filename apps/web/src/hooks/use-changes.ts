@@ -37,6 +37,33 @@ function remembered(taskId: string): PanelState | undefined {
   }
 }
 
+const tabKey = (taskId: string) => `agent-factory.panel-tab:${taskId}`;
+
+/** The tab a task's panel shows, for this visit. Without one it lists what it can show. */
+export function usePanelTab<Tab extends string>(taskId: string, known: readonly Tab[]) {
+  const [tab, setChosen] = useState<Tab | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(tabKey(taskId)) as Tab | null;
+      return saved && known.includes(saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const setTab = useCallback(
+    (next: Tab | null) => {
+      setChosen(next);
+      try {
+        if (next) sessionStorage.setItem(tabKey(taskId), next);
+        else sessionStorage.removeItem(tabKey(taskId));
+      } catch {
+        // It is still remembered until the page is left.
+      }
+    },
+    [taskId],
+  );
+  return [tab, setTab] as const;
+}
+
 /** Below this the sidebar leaves no room beside the conversation, so the panel covers it. */
 const SIDE_BY_SIDE = "(min-width: 72rem)";
 

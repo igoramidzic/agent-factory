@@ -218,7 +218,6 @@ it("recovers hidden questions on an older no-change completion and accepts a fol
     }),
   });
   await screen.findByText("Which part first?");
-  expect(screen.getByText("Needs input")).toBeDefined();
   expect(screen.getByText("See the questions.")).toBeDefined();
   expect(screen.queryByText(/^(completed|done)$/i)).toBeNull();
   await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "CLI first.{Enter}");
@@ -289,8 +288,7 @@ it("lets the requester choose, revise and write clarification answers before rep
   await user.keyboard("{Enter}");
   expect((await screen.findByRole("alert")).textContent).toBe("Try again");
   await user.keyboard("{Enter}");
-  await screen.findByText("Working");
-  expect(reply).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(reply).toHaveBeenCalledTimes(2));
   expect(reply).toHaveBeenLastCalledWith(running.id, {
     inputId: pendingInput.id,
     text: "1. Worker\n2. 2 suites",
@@ -356,8 +354,7 @@ it("keeps the written reply fallback when the server only has question text", as
     },
     { reply },
   );
-  await screen.findByText("Needs input");
-  expect(screen.getByText("What should move first?")).toBeDefined();
+  expect(await screen.findByText("What should move first?")).toBeDefined();
   expect(screen.getByText("Which checks should run?")).toBeDefined();
   expect(screen.queryByText("Done")).toBeNull();
   await user.type(
@@ -368,7 +365,7 @@ it("keeps the written reply fallback when the server only has question text", as
     inputId: pendingInput.id,
     text: "CLI first. Run both.",
   });
-  await screen.findByText("Working");
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Your answer" })).toBeNull());
 });
 
 it("only lets the requester decide, even by keyboard shortcut", async () => {

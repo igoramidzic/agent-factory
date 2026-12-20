@@ -115,9 +115,9 @@ export function TaskSplit({
           inert={!open}
           data-state={open ? "open" : "closed"}
           className={cn(
-            "group/panel h-full shrink-0 overflow-hidden bg-background motion-reduce:transition-none",
+            "h-full shrink-0 overflow-hidden bg-background motion-reduce:transition-none",
             beside
-              ? "relative w-(--panel-width) border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0 starting:w-0"
+              ? "relative flex justify-end w-(--panel-width) border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0 starting:w-0"
               : "absolute inset-0 z-11 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
             dragging && "transition-none",
           )}
@@ -152,17 +152,9 @@ export function TaskSplit({
               onKeyDown={onKey}
             />
           )}
-          {/* At its full width from the start, so nothing in it reflows as the room opens. It
-              glides in from the right while the page gives way. */}
-          <div
-            className={cn(
-              "h-full",
-              beside
-                ? "w-(--panel-width) transition-[translate,opacity] duration-300 ease-panel group-data-[state=closed]/panel:translate-x-8 group-data-[state=closed]/panel:opacity-0 motion-reduce:transition-none starting:translate-x-8 starting:opacity-0"
-                : "w-full",
-              dragging && "transition-none",
-            )}
-          >
+          {/* At its full width and held to the right edge from the start: it stays where it
+              is while the room opens over it, and nothing in it reflows. */}
+          <div className={cn("h-full", beside ? "w-(--panel-width) shrink-0" : "w-full")}>
             {panel}
           </div>
         </div>

@@ -60,14 +60,11 @@ export function StatusBadge({
   status,
   starting = false,
   mine = true,
-  compact = false,
   className,
 }: {
   status: Status;
   starting?: boolean;
   mine?: boolean;
-  /** On a narrow screen, only the icon is drawn. The word stays for screen readers. */
-  compact?: boolean;
   className?: string;
 }) {
   const shown = starting && status === "queued";
@@ -78,15 +75,12 @@ export function StatusBadge({
       data-slot="status-badge"
       className={cn(
         "inline-flex h-6 w-fit shrink-0 items-center gap-1.5 px-2 text-xs font-medium whitespace-nowrap",
-        compact && "max-sm:px-1.5",
         chip,
         className,
       )}
     >
       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className={cn(compact && "max-sm:sr-only")}>
-        {status === "awaiting_input" && !mine ? "Waiting" : label}
-      </span>
+      <span>{status === "awaiting_input" && !mine ? "Waiting" : label}</span>
     </span>
   );
 }

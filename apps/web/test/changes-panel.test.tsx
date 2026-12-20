@@ -67,7 +67,9 @@ function open(
   });
 }
 const panel = () => screen.findByRole("complementary", { name: "Changes" });
+/** The row for the changes in the chat's details, which opens them in the panel. */
 const toggle = () => screen.findByRole("button", { name: /^Changes/ });
+const hide = () => screen.getByRole("button", { name: "Hide panel" });
 
 it("reviews saved, latest and interrupted work and confirms a revision-fenced recovery", async () => {
   const user = userEvent.setup();
@@ -191,7 +193,8 @@ it("remembers a manually opened panel only for that task", async () => {
 
   const other = { ...running, id: "another-task" };
   const second = open(other, { events: [{ ...saved(1), taskId: other.id }] });
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await toggle();
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
   second.unmount();
 
   open(running, { events: [saved(1)] });
@@ -223,12 +226,13 @@ it("waits for a click after the first edit and then follows later saves", async 
   const split = document.querySelector<HTMLElement>("[style*='--panel-width:']")!;
   const closedLayout = split.style.cssText;
   emit(saved(1));
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await toggle();
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
   expect(split.style.cssText).toBe(closedLayout);
   await userEvent.setup().click(await toggle());
   const region = await panel();
   expect(await within(region).findByText("new src/a.ts")).toBeDefined();
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
+  await panel();
 
   emit(saved(2, 2));
   expect(await within(region).findByText("new src/late.ts")).toBeDefined();
@@ -238,13 +242,15 @@ it("stays closed once someone closes it, also after a reload", async () => {
   const user = userEvent.setup();
   const page = open(running, { events: [saved(1)] });
   await user.click(await toggle());
-  await user.click(within(await panel()).getByRole("button", { name: "Close changes" }));
+  await panel();
+  await user.click(hide());
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
-  expect(document.activeElement).toBe(await toggle());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show panel" }));
 
   page.unmount();
   open(running, { events: [saved(1)] });
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await toggle();
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
   await user.click(await toggle());
   await panel();
 });
@@ -254,9 +260,10 @@ it.each([
   ["for a finished task", taskDetail({ status: "completed" }), true],
 ])("does not open by itself %s", async (_, task, wide) => {
   open(task, { events: [saved(1)], wide });
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
-  await screen.findByText("+1");
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await screen.findByRole("button", { name: "Show panel" });
+  if (wide) await screen.findByText("+1");
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Side panel" })).toBeNull();
 });
 
 it("fills the window and comes back with Escape", async () => {
@@ -266,20 +273,20 @@ it("fills the window and comes back with Escape", async () => {
   const region = within(await panel());
   const conversation = screen.getByText("Update docs", { selector: "p" }).closest("[inert]");
   expect(conversation).toBeNull();
-  await user.click(region.getByRole("button", { name: "Maximize changes" }));
+  await user.click(screen.getByRole("button", { name: "Maximize panel" }));
   // The conversation behind it is out of reach until it is back.
   expect(screen.getByText("Update docs", { selector: "p" }).closest("[inert]")).not.toBeNull();
   await user.keyboard("{Escape}");
   expect(screen.getByText("Update docs", { selector: "p" }).closest("[inert]")).toBeNull();
-  region.getByRole("button", { name: "Maximize changes" });
+  screen.getByRole("button", { name: "Maximize panel" });
 
   // Someone writing a message keeps the panel. Elsewhere, Escape closes it.
   await user.click(screen.getByRole("textbox", { name: "Message the agents" }));
   await user.keyboard("{Escape}");
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
+  await panel();
   await user.click(region.getByRole("heading", { name: "Changes" }));
   await user.keyboard("{Escape}");
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
 });
 
 it("finds files in the explorer, jumps to them and says what they are compared with", async () => {
@@ -341,10 +348,10 @@ it("ends a finished conversation with the files it edited, each opening its diff
   await user.click(card.getByRole("button", { name: /f8\.ts/ }));
   const region = within(await panel());
   await region.findByText("new src/f8.ts");
-  await user.click(region.getByRole("button", { name: "Close changes" }));
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("false");
+  await user.click(hide());
+  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
   await user.click(card.getByRole("button", { name: /^View changes/ }));
-  expect((await toggle()).getAttribute("aria-expanded")).toBe("true");
+  await panel();
 });
 
 it("waits for the task to stop before listing its files", async () => {
@@ -358,13 +365,11 @@ it.each([
   ["that never changed a file", [], []],
   ["whose edits were all undone", [saved(1), saved(2, 0)], []],
 ])("offers nothing for a task %s", async (_, events, files) => {
-  sessionStorage.setItem(`agent-factory.changes-panel:${running.id}`, "open");
-  const taskChanges = vi.fn(async () => changes(files));
-  open(running, { events, taskChanges });
+  open(running, { events, taskChanges: async () => changes(files) });
   await screen.findByRole("textbox", { name: "Message the agents" });
-  await waitFor(() => expect(taskChanges).toHaveBeenCalled());
-  await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
-  expect(screen.queryByRole("button", { name: /^Changes/ })).toBeNull();
+  const details = within(screen.getByRole("complementary", { name: "Chat details" }));
+  await waitFor(() => expect(details.queryByRole("button", { name: /^Changes/ })).toBeNull());
+  expect(screen.queryByRole("region", { name: "Side panel" })).toBeNull();
 });
 
 it("says why the changes could not be read", async () => {
@@ -415,4 +420,24 @@ it("renders large diffs a screenful at a time as the reader scrolls", async () =
   expect(within(region).queryByText("row 0/0")).toBeNull();
   within(region).getByText("row 9/199");
   within(region).getByText("200");
+});
+
+it("opens the panel on what it can show, and keeps the pick as a tab", async () => {
+  const user = userEvent.setup();
+  open(running, { events: [saved(1)] });
+  await user.click(await screen.findByRole("button", { name: "Show panel" }));
+  const side = within(await screen.findByRole("region", { name: "Side panel" }));
+  expect(side.queryByRole("tab")).toBeNull();
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
+
+  await user.click(side.getByRole("button", { name: "Changes" }));
+  await panel();
+  expect(side.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
+
+  // Closing the tab leaves the panel open on its tools, where a new tab starts too.
+  await user.click(side.getByRole("button", { name: "Close Changes tab" }));
+  expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
+  await user.click(side.getByRole("button", { name: "New tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Changes/ }));
+  await panel();
 });
