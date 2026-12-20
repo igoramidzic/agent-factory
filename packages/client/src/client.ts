@@ -50,6 +50,11 @@ import {
   API_PREFIX,
   ROUTES,
   catalogResponseSchema,
+  chatProjectSchema,
+  type ChatProject,
+  type saveChatProjectSchema,
+  type moveChatSchema,
+  type setChatRepositoriesSchema,
   errorResponseSchema,
   eventSchema,
   taskUpdateSchema,
@@ -168,6 +173,14 @@ export interface AgentFactoryClient {
   suggestionThreads(query: SuggestionThreadsQuery): Promise<SuggestionThreads>;
   startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
   setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
+  chatProjects(): Promise<{ projects: ChatProject[] }>;
+  saveChatProject(request: z.infer<typeof saveChatProjectSchema>): Promise<ChatProject>;
+  deleteChatProject(id: string): Promise<void>;
+  moveChat(id: string, request: z.infer<typeof moveChatSchema>): Promise<TaskDetailDto>;
+  setChatRepositories(
+    id: string,
+    request: z.infer<typeof setChatRepositoriesSchema>,
+  ): Promise<TaskDetailDto>;
   createConversation(request: CreateConversationRequest): Promise<TaskDetailDto>;
   createTask(request: CreateTaskRequest): Promise<TaskDetailDto>;
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
@@ -402,6 +415,15 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     setSuggestionDismissed: async (body) => {
       await request("PUT", ROUTES.suggestionDismissal, z.object({ ok: z.literal(true) }), { body });
     },
+    chatProjects: () =>
+      request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),
+    saveChatProject: (body) => request("POST", ROUTES.chatProjects, chatProjectSchema, { body }),
+    deleteChatProject: async (id) => {
+      await request("DELETE", ROUTES.chatProject(id), z.object({ ok: z.literal(true) }));
+    },
+    moveChat: (id, body) => request("PUT", ROUTES.moveChat(id), taskDetailSchema, { body }),
+    setChatRepositories: (id, body) =>
+      request("PUT", ROUTES.chatRepositories(id), taskDetailSchema, { body }),
     createConversation: (body) => request("POST", ROUTES.conversations, taskDetailSchema, { body }),
     createTask: (body) => request("POST", ROUTES.tasks, taskDetailSchema, { body }),
     listTasks: (opts = {}) =>

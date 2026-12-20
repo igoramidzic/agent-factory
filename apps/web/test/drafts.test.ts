@@ -91,5 +91,17 @@ describe("task drafts", () => {
     expect(selectedRef(repo, catalog)).toBeNull();
     expect(selectedRef({ slug: "other/shop" }, catalog)).toEqual(repo.ref);
     expect(selectedRef(repo, { tlas: [] })).toBeNull();
+    const team = catalog.tlas[0]!;
+    const renamed = { ...team, repos: [{ ...team.repos[0]!, slug: repo.slug, name: "demo-shop" }] };
+    expect(selectedRef(repo, { tlas: [renamed] })).toEqual({ tla: "WEB", repo: "demo-shop" });
+    expect(selectedRef(repo, { tlas: [team, { ...renamed, key: "OTHER" }] })).toBeNull();
+    expect(
+      selectedRef(repo, {
+        tlas: [{ ...renamed, repos: [{ ...renamed.repos[0]!, slug: "DEMO/shop" }] }],
+      }),
+    ).toBeNull();
+    expect(
+      selectedRef(repo, { tlas: [{ ...renamed, repos: [...renamed.repos, ...renamed.repos] }] }),
+    ).toBeNull();
   });
 });

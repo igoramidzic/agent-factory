@@ -347,7 +347,7 @@ The web app opens on **Tasks**. A first visit starts a tour on the app itself: t
 
 Finishing the tour saves completion to your account and this browser. If the database resets, signing back in with the same email at the same deployment restores completion from local storage. Skipping leaves the account incomplete.
 
-Describe a change in the box at the top, choose a repository, then press Enter to send. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
+With [web chat](docs/workspace-chat.md) enabled, ask a question and press Enter. Use the sidebar to create projects and organize chats. Choose a working repository for code changes and add up to four more to read alongside it. Without chat enabled, choose a repository before sending. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
 
 **Suggestions** appears below the composer when an open GitLab merge request needs attention. Each row has a tag and a link to GitLab.
 

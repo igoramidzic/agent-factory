@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   repositoryRevisionSchema,
   parseState,
+  initialState,
   runConversation,
   type Env,
   type ModelRegistry,
@@ -114,7 +115,7 @@ export async function startConversations(
             signal.throwIfAborted();
           }
         }
-        const enabled = !!env.AF_CONVERSATION_EXECUTION;
+        const enabled = !!task.repoId && !!env.AF_CONVERSATION_EXECUTION;
         // A model, attachment or steering message cannot elevate Ask or Plan.
         const execute = enabled && (!state.intent || state.intent === "edit");
         // When enabling execution on an existing read-only chat, its next
@@ -129,12 +130,37 @@ export async function startConversations(
           }
         }
         const working = await store.workingDraft({ ...task, state });
-        const repository = repositories?.({ ...task, state }, signal);
+        const repository = task.repoId ? repositories?.({ ...task, state }, signal) : undefined;
+        const fix = state.reviewFix?.turn === turn ? state.reviewFix : undefined;
+        // Reviews confirms evidence on the working repository alone.
+        const contextRepositories = fix
+          ? undefined
+          : task.options.contextRepos?.map((source) => {
+              if (!repositories || !repository) throw new Error("Repository unavailable");
+              return {
+                name: source.tla + "/" + source.repo,
+                repository: repositories(
+                  {
+                    requesterId: task.requesterId,
+                    repoId: source.id,
+                    tlaId: source.tlaId,
+                    options: { workflow: "conversation" },
+                    state: {
+                      ...initialState(),
+                      baseBranch: source.revision.ref,
+                      baseSha: source.revision.sha,
+                      pinnedSlug: source.slug,
+                      pinnedProvider: source.revision.provider,
+                    },
+                  },
+                  signal,
+                ),
+              };
+            });
         const edits = execute && env.AF_CONVERSATION_EDITS === true;
         const editable =
           edits && Boolean(working.repo && !working.repo.readOnly) && !working.recovery;
         const start = context.checkpoint?.startedAt ?? startedAt;
-        const fix = state.reviewFix?.turn === turn ? state.reviewFix : undefined;
         async function evidence() {
           if (!fix) return;
           if (
@@ -165,8 +191,14 @@ export async function startConversations(
           startedAt: start,
           queueMs: task.queueMs,
           repository,
+          contextRepositories,
           onRevision: (revision) =>
-            record({ kind: "revision", revision, pin: enabled, slug: working.repo?.slug }),
+            record({
+              kind: "revision",
+              revision,
+              pin: enabled || !!contextRepositories?.length,
+              slug: working.repo?.slug,
+            }),
           onActivity: (activity) => record({ kind: "activity", activity }),
           model: models.languageModel(
             task.options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL,

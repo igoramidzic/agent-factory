@@ -54,11 +54,9 @@ The default landing experience is the most recent accessible conversation or a n
 
 ### Start a chat without a repository
 
-**Deferred beyond v1.** Let New chat accept a first message with the repository picker empty. Keep general questions, planning and follow-ups in a chat under “No repository”. Keep the picker available from the header and composer. Never infer access from a URL, the last selection or a repository name in a message.
+**Implemented.** [New chat](workspace-chat.md#projects-and-repositories) works with an empty catalog. Ask accepts text and supported attachments. The user can attach a working repository and up to four read-only sources at creation or between turns. Only the working repository can receive edits, checks and publication. Personal folders organize chats independently of source access.
 
-When a request needs source, ask the developer to choose a repository. Attach the authorized project and pin its revision once under the task lock, preserving the task ID, transcript, event cursor and requester. Until then omit repository tools, execution, edits and publication. Make the repository optional only on the private creation contract, with capability detection for older servers. Preserve the existing background task requirements. Competing attachment requests cannot silently change the selected repository or move a draft.
-
-**Exit test** — Start a chat with an empty catalog, ask two questions and reload. Confirm zero provider calls and zero boxes. Request a code change, cancel the picker, then attach a permitted project and continue on the same URL. Verify access denial, a stale second tab and an older client.
+The [API integration test](../apps/api/test/chat-workspace.test.ts) exercises two messages with no repository calls or command box, attachment in the same chat, separate commit pins and citations for overlapping paths, access revocation, retry identity and stale selections. [Browser tests](../apps/web/test/chat-repositories.test.tsx) cover selection, reload and cancellation. [Project tests](../apps/web/test/chat-projects.test.tsx) cover folders and ownership in the sidebar. Apply [0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade all conversation workers before advertising `chatWorkspace`.
 
 ## Proposed infrastructure for interactive chat
 
@@ -115,7 +113,7 @@ Keep the current warm policy initially. The [warm follow-up defaults](runners.md
 
 ## Main decisions
 
-1. **Treat a task as a conversation in the new experience.** Keep the task ID, events, permissions and URLs. A turn is one developer request and its outcome. A runner attempt is a replaceable execution of that work. A repository-backed chat owns one repository and at most one active target branch or MR. [Optional repository selection](#start-a-chat-without-a-repository) is planned for a later release. A different independent change starts another chat. This keeps multiple related requests together without designing a multi-repository scheduler.
+1. **Treat a task as a conversation in the new experience.** Keep the task ID, events, permissions and URLs. A turn is one developer request and its outcome. A runner attempt is a replaceable execution of that work. A [chat](#start-a-chat-without-a-repository) can have zero or one working repository, up to four additional read-only sources and at most one active target branch or MR. A different independent change starts another chat. This keeps multiple related requests together without designing a multi-repository scheduler.
 2. **Separate completion from publication.** A completed turn can leave an answer, a proposed plan or an unpublished draft. None of these closes the chat. Publish, reply, resolve and reopen are deliberate actions. An agent finishing work grants no permission to perform them.
 3. **Keep Cloud Run and Cloud SQL for PostgreSQL.** Preserve job dispatch, warm reuse, leases, cancellation and checkpoint restoration. Make the database authoritative for drafts and history. A warm checkout saves latency. It carries no guarantee that services, ignored files or dependencies survive.
 4. **Keep the new workflow opt-in during migration.** Existing tasks, CLI, MCP, integrations and automations retain their current behavior unless explicitly opted in. Make a workspace task recognizable to the worker before it can be claimed. Never send one to a worker that could interpret it as an automatic publishing task.
@@ -434,7 +432,7 @@ One combined trial used the API, PostgreSQL, a previously published chat, real G
 
 ### 8. Roll out and verify
 
-**Deployment pending.** Run through [the compatible-reader upgrade](cloud-run.md#read-only-gitlab-reviews) with [migration 0027](../packages/db/migrations/0027_discussion_actions.sql) and keep the [runner restrictions](runners.md#private-command-execution). The local profile was verified with GitLab disabled. The GitLab transport, model and mirror fixtures exercise the contracts without establishing production readiness. No target GitLab project or deployment was changed.
+**Deployment pending.** Run through [the compatible-reader upgrade](cloud-run.md#read-only-gitlab-reviews) with [migration 0028](../packages/db/migrations/0028_chat_projects.sql) and keep the [runner restrictions](runners.md#private-command-execution). The local profile was verified with GitLab disabled. The GitLab transport, model and mirror fixtures exercise the contracts without establishing production readiness. No target GitLab project or deployment was changed.
 
 1. Introduce additive migrations and compatible readers first. Test fresh install and upgrade with real legacy-shaped fixtures. Deploy the service and compatible runner image with workspace creation off. Drain or exclude old workers and retained runners before enabling it.
 2. Enable private read-only sessions for a pilot team. Expand to drafts and explicit publication, then MR reads, human discussion actions and CI traces. Use independent switches so disabling trace access does not disable chat.

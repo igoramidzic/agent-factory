@@ -39,6 +39,11 @@ const githubKey = (slug: string) =>
     .replace(/\.git$/, "");
 const selectedKey = (value: SelectedRepo | null) =>
   value?.provider === "github" ? githubKey(value.slug) : value?.slug.toLowerCase();
+export function repositoryLabel(repo: SelectedRepo, label: (slug: string) => string) {
+  return repo.ref && repo.slug.startsWith("/")
+    ? repo.ref.tla + "/" + repo.ref.repo
+    : label(repo.slug);
+}
 const matches = (choice: RepoChoice, search: string) =>
   search === "" ||
   `${choice.slug} ${choice.ref?.tla ?? ""}/${choice.ref?.repo ?? ""} ${choice.description}`
@@ -55,7 +60,9 @@ export function groupRepos({
   gitlab,
   github,
   search,
+  selected = [],
 }: {
+  selected?: SelectedRepo[];
   tasks: TaskDto[];
   catalog: CatalogResponse | undefined;
   github?: GitHubStatusResponse;
@@ -87,7 +94,12 @@ export function groupRepos({
 
   const blocked = new Set(
     gitlab?.projects
-      .filter((project) => !project.canPush || !project.defaultBranch || project.archived)
+      .filter((project) => {
+        // In a chat with a working copy, a saved project is read-only
+        // evidence. Discovery alone never grants access.
+        const source = selected.length > 0 && bySlug.has(project.slug.toLowerCase());
+        return (!project.canPush && !source) || !project.defaultBranch || project.archived;
+      })
       .map((project) => project.slug.toLowerCase()),
   );
   const recent: RepoChoice[] = [];
@@ -158,7 +170,19 @@ export function groupRepos({
     { heading: "You can work on", choices: yours },
     { heading: "GitHub", choices: discovered },
     { heading: "No access to push", choices: others },
-  ].filter((group) => group.choices.length > 0);
+  ]
+    .map((group) => ({
+      ...group,
+      choices: group.choices.filter(
+        (choice) =>
+          !selected.some(
+            (repo) =>
+              selectedKey(repo) === choice.key ||
+              (repo.ref && repo.ref.tla === choice.ref?.tla && repo.ref.repo === choice.ref.repo),
+          ),
+      ),
+    }))
+    .filter((group) => group.choices.length > 0);
 }
 
 /** The search field never selects a result. Only a focused or clicked button can pick a repo. */
@@ -174,6 +198,7 @@ export function RepoPicker({
   onSearch,
   loading,
   problem,
+  inline = false,
   githubAccount,
 }: {
   open: boolean;
@@ -187,10 +212,98 @@ export function RepoPicker({
   onSearch: (search: string) => void;
   loading: boolean;
   githubAccount?: string;
+  inline?: boolean;
   problem: string | null;
 }) {
   const picked = useRef(false);
   const label = useRepoLabel();
+  const contents = (
+    <div
+      className="min-w-0"
+      onKeyDown={(event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        if (event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        const items = Array.from(
+          event.currentTarget.querySelectorAll<HTMLElement>("input, button:enabled"),
+        );
+        const index = items.indexOf(event.target as HTMLElement);
+        items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+      }}
+    >
+      <Input
+        type="search"
+        aria-label="Search repositories"
+        placeholder="Search repositories"
+        value={search}
+        onChange={(event) => onSearch(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+        }}
+      />
+      {githubAccount && (
+        <div className="flex items-center gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
+          <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />{" "}
+          <span className="truncate">GitHub · @{githubAccount}</span>
+        </div>
+      )}
+      <div className="max-h-72 overflow-y-auto">
+        {!groups.length && (
+          <div role="status" className="py-6 text-center text-xs">
+            {loading ? (
+              <LoaderIcon
+                aria-label="Loading repositories"
+                className="mx-auto size-4 animate-spin"
+              />
+            ) : search.trim() ? (
+              "No repository matches."
+            ) : (
+              "No repositories yet."
+            )}
+          </div>
+        )}
+        {groups.map((group) => (
+          <div key={group.heading} role="group" aria-label={group.heading}>
+            <p className="px-2 py-1.5 text-xs text-muted-foreground">{group.heading}</p>
+            {group.choices.map((choice) => (
+              <Button
+                key={choice.key}
+                type="button"
+                variant="ghost"
+                className="h-auto w-full justify-start px-2 py-2 text-left font-normal focus-visible:bg-muted focus-visible:ring-inset"
+                aria-pressed={selectedKey(value) === choice.key}
+                disabled={disabled || choice.blocked !== undefined}
+                onClick={() => {
+                  picked.current = true;
+                  onChange(choice);
+                  if (!inline) onOpenChange(false);
+                  onSearch("");
+                }}
+              >
+                <CheckIcon className={cn(selectedKey(value) !== choice.key && "invisible")} />
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="wrap-anywhere whitespace-normal font-mono" title={choice.slug}>
+                    {repositoryLabel(choice, label)}
+                    {choice.provider === "github" && group.heading !== "GitHub" && (
+                      <span className="ml-2 font-sans text-xs text-muted-foreground">GitHub</span>
+                    )}
+                  </span>
+                  {(choice.blocked ?? choice.description) &&
+                    choice.description !== repositoryLabel(choice, label) && (
+                      <span className="truncate text-[0.6875rem] text-muted-foreground">
+                        {choice.blocked ?? choice.description}
+                      </span>
+                    )}
+                </span>
+              </Button>
+            ))}
+          </div>
+        ))}
+        {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
+      </div>
+    </div>
+  );
+  if (inline) return contents;
   return (
     <Popover
       open={open}
@@ -227,86 +340,8 @@ export function RepoPicker({
           if (picked.current) event.preventDefault();
           picked.current = false;
         }}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          if (event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          const items = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>("input, button:enabled"),
-          );
-          const index = items.indexOf(event.target as HTMLElement);
-          items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-        }}
       >
-        <Input
-          type="search"
-          aria-label="Search repositories"
-          placeholder="Search repositories"
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
-          }}
-        />
-        {githubAccount && (
-          <div className="flex items-center gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
-            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />{" "}
-            <span className="truncate">GitHub · @{githubAccount}</span>
-          </div>
-        )}
-        <div className="max-h-72 overflow-y-auto">
-          {!groups.length && (
-            <div role="status" className="py-6 text-center text-xs">
-              {loading ? (
-                <LoaderIcon
-                  aria-label="Loading repositories"
-                  className="mx-auto size-4 animate-spin"
-                />
-              ) : search.trim() ? (
-                "No repository matches."
-              ) : (
-                "No repositories yet."
-              )}
-            </div>
-          )}
-          {groups.map((group) => (
-            <div key={group.heading} role="group" aria-label={group.heading}>
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">{group.heading}</p>
-              {group.choices.map((choice) => (
-                <Button
-                  key={choice.key}
-                  type="button"
-                  variant="ghost"
-                  className="h-auto w-full justify-start px-2 py-2 text-left font-normal focus-visible:bg-muted focus-visible:ring-inset"
-                  aria-pressed={selectedKey(value) === choice.key}
-                  disabled={choice.blocked !== undefined}
-                  onClick={() => {
-                    picked.current = true;
-                    onChange(choice);
-                    onOpenChange(false);
-                    onSearch("");
-                  }}
-                >
-                  <CheckIcon className={cn(selectedKey(value) !== choice.key && "invisible")} />
-                  <span className="grid min-w-0 gap-0.5">
-                    <span className="wrap-anywhere whitespace-normal font-mono" title={choice.slug}>
-                      {label(choice.slug)}
-                      {choice.provider === "github" && group.heading !== "GitHub" && (
-                        <span className="ml-2 font-sans text-xs text-muted-foreground">GitHub</span>
-                      )}
-                    </span>
-                    {(choice.blocked ?? choice.description) && (
-                      <span className="truncate text-[0.6875rem] text-muted-foreground">
-                        {choice.blocked ?? choice.description}
-                      </span>
-                    )}
-                  </span>
-                </Button>
-              ))}
-            </div>
-          ))}
-          {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
-        </div>
+        {contents}
       </PopoverContent>
     </Popover>
   );

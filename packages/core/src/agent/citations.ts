@@ -1,15 +1,20 @@
 import type { FileCitation } from "../api-contract";
 
+// A double slash cannot occur in a repository-relative path. Secondary
+// evidence always requires its explicit repository name, even for a unique basename.
+const qualified = (c: FileCitation) => (c.repository ? c.repository + "//" + c.path : c.path);
+
 /** Only attest to ranges actually returned at one revision. Match exact paths
  * before unique suffixes. Never bridge an unseen gap or guess from line numbers. */
 export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: string[] = []) {
   const citations: FileCitation[] = [];
-  const paths = [...new Set([...knownPaths, ...evidence.map((c) => c.path)])];
+  const paths = [...new Set([...knownPaths, ...evidence.map(qualified)])];
   const ranges = new Map<string, FileCitation[]>();
   for (const c of evidence) {
-    const list = ranges.get(c.path) ?? [];
+    const key = qualified(c);
+    const list = ranges.get(key) ?? [];
     list.push(c);
-    ranges.set(c.path, list);
+    ranges.set(key, list);
   }
   for (const list of ranges.values()) list.sort((a, b) => a.startLine - b.startLine);
   let referenced = false;
@@ -18,7 +23,7 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
   // Standalone numbers elsewhere are never treated as implicit citations.
   let extra = 64;
   text = text.replace(
-    /`([^`\s:]{1,480}):(\d+(?:-\d+)?(?:, *\d+(?:-\d+)?)+)`/gu,
+    /`([^`\s:]{1,738}):(\d+(?:-\d+)?(?:, *\d+(?:-\d+)?)+)`/gu,
     (all, path: string, lines: string) => {
       const split = lines.split(/, */);
       if (split.length > extra) return all;
@@ -35,7 +40,7 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
     const between = text.slice(lastReference, match.index);
     if (between.includes("\n")) explicit.clear();
     lastReference = match.index + match[0].length;
-    const before = text.slice(Math.max(0, match.index - 482), match.index);
+    const before = text.slice(Math.max(0, match.index - 740), match.index);
     const token = /(?:^|[\s(`[*>])(?:\.\/)?([^\s(`[*>]+)$/u.exec(before)?.[1];
     const inCode = /(?:^|[\s(])`([^`]+)$/u.exec(before)?.[1];
     if (inCode && inCode.includes(" ") && !ranges.has(inCode)) continue;
@@ -56,7 +61,7 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
       ? [...explicit]
       : exact
         ? [exact]
-        : paths.filter((p) => p === token || p.endsWith("/" + token));
+        : paths.filter((p) => p === token || (!p.includes("//") && p.endsWith("/" + token)));
     if (candidates.length !== 1) {
       explicit.clear();
       continue;
@@ -72,11 +77,11 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
       next = Math.max(next, range.endLine + 1);
     }
     if (next <= endLine) continue;
-    const merged = { path, sha, startLine, endLine };
+    const merged = { ...list[0]!, startLine, endLine };
     for (let i = citations.length - 1; i >= 0; i--) {
       const other = citations[i]!;
       if (
-        other.path === path &&
+        qualified(other) === path &&
         other.startLine <= merged.endLine &&
         other.endLine >= merged.startLine
       ) {
@@ -100,14 +105,19 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
   text = parts.join("") + text.slice(offset);
   if (!referenced) {
     for (const c of evidence) {
-      if (!c.path.endsWith("AGENTS.md") && !citations.some((other) => other.path === c.path))
+      if (
+        !c.path.endsWith("AGENTS.md") &&
+        !citations.some((other) => qualified(other) === qualified(c))
+      )
         citations.push(c);
       if (citations.length === 3) break;
     }
     if (citations.length)
       text +=
         "\n\nFiles inspected\n" +
-        citations.map((c) => "- `" + c.path + ":" + c.startLine + "-" + c.endLine + "`").join("\n");
+        citations
+          .map((c) => "- `" + qualified(c) + ":" + c.startLine + "-" + c.endLine + "`")
+          .join("\n");
   }
   return { text, citations };
 }

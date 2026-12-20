@@ -211,7 +211,14 @@ export function createReviews(
             : "Implement fixes for only the " +
               selected.threads.length +
               " selected GitLab discussions in this draft. Run focused tests and report what remains.";
-        await store.postMessage(input.taskId, prompt, input.requestId, { intent: "edit" }, binding);
+        await store.postMessage(
+          input.taskId,
+          prompt,
+          input.requestId,
+          { intent: "edit" },
+          undefined,
+          binding,
+        );
         return { taskId: input.taskId };
       }),
     fixEvidence: (user: string, fix: NonNullable<PipelineState["reviewFix"]>) =>

@@ -8,6 +8,8 @@ export interface SelectedRepo {
   ref?: { tla: string; repo: string } | undefined;
 }
 
+export const MAX_CONTEXT_REPOS = 4;
+
 export interface Draft {
   conversation?: boolean;
   intent?: ChatIntent;
@@ -17,15 +19,16 @@ export interface Draft {
   pinned?: boolean;
   text: string;
   repo: SelectedRepo | null;
+  contextRepos?: SelectedRepo[];
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", repo: null };
 
 /** An incomplete draft stays in the composer, even on repeated Enter presses. */
-export function prepareTask({ text, repo }: Draft) {
+export function prepareTask({ text, repo }: Draft, general = false) {
   const prompt = text.trim();
   if (!prompt) return { kind: "empty" } as const;
-  if (!repo) return { kind: "missing-repo" } as const;
+  if (!repo && !general) return { kind: "missing-repo" } as const;
   return { kind: "ready", prompt, repo } as const;
 }
 
@@ -51,16 +54,26 @@ export function readDraft(key: string): Draft {
     const raw = window.localStorage.getItem(key);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<Draft> | null;
-      if (typeof saved?.text === "string")
+      if (typeof saved?.text === "string") {
+        const repo = readRepo(saved.repo);
+        const contextRepos =
+          repo && Array.isArray(saved.contextRepos)
+            ? saved.contextRepos
+                .slice(0, MAX_CONTEXT_REPOS)
+                .map(readRepo)
+                .filter((r): r is SelectedRepo => !!r)
+            : [];
         return {
           text: saved.text,
           ...(chatIntentSchema.safeParse(saved.intent).success && { intent: saved.intent }),
           ...(typeof saved.conversation === "boolean" && { conversation: saved.conversation }),
-          repo: readRepo(saved.repo),
+          repo,
+          ...(contextRepos.length && { contextRepos }),
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),
           ...(EFFORTS.includes(saved.effort as Effort) && { effort: saved.effort }),
           ...(saved.pinned === true && { pinned: true }),
         };
+      }
     }
   } catch {
     // Storage can be disabled or contain an unreadable draft.
@@ -90,6 +103,14 @@ export function selectedRef(selection: SelectedRepo, catalog: CatalogResponse) {
         entry.slug.toLowerCase() === slug.toLowerCase(),
     );
     if (match) return { tla: tla.key, repo: match.name };
+    // GitLab expands short names when another selected project has the
+    // same basename. Follow only a unique exact path in the original TLA.
+    if (ref && selection.provider !== "github") {
+      const renamed = tla.repos.filter(
+        (entry) => entry.scmProvider !== "github" && entry.slug === slug,
+      );
+      if (renamed.length === 1) return { tla: tla.key, repo: renamed[0]!.name };
+    }
   }
   return null;
 }

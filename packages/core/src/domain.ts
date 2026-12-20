@@ -1,3 +1,5 @@
+import type { RepositoryRevision } from "./api-contract";
+
 /**
  * Domain model shared by every package. Nothing here knows about HTTP, Postgres,
  * GitLab, Vertex AI or Docker: those live behind the ports in ./ports.
@@ -87,7 +89,19 @@ export const AUTOMATION_KINDS = ["comment", "conflict", "security"] as const;
 export const TASK_SOURCES = ["manual", "automatic", "mcp"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
 export type FollowUpSource = Exclude<TaskSource, "mcp">;
+/** A read-only chat source, pinned independently of the working repository. */
+export interface ChatSource {
+  id: string;
+  tlaId: string;
+  tla: string;
+  repo: string;
+  slug: string;
+  revision: RepositoryRevision;
+}
+
 export interface TaskOptions {
+  contextRepos?: ChatSource[];
+  scopeVersion?: number;
   /** Absent on legacy, box-backed work. Set only by the conversation endpoint. */
   workflow?: "conversation";
   reviewOnly?: { project: number; iid: number };
@@ -127,6 +141,7 @@ export interface TaskOptions {
 
 export interface Task {
   id: string;
+  projectId?: string;
   requesterId: string;
   tlaId: string | null;
   repoId: string | null;

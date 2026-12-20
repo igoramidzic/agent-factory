@@ -5,7 +5,9 @@ Use the existing client from `@af/client/browser`. Check `(await client.catalog(
 ```ts
 type CreateConversationRequest = {
   requestId: string; // UUID, reuse only for retries of this request
-  repo: string;
+  repo?: string; // required unless catalog.chatWorkspace is true
+  contextRepos?: { tla: string; repo: string }[]; // up to four read-only sources
+  projectId?: string; // requester-owned folder
   tla?: string;
   baseBranch?: string; // branch or full commit SHA, defaults to the repository default
   prompt: string;
@@ -31,7 +33,25 @@ await client.sendMessage(chat.id, {
 
 Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messages`. Both return `TaskDetailDto`. Wait for the first answer before sending a separate follow-up. Concurrent unread messages can be grouped. The opening prompt lives on the task. Later prompts appear in `user.message` events.
 
-Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: ChatTurn }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
+### Projects and repository selection
+
+When `catalog.chatWorkspace` is true, omit `repo`, `tla`, `baseBranch` and `contextRepos` for a general Ask. No catalog entries are required. The API never infers a repository from message text. Legacy `POST /tasks` still requires a repository. The web picker uses saved entries when `chatGitLabDiscovery` is false.
+
+| Client method                                        | Route under `/v1`                     | Effect                                                                                                      |
+| ---------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `chatProjects()`                                     | GET `/chat-projects`                  | List the requester's projects as `{ projects: [{ id, name }] }`.                                            |
+| `saveChatProject({ name, id? })`                     | POST `/chat-projects`                 | Create or rename a folder. Names are trimmed, 1–80 characters and unique per owner ignoring case.           |
+| `deleteChatProject(id)`                              | DELETE `/chat-projects/:id`           | Unfile the chats and delete their folder.                                                                   |
+| `moveChat(id, { projectId })`                        | PUT `/conversations/:id/project`      | Assign a folder or pass null. Returns updated task detail.                                                  |
+| `setChatRepositories(id, { version, repositories })` | PUT `/conversations/:id/repositories` | Save one to five distinct catalog selections as ordered `{ tla, repo }` pairs. Returns updated task detail. |
+
+Use `detail.chat.repositories` for the ordered selection with slugs. Send the latest `detail.chat.scopeVersion` as `version` when changing repositories and as `scopeVersion` on messages. Version zero is implicit for unchanged chats. A stale update returns 409. Reload and confirm the selection before sending a new request. Reuse the original version and request ID to retry a submitted turn.
+
+Attaching the first repository requires an idle conversation and pins its commit. Additional sources retain their selected commits until removed. Only the first repository can receive changes, including fixes initiated in Reviews. A scope change clears the current plan approval target (`detail.chat.planId`). Older clients and servers without the capability use the single-repository flow.
+
+### Turns
+
+Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: ChatTurn, scopeVersion?: number }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
 
 ## Events
 
@@ -46,6 +66,7 @@ type RepositoryRevision = {
   sha: string;
 };
 type FileCitation = {
+  repository?: string; // secondary source, e.g. DEV/lib
   draftRevision?: string;
   path: string;
   startLine: number;
@@ -111,7 +132,7 @@ type ConversationPayloads = {
 - `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
 - Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. Old completions can omit all three optional fields. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
-- Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. The final summary normalizes supported abbreviations. A verified range must be covered without gaps by inspected lines at that SHA. Overlapping citations can share one structured entry. Unsupported references may remain in prose. A verified location does not validate the claim. Treat every string as untrusted. Repository tool activity omits raw output, search terms and credentials. Private execution events carry bounded terminal text.
+- Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Additional sources use `DEV/lib//src/auth.ts:12` and their own SHA. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. The final summary normalizes supported abbreviations. A verified range must be covered without gaps by inspected lines at that SHA. Overlapping citations can share one structured entry. Unsupported references may remain in prose. A verified location does not validate the claim. Treat every string as untrusted. Repository tool activity omits raw output, search terms and credentials. Private execution events carry bounded terminal text.
 - Timing values are milliseconds from the start of the service attempt to the first streamed model output (including tool calls), first successful tree or file read, and first nonblank text in the final answer step. Null means unobserved. Queue and network delivery time are separate.
 
 ### Reading completion timings

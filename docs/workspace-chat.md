@@ -1,6 +1,16 @@
 # Coding in chat
 
-Choose a repository, then ask about the code, propose a plan or start editing. The same URL holds the requests, activity, answers, draft and publication history. Running chats keep working while you switch projects. The sidebar shows which chats need an answer. Returning to an earlier passage restores your scroll position in the current tab.
+Open **New chat** and send a question. You can choose a project and repositories below the message box, or leave both empty. The same URL holds the requests, activity, answers, draft and publication history. Running chats keep working while you switch projects. The sidebar shows which chats need an answer. Returning to an earlier passage restores your scroll position in the current tab.
+
+## Projects and repositories
+
+Use **New project** in the sidebar to create a personal folder. Start a chat with the plus button beside the project or select **Project** below the composer. Use the folder action on a chat to move it. Renaming or deleting a project preserves its chats. Unfiled chats appear under their working repository or **No repository**. Projects never grant access or automatically attach code.
+
+With no repository, Ask uses your messages and any supplied excerpt or supported screenshot. It has no repository tools, command runner or publication access. For a code question, choose **Add repositories**. You can do this in a new chat or after a turn finishes, on the same URL.
+
+The first selection is the working repository. It controls the draft, structured plans, checks and publication. Add up to four read-only repositories to compare implementations. Select the repository count to review the list. Saving the first working repository fixes that choice for this chat. Start a new chat to change the working repository. You can add or remove read-only sources between turns. A change invalidates the previous plan for approval. Previous messages and citations stay in the history.
+
+A source reference such as `DEV/lib//src/index.ts:4` identifies the additional repository and inspected line. Expand **Sources** for the commit. Removing a source stops new reads from it. If access to a selected source expires, remove it or restore access before trying again.
 
 ## Sending a message
 
@@ -29,8 +39,8 @@ Unsent text and mode stay in a browser draft scoped to the user and chat. Attach
 
 ## Compatibility
 
-Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. No schema migration is needed for chat turn state. The catalog advertises `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply [0028](../packages/db/migrations/0028_chat_projects.sql) for projects. The catalog advertises `chatWorkspace` for optional repository selection and projects, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
 The web composer uses chat whenever available. On older servers without chat, the composer warns that repository settings may allow automatic publication. An unsent chat prompt stays blocked if chat support disappears. Existing task integrations retain their API behavior.
 
-[PostgreSQL test](../apps/api/test/chat-turn.test.ts) · [Repository and plan tests](../packages/core/test/repository.test.ts) · [Chat controls](../apps/web/test/chat-turn.test.tsx) · [Navigation](../apps/web/test/workspace.test.tsx) · [Scroll restoration](../apps/web/test/follow-latest.test.tsx)
+[Project and repository test](../apps/api/test/chat-workspace.test.ts) · [PostgreSQL test](../apps/api/test/chat-turn.test.ts) · [Repository and plan tests](../packages/core/test/repository.test.ts) · [Chat controls](../apps/web/test/chat-turn.test.tsx) · [Navigation](../apps/web/test/workspace.test.tsx) · [Scroll restoration](../apps/web/test/follow-latest.test.tsx)

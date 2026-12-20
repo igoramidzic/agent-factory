@@ -1,4 +1,4 @@
-import type { TaskDto } from "@af/core/api-contract";
+import type { ChatProject, TaskDto } from "@af/core/api-contract";
 import {
   GitPullRequestIcon,
   BanIcon,
@@ -7,6 +7,7 @@ import {
   CircleHelpIcon,
   Clock3Icon,
   FolderGit2Icon,
+  FolderIcon,
   LoaderCircleIcon,
   OctagonXIcon,
   PanelLeftCloseIcon,
@@ -19,6 +20,8 @@ import {
 } from "lucide-react";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Link, useMatch, useSearchParams } from "react-router";
+import { MoveChat, NewProject, ProjectActions } from "@/components/chat-projects";
+import { useChatProjects } from "@/hooks/use-chat-projects";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
@@ -85,18 +88,20 @@ function ChatGlyph({ state }: { state: ChatState }) {
 
 function ChatRow({
   task,
+  projects,
   state,
   open,
   now,
 }: {
   task: TaskDto;
+  projects: ChatProject[];
   state: ChatState;
   open: boolean;
   now: number;
 }) {
   const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
   return (
-    <li>
+    <li className="flex min-w-0 items-center">
       <Link
         to={`/tasks/${task.id}`}
         title={task.title}
@@ -120,11 +125,15 @@ function ChatRow({
           {shortAge(lastActivity(task), now)}
         </span>
       </Link>
+      {projects.length > 0 && task.mine && task.workflow === "conversation" && !task.reviewOnly && (
+        <MoveChat task={task} projects={projects} />
+      )}
     </li>
   );
 }
 
-function RepositoryChats({
+function GroupChats({
+  projects,
   group,
   folded,
   onFold,
@@ -133,6 +142,7 @@ function RepositoryChats({
   now,
 }: {
   group: ChatGroup;
+  projects: ChatProject[];
   folded: boolean;
   onFold: () => void;
   states: ReadonlyMap<string, ChatState>;
@@ -146,30 +156,41 @@ function RepositoryChats({
     all || group.tasks.length <= LISTED + 1 ? group.tasks : group.tasks.slice(0, LISTED);
   // A folded repository still says that something in it wants the person.
   const waiting = group.tasks.filter((task) => states.get(task.id) === "needs-you").length;
-  const name = group.key === NO_REPOSITORY ? "No repository" : label;
+  const name = group.project?.name ?? (group.key === NO_REPOSITORY ? "No repository" : label);
+  const Icon = group.project ? FolderIcon : FolderGit2Icon;
   return (
-    <li>
-      <button
-        type="button"
-        aria-expanded={!folded}
-        title={group.key || undefined}
-        className={cn(ITEM, "h-7 gap-1.5 text-[0.75rem] font-medium text-muted-foreground")}
-        onClick={onFold}
-      >
-        <ChevronRightIcon
-          aria-hidden="true"
-          className={cn("size-3 shrink-0 motion-safe:transition-transform", !folded && "rotate-90")}
-        />
-        <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        {folded && <NeedsYouCount count={waiting} />}
-      </button>
+    <li className="min-w-0">
+      <div className="flex min-w-0 items-center text-muted-foreground">
+        <button
+          type="button"
+          aria-expanded={!folded}
+          title={group.project?.name ?? (group.key || undefined)}
+          className={cn(ITEM, "h-7 gap-1.5 text-[0.75rem] font-medium text-muted-foreground")}
+          onClick={onFold}
+        >
+          <ChevronRightIcon
+            aria-hidden="true"
+            className={cn(
+              "size-3 shrink-0 motion-safe:transition-transform",
+              !folded && "rotate-90",
+            )}
+          />
+          <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{name}</span>
+          {folded && <NeedsYouCount count={waiting} />}
+        </button>
+        {group.project && <ProjectActions project={group.project} />}
+      </div>
       {!folded && (
-        <ul>
+        <ul aria-label={name} className={group.project ? "ml-3 border-l pl-1" : undefined}>
+          {!group.tasks.length && group.project && (
+            <li className="px-2 py-1 text-xs text-muted-foreground">No chats in this project</li>
+          )}
           {listed.map((task) => (
             <ChatRow
               key={task.id}
               task={task}
+              projects={projects}
               state={states.get(task.id) ?? "done"}
               open={task.id === openId}
               now={now}
@@ -192,7 +213,8 @@ function RepositoryChats({
   );
 }
 
-/** The person's chats, grouped by the repository each works in. */
+/** The person's projects and remaining chats by repository. */
+const NO_PROJECTS: ChatProject[] = [];
 function ChatList({
   folded,
   onFold,
@@ -205,6 +227,8 @@ function ChatList({
   const { user } = useSession();
   const now = useNow(30_000);
   const query = useAllTasks("mine");
+  const { available, projects: projectQuery } = useChatProjects(!practice);
+  const projects = available && projectQuery.data ? projectQuery.data.projects : NO_PROJECTS;
   const openId = useMatch("/tasks/:id")?.params.id;
   const groups = useMemo(
     () =>
@@ -212,8 +236,9 @@ function ChatList({
         practice ??
           query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ??
           [],
+        projects,
       ),
-    [practice, query.data],
+    [practice, query.data, projects],
   );
   // Read again when another chat is opened: the one left behind has been looked at.
   const seen = useMemo(() => readSeenResults(user.id), [user.id, openId]);
@@ -228,37 +253,63 @@ function ChatList({
   const { fetchNextPage } = query;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
 
+  const list = (groups: ChatGroup[]) => (
+    <ul className="grid min-w-0 grid-cols-1 gap-2">
+      {groups.map((group) => (
+        <GroupChats
+          key={group.key}
+          group={group}
+          projects={projects}
+          folded={folded.includes(group.key)}
+          onFold={() => onFold(group.key)}
+          states={states}
+          openId={openId}
+          now={now}
+        />
+      ))}
+    </ul>
+  );
+  const heading =
+    "flex h-8 items-center gap-2 px-2 text-[0.6875rem] font-medium tracking-wider text-muted-foreground uppercase";
+
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
     <nav aria-label="Chats" inert={!!practice?.length} className="flex min-h-0 flex-1 flex-col">
-      <h2 className="flex h-8 shrink-0 items-center gap-2 px-4 text-[0.6875rem] font-medium tracking-wider text-muted-foreground uppercase">
-        Chats
-        <NeedsYouCount count={needsYou} />
-      </h2>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
-        {groups.length > 0 ? (
-          <ul className="grid gap-2">
-            {groups.map((group) => (
-              <RepositoryChats
-                key={group.key}
-                group={group}
-                folded={folded.includes(group.key)}
-                onFold={() => onFold(group.key)}
-                states={states}
-                openId={openId}
-                now={now}
-              />
-            ))}
-          </ul>
-        ) : (
-          !practice &&
-          !query.isPending &&
-          !query.error && (
-            <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
-              No chats yet. Your first one will show up here.
-            </p>
-          )
+        {available && (
+          <section className="mb-2">
+            <div className="flex items-center justify-between text-muted-foreground">
+              <h2 className={heading}>Projects</h2>
+              <NewProject />
+            </div>
+            {projectQuery.isPending && (
+              <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+                Loading projects…
+              </p>
+            )}
+            {projectQuery.error && (
+              <Button variant="ghost" size="sm" onClick={() => void projectQuery.refetch()}>
+                Retry projects
+              </Button>
+            )}
+            {projects.length > 0 && list(groups.slice(0, projects.length))}
+          </section>
         )}
+        <h2 className={heading}>
+          Chats
+          <NeedsYouCount count={needsYou} />
+        </h2>
+        {groups.length > projects.length
+          ? list(groups.slice(projects.length))
+          : !practice &&
+            !query.isPending &&
+            !query.error && (
+              <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
+                {groups.some((group) => group.tasks.length)
+                  ? "All chats are in projects."
+                  : "No chats yet. Your first one will show up here."}
+              </p>
+            )}
         {!practice && !query.error && (
           <LoadMore more={query.hasNextPage} loading={query.isFetchingNextPage} onLoad={loadMore} />
         )}

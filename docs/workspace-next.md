@@ -1,6 +1,6 @@
 # Web workspace handoff
 
-**PR 7 delivered locally.** The expanded [workspace v1](#workspace-v1) implementation is on local `main`. The local app serves one chat composer. [Hosted rollout and verification](workspace-v1.md#8-roll-out-and-verify) remain pending. No following assignment has been selected.
+**Workspace v1 is on upstream `main`.** The [follow-up](#chat-projects-and-optional-repositories) adds general chat, multiple repositories and sidebar projects. [Hosted rollout and verification](workspace-v1.md#8-roll-out-and-verify) remain pending. No following assignment has been selected.
 
 | What you want                                                     | What to ask Codex                                                                       |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ A developer should be able to ask a question, discuss a plan, edit, test, inspec
 | Keep working across sessions        | [Changes](workspace-api.md#inspect-changes) restores the saved draft, check history and any interrupted attempt. [Offline setup](workspace-v1.md#dependency-setup-and-sandbox-internet-access) distinguishes preparation failures from test failures. |
 | Publish deliberately                | [Verify and confirm](workspace-api.md#publish-a-private-draft) before a push or MR creation. Reconcile interrupted writes.                                                                                                                            |
 | Follow a change through review      | [Reviews](workspace-api.md#private-gitlab-reviews) shows the current GitLab diff, readiness, [discussions](workspace-discussions.md) and [CI](workspace-ci.md). Fix selected feedback in the linked chat.                                             |
-| Start without choosing a repository | [Deferred](workspace-v1.md#start-a-chat-without-a-repository). A repository is still required. Keep the empty-catalog exit test with that proposal.                                                                                                   |
+| Start without choosing a repository | [General chat](workspace-v1.md#start-a-chat-without-a-repository) works with an empty catalog. Organize chats in projects and attach repositories when needed.                                                                                        |
 
 Keep one requester, task ID, URL, transcript and ordered event stream. PostgreSQL owns durable state. The API runs Pi and authorized reads. Isolated, replaceable boxes run project code. A chat message cannot authorize a public action. Preserve existing CLI, MCP and automation clients.
 
@@ -76,7 +76,15 @@ The expanded scope included the optional [approved mirror](runners.md#optional-a
 
 **Verification.** Node 24 passed `pnpm check`, `pnpm build` and `pnpm test:coverage`. Each full run passed 1,308 tests across 131 files with no skipped tests. The [integration suites](testing.md#run-the-integrations) used disposable PostgreSQL, process tests, local Git, real Podman, the prepared pnpm image and an approved bundle fixture. V8 reported 93.32% line coverage, 85.15% branch coverage and 95.63% of changed executable lines (941 of 984 LCOV lines against `4cf1d18`). Vite warned about the main bundle size. The local app was refreshed with the additive migration. A browser check confirmed one composer with Ask, Plan and Edit, with GitLab still disabled in the local profile.
 
-**Rollout.** Apply [0027](../packages/db/migrations/0027_discussion_actions.sql), drain incompatible workers and upgrade all readers before enabling actions. [Feature switches](cloud-run.md#optional-review-actions) default off. No hosted rollout, live GitLab write, production mirror request or upstream push was made. [Hydrogen 45](hydrogen/45-personal-gitlab-actions.md) asks about company-only routing and distinct write and trace permissions. The new code is available for comparison only after it reaches upstream `main`.
+**Rollout.** Apply [0027](../packages/db/migrations/0027_discussion_actions.sql), drain incompatible workers and upgrade all readers before enabling actions. [Feature switches](cloud-run.md#optional-review-actions) default off. The v1 commits reached upstream `main` through `a473236`. No hosted rollout, live GitLab write or production mirror request was made. [Hydrogen 45](hydrogen/45-personal-gitlab-actions.md) asks about company-only routing and distinct write and trace permissions. The v1 changes are available for comparison.
+
+### Chat projects and optional repositories
+
+The user prioritized general chat and project folders ahead of the deferred backlog. New chats can start with an empty catalog. A user can attach one working repository and up to four read-only sources without losing the original history. The first repository remains the only edit and publication target. [Chat controls](workspace-chat.md#projects-and-repositories) and [API contract](workspace-api.md#projects-and-repository-selection) describe the selection and version checks.
+
+Verification against `a473236` used Node 24, PostgreSQL, local Git, process tests and real Podman with offline pnpm fixtures. The coverage run passed all 1,331 tests across 134 files. V8 measured 93.37% line coverage, 85.44% branch coverage and 96.79% of changed executable lines (453 of 468). The build passed with the existing bundle size warning. At 320 and 1440 pixels, the bundled app with a scripted model handled empty, single and multiple selections, attaching repositories to an existing chat, and project creation, moves, renames and deletion. The local app also loaded the new controls after migration.
+
+Apply [migration 0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade conversation readers together. The new controls use the catalog capability. Older clients still submit repository-backed work. See the [test record](workspace-v1.md#start-a-chat-without-a-repository). Hosted rollout and live provider checks remain pending.
 
 ## How to keep this current
 
@@ -103,4 +111,4 @@ Use this compact format for each new entry in the delivery record. Include the r
 
 ## Next PR
 
-**PR 7 delivered locally.** See the [offline check results](workspace-v1.md#dependency-setup-and-sandbox-internet-access) and [v1 delivery record](#workspace-v1). The scope was expanded to complete v1 implementation in this checkout. [Target rollout](workspace-v1.md#8-roll-out-and-verify) remains unverified. No following PR has been selected.
+**PR 7 delivered.** The additional [chat and project work](#chat-projects-and-optional-repositories) follows v1. See the [offline check results](workspace-v1.md#dependency-setup-and-sandbox-internet-access) and [v1 delivery record](#workspace-v1). The scope was expanded to complete v1 implementation in this checkout. [Target rollout](workspace-v1.md#8-roll-out-and-verify) remains unverified. No following PR has been selected.

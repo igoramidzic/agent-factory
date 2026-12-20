@@ -544,15 +544,21 @@ function Item({
               summary={
                 <>
                   Sources ·{" "}
-                  {item.citations.some((c) => c.draftRevision)
-                    ? "Draft"
-                    : item.citations[0]?.sha.slice(0, 8)}
+                  {item.citations.some((c) => c.repository)
+                    ? item.citations.length + " references"
+                    : item.citations.some((c) => c.draftRevision)
+                      ? "Draft"
+                      : item.citations[0]?.sha.slice(0, 8)}
                 </>
               }
             >
               <ul className="font-mono text-xs">
                 {item.citations.map((c) => (
-                  <li key={c.path + ":" + c.startLine}>
+                  <li
+                    className="break-all"
+                    key={JSON.stringify([c.repository, c.sha, c.path, c.startLine, c.endLine])}
+                  >
+                    {c.repository && c.repository + " · "}
                     {c.draftRevision
                       ? "Draft " + c.draftRevision.slice(0, 8) + " · "
                       : c.sha.slice(0, 8) + " · "}

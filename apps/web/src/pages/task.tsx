@@ -3,6 +3,7 @@ import {
   type ChatAttachment,
   type ChatTurn,
 } from "@af/core/api-contract";
+import { ChatRepositories } from "@/components/chat-repositories";
 import { ChatTurnControls } from "@/components/chat-turn";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -120,7 +121,8 @@ function TaskDetail({ id }: { id: string }) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const chat = task.data?.chat;
   const mode = draft.intent ?? chat?.intent ?? "ask";
-  const intent = mode === "edit" && !chat?.execute ? "ask" : mode;
+  const general = chat?.repositories?.length === 0;
+  const intent = general || (mode === "edit" && !chat?.execute) ? "ask" : mode;
   const live = task.data ? isActive(task.data) : false;
 
   useWorkspaceExtension(task.data);
@@ -143,11 +145,13 @@ function TaskDetail({ id }: { id: string }) {
                 ? { intent: chat.intent }
                 : undefined
               : { intent, attachment };
-      const key = JSON.stringify([text, turn]);
+      const scopeVersion = chat?.scopeVersion;
+      const key = JSON.stringify([text, turn, scopeVersion]);
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
       return client.sendMessage(id, {
         text,
         ...(turn && { turn }),
+        ...(scopeVersion && { scopeVersion }),
         requestId: retry.current.requestId,
       });
     },
@@ -285,12 +289,13 @@ function TaskDetail({ id }: { id: string }) {
   const cancelled = data.status === "cancelled";
   const text = message.trim();
   const canSend = !cancelling && !waiting && !send.isPending && (!!text || cancelled);
-  const plan =
+  const proposal =
     chat && data.status === "completed" && mine
       ? implementationPlanSchema.safeParse(
           feed.events.findLast((e) => e.type === "task.completed")?.payload.implementationPlan,
         ).data
       : undefined;
+  const plan = chat?.repositories && chat.planId !== proposal?.id ? undefined : proposal;
   let placeholder =
     chat && live
       ? "Steer this turn…"
@@ -505,10 +510,18 @@ function TaskDetail({ id }: { id: string }) {
               >
                 {chat && (
                   <>
-                    {chat.ref && (
-                      <p className="truncate px-2 pt-2 text-xs text-muted-foreground">
-                        Branch · {chat.ref}
-                      </p>
+                    {(chat.ref || chat.repositories) && (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 px-2 pt-2 text-xs text-muted-foreground">
+                        {chat.repositories && chat.scopeVersion !== undefined && (
+                          <ChatRepositories
+                            id={id}
+                            repositories={chat.repositories}
+                            version={chat.scopeVersion}
+                            disabled={live || locked || send.isPending}
+                          />
+                        )}
+                        {chat.ref && <span className="truncate">Branch · {chat.ref}</span>}
+                      </div>
                     )}
                     {live ? (
                       <p className="px-2 pt-2 text-xs text-muted-foreground">
@@ -523,6 +536,7 @@ function TaskDetail({ id }: { id: string }) {
                       </p>
                     ) : (
                       <ChatTurnControls
+                        general={general}
                         value={intent}
                         onChange={draft.setIntent}
                         execute={chat.execute}

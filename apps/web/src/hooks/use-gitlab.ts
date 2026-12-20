@@ -7,10 +7,10 @@ export const gitlabUnavailable = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;
 
 /** The factory's GitLab connection, and the projects its token can reach that match `search`. */
-export function useGitLab(search = "") {
+export function useGitLab(search = "", enabled = true) {
   const { client, gitlabAvailable } = useSession();
   return useQuery({
-    enabled: gitlabAvailable !== false,
+    enabled: enabled && gitlabAvailable !== false,
     queryKey: ["gitlab", search],
     queryFn: () => client.gitlabStatus(search ? { search } : {}),
     retry: false,

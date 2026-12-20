@@ -1,7 +1,14 @@
-import type { AutomationChange, AutomationKind, ChatTurn } from "../api-contract";
+import type {
+  AutomationChange,
+  AutomationKind,
+  ChatTurn,
+  ChatProject,
+  RepositoryRevision,
+} from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type {
   AgentRole,
+  ChatSource,
   Effort,
   InputAnswer,
   InputKind,
@@ -114,7 +121,8 @@ export interface NewTask {
   maxActiveTasks?: number;
   /** Seed the checkpoint before the task becomes claimable. */
   state?: PipelineState;
-  /** Absent for legacy tasks created before repository selection was required. */
+  projectId?: string;
+  /** Absent for general chats and legacy tasks without repository selection. */
   repo?: Repo;
   requesterId: string;
   prompt: string;
@@ -253,6 +261,18 @@ export class StoreError extends Error {
 }
 
 export interface TaskStore extends PipelineStore {
+  chatProjects(user: string): Promise<ChatProject[]>;
+  saveChatProject(user: string, project: { id?: string; name: string }): Promise<ChatProject>;
+  deleteChatProject(user: string, id: string): Promise<void>;
+  moveChat(user: string, id: string, projectId: string | null): Promise<Task>;
+  setChatRepositories(
+    user: string,
+    id: string,
+    version: number,
+    primary: Repo,
+    contextRepos: ChatSource[],
+    revision?: RepositoryRevision,
+  ): Promise<Task>;
   /** Inserts the task as `queued` in phase `resolve` and appends `task.created`. */
   createTask(input: NewTask): Promise<Task & { replayed?: boolean }>;
   /** Replace the provisional name while the first turn is queued or running. */
@@ -281,7 +301,13 @@ export interface TaskStore extends PipelineStore {
    * Throws StoreError("conflict") while the task waits for an answer or is being
    * cancelled.
    */
-  postMessage(taskId: string, text: string, requestId?: string, turn?: ChatTurn): Promise<Task>;
+  postMessage(
+    taskId: string,
+    text: string,
+    requestId?: string,
+    turn?: ChatTurn,
+    scopeVersion?: number,
+  ): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`

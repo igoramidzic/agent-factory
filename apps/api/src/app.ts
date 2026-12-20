@@ -30,6 +30,13 @@ import {
   TASK_STATUSES,
   createTaskRequestSchema,
   createConversationSchema,
+  saveChatProjectSchema,
+  moveChatSchema,
+  setChatRepositoriesSchema,
+  type CreateConversationRequest,
+  type ChatSource,
+  repositoryRevisionSchema,
+  TERMINAL_STATUSES,
   publicationActionSchema,
   draftActionSchema,
   type DraftAction,
@@ -311,12 +318,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     : [];
   function checkTurn(turn: ChatTurn | undefined, model: string | undefined, repo: Repo | null) {
     if (!turn) return;
-    if (!repo || !enabledRepo(repo))
+    if (!repo && (turn.intent !== "ask" || turn.attachment?.kind === "source"))
+      throw new HttpError(400, "invalid_request", "Select a repository for this action.");
+    if (repo && !enabledRepo(repo))
       throw new HttpError(403, "forbidden", "Repository access is unavailable.");
     if (
       turn.intent === "edit" &&
       (!options.executionEnabled ||
-        (turn.approvedPlanId && (!options.editingEnabled || repo.readOnly)))
+        (turn.approvedPlanId && (!options.editingEnabled || repo?.readOnly)))
     )
       throw new HttpError(
         409,
@@ -460,7 +469,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         chat: {
           intent: state.intent,
           ref: state.baseBranch ?? task.options.baseBranch,
-          execute: !!options.executionEnabled,
+          planId: state.implementationPlan?.id,
+          scopeVersion: task.options.scopeVersion ?? 0,
+          repositories:
+            info.repo && info.tla
+              ? [
+                  { tla: info.tla, repo: info.repo.name, slug: info.repo.slug },
+                  ...(task.options.contextRepos ?? []).map(({ tla, repo, slug }) => ({
+                    tla,
+                    repo,
+                    slug,
+                  })),
+                ]
+              : [],
+          execute: !!info.repo && !!options.executionEnabled,
           edit: !!(
             options.executionEnabled &&
             options.editingEnabled &&
@@ -511,6 +533,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(options.conversationsEnabled && {
         conversationsAvailable: true,
         chatModes: true,
+        chatWorkspace: true,
+        chatGitLabDiscovery: !!taskGitLab,
         imageModels,
       }),
       ...(options.conversationsEnabled &&
@@ -550,15 +574,94 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     };
   }
 
+  type Submission = Omit<CreateTaskRequest, "repo"> &
+    Pick<CreateConversationRequest, "repo" | "turn" | "contextRepos" | "projectId">;
+  type Selection = NonNullable<Submission["contextRepos"]>[number];
+
+  function selectedRepository(catalog: Repo[], ref: Selection) {
+    const repo = catalog.find((r) => r.tlaKey === ref.tla && r.name === ref.repo);
+    if (!repo)
+      throw new HttpError(403, "forbidden", "Choose an accessible repository from your catalog.");
+    return repo;
+  }
+
+  async function pin(user: string, repo: Repo) {
+    if (!options.privateRepositories)
+      throw new HttpError(409, "conflict", "Repository access is unavailable.");
+    try {
+      const access = options.privateRepositories(
+        {
+          requesterId: user,
+          tlaId: repo.tlaId,
+          repoId: repo.id,
+          state: initialState(),
+          options: { workflow: "conversation" },
+        },
+        AbortSignal.timeout(15000),
+      );
+      const revision = repositoryRevisionSchema.parse((await access.open()).revision);
+      await access.authorize();
+      if (revision.provider === repo.scmProvider) return revision;
+    } catch {
+      // Provider errors can include private URLs and tokens.
+    }
+    throw new HttpError(
+      409,
+      "conflict",
+      "Could not open the selected repository. Check access and retry.",
+    );
+  }
+
+  async function sources(
+    user: string,
+    primary: Repo,
+    refs: Selection[],
+    catalog: Repo[],
+    existing: ChatSource[] = [],
+  ): Promise<ChatSource[]> {
+    const repos = refs.map((ref) => selectedRepository(catalog, ref));
+    const seen = new Set([primary.id]);
+    for (const repo of repos) {
+      if (seen.has(repo.id))
+        throw new HttpError(400, "invalid_request", "Choose each repository only once.");
+      seen.add(repo.id);
+    }
+    return Promise.all(
+      repos.map(async (repo) => {
+        const { id, tlaId, tlaKey: tla, name, slug } = repo;
+        const previous = existing.find(
+          (r) =>
+            r.id === id &&
+            r.tlaId === tlaId &&
+            r.slug === slug &&
+            r.revision.provider === repo.scmProvider,
+        );
+        const revision = previous?.revision ?? (await pin(user, repo));
+        return { id, tlaId, tla, repo: name, slug, revision };
+      }),
+    );
+  }
+
   async function submit(principal: Principal, input: unknown, conversation = false) {
     // Never strip a chat mode and accidentally queue work that can publish.
-    if (!conversation && input && typeof input === "object" && "turn" in input)
+    if (
+      !conversation &&
+      input &&
+      typeof input === "object" &&
+      ("turn" in input || "contextRepos" in input || "projectId" in input)
+    )
       throw new HttpError(400, "invalid_request", "Send chat turns to the conversations endpoint.");
-    const body: CreateTaskRequest & { turn?: ChatTurn } = conversation
+    const body: Submission = conversation
       ? parse(createConversationSchema, input)
       : parse(createTaskRequestSchema, input);
     if (body.model && !options.taskModels?.available.includes(body.model)) {
       throw new HttpError(400, "invalid_request", "Choose an available task model.");
+    }
+    if (!body.repo) {
+      if (!conversation) throw new HttpError(400, "invalid_request", "Choose a repository.");
+      body.turn ??= { intent: "ask" };
+      checkTurn(body.turn, body.model ?? options.taskModels?.default, null);
+      return queueTask(principal, body, undefined, undefined, true);
     }
     let repo;
     if (/^gitlab:/i.test(body.repo)) {
@@ -598,18 +701,28 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   async function queueTask(
     principal: Principal,
-    body: CreateTaskRequest & { turn?: ChatTurn },
-    repo: Repo,
+    body: Submission,
+    repo: Repo | undefined,
     jira?: { comment: string; key: string },
     conversation = false,
   ) {
-    if (!enabledRepo(repo))
+    if (repo && !enabledRepo(repo))
       throw new HttpError(403, "provider_disabled", "Repository provider is disabled.");
+    const contextRepos =
+      repo && body.contextRepos?.length
+        ? await sources(
+            principal.userId,
+            repo,
+            body.contextRepos,
+            (await store.listReposForUser(principal.userId)).filter(enabledRepo),
+          )
+        : undefined;
     const ticket = findTicket([body.prompt], options.ticketPattern);
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
+      projectId: body.projectId,
       requestId: body.requestId,
       maxActiveTasks: principal.isAdmin ? undefined : options.maxActiveTasks,
       repo,
@@ -619,6 +732,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       state: { ...initialState(), ticket, hasOpeningTitle: true, ...body.turn },
       options: {
         ...(conversation && { workflow: "conversation" }),
+        ...(contextRepos && { contextRepos }),
         ...(jira && { jiraIssue: jira.key }),
         ...(body.model && { model: body.model }),
         ...(body.effort && { effort: body.effort }),
@@ -628,7 +742,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...(body.pr !== undefined && { pullRequest: body.pr }),
       },
     });
-    if (!conversation && options.titleModel && !task.replayed) {
+    if (repo && !conversation && options.titleModel && !task.replayed) {
       const pending = nameTask(task, repo.tlaId, ticket)
         .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
         .finally(() => naming.delete(pending));
@@ -958,11 +1072,65 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return detail(task, request);
       });
 
-      if (options.conversationsEnabled)
+      if (options.conversationsEnabled) {
+        api.get("/chat-projects", async (request) => ({
+          projects: await store.chatProjects(principalOf(request).userId),
+        }));
+        api.post("/chat-projects", async (request) =>
+          store.saveChatProject(
+            principalOf(request).userId,
+            parse(saveChatProjectSchema, request.body),
+          ),
+        );
+        api.delete("/chat-projects/:id", async (request) => {
+          await store.deleteChatProject(
+            principalOf(request).userId,
+            parse(idParams, request.params).id,
+          );
+          return { ok: true };
+        });
+        api.put("/conversations/:id/project", async (request) => {
+          const task = await ownTask(request);
+          const { projectId } = parse(moveChatSchema, request.body);
+          return detail(await store.moveChat(task.requesterId, task.id, projectId), request);
+        });
+        api.put("/conversations/:id/repositories", async (request) => {
+          const task = await ownTask(request);
+          if (task.options.workflow !== "conversation" || task.options.reviewOnly)
+            throw new HttpError(404, "not_found", "No such chat.");
+          const { version, repositories } = parse(setChatRepositoriesSchema, request.body);
+          if (
+            !TERMINAL_STATUSES.includes(task.status) ||
+            (task.options.scopeVersion ?? 0) !== version
+          )
+            throw new HttpError(
+              409,
+              "conflict",
+              "Wait for the chat to finish and review the latest repositories.",
+            );
+          const user = task.requesterId;
+          const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
+          const primary = selectedRepository(catalog, repositories[0]!);
+          if (task.repoId && task.repoId !== primary.id)
+            throw new HttpError(409, "conflict", "The working repository cannot change.");
+          const context = await sources(
+            user,
+            primary,
+            repositories.slice(1),
+            catalog,
+            task.options.contextRepos,
+          );
+          const revision = task.repoId ? undefined : await pin(user, primary);
+          return detail(
+            await store.setChatRepositories(user, task.id, version, primary, context, revision),
+            request,
+          );
+        });
         api.post("/conversations", async (request, reply) => {
           const { task, created } = await submit(principalOf(request), request.body, true);
           return reply.status(created ? 201 : 200).send(task);
         });
+      }
 
       api.post("/tasks", async (request, reply) => {
         const { task, created } = await submit(principalOf(request), request.body);
@@ -1185,17 +1353,17 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         // The store checks again under a lock, against the task as it is then.
         if (body.turn) {
-          if (task.options.workflow !== "conversation" || !task.repoId || !body.requestId)
+          if (task.options.workflow !== "conversation" || !body.requestId)
             throw new HttpError(400, "invalid_request", "Choose a chat and include a request ID.");
-          checkTurn(
-            body.turn,
-            task.options.model,
-            (await store.listReposForUser(task.requesterId)).find((r) => r.id === task.repoId) ??
-              null,
-          );
+          const repo = task.repoId
+            ? (await store.listReposForUser(task.requesterId)).find((r) => r.id === task.repoId)
+            : null;
+          if (repo === undefined)
+            throw new HttpError(403, "forbidden", "Repository access is unavailable.");
+          checkTurn(body.turn, task.options.model, repo);
         }
         return detail(
-          await store.postMessage(task.id, body.text, body.requestId, body.turn),
+          await store.postMessage(task.id, body.text, body.requestId, body.turn, body.scopeVersion),
           request,
         );
       });

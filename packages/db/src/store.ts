@@ -53,6 +53,8 @@ import {
   type McpToken,
   type ModelUsage,
   type ChatTurn,
+  type ChatProject,
+  type ChatSource,
   type ImplementationPlan,
   type AgentContext,
   type RepositoryToolActivity,
@@ -499,6 +501,129 @@ export class PgStore
 
   // ---- TaskStore ----------------------------------------------------------
 
+  async chatProjects(user: string) {
+    const { rows } = await this.pool.query<ChatProject>(
+      "SELECT id, name FROM chat_projects WHERE requester_id=$1 ORDER BY lower(name), id",
+      [user],
+    );
+    return rows;
+  }
+
+  async saveChatProject(user: string, { id, name }: { id?: string; name: string }) {
+    try {
+      const { rows } = id
+        ? await this.pool.query<ChatProject>(
+            "UPDATE chat_projects SET name=$2 WHERE requester_id=$1 AND id=$3 RETURNING id,name",
+            [user, name, id],
+          )
+        : await this.pool.query<ChatProject>(
+            "INSERT INTO chat_projects(requester_id,name) VALUES ($1,$2) RETURNING id,name",
+            [user, name],
+          );
+      if (!rows[0]) throw new StoreError("not_found", "No such project.");
+      return rows[0];
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "constraint" in error &&
+        error.constraint === "chat_project_name"
+      )
+        throw new StoreError("conflict", "You already have a project with that name.");
+      throw error;
+    }
+  }
+
+  async deleteChatProject(user: string, id: string) {
+    const deleted = await this.pool.query(
+      "DELETE FROM chat_projects WHERE requester_id=$1 AND id=$2",
+      [user, id],
+    );
+    if (!deleted.rowCount) throw new StoreError("not_found", "No such project.");
+  }
+
+  private async checkProject(db: Queryable, user: string, projectId: string) {
+    const project = await db.query(
+      "SELECT id FROM chat_projects WHERE requester_id=$1 AND id=$2 FOR KEY SHARE",
+      [user, projectId],
+    );
+    if (!project.rowCount) throw new StoreError("not_found", "No such project.");
+  }
+
+  async moveChat(user: string, id: string, projectId: string | null) {
+    return this.tx(async (db) => {
+      if (projectId) await this.checkProject(db, user, projectId);
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET project_id=$3 WHERE requester_id=$1 AND id=$2
+          AND options->>'workflow'='conversation' AND NOT (options ? 'reviewOnly') RETURNING *`,
+        [user, id, projectId],
+      );
+      if (!rows[0]) throw new StoreError("not_found", "No such chat.");
+      return mapTask(rows[0]);
+    });
+  }
+
+  private async checkSources(db: Queryable, user: string, primary: Repo, context: ChatSource[]) {
+    for (const item of [primary, ...context]) {
+      const repo = await this.getAccessibleRepo(user, item.id, db);
+      if (
+        !repo ||
+        repo.tlaId !== item.tlaId ||
+        repo.slug !== item.slug ||
+        repo.scmProvider !== ("revision" in item ? item.revision.provider : item.scmProvider)
+      )
+        throw new StoreError("conflict", "Repository access changed. Review your selection.");
+    }
+  }
+
+  async setChatRepositories(
+    user: string,
+    id: string,
+    version: number,
+    primary: Repo,
+    contextRepos: ChatSource[],
+    revision?: RepositoryRevision,
+  ) {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, id);
+      if (
+        task.requester_id !== user ||
+        task.options.workflow !== "conversation" ||
+        task.options.reviewOnly
+      )
+        throw new StoreError("not_found", "No such chat.");
+      await unlocked(db, task);
+      if (
+        !isTerminal(task.status) ||
+        task.execution_id ||
+        (task.options.scopeVersion ?? 0) !== version
+      )
+        throw new StoreError(
+          "conflict",
+          "Wait for the chat to finish and review the latest repositories.",
+        );
+      if (task.repo_id ? task.repo_id !== primary.id : !revision)
+        throw new StoreError("conflict", "The working repository cannot change.");
+      await this.checkSources(db, user, primary, contextRepos);
+      const state = parseState(task.state);
+      if (!task.repo_id && revision) {
+        state.baseBranch = revision.ref;
+        state.baseSha = revision.sha;
+        state.pinnedConversation = true;
+        state.pinnedSlug = primary.slug;
+        state.pinnedProvider = revision.provider;
+      }
+      delete state.implementationPlan;
+      delete state.approvedPlanId;
+      const options = { ...task.options, scopeVersion: version + 1, contextRepos };
+      const { rows } = await db.query<TaskRow>(
+        "UPDATE tasks SET tla_id=$2,repo_id=$3,state=$4,options=$5,updated_at=now() WHERE id=$1 RETURNING *",
+        [id, primary.tlaId, primary.id, toJson(state), toJson(options)],
+      );
+      return mapTask(rows[0]!);
+    });
+  }
+
   async createTask(input: NewTask): Promise<Task & { replayed?: boolean }> {
     const { requesterId, requestId, maxActiveTasks, options, repo } = input;
     return this.tx(async (db) => {
@@ -523,6 +648,10 @@ export class PgStore
               // Keep pre-picker fingerprints identical for requests without a selection.
               ...(options.model ? [options.model] : []),
               ...(options.effort ? [{ effort: options.effort }] : []),
+              ...(input.projectId ? [{ projectId: input.projectId }] : []),
+              ...(options.contextRepos?.length
+                ? [{ sources: options.contextRepos.map((r) => r.id) }]
+                : []),
             ]),
           )
           .digest("hex");
@@ -571,9 +700,12 @@ export class PgStore
   }
 
   private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
+    if (input.projectId) await this.checkProject(db, input.requesterId, input.projectId);
+    if (input.repo && input.options.contextRepos?.length)
+      await this.checkSources(db, input.requesterId, input.repo, input.options.contextRepos);
     const { rows } = await db.query<TaskRow>(
-      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state,project_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7,$8) RETURNING *`,
       [
         input.requesterId,
         input.prompt,
@@ -582,6 +714,7 @@ export class PgStore
         input.repo?.tlaId,
         input.repo?.id,
         toJson(input.state),
+        input.projectId,
       ],
     );
     const task = rows[0]!;
@@ -835,6 +968,7 @@ export class PgStore
     text: string,
     requestId?: string,
     turn?: ChatTurn,
+    scopeVersion?: number,
     fix?: Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
   ): Promise<Task> {
     return this.tx(async (db) => {
@@ -852,15 +986,21 @@ export class PgStore
           fix.input.requestId !== key)
       )
         conflict();
-      const fingerprint = turn
-        ? createHash("sha256")
-            .update(JSON.stringify(fix ? [turn, fix.input] : turn))
-            .digest("hex")
-        : undefined;
-      const metadata = turn && {
-        intent: turn.intent,
-        approvedPlanId: turn.approvedPlanId,
-        attachment: turn.attachment?.kind,
+      // Preserve legacy v0 retry keys. The same words in another scope are a different turn.
+      const fingerprint =
+        turn || scopeVersion
+          ? createHash("sha256")
+              .update(
+                JSON.stringify(
+                  fix ? [turn, fix.input] : scopeVersion ? [turn, scopeVersion] : turn,
+                ),
+              )
+              .digest("hex")
+          : undefined;
+      const metadata = {
+        intent: turn?.intent,
+        approvedPlanId: turn?.approvedPlanId,
+        attachment: turn?.attachment?.kind,
         fingerprint,
       };
       if (key) {
@@ -878,6 +1018,8 @@ export class PgStore
           return mapTask(task);
         }
       }
+      if (!fix && (task.options.scopeVersion ?? 0) !== (scopeVersion ?? 0))
+        throw new StoreError("conflict", "The repositories changed. Review them before sending.");
       if (task.status === "awaiting_input") {
         throw new StoreError("conflict", `task ${taskId} is waiting for an answer to its question`);
       }

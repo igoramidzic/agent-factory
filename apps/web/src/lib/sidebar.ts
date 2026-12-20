@@ -1,11 +1,11 @@
-import type { TaskDto } from "@af/core/api-contract";
+import type { ChatProject, TaskDto } from "@af/core/api-contract";
 import { taskTarget } from "@/lib/format";
 import { isNewResult, type SeenResults } from "@/lib/seen-results";
 import { displayStatus } from "@/lib/task-list";
 
-/** One repository's chats in the sidebar, newest first. */
+/** One project's or repository's chats, newest first. */
 export interface ChatGroup {
-  /** The repository as the task names it. Chats without one share a group. */
+  project?: ChatProject;
   key: string;
   tasks: TaskDto[];
 }
@@ -19,27 +19,39 @@ export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): st
 }
 
 /**
- * The person's chats by repository. Repositories are in the order they were last
+ * User-created projects first, including empty folders. Other chats stay
+ * grouped by repository. Repositories are in the order they were last
  * worked in, and so are the chats inside each. A task that arrives twice, across a
  * page boundary or from a live update, is listed once, as it was last told.
  */
-export function chatGroups(tasks: readonly TaskDto[]): ChatGroup[] {
+export function chatGroups(
+  tasks: readonly TaskDto[],
+  projects: readonly ChatProject[] = [],
+): ChatGroup[] {
   const unique = new Map<string, TaskDto>();
   for (const task of tasks) {
     const previous = unique.get(task.id);
     if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
   }
+  const folders = new Map<string, ChatGroup>(
+    projects.map((project) => [project.id, { key: "project:" + project.id, project, tasks: [] }]),
+  );
   const groups = new Map<string, TaskDto[]>();
   const newestFirst = [...unique.values()].sort((a, b) =>
     lastActivity(b).localeCompare(lastActivity(a)),
   );
   for (const task of newestFirst) {
+    const folder = task.projectId && folders.get(task.projectId);
+    if (folder) {
+      folder.tasks.push(task);
+      continue;
+    }
     const key = taskTarget(task) ?? NO_REPOSITORY;
     const group = groups.get(key);
     if (group) group.push(task);
     else groups.set(key, [task]);
   }
-  return [...groups].map(([key, tasks]) => ({ key, tasks }));
+  return [...folders.values(), ...[...groups].map(([key, tasks]) => ({ key, tasks }))];
 }
 
 /** What a chat's row says about it at a glance. */
@@ -96,7 +108,7 @@ export function shortAge(iso: string, now: number): string {
 export interface SidebarPrefs {
   /** Narrowed to a strip of icons. */
   collapsed: boolean;
-  /** Repositories whose chats are folded away. */
+  /** Projects and repositories whose chats are folded away. */
   folded: string[];
 }
 

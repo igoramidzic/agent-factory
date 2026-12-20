@@ -258,6 +258,8 @@ export interface ConversationOptions {
     checkpoint?: ExecutionCheckpoint;
   };
   repository?: RepositoryAccess;
+  /** Pinned, read-only sources. Drafts and execution always target the primary. */
+  contextRepositories?: { name: string; repository: RepositoryAccess }[];
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };
   onActivity?: (activity: RepositoryToolActivity) => Promise<void>;
   onRevision?: (revision: RepositoryRevision) => Promise<void>;

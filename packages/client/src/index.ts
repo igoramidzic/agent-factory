@@ -9,6 +9,7 @@ export * from "./style";
 export {
   conversationEventSchema,
   type ChatTurn,
+  type ChatProject,
   type ChatIntent,
   type ChatAttachment,
   type ImplementationPlan,

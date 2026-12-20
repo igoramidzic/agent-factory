@@ -1,5 +1,5 @@
 import { chatAttachmentSchema, type ChatAttachment, type ChatIntent } from "@af/core/api-contract";
-import { PaperclipIcon, XIcon } from "lucide-react";
+import { PaperclipIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,18 +18,24 @@ export function ChatModes({
   execute,
   edit,
   disabled,
+  general = false,
+  compact = false,
 }: {
   value: ChatIntent;
   onChange: (intent: ChatIntent) => void;
   execute: boolean;
   edit: boolean;
   disabled?: boolean;
+  general?: boolean;
+  compact?: boolean;
 }) {
   const hints = {
-    ask: "Read code and answer without running commands.",
+    ask: general
+      ? "Ask without a repository. Choose one to work on code."
+      : "Read code and answer without running commands.",
     plan: "Propose or revise a plan without making changes.",
     edit: edit
-      ? "Edit a draft or run checks. Publishing is separate."
+      ? "Edit the primary repository or run checks. Publishing is separate."
       : "Run isolated checks without saving edits.",
   };
   return (
@@ -37,6 +43,7 @@ export function ChatModes({
       <div className="inline-flex gap-0.5 bg-muted p-0.5" role="group" aria-label="Chat mode">
         {(["ask", "plan", "edit"] as const).map(
           (mode) =>
+            (!general || mode === "ask") &&
             (mode !== "edit" || execute) && (
               <Button
                 key={mode}
@@ -53,7 +60,9 @@ export function ChatModes({
             ),
         )}
       </div>
-      <span className="text-muted-foreground max-sm:order-last">{hints[value]}</span>
+      <span className={compact ? "sr-only" : "text-muted-foreground max-sm:order-last"}>
+        {hints[value]}
+      </span>
     </>
   );
 }
@@ -76,13 +85,15 @@ async function screenshot(file: File) {
 }
 
 function AttachmentPicker({
+  general,
   images,
   add,
 }: {
   images: boolean;
+  general: boolean;
   add: (value: ChatAttachment) => void;
 }) {
-  const [kind, setKind] = useState("source");
+  const [kind, setKind] = useState(general ? "excerpt" : "source");
   const [path, setPath] = useState("");
   const [first, setFirst] = useState("1");
   const [last, setLast] = useState("");
@@ -105,22 +116,24 @@ function AttachmentPicker({
         Only for this turn. Remove private data and secrets before sending to the model.
       </DialogDescription>
       <div className="flex flex-wrap gap-1">
-        {["source", "excerpt", "screenshot"].map((option) => (
-          <Button
-            type="button"
-            variant={kind === option ? "secondary" : "ghost"}
-            size="xs"
-            key={option}
-            aria-pressed={kind === option}
-            onClick={() => setKind(option)}
-          >
-            {option === "source"
-              ? "Source lines"
-              : option === "excerpt"
-                ? "Paste text"
-                : "Screenshot"}
-          </Button>
-        ))}
+        {(general ? ["excerpt", "screenshot"] : ["source", "excerpt", "screenshot"]).map(
+          (option) => (
+            <Button
+              type="button"
+              variant={kind === option ? "secondary" : "ghost"}
+              size="xs"
+              key={option}
+              aria-pressed={kind === option}
+              onClick={() => setKind(option)}
+            >
+              {option === "source"
+                ? "Source lines"
+                : option === "excerpt"
+                  ? "Paste text"
+                  : "Screenshot"}
+            </Button>
+          ),
+        )}
       </div>
       {kind === "source" ? (
         <>
@@ -154,7 +167,10 @@ function AttachmentPicker({
               />
             </label>
           </div>
-          <p>Leave the last line blank for up to 200 lines at this chat’s revision.</p>
+          <p>
+            Source files come from the primary repository. Leave the last line blank for up to 200
+            lines.
+          </p>
         </>
       ) : kind === "excerpt" ? (
         <label>
@@ -240,8 +256,14 @@ export function ChatTurnControls({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 px-2 pt-2 text-xs">
-      <ChatModes {...modes} />
+    <div
+      className={
+        modes.compact
+          ? "flex min-w-0 flex-wrap items-center gap-1 text-xs"
+          : "flex min-w-0 flex-wrap items-center gap-1.5 px-2 pt-2 text-xs"
+      }
+    >
+      {!modes.compact && <ChatModes {...modes} />}
       {attachment ? (
         <Button
           type="button"
@@ -272,7 +294,7 @@ export function ChatTurnControls({
               title="Attach context"
               disabled={modes.disabled}
             >
-              <PaperclipIcon />
+              {modes.compact ? <PlusIcon /> : <PaperclipIcon />}
             </Button>
           </DialogTrigger>
           <DialogContent
@@ -280,6 +302,7 @@ export function ChatTurnControls({
             onKeyDown={(e) => e.stopPropagation()}
           >
             <AttachmentPicker
+              general={!!modes.general}
               images={images}
               add={(value) => {
                 onAttach(value);
@@ -289,6 +312,7 @@ export function ChatTurnControls({
           </DialogContent>
         </Dialog>
       )}
+      {modes.compact && <ChatModes {...modes} />}
     </div>
   );
 }

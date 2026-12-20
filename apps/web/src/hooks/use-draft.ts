@@ -20,7 +20,13 @@ export function useDraft(taskId?: string) {
       update({ ...draft, ...choice }),
     setText: (text: string, conversation = false) =>
       update({ ...draft, text, ...(conversation && { conversation: !!text }) }),
-    setRepo: (repo: Draft["repo"]) => update({ ...draft, repo }),
+    setRepositories: ([repo, ...contextRepos]: NonNullable<Draft["contextRepos"]>) =>
+      update({
+        ...draft,
+        repo: repo ?? null,
+        contextRepos,
+        ...(!repo && draft.intent && { intent: "ask" as const }),
+      }),
     clear: () => update(EMPTY_DRAFT),
   };
 }

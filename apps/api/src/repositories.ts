@@ -96,7 +96,7 @@ export function conversationRepositories(
     let selected: Repo | undefined;
     let personal: string | undefined;
     const user = task.requesterId;
-    const { baseBranch, baseSha } = parseState(task.state);
+    const { baseBranch, baseSha, pinnedSlug, pinnedProvider } = parseState(task.state);
     async function current() {
       signal.throwIfAborted();
       const start = Date.now();
@@ -105,6 +105,8 @@ export function conversationRepositories(
       if (
         !repo ||
         repo.tlaId !== task.tlaId ||
+        (pinnedSlug && repo.slug !== pinnedSlug) ||
+        (pinnedProvider && repo.scmProvider !== pinnedProvider) ||
         (selected && (repo.scmProvider !== selected.scmProvider || repo.slug !== selected.slug))
       ) {
         throw new RepositoryError("unavailable");
@@ -165,6 +167,7 @@ export function conversationRepositories(
       async open() {
         selected = await current();
         const snapshot = await open(selected);
+        if (baseSha && snapshot.revision.sha !== baseSha) throw new RepositoryError("unavailable");
         const revision =
           baseSha && baseBranch ? { ...snapshot.revision, ref: baseBranch } : snapshot.revision;
         const prefix = JSON.stringify([

@@ -10,6 +10,7 @@ export * from "./follow";
 export {
   conversationEventSchema,
   type ChatTurn,
+  type ChatProject,
   type ChatIntent,
   type ChatAttachment,
   type ImplementationPlan,

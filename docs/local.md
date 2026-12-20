@@ -15,11 +15,11 @@ Local mode enables the [GitHub CLI connector](#source-control-github) and disabl
 
 [Personal GitLab reviews](cloud-run.md#read-only-gitlab-reviews) require token authentication and a linked GitLab sign-in. Leave `AF_GITLAB_REVIEWS=false` in the single-user local setup. A shared GitLab token does not enable Reviews.
 
-To try [web chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIONS_ENABLED=true` on the API after upgrading the local stack. The API needs model access and [read access to the selected repository](pi-sdk.md#repository-reads). Chat reads committed files even when every box is busy. Use a local path for plain git or enable the appropriate hosting connector for network repositories.
+To try [web chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIONS_ENABLED=true` on the API after upgrading the local stack. The API needs model access. You can send a general message with an empty catalog. Adding code requires [read access to each selected repository](pi-sdk.md#repository-reads). Chat reads committed files even when every box is busy. Use a local path for plain git or enable the appropriate hosting connector for network repositories.
 
 ### Run checks in private chat
 
-Upgrade through migration `0027_discussion_actions` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
+Upgrade through migration `0028_chat_projects` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
 
 For a dependency-free fixture set `setup: []`. Private checks have no host database or network. Read reports before a command exits and check passed and skipped counts. **Tests did not run** means preparation failed. Expand the command for recovery guidance and see **Changes → Check history** for timings. After replacing the image, ask to rerun the check on the saved draft.
 
@@ -47,7 +47,7 @@ Ask a question, request a check, then expand the command for status and output. 
 
 ### Edit privately
 
-Apply migrations through [0027](../packages/db/migrations/0027_discussion_actions.sql) with `pnpm db:migrate` against the intended schema before starting this version, even with flags off. Upgrade every queue reader first. With chat and isolated execution enabled as above, use a trusted image containing Node 24 and git. Set `AF_CONVERSATION_EDITS=true` on compatible workers and then on the API. All three features default off. Keep the process sandbox disabled for private execution.
+Apply migrations through [0028](../packages/db/migrations/0028_chat_projects.sql) with `pnpm db:migrate` against the intended schema before starting this version, even with flags off. Upgrade every queue reader first. With chat and isolated execution enabled as above, use a trusted image containing Node 24 and git. Set `AF_CONVERSATION_EDITS=true` on compatible workers and then on the API. All three features default off. Keep the process sandbox disabled for private execution.
 
 Open **New chat** and choose a repository. Use **Ask** for a question, **Plan** to revise an approach and **Edit** to make a change. Open **Changes** in the same chat. See [modes and attachments](workspace-chat.md). Compare **All changes** with **Last edit** and expand the check history. Use **Revision history** to restore, undo or discard. Stop preserves the previous save. Review **Partial** before resuming or dropping an interrupted attempt. Resume adopts the recovered files and leaves the next instruction to you. Set `AF_RUNNER_MAX_WARM=0` to exercise a fresh checkout. A moved branch requires a new chat for the newer head.
 
@@ -101,7 +101,7 @@ The slug is anything `git clone` accepts: an SSH or HTTPS URL, or a path on this
 
 The repository picker on **Tasks** reads this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
 
-On **Tasks**, type a request, choose a repository and press Enter. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
+On **Tasks**, type a request and press Enter. When chat is enabled, use [projects and repository selection](workspace-chat.md#projects-and-repositories) as needed. Older task submissions require a repository. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
 
 ## The web app
 

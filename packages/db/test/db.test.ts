@@ -80,7 +80,35 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0025_private_publications",
       "0026_private_reviews",
       "0027_discussion_actions",
+      "0028_chat_projects",
     ]);
+  });
+
+  it("upgrades existing chats and lets the requester organize them without losing history", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const owner = await seedUser(existing, "projects@example.com");
+      const chat = await store.createTask({
+        requesterId: owner.id,
+        title: "Hello",
+        prompt: "Hello",
+        state: initialState(),
+        options: { workflow: "conversation" },
+      });
+      await pool.query(
+        "DROP TRIGGER chat_project_update ON tasks; ALTER TABLE tasks DROP COLUMN project_id; DROP TABLE chat_projects; DELETE FROM schema_migrations WHERE version='0028_chat_projects'",
+      );
+      expect(await migrate(pool)).toEqual(["0028_chat_projects"]);
+      const project = await store.saveChatProject(owner.id, { name: "Launch" });
+      expect((await store.getTask(chat.id))?.projectId).toBeUndefined();
+      expect((await store.moveChat(owner.id, chat.id, project.id)).projectId).toBe(project.id);
+      await store.deleteChatProject(owner.id, project.id);
+      expect(await store.getTask(chat.id)).toEqual(chat);
+      expect(await store.listEvents(chat.id, 0, 10)).toMatchObject([{ type: "task.created" }]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("can upgrade a database that already has the provider index", async () => {
@@ -537,6 +565,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0025_private_publications",
         "0026_private_reviews",
         "0027_discussion_actions",
+        "0028_chat_projects",
       ]);
     } finally {
       await fresh.cleanup();

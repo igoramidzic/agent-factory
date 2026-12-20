@@ -1,0 +1,251 @@
+import { createClient, listAllEvents } from "@af/client/browser";
+import { loadEnv } from "@af/core";
+import { commitToFixture, createGitFixture, ScriptedModel } from "@af/core/testing";
+import { syncCatalog } from "@af/db";
+import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
+import { expect, it, vi } from "vitest";
+import { buildApp } from "../src/app";
+import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { startConversations } from "../src/conversations";
+import { conversationRepositories } from "../src/repositories";
+
+const newId = () => crypto.randomUUID();
+const ref = { tla: "DEV", repo: "app" };
+const source = { tla: "DEV", repo: "lib" };
+const ask = { intent: "ask" } as const;
+
+it.skipIf(!hasTestDatabase)(
+  "organizes chats with an empty catalog and attaches authorized, pinned sources to the same history",
+  async () => {
+    const db = await createTestDatabase();
+    const { store, pool } = db;
+    const primary = await createGitFixture({ "index.ts": "export const app = 1;\n" });
+    const lib = await createGitFixture({ "index.ts": "export const lib = 2;\n" });
+    const env = loadEnv({
+      AF_PROFILE: "local",
+      AF_CONVERSATION_EXECUTION: "true",
+      AF_CONVERSATION_EDITS: "true",
+      AF_GITLAB_ENABLED: "false",
+      AF_GITHUB_ENABLED: "false",
+    });
+    const repositories = vi.fn(conversationRepositories(store, env));
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      conversationsEnabled: true,
+      executionEnabled: true,
+      editingEnabled: true,
+      privateRepositories: repositories,
+      tasksVisibleToEveryone: true,
+      gitlabEnabled: false,
+    });
+    const models = new ScriptedModel((_, __, request) => {
+      if (request.tools.some((t) => t.name === "context_1_read_file"))
+        return [
+          [
+            { tool: "read_file", input: { path: "index.ts", startLine: 1, endLine: 1 } },
+            { tool: "context_1_read_file", input: { path: "index.ts", startLine: 1, endLine: 1 } },
+          ],
+          [{ text: "Compare index.ts:1 with DEV/lib//index.ts:1." }],
+        ];
+      return [[{ text: "Ask about the launch." }]];
+    });
+    const warn = vi.fn();
+    let stop: (() => Promise<void>) | undefined;
+    try {
+      const sync = (selected: boolean) =>
+        syncCatalog(
+          pool,
+          {
+            version: 1,
+            defaults: { scmProvider: "git" },
+            users: ["owner", "admin"].map((name) => ({
+              name,
+              email: name + "@example.com",
+              admin: name === "admin",
+              scm: {},
+            })),
+            tlas: selected
+              ? [
+                  {
+                    key: "DEV",
+                    name: "Dev",
+                    description: "",
+                    members: ["owner@example.com"],
+                    submission: "members",
+                    repos: [primary, lib].map((fixture, i) => ({
+                      name: i ? "lib" : "app",
+                      slug: fixture.path,
+                      aliases: [],
+                      description: "",
+                      readOnly: false,
+                    })),
+                  },
+                ]
+              : [],
+          },
+          { scmProvider: "git" },
+        );
+      await sync(false);
+      const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+      async function client(name: string) {
+        const token = generateToken();
+        const user = (await store.findUserByEmail(name + "@example.com"))!;
+        await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name });
+        return createClient({ token, baseUrl });
+      }
+      const owner = await client("owner"),
+        admin = await client("admin");
+      expect(await owner.catalog()).toMatchObject({ chatWorkspace: true });
+      const project = await owner.saveChatProject({ name: "  Launch  " });
+      expect(project.name).toBe("Launch");
+      await expect(owner.saveChatProject({ name: "launch" })).rejects.toMatchObject({
+        status: 409,
+      });
+      await expect(owner.saveChatProject({ name: "  " })).rejects.toMatchObject({ status: 400 });
+      expect(await admin.chatProjects()).toEqual({ projects: [] });
+      const theirs = await admin.saveChatProject({ name: "Launch" });
+      await expect(admin.saveChatProject({ ...project, name: "Spoof" })).rejects.toMatchObject({
+        status: 404,
+      });
+      await expect(admin.deleteChatProject(project.id)).rejects.toMatchObject({ status: 404 });
+      const body = { requestId: newId(), prompt: "Help me think", projectId: project.id };
+      await expect(admin.createConversation(body)).rejects.toMatchObject({ status: 404 });
+      await expect(
+        owner.createConversation({ ...body, turn: { intent: "edit" } }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        owner.createConversation({ ...body, contextRepos: [source] }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(owner.createConversation({ ...body, baseBranch: "main" })).rejects.toMatchObject(
+        { status: 400 },
+      );
+      const chat = await owner.createConversation(body);
+      const { id } = chat;
+      expect(chat).toMatchObject({
+        repo: null,
+        projectId: project.id,
+        chat: { intent: "ask", repositories: [], execute: false, edit: false, scopeVersion: 0 },
+      });
+      expect((await owner.createConversation(body)).id).toBe(id);
+      await expect(
+        owner.createConversation({ ...body, projectId: undefined }),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(admin.getTask(id)).rejects.toMatchObject({ status: 404 });
+      await expect(admin.listEvents(id)).rejects.toMatchObject({ status: 404 });
+      await expect(admin.moveChat(id, { projectId: null })).rejects.toMatchObject({ status: 404 });
+      await expect(owner.moveChat(id, { projectId: theirs.id })).rejects.toMatchObject({
+        status: 404,
+      });
+      expect(await owner.moveChat(id, { projectId: null })).not.toHaveProperty("projectId");
+      await owner.saveChatProject({ ...project, name: "Launch plan" });
+      expect((await owner.chatProjects()).projects).toEqual([
+        { id: project.id, name: "Launch plan" },
+      ]);
+      await owner.moveChat(id, { projectId: project.id });
+      expect((await owner.listTasks()).tasks[0]?.projectId).toBe(project.id);
+      await owner.deleteChatProject(project.id);
+      expect(await owner.getTask(id)).not.toHaveProperty("projectId");
+      const selection = { version: 0, repositories: [ref, source] };
+      await expect(owner.setChatRepositories(id, selection)).rejects.toMatchObject({ status: 409 });
+      expect(await store.claimNextTask("box", 120000)).toBeNull();
+      const wait = (taskId: string, status = "completed") =>
+        vi.waitFor(async () => expect((await owner.getTask(taskId)).status).toBe(status), {
+          timeout: 9000,
+        });
+      stop = await startConversations(store, models, env, warn, repositories);
+      await wait(id);
+      await expect(
+        owner.sendMessage(id, { text: "Plan", requestId: newId(), turn: { intent: "plan" } }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        owner.sendMessage(id, {
+          text: "Read",
+          requestId: newId(),
+          turn: { ...ask, attachment: { kind: "source", path: "index.ts", startLine: 1 } },
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      await owner.sendMessage(id, { text: "What else?", requestId: newId(), turn: ask });
+      await wait(id);
+      expect(repositories).not.toHaveBeenCalled();
+      expect(models.requests.at(-1)?.tools).toEqual([]);
+      expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Help me think");
+      await expect(owner.setChatRepositories(id, selection)).rejects.toMatchObject({ status: 403 });
+      await sync(true);
+      await expect(admin.setChatRepositories(id, selection)).rejects.toMatchObject({ status: 404 });
+      await expect(
+        owner.setChatRepositories(id, { version: 0, repositories: [ref, ref] }),
+      ).rejects.toMatchObject({ status: 400 });
+      const attached = await owner.setChatRepositories(id, selection);
+      expect(attached).toMatchObject({
+        id,
+        repo: "app",
+        turns: 2,
+        chat: { scopeVersion: 1, edit: true, repositories: [ref, source] },
+      });
+      expect(await store.getTask(id)).toMatchObject({
+        state: { baseSha: primary.head },
+        options: { contextRepos: [{ revision: { sha: lib.head } }] },
+      });
+      await expect(owner.setChatRepositories(id, selection)).rejects.toMatchObject({ status: 409 });
+      await expect(
+        owner.setChatRepositories(id, { version: 1, repositories: [source] }),
+      ).rejects.toMatchObject({ status: 409 });
+      const follow = { requestId: newId(), text: "Compare the two files", turn: ask };
+      await expect(owner.sendMessage(id, follow)).rejects.toMatchObject({ status: 409 });
+      const nextSha = await commitToFixture(lib, { "index.ts": "export const lib = 3;\n" });
+      await owner.sendMessage(id, { ...follow, scopeVersion: 1 });
+      await wait(id);
+      expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Help me think");
+      const events = await listAllEvents(owner, id);
+      expect(events.findLast((e) => e.type === "task.completed")?.payload.citations).toMatchObject([
+        { path: "index.ts", sha: primary.head },
+        { path: "index.ts", repository: "DEV/lib", sha: lib.head },
+      ]);
+      expect(
+        (await owner.setChatRepositories(id, { version: 1, repositories: [ref] })).chat
+          ?.repositories,
+      ).toMatchObject([ref]);
+      await expect(
+        owner.sendMessage(id, { ...follow, requestId: newId(), scopeVersion: 1 }),
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(owner.sendMessage(id, { ...follow, scopeVersion: 2 })).rejects.toMatchObject({
+        status: 409,
+      });
+      expect((await owner.sendMessage(id, { ...follow, scopeVersion: 1 })).turns).toBe(3);
+      const multi = {
+        requestId: newId(),
+        prompt: "Compare again",
+        ...ref,
+        contextRepos: [source],
+        turn: ask,
+      };
+      const both = await owner.createConversation(multi);
+      expect((await owner.createConversation(multi)).id).toBe(both.id);
+      await expect(owner.createConversation({ ...multi, contextRepos: [] })).rejects.toMatchObject({
+        status: 409,
+      });
+      await wait(both.id);
+      expect(await store.getTask(both.id)).toMatchObject({
+        options: { contextRepos: [{ revision: { sha: nextSha } }] },
+      });
+      expect(warn).not.toHaveBeenCalled();
+      const before = models.requests.length;
+      await pool.query("UPDATE repos SET active=false WHERE name='lib'");
+      await owner.sendMessage(both.id, { requestId: newId(), text: "What changed?", turn: ask });
+      await wait(both.id, "failed");
+      expect(models.requests).toHaveLength(before);
+      expect(
+        (await owner.setChatRepositories(both.id, { version: 0, repositories: [ref] })).chat
+          ?.scopeVersion,
+      ).toBe(1);
+    } finally {
+      await stop?.();
+      await app.close();
+      await db.cleanup();
+      await primary.cleanup();
+      await lib.cleanup();
+    }
+  },
+  40000,
+);

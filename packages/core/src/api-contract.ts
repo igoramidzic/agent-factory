@@ -64,7 +64,28 @@ export const repositoryRefSchema = z
       ),
   );
 
-/** A distinct route keeps older servers from treating private prompts as box tasks. */
+export const chatProjectSchema = z.strictObject({ id: z.uuid(), name: z.string() });
+export type ChatProject = z.infer<typeof chatProjectSchema>;
+export const saveChatProjectSchema = chatProjectSchema.extend({
+  id: z.uuid().optional(),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine((name) => !/\p{Cc}/u.test(name)),
+});
+export const moveChatSchema = z.strictObject({ projectId: z.uuid().nullable() });
+const chatRepositorySchema = z.strictObject({
+  tla: z.string().trim().min(1),
+  repo: createTaskRequestSchema.shape.repo,
+});
+export const setChatRepositoriesSchema = z.strictObject({
+  version: z.int().nonnegative(),
+  repositories: z.array(chatRepositorySchema).min(1).max(5),
+});
+
+/** A distinct route keeps older servers from treating chat prompts as box tasks. */
 export const createConversationSchema = createTaskRequestSchema
   .pick({
     prompt: true,
@@ -75,10 +96,22 @@ export const createConversationSchema = createTaskRequestSchema
   })
   .extend({
     requestId: z.uuid(),
+    repo: createTaskRequestSchema.shape.repo.optional(),
+    contextRepos: z.array(chatRepositorySchema).max(4).optional(),
+    projectId: z.uuid().optional(),
     turn: chatTurnSchema.refine((t) => !t.approvedPlanId).optional(),
     baseBranch: repositoryRefSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (b) =>
+      b.repo !== undefined ||
+      (!b.tla &&
+        !b.baseBranch &&
+        !b.contextRepos?.length &&
+        (!b.turn || (b.turn.intent === "ask" && b.turn.attachment?.kind !== "source"))),
+    "Select a repository to use repository features.",
+  );
 export type CreateConversationRequest = z.infer<typeof createConversationSchema>;
 
 export const inputOptionSchema = z.object({
@@ -159,6 +192,7 @@ export const repositoryRevisionSchema = z.object({
 export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
 export const fileCitationSchema = z
   .object({
+    repository: z.string().optional(),
     path: z.string().min(1),
     draftRevision: z.uuid().optional(),
     startLine: z.number().int().positive(),
@@ -528,6 +562,7 @@ export const taskSchema = z.object({
   id: z.string(),
   ...ownerFields,
   workflow: z.literal("conversation").optional(),
+  projectId: z.uuid().optional(),
   reviewOnly: z.object({ project: z.number(), iid: z.number() }).optional(),
   model: z.string().optional(),
   effort: z.enum(EFFORTS).optional(),
@@ -563,6 +598,9 @@ export const taskDetailSchema = taskSchema.extend({
   chat: z
     .object({
       intent: chatIntentSchema.optional(),
+      planId: z.uuid().optional(),
+      repositories: z.array(chatRepositorySchema.extend({ slug: z.string() })).optional(),
+      scopeVersion: z.int().nonnegative().optional(),
       ref: z.string().optional(),
       execute: z.boolean(),
       edit: z.boolean(),
@@ -761,6 +799,7 @@ export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
 
 /** A follow-up message on a task that has stopped. Starts a new turn. */
 export const sendMessageRequestSchema = z.object({
+  scopeVersion: z.int().nonnegative().optional(),
   turn: chatTurnSchema.optional(),
   requestId: z.uuid().optional(),
   text: z.string().trim().min(1).max(20_000),
@@ -903,6 +942,8 @@ export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
   chatModes: z.boolean().optional(),
+  chatWorkspace: z.boolean().optional(),
+  chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
   publicationAvailable: z.boolean().optional(),
@@ -1322,6 +1363,10 @@ export const ROUTES = {
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",
   conversations: "/conversations",
+  chatProjects: "/chat-projects",
+  chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
+  moveChat: (id: string) => `/conversations/${encodeURIComponent(id)}/project`,
+  chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,
   tasks: "/tasks",
   taskUpdates: "/tasks/stream",
   task: (id: string) => `/tasks/${encodeURIComponent(id)}`,

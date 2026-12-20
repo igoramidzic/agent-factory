@@ -56,17 +56,109 @@ function decode(bytes: Uint8Array) {
   return text;
 }
 
-/** One turn, one snapshot. Nothing from the provider is ever executable. */
+interface ReadBudget {
+  calls: number;
+  remaining: number;
+  discoveries: number;
+  discoveryLeft: number;
+}
+interface Source {
+  name: string;
+  prefix: string;
+}
+
+/** Resolve each authorized source once. Keep provider caches and draft overlays
+ * separate, while charging discovery and evidence to the same turn budget. */
 export async function repositoryTools(input: ConversationOptions, firstRead: () => void) {
+  const contexts = input.contextRepositories ?? [];
+  if (
+    contexts.length > 4 ||
+    (contexts.length && !input.repository) ||
+    new Set(contexts.map((c) => c.name)).size !== contexts.length ||
+    contexts.some(
+      ({ name }) =>
+        !name ||
+        name.length > 256 ||
+        name.trim() !== name ||
+        name.includes("//") ||
+        /[\p{Cc}\p{Cf}\x60:]/u.test(name) ||
+        sensitive.test(name),
+    )
+  ) {
+    throw new RepositoryError("unavailable");
+  }
+  const budget = { calls: 0, discoveries: 0, discoveryLeft: 16000, remaining: 64000 };
+  const evidence: FileCitation[] = [];
+  const primary = await sourceTools(input, firstRead, budget, evidence);
+  const sources = [primary];
+  const labels: string[] = [];
+  const repositories = input.repository ? [input.repository] : [];
+  for (const [i, { name, repository }] of contexts.entries()) {
+    if (!primary.revision) throw new RepositoryError("unavailable");
+    const prefix = "context_" + (i + 1) + "_";
+    const source = await sourceTools(
+      {
+        ...input,
+        repository,
+        previous: undefined,
+        drafts: undefined,
+        attachment: undefined,
+        onRevision: undefined,
+      },
+      firstRead,
+      budget,
+      evidence,
+      { name, prefix },
+    );
+    if (!source.revision) throw new RepositoryError("unavailable");
+    labels.push(
+      JSON.stringify({
+        repository: name,
+        tools: prefix + "*",
+        citation: name + "//path:line",
+        revision: source.revision,
+      }),
+    );
+    sources.push(source);
+    repositories.push(repository);
+  }
+  return {
+    ...primary,
+    tools: sources.flatMap((s) => s.tools),
+    context: labels.length
+      ? primary.context + "\nRead-only repositories\n" + labels.join("\n")
+      : primary.context,
+    exhausted: () =>
+      budget.calls >= 26 ||
+      budget.remaining < 256 ||
+      repositories.reduce((sum, repo) => sum + (repo.metrics?.providerMs.length ?? 0), 0) >= 100,
+    checkReporting() {
+      for (const source of sources) source.checkReporting?.();
+    },
+    async checkAccess() {
+      if (!contexts.length) return;
+      input.signal.throwIfAborted();
+      try {
+        await Promise.all(repositories.map((r) => r.authorize()));
+      } catch {
+        input.signal.throwIfAborted();
+        throw new RepositoryError("unavailable");
+      }
+    },
+  };
+}
+
+async function sourceTools(
+  input: ConversationOptions,
+  firstRead: () => void,
+  budget: ReadBudget,
+  evidence: FileCitation[],
+  source?: Source,
+) {
   const { repository, signal } = input;
   const metrics = repository?.metrics;
 
   const tools: AgentTool[] = [];
-  const evidence: FileCitation[] = [];
-  let calls = 0;
-  let discoveryLeft = 16000;
-  let discoveries = 0;
-  let remaining = 64000;
   let snapshot: RepositorySnapshot | undefined;
   let base: RepositorySnapshot | undefined;
   let reportError: Error | undefined;
@@ -85,12 +177,16 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   ): Promise<ToolOutput> {
     signal.throwIfAborted();
     if (metrics) metrics.toolCalls++;
-    if (++calls > 26) {
+    if (++budget.calls > 26) {
       if (metrics) metrics.limited = true;
       return { content: readErrors.limit, isError: true };
     }
     const started = Date.now();
-    const base = { tool, summary, toolCallId: "read-" + calls };
+    const base = {
+      tool,
+      summary: source ? source.name + " · " + summary : summary,
+      toolCallId: "read-" + budget.calls,
+    };
     await report({ ...base, phase: "started" });
     const ranges: FileCitation[] = [];
     let content: string;
@@ -98,18 +194,25 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     try {
       signal.throwIfAborted();
       const broad = tool === "search_code" || tool === "search_files" || tool === "list_files";
-      if (broad && (++discoveries > 12 || discoveryLeft < 256))
+      if (broad && (++budget.discoveries > 12 || budget.discoveryLeft < 256))
         throw new RepositoryError("discovery");
-      if (remaining < 256) throw new RepositoryError("limit");
+      if (budget.remaining < 256) throw new RepositoryError("limit");
       if (snapshot) await repository!.authorize();
       content = await work(ranges);
-      if (broad) {
-        if (content.length > discoveryLeft) throw new RepositoryError("discovery");
-        discoveryLeft -= content.length;
+      if (source && snapshot) {
+        content =
+          JSON.stringify({ repository: source.name, sha: snapshot.revision.sha }) + "\n" + content;
       }
-      if (content.length > remaining) throw new RepositoryError("limit");
-      evidence.push(...ranges);
-      remaining -= content.length;
+      if (broad) {
+        if (content.length > budget.discoveryLeft) throw new RepositoryError("discovery");
+        budget.discoveryLeft -= content.length;
+      }
+      if (content.length > budget.remaining) throw new RepositoryError("limit");
+      for (const range of ranges) {
+        if (source) range.repository = source.name;
+        evidence.push(range);
+      }
+      budget.remaining -= content.length;
       if (metrics) metrics.resultBytes += Buffer.byteLength(content);
     } catch (cause) {
       signal.throwIfAborted();
@@ -182,7 +285,8 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       const file = current ? current + "/AGENTS.md" : "AGENTS.md";
       if (
         !automatic ||
-        (!evidence.some((c) => c.path === file) && !ranges.some((c) => c.path === file))
+        (!evidence.some((c) => c.repository === source?.name && c.path === file) &&
+          !ranges.some((c) => c.path === file))
       ) {
         const entry = await find(file);
         if (entry && regular(entry)) {
@@ -196,19 +300,21 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     return text || (automatic ? "" : "No applicable AGENTS.md found in the inspected directories.");
   }
   let paths: Entry[] = [];
-  const root = await activity(
-    "read_instructions",
-    "Inspect AGENTS.md and repository layout",
-    async (ranges) => {
-      // GitLab paginates even small recursive listings. Defer those until search.
-      if (revision.provider !== "gitlab") {
-        const listing = await tree("", true).catch(() => undefined);
-        paths = listing?.entries.filter(regular) ?? [];
-      }
-      return instructions("", ranges);
-    },
-  );
-  const context = [root.content];
+  const root =
+    !source &&
+    (await activity(
+      "read_instructions",
+      "Inspect AGENTS.md and repository layout",
+      async (ranges) => {
+        // GitLab paginates even small recursive listings. Defer those until search.
+        if (revision.provider !== "gitlab") {
+          const listing = await tree("", true).catch(() => undefined);
+          paths = listing?.entries.filter(regular) ?? [];
+        }
+        return instructions("", ranges);
+      },
+    ));
+  const context = root ? [root.content] : [];
   if (input.attachment?.kind === "source") {
     const { path, startLine, endLine: last } = input.attachment;
     const selected = await activity("read_file", "Read attached lines", async (ranges) => {
@@ -233,7 +339,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       "Revision changed. Previous answers are historical only. Verify current claims afresh.",
     );
   const prior = current
-    ? previous.citations.filter((c) => c.sha === revision.sha && safePath(c.path))
+    ? previous.citations.filter((c) => !c.repository && c.sha === revision.sha && safePath(c.path))
     : [];
   const { matches, neighbors, relevant, focus, suggested, targets, terms } = previewPaths(
     input.prompt,
@@ -334,7 +440,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   if (hints) {
     const layout = "Partial source paths\n" + hints.slice(0, 1500);
     context.push(layout);
-    remaining -= layout.length;
+    budget.remaining -= layout.length;
     if (metrics) metrics.resultBytes += Buffer.byteLength(layout);
   }
   function add<T>(
@@ -344,9 +450,11 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     summary: (args: T) => string,
     run: (args: T, ranges: FileCitation[]) => Promise<string>,
   ) {
+    // Secondary handles never offer other refs, draft access or mutations.
+    if (source && (name === "resolve_revision" || name === "read_diff")) return;
     const definition: AgentTool<T> = {
-      name,
-      description,
+      name: source ? source.prefix + name : name,
+      description: source ? "Read-only context. " + description : description,
       schema,
       describe: summary,
       run: (args) => activity(name, summary(args), (ranges) => run(args, ranges)),
@@ -553,7 +661,6 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     base,
     knownPaths: paths.map((e) => e.path),
     context: context.join("\n"),
-    exhausted: () => calls >= 26 || (metrics?.providerMs.length ?? 0) >= 100 || remaining < 256,
     checkReporting() {
       if (reportError) throw reportError;
     },

@@ -1,20 +1,23 @@
 import type { ChatAttachment } from "@af/core/api-contract";
 import { ChatTurnControls } from "@/components/chat-turn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, LoaderIcon, XIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { useNavigate } from "react-router";
+import { ArrowUpIcon, LoaderIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelPicker } from "@/components/model-picker";
-import { groupRepos, RepoPicker } from "@/components/repo-picker";
+import {
+  NewChatRepositories,
+  RepositoryChoices,
+  resolveRepositories,
+} from "@/components/chat-repositories";
+import { ProjectPicker } from "@/components/chat-projects";
 import { useDraft } from "@/hooks/use-draft";
-import { useRecentTasks } from "@/hooks/use-tasks";
-import { gitlabUnavailable, useGitLab } from "@/hooks/use-gitlab";
-import { prepareTask, selectedRef, type SelectedRepo } from "@/lib/drafts";
+import { prepareTask, type SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
-import { currentChoice, type Effort } from "@/lib/models";
+import { currentChoice } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
@@ -53,7 +56,7 @@ export function ComposerBox({
         rows={2}
         maxLength={20000}
         placeholder={
-          conversation ? "What would you like to ask?" : "What would you like to change?"
+          conversation ? "Describe a task or ask a question" : "What would you like to change?"
         }
         value={value}
         disabled={disabled}
@@ -100,15 +103,14 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const { client } = useSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
+  const [params] = useSearchParams();
   const [missingRepo, setMissingRepo] = useState(false);
   const draft = useDraft();
-  const { text: prompt, setText: setPrompt, repo, setRepo, clear } = draft;
-  const submission = prepareTask(draft);
+  const { text: prompt, setText: setPrompt, repo, clear } = draft;
+  const repositories = repo ? [repo, ...(draft.contextRepos ?? [])] : [];
   const [attachment, setAttachment] = useState<ChatAttachment>();
 
   const retry = useRef<{ key: string; requestId: string } | null>(null);
-  const [typed, setTyped] = useState("");
   // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
   useEffect(() => {
     const input = textarea.current;
@@ -117,12 +119,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     const end = input.value.length;
     input.setSelectionRange(end, end);
   }, [guided]);
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(typed.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [typed]);
-
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: () => client.catalog(),
@@ -130,10 +126,16 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   });
   // Keep an unsent chat prompt on its original path if support disappears.
   const conversation = catalog.data?.conversationsAvailable === true || draft.conversation === true;
-  const unavailable = conversation && !catalog.data?.conversationsAvailable;
+  const workspace = !!(conversation && catalog.data?.chatWorkspace);
+  const general = workspace && !repo;
+  const submission = prepareTask(draft, general);
+  const projectId = workspace ? params.get("project") : null;
+  const unavailable =
+    (conversation && !catalog.data?.conversationsAvailable) ||
+    (!workspace && repositories.length > 1);
   const modes = conversation && catalog.data?.chatModes;
   const execute = catalog.data?.executionAvailable === true;
-  const intent = !execute && draft.intent === "edit" ? "ask" : (draft.intent ?? "ask");
+  const intent = general || (!execute && draft.intent === "edit") ? "ask" : (draft.intent ?? "ask");
   const readOnly =
     repo &&
     catalog.data?.tlas.some(
@@ -143,70 +145,19 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           (r) => r.readOnly && r.slug === repo.slug && (!repo.ref || r.name === repo.ref.repo),
         ),
     );
-  const github = useQuery({
-    queryKey: ["github"],
-    queryFn: () => client.githubStatus(),
-    enabled: open && catalog.data?.githubAvailable === true,
-    staleTime: 60000,
-    retry: false,
-  });
   const models = catalog.data?.taskModels;
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
   // Only the slider offers thinking levels; otherwise the deployment default applies.
   const effort = models && models.available.length > 2 ? choice?.effort : undefined;
-  const recent = useRecentTasks();
-  const gitlab = useGitLab(search);
-  const searching = search !== typed.trim() || gitlab.isPlaceholderData;
-  const problem = catalog.error ?? (gitlabUnavailable(gitlab.error) ? null : gitlab.error);
-
-  const groups = useMemo(
-    () =>
-      groupRepos({
-        tasks: recent ?? [],
-        catalog: catalog.data,
-        github: github.data,
-        gitlab: searching ? undefined : gitlab.data,
-        search: typed,
-      }),
-    [recent, catalog.data, github.data, gitlab.data, searching, typed],
-  );
-
   const create = useMutation({
-    mutationFn: async ({
-      prompt,
-      repo,
-      model,
-      effort,
-    }: {
-      prompt: string;
-      repo: SelectedRepo;
-      model: string | undefined;
-      effort: Effort | undefined;
-    }) => {
-      const submit = (input: Parameters<typeof client.createTask>[0]) => {
-        if (!conversation) return client.createTask(input);
-        const turn = modes ? { intent, attachment } : undefined;
-        const key = JSON.stringify([input, turn]);
-        if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
-        return client.createConversation({
-          ...input,
-          ...(turn && { turn }),
-          requestId: retry.current.requestId,
-        });
-      };
-      if (!repo.ref && repo.provider === "github") {
-        const ref = await client.addGitHubRepo(repo.slug);
-        return submit({
-          prompt,
-          ...ref,
-          ...(model && { model }),
-          ...(effort && { effort }),
-        });
-      }
-      if (!repo.ref) await client.setGitLabRepo(repo.slug, true);
-      const current = await client.catalog();
-      if (conversation !== !!current.conversationsAvailable || !!modes !== !!current.chatModes) {
+    mutationFn: async (prompt: string) => {
+      const { current, refs } = await resolveRepositories(client, repositories);
+      if (
+        conversation !== !!current.conversationsAvailable ||
+        !!modes !== !!current.chatModes ||
+        workspace !== !!current.chatWorkspace
+      ) {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("Chat settings changed. Review your message before sending.");
       }
@@ -214,14 +165,22 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("That model is no longer available. Check the model and try again.");
       }
-      const ref = selectedRef(repo, current);
-      if (!ref) throw new Error(`${repo.slug} is unavailable. Choose a repository again.`);
-      return submit({
-        prompt,
-        ...ref,
-        ...(model && { model }),
-        ...(effort && { effort }),
-      });
+      const [primary, ...contextRepos] = refs;
+      const input = { prompt, ...(model && { model }), ...(effort && { effort }) };
+      if (!conversation) {
+        if (!primary) throw new Error("Choose a repository before sending.");
+        return client.createTask({ ...input, ...primary });
+      }
+      const chat = {
+        ...input,
+        ...primary,
+        ...(contextRepos.length && { contextRepos }),
+        ...(projectId && { projectId }),
+        ...(modes && { turn: { intent, attachment } }),
+      };
+      const key = JSON.stringify(chat);
+      if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
+      return client.createConversation({ ...chat, requestId: retry.current.requestId });
     },
     onSuccess: async (task) => {
       clear();
@@ -234,6 +193,14 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     },
   });
 
+  function selectRepositories(next: SelectedRepo[]) {
+    setMissingRepo(false);
+    if (repo && next[0]?.slug !== repo.slug) setAttachment(undefined);
+    draft.setRepositories(next);
+    create.reset();
+    if (!workspace) textarea.current?.focus();
+  }
+
   return (
     <form
       aria-label={conversation ? "Start a chat" : "Start a task"}
@@ -242,9 +209,14 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         event.preventDefault();
         if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
         if (submission.kind === "missing-repo") setMissingRepo(true);
-        if (submission.kind === "ready") create.mutate({ ...submission, model, effort });
+        if (submission.kind === "ready") create.mutate(submission.prompt);
       }}
     >
+      {!catalog.isPending && !workspace && repositories.length > 1 && (
+        <p role="alert" className="text-xs text-destructive">
+          This server no longer supports multiple repositories. Clear the selection to choose one.
+        </p>
+      )}
       {!catalog.isPending && !modes && (
         <p className="text-xs text-muted-foreground">
           {unavailable
@@ -270,8 +242,10 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         }}
       >
         {modes && (
-          <div className="min-w-0 basis-full">
+          <div className={workspace ? "min-w-0" : "min-w-0 basis-full"}>
             <ChatTurnControls
+              compact={workspace}
+              general={general}
               value={intent}
               onChange={(mode) => {
                 draft.setIntent(mode);
@@ -286,56 +260,23 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             />
           </div>
         )}
-        <div
-          className={
-            models ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]" : "contents"
-          }
-        >
-          <RepoPicker
-            open={open}
-            onOpenChange={setOpen}
-            disabled={create.isPending}
-            invalid={missingRepo}
-            value={repo}
-            onChange={(choice) => {
-              setMissingRepo(false);
-              if (repo && repo.slug !== choice.slug) setAttachment(undefined);
-              setRepo({ slug: choice.slug, ref: choice.ref, provider: choice.provider });
-              create.reset();
-              textarea.current?.focus();
-            }}
-            groups={groups}
-            search={typed}
-            onSearch={setTyped}
-            githubAccount={github.data?.login}
-            loading={github.isFetching || searching || gitlab.isFetching || catalog.isPending}
-            problem={
-              problem
-                ? errorMessage(problem)
-                : github.error
-                  ? errorMessage(github.error)
-                  : (gitlab.data?.problem ?? null)
+        {!workspace && (
+          <div
+            className={
+              models
+                ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]"
+                : "contents"
             }
-          />
-          {repo && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Clear repository"
-              title="Clear repository"
+          >
+            <RepositoryChoices
+              selected={repositories}
+              multiple={false}
               disabled={create.isPending}
-              onClick={() => {
-                setRepo(null);
-                setAttachment(undefined);
-                create.reset();
-                textarea.current?.focus();
-              }}
-            >
-              <XIcon />
-            </Button>
-          )}
-        </div>
+              invalid={missingRepo}
+              onChange={selectRepositories}
+            />
+          </div>
+        )}
         <div className="ml-auto flex min-w-0 items-center gap-1">
           {models && choice && (
             <ModelPicker
@@ -358,6 +299,16 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           />
         </div>
       </ComposerBox>
+      {workspace && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+          <ProjectPicker />
+          <NewChatRepositories
+            selected={repositories}
+            disabled={create.isPending}
+            onChange={selectRepositories}
+          />
+        </div>
+      )}
       {catalog.data && draft.model && draft.model !== model && !create.error && (
         <p role="status" className="text-xs text-muted-foreground">
           Your saved model is unavailable. The current default will be used.

@@ -564,7 +564,234 @@ it("requires a complete safe proposal, suppresses partial plan tokens and reject
       model: new ScriptedModel(() => [[{ text: "Incomplete plan" }]]).languageModel("chat"),
     }),
   ).rejects.toThrow(/complete plan/);
-  await expect(runConversation({ ...input, repository: undefined, intent: "ask" })).rejects.toThrow(
-    /repository is unavailable/,
+  await expect(
+    runConversation({
+      ...input,
+      repository: {
+        ...input.repository!,
+        open: async () => {
+          throw new Error("access lost");
+        },
+      },
+      intent: "ask",
+    }),
+  ).rejects.toThrow(/repository is unavailable/);
+});
+
+it("keeps general Ask turns tool-free and attachments out of saved history", async () => {
+  const { input, events } = fixture();
+  const models = new ScriptedModel(() => [[{ text: "A general response." }]]);
+  const general = {
+    ...input,
+    repository: undefined,
+    prompt: "Summarize this",
+    model: models.languageModel("chat"),
+  };
+  const png = Buffer.alloc(100, 1).toString("base64");
+  const excerpt = await runConversation({
+    ...general,
+    intent: "ask",
+    attachment: { kind: "excerpt", text: "single turn excerpt" },
+  });
+  expect(JSON.stringify(models.requests[0]?.messages)).toContain("single turn excerpt");
+  expect(JSON.stringify(excerpt.messages)).not.toContain("single turn excerpt");
+  const screenshot = await runConversation({
+    ...general,
+    history: excerpt.messages,
+    intent: "ask",
+    attachment: { kind: "screenshot", png, reviewed: true },
+  });
+  expect(models.requests[1]?.messages.at(-1)?.content).toContainEqual(
+    expect.objectContaining({ type: "file", mediaType: "image/png" }),
   );
+  expect(screenshot.messages[2]).toEqual({ role: "user", content: "Summarize this" });
+  const result = await runConversation({ ...general, history: screenshot.messages });
+  expect(JSON.stringify(models.requests[2]?.messages)).not.toMatch(
+    /single turn excerpt|image\/png/,
+  );
+  expect(result.revision).toBeUndefined();
+  expect(result.citations).toEqual([]);
+  expect(events).toEqual([]);
+  expect(models.requests.every((req) => req.tools.length === 0)).toBe(true);
+  for (const intent of ["plan", "edit"] as const)
+    await expect(runConversation({ ...general, intent })).rejects.toThrow(
+      /repository is unavailable/,
+    );
+  await expect(
+    runConversation({
+      ...general,
+      intent: "ask",
+      attachment: { kind: "source", path: "file", startLine: 1 },
+    }),
+  ).rejects.toThrow();
+});
+
+const secondSha = "d".repeat(40);
+function contextSource(name = "DEV/shared", hash = secondSha) {
+  const secondary = fixture({
+    "src/a.ts": "secondary first\nsecondary second\n",
+    "only.ts": "also secondary",
+  });
+  const access = secondary.input.repository!;
+  const repository = {
+    ...access,
+    open: async () => ({ ...(await access.open()), revision: { ...revision, sha: hash } }),
+  };
+  return { ...secondary, source: { name, repository } };
+}
+it("keeps secondary reads and citations separate even for overlapping paths and primary drafts", async () => {
+  const { input, events } = fixture();
+  const secondary = contextSource();
+  const model = new ScriptedModel(() => [
+    [
+      { tool: "read_file", input: { path: "src/a.ts", startLine: 1, endLine: 1 } },
+      { tool: "context_1_read_file", input: { path: "src/a.ts", startLine: 2, endLine: 2 } },
+      { tool: "context_1_search_code", input: { path: "only.ts", query: "secondary" } },
+    ],
+    [
+      {
+        text: "See src/a.ts:1, DEV/shared//src/a.ts:2 and DEV/shared//only.ts:1. Reject src/a.ts:2, DEV/shared//src/a.ts:1 and only.ts:1.",
+      },
+    ],
+  ]);
+  const current = content(revision, crypto.randomUUID(), [
+    { path: "src/a.ts", mode: "100644", before: "first\nsecond\nthird\n", after: "draft line\n" },
+  ]);
+  const onRevision = vi.fn(async () => {});
+  const result = await runConversation({
+    ...input,
+    onRevision,
+    contextRepositories: [secondary.source],
+    intent: "edit",
+    execution: { turn: 1, enabled: true, receipts: [] },
+    drafts: { current, editable: true, recovery: false, diff: async () => [] },
+    model: model.languageModel("chat"),
+  });
+  const names = model.requests[0]!.tools.map((t) => t.name);
+  expect(names).toContain("edit_files");
+  expect(names).toContain("run_command");
+  expect(names.filter((t) => t.startsWith("context_1_")).sort()).toEqual([
+    "context_1_list_files",
+    "context_1_read_file",
+    "context_1_read_instructions",
+    "context_1_search_code",
+    "context_1_search_files",
+  ]);
+  expect(onRevision).toHaveBeenCalledTimes(1);
+  expect(onRevision).toHaveBeenCalledWith(revision);
+  expect(secondary.authorize).toHaveBeenCalled();
+  expect(result.revision).toEqual(revision);
+  const request = JSON.stringify(model.requests.at(-1)?.messages);
+  expect(request).toContain("draft line");
+  expect(request).toContain("secondary second");
+  expect(request).not.toContain("secondary first");
+  expect(request).toContain(secondSha);
+  expect(result.citations).toEqual([
+    { path: "src/a.ts", startLine: 1, endLine: 1, sha, draftRevision: current.id },
+    {
+      path: "src/a.ts",
+      startLine: 2,
+      endLine: 2,
+      sha: secondSha,
+      repository: secondary.source.name,
+    },
+    {
+      path: "only.ts",
+      startLine: 1,
+      endLine: 1,
+      sha: secondSha,
+      repository: secondary.source.name,
+    },
+  ]);
+  expect(JSON.stringify(result.messages)).not.toMatch(/secondary second|draft line/);
+  const starts = events.filter((e) => e.phase === "started");
+  expect(new Set(starts.map((e) => e.toolCallId)).size).toBe(starts.length);
+  expect(starts.some((e) => e.summary.includes(secondary.source.name))).toBe(true);
+});
+
+it("bounds and validates the full repository selection before exposing model tools", async () => {
+  const { input } = fixture();
+  const { source } = contextSource();
+  const sources = Array.from({ length: 5 }, (_, i) => ({ ...source, name: "DEV/shared" + i }));
+  for (const contextRepositories of [
+    [source, source],
+    sources,
+    [{ ...source, name: "DEV//shared" }],
+    [{ ...source, name: "glpat-invalid" }],
+  ]) {
+    await expect(open({ ...input, contextRepositories })).rejects.toThrow(readErrors.unavailable);
+  }
+  const four = sources.slice(0, 4);
+  await expect(
+    open({ ...input, repository: undefined, contextRepositories: four }),
+  ).rejects.toThrow(readErrors.unavailable);
+  const repo = await open({ ...input, contextRepositories: four });
+  expect(repo.context).toContain("context_4_");
+  for (let i = 0; i < 12; i++) {
+    const tool = i % 2 ? "list_files" : "context_3_search_files";
+    expect((await repo.run(tool, i % 2 ? {} : { query: "src" })).isError).toBe(false);
+  }
+  expect((await repo.run("context_1_list_files", {})).content).toBe(readErrors.discovery);
+  expect((await repo.run("context_4_read_file", { path: "only.ts" })).content).toContain(
+    "also secondary",
+  );
+  for (let i = 0; i < 6; i++) await repo.run("resolve_revision", {});
+  expect(repo.exhausted()).toBe(true);
+  expect((await repo.run("context_2_read_file", { path: "only.ts" })).content).toBe(
+    readErrors.limit,
+  );
+});
+
+it("withholds mixed-source responses after access loss and hides provider error details", async () => {
+  const { input } = fixture();
+  const secondary = contextSource();
+  const onText = vi.fn(async () => {});
+  const models = new ScriptedModel(() => {
+    secondary.authorize.mockRejectedValue(new Error("private provider response"));
+    return [[{ text: "Withdrawn answer" }]];
+  });
+  const options = {
+    ...input,
+    model: models.languageModel("chat"),
+    contextRepositories: [secondary.source],
+    onText,
+  };
+  await expect(runConversation(options)).rejects.toThrow(readErrors.unavailable);
+  expect(onText).not.toHaveBeenCalled();
+  expect(models.requests).toHaveLength(1);
+  await expect(runConversation(options)).rejects.toThrow(readErrors.unavailable);
+  secondary.source.repository.open = async () => {
+    throw Error("private provider response");
+  };
+  await expect(runConversation(options)).rejects.toThrow(readErrors.unavailable);
+  expect(models.requests).toHaveLength(1);
+  expect(JSON.stringify(models.requests)).not.toContain("private provider response");
+});
+
+it("requires qualified secondary citations and never preloads them into the primary on follow-up", async () => {
+  const { input, blob } = fixture({ "only.ts": "primary data" });
+  const { source } = contextSource("DEV/shared", sha);
+  const reference = { path: "only.ts", sha, repository: source.name, startLine: 1, endLine: 1 };
+  for (const text of ["only.ts:1", "shared//only.ts:1", "DEV/other//only.ts:1"])
+    expect(citedAnswer(text, [reference]).citations).toEqual([]);
+  expect(citedAnswer("No inline source.", [reference]).text).toContain("DEV/shared//only.ts:1");
+  const first = new ScriptedModel(() => [
+    [{ tool: "context_1_read_file", input: { path: "only.ts" } }],
+    [{ text: "See DEV/shared//only.ts:1." }],
+  ]);
+  const answer = await runConversation({
+    ...input,
+    model: first.languageModel("chat"),
+    contextRepositories: [source],
+  });
+  expect(answer.citations).toEqual([reference]);
+  const followup = new ScriptedModel(() => [[{ text: "How else can I help?" }]]);
+  const next = await runConversation({
+    ...input,
+    model: followup.languageModel("chat"),
+    history: answer.messages,
+  });
+  expect(blob).not.toHaveBeenCalled();
+  expect(next.citations).toEqual([]);
+  expect(JSON.stringify(followup.requests)).not.toMatch(/primary data|also secondary/);
 });

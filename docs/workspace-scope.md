@@ -4,8 +4,8 @@ The [implementation plan](workspace-v1.md) explains how to build and verify this
 
 | Decision                          | Count | How to use it                                                                                                   |
 | --------------------------------- | ----: | --------------------------------------------------------------------------------------------------------------- |
-| [V1](#v1-checklist)               |    35 | Check an item when the behavior is verified in the web workspace. Existing building blocks alone leave it open. |
-| [Consider later](#consider-later) |    42 | Revisit after pilot feedback. Move an accepted item into the plan with an exit test.                            |
+| [V1](#v1-checklist)               |    36 | Check an item when the behavior is verified in the web workspace. Existing building blocks alone leave it open. |
+| [Consider later](#consider-later) |    41 | Revisit after pilot feedback. Move an accepted item into the plan with an exit test.                            |
 | [Out of scope](#out-of-scope)     |    51 | Keep for reference. No implementation is planned.                                                               |
 
 ## V1 checklist
@@ -26,11 +26,12 @@ The checkmarks record local implementation and verification, including real Post
 
 ### Chat
 
-[Steps 1–2](workspace-v1.md#1-make-private-workspace-turns-a-first-class-execution-path) · 10 capabilities · [Verified web chat](workspace-v1.md#verified-web-chat)
+[Steps 1–2](workspace-v1.md#1-make-private-workspace-turns-a-first-class-execution-path) · 11 capabilities · [Verified web chat](workspace-v1.md#verified-web-chat)
 
 - [x] **[Web workspace](https://docs.factory.com/factory-app/overview)** — Make the existing browser app the place to code, review and follow builds.
 - [x] **[A chat that outlives the job](https://docs.factory.com/api-reference/sessions)** — Keep a timeline across questions, edits, tests and follow-ups. Reuse task messages and events. A finished run should leave the composer open.
-- [x] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Group chats by repository and show which need an answer. Reuse task history and status.
+- [x] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Create personal projects in the sidebar and move chats into them. Group remaining chats by repository and show which need an answer.
+- [x] **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Ask a general question, then attach a working repository and optional read-only sources in the same conversation.
 - [x] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. The [at-capacity API test](../apps/api/test/repository-chat.test.ts) and [browser smoke test](workspace-v1.md#verified-read-only-slice) cover read-only answers and follow-ups. [Performance trials](workspace-v1.md#repository-conversation-performance) measure reuse of authorized, revision-pinned evidence across questions.
 - [x] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
 - [x] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
@@ -80,8 +81,6 @@ The checkmarks record local implementation and verification, including real Post
 Revisit [queueing, search, forks and conflict assistance](workspace-v1.md#web-enhancements-to-reconsider-after-the-first-pilot) first. Preserve existing behavior where an item extends a feature already in use.
 
 ### Coding conversations
-
-- **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Make project selection optional for a new chat. Attach a repository later in the same conversation when code access is needed.
 
 - **[Queue the next instruction](https://docs.factory.com/changelog/release-notes)** — Queue a separate turn to run later while keeping live steering available for the current turn.
 - **[Fork a conversation](https://docs.factory.com/droid-cli/cli-reference)** — Try a competing approach from a copy without changing the original discussion.

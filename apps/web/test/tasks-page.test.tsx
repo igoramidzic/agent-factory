@@ -149,7 +149,8 @@ it("omits GitLab suggestions and stale review links when the connector is disabl
   );
 });
 
-it("enables the catalog and GitLab projects before the repository picker opens", () => {
+it("prefetches GitLab projects when the catalog still requires a repository", () => {
+  query.setQueryData(["catalog"], { tlas: [] });
   expect(render()).toContain("Choose repository");
   for (const queryKey of [["catalog"], ["gitlab", ""]]) {
     const request = query.getQueryCache().find({ queryKey });
