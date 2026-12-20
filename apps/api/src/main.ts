@@ -26,6 +26,7 @@ import { createModelRegistry } from "@af/models";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
+import { createSideChats } from "./side-chats";
 import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
 import { buildApp } from "./app";
@@ -201,6 +202,7 @@ const reviews =
 const models = createModelRegistry(env);
 const app = await buildApp({
   conversationsEnabled: env.AF_CONVERSATIONS_ENABLED,
+  sideChats: createSideChats(store, models, env),
   executionEnabled: env.AF_CONVERSATION_EXECUTION,
   editingEnabled:
     env.AF_CONVERSATIONS_ENABLED && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,

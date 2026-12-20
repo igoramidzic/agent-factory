@@ -163,6 +163,7 @@ export function TaskView({
   cancelling,
   onCancel,
   onSource,
+  onSideChat,
   onLatest,
   history,
   actions,
@@ -173,6 +174,7 @@ export function TaskView({
   question,
   children,
 }: {
+  onSideChat?: ((id: string) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto;
   step: string | undefined;
@@ -286,6 +288,7 @@ export function TaskView({
               ) : (
                 <OpenSource value={onSource ?? null}>
                   <Timeline
+                    onSideChat={onSideChat}
                     items={items}
                     live={live && !context?.compacting}
                     requester={mine ? undefined : requester}

@@ -11,9 +11,18 @@ import {
   ArrowLeftIcon,
   FileDiffIcon,
   LinkIcon,
+  MessageCircleIcon,
   SquareIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
@@ -22,6 +31,7 @@ import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput, QuestionForm } from "@/components/pending-input";
+import { SideChat, useSideChat } from "@/components/side-chat";
 import { PANEL_TOOLS, SidePanel } from "@/components/side-panel";
 import { TaskContainers } from "@/components/task-containers";
 import { SourcePreview, type Source } from "@/components/source-preview";
@@ -175,6 +185,7 @@ function TaskDetail({ id }: { id: string }) {
       if (input.action === "edit") setEditing(undefined);
     },
   });
+  const currentIntent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
   const send = useMutation({
     mutationFn: (input: string | { text: string; turn?: ChatTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;
@@ -182,9 +193,9 @@ function TaskDetail({ id }: { id: string }) {
       if (!conversation && !queue) return client.sendMessage(id, { text });
       // Steering keeps the active turn's permissions. The service checks the
       // request before any edits on an execution-enabled follow-up.
-      const intent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
       const mode =
-        (typeof input !== "string" ? input.turn : undefined) ?? (intent ? { intent } : undefined);
+        (typeof input !== "string" ? input.turn : undefined) ??
+        (currentIntent ? { intent: currentIntent } : undefined);
       if (selection?.changes && !mode)
         throw new Error("Wait for this reply to finish before sending with new settings.");
       const turn = mode && { ...mode, ...selection?.changes };
@@ -222,10 +233,12 @@ function TaskDetail({ id }: { id: string }) {
   }, [user.id, id, finishedAt]);
   const saved = feed.activity.changes;
   const [panel, setPanel] = useChangesPanel(id);
-  const [tab, setTab] = usePanelTab(
+  const [savedTab, setTab] = usePanelTab(
     id,
     PANEL_TOOLS.map((tool) => tool.id),
   );
+  const sideChatAvailable = !!(task.data?.mine && task.data.sideChatAvailable);
+  const tab = savedTab === "side-chat" && !sideChatAvailable ? null : savedTab;
   const [source, setSource] = useState<Source>();
   const viewing = !source && panel !== "closed" && tab === "changes";
   const openChanges = () => {
@@ -273,10 +286,39 @@ function TaskDetail({ id }: { id: string }) {
     user.id + ":" + id,
   );
 
+  const side = useSideChat(
+    id,
+    task.data,
+    beside && !source && tab === "side-chat",
+    async (sideChatId, requestId, text) => {
+      // A handoff must never consume the unsent main draft or its model overrides.
+      const updated = await client.sendMessage(id, {
+        text,
+        requestId,
+        sideChatId,
+        ...(currentIntent && { turn: { intent: currentIntent } }),
+        ...(chat?.scopeVersion && { scopeVersion: chat.scopeVersion }),
+      });
+      applyTaskChange(queryClient, { kind: "upsert", task: updated });
+      jumpToLatest();
+    },
+  );
+  const selectSideChat = side.select;
+  const openSideChat = useCallback(
+    (chatId: string) => {
+      setSource(undefined);
+      selectSideChat(chatId);
+      setTab("side-chat");
+      setPanel("open");
+    },
+    [setPanel, setTab, selectSideChat],
+  );
+
   const panelButton = useRef<HTMLButtonElement>(null);
   const sidePanel = (content: ReactNode) => (
     <SidePanel
       tab={tab}
+      sideChatAvailable={sideChatAvailable}
       sourceLabel={source?.label}
       onTab={(next) => {
         setSource(undefined);
@@ -460,6 +502,17 @@ function TaskDetail({ id }: { id: string }) {
             source={source}
             client={client}
           />
+        ) : tab === "side-chat" ? (
+          <SideChat
+            chat={side}
+            blocked={
+              waiting
+                ? "Answer the main chat’s question first."
+                : cancelling || locked || send.isPending
+                  ? "Wait for the main chat to be ready."
+                  : undefined
+            }
+          />
         ) : (
           <ChangesPanel
             changes={changes.error && conversation ? undefined : changes.data}
@@ -471,6 +524,7 @@ function TaskDetail({ id }: { id: string }) {
       )}
     >
       <TaskView
+        onSideChat={sideChatAvailable ? openSideChat : undefined}
         onSource={(file) => {
           setSource(file);
           setPanel("open");
@@ -493,14 +547,21 @@ function TaskDetail({ id }: { id: string }) {
         }}
         menu={
           mine && (
-            <DropdownMenuItem
-              disabled={archiveAction.disabled}
-              title={archiveHint}
-              onSelect={archiveAction.run}
-            >
-              <archiveAction.icon />
-              {archiveAction.label}
-            </DropdownMenuItem>
+            <>
+              {sideChatAvailable && (
+                <DropdownMenuItem onSelect={() => openSideChat(crypto.randomUUID())}>
+                  <MessageCircleIcon /> Start side chat
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                disabled={archiveAction.disabled}
+                title={archiveHint}
+                onSelect={archiveAction.run}
+              >
+                <archiveAction.icon />
+                {archiveAction.label}
+              </DropdownMenuItem>
+            </>
           )
         }
         actions={

@@ -4,13 +4,14 @@ import {
   AgentInbox,
   runAgent,
   runConversation,
+  runSideChat,
   type AgentTool,
   type AgentEvent,
 } from "../src/agent/loop";
 import type { AgentContext } from "../src/api-contract";
 import { contextLimit } from "../src/agent/pi/context";
 import * as adapter from "../src/agent/pi/model";
-import { ScriptedModel } from "../src/testing";
+import { ScriptedModel, promptOf } from "../src/testing";
 import { modelMessageSchema, type ModelMessage } from "ai";
 import { z } from "zod";
 import { MockLanguageModelV4 } from "ai/test";
@@ -41,6 +42,42 @@ function options(model: ScriptedModel, work = async () => {}) {
 }
 
 describe("embedded Pi", () => {
+  it("bounds side context, omits sensitive activity and rejects incomplete or unsafe handoffs", async () => {
+    const context = {
+      status: "running",
+      phase: "implement",
+      repository: "DEV/pay",
+      sources: ["DEV/lib"],
+      prompt: "Review timeouts",
+      activity: ["old event", "x".repeat(20_000), "Bearer private-test-value", "Most recent reply"],
+    };
+    const models = new ScriptedModel((_, run) => [
+      [
+        {
+          text:
+            run === 1
+              ? "Try a shorter timeout."
+              : run === 2
+                ? "REQUEST"
+                : "REQUEST\nBearer private-test-value",
+        },
+      ],
+    ]);
+    const model = models.languageModel("chat");
+    const ask = (contextBudget = 1200) =>
+      runSideChat({ model, contextBudget }, context, [], "What now?");
+    await expect(ask()).resolves.toMatchObject({ kind: "answer" });
+    const prompt = promptOf(models.requests[0]!);
+    expect(prompt).toContain("DEV/pay");
+    expect(prompt).toContain("Most recent reply");
+    expect(prompt).not.toMatch(/old event|private-test-value/);
+    expect(prompt.length).toBeLessThan(4800);
+    await expect(ask()).rejects.toThrow("Incomplete");
+    await expect(ask()).rejects.toThrow("Incomplete");
+    await expect(ask(1)).rejects.toThrow("budget");
+    expect(models.requests).toHaveLength(3);
+  });
+
   it("uses model metadata within the working budget, including Vertex aliases", () => {
     expect(contextLimit("vertex:gemini-3-pro")).toBe(400_000);
     expect(contextLimit("gemini-2.5-pro", 2_000_000)).toBe(1_048_576);

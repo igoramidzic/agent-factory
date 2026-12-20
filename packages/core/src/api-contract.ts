@@ -604,6 +604,7 @@ const taskModelsSchema = z.object({
 });
 
 export const taskDetailSchema = taskSchema.extend({
+  sideChatAvailable: z.literal(true).optional(),
   chat: z
     .object({
       /** Present when this chat accepts model changes on follow-up turns. */
@@ -837,6 +838,8 @@ const messageTurnSchema = chatTurnSchema.safeExtend({
 export type MessageTurn = z.infer<typeof messageTurnSchema>;
 
 export const sendMessageRequestSchema = z.object({
+  /** Confirm a specific side turn. Its ID doubles as the message retry key. */
+  sideChatId: z.uuid().optional(),
   queue: z.boolean().optional(),
   scopeVersion: z.int().nonnegative().optional(),
   turn: messageTurnSchema.optional(),
@@ -844,6 +847,39 @@ export const sendMessageRequestSchema = z.object({
   text: z.string().trim().min(1).max(20_000),
 });
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
+
+export const sideChatQuerySchema = z.strictObject({ chatId: z.uuid().optional() });
+export const sideQuestionSchema = z.strictObject({
+  chatId: z.uuid(),
+  id: z.uuid(),
+  after: z.int().nonnegative(),
+  question: sendMessageRequestSchema.shape.text,
+  /** Overrides apply only to this side chat. */
+  model: createTaskRequestSchema.shape.model,
+  effort: createTaskRequestSchema.shape.effort,
+});
+export type SideQuestion = z.infer<typeof sideQuestionSchema>;
+
+export const sideTurnSchema = z.object({
+  id: z.uuid(),
+  question: z.string(),
+  /** Earlier exchanges predate per-chat model selection. */
+  model: z.string().nullish(),
+  effort: z.enum(EFFORTS).nullish(),
+  /** A request is the exact, unsent text to review in the confirmation. */
+  kind: z.enum(["answer", "request"]),
+  text: z.string(),
+  sent: z.boolean(),
+});
+export type SideTurn = z.infer<typeof sideTurnSchema>;
+
+export const sideChatHistorySchema = z.object({
+  models: taskModelsSchema.optional(),
+  mainModel: z.string().optional(),
+  chats: z.array(z.object({ id: z.uuid(), title: z.string() })),
+  turns: z.array(sideTurnSchema),
+});
+export type SideChatHistory = z.infer<typeof sideChatHistorySchema>;
 
 export const queuedMessageActionSchema = z.discriminatedUnion("action", [
   z.strictObject({ seq: z.int().positive(), action: z.enum(["steer", "remove"]) }),
@@ -1352,6 +1388,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    Each SSE message: `id: <seq>`, `event: <type>`, `data: <EventDto JSON>`.
  *                                    A `: ping` comment is sent every 15 s.
  *   POST /tasks/:id/reply         -> TaskDetailDto        body: ReplyRequest
+ *   GET  /tasks/:id/side-chats    -> SideChatHistory (optional chatId, defaults to most recent)
+ *   POST /tasks/:id/side-chats    -> SideTurn            body: SideQuestion
  *   POST /tasks/:id/messages      -> TaskDetailDto        body: SendMessageRequest. On a task
  *                                    that has stopped (completed, failed, cancelled): a follow-up,
  *                                    the agent picks the conversation up again on the same
@@ -1429,6 +1467,7 @@ export const ROUTES = {
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   queuedMessage: (id: string) => `/tasks/${encodeURIComponent(id)}/messages/queue`,
+  sideChats: (id: string) => `/tasks/${encodeURIComponent(id)}/side-chats`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
   extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,

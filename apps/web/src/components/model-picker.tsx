@@ -37,6 +37,7 @@ export function useModelCommand() {
  * chosen model.
  */
 export function ModelPicker({
+  label = "Task model",
   models,
   value,
   onChange,
@@ -44,6 +45,7 @@ export function ModelPicker({
   inChat = false,
   control,
 }: {
+  label?: string;
   models: TaskModels;
   value: ModelChoice;
   onChange: (choice: ModelChoice) => void;
@@ -59,6 +61,7 @@ export function ModelPicker({
     return (
       <ModelSlider
         {...popup}
+        label={label}
         models={models}
         value={single ? { ...value, pinned: true } : value}
         onChange={onChange}
@@ -73,7 +76,7 @@ export function ModelPicker({
   if (models.available.length < 2) {
     return (
       <span
-        aria-label="Task model"
+        aria-label={label}
         title={value.model}
         className="min-w-0 truncate px-1.5 text-xs text-muted-foreground"
       >
@@ -90,7 +93,7 @@ export function ModelPicker({
         onValueChange={(model) => onChange({ ...value, model, pinned: true })}
         disabled={disabled}
       >
-        <SelectTrigger size="sm" aria-label="Task model" title={value.model} className={trigger}>
+        <SelectTrigger size="sm" aria-label={label} title={value.model} className={trigger}>
           <span className="truncate">{name(value.model)}</span>
         </SelectTrigger>
         <SelectContent position="popper" align="end" collisionPadding={10}>
@@ -105,13 +108,21 @@ export function ModelPicker({
   }
 
   return (
-    <ModelSlider {...popup} models={models} value={value} onChange={onChange} disabled={disabled} />
+    <ModelSlider
+      {...popup}
+      label={label}
+      models={models}
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+    />
   );
 }
 
 function ModelSlider({
   open,
   onOpenChange,
+  label,
   models,
   value,
   onChange,
@@ -120,6 +131,7 @@ function ModelSlider({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  label: string;
   models: TaskModels;
   value: ModelChoice;
   onChange: (choice: ModelChoice) => void;
@@ -155,7 +167,7 @@ function ModelSlider({
           type="button"
           variant="ghost"
           size="sm"
-          aria-label="Task model"
+          aria-label={label}
           aria-description={`${name(value.model)}, ${effort} thinking`}
           title={value.model}
           disabled={disabled}

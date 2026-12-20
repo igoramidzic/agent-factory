@@ -33,6 +33,14 @@ await client.sendMessage(chat.id, {
 
 Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messages`. Both return `TaskDetailDto`. Wait for the first answer before sending a separate follow-up. Concurrent unread messages can be grouped. The opening prompt lives on the task. Later prompts appear in `user.message` events.
 
+### Side chats
+
+Apply migrations through [0031](../packages/db/migrations/0031_side_chat_models.sql) before upgrading the API. With `AF_CONVERSATIONS_ENABLED=true`, the requester's task detail advertises `sideChatAvailable` for conversations and background tasks outside Reviews. Side chat history is private to that requester even on shared tasks. Deleting the task deletes its side chats.
+
+- `client.sideChats(taskId, chatId?)` reads `GET /v1/tasks/:id/side-chats`. It returns the main model, the model catalog when available, a list of chat titles and the turns for the specified chat or the most recent one. A fresh UUID selects an empty chat.
+- `client.askSideChat(taskId, { chatId, id, after, question, model?, effort? })` posts to the same path. Supply a new turn UUID, the number of turns already read and up to 20,000 characters. Optional settings apply only to this side chat. Choose a model from `models.available`. Omitted settings inherit the previous side turn’s model and effort, falling back to the main task’s settings. Retry with the same IDs and body. Reload history on a 409. The API makes one tool-free model call with bounded task activity and side history. This never enqueues work or appends task events.
+- For a `request` turn, preview `turn.text`. A requester may also choose to share the original question of an `answer` turn. Only after confirmation, use the normal `client.sendMessage` call with that exact text, `sideChatId: chatId` and `requestId: turn.id`. Preserve the main intent and scope rules. Queueing, attachments, approvals and new model settings are unavailable for this send. The resulting `user.message` includes `sideChatId` for reopening the discussion.
+
 ### Model and thinking changes
 
 When `detail.chat.models` is present, follow-up turns accept an optional `turn.model` from its `available` list and an optional `turn.effort` of `low`, `medium` or `high`. The chat keeps each setting until it changes. Include a fresh request ID if you change the settings on a retry. An unlisted selection returns 400. The selected model must support any screenshot in the same message.

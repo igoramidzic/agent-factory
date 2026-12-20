@@ -1,4 +1,5 @@
 import type { QueuedMessageAction } from "@af/core/api-contract";
+import { SideChats } from "./side-chats";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
 import type { PipelineState, ReviewQuestion, ReviewAnswer } from "@af/core";
@@ -749,6 +750,10 @@ export class PgStore
            lag(total, 1, 0) OVER (PARTITION BY task_id, cumulative ORDER BY seq)
            ELSE 0 END AS used
          FROM completions
+         UNION ALL
+         SELECT (s.created_at AT TIME ZONE $2)::date, s.tokens
+         FROM tasks t JOIN side_chat_turns s ON s.task_id = t.id
+         WHERE t.requester_id = $1
        )
        SELECT to_char(day, 'YYYY-MM-DD') AS day, sum(greatest(used, 0))::float8 AS tokens
        FROM turns WHERE day >= (now() AT TIME ZONE $2)::date - 181
@@ -909,6 +914,10 @@ export class PgStore
     });
   }
 
+  get sideChats() {
+    return new SideChats(this.pool);
+  }
+
   get discussionActions() {
     return new DiscussionActions(this.pool);
   }
@@ -984,14 +993,22 @@ export class PgStore
     turn?: MessageTurn,
     scopeVersion?: number,
     queue = false,
-    fix?: Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
+    origin?: { sideChatId: string } | Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
   ): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       await unlocked(db, task);
       if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
         throw new StoreError("conflict", "Ask about this merge request in Reviews.");
-      const key = task.options.workflow === "conversation" || queue ? requestId : undefined;
+      const fix = origin && !("sideChatId" in origin) ? origin : undefined;
+      const sideChatId = origin && "sideChatId" in origin ? origin.sideChatId : undefined;
+      const key =
+        task.options.workflow === "conversation" || queue || sideChatId ? requestId : undefined;
+      if (
+        sideChatId &&
+        (!key || queue || turn?.model || turn?.effort || turn?.attachment || turn?.approvedPlanId)
+      )
+        throw new StoreError("invalid", "Confirm one side chat request without changing settings.");
       if (turn && !key) throw new StoreError("invalid", "Choose a chat and include a request ID.");
       if (
         fix &&
@@ -1003,17 +1020,19 @@ export class PgStore
         conflict();
       // Preserve legacy v0 retry keys. The same words in another scope are a different turn.
       const fingerprint =
-        queue || turn || scopeVersion
+        queue || turn || scopeVersion || sideChatId
           ? createHash("sha256")
               .update(
                 JSON.stringify(
-                  queue
-                    ? ["queue", turn, scopeVersion]
-                    : fix
-                      ? [turn, fix.input]
-                      : scopeVersion
-                        ? [turn, scopeVersion]
-                        : turn,
+                  sideChatId
+                    ? ["sideChat", sideChatId, turn, scopeVersion]
+                    : queue
+                      ? ["queue", turn, scopeVersion]
+                      : fix
+                        ? [turn, fix.input]
+                        : scopeVersion
+                          ? [turn, scopeVersion]
+                          : turn,
                 ),
               )
               .digest("hex")
@@ -1027,6 +1046,7 @@ export class PgStore
         previousModel:
           turn?.model && turn.model !== task.options.model ? task.options.model : undefined,
         fingerprint,
+        sideChatId,
       };
       if (key) {
         const prior = await db.query<{ text: string; fingerprint: string | null }>(
@@ -1042,6 +1062,20 @@ export class PgStore
             throw new StoreError("conflict", "This request ID already belongs to another message.");
           return mapTask(task);
         }
+      }
+      // Bind confirmation to the actual preview, in the same transaction as
+      // the ordinary steer/follow-up. A retry returns above, even after reload.
+      if (sideChatId) {
+        const result = await db.query(
+          `UPDATE side_chat_turns SET sent=true WHERE task_id=$1 AND chat_id=$2 AND id=$3
+           AND NOT sent AND (CASE WHEN kind='request' THEN text ELSE question END)=$4`,
+          [taskId, sideChatId, key, text],
+        );
+        if (!result.rowCount)
+          throw new StoreError(
+            "conflict",
+            "This side chat request is unavailable or already sent.",
+          );
       }
       if (!fix && (task.options.scopeVersion ?? 0) !== (scopeVersion ?? 0))
         throw new StoreError("conflict", "The repositories changed. Review them before sending.");

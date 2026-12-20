@@ -22,6 +22,14 @@ Type `/` at the start of a message to see the commands for that chat. Keep typin
 
 Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. You can undo the action or open the archived chat and use `/unarchive`. Use `/new` to start a chat.
 
+## Side chats
+
+Choose **Start side chat** from the chat options menu, or open the panel and select **Side chat** beside **Changes**. Ask a question while the main task keeps working. Each answer uses the task’s recent messages and progress, plus the earlier exchanges in that side chat. The model has no tools and cannot inspect files, edit code or run commands.
+
+A new side chat starts with the main chat’s model and thinking level. Select the model below the side chat input to change either setting for that chat alone. Reopening a side chat restores the settings used for its last reply.
+
+If you ask for work, read the proposed message and select **Keep here** or **Send to main chat**. Only the approved message goes into the main chat, where the usual permissions and visibility apply. Select **From side chat** on that message to reopen the discussion. The history menu in the panel lists your other side chats for the task.
+
 ## Changing models
 
 Select the model beside **Send** to choose another model for this chat. A preview appears above the composer. Choose the original model again to undo the switch before sending. Once you send, a line above the message records the switch. Hover over the information icon, focus it or tap it to learn how switching can affect earlier context.
