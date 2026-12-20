@@ -58,7 +58,7 @@ it("completes onboarding without creating a real task or overwriting a saved dra
   );
   await user.click(screen.getByRole("textbox", { name: "Describe a task" }));
   await user.click(await screen.findByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("button", { name: /practice\/storefront/ }));
+  await user.click(await screen.findByRole("option", { name: /practice\/storefront/ }));
   await user.click(screen.getByRole("button", { name: "Start task" }));
 
   // Each page change includes a pause before its first card appears.

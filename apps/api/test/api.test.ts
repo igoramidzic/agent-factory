@@ -1,5 +1,5 @@
 import type { AddressInfo } from "node:net";
-import { ApiError, createClient, type AgentFactoryClient } from "@af/client";
+import { createAccountClient, ApiError, createClient, type AgentFactoryClient } from "@af/client";
 import {
   buildEscalation,
   loadEnv,
@@ -193,6 +193,30 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     await db.store.revokeApiTokens(user!.id);
     expect(await status(temporary.me())).toBe(401);
     ({ client: root } = await clientFor("root@example.com"));
+  });
+
+  it("counts only the caller's tokens, including only new usage on pipeline follow-ups", async () => {
+    const task = await ada.createTask({ repo: "ledger", prompt: "Daily totals" });
+    try {
+      for (const [turn, inputTokens] of [10, 30, 7, 7].entries()) {
+        await db.store.appendEvent(task.id, "task.completed", {
+          turn: turn + 1,
+          ...(turn < 2 ? { result: {} } : {}),
+          usage: { inputTokens, outputTokens: 2, cachedInputTokens: 5 },
+        });
+      }
+      const account = createAccountClient({ baseUrl, token: adaToken });
+      expect(await account.tokenUsage("Etc/UTC")).toEqual([
+        { day: new Date().toISOString().slice(0, 10), tokens: 50 },
+      ]);
+      const other = await clientFor("eve@example.com");
+      expect(await createAccountClient({ baseUrl, token: other.token }).tokenUsage("UTC")).toEqual(
+        [],
+      );
+      expect(await status(account.tokenUsage("invalid"))).toBe(400);
+    } finally {
+      await db.pool.query("DELETE FROM tasks WHERE id=$1", [task.id]);
+    }
   });
 
   it("only records onboarding for the caller, including repeated browser restores", async () => {

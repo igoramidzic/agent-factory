@@ -46,6 +46,7 @@ beforeEach(() => {
 });
 
 function render(path = "/tasks") {
+  if (!query.getQueryData(["catalog"])) query.setQueryData(["catalog"], { tlas: [] });
   // Nothing shows under the composer until the person's tasks have arrived.
   if (!query.getQueryData(["tasks", "all", "mine"])) seedTasks("mine", []);
   return renderToStaticMarkup(
@@ -299,8 +300,10 @@ it("keeps the new chat clear of history and activity, including inside a project
     expect(page).not.toMatch(
       /Earlier|Old result|In progress|Suggested from|New results|New in Boxes/,
     );
+    expect(page).toContain("Daily token usage");
   }
   expect(pageOf(render("/tasks?tasks=mine"))).toContain("Earlier");
+  expect(pageOf(render("/tasks?tasks=mine"))).not.toContain("<figure");
   expect(pageOf(render("/tasks?q=Old"))).toContain("Old result");
 });
 

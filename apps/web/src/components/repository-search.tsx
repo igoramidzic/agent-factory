@@ -10,7 +10,7 @@ import { errorMessage } from "@/lib/format";
 
 type Props = Pick<
   ComponentProps<typeof RepoPicker>,
-  "disabled" | "invalid" | "value" | "onChange" | "loading" | "inline"
+  "disabled" | "invalid" | "value" | "onChange" | "loading" | "inline" | "onRemove" | "full"
 > & {
   catalog: CatalogResponse | undefined;
   catalogError: unknown;
@@ -65,6 +65,7 @@ export function RepositorySearch({
   return (
     <RepoPicker
       {...props}
+      picked={props.inline ? selected : undefined}
       open={open}
       onOpenChange={setOpen}
       groups={groups}

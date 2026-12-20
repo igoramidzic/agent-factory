@@ -390,6 +390,15 @@
   /* Content that has just arrived fades in, where a placeholder would have stood. */
   --animate-reveal: reveal 260ms ease-out both;
 
+  --animate-usage-cell: usage-cell 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+
+  @keyframes usage-cell {
+    from {
+      opacity: 0;
+      scale: 0.45;
+    }
+  }
+
   @keyframes reveal {
     from {
       opacity: 0;

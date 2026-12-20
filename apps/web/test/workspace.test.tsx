@@ -54,7 +54,7 @@ function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, r
 const chats = () => screen.findByRole("navigation", { name: "Chats" });
 const sidebar = () => document.querySelector<HTMLElement>("[data-slot=sidebar]")!;
 
-it("lists chats by repository with what each needs, and marks the open one", async () => {
+it("lists recent chats newest first with what each needs, and marks the open one", async () => {
   const user = userEvent.setup();
   workspace([
     chat("Old docs fix"),
@@ -68,19 +68,15 @@ it("lists chats by repository with what each needs, and marks the open one", asy
     chat("How does auth work?", { repoSlug: null, workflow: "conversation", updatedAt: at(3) }),
   ]);
   const list = within(await chats());
-  // The repository last worked in comes first, and the newest chat first inside it.
+  // One list, whatever the repository: the chat last worked in comes first.
   await list.findByRole("link", { name: "Export entries, Working" });
   expect(
     list.getAllByRole("link").map((link) => link.getAttribute("aria-label") ?? link.title),
   ).toEqual(["Export entries", "Pick a format", "How does auth work?", "Old docs fix"]);
-  expect(list.getAllByRole("button").map((button) => button.textContent)).toEqual([
-    "team/ledger",
-    "No repository",
-    "team/docs",
-  ]);
+  expect(list.queryByRole("button")).toBeNull();
   list.getByRole("link", { name: "Pick a format, Needs your answer" });
   // One chat needs the person: the list and the way to a new chat both say so.
-  expect(within(await chats()).getByRole("heading").textContent).toMatch(/Chats.*1/);
+  expect(within(await chats()).getByRole("heading").textContent).toMatch(/Recents.*1/);
   const main = within(screen.getByRole("navigation", { name: "Main" }));
   const home = main.getByRole("link", { name: /^New chat/ });
   expect(home.getAttribute("aria-label")).toContain("1 needs you");
@@ -109,52 +105,6 @@ it("says so when there are no chats yet, and nothing while they load or fail", a
   });
   await chats();
   await waitFor(() => expect(screen.queryByText(/No chats yet/)).toBeNull());
-});
-
-it("folds a repository away, still saying what in it needs an answer, and remembers that", async () => {
-  const user = userEvent.setup();
-  const tasks = [
-    chat("Pick a format", { status: "awaiting_input", finishedAt: null }),
-    chat("Other work", { repoSlug: "team/ledger" }),
-  ];
-  const page = workspace(tasks);
-  const list = within(await chats());
-  const docs = await list.findByRole("button", { name: /docs/ });
-  expect(docs.getAttribute("aria-expanded")).toBe("true");
-  await user.click(docs);
-  expect(docs.getAttribute("aria-expanded")).toBe("false");
-  expect(list.queryByRole("link", { name: /Pick a format/ })).toBeNull();
-  expect(docs.textContent).toMatch(/docs.*1/);
-  list.getByRole("link", { name: /Other work/ });
-
-  page.unmount();
-  workspace(tasks);
-  const again = within(await chats());
-  expect((await again.findByRole("button", { name: /docs/ })).getAttribute("aria-expanded")).toBe(
-    "false",
-  );
-  await user.click(again.getByRole("button", { name: /docs/ }));
-  await again.findByRole("link", { name: /Pick a format/ });
-});
-
-it("keeps a long repository short until the rest of its chats are asked for", async () => {
-  const user = userEvent.setup();
-  const many = Array.from({ length: 9 }, (_, n) => chat(`Chat ${n}`, { updatedAt: at(20 - n) }));
-  const page = workspace(many);
-  const list = within(await chats());
-  await list.findByRole("link", { name: /Chat 0/ });
-  expect(list.getAllByRole("link")).toHaveLength(6);
-  await user.click(list.getByRole("button", { name: "Show 3 more" }));
-  expect(list.getAllByRole("link")).toHaveLength(9);
-  expect(list.queryByRole("button", { name: /Show/ })).toBeNull();
-  page.unmount();
-
-  // One more than fits is listed too: a button would take the same room.
-  workspace(many.slice(0, 7));
-  const seven = within(await chats());
-  await seven.findByRole("link", { name: /Chat 0/ });
-  expect(seven.getAllByRole("link")).toHaveLength(7);
-  expect(seven.queryByRole("button", { name: /Show/ })).toBeNull();
 });
 
 it("closes all the way and back, and stays that way after a reload", async () => {

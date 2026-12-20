@@ -636,6 +636,22 @@ export const taskUpdateSchema = z.discriminatedUnion("kind", [
 ]);
 export type TaskUpdate = z.infer<typeof taskUpdateSchema>;
 
+export const tokenUsageQuery = z.strictObject({
+  timeZone: z
+    .string()
+    .max(80)
+    .refine((zone) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: zone });
+        return !/^[+-]/.test(zone);
+      } catch {
+        return false;
+      }
+    }),
+});
+export const tokenUsageSchema = z.array(z.object({ day: z.iso.date(), tokens }));
+export type TokenUsage = z.infer<typeof tokenUsageSchema>;
+
 export const createMcpTokenSchema = z.strictObject({ name: z.string().trim().min(1).max(80) });
 export const mcpTokenSchema = z.object({
   id: z.uuid(),
@@ -1289,6 +1305,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  * Routes (all under /v1; with token auth they require `Authorization: Bearer <token>`):
  *
  *   GET  /me                      -> MeResponse
+ *   GET  /me/token-usage?timeZone=... -> TokenUsage    daily totals for the caller over 26 weeks
  *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
@@ -1349,6 +1366,7 @@ export const ROUTES = {
   jira: "/jira",
   me: "/me",
   mcp: "/mcp",
+  tokenUsage: "/me/token-usage",
   mcpTokens: "/me/mcp-tokens",
   mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   onboarding: "/me/onboarding",

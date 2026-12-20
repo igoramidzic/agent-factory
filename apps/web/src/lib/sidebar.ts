@@ -1,17 +1,21 @@
 import type { ChatProject, TaskDto } from "@af/core/api-contract";
-import { taskTarget } from "@/lib/format";
 import { isNewResult, type SeenResults } from "@/lib/seen-results";
 import { displayStatus } from "@/lib/task-list";
 
-/** One project's or repository's chats, newest first. */
+/** One project's chats, in the order the person sorts them. */
 export interface ChatGroup {
-  project?: ChatProject;
+  project: ChatProject;
   key: string;
   tasks: TaskDto[];
 }
 
-/** Chats that name no repository are kept together under this key. */
-export const NO_REPOSITORY = "";
+/** How the sidebar orders chats: by when they last moved, or when they were started. */
+export type ChatSort = "updated" | "created";
+
+/** The key that folds the whole Projects section away. */
+export const PROJECTS_SECTION = "section:projects";
+
+export const projectFoldKey = (project: Pick<ChatProject, "id">) => "project:" + project.id;
 
 /** When a chat last moved: a follow-up brings an old one back to the top. */
 export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): string {
@@ -19,39 +23,33 @@ export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): st
 }
 
 /**
- * User-created projects first, including empty folders. Other chats stay
- * grouped by repository. Repositories are in the order they were last
- * worked in, and so are the chats inside each. A task that arrives twice, across a
- * page boundary or from a live update, is listed once, as it was last told.
+ * The person's projects, each with its chats, including empty ones, and every other chat
+ * in one list of recents. Chats are newest first by `sort`. A chat in a project that no
+ * longer exists is a recent one. A task that arrives twice, across a page boundary or
+ * from a live update, is listed once, as it was last told.
  */
-export function chatGroups(
+export function sidebarChats(
   tasks: readonly TaskDto[],
   projects: readonly ChatProject[] = [],
-): ChatGroup[] {
+  sort: ChatSort = "updated",
+): { projects: ChatGroup[]; recents: TaskDto[] } {
   const unique = new Map<string, TaskDto>();
   for (const task of tasks) {
     const previous = unique.get(task.id);
     if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
   }
   const folders = new Map<string, ChatGroup>(
-    projects.map((project) => [project.id, { key: "project:" + project.id, project, tasks: [] }]),
+    projects.map((project) => [project.id, { key: projectFoldKey(project), project, tasks: [] }]),
   );
-  const groups = new Map<string, TaskDto[]>();
-  const newestFirst = [...unique.values()].sort((a, b) =>
-    lastActivity(b).localeCompare(lastActivity(a)),
-  );
+  const when = sort === "created" ? (task: TaskDto) => task.createdAt : lastActivity;
+  const newestFirst = [...unique.values()].sort((a, b) => when(b).localeCompare(when(a)));
+  const recents: TaskDto[] = [];
   for (const task of newestFirst) {
     const folder = task.projectId && folders.get(task.projectId);
-    if (folder) {
-      folder.tasks.push(task);
-      continue;
-    }
-    const key = taskTarget(task) ?? NO_REPOSITORY;
-    const group = groups.get(key);
-    if (group) group.push(task);
-    else groups.set(key, [task]);
+    if (folder) folder.tasks.push(task);
+    else recents.push(task);
   }
-  return [...folders.values(), ...[...groups].map(([key, tasks]) => ({ key, tasks }))];
+  return { projects: [...folders.values()], recents };
 }
 
 /** What a chat's row says about it at a glance. */
@@ -108,11 +106,12 @@ export function shortAge(iso: string, now: number): string {
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
-  /** Projects and repositories whose chats are folded away. */
+  /** Projects whose chats are folded away, and the Projects section itself. */
   folded: string[];
+  sort: ChatSort;
 }
 
-const DEFAULT_PREFS: SidebarPrefs = { collapsed: false, folded: [] };
+const DEFAULT_PREFS: SidebarPrefs = { collapsed: false, folded: [], sort: "updated" };
 
 export const sidebarKey = (base: string, user: string) => `agent-factory.sidebar:${base}:${user}`;
 
@@ -126,6 +125,7 @@ export function readSidebarPrefs(key: string): SidebarPrefs {
           "folded" in saved && Array.isArray(saved.folded)
             ? saved.folded.filter((entry): entry is string => typeof entry === "string")
             : [],
+        sort: "sort" in saved && saved.sort === "created" ? "created" : "updated",
       };
   } catch {
     // Storage is off or holds something else: the sidebar opens as it does the first time.

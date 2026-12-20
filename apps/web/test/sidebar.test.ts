@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
 import {
-  chatGroups,
   chatState,
   lastActivity,
-  NO_REPOSITORY,
   readSidebarPrefs,
   saveSidebarPrefs,
   shortAge,
+  sidebarChats,
   sidebarKey,
+  type SidebarPrefs,
 } from "../src/lib/sidebar";
 import { taskDetail } from "./task-detail";
 
@@ -16,19 +16,33 @@ afterEach(() => localStorage.clear());
 
 const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
 
-it("groups chats by repository, with the repository and the chat last worked in first", () => {
-  const groups = chatGroups([
-    taskDetail({ id: "docs-old", repoSlug: "team/docs", createdAt: at(1), updatedAt: at(2) }),
-    taskDetail({ id: "ledger", repoSlug: "team/ledger", createdAt: at(3), updatedAt: at(3) }),
-    taskDetail({ id: "private", createdAt: at(4), updatedAt: at(4) }),
-    // A follow-up brings an old chat back to the top, and its repository with it.
-    taskDetail({ id: "docs-new", repoSlug: "team/docs", createdAt: at(1), updatedAt: at(9) }),
-  ]);
-  expect(groups.map((group) => [group.key, group.tasks.map((task) => task.id)])).toEqual([
-    ["team/docs", ["docs-new", "docs-old"]],
-    [NO_REPOSITORY, ["private"]],
-    ["team/ledger", ["ledger"]],
-  ]);
+it("puts each project's chats in it and lists the rest as recents, newest first", () => {
+  const launch = { id: "launch", name: "Launch" };
+  const empty = { id: "empty", name: "Empty" };
+  const tasks = [
+    taskDetail({ id: "old", createdAt: at(1), updatedAt: at(2) }),
+    taskDetail({ id: "planned", projectId: "launch", createdAt: at(3), updatedAt: at(3) }),
+    taskDetail({ id: "orphan", projectId: "deleted", createdAt: at(4), updatedAt: at(4) }),
+    // A follow-up brings an old chat back to the top.
+    taskDetail({ id: "revived", projectId: "launch", createdAt: at(1), updatedAt: at(9) }),
+    taskDetail({ id: "fresh", createdAt: at(5), updatedAt: at(5) }),
+  ];
+  const ids = ({ projects, recents }: ReturnType<typeof sidebarChats>) => ({
+    projects: projects.map((group) => [group.key, group.tasks.map((task) => task.id)]),
+    recents: recents.map((task) => task.id),
+  });
+  expect(ids(sidebarChats(tasks, [launch, empty]))).toEqual({
+    projects: [
+      ["project:launch", ["revived", "planned"]],
+      ["project:empty", []],
+    ],
+    recents: ["fresh", "orphan", "old"],
+  });
+  // Sorted by when they were started, the follow-up no longer counts.
+  expect(ids(sidebarChats(tasks, [launch], "created"))).toEqual({
+    projects: [["project:launch", ["planned", "revived"]]],
+    recents: ["fresh", "orphan", "old"],
+  });
 });
 
 it("lists a chat once, as it was last told, when it arrives twice", () => {
@@ -38,8 +52,8 @@ it("lists a chat once, as it was last told, when it arrives twice", () => {
     [stale, fresh],
     [fresh, stale],
   ])
-    expect(chatGroups(order)).toEqual([{ key: NO_REPOSITORY, tasks: [fresh] }]);
-  expect(chatGroups([])).toEqual([]);
+    expect(sidebarChats(order)).toEqual({ projects: [], recents: [fresh] });
+  expect(sidebarChats([])).toEqual({ projects: [], recents: [] });
 });
 
 it("takes the later of when a chat was made and when it last changed", () => {
@@ -99,18 +113,23 @@ it("remembers the sidebar per person and deployment, and survives anything else 
   const key = sidebarKey("https://boxes.example", "me");
   expect(key).not.toBe(sidebarKey("https://boxes.example", "you"));
   expect(key).not.toBe(sidebarKey("https://other.example", "me"));
-  expect(readSidebarPrefs(key)).toEqual({ collapsed: false, folded: [] });
+  const fresh = { collapsed: false, folded: [], sort: "updated" };
+  expect(readSidebarPrefs(key)).toEqual(fresh);
 
-  saveSidebarPrefs(key, { collapsed: true, folded: ["team/docs"] });
-  expect(readSidebarPrefs(key)).toEqual({ collapsed: true, folded: ["team/docs"] });
+  const chosen: SidebarPrefs = { collapsed: true, folded: ["project:a"], sort: "created" };
+  saveSidebarPrefs(key, chosen);
+  expect(readSidebarPrefs(key)).toEqual(chosen);
   expect(readSidebarPrefs(sidebarKey("https://boxes.example", "you")).collapsed).toBe(false);
 
-  localStorage.setItem(key, JSON.stringify({ collapsed: "yes", folded: ["a", 7, null] }));
-  expect(readSidebarPrefs(key)).toEqual({ collapsed: false, folded: ["a"] });
+  localStorage.setItem(
+    key,
+    JSON.stringify({ collapsed: "yes", folded: ["a", 7, null], sort: "alphabetical" }),
+  );
+  expect(readSidebarPrefs(key)).toEqual({ ...fresh, folded: ["a"] });
   localStorage.setItem(key, JSON.stringify({ folded: "all" }));
-  expect(readSidebarPrefs(key)).toEqual({ collapsed: false, folded: [] });
+  expect(readSidebarPrefs(key)).toEqual(fresh);
   for (const broken of ["{", "7", "null"]) {
     localStorage.setItem(key, broken);
-    expect(readSidebarPrefs(key)).toEqual({ collapsed: false, folded: [] });
+    expect(readSidebarPrefs(key)).toEqual(fresh);
   }
 });

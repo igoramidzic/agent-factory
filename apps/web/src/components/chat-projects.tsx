@@ -8,6 +8,7 @@ import {
   LayersIcon,
   PencilIcon,
   PlusIcon,
+  SquarePenIcon,
   Trash2Icon,
 } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
@@ -102,8 +103,8 @@ function ProjectDialog({
           <DialogDescription className="wrap-anywhere">
             {deleting ? (
               <>
-                All chats in <strong>{change.project.name}</strong> will stay in Chats, outside the
-                project.
+                All chats in <strong>{change.project.name}</strong> will move to Recents, outside
+                the project.
               </>
             ) : (
               "Group related chats, even when they use different repositories."
@@ -175,7 +176,7 @@ export function NewProject() {
         title="New project"
         onClick={() => setOpen(true)}
       >
-        <FolderPlusIcon />
+        <PlusIcon />
       </Button>
       {open && (
         <ProjectDialog
@@ -200,7 +201,7 @@ export function ProjectActions({ project }: { project: ChatProject }) {
           aria-label={start}
           title={start}
         >
-          <PlusIcon />
+          <SquarePenIcon />
         </Link>
       </Button>
       <DropdownMenu modal={false}>

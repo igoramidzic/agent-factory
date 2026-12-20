@@ -85,7 +85,7 @@ it("uses a single text input for questions and changes without modes or attachme
   expect(readDraft(draft)).not.toHaveProperty("intent");
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   await user.click(
-    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("button"),
+    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("option"),
   );
   await user.type(input, "{Enter}");
   await screen.findByRole("heading", { name: "/tasks/chat" });
@@ -116,7 +116,7 @@ it("uses chat on older chat servers even when editing is unavailable", async () 
   expect(readDraft(draft).conversation).toBe(true);
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   await user.click(
-    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("button"),
+    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("option"),
   );
   await user.click(screen.getByRole("button", { name: "Send message" }));
   await screen.findByRole("heading", { name: "/tasks/chat" });
@@ -142,7 +142,7 @@ it("shows the configured default and sends the chosen model with the task", asyn
   expect(readDraft(draft).model).toBe("gemini-a");
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   const recent = await screen.findByRole("group", { name: "Recently used" });
-  await user.click(within(recent).getByRole("button"));
+  await user.click(within(recent).getByRole("option"));
   await user.click(screen.getByRole("button", { name: "Start task" }));
   await screen.findByRole("heading", { name: "/tasks/created" });
   expect(client.createTask).toHaveBeenCalledWith({
@@ -162,7 +162,7 @@ it("refreshes a removed model before submitting the draft", async () => {
   await user.click(await screen.findByRole("combobox", { name: "Task model" }));
   await user.click(await screen.findByRole("option", { name: "Claude B" }));
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("button", { name: /team\/ledger/ }));
+  await user.click(await screen.findByRole("option", { name: /team\/ledger/ }));
   client.catalog.mockResolvedValue({
     ...catalog,
     taskModels: { available: ["gemini-a"], default: "gemini-a" },
@@ -179,7 +179,7 @@ it("refreshes a removed model before submitting the draft", async () => {
 async function chooseRecent(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   const recent = await screen.findByRole("group", { name: "Recently used" });
-  await user.click(within(recent).getByRole("button"));
+  await user.click(within(recent).getByRole("option"));
 }
 
 it("shows a lone model as text and sends it without a choice to make", async () => {
@@ -271,13 +271,18 @@ it("requires an explicit repository, preserves a failed request and clears it on
   await user.type(input, "  Change{Shift>}{Enter}{/Shift}exports {Enter}");
   expect(screen.getByRole("alert").textContent).toContain("Choose a repository");
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  const search = screen.getByRole("searchbox");
-  await user.type(search, "accounts{Enter}");
+  const search = screen.getByRole("combobox", { name: "Search repositories" });
+  await user.type(search, "accounts");
   expect(client.createTask).not.toHaveBeenCalled();
+  // The search keeps the focus while the arrows move through the results.
   const recent = await screen.findByRole("group", { name: "Recently used" });
-  await user.keyboard("{ArrowDown}");
-  expect(document.activeElement).toBe(within(recent).getByRole("button"));
+  const ledgerOption = within(recent).getByRole("option");
+  await waitFor(() => expect(ledgerOption.getAttribute("aria-selected")).toBe("true"));
+  await user.keyboard("{ArrowDown}{ArrowUp}");
+  expect(document.activeElement).toBe(search);
+  expect(ledgerOption.getAttribute("aria-selected")).toBe("true");
   await user.keyboard("{Enter}");
+  expect(client.createTask).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(input);
 
   client.createTask.mockRejectedValueOnce(new Error("Queue full"));
@@ -310,11 +315,11 @@ it("keeps blocked recent projects out of the picker’s eligible results and add
   const blocked = await screen.findByRole("group", { name: "No access to push" });
   expect(
     within(blocked)
-      .getAllByRole<HTMLButtonElement>("button")
-      .map((b) => b.disabled),
-  ).toEqual([true, true, true]);
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("aria-disabled")),
+  ).toEqual(["true", "true", "true"]);
   expect(screen.queryByRole("group", { name: "Recently used" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "team/fresh" }));
+  await user.click(screen.getByRole("option", { name: "team/fresh" }));
   client.setGitLabRepo.mockImplementationOnce(async () => {
     client.catalog.mockResolvedValue({
       tlas: [{ ...catalog.tlas[0]!, repos: [{ ...ledger, slug: "team/fresh", name: "fresh" }] }],
@@ -334,7 +339,7 @@ it("keeps blocked recent projects out of the picker’s eligible results and add
 it("refuses to submit if the selected catalog entry was reassigned", async () => {
   const { client, user, input } = setup();
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("button", { name: /team\/ledger/ }));
+  await user.click(await screen.findByRole("option", { name: /team\/ledger/ }));
   client.catalog.mockResolvedValue({
     tlas: [{ ...catalog.tlas[0]!, repos: [{ ...ledger, slug: "other/ledger" }] }],
   });
@@ -393,11 +398,13 @@ it("searches the local GitHub account, saves the provider and submits the exact 
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   await screen.findByText("GitHub · @me");
   expect(gitlabStatus).not.toHaveBeenCalled();
-  expect(screen.getAllByRole("button", { name: /listed/ })).toHaveLength(1);
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: /Archived/ }).disabled).toBe(true);
-  await user.type(screen.getByRole("searchbox"), "fresh");
+  expect(screen.getAllByRole("option", { name: /listed/ })).toHaveLength(1);
+  expect(screen.getByRole("option", { name: /Archived/ }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  await user.type(screen.getByRole("combobox", { name: "Search repositories" }), "fresh");
   expect(screen.queryByText("me/old")).toBeNull();
-  await user.click(screen.getByRole("button", { name: /me\/fresh/ }));
+  await user.click(screen.getByRole("option", { name: /me\/fresh/ }));
   expect(readDraft(draft).repo).toEqual({ slug: "me/fresh", provider: "github" });
   await user.type(screen.getByLabelText("Describe a task"), "Fix dates{Enter}");
   await screen.findByText("/tasks/created");

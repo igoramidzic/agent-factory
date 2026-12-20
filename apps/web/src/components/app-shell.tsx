@@ -127,14 +127,8 @@ function Shell() {
           collapsed={prefs.collapsed}
           onCollapse={() => setPrefs((prefs) => ({ ...prefs, collapsed: true }))}
           folded={prefs.folded}
-          onFold={(key) =>
-            setPrefs((prefs) => ({
-              ...prefs,
-              folded: prefs.folded.includes(key)
-                ? prefs.folded.filter((entry) => entry !== key)
-                : [...prefs.folded, key],
-            }))
-          }
+          sort={prefs.sort}
+          onPrefs={setPrefs}
           search={
             <CommandPalette
               open={paletteOpen}

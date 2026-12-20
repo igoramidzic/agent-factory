@@ -92,7 +92,7 @@ const button = (name: string) => screen.findByRole("button", { name });
 const drawer = () => document.querySelector<HTMLElement>("[data-slot=sidebar]")!;
 const location = () => screen.getByTestId("location").textContent;
 
-it("groups chats independently of repository, folds projects and keeps unknown folders discoverable", async () => {
+it("groups chats independently of repository, folds projects and lists the rest as recents", async () => {
   const chats = [
     chat("Sketch", { projectId: first.id }),
     chat("API", { projectId: first.id, repoSlug: "team/api" }),
@@ -106,9 +106,12 @@ it("groups chats independently of repository, folds projects and keeps unknown f
   const list = within(await screen.findByRole("list", { name: "Launch" }));
   expect(list.getAllByRole("link").map((link) => link.title)).toEqual(["Sketch", "API"]);
   expect(screen.queryByRole("list", { name: "team/api" })).toBeNull();
-  expect(
-    within(screen.getByRole("list", { name: "No repository" })).getByRole("link", { name: /Old/ }),
-  ).toBeTruthy();
+  const recents = within(screen.getByRole("list", { name: "Recents" }));
+  const listed = recents.getAllByRole("link").map((link) => link.title);
+  expect(listed).toEqual(expect.arrayContaining(["Web", "Old"]));
+  expect(listed).not.toContain("Sketch");
+  // An empty project says so.
+  within(screen.getByRole("list", { name: "Billing" })).getByText("No chats");
   expect(screen.queryByRole("button", { name: /Move .* to project/ })).toBeNull();
   await user.click(await button("Launch"));
   expect(screen.queryByRole("link", { name: /Sketch/ })).toBeNull();
@@ -116,6 +119,82 @@ it("groups chats independently of repository, folds projects and keeps unknown f
   page({ chats });
   expect((await button("Launch")).getAttribute("aria-expanded")).toBe("false");
   expect(screen.getByRole("link", { name: /Web/ })).toBeTruthy();
+});
+
+it("keeps a long project short until the rest of its chats are asked for", async () => {
+  const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
+  const many = Array.from({ length: 8 }, (_, n) =>
+    chat(`Chat ${n}`, { projectId: first.id, updatedAt: at(20 - n) }),
+  );
+  const { user, view } = page({ chats: many });
+  const list = within(await screen.findByRole("list", { name: "Launch" }));
+  expect(list.getAllByRole("link")).toHaveLength(5);
+  await user.click(list.getByRole("button", { name: "Show 3 more" }));
+  expect(list.getAllByRole("link")).toHaveLength(8);
+  expect(list.queryByRole("button", { name: /Show/ })).toBeNull();
+  view.unmount();
+
+  // One more than fits is listed too: a button would take the same room.
+  page({ chats: many.slice(0, 6) });
+  const six = within(await screen.findByRole("list", { name: "Launch" }));
+  expect(six.getAllByRole("link")).toHaveLength(6);
+  expect(six.queryByRole("button", { name: /Show/ })).toBeNull();
+});
+
+it("folds projects one at a time, all at once or the whole section, re-sorts, and remembers", async () => {
+  const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
+  const chats = [
+    chat("Started first", { createdAt: at(1), updatedAt: at(9) }),
+    chat("Started last", { createdAt: at(5), updatedAt: at(5) }),
+    chat("Pick one", {
+      projectId: first.id,
+      status: "awaiting_input",
+      finishedAt: null,
+      mine: true,
+    }),
+  ];
+  const { user, view } = page({ chats });
+  const titles = () =>
+    within(screen.getByRole("list", { name: "Recents" }))
+      .getAllByRole("link")
+      .map((link) => link.title);
+  await screen.findByRole("list", { name: "Launch" });
+  expect(titles()).toEqual(["Started first", "Started last"]);
+
+  // A folded project still says it needs an answer.
+  await user.click(await button("Launch"));
+  const folded = await screen.findByRole("button", { name: /^Launch/ });
+  expect(folded.getAttribute("aria-expanded")).toBe("false");
+  expect(folded.textContent).toMatch(/Launch.*1/);
+
+  await user.click(await button("Sort and fold chats"));
+  await user.click(await screen.findByRole("menuitem", { name: "Collapse all projects" }));
+  expect((await button("Billing")).getAttribute("aria-expanded")).toBe("false");
+  await user.click(await button("Sort and fold chats"));
+  // The submenu opens from the keyboard, the way a pointer opens it by resting there.
+  (await screen.findByRole("menuitem", { name: "Sort chats by" })).focus();
+  await user.keyboard("{ArrowRight}");
+  (await screen.findByRole("menuitemradio", { name: "Created" })).focus();
+  await user.keyboard("{Enter}");
+  expect(titles()).toEqual(["Started last", "Started first"]);
+
+  const section = await button("Projects");
+  await user.click(section);
+  expect(section.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("button", { name: /Billing/ })).toBeNull();
+
+  view.unmount();
+  page({ chats });
+  expect((await button("Projects")).getAttribute("aria-expanded")).toBe("false");
+  await screen.findByRole("list", { name: "Recents" });
+  expect(titles()).toEqual(["Started last", "Started first"]);
+  await user.click(await button("Projects"));
+  await user.click(await button("Sort and fold chats"));
+  await user.click(await screen.findByRole("menuitem", { name: "Expand all projects" }));
+  expect(
+    (await screen.findByRole("button", { name: /^Launch/ })).getAttribute("aria-expanded"),
+  ).toBe("true");
+  expect((await button("Billing")).getAttribute("aria-expanded")).toBe("true");
 });
 
 it("creates and renames a project in the drawer and starts a new chat in it", async () => {
@@ -156,11 +235,11 @@ it("keeps existing chats available and clears the selection after deleting their
   await user.click(await button("Options for Launch"));
   await user.click(await screen.findByRole("menuitem", { name: "Delete project" }));
   const dialog = await screen.findByRole("dialog", { name: "Delete project?" });
-  expect(dialog.textContent).toContain("will stay in Chats");
+  expect(dialog.textContent).toContain("will move to Recents");
   expect(remove).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Delete project" }));
   expect(remove).toHaveBeenCalledWith(first.id);
-  await within(await screen.findByRole("list", { name: "No repository" })).findByRole("link", {
+  await within(await screen.findByRole("list", { name: "Recents" })).findByRole("link", {
     name: /Notes/,
   });
   expect(screen.queryByRole("button", { name: "Launch" })).toBeNull();

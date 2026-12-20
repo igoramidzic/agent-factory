@@ -22,6 +22,7 @@ import { TaskSplit } from "@/components/task-split";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { TokenHeatmap } from "@/components/token-heatmap";
 import { useNewChatPage } from "@/hooks/use-chat-projects";
 import { useFlip } from "@/hooks/use-flip";
 import { useNow } from "@/hooks/use-now";
@@ -309,7 +310,8 @@ export function TasksPage() {
     },
     [key, setParams],
   );
-  const newChat = useNewChatPage() && !touring;
+  const chatPage = useNewChatPage();
+  const newChat = !touring && chatPage;
   const board = !touring && !toured && !newChat;
 
   if (!tour.shows("tasks"))
@@ -319,6 +321,9 @@ export function TasksPage() {
         <PracticeComposer tour={tour} />
       </Page>
     );
+
+  // Mount the composer in its final layout once we know whether it has a setup card.
+  if (newChat === undefined) return null;
 
   return (
     <TaskSplit
@@ -332,14 +337,17 @@ export function TasksPage() {
         className={cn(
           "grid-cols-1",
           newChat
-            ? "min-h-full content-end pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            ? "min-h-full grid-rows-[1fr_auto] pb-[calc(1rem+env(safe-area-inset-bottom))]"
             : "pb-[20svh]",
         )}
       >
+        {newChat && <TokenHeatmap />}
         {/* A new chat starts here: the question, and the box to answer it in. */}
         <div
           className={cn(
             "mx-auto grid w-full max-w-3xl grid-cols-1 gap-5",
+            // Held to the bottom, also where the tracker above it is left out.
+            newChat && "row-start-2",
             board && !search && "pt-[clamp(0.5rem,9svh,6rem)] pb-2",
           )}
         >

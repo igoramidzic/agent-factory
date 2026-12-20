@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ComposerAction } from "@/components/chat-composer";
-import { Composer } from "@/components/composer-dock";
+import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTab, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
@@ -113,6 +113,7 @@ function TaskDetail({ id }: { id: string }) {
     return history;
   }, [feed.events, pendingInput, unanswered, recovered]);
   const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
+  const docked = useComposerDocked();
   const chat = task.data?.chat;
   const live = task.data ? isActive(task.data) : false;
 
@@ -273,11 +274,35 @@ function TaskDetail({ id }: { id: string }) {
   }
   if (!task.data)
     return (
-      <Page>
-        <p role="status" className="text-xs text-muted-foreground">
-          Loading task…
-        </p>
-      </Page>
+      <div className="flex h-full min-h-0 flex-col">
+        <Page className="max-w-3xl content-start">
+          <p role="status" className="text-xs text-muted-foreground">
+            Loading task…
+          </p>
+        </Page>
+        {/* The shared box stays on screen while the chat arrives. */}
+        {docked && (
+          <div className="mt-auto shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
+            <div className="mx-auto w-full max-w-3xl">
+              <Composer
+                name="Send a message"
+                label="Message the agents"
+                placeholder="Send a message…"
+                value={message}
+                onChange={setMessage}
+                // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
+                readOnly
+                onSend={() => undefined}
+                footer={
+                  <div className="ml-auto flex">
+                    <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
+                  </div>
+                }
+              />
+            </div>
+          </div>
+        )}
+      </div>
     );
 
   const data = task.data;

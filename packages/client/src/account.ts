@@ -8,6 +8,8 @@ import {
   API_PREFIX,
   ROUTES,
   issuedMcpTokenSchema,
+  tokenUsageSchema,
+  type TokenUsage,
   mcpTokensSchema,
   type IssuedMcpToken,
   type McpTokenDto,
@@ -34,6 +36,7 @@ export interface AccountClientOptions {
 }
 
 export interface AccountClient {
+  tokenUsage(timeZone: string): Promise<TokenUsage>;
   listMcpTokens(): Promise<McpTokenDto[]>;
   createMcpToken(name: string): Promise<IssuedMcpToken>;
   revokeMcpToken(id: string): Promise<void>;
@@ -90,6 +93,12 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
   }
 
   return {
+    tokenUsage: (timeZone) =>
+      call(
+        "GET",
+        `${ROUTES.tokenUsage}?timeZone=${encodeURIComponent(timeZone)}`,
+        tokenUsageSchema,
+      ),
     listMcpTokens: () => call("GET", ROUTES.mcpTokens, mcpTokensSchema),
     createMcpToken: (name) => call("POST", ROUTES.mcpTokens, issuedMcpTokenSchema, { name }),
     revokeMcpToken: async (id) => {

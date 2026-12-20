@@ -24,6 +24,7 @@ import {
   ROUTES,
   catalogQuerySchema,
   gitlabProjectPathSchema,
+  tokenUsageQuery,
   createMcpTokenSchema,
   TASK_LABEL,
   PRIVATE_LABEL,
@@ -845,6 +846,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         );
         if (!principal) throw new HttpError(401, "unauthorized", "Missing or invalid API token.");
         principals.set(request, principal);
+      });
+
+      api.get(ROUTES.tokenUsage, async (request, reply) => {
+        const { timeZone } = parse(tokenUsageQuery, request.query);
+        reply.header("cache-control", "private, no-store");
+        return store.tokenUsage(principalOf(request).userId, timeZone);
       });
 
       if (auth.id === "token") {

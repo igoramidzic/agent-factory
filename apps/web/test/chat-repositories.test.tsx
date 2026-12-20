@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { expect, vi, it } from "vitest";
@@ -34,9 +34,11 @@ const catalog = {
 };
 const button = (name: string) => screen.getByRole("button", { name });
 const missing = (name: string) => expect(screen.queryByRole("button", { name })).toBeNull();
+const option = (name: string | RegExp) => screen.getByRole("option", { name });
 const selection = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("button", { name: "team/" + name }));
+  await user.click(await screen.findByRole("option", { name: "team/" + name }));
 };
+const disabled = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
 
 function setup(empty = false, extra: Partial<AgentFactoryClient> = {}) {
   const createTask = vi.fn();
@@ -99,13 +101,18 @@ it("keeps a primary edit target, saves four read-only sources and submits their 
   await user.click(button("Done"));
   missing("Edit");
   await user.click(button("1 included repository"));
-  missing("team/api");
-  await user.click(await screen.findByRole("button", { name: "team/ui" }));
+  // What is picked stays in the list, checked, above the rest.
+  const picked = within(await screen.findByRole("group", { name: "Selected" }));
+  expect(
+    picked.getByRole("option", { name: /team\/api.*Primary/ }).getAttribute("aria-checked"),
+  ).toBe("true");
+  await user.click(await screen.findByRole("option", { name: "team/ui" }));
   for (const repo of ["docs", "data", "sdk"]) await selection(user, repo);
-  missing("team/tools");
+  // Five is the most: the rest can be seen but not added.
+  expect(disabled(option("team/tools"))).toBe(true);
   expect(screen.getAllByText("Read-only")).toHaveLength(4);
   expect(readDraft(draftKey("", "me")).contextRepos?.map((r) => r.ref)).toEqual(refs.slice(1, 5));
-  await user.click(button("Remove source team/data"));
+  await user.click(option(/team\/data.*Read-only/));
   await selection(user, "tools");
   await user.click(button("Done"));
   expect(button("5 included repositories")).toBeTruthy();
@@ -210,13 +217,12 @@ it("permits a saved GitLab project without push access only as a secondary sourc
     }),
   });
   await user.click(await screen.findByRole("button", { name: "Add repositories" }));
-  expect(await screen.findByRole("button", { name: /team\/ui.*pushing needs/ })).toHaveProperty(
-    "disabled",
+  expect(disabled(await screen.findByRole("option", { name: /team\/ui.*pushing needs/ }))).toBe(
     true,
   );
   await selection(user, "api");
   for (const name of [/team\/data/, /team\/docs/, /unknown\/repo/])
-    expect(screen.getByRole("button", { name })).toHaveProperty("disabled", true);
+    expect(disabled(option(name))).toBe(true);
   await selection(user, "ui");
   await user.click(button("Done"));
   await user.type(
@@ -234,7 +240,7 @@ it("uses only the saved catalog when chat GitLab discovery is disabled", async (
     catalog: async () => ({ ...catalog, chatGitLabDiscovery: false }),
   });
   await user.click(await screen.findByRole("button", { name: "Add repositories" }));
-  await user.type(screen.getByRole("searchbox"), "team/api");
+  await user.type(screen.getByRole("combobox", { name: "Search repositories" }), "team/api");
   await selection(user, "api");
   await user.click(button("Done"));
   expect(button("1 included repository")).toBeTruthy();

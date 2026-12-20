@@ -732,6 +732,31 @@ export class PgStore
     return rows[0] ? mapTask(rows[0]) : null;
   }
 
+  async tokenUsage(userId: string, timeZone: string) {
+    // Pipeline results carry cumulative counts. Subtract the previous result before
+    // clipping the date range. Chat and review completions already count one turn.
+    const { rows } = await this.pool.query<{ day: string; tokens: number }>(
+      `WITH completions AS (
+         SELECT e.task_id, e.seq, (e.created_at AT TIME ZONE $2)::date AS day,
+                e.payload ? 'result' AS cumulative,
+                (e.payload #>> '{usage,inputTokens}')::bigint +
+                (e.payload #>> '{usage,outputTokens}')::bigint AS total
+         FROM tasks t JOIN task_events e ON e.task_id = t.id
+         WHERE t.requester_id = $1 AND e.type = 'task.completed' AND e.payload ? 'usage'
+       ), turns AS (
+         SELECT day, total - CASE WHEN cumulative THEN
+           lag(total, 1, 0) OVER (PARTITION BY task_id, cumulative ORDER BY seq)
+           ELSE 0 END AS used
+         FROM completions
+       )
+       SELECT to_char(day, 'YYYY-MM-DD') AS day, sum(greatest(used, 0))::float8 AS tokens
+       FROM turns WHERE day >= (now() AT TIME ZONE $2)::date - 181
+       GROUP BY day ORDER BY day`,
+      [userId, timeZone],
+    );
+    return rows;
+  }
+
   async listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]> {
     const values: unknown[] = [userId];
     const where = [

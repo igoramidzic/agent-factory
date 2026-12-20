@@ -47,6 +47,15 @@ function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks", seesAl
   );
 }
 
+it("opens new chat with the setup card already in place on a cold load", async () => {
+  const catalog = deferred<Awaited<ReturnType<AgentFactoryClient["catalog"]>>>();
+  dashboard({ catalog: () => catalog.promise, chatProjects: async () => ({ projects: [] }) });
+  expect(screen.queryByRole("form", { name: "Start a task" })).toBeNull();
+  catalog.resolve({ tlas: [], conversationsAvailable: true, chatWorkspace: true });
+  const setup = await screen.findByRole("group", { name: "Chat setup" });
+  expect(setup.closest("[inert]")).toBeNull();
+});
+
 it.each([
   ["awaiting_input", "warning"],
   ["completed", "success"],

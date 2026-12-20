@@ -4,6 +4,7 @@ import type {
   ChatTurn,
   ChatProject,
   RepositoryRevision,
+  TokenUsage,
 } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type {
@@ -280,6 +281,7 @@ export interface TaskStore extends PipelineStore {
   finishOpeningTitle(taskId: string, provisional: string, title: string): Promise<void>;
   /** Null when the task does not exist or belongs to someone else. */
   getTaskForUser(taskId: string, userId: string): Promise<Task | null>;
+  tokenUsage(userId: string, timeZone: string): Promise<TokenUsage>;
   /** Newest first. */
   listTasksForUser(userId: string, filter: TaskListFilter): Promise<ListedTask[]>;
   /** Current rows for a batch of wakeups. The caller filters viewers by requesterId. */

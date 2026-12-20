@@ -4,10 +4,16 @@ import type {
   GitLabStatusResponse,
   TaskDto,
 } from "@af/core/api-contract";
-import { CheckIcon, ChevronDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
+import { ChevronsUpDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  Command,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useRepoLabel } from "@/lib/repo-label";
 import type { SelectedRepo } from "@/lib/drafts";
@@ -185,7 +191,36 @@ export function groupRepos({
     .filter((group) => group.choices.length > 0);
 }
 
-/** The search field never selects a result. Only a focused or clicked button can pick a repo. */
+function ChoiceText({
+  repo,
+  github,
+  note,
+}: {
+  repo: SelectedRepo;
+  github: boolean;
+  note?: string;
+}) {
+  const label = useRepoLabel();
+  const name = repositoryLabel(repo, label);
+  return (
+    <span className="grid min-w-0 flex-1 gap-0.5">
+      <span className="wrap-anywhere whitespace-normal font-mono" title={repo.slug}>
+        {name}
+        {github && <span className="ml-2 font-sans text-xs text-muted-foreground">GitHub</span>}
+      </span>
+      {note && note !== name && (
+        <span className="truncate text-[0.6875rem] text-muted-foreground">{note}</span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A searchable list of repositories, the shadcn combobox: type to search, arrows to move
+ * and Enter or a click to pick. Searching is done by the caller, so the list shows
+ * `groups` as given. With `picked`, it is a multi-select: what is picked stays at the
+ * top, checked, and picking it again takes it out.
+ */
 export function RepoPicker({
   open,
   onOpenChange,
@@ -193,6 +228,9 @@ export function RepoPicker({
   invalid,
   value,
   onChange,
+  picked,
+  onRemove,
+  full = false,
   groups,
   search,
   onSearch,
@@ -207,6 +245,11 @@ export function RepoPicker({
   invalid: boolean;
   value: SelectedRepo | null;
   onChange: (choice: RepoChoice) => void;
+  /** Repositories already chosen, in order: the first is the one edits go to. */
+  picked?: SelectedRepo[];
+  onRemove?: (index: number) => void;
+  /** No more can be added: only what is picked can still be changed. */
+  full?: boolean;
   groups: RepoGroup[];
   search: string;
   onSearch: (search: string) => void;
@@ -215,39 +258,23 @@ export function RepoPicker({
   inline?: boolean;
   problem: string | null;
 }) {
-  const picked = useRef(false);
+  const chose = useRef(false);
   const label = useRepoLabel();
+  const current = selectedKey(value);
   const contents = (
-    <div
-      className="min-w-0"
-      onKeyDown={(event) => {
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-        if (event.nativeEvent.isComposing) return;
-        event.preventDefault();
-        const items = Array.from(
-          event.currentTarget.querySelectorAll<HTMLElement>("input, button:enabled"),
-        );
-        const index = items.indexOf(event.target as HTMLElement);
-        items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-      }}
+    <Command
+      shouldFilter={false}
+      loop
+      label="Search repositories"
+      className="min-w-0 bg-transparent"
     >
-      <Input
-        type="search"
+      <CommandInput
         aria-label="Search repositories"
         placeholder="Search repositories"
         value={search}
-        onChange={(event) => onSearch(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
-        }}
+        onValueChange={onSearch}
       />
-      {githubAccount && (
-        <div className="flex items-center gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
-          <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />{" "}
-          <span className="truncate">GitHub · @{githubAccount}</span>
-        </div>
-      )}
-      <div className="max-h-72 overflow-y-auto">
+      <CommandList>
         {!groups.length && (
           <div role="status" className="py-6 text-center text-xs">
             {loading ? (
@@ -257,51 +284,72 @@ export function RepoPicker({
               />
             ) : search.trim() ? (
               "No repository matches."
+            ) : picked?.length ? (
+              "No other repositories."
             ) : (
               "No repositories yet."
             )}
           </div>
         )}
+        {!!picked?.length && (
+          <CommandGroup heading="Selected">
+            {picked.map((repo, index) => (
+              <CommandItem
+                key={"picked:" + repo.slug}
+                value={"picked:" + repo.slug}
+                data-checked
+                aria-checked
+                disabled={disabled}
+                onSelect={() => onRemove?.(index)}
+              >
+                <ChoiceText repo={repo} github={repo.provider === "github"} />
+                <span className="shrink-0 border px-1 text-[0.625rem] text-muted-foreground">
+                  {index ? "Read-only" : "Primary"}
+                </span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
         {groups.map((group) => (
-          <div key={group.heading} role="group" aria-label={group.heading}>
-            <p className="px-2 py-1.5 text-xs text-muted-foreground">{group.heading}</p>
+          <CommandGroup key={group.heading} heading={group.heading}>
             {group.choices.map((choice) => (
-              <Button
+              <CommandItem
                 key={choice.key}
-                type="button"
-                variant="ghost"
-                className="h-auto w-full justify-start px-2 py-2 text-left font-normal focus-visible:bg-muted focus-visible:ring-inset"
-                aria-pressed={selectedKey(value) === choice.key}
-                disabled={disabled || choice.blocked !== undefined}
-                onClick={() => {
-                  picked.current = true;
+                value={choice.key}
+                data-checked={current === choice.key}
+                aria-checked={picked ? false : current === choice.key}
+                disabled={disabled || full || choice.blocked !== undefined}
+                onSelect={() => {
+                  chose.current = true;
                   onChange(choice);
                   if (!inline) onOpenChange(false);
                   onSearch("");
                 }}
               >
-                <CheckIcon className={cn(selectedKey(value) !== choice.key && "invisible")} />
-                <span className="grid min-w-0 gap-0.5">
-                  <span className="wrap-anywhere whitespace-normal font-mono" title={choice.slug}>
-                    {repositoryLabel(choice, label)}
-                    {choice.provider === "github" && group.heading !== "GitHub" && (
-                      <span className="ml-2 font-sans text-xs text-muted-foreground">GitHub</span>
-                    )}
-                  </span>
-                  {(choice.blocked ?? choice.description) &&
-                    choice.description !== repositoryLabel(choice, label) && (
-                      <span className="truncate text-[0.6875rem] text-muted-foreground">
-                        {choice.blocked ?? choice.description}
-                      </span>
-                    )}
-                </span>
-              </Button>
+                <ChoiceText
+                  repo={choice}
+                  github={choice.provider === "github" && group.heading !== "GitHub"}
+                  note={choice.blocked ?? choice.description}
+                />
+              </CommandItem>
             ))}
-          </div>
+          </CommandGroup>
         ))}
+        {full && (
+          <p className="px-2.5 py-2 text-xs text-muted-foreground">
+            That is the most a chat can include. Take one out to add another.
+          </p>
+        )}
         {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
-      </div>
-    </div>
+      </CommandList>
+      {/* Below the list: it arrives after the results, and must not push them away. */}
+      {githubAccount && (
+        <div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+          <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />{" "}
+          <span className="truncate">GitHub · @{githubAccount}</span>
+        </div>
+      )}
+    </Command>
   );
   if (inline) return contents;
   return (
@@ -328,7 +376,7 @@ export function RepoPicker({
           <span className={cn("wrap-anywhere whitespace-normal", value && "font-mono")}>
             {value ? label(value.slug) : "Choose repository"}
           </span>
-          <ChevronDownIcon className="text-muted-foreground" />
+          <ChevronsUpDownIcon className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -337,8 +385,8 @@ export function RepoPicker({
         className="max-h-(--radix-popover-content-available-height) w-[min(28rem,var(--radix-popover-content-available-width))] p-0"
         aria-label="Choose repository"
         onCloseAutoFocus={(event) => {
-          if (picked.current) event.preventDefault();
-          picked.current = false;
+          if (chose.current) event.preventDefault();
+          chose.current = false;
         }}
       >
         {contents}
