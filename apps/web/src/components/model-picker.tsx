@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronRightIcon, RotateCcwIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CpuIcon, RotateCcwIcon } from "lucide-react";
 import { cn } from "cn";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,19 @@ import {
 const trigger =
   "h-7 min-w-0 max-w-full shrink gap-1 border-transparent bg-transparent px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground";
 
+export function useModelCommand() {
+  const [open, onOpenChange] = useState(false);
+  return {
+    control: { open, onOpenChange },
+    command: {
+      name: "/model",
+      label: "Model settings",
+      icon: CpuIcon,
+      run: () => onOpenChange(true),
+    },
+  };
+}
+
 /**
  * One model is shown as text. Two are a plain choice. Three or more get a
  * slider through the recommended set, or through the thinking levels of one
@@ -29,6 +42,7 @@ export function ModelPicker({
   onChange,
   disabled,
   inChat = false,
+  control,
 }: {
   models: TaskModels;
   value: ModelChoice;
@@ -36,11 +50,15 @@ export function ModelPicker({
   disabled?: boolean;
   /** Always offer the slider in chat, even with a small catalog. */
   inChat?: boolean;
+  control?: { open: boolean; onOpenChange: (open: boolean) => void };
 }) {
+  const [open, onOpenChange] = useState(false);
+  const popup = control ?? { open, onOpenChange };
   if (inChat) {
     const single = models.available.length === 1 && models.available[0] === value.model;
     return (
       <ModelSlider
+        {...popup}
         models={models}
         value={single ? { ...value, pinned: true } : value}
         onChange={onChange}
@@ -67,6 +85,7 @@ export function ModelPicker({
   if (models.available.length === 2) {
     return (
       <Select
+        {...popup}
         value={value.model}
         onValueChange={(model) => onChange({ ...value, model, pinned: true })}
         disabled={disabled}
@@ -85,23 +104,28 @@ export function ModelPicker({
     );
   }
 
-  return <ModelSlider models={models} value={value} onChange={onChange} disabled={disabled} />;
+  return (
+    <ModelSlider {...popup} models={models} value={value} onChange={onChange} disabled={disabled} />
+  );
 }
 
 function ModelSlider({
+  open,
+  onOpenChange,
   models,
   value,
   onChange,
   disabled,
   single = false,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   models: TaskModels;
   value: ModelChoice;
   onChange: (choice: ModelChoice) => void;
   disabled?: boolean | undefined;
   single?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const [listing, setListing] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   const names = modelNames(models.available);
@@ -122,7 +146,7 @@ function ModelSlider({
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next);
+        onOpenChange(next);
         if (!next) setListing(false);
       }}
     >

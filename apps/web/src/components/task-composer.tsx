@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ModelPicker } from "@/components/model-picker";
+import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import {
   NewChatRepositories,
   RepositoryChoices,
@@ -14,6 +14,7 @@ import {
 import { ProjectPicker } from "@/components/chat-projects";
 import { Composer } from "@/components/composer-dock";
 import { useDraft } from "@/hooks/use-draft";
+import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { prepareTask, type SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
 import { currentChoice } from "@/lib/models";
@@ -133,6 +134,11 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         ),
     );
   const models = catalog.data?.taskModels;
+  const picker = useModelCommand();
+  const commands: SlashCommand[] = navigationCommands((to) => void navigate(to)).filter(
+    ({ name }) => name !== "/new" || params.has("tasks") || params.has("q"),
+  );
+  if (models && (conversation || models.available.length > 1)) commands.unshift(picker.command);
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
   const effort =
@@ -226,6 +232,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         describedBy={missingRepo ? "repo-required" : undefined}
         value={prompt}
         disabled={create.isPending}
+        commands={guided ? undefined : commands}
         onChange={(text) => {
           setPrompt(text, conversation);
           if (!text.trim()) setMissingRepo(false);
@@ -269,6 +276,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             <div className="ml-auto flex min-w-0 items-center gap-1">
               {models && choice && (
                 <ModelPicker
+                  control={picker.control}
                   models={models}
                   inChat={conversation}
                   value={choice}

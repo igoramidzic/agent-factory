@@ -5,7 +5,14 @@ import {
 } from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon, FileDiffIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  ArrowLeftIcon,
+  FileDiffIcon,
+  LinkIcon,
+  SquareIcon,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -19,6 +26,7 @@ import { PANEL_TOOLS, SidePanel } from "@/components/side-panel";
 import { TaskContainers } from "@/components/task-containers";
 import { SourcePreview, type Source } from "@/components/source-preview";
 import { TaskSplit } from "@/components/task-split";
+import { copyChatLink } from "@/components/task-summary";
 import { TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -31,7 +39,7 @@ import {
   type QueueEntry,
 } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
-import { ModelPicker } from "@/components/model-picker";
+import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ComposerAction } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTab, useTaskChanges } from "@/hooks/use-changes";
@@ -42,6 +50,7 @@ import { useWorkspaceExtension } from "@/hooks/use-workspace-extension";
 import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
+import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
@@ -127,6 +136,7 @@ function TaskDetail({ id }: { id: string }) {
     return history;
   }, [feed.events, pendingInput, unanswered, recovered]);
   const draft = useDraft(id);
+  const picker = useModelCommand();
   const { text: message, setText: setMessage, clear: clearMessage } = draft;
   const docked = useComposerDocked();
   const chat = task.data?.chat;
@@ -416,6 +426,29 @@ function TaskDetail({ id }: { id: string }) {
   const staleConflict =
     send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
 
+  const archiveAction = {
+    name: data.archivedAt ? "/unarchive" : "/archive",
+    label: data.archivedAt ? "Unarchive" : "Archive",
+    icon: data.archivedAt ? ArchiveRestoreIcon : ArchiveIcon,
+    disabled: archive.isPending || (!data.archivedAt && live),
+    run: () => archive.mutate(!data.archivedAt),
+  };
+  const archiveHint = !data.archivedAt && live ? "Archive it once it has stopped" : undefined;
+  const commands: SlashCommand[] = [
+    { name: "/changes", label: "View changes", icon: FileDiffIcon, run: openChanges },
+    { ...archiveAction, label: archiveHint ?? archiveAction.label + " this chat" },
+    { name: "/copy-link", label: "Copy chat link", icon: LinkIcon, run: copyChatLink },
+  ];
+  if (chat?.models && selection) commands.push(picker.command);
+  if (live)
+    commands.push({
+      name: "/stop",
+      label: "Stop task",
+      icon: SquareIcon,
+      run: () => cancel.mutate(),
+    });
+  commands.push(...navigationCommands((to) => void navigate(to)));
+
   return (
     <TaskSplit
       state={shown}
@@ -459,22 +492,16 @@ function TaskDetail({ id }: { id: string }) {
           ref: panelButton,
         }}
         menu={
-          mine &&
-          (data.archivedAt ? (
-            <DropdownMenuItem disabled={archive.isPending} onSelect={() => archive.mutate(false)}>
-              <ArchiveRestoreIcon />
-              Unarchive
-            </DropdownMenuItem>
-          ) : (
+          mine && (
             <DropdownMenuItem
-              disabled={live || archive.isPending}
-              title={live ? "Archive it once it has stopped" : undefined}
-              onSelect={() => archive.mutate(true)}
+              disabled={archiveAction.disabled}
+              title={archiveHint}
+              onSelect={archiveAction.run}
             >
-              <ArchiveIcon />
-              Archive
+              <archiveAction.icon />
+              {archiveAction.label}
             </DropdownMenuItem>
-          ))
+          )
         }
         actions={
           ((changed && conversation && mine) || data.archivedAt) && (
@@ -652,6 +679,7 @@ function TaskDetail({ id }: { id: string }) {
                 placeholder={queueNext ? "Queue a message for the next turn…" : placeholder}
                 value={message}
                 onChange={setMessage}
+                commands={commands}
                 setup={
                   feed.activity.queuedMessages.length > 0 && (
                     <MessageQueue
@@ -674,6 +702,7 @@ function TaskDetail({ id }: { id: string }) {
                   <div className="ml-auto flex min-w-0 items-center gap-1">
                     {chat?.models && selection && (
                       <ModelPicker
+                        control={picker.control}
                         inChat
                         models={chat.models}
                         value={selection.choice}

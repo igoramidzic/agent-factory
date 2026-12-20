@@ -76,6 +76,20 @@ function setup(
   };
 }
 
+it("opens the model picker from a slash command before a repository is selected", async () => {
+  const { user, input, client } = setup([], { available: ["only"], default: "only" }, true);
+  await screen.findByRole("button", { name: "Task model" });
+  await user.type(input, "/");
+  expect(screen.queryByRole("option", { name: /archive/i })).toBeNull();
+  expect(screen.queryByRole("option", { name: /boxes/i })).toBeNull();
+  expect(screen.getByRole("option", { name: "tasks Task board" })).toBeDefined();
+  await user.keyboard("mod{Enter}");
+  await screen.findByRole("slider", { name: "Thinking" });
+  expect(input).toHaveProperty("value", "");
+  expect(readDraft(draft).text).toBe("");
+  expect(client.createConversation).not.toHaveBeenCalled();
+});
+
 it("uses a single text input for questions and changes without modes or attachments", async () => {
   const { user, input, client } = setup([], undefined, true, true, true);
   await screen.findByRole("button", { name: "Send message" });

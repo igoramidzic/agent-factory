@@ -668,6 +668,105 @@ it("replays and streams one private reply and accepts a follow-up without queryi
   expect(taskChanges).not.toHaveBeenCalled();
 });
 
+it("navigates slash commands in the message box and archives without sending a message", async () => {
+  const user = userEvent.setup();
+  const task = taskDetail({ status: "completed" });
+  const setArchived = vi.fn().mockResolvedValue({ ...task, archivedAt: task.createdAt });
+  const sendMessage = vi.fn();
+  openTask(task, { setArchived, sendMessage });
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "/");
+  const list = screen.getByRole("listbox", { name: "Slash commands" });
+  expect(box.getAttribute("aria-controls")).toBe(list.id);
+  const options = within(list).getAllByRole("option");
+  expect(list.textContent).not.toContain("/");
+  const selected = () => within(list).getByRole("option", { selected: true });
+  expect(selected()).toBe(options[0]);
+  await user.keyboard("{ArrowUp}");
+  expect(selected()).toBe(options.at(-1));
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(selected()).toBe(options[1]);
+  expect(box.getAttribute("aria-activedescendant")).toBe(selected().id);
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("arc");
+  expect(within(list).getAllByRole("option")).toHaveLength(1);
+  expect(selected().textContent).toBe("archive Archive this chat");
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(setArchived).toHaveBeenCalledExactlyOnceWith(task.id, true));
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("restores a chat by clicking a command, then opens Changes from the keyboard", async () => {
+  const user = userEvent.setup();
+  const task = taskDetail({ status: "completed" });
+  const setArchived = vi.fn().mockResolvedValue(task);
+  openTask({ ...task, archivedAt: task.createdAt }, { setArchived });
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "/");
+  await user.click(screen.getByRole("option", { name: /^unarchive / }));
+  await waitFor(() => expect(setArchived).toHaveBeenCalledExactlyOnceWith(task.id, false));
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(box).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("/changes{Enter}");
+  await screen.findByRole("tab", { name: "Changes" });
+  expect(box).toHaveProperty("value", "");
+});
+
+it("runs the highlighted command from the footer and keeps the message box focused", async () => {
+  const user = userEvent.setup();
+  const sendMessage = vi.fn();
+  openTask(running, { sendMessage });
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "/");
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("option", { selected: true }).textContent).toMatch(/^copy-link /);
+  await user.click(screen.getByRole("button", { name: "Run" }));
+  expect(await navigator.clipboard.readText()).toBe(location.origin + location.pathname);
+  expect(document.activeElement).toBe(box);
+  expect(box).toHaveProperty("value", "");
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("keeps unavailable commands out of the queue and lets a running task stop", async () => {
+  const user = userEvent.setup();
+  const cancel = vi.fn().mockResolvedValue(taskDetail());
+  const setArchived = vi.fn();
+  const sendMessage = vi.fn();
+  openTask(running, { cancel, setArchived, sendMessage });
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "/archive");
+  expect(screen.getByRole("option", { name: /^archive / }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  await user.keyboard("{Enter}{Control>}{Enter}{/Control}");
+  expect(setArchived).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+  await user.clear(box);
+  await user.keyboard("/stop{Enter}");
+  await screen.findByRole("button", { name: "Resume task" });
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(running.id);
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("leaves dismissed commands, paths and multiline input available as normal text", async () => {
+  const user = userEvent.setup();
+  const sendMessage = vi.fn().mockResolvedValue(running);
+  openTask(running, { sendMessage });
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "/stop{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(box).toHaveProperty("value", "/stop");
+  await user.keyboard("{Shift>}{Enter}{/Shift}check /tasks");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.clear(box);
+  await user.keyboard("/tasks/src{Control>}{Enter}{/Control}");
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+    running.id,
+    expect.objectContaining({ text: "/tasks/src", queue: true }),
+  );
+});
+
 it("archives a stopped chat from its menu and copies its ID", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });

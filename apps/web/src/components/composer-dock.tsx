@@ -10,7 +10,9 @@ import {
   type Ref,
 } from "react";
 import { createPortal } from "react-dom";
+import { useSlashCommands } from "@/components/slash-commands";
 import { Textarea } from "@/components/ui/textarea";
+import type { SlashCommand } from "@/lib/commands";
 import { cn, reducedMotion } from "@/lib/utils";
 
 /** What a page puts in the chat box: its words, its buttons and where a message goes. */
@@ -24,6 +26,7 @@ export interface ComposerConfig {
   onChange: (value: string) => void;
   /** Called on Enter or the form's submit button. Check whether sending is allowed first. */
   onSend: () => void;
+  commands?: SlashCommand[] | undefined;
   onQueue?: (() => void) | undefined;
   onCancelEdit?: () => void;
   disabled?: boolean;
@@ -91,6 +94,7 @@ export function ComposerForm({
   value,
   onChange,
   onSend,
+  commands,
   onQueue,
   onCancelEdit,
   disabled = false,
@@ -102,6 +106,7 @@ export function ComposerForm({
   footer,
 }: ComposerConfig) {
   const own = useRef<HTMLTextAreaElement | null>(null);
+  const slash = useSlashCommands(own, disabled || readOnly ? undefined : commands, value, onChange);
   useEffect(() => {
     const input = own.current;
     if (focusKey === undefined || !input) return;
@@ -115,7 +120,8 @@ export function ComposerForm({
       className="grid min-w-0 grid-cols-1"
       onSubmit={(event) => {
         event.preventDefault();
-        onSend();
+        if (slash.open) slash.run();
+        else onSend();
       }}
     >
       <Setup>{setup}</Setup>
@@ -138,10 +144,11 @@ export function ComposerForm({
           value={value}
           disabled={disabled}
           readOnly={readOnly}
-          className="max-h-[min(40dvh,16rem)] min-h-[4.5rem] resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10"
-          onChange={(event) => onChange(event.target.value)}
+          className="max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10"
+          {...slash.inputProps}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
+            if (slash.handleKey(event)) return;
             if (event.key === "Escape" && onCancelEdit && !readOnly) {
               event.preventDefault();
               event.stopPropagation();
@@ -155,7 +162,10 @@ export function ComposerForm({
             else event.currentTarget.form?.requestSubmit();
           }}
         />
-        <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">{footer}</div>
+        {slash.menu}
+        <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
+          {slash.open ? slash.footer : footer}
+        </div>
       </div>
     </form>
   );

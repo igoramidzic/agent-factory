@@ -49,6 +49,10 @@ async function copyText(value: string, what: string) {
   }
 }
 
+export function copyChatLink() {
+  void copyText(window.location.origin + window.location.pathname, "Link");
+}
+
 /** One line of the chat's details: an icon for what it is, then its value. */
 function Fact({
   icon: Icon,
@@ -298,11 +302,7 @@ export function TaskSummary({
                 <HashIcon />
                 Copy chat ID
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() =>
-                  void copyText(window.location.origin + window.location.pathname, "Link")
-                }
-              >
+              <DropdownMenuItem onSelect={copyChatLink}>
                 <LinkIcon />
                 Copy chat link
               </DropdownMenuItem>

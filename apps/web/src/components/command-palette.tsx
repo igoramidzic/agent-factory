@@ -8,7 +8,6 @@ import {
   BoxIcon,
   Columns3Icon,
   CornerDownLeftIcon,
-  SquarePenIcon,
   PackageOpenIcon,
   LogOutIcon,
   PaletteIcon,
@@ -39,6 +38,7 @@ import {
 } from "@/components/ui/dialog";
 import { Kbd } from "@/components/ui/kbd";
 import { useRecentTasks } from "@/hooks/use-tasks";
+import { navigationCommands } from "@/lib/commands";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { taskList } from "@/lib/task-list";
@@ -112,18 +112,7 @@ function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: Ac
   // Use literal matches here. Fuzzy matches on task text can surface unrelated
   // commands (including Log out) as the default for Enter.
   const actions = [
-    {
-      label: "New chat",
-      keywords: ["go to tasks", "go to your tasks", "start a task", "home"],
-      icon: SquarePenIcon,
-      run: () => go("/tasks"),
-    },
-    {
-      label: "Task board",
-      keywords: ["earlier", "suggestions", "results", "activity"],
-      icon: Columns3Icon,
-      run: () => go("/tasks?tasks=mine"),
-    },
+    ...navigationCommands(go),
     {
       label: "Go to boxes",
       keywords: ["go to containers", "debug", "sandboxes"],
