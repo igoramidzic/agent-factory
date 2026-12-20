@@ -96,7 +96,7 @@ export function useSetupPublication(projectId: TaskDetailDto["projectId"]) {
         contextRepos,
         environment: { id: saved.id, version: saved.version },
       });
-      void navigate("/tasks" + (projectId ? "?project=" + encodeURIComponent(projectId) : ""));
+      void navigate("/" + (projectId ? "?project=" + encodeURIComponent(projectId) : ""));
     },
   });
 }

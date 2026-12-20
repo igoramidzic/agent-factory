@@ -29,5 +29,5 @@ export const entry: ChangelogNote = {
     "Open the task to see the same title and your full request.",
   ],
   Demo,
-  action: { label: "Open your tasks", to: "/tasks" },
+  action: { label: "Open your tasks", to: "/" },
 };

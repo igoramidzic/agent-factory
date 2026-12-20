@@ -91,7 +91,7 @@ interface ActionsProps {
 function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsProps) {
   const { signOut, jiraDemo } = useSession();
   const navigate = useNavigate();
-  const onList = useMatch("/tasks");
+  const onList = useMatch("/");
   const [params] = useSearchParams();
   const recent = useRecentTasks();
   const query = useCommandState((state) => state.search.trim());
@@ -175,7 +175,7 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
               <CommandItem
                 key={task.id}
                 value={`task-${task.id}`}
-                onSelect={() => go(`/tasks/${task.id}`)}
+                onSelect={() => go(`/c/${task.id}`)}
               >
                 <StatusIcon />
                 <span className="sr-only">{label}</span>
@@ -192,7 +192,7 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
               onSelect={() => {
                 const next = new URLSearchParams(onList ? params : undefined);
                 next.set("q", query);
-                go(`/tasks?${next}`);
+                go(`/?${next}`);
               }}
             >
               <SearchIcon />
@@ -224,7 +224,7 @@ export function CommandPalette({
   const previousFocus = useRef<HTMLElement | null>(null);
   /** A command whose window takes the focus, run once the palette has let go of it. */
   const next = useRef<(() => void) | null>(null);
-  const onList = useMatch("/tasks");
+  const onList = useMatch("/");
   const [params, setParams] = useSearchParams();
   const search = onList && params.get("q");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);

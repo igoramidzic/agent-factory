@@ -36,6 +36,7 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
     }
   });
   vi.stubGlobal("fetch", fetchApi);
+  window.history.replaceState(null, "", "/tasks?scope=mine#chat");
   writeToken("af_expired");
   const { App } = await import("../src/App");
   render(<App />);
@@ -58,6 +59,7 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
   expect(readToken()).toBe("af_verified");
 
   const composer = await screen.findByRole("textbox", { name: "Describe a task" });
+  expect(window.location).toMatchObject({ pathname: "/", search: "?scope=mine", hash: "#chat" });
   await user.type(composer, "Draft a change");
   expect((composer as HTMLTextAreaElement).value).toBe("Draft a change");
   await user.click(account);
@@ -83,4 +85,26 @@ it("continues in memory when the browser refuses token storage", () => {
   });
   expect(() => writeToken("af_secret")).not.toThrow();
   expect(readToken()).toBeNull();
+});
+
+it("redirects a bookmarked task to its chat and links back to the root", async () => {
+  window.history.replaceState(null, "", "/tasks/123?tab=changes#file");
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === "/v1/me"
+      ? Response.json({
+          user: { id: "me", displayName: "Pat", email: "pat@example.com", isAdmin: false },
+        })
+      : new Response(null, { status: 404 }),
+  );
+  writeToken("af_bookmark");
+  const { App } = await import("../src/App");
+  render(<App />);
+  const back = await screen.findByRole("link", { name: "Tasks" });
+  expect(window.location).toMatchObject({
+    pathname: "/c/123",
+    search: "?tab=changes",
+    hash: "#file",
+  });
+  expect(back.getAttribute("href")).toBe("/");
+  writeToken(null);
 });

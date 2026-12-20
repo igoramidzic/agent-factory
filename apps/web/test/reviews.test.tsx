@@ -178,7 +178,7 @@ it("reuses a lost request receipt, navigates citations and hides historical anch
   expect(ask.mock.calls[0]).toEqual(ask.mock.calls[1]);
   expect(ask.mock.calls[0]?.[0]).toMatchObject({ question: "What changed?", pin });
   expect(screen.getByRole("link", { name: /Return to chat/ }).getAttribute("href")).toBe(
-    "/tasks/owned",
+    "/c/owned",
   );
   await user.click(button("Note #12"));
   expect(document.activeElement?.id).toBe("note-12");

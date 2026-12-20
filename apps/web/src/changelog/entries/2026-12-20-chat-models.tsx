@@ -31,5 +31,5 @@ export const entry: ChangelogNote = {
     "If a reply is in progress, your new settings apply to the next queued turn.",
   ],
   Demo,
-  action: { label: "New chat", to: "/tasks" },
+  action: { label: "New chat", to: "/" },
 };

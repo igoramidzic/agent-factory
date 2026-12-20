@@ -43,7 +43,7 @@ beforeEach(() => {
   query = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
 });
 
-function render(path = "/tasks") {
+function render(path = "/") {
   if (!query.getQueryData(["catalog"])) query.setQueryData(["catalog"], { tlas: [] });
   // Nothing shows under the composer until the person's tasks have arrived.
   if (!query.getQueryData(["tasks", "all", "mine"])) seedTasks("mine", []);
@@ -53,7 +53,7 @@ function render(path = "/tasks") {
         <TooltipProvider>
           <Routes>
             <Route element={<AppShell />}>
-              <Route path="/tasks" element={<TasksPage />} />
+              <Route path="/" element={<TasksPage />} />
               <Route path="/containers" element={<ContainersPage />} />
             </Route>
           </Routes>
@@ -133,7 +133,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("omits GitLab suggestions and stale review links when the connector is disabled", () => {
   session.gitlabAvailable = false;
   query.setQueryData(suggestionKey, { suggestions: [feedback] });
-  expect(render("/tasks?mr=team/ledger!42")).not.toMatch(
+  expect(render("/?mr=team/ledger!42")).not.toMatch(
     /Suggested from your merge requests|Connect GitLab|Export ledger entries/,
   );
 });
@@ -162,7 +162,7 @@ it("keeps debugging and Jira out of the sidebar without probing box endpoints", 
 
 it("shows your tasks or the team's, most pressing first, and ignores retired status tabs", () => {
   seedTasks("mine", [task("Finished work", "completed"), task("Waiting work", "queued")]);
-  const html = render("/tasks?filter=failed");
+  const html = render("/?filter=failed");
   expect(html).toMatch(
     /animate-reveal.*aria-labelledby="working".*Waiting work.*aria-labelledby="earlier".*Finished work/,
   );
@@ -172,21 +172,21 @@ it("shows your tasks or the team's, most pressing first, and ignores retired sta
   // Yours stay in front. The team's are one press away, and a search looks through both.
   const mine = render();
   expect(mine).toMatch(
-    /aria-label="New chat" aria-current="page".*href="\/tasks\?tasks=team".*Waiting work/,
+    /aria-label="New chat" aria-current="page".*href="\/\?tasks=team".*Waiting work/,
   );
   expect(mine).not.toContain("Team work");
-  const team = render("/tasks?tasks=team");
+  const team = render("/?tasks=team");
   expect(team).toMatch(/aria-labelledby="team-finished".*Team work/);
   expect(pageOf(team)).not.toMatch(/Waiting work|Suggested from/);
   // The sidebar keeps listing your chats, whatever the page shows.
   expect(team).toMatch(/<nav aria-label="Chats".*Waiting work.*<main/);
-  const found = render("/tasks?q=finished");
+  const found = render("/?q=finished");
   expect(found).not.toMatch(/aria-current="page"|Team work/);
   expect(pageOf(found)).toContain("Finished work");
   expect(pageOf(found)).not.toContain("Waiting work");
-  expect(render("/tasks?q=work")).toMatch(/Results for “work”.*Waiting work.*Team work/);
+  expect(render("/?q=work")).toMatch(/Results for “work”.*Waiting work.*Team work/);
   session.seesAllTasks = false;
-  expect(render("/tasks?tasks=team")).not.toMatch(/Team work|tasks=team/);
+  expect(render("/?tasks=team")).not.toMatch(/Team work|tasks=team/);
 });
 
 it("keeps the new chat clear of history and activity, including inside a project", () => {
@@ -195,7 +195,7 @@ it("keeps the new chat clear of history and activity, including inside a project
     { ...task("Old result", "completed"), finishedAt: "2026-01-01T00:00:00.000Z" },
     task("In progress", "running"),
   ]);
-  for (const path of ["/tasks", "/tasks?project=example"]) {
+  for (const path of ["/", "/?project=example"]) {
     const html = render(path);
     expect(html).toContain("Old result");
     const page = pageOf(html);
@@ -205,9 +205,9 @@ it("keeps the new chat clear of history and activity, including inside a project
     );
     expect(page).toContain("What should we work on?");
   }
-  expect(pageOf(render("/tasks?tasks=mine"))).toContain("Earlier");
-  expect(pageOf(render("/tasks?tasks=mine"))).not.toContain("<figure");
-  expect(pageOf(render("/tasks?q=Old"))).toContain("Old result");
+  expect(pageOf(render("/?tasks=mine"))).toContain("Earlier");
+  expect(pageOf(render("/?tasks=mine"))).not.toContain("<figure");
+  expect(pageOf(render("/?q=Old"))).toContain("Old result");
 });
 
 it("asks for answers first, then shows work under way, new results and the log", () => {
@@ -237,7 +237,7 @@ it("asks for answers first, then shows work under way, new results and the log",
   expect(html).toMatch(/tasks=team/);
 
   // The team's are to look at: nothing to answer, and no news of their own.
-  const team = render("/tasks?tasks=team");
+  const team = render("/?tasks=team");
   expect(team).toMatch(/Waiting for an answer.*Team asked.*Finished.*Team done/);
   expect(pageOf(team)).not.toMatch(/>Answer<|New results|Needs your answer|Asked</);
 });

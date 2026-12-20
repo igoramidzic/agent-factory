@@ -313,7 +313,7 @@ export function JiraDialog({ issue, board, initial, onClose, save, pending }: Pr
                       <p>{c.body}</p>
                       {c.task && (
                         <div className="j-links">
-                          <Link to={"/tasks/" + c.task.id}>
+                          <Link to={"/c/" + c.task.id}>
                             View Codi Box · {c.task.status.replaceAll("_", " ")}{" "}
                             <ArrowUpRight size={14} />
                           </Link>

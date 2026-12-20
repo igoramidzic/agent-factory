@@ -28,7 +28,7 @@ export function ReviewFixButton({
   const request = useRef<{ key: string; id: string } | null>(null);
   const start = useMutation({
     mutationFn: (input: ReviewFix) => client.fixReview(input),
-    onSuccess: ({ taskId }) => navigate("/tasks/" + taskId),
+    onSuccess: ({ taskId }) => navigate("/c/" + taskId),
     onError: (reason) => {
       if (!(reason instanceof ApiError)) return;
       if ([401, 403, 404, 409].includes(reason.status)) {

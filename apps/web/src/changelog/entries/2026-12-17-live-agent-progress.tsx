@@ -44,5 +44,5 @@ export const entry: ChangelogNote = {
     "Task titles are written for you and update in place.",
   ],
   Demo,
-  action: { label: "Open your tasks", to: "/tasks" },
+  action: { label: "Open your tasks", to: "/" },
 };

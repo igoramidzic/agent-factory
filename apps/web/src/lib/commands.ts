@@ -30,7 +30,7 @@ export function navigationCommands(go: (to: string) => void) {
       label: "New chat",
       keywords: ["go to tasks", "go to your tasks", "start a task", "home", "compose"],
       icon: SquarePenIcon,
-      run: () => go("/tasks"),
+      run: () => go("/"),
     },
   ];
 }

@@ -29,5 +29,5 @@ export const entry: ChangelogNote = {
     "Keep editing from the published commit.",
   ],
   Demo,
-  action: { label: "Open tasks", to: "/tasks" },
+  action: { label: "Open tasks", to: "/" },
 };

@@ -2,7 +2,7 @@ import { ApiError } from "@af/client/browser";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { LoaderIcon } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { AppThemes } from "@/components/themes";
@@ -38,6 +38,13 @@ const queryClient = new QueryClient({
 });
 
 persistSuggestions(queryClient);
+
+function LegacyTasksRedirect() {
+  const { search, hash } = useLocation();
+  const { id } = useParams();
+  const pathname = id ? `/c/${encodeURIComponent(id)}` : "/";
+  return <Navigate replace to={{ pathname, search, hash }} />;
+}
 
 /**
  * The app for someone the API knows: by their token, or, with no token, because
@@ -125,13 +132,14 @@ function Signed({
                 </Suspense>
               }
             />
-            <Route path="tasks" element={<TasksPage />} />
-            <Route path="tasks/:id" element={<TaskPage />} />
+            <Route index element={<TasksPage />} />
+            <Route path="c/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/local/:id" element={<SandboxPage />} />
             <Route path="containers/:id" element={<ContainerPage />} />
           </Route>
-          <Route path="*" element={<Navigate to="/tasks" replace />} />
+          <Route path="tasks/:id?" element={<LegacyTasksRedirect />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </SessionContext.Provider>

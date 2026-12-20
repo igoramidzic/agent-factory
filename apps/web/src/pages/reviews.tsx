@@ -408,7 +408,7 @@ function Chat({ view, refresh, clear }: { view: View; refresh: () => void; clear
         Questions stay in chat. A diagnosis includes selected job evidence.
       </p>
       {chat?.published && (
-        <Link className="text-info hover:underline" to={"/tasks/" + chat.taskId}>
+        <Link className="text-info hover:underline" to={"/c/" + chat.taskId}>
           Return to chat and unpublished work →
         </Link>
       )}

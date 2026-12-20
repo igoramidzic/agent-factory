@@ -148,7 +148,7 @@ function Result({ task, onOpen }: { task: TaskDto; onOpen?: (() => void) | undef
 function TitleLink({ task, className }: { task: TaskDto; className?: string }) {
   return (
     <Link
-      to={`/tasks/${task.id}`}
+      to={`/c/${task.id}`}
       title={task.title}
       className={cn(
         "min-w-0 flex-1 wrap-anywhere outline-none after:absolute after:inset-0",

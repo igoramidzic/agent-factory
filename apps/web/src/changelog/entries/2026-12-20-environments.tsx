@@ -44,5 +44,5 @@ export const entry: ChangelogNote = {
     "Find chats under their environment in the sidebar. Older chats and setup conversations stay in Other chats.",
   ],
   Demo,
-  action: { label: "Environments", to: "/tasks?environments=1" },
+  action: { label: "Environments", to: "/?environments=1" },
 };

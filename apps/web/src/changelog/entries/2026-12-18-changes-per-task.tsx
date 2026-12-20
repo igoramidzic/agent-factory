@@ -40,5 +40,5 @@ export const entry: ChangelogNote = {
     "Switch tasks and come back to find the panel just as you left it.",
   ],
   Demo,
-  action: { label: "Open your tasks", to: "/tasks" },
+  action: { label: "Open your tasks", to: "/" },
 };

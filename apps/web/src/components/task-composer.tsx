@@ -159,7 +159,7 @@ export function TaskComposer() {
       // Let the chat subscribe immediately, even if catalog refresh is slow.
       const refresh = queryClient.invalidateQueries({ queryKey: ["catalog"] });
       if (!conversation) await refresh;
-      await navigate(`/tasks/${task.id}`);
+      await navigate(`/c/${task.id}`);
     },
   });
 

@@ -175,7 +175,7 @@ function ChatRow({
       )}
     >
       <Link
-        to={`/tasks/${task.id}`}
+        to={`/c/${task.id}`}
         title={task.title}
         aria-current={open ? "page" : undefined}
         className={cn(
@@ -243,12 +243,12 @@ function useArchive(openId: string | undefined) {
           onClick: () =>
             archive.mutate(
               { id, archived: false },
-              { onSuccess: () => left && void navigate(`/tasks/${id}`) },
+              { onSuccess: () => left && void navigate(`/c/${id}`) },
             ),
         },
       });
       // In place of the chat, so Back can't return to it.
-      if (left) void navigate("/tasks", { replace: true });
+      if (left) void navigate("/", { replace: true });
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -440,7 +440,7 @@ function ChatList({
 }) {
   const { user } = useSession();
   const query = useAllTasks("mine");
-  const openId = useMatch("/tasks/:id")?.params.id;
+  const openId = useMatch("/c/:id")?.params.id;
   const tasks = useMemo(
     () => query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ?? [],
     [query.data],
@@ -592,7 +592,7 @@ function TeamLink({ active }: { active: boolean }) {
   const label = working ? `Team tasks, ${working} working` : "Team tasks";
   return (
     <Link
-      to="/tasks?tasks=team"
+      to="/?tasks=team"
       aria-label={label}
       aria-current={active ? "page" : undefined}
       className={cn(ITEM, CURRENT)}
@@ -611,7 +611,7 @@ function useWhere() {
   const { seesAllTasks, reviewsAvailable } = useSession();
   const reviews = !!useMatch("/reviews/*");
   const [params] = useSearchParams();
-  const onBoard = !!useMatch("/tasks") && !params.get("q")?.trim();
+  const onBoard = !!useMatch("/") && !params.get("q")?.trim();
   const team = seesAllTasks && params.get("tasks") === "team";
   return {
     home: onBoard && !team && !params.has("environments"),
@@ -679,7 +679,7 @@ export function Sidebar({
     >
       <div className="flex min-h-0 w-full flex-1 flex-col lg:w-68 lg:shrink-0">
         <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3">
-          <Link to="/tasks" aria-label="Boxes" className="flex min-w-0 items-center gap-2">
+          <Link to="/" aria-label="Boxes" className="flex min-w-0 items-center gap-2">
             <BrandMark />
             <span aria-hidden="true" className="truncate text-sm font-semibold tracking-tight">
               Boxes
@@ -709,7 +709,7 @@ export function Sidebar({
           <div className="flex min-w-0 items-center gap-1">{search}</div>
           <nav aria-label="Main" className="grid">
             <Link
-              to="/tasks"
+              to="/"
               aria-label={homeLabel}
               aria-current={where.home ? "page" : undefined}
               className={cn(ITEM, CURRENT)}

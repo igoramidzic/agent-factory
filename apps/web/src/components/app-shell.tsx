@@ -160,12 +160,12 @@ function Shell() {
               <MenuIcon />
               <NeedsYouCount count={needsYou} className="absolute top-0 right-0" />
             </Button>
-            <Link to="/tasks" tabIndex={-1} aria-hidden="true" className="flex items-center gap-2">
+            <Link to="/" tabIndex={-1} aria-hidden="true" className="flex items-center gap-2">
               <BrandMark />
               <span className="text-sm font-semibold tracking-tight">Boxes</span>
             </Link>
             <Button asChild variant="ghost" size="icon" className="ml-auto" title="New chat">
-              <Link to="/tasks" aria-label="Start a new chat">
+              <Link to="/" aria-label="Start a new chat">
                 <SquarePenIcon />
               </Link>
             </Button>

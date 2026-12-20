@@ -54,5 +54,5 @@ export const entry: ChangelogNote = {
     "Edit in the first repository and compare code from up to four more.",
   ],
   Demo,
-  action: { label: "New chat", to: "/tasks" },
+  action: { label: "New chat", to: "/" },
 };

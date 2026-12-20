@@ -81,7 +81,7 @@ export function SandboxPage() {
         actions={
           task && (
             <Button variant="outline" size="sm" asChild>
-              <Link to={`/tasks/${task.id}`}>
+              <Link to={`/c/${task.id}`}>
                 View task <ArrowRightIcon data-icon="inline-end" />
               </Link>
             </Button>
@@ -107,7 +107,7 @@ export function SandboxPage() {
               <>
                 <dt className="text-muted-foreground">Task</dt>
                 <dd>
-                  <Link className="hover:underline" to={`/tasks/${task.id}`}>
+                  <Link className="hover:underline" to={`/c/${task.id}`}>
                     {task.title}
                   </Link>
                 </dd>
@@ -263,7 +263,7 @@ function Detail({ data }: { data: RunnerDetailResponse }) {
             {worked.map((entry) => (
               <li key={entry.id}>
                 <Link
-                  to={`/tasks/${entry.id}`}
+                  to={`/c/${entry.id}`}
                   className="flex items-center gap-3 px-(--card-spacing) py-2.5 text-xs transition-colors hover:bg-muted/50"
                 >
                   <span className="min-w-0 flex-1 truncate font-medium">{entry.title}</span>

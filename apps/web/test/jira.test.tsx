@@ -236,7 +236,7 @@ it("creates an issue, edits it and submits a command with a repository preview a
   await user.click(button("Send command"));
   expect(changeJira.mock.calls.at(-1)![0]).toEqual(first);
   expect((await screen.findByRole("link", { name: /View Codi Box/ })).getAttribute("href")).toBe(
-    "/tasks/task",
+    "/c/task",
   );
   expect(screen.getByText("Merge request").getAttribute("href")).toContain("/merge_requests/2");
   await user.click(button("Codi-Integration"));

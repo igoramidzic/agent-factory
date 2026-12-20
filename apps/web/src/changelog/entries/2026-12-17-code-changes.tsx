@@ -58,5 +58,5 @@ export const entry: ChangelogNote = {
     "Find a file in the explorer, or maximize the panel to read a longer diff.",
   ],
   Demo,
-  action: { label: "Open your tasks", to: "/tasks" },
+  action: { label: "Open your tasks", to: "/" },
 };

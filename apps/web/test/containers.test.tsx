@@ -60,7 +60,7 @@ it("shows capacity and a distinct history, and only stops an owned task after co
   const mine = within(table.getByRole("row", { name: /Update docs/ }));
   expect(mine.getByRole("meter", { name: "Memory" }).getAttribute("aria-valuenow")).toBe("25");
   expect(mine.getByRole("link", { name: "Update docs" }).getAttribute("href")).toBe(
-    `/tasks/${task.id}`,
+    `/c/${task.id}`,
   );
   const history = within(await screen.findByRole("region", { name: "History" }));
   expect(history.getAllByRole("listitem")).toHaveLength(1);
@@ -186,7 +186,7 @@ it("keeps conversation messages out of a local container's logs", async () => {
   ).not.toBeNull();
   expect(screen.queryByText("Private discussion")).toBeNull();
   expect(screen.getByRole("link", { name: "View task" }).getAttribute("href")).toBe(
-    `/tasks/${task.id}`,
+    `/c/${task.id}`,
   );
 });
 
@@ -195,8 +195,8 @@ it("links a task to each runner that worked on it, preferring history over local
   const user = userEvent.setup();
   const runnerHistory = vi.fn().mockResolvedValue({ runners: [runner, stopped], nextCursor: null });
   renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: `/tasks/${task.id}`,
+    path: "/c/:id",
+    route: `/c/${task.id}`,
     client: {
       getTask: async () => task,
       listEvents: async () => ({ events: [] }),
@@ -223,8 +223,8 @@ it("shows a runner starting before the queued task's first event", async () => {
   vi.stubGlobal("scrollTo", vi.fn());
   const queued = taskDetail({ status: "queued", startedAt: null, finishedAt: null });
   renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: `/tasks/${queued.id}`,
+    path: "/c/:id",
+    route: `/c/${queued.id}`,
     client: {
       getTask: async () => queued,
       listEvents: async () => ({ events: [] }),

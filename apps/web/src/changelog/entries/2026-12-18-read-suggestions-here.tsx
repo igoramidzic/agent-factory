@@ -49,5 +49,5 @@ export const entry: ChangelogNote = {
     "Everyone else’s tasks are a press away, under Team.",
   ],
   Demo,
-  action: { label: "See your suggestions", to: "/tasks" },
+  action: { label: "See your suggestions", to: "/" },
 };

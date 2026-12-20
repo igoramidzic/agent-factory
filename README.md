@@ -349,7 +349,7 @@ The web app opens on **Tasks**.
 
 With [web chat](docs/workspace-chat.md) enabled, ask a question and press Enter. Use the sidebar to create projects and organize chats. Choose a working repository for code changes and add up to four more to read alongside it. Without chat enabled, choose a repository before sending. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
 
-Open `/tasks?tasks=mine` to see activity and earlier results. **Suggestions** appears there when an open GitLab merge request needs attention. Each row has a tag and a link to GitLab.
+Open `/?tasks=mine` to see activity and earlier results. **Suggestions** appears there when an open GitLab merge request needs attention. Each row has a tag and a link to GitLab.
 
 - **Comment** shows one line from the latest unanswered discussion. **View thread** opens that comment in GitLab. A task can address up to 30 threads together. The latest non-system comment in an unresolved thread or standalone note counts unless it came from the author or factory, was already read by a completed task, or was dismissed.
 - **Merge conflict** shows the target branch. The worker merges it into the existing branch, resolves conflicts and checks for leftover markers.

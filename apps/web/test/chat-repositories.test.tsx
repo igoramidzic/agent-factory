@@ -51,12 +51,12 @@ function setup(empty = false, extra: Partial<AgentFactoryClient> = {}) {
   const githubStatus = vi.fn();
   renderPage(
     <Routes>
-      <Route path="/tasks" element={<TaskComposer />} />
-      <Route path="/tasks/chat" element={<h1>Conversation opened</h1>} />
+      <Route path="/" element={<TaskComposer />} />
+      <Route path="/c/chat" element={<h1>Conversation opened</h1>} />
     </Routes>,
     {
       path: "*",
-      route: "/tasks?project=" + projectId,
+      route: "/?project=" + projectId,
       client: {
         createTask,
         createConversation,
@@ -279,8 +279,8 @@ function existing(count = 0, running = false) {
   });
   const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>(async () => task);
   renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: "/tasks/" + task.id,
+    path: "/c/:id",
+    route: "/c/" + task.id,
     session: { gitlabAvailable: false },
     client: {
       getTask: async () => task,

@@ -125,7 +125,7 @@ try {
   await worker.start();
   const client = createClient({ baseUrl });
   const task = await client.createTask({ repo: "DEM/checkout", prompt });
-  process.stdout.write(baseUrl + "/tasks/" + task.id + "\n");
+  process.stdout.write(baseUrl + "/c/" + task.id + "\n");
   await new Promise<void>((done) => {
     process.once("SIGINT", () => done());
     process.once("SIGTERM", () => done());

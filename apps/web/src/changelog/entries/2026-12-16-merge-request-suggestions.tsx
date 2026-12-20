@@ -55,5 +55,5 @@ export const entry: ChangelogNote = {
     "Turn on Automatic MR tasks to have them start without you.",
   ],
   Demo,
-  action: { label: "See your suggestions", to: "/tasks" },
+  action: { label: "See your suggestions", to: "/" },
 };

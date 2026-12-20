@@ -90,7 +90,7 @@ export function ThreadSwitcher({ threads, id }: { threads: EnvironmentThread[]; 
         <DropdownMenuLabel>Linked chats</DropdownMenuLabel>
         {threads.map((t) => (
           <DropdownMenuItem asChild key={t.taskId}>
-            <Link to={"/tasks/" + t.taskId} aria-current={id === t.taskId ? "page" : undefined}>
+            <Link to={"/c/" + t.taskId} aria-current={id === t.taskId ? "page" : undefined}>
               <span className="min-w-0 wrap-anywhere">
                 {t.tla}/{t.repo}
               </span>

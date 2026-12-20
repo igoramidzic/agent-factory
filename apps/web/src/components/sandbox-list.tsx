@@ -83,7 +83,7 @@ export function SandboxList({
                   {sandbox.task ? (
                     <div className="grid min-w-0 gap-1">
                       <Link
-                        to={`/tasks/${sandbox.task.id}`}
+                        to={`/c/${sandbox.task.id}`}
                         className="relative z-10 w-fit max-w-full truncate text-xs font-medium hover:underline"
                       >
                         {sandbox.task.title}

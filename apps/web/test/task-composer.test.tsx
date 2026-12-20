@@ -65,7 +65,7 @@ function setup(
   renderPage(
     <Routes>
       <Route path="/" element={<TaskComposer />} />
-      <Route path="/tasks/:id" element={<Destination />} />
+      <Route path="/c/:id" element={<Destination />} />
     </Routes>,
     { path: "*", client },
   );
@@ -105,7 +105,7 @@ it("uses a single text input for questions and changes without modes or attachme
     within(await screen.findByRole("group", { name: "Recently used" })).getByRole("option"),
   );
   await user.type(input, "{Enter}");
-  await screen.findByRole("heading", { name: "/tasks/chat" });
+  await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
     expect.objectContaining({ turn: { intent: "edit" } }),
   );
@@ -120,7 +120,7 @@ it("carries an explicit pin into the created chat without saving its prompt", as
   await user.keyboard("{Escape}");
   await chooseRecent(user);
   await user.type(input, "Help{Enter}");
-  await screen.findByRole("heading", { name: "/tasks/chat" });
+  await screen.findByRole("heading", { name: "/c/chat" });
   expect(readDraft(draftKey("", "me", "chat"))).toEqual({ text: "", repo: null, pinned: true });
   expect(localStorage.getItem(draft)).toBeNull();
 });
@@ -132,7 +132,7 @@ it("lets a chat start with light thinking even when only one model is listed", a
   await user.keyboard("{Home}{Escape}");
   await chooseRecent(user);
   await user.type(input, "Explain retries{Enter}");
-  await screen.findByRole("heading", { name: "/tasks/chat" });
+  await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
     expect.objectContaining({ model: "only", effort: "low" }),
   );
@@ -163,7 +163,7 @@ it("uses chat on older chat servers even when editing is unavailable", async () 
     within(await screen.findByRole("group", { name: "Recently used" })).getByRole("option"),
   );
   await user.click(screen.getByRole("button", { name: "Send message" }));
-  await screen.findByRole("heading", { name: "/tasks/chat" });
+  await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createTask).not.toHaveBeenCalled();
   expect(client.createConversation).toHaveBeenCalledWith({
     prompt: "Explain backoff",
@@ -188,7 +188,7 @@ it("shows the configured default and sends the chosen model with the task", asyn
   const recent = await screen.findByRole("group", { name: "Recently used" });
   await user.click(within(recent).getByRole("option"));
   await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/tasks/created" });
+  await screen.findByRole("heading", { name: "/c/created" });
   expect(client.createTask).toHaveBeenCalledWith({
     tla: "FIN",
     repo: "ledger",
@@ -216,7 +216,7 @@ it("refreshes a removed model before submitting the draft", async () => {
   expect(client.createTask).not.toHaveBeenCalled();
   expect(screen.getByLabelText("Task model").textContent).toContain("Gemini A");
   await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/tasks/created" });
+  await screen.findByRole("heading", { name: "/c/created" });
   expect(client.createTask).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-a" }));
 });
 
@@ -238,7 +238,7 @@ it("shows a lone model as text and sends it without a choice to make", async () 
   await user.type(input, "Change exports");
   await chooseRecent(user);
   await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/tasks/created" });
+  await screen.findByRole("heading", { name: "/c/created" });
   expect(JSON.stringify(client.createTask.mock.calls)).not.toContain("effort");
   expect(client.createTask).toHaveBeenCalledWith(
     expect.objectContaining({ model: "vertex:gemini-3-pro" }),
@@ -286,7 +286,7 @@ it("slides through the recommended set, then through one chosen model's thinking
   await user.type(input, "Change exports");
   await chooseRecent(user);
   await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/tasks/created" });
+  await screen.findByRole("heading", { name: "/c/created" });
   expect(client.createTask).toHaveBeenCalledWith(
     expect.objectContaining({ model: "hydrogen-1", effort: "high" }),
   );
@@ -337,7 +337,7 @@ it("requires an explicit repository, preserves a failed request and clears it on
     repo: { slug: ledger.slug },
   });
   await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/tasks/created" });
+  await screen.findByRole("heading", { name: "/c/created" });
   expect(client.createTask).toHaveBeenLastCalledWith({
     tla: "FIN",
     repo: "ledger",
@@ -413,7 +413,7 @@ it("searches the local GitHub account, saves the provider and submits the exact 
   renderPage(
     <Routes>
       <Route path="/" element={<TaskComposer />} />
-      <Route path="/tasks/:id" element={<Destination />} />
+      <Route path="/c/:id" element={<Destination />} />
     </Routes>,
     {
       path: "*",
@@ -452,7 +452,7 @@ it("searches the local GitHub account, saves the provider and submits the exact 
   await user.click(screen.getByRole("option", { name: /^fresh/ }));
   expect(readDraft(draft).repo).toEqual({ slug: "me/fresh", provider: "github" });
   await user.type(screen.getByLabelText("Describe a task"), "Fix dates{Enter}");
-  await screen.findByText("/tasks/created");
+  await screen.findByText("/c/created");
   expect(addGitHubRepo).toHaveBeenCalledWith("me/fresh");
   expect(createTask).toHaveBeenCalledWith({ tla: "github", repo: "me/fresh", prompt: "Fix dates" });
 });

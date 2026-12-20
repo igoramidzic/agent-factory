@@ -45,7 +45,7 @@ const security: SuggestionDto = {
   url: "https://gitlab.example/team/docs/-/pipelines/98/security",
 };
 
-function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn(), route = "/tasks") {
+function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn(), route = "/") {
   let listed = suggestions;
   const setSuggestionDismissed = vi.fn(
     async ({ number, kind }: { number: number; kind?: string }) => {
@@ -56,7 +56,7 @@ function open(suggestions: SuggestionDto[], suggestionThreads = vi.fn(), route =
   renderPage(
     <Routes>
       <Route element={<AppShell />}>
-        <Route path="tasks" element={<TasksPage />} />
+        <Route index element={<TasksPage />} />
       </Route>
     </Routes>,
     {
@@ -236,7 +236,7 @@ it("opens the merge request named in the address, once the list has arrived", as
   open(
     [feedback, security],
     threads,
-    `/tasks?mr=${encodeURIComponent(`${security.repoId}!${security.number}`)}`,
+    `/?mr=${encodeURIComponent(`${security.repoId}!${security.number}`)}`,
   );
   const panel = await screen.findByRole("complementary");
   await within(panel).findByText("Merge request 2 of 2");

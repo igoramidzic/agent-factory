@@ -36,5 +36,5 @@ export const entry: ChangelogNote = {
     "Review a request before sending it to the main chat. Select From side chat there to reopen the discussion.",
   ],
   Demo,
-  action: { label: "Open tasks", to: "/tasks" },
+  action: { label: "Open tasks", to: "/" },
 };

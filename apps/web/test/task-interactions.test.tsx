@@ -15,8 +15,8 @@ const waiting = { ...running, status: "awaiting_input", pendingInput } satisfies
 function openTask(task: TaskDetailDto, client: Partial<AgentFactoryClient> = {}) {
   vi.stubGlobal("scrollTo", vi.fn());
   return renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: `/tasks/${task.id}`,
+    path: "/c/:id",
+    route: `/c/${task.id}`,
     client: {
       getTask: async () => task,
       listEvents: async () => ({ events: [] }),
@@ -152,7 +152,7 @@ it("explains a missing task without exposing the API error", async () => {
   });
   expect(screen.getByText("Loading task…")).toBeDefined();
   expect((await screen.findByRole("alert")).textContent).toBe("This task doesn't exist.");
-  expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("/tasks");
+  expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("/");
 });
 
 it("cancels work and can restart it with the default instructions", async () => {
@@ -798,14 +798,14 @@ it("leaves dismissed commands, paths and multiline input available as normal tex
 function openTaskWithList(
   task: TaskDetailDto,
   client: Partial<AgentFactoryClient> = {},
-  route = `/tasks/${task.id}`,
+  route = `/c/${task.id}`,
 ) {
   vi.stubGlobal("scrollTo", vi.fn());
   return renderPage(
     <Routes>
-      <Route path="/tasks/:id" element={<TaskPage />} />
-      <Route path="/tasks" element={<BackPage name="All chats" />} />
-      <Route path="/" element={<Link to={`/tasks/${task.id}`}>Open chat</Link>} />
+      <Route path="/c/:id" element={<TaskPage />} />
+      <Route path="/" element={<BackPage name="All chats" />} />
+      <Route path="/previous" element={<Link to={`/c/${task.id}`}>Open chat</Link>} />
     </Routes>,
     {
       path: "*",
@@ -850,7 +850,7 @@ it("keeps an archived chat out of the history, so Back skips it", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });
   const setArchived = vi.fn().mockResolvedValue({ ...task, archivedAt: task.createdAt });
-  openTaskWithList(task, { setArchived }, "/");
+  openTaskWithList(task, { setArchived }, "/previous");
   await user.click(screen.getByRole("link", { name: "Open chat" }));
   await user.click(await screen.findByRole("button", { name: "Chat options" }));
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));

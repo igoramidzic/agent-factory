@@ -276,7 +276,7 @@ export function EnvironmentManager(
     onSuccess: (task) => {
       applyTaskChange(cache, { kind: "upsert", task });
       void cache.invalidateQueries({ queryKey: ["catalog"] });
-      void navigate("/tasks/" + task.id);
+      void navigate("/c/" + task.id);
     },
   });
   const results = filterEnvironments(list.data, filter);

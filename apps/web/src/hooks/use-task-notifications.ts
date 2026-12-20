@@ -53,8 +53,8 @@ function showNotification(alert: TaskAlert, open: () => void) {
  * need them in the page title. Mount once, in the shell.
  */
 export function useTaskNotifications() {
-  const onList = !!useMatch("/tasks");
-  const openTaskId = useMatch("/tasks/:id")?.params.id;
+  const onList = !!useMatch("/");
+  const openTaskId = useMatch("/c/:id")?.params.id;
   const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const tasks = useRecentTasks();
   const navigate = useNavigate();
@@ -72,7 +72,7 @@ export function useTaskNotifications() {
     if (data) previous.current = statusSnapshot(data);
     setUnread((ids) => unreadTaskIds(ids, alerts, onList, openTaskId));
     for (const alert of alerts) {
-      const open = () => void navigateRef.current(`/tasks/${alert.id}`);
+      const open = () => void navigateRef.current(`/c/${alert.id}`);
       if (alert.id !== openTaskId && document.visibilityState === "visible") showToast(alert, open);
       if (!document.hasFocus() && notifyEnabled()) showNotification(alert, open);
     }

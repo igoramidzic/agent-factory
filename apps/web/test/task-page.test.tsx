@@ -16,9 +16,9 @@ function render(overrides: Partial<TaskDetailDto>) {
   query.setQueryData(["tasks", "detail", "task-id"], taskDetail(overrides));
   return renderToStaticMarkup(
     <QueryClientProvider client={query}>
-      <MemoryRouter initialEntries={["/tasks/task-id"]}>
+      <MemoryRouter initialEntries={["/c/task-id"]}>
         <Routes>
-          <Route path="/tasks/:id" element={<TaskPage />} />
+          <Route path="/c/:id" element={<TaskPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,

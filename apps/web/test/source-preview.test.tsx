@@ -17,8 +17,8 @@ it("opens a cited file once, highlights only the cited passages and handles unav
     return { lines: ["Before", "First", "Second", "Gap", "Third"] };
   });
   renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: "/tasks/" + task.id,
+    path: "/c/:id",
+    route: "/c/" + task.id,
     client: {
       getTask: async () => task,
       taskSource,

@@ -11,5 +11,5 @@ export const entry: ChangelogNote = {
     "Ask for a plan and discuss the tradeoffs in the same chat.",
     "When you’re ready, ask for the changes in a draft.",
   ],
-  action: { label: "New chat", to: "/tasks" },
+  action: { label: "New chat", to: "/" },
 };

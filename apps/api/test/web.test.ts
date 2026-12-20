@@ -28,7 +28,7 @@ describe("the web app served by the API", () => {
   });
 
   it("answers the app's own routes with the page, never cached", async () => {
-    for (const path of ["/", "/tasks", "/tasks/123"]) {
+    for (const path of ["/", "/tasks", "/tasks/123", "/c/123"]) {
       const page = await web.find(path);
       expect(page?.body.toString()).toBe("<html>app</html>");
       expect(page?.cacheControl).toBe("no-cache");
@@ -39,7 +39,7 @@ describe("the web app served by the API", () => {
     const dist = join(dir, "based");
     mkdirSync(dist);
     writeFileSync(join(dist, "index.html"), '<head><base href="/" /></head>');
-    const page = await createWebApp(dist, "agent-factory").find("/tasks/1");
+    const page = await createWebApp(dist, "agent-factory").find("/c/1");
     expect(page?.body.toString()).toBe('<head><base href="/agent-factory/" /></head>');
     const plain = await createWebApp(dist).find("/");
     expect(plain?.body.toString()).toBe('<head><base href="/" /></head>');

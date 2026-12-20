@@ -11,5 +11,5 @@ export const entry: ChangelogNote = {
     "Everything the merge request needs is ticked. Untick what the task should leave.",
     "Pick the model for a new task beside the start button.",
   ],
-  action: { label: "See your tasks", to: "/tasks" },
+  action: { label: "See your tasks", to: "/" },
 };

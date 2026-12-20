@@ -12,5 +12,5 @@ export const entry: ChangelogNote = {
     "A finished task stays under New results until you open it, then joins Earlier.",
     "Suggestions from your merge requests sit between your results and the log.",
   ],
-  action: { label: "See your tasks", to: "/tasks" },
+  action: { label: "See your tasks", to: "/" },
 };

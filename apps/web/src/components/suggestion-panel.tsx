@@ -380,10 +380,7 @@ export function SuggestionPanel({
               </a>
             )}
             {shown.followUpId && (
-              <Link
-                to={`/tasks/${shown.followUpId}`}
-                className="hover:text-foreground hover:underline"
-              >
+              <Link to={`/c/${shown.followUpId}`} className="hover:text-foreground hover:underline">
                 Original task
               </Link>
             )}

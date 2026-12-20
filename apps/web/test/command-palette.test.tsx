@@ -24,7 +24,7 @@ function Palette(props: Omit<ComponentProps<typeof CommandPalette>, "open" | "on
   return <CommandPalette open={open} onOpenChange={setOpen} {...props} />;
 }
 
-function setup(route = "/tasks", signOut: null | (() => void) = null, jiraDemo = false) {
+function setup(route = "/", signOut: null | (() => void) = null, jiraDemo = false) {
   const onConnect = vi.fn();
   const onChangelog = vi.fn();
   renderPage(
@@ -43,7 +43,7 @@ function setup(route = "/tasks", signOut: null | (() => void) = null, jiraDemo =
   return { user: userEvent.setup(), onConnect, onChangelog };
 }
 
-it.each(["/tasks", "/tasks/123", "/containers"])(
+it.each(["/", "/c/123", "/containers"])(
   "opens from %s and returns focus on Escape",
   async (route) => {
     const { user } = setup(route);
@@ -68,12 +68,12 @@ it.each(["/tasks", "/tasks/123", "/containers"])(
 );
 
 it("starts a fresh chat from a legacy project link without offering project actions", async () => {
-  const { user } = setup("/tasks?project=launch");
+  const { user } = setup("/?project=launch");
   await user.keyboard("{Control>}k{/Control}");
   const start = await screen.findByRole("option", { name: "New chat" });
   expect(screen.queryByRole("option", { name: /project/i })).toBeNull();
   await user.click(start);
-  await screen.findByText("/tasks");
+  await screen.findByText("/");
 });
 
 it("keeps unrelated commands out of search and opens the selected task", async () => {
@@ -86,19 +86,19 @@ it("keeps unrelated commands out of search and opens the selected task", async (
   await screen.findByRole("option", { name: /Update git hooks/ });
   expect(screen.queryByRole("option", { name: "Log out" })).toBeNull();
   await user.keyboard("{Enter}");
-  await screen.findByText("/tasks/task-id");
+  await screen.findByText("/c/task-id");
   expect(signOut).not.toHaveBeenCalled();
 });
 
 it("preserves unrelated filters when replacing or clearing a task search", async () => {
-  const { user } = setup("/tasks?scope=mine&q=export+orders");
+  const { user } = setup("/?scope=mine&q=export+orders");
   const trigger = screen.getByRole("button", { name: "Search tasks and commands" });
   expect(trigger.textContent).toContain("export orders");
   await user.click(trigger);
   await user.keyboard("old issues{Enter}");
-  await screen.findByText("/tasks?scope=mine&q=old+issues");
+  await screen.findByText("/?scope=mine&q=old+issues");
   await user.click(screen.getByRole("button", { name: "Clear task search for old issues" }));
-  expect(screen.getByText("/tasks?scope=mine")).toBeDefined();
+  expect(screen.getByText("/?scope=mine")).toBeDefined();
 });
 
 it("allows backing out of a theme preview and saves only the selected theme", async () => {
@@ -119,7 +119,7 @@ it("allows backing out of a theme preview and saves only the selected theme", as
 
 it("offers sign-out by alias", async () => {
   const signOut = vi.fn();
-  const { user } = setup("/tasks", signOut);
+  const { user } = setup("/", signOut);
   await user.keyboard("{Control>}k{/Control}sign out{Enter}");
   expect(signOut).toHaveBeenCalledOnce();
 });
@@ -150,11 +150,11 @@ it.each(["what's new", "changelog", "release notes"])(
 );
 
 it.each([
-  ["home", "New chat", "/tasks"],
+  ["home", "New chat", "/"],
   ["containers", "Go to boxes", "/containers"],
   ["jira", "Go to Jira", "/jira"],
 ])("finds %s from the palette", async (term, label, path) => {
-  const { user } = setup("/tasks/123", null, true);
+  const { user } = setup("/c/123", null, true);
   await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
   await user.keyboard(term);
   await user.click(await screen.findByRole("option", { name: label }));

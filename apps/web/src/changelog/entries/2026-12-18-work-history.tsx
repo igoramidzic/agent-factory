@@ -19,5 +19,5 @@ export const entry: ChangelogNote = {
     "Open “Worked for” to revisit setup, messages, tool calls and checks.",
   ],
   Demo,
-  action: { label: "Open your tasks", to: "/tasks" },
+  action: { label: "Open your tasks", to: "/" },
 };

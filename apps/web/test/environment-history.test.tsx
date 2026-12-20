@@ -29,7 +29,7 @@ function Location() {
 function page({
   initial = [first, second],
   chats = [],
-  route = "/tasks",
+  route = "/",
   client = {},
 }: {
   initial?: WorkspaceEnvironment[];
@@ -43,7 +43,7 @@ function page({
     <Routes>
       <Route element={<AppShell />}>
         <Route
-          path="tasks"
+          index
           element={
             <>
               <TaskComposer />
@@ -51,7 +51,7 @@ function page({
             </>
           }
         />
-        <Route path="tasks/:id" element={<Location />} />
+        <Route path="c/:id" element={<Location />} />
       </Route>
     </Routes>,
     {
@@ -226,18 +226,18 @@ it.each(["deleted", "offline"] as const)(
     if (state === "deleted") await waitFor(() => expect(environments).toHaveBeenCalledTimes(1));
     const row = list.getByRole("link", { name: /Old/ });
     await user.click(row);
-    expect(location()).toBe("/tasks/Old");
+    expect(location()).toBe("/c/Old");
     expect(row.getAttribute("aria-current")).toBe("page");
     expect(list.getByRole("button", { name: "Archive Old" })).toBeTruthy();
     await user.click(screen.getByRole("link", { name: /^New chat/ }));
-    expect(location()).toBe("/tasks");
+    expect(location()).toBe("/");
   },
 );
 
 it("preserves an explicit legacy link and draft, but new chats never inherit a hidden project", async () => {
   localStorage.setItem("agent-factory.last-project::me", "legacy");
   const { user, projects, environments } = page({
-    route: "/tasks?project=legacy&ref=main",
+    route: "/?project=legacy&ref=main",
     chats: [chat("Past", { projectId: "legacy" })],
   });
   await button("Environment");
@@ -246,7 +246,7 @@ it("preserves an explicit legacy link and draft, but new chats never inherit a h
   expect(environments).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /project/i })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
-  expect(location()).toBe("/tasks?project=legacy&ref=main");
+  expect(location()).toBe("/?project=legacy&ref=main");
   const prompt = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   await user.type(prompt, "Keep this draft");
   expect(screen.queryByRole("link", { name: "Environments" })).toBeNull();
@@ -256,12 +256,12 @@ it("preserves an explicit legacy link and draft, but new chats never inherit a h
   expect(location()).toContain("project=legacy");
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("link", { name: /^New chat/ }));
-  expect(location()).toBe("/tasks");
+  expect(location()).toBe("/");
   expect(prompt.value).toBe("Keep this draft");
   await user.click(screen.getByRole("link", { name: /Past/ }));
-  expect(location()).toBe("/tasks/Past");
+  expect(location()).toBe("/c/Past");
   for (const name of [/^New chat/, "Start a new chat", "Boxes"])
-    expect(screen.getByRole("link", { name }).getAttribute("href")).toBe("/tasks");
+    expect(screen.getByRole("link", { name }).getAttribute("href")).toBe("/");
   expect(projects).not.toHaveBeenCalled();
 });
 
@@ -353,7 +353,7 @@ it("loads older groups outside folded sections without duplicating active result
 
 it("keeps direct links visible beyond the first five environment chats", async () => {
   const chats = Array.from({ length: 9 }, (_, i) => chat("Chat" + i, { environment: first }));
-  page({ chats, route: "/tasks/Chat8" });
+  page({ chats, route: "/c/Chat8" });
   expect((await screen.findByRole("link", { name: /Chat8/ })).getAttribute("aria-current")).toBe(
     "page",
   );

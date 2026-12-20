@@ -20,12 +20,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function dashboard(client: Partial<AgentFactoryClient>, route = "/tasks", seesAllTasks = false) {
+function dashboard(client: Partial<AgentFactoryClient>, route = "/", seesAllTasks = false) {
   return renderPage(
     <Routes>
       <Route element={<AppShell />}>
-        <Route path="tasks" element={<TasksPage />} />
-        <Route path="tasks/:id" element={<h1>Selected task</h1>} />
+        <Route index element={<TasksPage />} />
+        <Route path="c/:id" element={<h1>Selected task</h1>} />
       </Route>
     </Routes>,
     {
@@ -200,7 +200,7 @@ it("searches past a full page with no matches and uses the last task as the curs
     .fn<AgentFactoryClient["listTasks"]>()
     .mockResolvedValueOnce({ tasks })
     .mockResolvedValue({ tasks: [older] });
-  dashboard({ listTasks }, "/tasks?q=historical");
+  dashboard({ listTasks }, "/?q=historical");
   await screen.findByRole("link", { name: older.title });
   expect(screen.getByRole("link", { name: "feature/export" }).getAttribute("href")).toBe(url);
   expect(listTasks).toHaveBeenLastCalledWith({
@@ -275,7 +275,7 @@ it("switches between personal and team work from the header", async () => {
             : [],
       }),
     },
-    "/tasks",
+    "/",
     true,
   );
   const nav = within(screen.getByRole("navigation", { name: "Main" }));

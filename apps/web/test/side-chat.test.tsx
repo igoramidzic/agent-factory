@@ -18,8 +18,8 @@ const task = taskDetail({
 function open(client: Partial<AgentFactoryClient>) {
   vi.stubGlobal("scrollTo", vi.fn());
   return renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: "/tasks/" + task.id,
+    path: "/c/:id",
+    route: "/c/" + task.id,
     client: {
       getTask: async () => task,
       listEvents: async () => ({ events: [] }),

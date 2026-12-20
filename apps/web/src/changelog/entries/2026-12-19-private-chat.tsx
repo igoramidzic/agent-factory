@@ -59,5 +59,5 @@ export const entry: ChangelogNote = {
     "Where editing is enabled, compare changes, restore an earlier revision or resume interrupted work.",
   ],
   Demo,
-  action: { label: "Open tasks", to: "/tasks" },
+  action: { label: "Open tasks", to: "/" },
 };

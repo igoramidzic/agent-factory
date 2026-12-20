@@ -47,8 +47,8 @@ function setup(
     status: "cancelled",
   }));
   renderPage(<TaskPage />, {
-    path: "/tasks/:id",
-    route: "/tasks/" + task.id,
+    path: "/c/:id",
+    route: "/c/" + task.id,
     client: {
       getTask: async () => task,
       sendMessage,

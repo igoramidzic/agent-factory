@@ -141,7 +141,7 @@ function Doing({ task }: { task: NonNullable<RunnerDto["task"]> }) {
 function TaskLink({ task }: { task: NonNullable<RunnerDto["task"]> }) {
   return (
     <Link
-      to={`/tasks/${task.id}`}
+      to={`/c/${task.id}`}
       className="relative z-10 w-fit max-w-full truncate text-xs font-medium hover:underline"
     >
       {task.title}

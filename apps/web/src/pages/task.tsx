@@ -177,7 +177,7 @@ function TaskDetail({ id }: { id: string }) {
       void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
       if (!archived) {
         toast.success("Chat restored");
-        return void navigate(`/tasks/${id}`);
+        return void navigate(`/c/${id}`);
       }
       // The page leaves an archived chat on its own; Undo brings it back here.
       toast.success("Chat archived", {
@@ -415,7 +415,7 @@ function TaskDetail({ id }: { id: string }) {
           </AlertDescription>
         </Alert>
         <Button asChild variant="outline" size="sm">
-          <Link to="/tasks">
+          <Link to="/">
             <ArrowLeftIcon data-icon="inline-start" /> Tasks
           </Link>
         </Button>
@@ -466,7 +466,7 @@ function TaskDetail({ id }: { id: string }) {
 
   const data = task.data;
   // An archived chat is out of the way: archiving it, here or anywhere else, leaves its page.
-  if (data.archivedAt) return <Navigate replace to="/tasks" />;
+  if (data.archivedAt) return <Navigate replace to="/" />;
   if (data.reviewOnly)
     return <Navigate replace to={`/reviews/${data.reviewOnly.project}/${data.reviewOnly.iid}`} />;
   const published = changes.data?.draft?.published;

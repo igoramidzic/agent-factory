@@ -23,7 +23,7 @@ function Corner({ onAction }: { onAction: (to: string) => void }) {
   return <ChangelogCorner changelog={useChangelog()} onAction={onAction} />;
 }
 
-function setup({ route = "/tasks" } = {}) {
+function setup({ route = "/" } = {}) {
   const onAction = vi.fn();
   renderPage(<Corner onAction={onAction} />, {
     path: "*",
@@ -174,7 +174,7 @@ it("shows no preview to someone who has just arrived", () => {
 
 it("counts unread changes on a task page instead of covering it", () => {
   writeSeen(KEY, []);
-  setup({ route: "/tasks/123" });
+  setup({ route: "/c/123" });
   expect(preview()).toBeNull();
   screen.getByRole("button", { name: `What’s new, ${ALL.length} unread` });
 });

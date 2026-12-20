@@ -80,13 +80,13 @@ function setup(initial: WorkspaceEnvironment[] = [], extra: Partial<AgentFactory
   const view = renderPage(
     <Routes>
       <Route element={<AppShell />}>
-        <Route path="tasks" element={<TaskComposer />} />
-        <Route path="tasks/started" element={<h1>Chat opened</h1>} />
+        <Route index element={<TaskComposer />} />
+        <Route path="c/started" element={<h1>Chat opened</h1>} />
       </Route>
     </Routes>,
     {
       path: "*",
-      route: "/tasks?project=" + projectId,
+      route: "/?project=" + projectId,
       session: { suggestionsAvailable: false },
       client: {
         async *streamTaskUpdates() {
@@ -610,13 +610,13 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
   const summary = "Use Python.\nSetup notes: Run pytest.\nRecommended profile: Python";
   renderPage(
     <Routes>
-      <Route path="/tasks/:id" element={<TaskPage />} />
-      <Route path="/tasks" element={<p>Ready to use</p>} />
+      <Route path="/c/:id" element={<TaskPage />} />
+      <Route path="/" element={<p>Ready to use</p>} />
     </Routes>,
     {
       path: "*",
       queryClient,
-      route: "/tasks/" + task.id,
+      route: "/c/" + task.id,
       client: {
         getTask: async () => task,
         catalog: async () => catalog,
@@ -709,7 +709,5 @@ it("only accepts exact recommendation fields and links each target to its own ch
     />,
   );
   await user.click(await button("Switch repository, api"));
-  expect(screen.getByRole("menuitem", { name: "DEV/ui" }).getAttribute("href")).toBe(
-    "/tasks/second",
-  );
+  expect(screen.getByRole("menuitem", { name: "DEV/ui" }).getAttribute("href")).toBe("/c/second");
 });

@@ -137,7 +137,7 @@ export function useMergeRequestActions() {
       if (first)
         start.mutate(
           { ...first, ...(rest.length && { also: rest }), ...model },
-          { onSuccess: (task) => void navigate(`/tasks/${task.id}`) },
+          { onSuccess: (task) => void navigate(`/c/${task.id}`) },
         );
     },
     starting: ({ repoId, number }: SuggestionGroup) =>

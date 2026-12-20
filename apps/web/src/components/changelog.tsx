@@ -283,7 +283,7 @@ export function ChangelogCorner({
 }) {
   const { open, expanded, setExpanded, selected, select, show, close, unseen } = changelog;
   const newChat = useNewChatPage();
-  const onTask = !!useMatch("/tasks/:id") || newChat;
+  const onTask = !!useMatch("/c/:id") || newChat;
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   /** Where an entry's button leads, followed once the window has let go of the focus. */

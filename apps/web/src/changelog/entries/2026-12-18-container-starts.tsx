@@ -11,5 +11,5 @@ export const entry: ChangelogNote = {
     "The task keeps its place in the queue when its title changes.",
     "If a container never picks up the task, you’ll see a retry in the task history.",
   ],
-  action: { label: "Open your tasks", to: "/tasks" },
+  action: { label: "Open your tasks", to: "/" },
 };

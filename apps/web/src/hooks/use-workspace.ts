@@ -14,7 +14,7 @@ export function useWorkspaceCatalog(enabled: boolean) {
 
 /** Keep the corner clear wherever the composer sits at the bottom. */
 export function useNewChatPage() {
-  const home = useMatch("/tasks");
+  const home = useMatch("/");
   const [params] = useSearchParams();
   const candidate = !!home && !params.get("q")?.trim() && !params.has("mr") && !params.has("tasks");
   const catalog = useWorkspaceCatalog(candidate);

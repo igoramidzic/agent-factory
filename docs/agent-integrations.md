@@ -11,7 +11,7 @@ The task list and details show **MCP** for tasks submitted through either MCP se
 1. Bind each person's connection to their own factory account. Store the credential in the host's secret store outside the prompt and tool arguments. A shared factory token would make all callers the same task owner.
 2. Offer `list_tasks` and `get_task` for questions about work. For a new task, call `list_repos` and ask the human to confirm the exact repository and change. For [GitLab discovery](../apps/mcp-server/README.md#finding-gitlab-projects), show the full namespace and use the returned `gitlab:group/project` selector. Confirm any nondefault base branch or existing MR separately. The pipeline can also recognize an MR or branch in prose.
 3. On approval, save a fresh UUID against the conversation turn before sending `submit_task`. For example, send `{"repo":"PAY/ledger","prompt":"PAY-42 Add tests for negative amounts","request_id":"b534885f-c09e-4cec-8e48-30407892d44b"}`. Retain the returned task ID with the turn. Reuse the UUID on transport retries.
-4. Return the task ID and check status with `get_task`. Route questions to the human in the factory at `<web-base>/tasks/<id>`. Show the MR or branch when available. Only reveal task details in a conversation authorized to see them.
+4. Return the task ID and check status with `get_task`. Route questions to the human in the factory at `<web-base>/c/<id>`. Show the MR or branch when available. Only reveal task details in a conversation authorized to see them.
 
 Enforce approval in the host if it is required. An MCP tool description cannot enforce a confirmation. The credential can initiate writes, including updates to existing merge requests.
 

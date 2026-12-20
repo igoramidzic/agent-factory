@@ -24,12 +24,12 @@ function chat(id: string, overrides: Partial<TaskDto> = {}): TaskDto {
   });
 }
 
-function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, route = "/tasks") {
+function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, route = "/") {
   return renderPage(
     <Routes>
       <Route element={<AppShell />}>
-        <Route path="tasks" element={<h1>New chat page</h1>} />
-        <Route path="tasks/:id" element={<h1>Open chat page</h1>} />
+        <Route index element={<h1>New chat page</h1>} />
+        <Route path="c/:id" element={<h1>Open chat page</h1>} />
       </Route>
     </Routes>,
     {
@@ -91,7 +91,7 @@ it("lists recent chats newest first with what each needs, and marks the open one
   expect(row.getAttribute("aria-current")).toBeNull();
   await user.click(row);
   await screen.findByRole("heading", { name: "Open chat page" });
-  expect(row.getAttribute("href")).toBe("/tasks/Old docs fix");
+  expect(row.getAttribute("href")).toBe("/c/Old docs fix");
   expect(row.getAttribute("aria-current")).toBe("page");
   expect(home.getAttribute("aria-current")).toBeNull();
   await user.click(home);
@@ -119,7 +119,7 @@ it("archives a chat from its row and leaves its page", async () => {
       setArchived,
       listTasks: async () => ({ tasks: tasks.filter((task) => !archived.has(task.id)) }),
     },
-    "/tasks/Fix login",
+    "/c/Fix login",
   );
   const list = within(await chats());
   await user.click(await list.findByRole("button", { name: "Archive Fix login" }));
@@ -199,9 +199,7 @@ it("opens as a drawer on a narrow window, and closes on Escape, its button, or a
   await user.click(await within(await chats()).findByRole("link", { name: /Old docs fix/ }));
   await screen.findByRole("heading", { name: "Open chat page" });
   expect(sidebar().dataset.state).toBe("closed");
-  expect(screen.getByRole("link", { name: "Start a new chat" }).getAttribute("href")).toBe(
-    "/tasks",
-  );
+  expect(screen.getByRole("link", { name: "Start a new chat" }).getAttribute("href")).toBe("/");
 });
 
 it("counts the chats that need the person on the button that opens the drawer", async () => {
