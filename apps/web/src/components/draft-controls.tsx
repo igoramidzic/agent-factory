@@ -1,6 +1,7 @@
 import type { Draft, DraftAction } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { CheckTiming, SetupIssue } from "./command-progress";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
@@ -61,11 +62,13 @@ export function DraftControls({
       <div className="flex flex-wrap items-center gap-2" role="status">
         <strong>{current ? "Saved · " + current.id.slice(0, 8) : "No completed draft"}</strong>
         <span className="text-muted-foreground">
-          {failed
-            ? "Failing or incomplete checks"
-            : latest.length
-              ? "Commands exited 0 · review output"
-              : "No current checks"}
+          {latest[0]?.result.failure === "setup"
+            ? "Tests did not run"
+            : failed
+              ? "Failing or incomplete checks"
+              : latest.length
+                ? "Commands exited 0 · review output"
+                : "No current checks"}
         </span>
       </div>
       {headSha !== base.sha && (
@@ -104,12 +107,21 @@ export function DraftControls({
             <details className="mt-1 ml-2 wrap-anywhere" key={c.id}>
               <summary className="cursor-pointer">
                 {c.baseline ? "Base comparison" : c.current ? "Current" : "Stale"} ·{" "}
-                {c.result.failure ?? "Exit " + c.result.exitCode} · {c.operation.command}
+                {c.result.failure === "setup"
+                  ? "Tests did not run"
+                  : (c.result.failure ?? "Exit " + c.result.exitCode)}{" "}
+                · {c.operation.command}
               </summary>
               <p>
-                {c.revision?.slice(0, 8) ?? "Base"} · {c.operation.cwd} · {c.result.durationMs} ms
+                {c.revision?.slice(0, 8) ?? "Base"} · {c.operation.cwd}
               </p>
-              <pre className="whitespace-pre-wrap">{c.result.stdout + "\n" + c.result.stderr}</pre>
+              <CheckTiming result={c.result} timing={c.result.timing} />
+              {c.result.failure === "setup" && <SetupIssue failure={c.result.setupFailure} />}
+              {(c.result.stdout || c.result.stderr) && (
+                <pre className="whitespace-pre-wrap">
+                  {c.result.stdout + "\n" + c.result.stderr}
+                </pre>
+              )}
             </details>
           ))}
         </details>

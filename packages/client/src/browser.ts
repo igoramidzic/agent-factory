@@ -24,6 +24,8 @@ export {
   type DraftRevision,
   type DraftEvent,
   executionPayloadSchema,
+  setupExplanation,
+  type SetupFailure,
   type ExecutionPayload,
   type ExecutionResult,
   type ExecutionCommand,

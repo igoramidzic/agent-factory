@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildApp } from "@af/api";
 import { createTokenAuth } from "@af/api/auth";
@@ -29,8 +29,9 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture(provider = "git" as "git" | "gitlab") {
+async function fixture(provider = "git" as "git" | "gitlab", files: Record<string, string> = {}) {
   const git = await createGitFixture({
+    ...files,
     "src/auth.js": "original\n",
     "fail.test.cjs": 'require("node:assert").equal(42,43)',
   });
@@ -83,6 +84,7 @@ async function fixture(provider = "git" as "git" | "gitlab") {
     options: Partial<ExecutionCommand> = {},
     target = task,
     proposal?: DraftContent,
+    baseline = false,
   ) => {
     const owner = "conversation:" + randomUUID();
     expect((await store.claimConversation(owner, 30000, 1))?.id).toBe(target.id);
@@ -94,15 +96,24 @@ async function fixture(provider = "git" as "git" | "gitlab") {
         slug: repo.slug,
       }),
     ).toBe(true);
+    const active = (await store.workingDraft((await store.getTask(target.id))!)).draft;
     const request = {
       kind: "execute" as const,
       slug: repo.slug,
       headSha: git.head,
       request: {
+        digest: active?.digest,
+        draftRevision: active?.id,
+        ...(baseline && { baseline }),
         ...(proposal && {
           edit: {
             edits: [
-              { action: "create" as const, path: "note.txt", old_text: null, new_text: "private" },
+              {
+                action: "create" as const,
+                path: proposal.files[0]!.path,
+                old_text: null,
+                new_text: proposal.files[0]!.after,
+              },
             ],
           },
         }),
@@ -128,6 +139,219 @@ async function fixture(provider = "git" as "git" | "gitlab") {
 }
 
 describe.skipIf(!hasTestDatabase)("private executions", () => {
+  it.skipIf(
+    !process.env.AF_TEST_SANDBOX_RUNTIME ||
+      !process.env.AF_TEST_PNPM_FIXTURE ||
+      !process.env.AF_TEST_PNPM_IMAGE,
+  )(
+    "restores a saved Vitest check across missing metadata, missing packages, image replacement and lockfile changes",
+    async () => {
+      const read = (name: string) =>
+        readFile(join(process.env.AF_TEST_PNPM_FIXTURE!, name), "utf8");
+      const lock = await read("pnpm-lock.yaml");
+      const { queue, store, pool, task, git, results } = await fixture("git", {
+        "package.json": await read("package.json"),
+        "pnpm-lock.yaml": lock,
+      });
+      const revision = { provider: "git" as const, ref: "main", sha: git.head };
+      const image = process.env.AF_TEST_PNPM_IMAGE;
+      const env = loadEnv({
+        AF_PROFILE: "local",
+        AF_DB_SCHEMA: "t" + randomUUID().replaceAll("-", ""),
+        AF_DATA_DIR: join(git.path, ".scratch"),
+        AF_SANDBOX_IMAGE: image + ":ready",
+        AF_SANDBOX_RUNTIME: process.env.AF_TEST_SANDBOX_RUNTIME,
+        AF_CONVERSATION_EDITS: "true",
+        AF_RUNNER_MAX_WARM: "2",
+        AF_VERIFY_TIMEOUT_SECONDS: "25",
+      });
+      const boxes = createSandboxProvider(env);
+      const runner = () => executionWorker(env, store, "runner", boxes, async () => null);
+      let worker = runner();
+      cleanup.push(() => worker.close());
+      const setup = [
+        "echo password=planted-in-setup >&2",
+        "pnpm install --frozen-lockfile --ignore-scripts",
+      ];
+      await pool.query("UPDATE repos SET read_only=false, setup=$1", [JSON.stringify(setup)]);
+      const check = "pnpm exec vitest run focused.test.js";
+      const history = () => store.taskDraft(task.id, task.requesterId, git.head);
+      async function run(proposal?: DraftContent, baseline = false) {
+        await queue(proposal ? "Private file edit" : check, {}, task, proposal, baseline);
+        const claim = (await store.claimWork("runner", 30000, worker.limits))!.execution!;
+        await worker.run(claim, new AbortController().signal);
+        const result = (await results()).at(-1)!;
+        if (process.env.AF_TEST_TIMINGS && !proposal)
+          console.info(
+            "private check",
+            result.setupFailure?.reason ?? result.exitCode,
+            result.warm,
+            result.timing.restoreMs,
+            result.timing.setupMs,
+            result.durationMs,
+          );
+        const events = (await store.listEvents(task.id, 0, 500)).filter(
+          (e) => e.payload.executionId === claim.id,
+        );
+        expect(JSON.stringify(events)).not.toMatch(
+          /planted-in-setup|pnpm-cache|pnpm-store|registry.npmjs|\/home\/node/,
+        );
+        expect(events.filter((e) => e.payload.phase === "running")).toHaveLength(
+          result.failure ? 0 : 1,
+        );
+        if (proposal || result.warm)
+          expect(events.some((e) => e.payload.phase === "setup")).toBe(false);
+        else {
+          const steps = events.filter((e) => e.payload.phase === "setup");
+          expect(steps.map((e) => e.payload.progress)).toEqual(
+            [1, 2].map((step) => ({ step, total: 2, timeoutMs: 25000 })),
+          );
+          if (!baseline)
+            expect(events.find((e) => e.payload.phase === "restoring")!.seq).toBeLessThan(
+              steps[0]!.seq,
+            );
+        }
+        return result;
+      }
+      async function save(expected: number, updateLock = false) {
+        const draft = content(revision, randomUUID(), [
+          {
+            path: "focused.test.js",
+            mode: "100644",
+            before: null,
+            after:
+              'import {it,expect} from "vitest"; it("adds",()=>expect(1+1).toBe(' +
+              expected +
+              "));",
+          },
+          ...(updateLock
+            ? [
+                {
+                  path: "pnpm-lock.yaml",
+                  mode: "100644" as const,
+                  before: lock,
+                  after: lock + "\n# another lockfile revision\n",
+                },
+              ]
+            : []),
+        ]);
+        expect((await run(draft)).exitCode).toBe(0);
+        const owner = "conversation:" + randomUUID();
+        await store.claimConversation(owner, 30000, 1);
+        expect(
+          await store.writeConversation(task.id, owner, {
+            kind: "complete",
+            through: 0,
+            saveDraft: draft.id,
+            messages: [],
+            text: "Saved",
+            usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+          }),
+        ).toBe(true);
+        await store.postMessage(task.id, "Check it");
+        return draft;
+      }
+      const draft = await save(3);
+      const saved = await history();
+      expect(saved.files[0]?.path).toBe("focused.test.js");
+      for (const [tag, reason] of [
+        ["no-cache", "metadata"],
+        ["no-store", "package"],
+      ]) {
+        env.AF_SANDBOX_IMAGE = image + ":" + tag;
+        const miss = await run();
+        expect(miss).toMatchObject({
+          failure: "setup",
+          setupFailure: { reason },
+          stdout: "",
+          stderr: "",
+          durationMs: null,
+          exitCode: null,
+          warm: false,
+        });
+        expect(miss.timing.setupMs).toBeLessThan(10000);
+        const reloaded = await history();
+        expect(reloaded.files).toEqual(saved.files);
+        expect(reloaded.draft?.checks[0]).toMatchObject({
+          current: true,
+          revision: draft.id,
+          digest: draft.digest,
+        });
+      }
+      env.AF_SANDBOX_IMAGE = image + ":ready";
+      const failed = await run();
+      expect(failed).toMatchObject({ exitCode: 1, warm: false });
+      expect(failed.stdout + failed.stderr).toMatch(/AssertionError/);
+      expect(failed.stdout + failed.stderr).toMatch(/Tests\s+1 failed/);
+      const comparison = await run(undefined, true);
+      expect(comparison).toMatchObject({ exitCode: 1, warm: false });
+      expect(comparison.stdout + comparison.stderr).toMatch(/No test files/);
+      expect((await history()).draft?.checks[0]).toMatchObject({ baseline: true, current: false });
+      await save(2);
+      const pass = async (warm: boolean) => {
+        const result = await run();
+        expect(result).toMatchObject({ exitCode: 0, warm });
+        expect(result.stdout + result.stderr).toMatch(/Tests\s+1 passed/);
+      };
+      await pass(false);
+      await pass(true);
+      await worker.close();
+      expect(await boxes.list!()).toHaveLength(0);
+      worker = runner();
+      await pass(false);
+      const changed = await save(2, true);
+      await pass(false);
+      expect((await history()).draft?.checks[0]).toMatchObject({
+        current: true,
+        digest: changed.digest,
+        revision: changed.id,
+      });
+    },
+    180000,
+  );
+  it.each(["lost", "cancelled", "access"])(
+    "fences a %s runner between setup steps",
+    async (reason) => {
+      const { queue, store, pool, task, git, results } = await fixture();
+      await queue();
+      const { lease } = (await store.claimWork("runner", 30000, limits))!.execution!;
+      const update = (msg: ExecutionUpdate) => store.executionUpdate(task.id, "runner", lease, msg);
+      await update({ phase: "checkout" });
+      const step = (step: number) =>
+        update({ phase: "setup", progress: { step, total: 2, timeoutMs: 20000 } });
+      expect(await step(2)).toBe("lost");
+      expect(await step(1)).toBe("ok");
+      expect(await step(1)).toBe("lost");
+      expect(await update({ phase: "running", actualSha: git.head })).toBe("lost");
+      if (reason === "lost") {
+        await pool.query("UPDATE tasks SET lease_expires_at=now()-interval '1 second'");
+        await store.recoverExpired(1);
+      } else if (reason === "access") await pool.query("DELETE FROM tla_members");
+      else await store.requestCancel(task.id);
+      expect(await step(2)).toBe(reason);
+      await update({
+        phase: "finish",
+        result: {
+          failure: "setup",
+          durationMs: null,
+          stdout: "",
+          stderr: "",
+          truncated: false,
+          timing: {},
+          warm: false,
+          exitCode: null,
+        },
+      });
+      expect(await results()).toMatchObject([
+        {
+          failure: reason === "lost" ? "infrastructure" : reason,
+          exitCode: null,
+          durationMs: null,
+        },
+      ]);
+      expect(await store.claimWork("new", 30000, limits)).toBeNull();
+    },
+  );
   it("upgrades an existing chat, fences a lost runner and never replays ambiguous work", async () => {
     const { store, pool, task, git, queue, results } = await fixture();
     await pool.query(
@@ -586,7 +810,23 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
       expect(await done(5)).toMatchObject({ failure: "timeout" });
       await pool.query("UPDATE repos SET setup='[\"exit 1\"]'");
       await queue();
-      expect(await done(6)).toMatchObject({ failure: "setup" });
+      expect(await done(6)).toMatchObject({ failure: "setup", setupFailure: { reason: "failed" } });
+      env.AF_VERIFY_TIMEOUT_SECONDS = 1;
+      await pool.query("UPDATE repos SET setup=$1", [
+        JSON.stringify(["echo password=planted-in-setup; sleep 45"]),
+      ]);
+      await queue("echo never-launched");
+      expect(await done(7)).toMatchObject({
+        failure: "setup",
+        setupFailure: { reason: "timeout" },
+        durationMs: null,
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+      });
+      expect(JSON.stringify(await store.listEvents(task.id, 0, 300))).not.toContain(
+        "planted-in-setup",
+      );
       expect(run).not.toHaveBeenCalled();
       expect(await boxes.list!()).toHaveLength(0);
     },

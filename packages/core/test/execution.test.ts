@@ -1,7 +1,13 @@
+import { LocalSandboxProvider } from "../src/testing";
+import { setupExplanation } from "../src/api-contract";
+import { planVerification } from "../src/pipeline/verify";
+import { runPrivateSetup } from "../src/pipeline/private-setup";
+import type { Repo } from "../src/domain";
+import type { ScmProvider } from "../src/ports/scm";
 import { it, expect, vi } from "vitest";
 import { commandSchema, type ExecutionResult } from "../src/api-contract";
-import { commandLog, PreparedWorkspaces } from "../src/pipeline/execution";
-import type { ExecutionUpdate } from "../src/ports/execution";
+import { commandLog, PreparedWorkspaces, executeCommand } from "../src/pipeline/execution";
+import type { ExecutionUpdate, ExecutionClaim } from "../src/ports/execution";
 import type { Sandbox } from "../src/ports/sandbox";
 
 it("accepts one bounded command at a relative repository directory", () => {
@@ -69,4 +75,108 @@ it("evicts idle workspaces, hands them out once and destroys overflow", async ()
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("runs the catalog pnpm install frozen and offline before launching a private check", async () => {
+  const sha = "a".repeat(40);
+  const exec = vi.fn(async (cmd: string) => ({
+    stdout: cmd.startsWith("realpath") ? "/workspace" : sha,
+    stderr: "",
+    exitCode: 0,
+    timedOut: false,
+  }));
+  const box = { workdir: "/workspace", exec, freeze: async () => {}, destroy: async () => {} };
+  const scm = { getCloneAccess: async () => ({ snapshot: async () => new Uint8Array() }) };
+  const result = await executeCommand(
+    {
+      image: "test",
+      setupTimeoutMs: 30000,
+      cache: new PreparedWorkspaces(0, 0),
+      authorize: async () => ({ scm: scm as unknown as ScmProvider, scope: "private" }),
+      sandboxes: {
+        id: "docker",
+        cleanup: async () => 0,
+        create: async () => box as unknown as Sandbox,
+      },
+    },
+    {
+      operation: { command: "pnpm test", cwd: ".", timeoutSeconds: 5 },
+      repo: { setup: ["pnpm install --frozen-lockfile --ignore-scripts"] },
+      revision: { sha },
+    } as ExecutionClaim,
+    async () => {},
+    new AbortController().signal,
+  );
+  expect(result.exitCode).toBe(0);
+  expect(exec.mock.calls.map(([cmd]) => cmd).filter((cmd) => cmd.startsWith("pnpm"))).toEqual([
+    "pnpm install --frozen-lockfile --ignore-scripts --offline",
+    "pnpm test",
+  ]);
+});
+
+it("uses a private pnpm plan for detection and base overrides without changing background tools", async () => {
+  const box = await new LocalSandboxProvider().create();
+  const repo = {} as Repo;
+  try {
+    await box.writeFile("package.json", '{"scripts":{"test":"vitest"}}');
+    await box.writeFile("pnpm-lock.yaml", "");
+    await box.writeFile(".nvmrc", "24");
+    const install = "pnpm install --frozen-lockfile --ignore-scripts --offline";
+    expect(await planVerification(box, repo, "private")).toMatchObject({
+      setup: [install],
+      verify: ["pnpm run test"],
+    });
+    expect((await planVerification(box, repo)).setup.join(" ")).toContain("corepack enable");
+    await box.writeFile(
+      ".agent-factory.yml",
+      "setup: [pnpm install --frozen-lockfile --ignore-scripts]",
+    );
+    const plan = await planVerification(box, repo, "private");
+    expect(plan.source).toBe("repo-file");
+    expect((await planVerification(box, { ...repo, setup: [] }, "private")).setup).toEqual([]);
+    const exec = vi
+      .spyOn(box, "exec")
+      .mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", timedOut: false });
+    const compound = "pnpm install && echo ok";
+    await runPrivateSetup(box, [...plan.setup, compound, "npm ci"], 1234);
+    expect(exec.mock.calls.map(([cmd]) => cmd)).toEqual([install, compound, "npm ci"]);
+    exec.mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", timedOut: true });
+    expect(await runPrivateSetup(box, ["a", "b"], 22)).toEqual({ reason: "timeout" });
+    expect(exec).toHaveBeenCalledTimes(4);
+    expect(await runPrivateSetup(box, ["c"], 20, undefined, 0)).toEqual({ reason: "timeout" });
+    expect(exec).toHaveBeenCalledTimes(4);
+  } finally {
+    await box.destroy();
+  }
+});
+it.each([
+  [
+    "ERR_PNPM_NO_OFFLINE_META: Failed to resolve @scope/pkg in package mirror /private/path",
+    "metadata",
+    "@scope/pkg",
+  ],
+  [
+    "ERR_PNPM_NO_OFFLINE_TARBALL\nFailed to fetch tarball for vitest@5.1.2 from https://secret...",
+    "package",
+    "vitest",
+  ],
+  [
+    "ERR_PNPM_NO_OFFLINE_META: Failed to resolve secret-token in package mirror /private",
+    "metadata",
+    undefined,
+  ],
+  [
+    "ERR_PNPM_NO_OFFLINE_META: Failed to resolve unknown in package mirror /private",
+    "metadata",
+    undefined,
+  ],
+  ["unexpected private stderr", "failed", undefined],
+])("keeps only a validated lockfile identifier from %s", async (stderr, reason, dependency) => {
+  const box = {
+    exec: async () => ({ exitCode: 1, stderr, stdout: "", timedOut: false }),
+    readFile: async () => Buffer.from("  '@scope/pkg@1':\n  vitest@5.1.2:\n  secret-token@1:"),
+  } as unknown as Sandbox;
+  const failure = await runPrivateSetup(box, ["pnpm install"], 1000);
+  expect(failure).toEqual({ reason, dependency });
+  expect(setupExplanation(failure)).not.toMatch(/private|secret|unknown/);
 });

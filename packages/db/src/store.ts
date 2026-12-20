@@ -25,6 +25,7 @@ import {
   type ExecutionCheckpoint,
   type ExecutionRequest,
   type ExecutionResult,
+  type ExecutionPayload,
   type ExecutionReceipt,
   type ExecutionUpdate,
   type WorkClaim,
@@ -156,7 +157,7 @@ const failedExecution = (failure: ExecutionResult["failure"]): ExecutionResult =
   exitCode: null,
   stdout: "",
   stderr: "",
-  durationMs: 0,
+  durationMs: null,
   truncated: false,
   warm: false,
   timing: {},
@@ -1230,6 +1231,14 @@ export class PgStore
         );
       } else if (update.phase === "finish") {
         const result = allowed ? update.result : failedExecution("access");
+        if (result.setupFailure && result.failure !== "setup") return "lost" as const;
+        if (row.phase !== "running") {
+          // A preparation receipt never supplies command evidence.
+          result.exitCode = null;
+          result.durationMs = null;
+          result.stdout = result.stderr = "";
+          result.truncated = false;
+        } else if (result.failure === "setup") return "lost" as const;
         result.stdout = sanitizeExecutionText(result.stdout);
         result.stderr = sanitizeExecutionText(result.stderr);
         if (result.actualSha && result.actualSha !== row.revision.sha) return "lost" as const;
@@ -1275,19 +1284,46 @@ export class PgStore
       } else {
         const valid = {
           checkout: ["provisioning", "reused"],
-          setup: ["checkout"],
+          setup: ["checkout", "setup"],
+          copying: ["checkout", "setup"],
           reused: ["provisioning"],
-          running: ["setup", "reused"],
+          running: ["checkout", "setup", "reused"],
         };
         if (
           !valid[update.phase].includes(row.phase) ||
           (update.phase === "running" && update.actualSha !== row.revision.sha)
         )
           return "lost" as const;
-        await db.query("UPDATE conversation_executions SET phase=$2 WHERE id=$1", [
-          row.id,
-          update.phase,
-        ]);
+        // Keep copying transient. The durable row stays in checkout/setup
+        // until the launch fence, including on installations at 0026.
+        if (row.phase === "setup" || row.phase === "checkout") {
+          const previous = (
+            await db.query<{ payload: ExecutionPayload }>(
+              `SELECT payload FROM task_events WHERE task_id=$1 AND type='execution'
+              AND payload->>'executionId'=$2 ORDER BY seq DESC LIMIT 1`,
+              [taskId, row.id],
+            )
+          ).rows[0]?.payload;
+          const last = previous?.phase === "setup" ? previous.progress : undefined;
+          if (update.phase === "setup") {
+            const next = update.progress;
+            if (
+              previous?.phase === "checkout"
+                ? next && next.step !== 1
+                : !last || !next || next.total !== last.total || next.step !== last.step + 1
+            )
+              return "lost" as const;
+          } else if (
+            (last && last.step !== last.total) ||
+            (previous?.phase === "copying" && update.phase !== "running")
+          )
+            return "lost" as const;
+        }
+        if (update.phase !== "copying")
+          await db.query("UPDATE conversation_executions SET phase=$2 WHERE id=$1", [
+            row.id,
+            update.phase,
+          ]);
         await this.insertEvent(db, taskId, "execution", { ...id, ...update });
       }
       return "ok" as const;

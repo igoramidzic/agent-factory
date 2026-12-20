@@ -45,6 +45,21 @@ For [explicit publication](workspace-v1.md#verified-publication), use the same d
 
 For [private GitLab reviews](workspace-api.md#private-gitlab-reviews), use the disposable database with `pnpm test apps/api/test/reviews.test.ts apps/web/test/reviews.test.tsx packages/scm-gitlab/test/gitlab.test.ts packages/db/test/db.test.ts packages/core/test/pi.test.ts apps/api/test/suggestions.test.ts apps/web/test/changelog.test.tsx`. The [two-account fixture](../apps/api/test/review-fixture.ts) uses a controlled GitLab fetch transport, real HTTP clients and scripted Pi. The [trial record](workspace-v1.md#verified-gitlab-reviews) separates local timings from live deployment checks.
 
+### Offline private checks
+
+For the optional real pnpm suite use [the image build](local.md#build-an-offline-pnpm-image) with an isolated fixture containing `{"private":true,"packageManager":"pnpm@12.4.1","devDependencies":{"vitest":"5.1.2"},"scripts":{"postinstall":"exit 91","test":"vitest run"}}` as `package.json`. Generate `pnpm-lock.yaml` once with `pnpm install --lockfile-only --ignore-scripts` using that version. Keep both files. Name the prepared image `$AF_TEST_PNPM_IMAGE:ready` and build two disposable variants. Run on the same platform as the builder with the integration settings above.
+
+```sh
+export AF_TEST_PNPM_FIXTURE="$PROJECT" AF_TEST_PNPM_IMAGE=localhost/af-offline-fixture
+for omit in cache store; do
+  printf 'FROM %s:ready\nRUN mv /home/node/pnpm-%s /home/node/disabled\n' "$AF_TEST_PNPM_IMAGE" "$omit" |
+    podman build --network none -t "$AF_TEST_PNPM_IMAGE:no-$omit" -f - "$AF_TEST_PNPM_FIXTURE"
+done
+AF_TEST_TIMINGS=1 pnpm test apps/worker/test/execution.test.ts apps/worker/test/publication.test.ts packages/sandbox-docker/test/integration.test.ts --silent=false
+```
+
+The failing lifecycle script detects an unexpected install in the command copy. The fixture also verifies a real assertion failure, successful fix, reuse, replacement, lockfile invalidation, publication verification and independent setup failures. No dependency downloads occur inside the private boxes.
+
 ## Decide what to test
 
 Start with the smallest real boundary that would expose a broken change. For a fix, run the regression against the original behavior and check that it fails for the expected reason. Keep the test when the fix lands.

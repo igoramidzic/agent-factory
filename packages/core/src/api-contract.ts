@@ -196,9 +196,60 @@ export const commandSchema = z.strictObject({
   timeoutSeconds: z.number().int().min(1).max(600),
 });
 export type ExecutionCommand = z.infer<typeof commandSchema>;
+export const setupProgressSchema = z.object({
+  phase: z.literal("setup"),
+  progress: z
+    .object({
+      step: z.int().positive(),
+      total: z.int().positive(),
+      timeoutMs: z.int().positive(),
+    })
+    .refine((p) => p.step <= p.total)
+    .optional(), // Older runners sent a single bare setup event.
+});
+export const copyingSchema = z.object({
+  phase: z.literal("copying"),
+  setupMs: tokens.optional(),
+  restoreMs: tokens.optional(),
+});
+export const setupFailureSchema = z.object({
+  reason: z.enum(["metadata", "package", "timeout", "failed"]),
+  dependency: z
+    .string()
+    .max(128)
+    .regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/)
+    .refine(
+      (name) =>
+        !/(?:token|secret|password|authkey|api[_-]?key|gh[pousr]_|github_pat_|glpat-|sk-|af_|npm_)/i.test(
+          name,
+        ),
+    )
+    .optional(),
+});
+export type SetupFailure = z.infer<typeof setupFailureSchema>;
+
+/** Only fixed recovery guidance and a validated package identifier cross the runner boundary. */
+export function setupExplanation(problem?: SetupFailure) {
+  const name = problem?.dependency ? " for " + problem.dependency : "";
+  switch (problem?.reason) {
+    case "metadata":
+    case "package":
+      return (
+        (problem.reason === "metadata" ? "Offline registry metadata" : "Offline package contents") +
+        name +
+        " missing. Ask the runner operator to rebuild the image with the lockfile’s package store and registry metadata, then retry."
+      );
+    case "timeout":
+      return "Dependency setup timed out. Check the offline image and the per-step setup limit before retrying.";
+    default:
+      return "Dependency setup failed. Check the runner image, pinned tools and setup commands before retrying.";
+  }
+}
+
 export const executionResultSchema = z.object({
   exitCode: z.number().int().nullable(),
-  durationMs: tokens,
+  durationMs: tokens.nullable(),
+  setupFailure: setupFailureSchema.optional(),
   stdout: z.string().max(8192),
   stderr: z.string().max(8192),
   truncated: z.boolean(),
@@ -257,8 +308,10 @@ export const executionPayloadSchema = z
       }),
       z.object({ phase: z.literal("provisioning"), queueMs: tokens }),
       z.object({
-        phase: z.enum(["queued", "checkout", "setup", "reused", "released", "continuing"]),
+        phase: z.enum(["queued", "checkout", "reused", "released", "continuing"]),
       }),
+      setupProgressSchema,
+      copyingSchema,
       z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
       executionOutputSchema.extend({ phase: z.literal("output") }),
       z.object({

@@ -21,7 +21,27 @@ To try [private chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIO
 
 Upgrade through migration `0025_private_publications` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside private chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
 
-For example, bake the package manager and a lockfile-matched pnpm store into the image at a fixed path outside the checkout. Set the same store path in the image for installation and configure catalog `setup: ["pnpm install --offline --frozen-lockfile"]`. Prepare the cache in a trusted build without running project scripts. For a dependency-free fixture use `setup: []`. Setup and commands cannot reach package registries or a host database. Check actual passed and skipped counts. No test database is injected. Read reports before the command exits.
+For a dependency-free fixture set `setup: []`. Private checks have no host database or network. Read reports before a command exits and check passed and skipped counts. **Tests did not run** means preparation failed. Expand the command for recovery guidance and see **Changes → Check history** for timings. After replacing the image, ask to rerun the check on the saved draft.
+
+#### Build an offline pnpm image
+
+Use the [tested recipe](../deploy/sandbox/pnpm-offline.Containerfile) with Node 24 on Debian, the runner CPU architecture and pnpm 12.4.1. It uses a separate, networked build, with only approved registry dependencies and no credentials. Start from a reviewed lockfile with integrity pins and a matching `packageManager`. Reject external URLs, git, local dependencies, hooks or arbitrary build configuration. For a workspace add each reviewed manifest and declarative workspace settings explicitly. Never send a working directory or private npm settings as build context.
+
+```sh
+# Run from the factory checkout. Set PROJECT to the reviewed repository.
+context=$(mktemp -d)
+cp "$PROJECT/package.json" "$PROJECT/pnpm-lock.yaml" "$context/"
+cp deploy/sandbox/pnpm-offline.Containerfile "$context/Containerfile"
+# Supply the trusted digest of the Node 24 bookworm image and the target platform.
+podman build --platform "$PLATFORM" --build-arg BASE="docker.io/library/node@$NODE_DIGEST" -t "$IMAGE" "$context"
+# Smoke test the actual image user, with only the manifests supplied on stdin.
+tar -C "$context" -cf - package.json pnpm-lock.yaml | podman run --rm -i --network none "$IMAGE" bash -ec '
+  mkdir probe && cd probe && tar -xf -
+  id -un && pnpm --version && pnpm store path && pnpm config get cache-dir
+  CI=true pnpm install --offline --ignore-scripts --frozen-lockfile'
+```
+
+The image contains the package store and registry metadata outside the checkout. pnpm 12.4.1 writes policy metadata under `v11/metadata` and can look under `v11/metadata-full` offline. The recipe copies that data and drops the cached verification verdict before testing. Treat layout changes as a new recipe. See [fixture verification](testing.md#offline-private-checks). Use a new immutable image reference per lockfile, platform and toolchain and follow [the upgrade order](runners.md#private-command-execution).
 
 Ask a question, request a check, then expand the command for status and output. Stop works during the wait or the command. Send another message after Stop. Choose a new chat for a newer revision. See [runner limits and cleanup](runners.md#private-command-execution).
 

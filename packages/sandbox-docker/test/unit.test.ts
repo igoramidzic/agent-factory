@@ -658,3 +658,32 @@ describe("parseSizeMb", () => {
     expect(parseSizeMb("")).toBeNull();
   });
 });
+
+it("isolates package managers in both private volumes without host settings", async () => {
+  const { spawn, calls } = harness();
+  const provider = createDockerSandboxProvider({
+    ...baseOptions,
+    spawn,
+    env: { INJECTED: "never" },
+    volumes: ["shared:/cache"],
+  });
+  const seed = await provider.create({ privateWorkspace: "prepare" });
+  await seed.freeze!();
+  await provider.create({ privateWorkspace: { seed: seed.id } });
+  const runs = calls.filter((call) => call.args[0] === "run");
+  expect(runs).toHaveLength(2);
+  for (const { args } of runs) {
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "none",
+        "--http-proxy=false",
+        "COREPACK_ENABLE_NETWORK=0",
+        "PNPM_CONFIG_PM_ON_FAIL=error",
+        "PNPM_CONFIG_OFFLINE=true",
+        "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false",
+      ]),
+    );
+    expect(args.join(" ")).not.toMatch(/INJECTED|shared:/);
+  }
+  expect(runs[1]?.args).toContain(seed.id + ":ro");
+});

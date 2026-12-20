@@ -28,19 +28,23 @@ async function readText(sandbox: Sandbox, file: string): Promise<string | null> 
   return new TextDecoder().decode(await sandbox.readFile(file));
 }
 
-export async function planVerification(sandbox: Sandbox, repo: Repo): Promise<VerifyPlan> {
+export async function planVerification(
+  sandbox: Sandbox,
+  repo: Repo,
+  mode: "background" | "private" = "background",
+): Promise<VerifyPlan> {
   let overrides: z.infer<typeof repoFileSchema> = repo;
   let source: VerifyPlan["source"] = "catalog";
   if (!repo.verify && !repo.setup) {
     const raw = await readText(sandbox, REPO_CONFIG_FILE);
     const parsed = raw === null ? null : repoFileSchema.safeParse(parseYaml(raw));
     if (!parsed?.success || (!parsed.data.setup && !parsed.data.verify)) {
-      return detect(sandbox);
+      return detect(sandbox, true, mode);
     }
     overrides = parsed.data;
     source = "repo-file";
   }
-  const detected = await detect(sandbox, overrides.verify === undefined);
+  const detected = await detect(sandbox, overrides.verify === undefined, mode);
   return {
     setup: overrides.setup ?? detected.setup,
     verify: overrides.verify ?? detected.verify,
@@ -104,11 +108,18 @@ async function toolchainSetup(sandbox: Sandbox): Promise<string[]> {
   return setup;
 }
 
-async function detect(sandbox: Sandbox, autoVerify = true): Promise<VerifyPlan> {
-  const setup: string[] = await toolchainSetup(sandbox);
+async function detect(
+  sandbox: Sandbox,
+  autoVerify: boolean,
+  mode: "background" | "private",
+): Promise<VerifyPlan> {
+  const setup: string[] = [];
   const verify: string[] = [];
 
   const packageJson = await readText(sandbox, "package.json");
+  const pnpm = packageJson !== null && (await exists(sandbox, "pnpm-lock.yaml"));
+  // The offline pnpm image supplies the pinned tools, including Node.
+  if (!pnpm || mode !== "private") setup.push(...(await toolchainSetup(sandbox)));
   if (packageJson !== null) {
     let scripts: Record<string, string> = {};
     try {
@@ -117,14 +128,12 @@ async function detect(sandbox: Sandbox, autoVerify = true): Promise<VerifyPlan> 
     } catch {
       // An unreadable package.json means no scripts to run.
     }
-    const manager = (await exists(sandbox, "pnpm-lock.yaml"))
-      ? "pnpm"
-      : (await exists(sandbox, "yarn.lock"))
-        ? "yarn"
-        : "npm";
+    const manager = pnpm ? "pnpm" : (await exists(sandbox, "yarn.lock")) ? "yarn" : "npm";
     if (manager === "pnpm") {
       setup.push(
-        "(command -v pnpm >/dev/null 2>&1 || corepack enable pnpm >/dev/null 2>&1 || npm install -g pnpm) && pnpm install --frozen-lockfile",
+        mode === "private"
+          ? "pnpm install --frozen-lockfile --ignore-scripts --offline"
+          : "(command -v pnpm >/dev/null 2>&1 || corepack enable pnpm >/dev/null 2>&1 || npm install -g pnpm) && pnpm install --frozen-lockfile",
       );
     } else if (manager === "yarn") {
       setup.push(
@@ -225,7 +234,7 @@ async function detect(sandbox: Sandbox, autoVerify = true): Promise<VerifyPlan> 
   return { setup, verify, source: verify.length > 0 || setup.length > 0 ? "detected" : "none" };
 }
 
-const NON_INTERACTIVE_ENV = {
+export const NON_INTERACTIVE_ENV = {
   CI: "true",
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
   npm_config_fund: "false",

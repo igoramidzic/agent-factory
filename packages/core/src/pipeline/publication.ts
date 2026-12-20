@@ -20,7 +20,8 @@ import { validateContent, type DraftContent } from "./drafts";
 import { checkoutSnapshot, privateSandbox } from "./execution";
 import { materialize } from "./materialize";
 import type { PipelineConfig } from "./orchestrator";
-import { planVerification, runChecks, runSetup } from "./verify";
+import { planVerification, runChecks } from "./verify";
+import { runPrivateSetup } from "./private-setup";
 
 export function validatePublicText(a: Publication, draft: DraftContent) {
   const text = [
@@ -55,7 +56,10 @@ interface Deps {
 type Identity = Awaited<ReturnType<PublicationTransport["identity"]>>;
 type Issue = Extract<PublicationUpdate, { phase: "halt" }>["issue"];
 class Refusal extends Error {
-  constructor(readonly issue: Issue) {
+  constructor(
+    readonly issue: Issue,
+    readonly setup?: Extract<PublicationUpdate, { phase: "halt" }>["setup"],
+  ) {
     super(issue);
   }
 }
@@ -193,11 +197,9 @@ async function verify(
       )
     )
       throw new Refusal("incomplete");
-    const setup = await runSetup(box, plan.setup, config.verifyTimeoutMs);
-    requireState(
-      setup.every((s) => s.exitCode === 0),
-      "infrastructure",
-    );
+    const failure = await runPrivateSetup(box, plan.setup, config.verifyTimeoutMs);
+    if (failure)
+      throw new Refusal("infrastructure", { target: baseline ? "candidate" : "base", failure });
     const tree = baseline ? evidence.tree : sha + "^{tree}";
     const clean = await box.exec(
       `test "$(git rev-parse HEAD)" = ${sha} && test "$(git write-tree)" = "$(git rev-parse ${tree})" && git diff --quiet --`,
@@ -212,7 +214,7 @@ async function verify(
     return reports;
   };
   const { plan, baseline } = await isolated(false, async (box) => {
-    const plan = await planVerification(box, repo);
+    const plan = await planVerification(box, repo, "private");
     return { plan, baseline: await run(box, plan, null) };
   });
   const reports = await isolated(true, (box) => run(box, plan, baseline));
@@ -288,7 +290,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
   const policy = createHash("sha256")
     .update(
       JSON.stringify([
-        1,
+        2, // Private setup policy changed. Re-verify pending confirmations.
         reviewer,
         claim.effort ?? deps.config.effort,
         repo.sandboxImage ?? deps.config.sandboxImage,
@@ -423,6 +425,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
   } catch (error) {
     await deps.update({
       phase: "halt",
+      ...(!signal.aborted && error instanceof Refusal && error.setup && { setup: error.setup }),
       issue: signal.aborted ? "interrupted" : error instanceof Refusal ? error.issue : stage,
     });
   } finally {

@@ -148,6 +148,14 @@ export function TaskView({
       <TaskSummary
         task={task}
         step={step}
+        command={
+          live
+            ? items.findLast(
+                (item): item is Extract<TimelineItem, { kind: "execution" }> =>
+                  item.kind === "execution" && !item.result,
+              )
+            : undefined
+        }
         context={live ? context : undefined}
         timing={timing}
         loading={loading}

@@ -92,6 +92,26 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
     latest: [file("latest.ts")],
     checks: [
       {
+        id: crypto.randomUUID(),
+        turn: 1,
+        sha: "a".repeat(40),
+        current: true,
+        revision: id,
+        digest: "digest",
+        operation: { command: "pnpm test", cwd: ".", timeoutSeconds: 300 },
+        result: {
+          durationMs: null,
+          warm: false,
+          exitCode: null,
+          failure: "setup" as const,
+          setupFailure: { reason: "package" as const, dependency: "vitest" },
+          stdout: "",
+          stderr: "",
+          timing: { restoreMs: 81, setupMs: 281 },
+          truncated: false,
+        },
+      },
+      {
         id,
         turn: 1,
         sha: "a".repeat(40),
@@ -133,7 +153,10 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
   await user.click(await toggle());
   await panel();
   expect(await screen.findByText(/Branch moved/)).toBeTruthy();
-  await user.click(screen.getByText("Check history (1)"));
+  await user.click(screen.getByText("Check history (2)"));
+  await user.click(screen.getByText(/Current · Tests did not run/));
+  expect(screen.getByText(/Offline package contents for vitest missing/)).toBeTruthy();
+  expect(screen.getByText("Restore 81ms · Setup 281ms")).toBeTruthy();
   expect(screen.getByText(/Stale · Exit 1/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Last edit" }));
   expect(screen.getAllByText("latest.ts").length).toBeGreaterThan(0);

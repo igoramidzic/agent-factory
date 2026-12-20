@@ -53,8 +53,8 @@ const evidence: PublicationEvidence = {
   findings: [],
   timing: { prepare: 1, verify: 2, review: 3 },
 };
-async function setup(provider: "git" | "github" | "gitlab" = "git") {
-  const f = await publicationFixture(provider);
+async function setup(provider: "git" | "github" | "gitlab" = "git", offline = false) {
+  const f = await publicationFixture(provider, offline);
   cleanup.push(() => f.cleanup());
   const { store, owner, pool } = f;
   const { id, draft } = await f.chat();
@@ -133,10 +133,42 @@ async function setup(provider: "git" | "github" | "gitlab" = "git") {
 }
 describe.skipIf(!hasTestDatabase)("private publication", () => {
   it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
+    "blocks failed base and candidate setup separately before review or any external write",
+    async () => {
+      const { runner, claim, env, models, remote, draft, submit, view, pool } = await setup();
+      const boxes = createSandboxProvider(env);
+      const worker = executionWorker(env, runner, "runner", boxes, async () => null, models);
+      cleanup.push(() => worker.close());
+      for (const target of ["Base", "Candidate"]) {
+        const setupStep =
+          (target === "Base" ? "test ! -e old" : "test -e old") +
+          " || { echo password=secret-marker; exit 1; }";
+        await pool.query("UPDATE repos SET setup=$1", [JSON.stringify([setupStep])]);
+        await submit(prepare(draft.id));
+        await worker.publish(await claim(), new AbortController().signal);
+        const failed = await view();
+        expect(failed.phase).toBe("blocked");
+        expect(failed.issue).toContain(target + " checks did not run");
+        expect(JSON.stringify(failed)).not.toContain("secret-marker");
+        expect(failed.approval).toBeUndefined();
+        await expect(submit({ ...confirm(failed), approval: randomUUID() })).rejects.toMatchObject({
+          status: 409,
+        });
+        expect(remote("branch", "--list", branch)).toBe("");
+        expect(models.requests).toHaveLength(0);
+        expect(await boxes.list!()).toHaveLength(0);
+      }
+    },
+    90000,
+  );
+  it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
     "verifies in isolated boxes and publishes only the reviewed bytes, then advances the same chat",
     async () => {
       const { runner, claim, env, models, remote, id, api, draft, view, submit, sha, save } =
-        await setup();
+        await setup(
+          "git",
+          Boolean(process.env.AF_TEST_PNPM_FIXTURE && process.env.AF_TEST_PNPM_IMAGE),
+        );
       const boxes = createSandboxProvider(env);
       const work = async () => {
         const c = await claim();

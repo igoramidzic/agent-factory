@@ -1,0 +1,55 @@
+import { setupExplanation, type SetupFailure, type ExecutionResult } from "@af/core/api-contract";
+import { useNow } from "@/hooks/use-now";
+import type { CommandItem } from "@/lib/activity";
+import { formatElapsed, formatDuration } from "@/lib/format";
+import { STEP_LABEL } from "@/lib/steps";
+
+export function commandLabel(item: CommandItem) {
+  if (item.draftStep) return STEP_LABEL["draft." + item.draftStep];
+  if (item.edits && item.phase === "running") return STEP_LABEL["draft.editing"];
+  return STEP_LABEL["execution." + item.phase];
+}
+
+export function CommandProgress({ item }: { item: CommandItem }) {
+  const now = useNow();
+  const running = !item.edits && item.phase === "running" && !item.draftStep;
+  const step = item.progress;
+  const limit = running ? item.operation.timeoutSeconds : step && step.timeoutMs / 1000;
+  return (
+    <>
+      <span className="font-medium text-foreground">{commandLabel(item)}</span>
+      {step && step.total > 1 && (
+        <span>
+          Step {step.step} of {step.total}
+        </span>
+      )}
+      <span className="tabular-nums">
+        {formatElapsed(now - Date.parse(item.phaseAt ?? item.at))}
+        {limit && " · " + limit + "s limit"}
+      </span>
+    </>
+  );
+}
+
+export function CheckTiming({
+  result,
+  timing,
+}: {
+  result?: ExecutionResult;
+  timing: ExecutionResult["timing"];
+}) {
+  const details = [
+    timing.restoreMs !== undefined && "Restore " + formatDuration(timing.restoreMs),
+    timing.setupMs !== undefined && !result?.warm && "Setup " + formatDuration(timing.setupMs),
+    result?.durationMs != null &&
+      (!result.failure || result.failure === "timeout") &&
+      "Command " + formatDuration(result.durationMs),
+  ].filter(Boolean);
+  return details.length ? (
+    <p className="tabular-nums text-muted-foreground">{details.join(" · ")}</p>
+  ) : null;
+}
+
+export function SetupIssue({ failure }: { failure?: SetupFailure }) {
+  return <p className="wrap-anywhere">{setupExplanation(failure)}</p>;
+}

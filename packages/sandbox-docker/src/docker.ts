@@ -229,7 +229,23 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"]) {
           args.push("--env", name + "=", "--env", name.toLowerCase() + "=");
         }
-        args.push("--entrypoint", "sleep");
+        // Suppress tool bootstrapping in both preparation and command copies.
+        args.push(
+          "--env",
+          "COREPACK_ENABLE_NETWORK=0",
+          "--env",
+          "PNPM_CONFIG_PM_ON_FAIL=error",
+          "--env",
+          "npm_config_manage_package_manager_versions=false",
+          "--env",
+          "PNPM_CONFIG_OFFLINE=true",
+          "--env",
+          "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false",
+          "--env",
+          "npm_config_verify_deps_before_run=false",
+          "--entrypoint",
+          "sleep",
+        );
         if (typeof isolated === "object") {
           if (!/^af-sbx-[a-f0-9]{16}$/.test(isolated.seed))
             throw new SandboxRuntimeError("Invalid workspace");

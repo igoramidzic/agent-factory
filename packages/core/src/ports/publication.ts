@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { publicationEvidenceSchema, type Publication } from "../api-contract";
+import { publicationEvidenceSchema, setupFailureSchema, type Publication } from "../api-contract";
 import type { Repo, Effort } from "../domain";
 import type { DraftContent } from "../pipeline/drafts";
 import type { PullRequestInfo } from "./scm";
@@ -23,6 +23,9 @@ export const publicationUpdateSchema = z.discriminatedUnion("phase", [
   }),
   z.object({
     phase: z.literal("halt"),
+    setup: z
+      .object({ target: z.enum(["base", "candidate"]), failure: setupFailureSchema })
+      .optional(),
     issue: z.enum([
       "conflict",
       "access",

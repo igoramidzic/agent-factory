@@ -102,6 +102,7 @@ it.skipIf(!hasTestDatabase)(
         input: { command: "node --test", cwd: ".", timeoutSeconds: 10 },
       };
       const models = new ScriptedModel((_, turn) => {
+        if (turn === 8) return [[run], [{ text: "Tests did not run." }]];
         if (turn === 6)
           return [
             [run],
@@ -265,6 +266,45 @@ it.skipIf(!hasTestDatabase)(
       expect(history.at(-1)?.payload.turn).toBe(6);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("v24.0.0");
 
+      await send("Run tests again");
+      await pending();
+      const resumed = (await store.claimWork("runner", 30000, limits))!.execution!;
+      const next = (change: ExecutionUpdate) =>
+        store.executionUpdate(chat.id, "runner", resumed.lease, change);
+      await next({ phase: "checkout" });
+      await next({ phase: "setup", progress: { step: 1, total: 2, timeoutMs: 90000 } });
+      const before = await listAllEvents(owner, chat.id);
+      expect(before.at(-1)?.payload.progress).toEqual({ step: 1, total: 2, timeoutMs: 90000 });
+      await next({ phase: "setup", progress: { step: 2, total: 2, timeoutMs: 90000 } });
+      await next({
+        phase: "finish",
+        result: {
+          ...result,
+          failure: "setup",
+          setupFailure: { reason: "metadata", dependency: "vitest" },
+          stdout: "/private/package password=secret-marker",
+          stderr: "raw secret-marker",
+          timing: { setupMs: 522 },
+        },
+      });
+      const after = [];
+      for await (const event of owner.streamEvents(chat.id, {
+        after: before.at(-1)!.seq,
+        signal: AbortSignal.timeout(8000),
+      })) {
+        after.push(event);
+        if (event.type === "task.completed") break;
+      }
+      expect(after[0]?.payload.progress).toMatchObject({ step: 2 });
+      expect(after.find((e) => e.payload.phase === "failed")?.payload.result).toMatchObject({
+        exitCode: null,
+        durationMs: null,
+        timing: { setupMs: 522 },
+      });
+      expect(await listAllEvents(owner, chat.id)).toEqual([...before, ...after]);
+      const evidence = JSON.stringify(models.requests.at(-1)?.messages);
+      expect(evidence).toContain("Tests did not run. Offline registry metadata for vitest missing");
+      expect(JSON.stringify([after, evidence, warn.mock.calls])).not.toContain("secret-marker");
       expect(warn).not.toHaveBeenCalled();
     } finally {
       await stop?.();

@@ -129,7 +129,8 @@ Check `catalog.executionAvailable === true` before advertising checks. Older cat
 type ExecutionCommand = { command: string; cwd: string; timeoutSeconds: number };
 type ExecutionResult = {
   exitCode: number | null;
-  durationMs: number;
+  durationMs: number | null;
+  setupFailure?: { reason: "metadata" | "package" | "timeout" | "failed"; dependency?: string };
   stdout: string;
   stderr: string;
   truncated: boolean;
@@ -171,7 +172,9 @@ type ExecutionPayload = {
 } & (
   | { phase: "requested"; operation: ExecutionCommand; headSha?: string; requestedMs: number }
   | { phase: "provisioning"; queueMs: number }
-  | { phase: "queued" | "checkout" | "setup" | "reused" | "released" | "continuing" }
+  | { phase: "queued" | "checkout" | "reused" | "released" | "continuing" }
+  | { phase: "setup"; progress?: { step: number; total: number; timeoutMs: number } }
+  | { phase: "copying"; setupMs?: number; restoreMs?: number }
   | { phase: "running"; actualSha: string }
   | { phase: "output"; stream: "stdout" | "stderr"; text: string }
   | { phase: "completed" | "failed" | "cancelled" | "expired"; result: ExecutionResult }
@@ -236,9 +239,9 @@ For example, these are three selected `execution` payloads from a single turn, w
 ]
 ```
 
-- Group by task and execution UUID. Apply each `seq` once and retain the command across subsequent `task.status` events for the same answer. A cold claim goes through `provisioning`, `checkout` and `setup`. A warm claim uses `reused`. Compare the observed branch `headSha` with `revision.sha`. Only the verified pin goes into `running`.
+- Group by task and execution UUID. Apply each `seq` once and retain the command across subsequent `task.status` events for the same answer. A cold claim goes through `provisioning`, `checkout`, optional draft restoration and setup, then `copying`. The setup clock starts at each setup event’s `createdAt`. Steps count from one. Each gets `AF_VERIFY_TIMEOUT_SECONDS` bounded by the remaining 20-minute allocation. Older events omit progress. Cold edits and empty plans skip setup. The command clock and its own limit start at `running`. Output never resets the clock. A setup failure has no command output, exit or duration. Only a reason and optionally a validated locked package name survive. The shared `setupExplanation` formats guidance. Publication distinguishes base and candidate in its blocking issue. A warm claim uses `reused`. Compare the observed branch `headSha` with `revision.sha`. Only the verified pin goes into `running`.
 - Render output as plain text. Each command streams up to 32 batches of 4,096 characters. Its result holds up to 8,192 characters per stream. Use it as a summary, never append it to the same output twice. A completed command with exit 1 is evidence for Pi. Only `task.completed` finishes the answer. `released` ends the allocation, even if a stopped setup volume survives. `continuing` marks the service resuming.
-- `client.cancel(id)` sends `POST /v1/tasks/:id/cancel`. Stop queued work immediately or wait for the active worker to stop. Resume by sending another message. An expired queue wait has no command result. For `uncertain`, the command may have run. A null exit code conveys no observed exit. Zero duration on lost or cancelled work means unknown. Captured output can be partial. Never retry on reconnect.
+- `client.cancel(id)` sends `POST /v1/tasks/:id/cancel`. Stop queued work immediately or wait for the active worker to stop. Resume by sending another message. An expired queue wait has no command result. For `uncertain`, the command may have run. A null exit code conveys no observed exit. A null duration means no command time was observed. Treat legacy zero placeholders on failed preparation, lost or cancelled work as unknown. Captured output can be partial. Never retry on reconnect.
 - `requestedMs` starts at the first service claim. Provisioning `queueMs` starts at the box handoff. Result timings measure preparation, first output since command start and cleanup independently. `afterExecutionMs` measures from the persisted result to the first nonblank final response text. `totalMs` includes box waits and continuation. Timings omit stages that were skipped.
 - The existing authenticated `POST /internal/runner/call` adds `claimWork`, `executionUpdate` and `executionToken`. See the [RPC schemas](../packages/core/src/runner-contract.ts) and [claim and update types](../packages/core/src/ports/execution.ts). Only the assigned worker and current lease may report or request the scoped GitLab credential. The browser never receives a lease.
 

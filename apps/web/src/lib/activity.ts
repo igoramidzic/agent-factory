@@ -313,12 +313,18 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     }
     case "draft": {
       const data = draftEventSchema.safeParse(p).data;
-      if (data) next.step = "draft." + data.phase;
+      if (data) {
+        next.step = "draft." + data.phase;
+        next.stepStartedAt = event.createdAt;
+      }
       break;
     }
     case "execution": {
       const payload = executionPayloadSchema.safeParse(p).data;
-      if (payload && payload.phase !== "output") next.step = "execution." + payload.phase;
+      if (payload && payload.phase !== "output") {
+        next.step = "execution." + payload.phase;
+        next.stepStartedAt = event.createdAt;
+      }
       break;
     }
     case "step.started": {
@@ -428,6 +434,11 @@ export type CommandItem = Base & {
   sha: string;
   headSha?: string;
   phase: ExecutionPayload["phase"];
+  phaseAt?: string;
+  draftStep?: "restoring" | "editing" | "capturing";
+  progress?: Extract<ExecutionPayload, { phase: "setup" }>["progress"];
+  setupMs?: number;
+  restoreMs?: number;
   output: string;
   result?: ExecutionResult;
 };
@@ -608,6 +619,15 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "draft": {
         const data = draftEventSchema.safeParse(p).data;
         if (data?.executionId && data.files) edits.set(data.executionId, data.files);
+        const item = data?.executionId && commands.get(data.executionId);
+        if (
+          item &&
+          !item.result &&
+          (data?.phase === "restoring" || data?.phase === "editing" || data?.phase === "capturing")
+        ) {
+          item.draftStep = data.phase;
+          item.phaseAt = event.createdAt;
+        }
         break;
       }
       case "execution": {
@@ -636,7 +656,16 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           else if ("result" in data) {
             item.phase = data.phase;
             item.result = data.result;
-          } else item.phase = data.phase;
+          } else {
+            item.phase = data.phase;
+            item.phaseAt = event.createdAt;
+            item.draftStep = undefined;
+            item.progress = data.phase === "setup" ? data.progress : undefined;
+            if (data.phase === "copying") {
+              item.setupMs = data.setupMs;
+              item.restoreMs = data.restoreMs;
+            }
+          }
         }
         break;
       }

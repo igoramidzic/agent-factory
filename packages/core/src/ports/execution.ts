@@ -3,6 +3,8 @@ import type { DraftContent, Edits } from "../pipeline/drafts";
 import { z } from "zod";
 import {
   executionOutputSchema,
+  setupProgressSchema,
+  copyingSchema,
   executionResultSchema,
   commitShaSchema,
   type ExecutionCommand,
@@ -54,7 +56,9 @@ export interface ExecutionClaim extends ExecutionRequest {
   lease: string;
 }
 export const executionUpdateSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.enum(["heartbeat", "checkout", "setup", "reused"]) }),
+  z.object({ phase: z.enum(["heartbeat", "checkout", "reused"]) }),
+  setupProgressSchema,
+  copyingSchema,
   z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
   executionOutputSchema.extend({
     phase: z.literal("output"),

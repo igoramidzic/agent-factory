@@ -5,7 +5,8 @@ import { commandSchema, commitShaSchema, type ExecutionResult } from "../api-con
 import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
 import { PRIVATE_LABEL, TASK_LABEL, type Sandbox, type SandboxProvider } from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
-import { planVerification, runSetup } from "./verify";
+import { planVerification } from "./verify";
+import { runPrivateSetup } from "./private-setup";
 import { shellQuote } from "./shell";
 
 import { materialize } from "./materialize";
@@ -144,6 +145,7 @@ export interface ExecutionDeps {
   sandboxes: SandboxProvider;
   image: string;
   setupTimeoutMs: number;
+  deadline?: number;
   cache: PreparedWorkspaces;
   /** Verify provider access before checkout and before starting, including warm hits. */
   authorize: () => Promise<{ scm: ScmProvider; scope: string }>;
@@ -185,7 +187,7 @@ async function executeAttempt(
     stderr: "",
     truncated: false,
     warm: false,
-    durationMs: 0,
+    durationMs: null,
     timing: {},
   };
   let seed: Sandbox | undefined, box: Sandbox | undefined;
@@ -253,8 +255,9 @@ async function executeAttempt(
       result.actualSha = sha;
       result.timing.checkoutMs = elapsed(checkout);
       stage = "setup";
-      await send({ phase: "setup" });
-      const setup = proposal ? [] : (repo.setup ?? (await planVerification(guarded, repo)).setup);
+      const setup = proposal
+        ? []
+        : (repo.setup ?? (await planVerification(guarded, repo, "private")).setup);
       if (draft && !proposal) {
         stage = "restore";
         await send({ phase: "progress", step: "restoring" });
@@ -263,13 +266,31 @@ async function executeAttempt(
         result.timing.restoreMs = elapsed(restoring);
         stage = "setup";
       }
-      const settingUp = now();
-      const checks = await runSetup(guarded, setup, deps.setupTimeoutMs);
-      result.timing.setupMs = elapsed(settingUp);
-      if (checks.some((c) => c.exitCode !== 0)) throw new Error("Setup failed");
+      if (setup.length) {
+        const settingUp = now();
+        try {
+          result.setupFailure = await runPrivateSetup(
+            guarded,
+            setup,
+            deps.setupTimeoutMs,
+            async (step, timeoutMs) => {
+              await send({ phase: "setup", progress: { step, total: setup.length, timeoutMs } });
+            },
+            deps.deadline,
+          );
+          if (result.setupFailure) throw new Error("Setup failed");
+        } finally {
+          result.timing.setupMs = elapsed(settingUp);
+        }
+      }
       signal.throwIfAborted();
-      await seed.freeze();
       stage = "infrastructure";
+      await send({
+        phase: "copying",
+        restoreMs: result.timing.restoreMs,
+        setupMs: result.timing.setupMs,
+      });
+      await seed.freeze();
       const copying = now();
       box = await sandboxes.create({ image, labels, signal, privateWorkspace: { seed: seed.id } });
       result.timing.provisionMs += elapsed(copying);
@@ -370,7 +391,13 @@ async function executeAttempt(
     signal.throwIfAborted();
   } catch {
     result.failure = stage;
+    if (stage === "setup" && signal.reason?.name === "TimeoutError")
+      result.setupFailure = { reason: "timeout" };
   } finally {
+    if (result.failure === "uncertain") {
+      result.durationMs = null;
+      result.exitCode = null;
+    }
     const release = now();
     await box?.destroy().catch(() => {
       result.failure = "infrastructure";

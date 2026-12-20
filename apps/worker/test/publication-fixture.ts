@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { content, loadEnv, parseState, type RepositoryRevision } from "@af/core";
@@ -6,8 +7,17 @@ import { createGitFixture, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase } from "@af/db/testing";
 
-export async function publicationFixture(provider: RepositoryRevision["provider"] = "git") {
+export async function publicationFixture(
+  provider: RepositoryRevision["provider"] = "git",
+  offline = false,
+) {
+  const dir = offline && process.env.AF_TEST_PNPM_FIXTURE;
   const git = await createGitFixture({
+    ...(dir && {
+      "package.json": await readFile(join(dir, "package.json"), "utf8"),
+      "pnpm-lock.yaml": await readFile(join(dir, "pnpm-lock.yaml"), "utf8"),
+      "focused.test.js": 'import {it,expect} from "vitest"; it("adds",()=>expect(1+1).toBe(2));',
+    }),
     "script.sh": "one\n",
     old: "remove\n",
     unchanged: "keep",
@@ -47,8 +57,10 @@ export async function publicationFixture(provider: RepositoryRevision["provider"
               slug: path,
               description: "",
               aliases: [],
-              setup: [],
-              verify: ["node --test example.test.cjs"],
+              setup: dir ? ["pnpm install --frozen-lockfile --ignore-scripts"] : [],
+              verify: dir
+                ? ["pnpm exec vitest run focused.test.js"]
+                : ["node --test example.test.cjs"],
               readOnly: false,
             },
           ],
@@ -63,7 +75,9 @@ export async function publicationFixture(provider: RepositoryRevision["provider"
     AF_PROFILE: "local",
     AF_DB_SCHEMA: "p" + randomUUID().replaceAll("-", ""),
     AF_DATA_DIR: join(git.path, "scratch"),
-    AF_SANDBOX_IMAGE: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
+    AF_SANDBOX_IMAGE: dir
+      ? process.env.AF_TEST_PNPM_IMAGE + ":ready"
+      : (process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm"),
     AF_SANDBOX_RUNTIME: process.env.AF_TEST_SANDBOX_RUNTIME ?? "podman",
     AF_CONVERSATION_EDITS: "true",
     AF_CONVERSATION_EXECUTION: "true",

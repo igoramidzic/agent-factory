@@ -79,6 +79,7 @@ export function executionWorker(
     async run(claim: ExecutionClaim, stop: AbortSignal) {
       const { taskId, lease, repo, revision } = claim;
       const cancel = new AbortController();
+      const deadline = Date.now() + 1200000;
       const signal = AbortSignal.any([stop, cancel.signal, AbortSignal.timeout(1200000)]);
       const update = (msg: ExecutionUpdate) => store.executionUpdate!(taskId, workerId, lease, msg);
       async function send(msg: ExecutionUpdate) {
@@ -160,6 +161,7 @@ export function executionWorker(
             cache,
             sandboxes,
             image: env.AF_SANDBOX_IMAGE,
+            deadline,
             setupTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
             authorize,
           },
@@ -169,6 +171,7 @@ export function executionWorker(
         );
         if (signal.reason === "access") {
           result.failure = "access";
+          delete result.setupFailure;
           result.stdout = "";
           result.stderr = "";
         }

@@ -7,6 +7,7 @@ import {
   publicationEventSchema,
   publicationSchema,
   publicationUpdateSchema,
+  setupExplanation,
   StoreError,
   validateContent,
   validatePublicText,
@@ -265,8 +266,8 @@ export class Publications {
     const row = (await latest(this.db, this.task.id))!;
     await this.halt(row.receipt, "interrupted");
   }
-  private async halt(a: Publication, issue: keyof typeof issues) {
-    a.issue = issues[issue];
+  private async halt(a: Publication, issue: keyof typeof issues, detail?: string) {
+    a.issue = detail ?? issues[issue];
     if (a.pushed && a.request && !a.attempted) {
       a.phase = "missing";
       a.issue =
@@ -295,7 +296,13 @@ export class Publications {
       return false;
     const a = row.receipt;
     if (u.phase === "halt") {
-      await this.halt(a, u.issue);
+      const detail =
+        a.phase === "preparing" && u.setup && u.issue === "infrastructure"
+          ? (u.setup.target === "base" ? "Base" : "Candidate") +
+            " checks did not run. " +
+            setupExplanation(u.setup.failure)
+          : undefined;
+      await this.halt(a, u.issue, detail);
       return true;
     }
     try {

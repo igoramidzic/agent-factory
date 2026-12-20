@@ -29,6 +29,7 @@ import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/l
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
+import { CommandProgress, commandLabel, CheckTiming, SetupIssue } from "./command-progress";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
 
 export function RequesterMessage({
@@ -145,7 +146,7 @@ function Command({ item }: { item: CommandItem }) {
         checkout: "Checkout failed",
         restore: "Could not restore draft",
         edit: "Edit failed",
-        setup: "Setup failed",
+        setup: "Tests did not run",
         infrastructure: "Box failed",
         timeout: "Timed out",
         start: "Could not start",
@@ -158,7 +159,7 @@ function Command({ item }: { item: CommandItem }) {
       ? item.edits
         ? "Applied"
         : "Exit " + result.exitCode
-      : STEP_LABEL["execution." + item.phase];
+      : commandLabel(item);
   const Icon = !result
     ? SquareTerminalIcon
     : failure || result.exitCode !== 0
@@ -188,7 +189,7 @@ function Command({ item }: { item: CommandItem }) {
             <span role="status" className={cn("shrink-0", !result && "shimmer")}>
               {status}
             </span>
-            {!!result?.durationMs && (
+            {!!result?.durationMs && !failure && (
               <span className="shrink-0 tabular-nums">{formatDuration(result.durationMs)}</span>
             )}
           </>
@@ -202,10 +203,17 @@ function Command({ item }: { item: CommandItem }) {
           </code>
           <span className="text-muted-foreground">
             {item.revision && "Draft " + item.revision.slice(0, 8) + " · "}
-            {sha.slice(0, 10)} · {operation.timeoutSeconds}s limit
+            {sha.slice(0, 10)}
             {result?.warm ? " · Reused setup" : ""}
             {headSha && headSha !== sha ? " · Branch moved to " + headSha.slice(0, 10) : ""}
           </span>
+          {!result && (
+            <div className="flex flex-wrap gap-x-2">
+              <CommandProgress item={item} />
+            </div>
+          )}
+          {!item.edits && <CheckTiming result={result} timing={result?.timing ?? item} />}
+          {failure === "setup" && <SetupIssue failure={result?.setupFailure} />}
           {failure === "uncertain" && (
             <p>The box stopped responding. The command may have run. It was not retried.</p>
           )}

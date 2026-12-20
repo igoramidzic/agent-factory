@@ -89,3 +89,62 @@ it("distinguishes a queue wait from lost execution", async () => {
   expect(screen.getByText(/may have run/)).toBeTruthy();
   expect(screen.getByText(/Output shortened/)).toBeTruthy();
 });
+
+it("replays the active step and changes the clock and limit only at launch", async () => {
+  const log = events(
+    { phase: "checkout" },
+    { phase: "restoring", revision: crypto.randomUUID() },
+    { phase: "setup", progress: { step: 1, total: 2, timeoutMs: 900000 } },
+    { phase: "setup", progress: { step: 2, total: 2, timeoutMs: 900000 } },
+    { phase: "copying", restoreMs: 212, setupMs: 1111 },
+    { phase: "running", actualSha: sha },
+    output,
+  );
+  log[2]!.type = "draft";
+  log[4]!.createdAt = new Date(Date.now() - 8100).toISOString();
+  expect(summarize(log.slice(0, 3)).step).toBe("draft.restoring");
+  expect(summarize(log.slice(0, 5))).toMatchObject({
+    step: "execution.setup",
+    stepStartedAt: log[4]!.createdAt,
+  });
+  const display = async (count: number) => {
+    const view = renderPage(<Timeline items={buildTimeline(log.slice(0, count))} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /pnpm test/ }));
+    const text = view.container.textContent;
+    view.unmount();
+    return text;
+  };
+  expect(await display(3)).toContain("Restoring draft");
+  const setup = await display(5);
+  expect(setup).toContain("Preparing dependencies");
+  expect(setup).toContain("Step 2 of 2");
+  expect(setup).toContain("8s · 900s limit");
+  expect(setup).not.toContain("30s limit");
+  expect(await display(6)).toContain("Copying workspace");
+  expect(await display(8)).toContain("0s · 30s limit");
+  expect(summarize(log).stepStartedAt).toBe(log[6]!.createdAt);
+});
+it("explains a setup miss without displaying a command duration, limit or output", async () => {
+  const log = events(
+    { phase: "setup" },
+    {
+      phase: "failed",
+      result: {
+        ...result,
+        warm: false,
+        stderr: "",
+        exitCode: null,
+        durationMs: null,
+        failure: "setup",
+        setupFailure: { reason: "metadata", dependency: "vitest" },
+        timing: { restoreMs: 212, setupMs: 453 },
+      },
+    },
+  );
+  const view = renderPage(<Timeline items={buildTimeline(log)} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /Tests did not run/ }));
+  expect(screen.getByText(/Offline registry metadata for vitest missing/)).toBeTruthy();
+  expect(view.container.textContent).toContain("Restore 212ms · Setup 453ms");
+  expect(view.container.textContent).not.toMatch(/Exit|30s limit|Command 0/);
+  expect(screen.queryByLabelText("Command output")).toBeNull();
+});
