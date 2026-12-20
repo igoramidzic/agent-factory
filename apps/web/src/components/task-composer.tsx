@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon } from "lucide-react";
-import { useRef, useState, type ReactNode, type Ref } from "react";
+import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import {
   NewChatRepositories,
@@ -23,58 +22,7 @@ import { currentChoice } from "@/lib/models";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
-/** The request, with what it needs underneath. The tour fills in one of its own. */
-export function ComposerBox({
-  ref,
-  describedBy,
-  conversation = false,
-  value,
-  onChange,
-  disabled = false,
-  readOnly = false,
-  autoFocus = false,
-  children,
-}: {
-  ref?: Ref<HTMLTextAreaElement>;
-  conversation?: boolean;
-  describedBy?: string | undefined;
-  value: string;
-  onChange?: (text: string) => void;
-  disabled?: boolean;
-  readOnly?: boolean;
-  autoFocus?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      data-tour="composer"
-      className="relative rounded-none border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
-    >
-      <Textarea
-        ref={ref}
-        aria-label={conversation ? "Message" : "Describe a task"}
-        aria-describedby={describedBy}
-        autoFocus={autoFocus}
-        rows={2}
-        maxLength={20000}
-        placeholder={conversation ? "Do anything" : "What would you like to change?"}
-        value={value}
-        disabled={disabled}
-        readOnly={readOnly}
-        className="max-h-[min(40dvh,16rem)] resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent"
-        onChange={(event) => onChange?.(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          if (!event.repeat) event.currentTarget.form?.requestSubmit();
-        }}
-      />
-      <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">{children}</div>
-    </div>
-  );
-}
-
-export function SendButton({
+function SendButton({
   busy = false,
   disabled,
   label = "Start task",
@@ -97,8 +45,7 @@ export function SendButton({
   );
 }
 
-/** `guided`: the tour has the keyboard, so leave the focus alone. */
-export function TaskComposer({ guided = false }: { guided?: boolean }) {
+export function TaskComposer() {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const { client } = useSession();
   const queryClient = useQueryClient();
@@ -266,12 +213,11 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         label={conversation ? "Message" : "Describe a task"}
         placeholder={conversation ? "Do anything" : "What would you like to change?"}
         inputRef={textarea}
-        // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
-        focusKey={guided ? undefined : "new-chat"}
+        focusKey={"new-chat"}
         describedBy={missingRepo ? "repo-required" : undefined}
         value={prompt}
         disabled={create.isPending}
-        commands={guided ? undefined : commands}
+        commands={commands}
         onChange={(text) => {
           setPrompt(text, conversation);
           if (!text.trim()) setMissingRepo(false);

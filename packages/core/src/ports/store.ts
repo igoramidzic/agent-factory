@@ -428,7 +428,6 @@ export interface DirectoryStore {
     isAdmin: boolean;
     scmLogins: Record<string, string>;
   }): Promise<User>;
-  completeOnboarding(userId: string): Promise<void>;
   /** Stores only a hash. `tokenHash` is the hex SHA-256 of the token. */
   createApiToken(input: {
     userId: string;

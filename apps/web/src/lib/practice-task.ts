@@ -1,9 +1,7 @@
 import type { EventDto, TaskDto } from "@af/core/api-contract";
-import type { StepId } from "./task-tour";
 
-/** The tour's pretend task: real events on a script, so the real components can show it. */
-export const PRACTICE_REPO = "practice/storefront";
-export const PRACTICE_PROMPT =
+const PRACTICE_REPO = "practice/storefront";
+const PRACTICE_PROMPT =
   "Clear the search field when someone presses Escape, and add a test for it.";
 
 const check = (command: string, durationMs: number, output = "") => ({
@@ -96,27 +94,6 @@ const SCRIPT: readonly [at: number, type: EventDto["type"], payload: EventDto["p
 const STARTED = 6;
 const END = 152;
 
-/** The part of the script each step plays, and how many seconds it takes on screen. */
-const SCENES: Partial<Record<StepId, { from: number; to: number; plays: number }>> = {
-  // Just under way, setup already has the widest bar, so it has no need to grow into it.
-  asked: { from: 0.1, to: 0.1, plays: 0 },
-  stages: { from: 0.1, to: 0.1, plays: 0 },
-  container: { from: 0.1, to: 17, plays: 7 },
-  code: { from: 18, to: 117, plays: 12 },
-  steer: { from: 117, to: 117, plays: 0 },
-  review: { from: 118, to: 147, plays: 8 },
-  publish: { from: 148, to: 151, plays: 3 },
-};
-
-/** How far into the task a step is, `elapsed` ms after it came up. */
-export function practiceClock(step: StepId, elapsed: number): number {
-  const scene = SCENES[step];
-  if (!scene) return END;
-  const { from, to, plays } = scene;
-  const played = Math.max(0, elapsed);
-  return played >= plays * 1000 ? to : from + ((to - from) * played) / (plays * 1000);
-}
-
 /** The task as it stands `seconds` in, had it been sent at `sentAt`. */
 export function practiceTask(
   sentAt: number,
@@ -162,56 +139,4 @@ export function practiceTask(
     createdAt: iso(at),
   }));
   return { task, events, now: sentAt + seconds * 1000 };
-}
-
-const HOUR = 3600;
-const EARLIER = [
-  ["Show prices with tax", "completed", 41, 2 * HOUR],
-  ["Fix the checkout total on refunds", "completed", 38, 5 * HOUR],
-  ["Add a size guide to product pages", "completed", 35, 26 * HOUR],
-] as const;
-
-/** A task list for the tour: the practice task, one still going and a few from before. */
-export function practiceTasks(sentAt: number): TaskDto[] {
-  const { task } = practiceTask(sentAt);
-  const at = (secondsAgo: number) => new Date(sentAt - secondsAgo * 1000).toISOString();
-  return [
-    task,
-    {
-      ...task,
-      id: "practice-running",
-      title: "Speed up product search",
-      status: "running",
-      phase: "implement",
-      result: null,
-      reviewRounds: 0,
-      createdAt: at(100),
-      startedAt: at(90),
-      updatedAt: at(0),
-      finishedAt: null,
-      activity: [
-        {
-          seq: 1,
-          taskId: "practice-running",
-          type: "step.started",
-          payload: { step: "implement" },
-          createdAt: at(70),
-        },
-      ],
-    },
-    ...EARLIER.map(([title, status, number, ago]): TaskDto => {
-      const result = task.result?.kind === "pull_request" ? { ...task.result, number } : null;
-      return {
-        ...task,
-        id: `practice-${number}`,
-        title,
-        status,
-        result,
-        createdAt: at(ago + 200),
-        startedAt: at(ago + 190),
-        updatedAt: at(ago),
-        finishedAt: at(ago),
-      };
-    }),
-  ];
 }

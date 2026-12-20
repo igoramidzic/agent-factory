@@ -1070,15 +1070,12 @@ export const taskChangesSchema = z.object({
 });
 export type TaskChanges = z.infer<typeof taskChangesSchema>;
 
-export const completeOnboardingSchema = z.strictObject({ completed: z.literal(true) });
-
 export const meResponseSchema = z.object({
   user: z.object({
     id: z.string(),
     email: z.string(),
     displayName: z.string(),
     isAdmin: z.boolean(),
-    onboardingCompleted: z.boolean().optional(),
   }),
   /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
   seesAllTasks: z.boolean().default(false),
@@ -1530,7 +1527,6 @@ export const ROUTES = {
   tokenUsage: "/me/token-usage",
   mcpTokens: "/me/mcp-tokens",
   mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
-  onboarding: "/me/onboarding",
   catalog: "/catalog",
   reviews: "/reviews",
   reviewLink: "/reviews/open",

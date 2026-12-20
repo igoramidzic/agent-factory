@@ -7,9 +7,7 @@ const ALL = CHANGELOG.map((entry) => entry.id);
 export function useChangelog() {
   const { user } = useSession();
   const key = changelogKey(API_BASE_URL, user.email);
-  // To someone who has just arrived everything is new, and the tour covers it.
-  const newcomer = user.onboardingCompleted === false;
-  const [seen, setSeen] = useState(() => readSeen(key) ?? (newcomer ? ALL : []));
+  const [seen, setSeen] = useState(() => readSeen(key) ?? ALL);
   /** Counts the times it was asked for, so asking again brings the open window back up. */
   const [shown, setShown] = useState(0);
   const [open, setOpen] = useState(false);
@@ -19,13 +17,13 @@ export function useChangelog() {
   const [fresh, setFresh] = useState<readonly string[]>([]);
 
   useEffect(() => {
-    if (newcomer && !readSeen(key)) writeSeen(key, ALL);
-  }, [key, newcomer]);
+    if (!readSeen(key)) writeSeen(key, ALL);
+  }, [key]);
 
   // Dismissing it in one tab dismisses it in the others.
   useEffect(() => {
     const sync = (event: StorageEvent) => {
-      if (event.key === key) setSeen(readSeen(key) ?? []);
+      if (event.key === key) setSeen(readSeen(key) ?? ALL);
     };
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);

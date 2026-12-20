@@ -76,7 +76,7 @@ export const NEEDS: Record<
   },
 };
 
-/** For explaining the kinds, in the tour and in what's new. The list itself has no badges. */
+/** For explaining the kinds, in what's new. The list itself has no badges. */
 export function SuggestionBadge({ kind }: { kind: SuggestionKind }) {
   const { label, icon: Icon, color } = NEEDS[kind];
   return (
@@ -145,35 +145,16 @@ export function useMergeRequestActions() {
   };
 }
 
-/** The merge request the tour explains, whatever GitLab has for this person. */
-const EXAMPLE: SuggestionDto[] = [
-  {
-    project: "practice/storefront",
-    repoId: "practice",
-    followUpId: null,
-    url: "",
-    number: 42,
-    title: "Improve keyboard navigation",
-    noteId: 1,
-    author: "sam",
-    count: 1,
-    excerpt: "Can Escape close the filter menu too?",
-  },
-];
-
 /**
  * The person's open merge requests that need something: one row and one task for each,
  * however much it needs. Pressing a row opens it beside the page to be read in full.
- * `example`: show the tour's own. The tour keeps the page from being clicked.
  */
 export function TaskSuggestions({
-  example = false,
   selected,
   onOpen,
 }: {
-  example?: boolean;
   selected?: string | undefined;
-  onOpen?: (key: string, index: number) => void;
+  onOpen: (key: string, index: number) => void;
 }) {
   const query = useSuggestions();
   const actions = useMergeRequestActions();
@@ -181,23 +162,17 @@ export function TaskSuggestions({
   const automation = useSuggestionAutomation();
   const { suggestionsAvailable } = useSession();
   const found = gitlabUnavailable(query.error) ? [] : (query.data?.suggestions ?? []);
-  const groups = groupSuggestions(example ? EXAMPLE : found);
-  const loadError = !example && query.error && !gitlabUnavailable(query.error);
-  // The tour shows its own suggestion and keeps real settings out of reach.
+  const groups = groupSuggestions(found);
+  const loadError = query.error && !gitlabUnavailable(query.error);
   const settings =
-    !example &&
-    (automation.query.data !== undefined ||
-      (automation.query.error && !gitlabUnavailable(automation.query.error)));
+    automation.query.data !== undefined ||
+    (automation.query.error && !gitlabUnavailable(automation.query.error));
   // Always on the page, even empty or with no GitLab to check.
   const noGitLab = suggestionsAvailable === false || gitlabUnavailable(query.error);
 
   const count = groups.length;
   return (
-    <section
-      className="grid min-w-0 gap-2.5"
-      aria-labelledby="suggestions"
-      data-tour={example ? "suggestion" : undefined}
-    >
+    <section className="grid min-w-0 gap-2.5" aria-labelledby="suggestions">
       <div className="flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-2">
         <h2 id="suggestions" className="flex min-w-0 items-baseline gap-2 text-sm font-medium">
           <span>Suggested from your merge requests</span>
@@ -258,24 +233,18 @@ export function TaskSuggestions({
                       aria-hidden="true"
                       className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                     />
-                    {onOpen ? (
-                      <button
-                        type="button"
-                        title={group.title}
-                        aria-label={`Open ${group.title}, ${name}`}
-                        className={cn(
-                          title,
-                          "cursor-pointer outline-none after:absolute after:inset-0",
-                        )}
-                        onClick={() => onOpen(group.key, at)}
-                      >
-                        <span className="line-clamp-2 sm:line-clamp-1">{group.title}</span>
-                      </button>
-                    ) : (
-                      <span className={cn(title, "line-clamp-2 sm:line-clamp-1")}>
-                        {group.title}
-                      </span>
-                    )}
+                    <button
+                      type="button"
+                      title={group.title}
+                      aria-label={`Open ${group.title}, ${name}`}
+                      className={cn(
+                        title,
+                        "cursor-pointer outline-none after:absolute after:inset-0",
+                      )}
+                      onClick={() => onOpen(group.key, at)}
+                    >
+                      <span className="line-clamp-2 sm:line-clamp-1">{group.title}</span>
+                    </button>
                   </h3>
                   <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pl-6 text-xs text-muted-foreground">
                     <span className="text-foreground/80">

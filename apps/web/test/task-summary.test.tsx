@@ -99,9 +99,9 @@ it("keeps the result action on a shared task", () => {
 
 it("says what a working task is doing and for how long, until it pauses or stops", () => {
   const working = render({});
-  expect(working).toMatch(/<\/h1>.*data-tour="progress".*Writing the change.*22s/);
+  expect(working).toMatch(/<\/h1>.*Writing the change.*22s/);
   expect(working).not.toMatch(/Working|data-slot="status-badge"/);
-  expect(render({ status: "queued" })).toMatch(/data-tour="progress".*Waiting for a free box/);
+  expect(render({ status: "queued" })).toMatch(/Waiting for a free box/);
   // A question stops the clock: the question itself says what it waits for.
   const waiting = render({ status: "awaiting_input" });
   expect(waiting).not.toMatch(/Writing the change|22s/);

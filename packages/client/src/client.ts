@@ -179,7 +179,6 @@ export interface AgentFactoryClient {
   reviewTrace(pin: ReviewPin, ref: ReviewJobRef): Promise<ReviewTrace>;
   fixReview(body: ReviewFix): Promise<{ taskId: string }>;
   askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
-  completeOnboarding(): Promise<void>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
   suggestionAutomation(): Promise<SuggestionAutomation>;
   setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
@@ -420,11 +419,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     fixReview: (body) => request("POST", ROUTES.reviewFix, reviewFixReceiptSchema, { body }),
     askReview: (body) => request("POST", ROUTES.reviewAsk, reviewReceiptSchema, { body }),
     me: () => request("GET", ROUTES.me, meResponseSchema),
-    completeOnboarding: async () => {
-      await request("PUT", ROUTES.onboarding, z.object({ ok: z.literal(true) }), {
-        body: { completed: true },
-      });
-    },
     catalog: (query) => request("GET", ROUTES.catalog, catalogResponseSchema, { query }),
     suggestionAutomation: () =>
       request("GET", ROUTES.suggestionAutomation, suggestionAutomationSchema),

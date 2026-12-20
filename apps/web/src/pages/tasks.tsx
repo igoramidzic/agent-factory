@@ -1,9 +1,8 @@
 import type { TaskDto } from "@af/core/api-contract";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Page } from "@/components/layout/page";
 import { LoadMore } from "@/components/load-more";
-import { PracticeComposer } from "@/components/practice-composer";
 import {
   SUGGESTION_PANEL_WIDTH,
   SuggestionPanel,
@@ -25,10 +24,8 @@ import { Button } from "@/components/ui/button";
 import { useNewChatPage } from "@/hooks/use-workspace";
 import { useFlip } from "@/hooks/use-flip";
 import { useNow } from "@/hooks/use-now";
-import type { TaskTour } from "@/hooks/use-task-tour";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { errorMessage } from "@/lib/format";
-import { practiceTasks } from "@/lib/practice-task";
 import { markSeen, readSeenResults, type SeenResults } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
 import { taskList } from "@/lib/task-list";
@@ -198,7 +195,6 @@ function SearchResults({ search, team }: { search: string; team: boolean }) {
   );
 }
 
-/** Everything under the composer, once the tour is out of the way. */
 function Board({
   search,
   open,
@@ -250,43 +246,9 @@ function Board({
   );
 }
 
-/** What the tour explains: a whole screen of pretend work, so that nothing real comes and goes. */
-function PracticeBoard({ sentAt, leaving }: { sentAt: number; leaving: boolean }) {
-  const tasks = useMemo(() => taskList(practiceTasks(sentAt), ""), [sentAt]);
-  // Have the real one ready to take over.
-  useAllTasks("mine");
-  const seen = useMemo(() => ({ since: new Date(0).toISOString(), seen: {} }), []);
-  return (
-    <div
-      className={cn(
-        "grid min-w-0 grid-cols-1 gap-6 motion-safe:transition-opacity motion-safe:duration-500",
-        leaving && "opacity-0",
-      )}
-    >
-      <div className="grid min-w-0 gap-6" data-tour="tasks">
-        <YourTasks
-          tasks={tasks}
-          seen={seen}
-          onSeen={() => {}}
-          onSeenAll={() => {}}
-          empty={false}
-          suggestions={null}
-        />
-      </div>
-      <TaskSuggestions example />
-    </div>
-  );
-}
-
 export function TasksPage() {
   const [params] = useSearchParams();
   const search = params.get("q") ?? "";
-  const tour = useOutletContext<TaskTour>();
-  const touring = tour.step !== null;
-  // A tour that ends here leaves just the composer, until the person comes back or reloads.
-  const [toured, setToured] = useState(touring);
-  if (touring && !toured) setToured(true);
-  if (!touring && toured && (search || params.get("tasks") === "team")) setToured(false);
   // The open merge request is in the address, so Back and Forward step through them.
   const [, setParams] = useSearchParams();
   const { gitlabAvailable } = useSession();
@@ -309,20 +271,10 @@ export function TasksPage() {
     },
     [key, setParams],
   );
-  const chatPage = useNewChatPage();
-  const newChat = !touring && chatPage;
-  const board = !touring && !toured && !newChat;
-
-  if (!tour.shows("tasks"))
-    return (
-      <Page className="max-w-3xl grid-cols-1 pt-[16svh]">
-        <h1 className="sr-only">Tasks</h1>
-        <PracticeComposer tour={tour} />
-      </Page>
-    );
-
+  const newChat = useNewChatPage();
   // Mount the composer in its final layout once we know whether it has a setup card.
   if (newChat === undefined) return null;
+  const board = !newChat;
 
   return (
     <TaskSplit
@@ -351,20 +303,16 @@ export function TasksPage() {
             <h1 className="text-center text-lg font-medium tracking-tight text-balance">
               What should we work on?
             </h1>
-          ) : !board || search ? (
+          ) : search ? (
             <h1 className="sr-only">Tasks</h1>
           ) : (
             <h1 className="text-center text-2xl font-semibold tracking-tight text-balance">
               What should we work on?
             </h1>
           )}
-          <TaskComposer guided={touring && !tour.finishing} />
+          <TaskComposer />
         </div>
-        {touring ? (
-          <PracticeBoard sentAt={tour.startedAt} leaving={tour.finishing} />
-        ) : (
-          board && <Board search={search} open={open} onOpen={setOpen} />
-        )}
+        {board && <Board search={search} open={open} onOpen={setOpen} />}
       </Page>
     </TaskSplit>
   );

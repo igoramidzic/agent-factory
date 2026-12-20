@@ -4,7 +4,6 @@ import {
   ArrowLeftIcon,
   ArrowUpIcon,
   ChevronRightIcon,
-  CompassIcon,
   BoxIcon,
   Columns3Icon,
   CornerDownLeftIcon,
@@ -84,13 +83,12 @@ function ThemeOptions({ current, close }: { current: Theme; close: () => void })
 interface ActionsProps {
   current: Theme;
   onTheme: () => void;
-  onTour: () => void;
   onChangelog: () => void;
   onConnect: () => void;
   close: () => void;
 }
 
-function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: ActionsProps) {
+function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsProps) {
   const { signOut, jiraDemo } = useSession();
   const navigate = useNavigate();
   const onList = useMatch("/tasks");
@@ -137,12 +135,6 @@ function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: Ac
       icon: PackageOpenIcon,
       keywords: ["what's new", "changelog", "changes", "updates", "release notes", "features"],
       run: () => finish(onChangelog),
-    },
-    {
-      label: "Restart onboarding",
-      icon: CompassIcon,
-      keywords: ["take the tour", "welcome", "tutorial", "rerun onboarding"],
-      run: () => finish(onTour),
     },
     ...(signOut
       ? [
@@ -216,17 +208,13 @@ function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: Ac
 export function CommandPalette({
   open,
   onOpenChange: setOpen,
-  onTour,
   onChangelog,
   onConnect,
-  disabled,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onTour: () => void;
   onChangelog: () => void;
   onConnect: (trigger: HTMLElement | null) => void;
-  disabled: boolean;
 }) {
   const searchButton = useRef<HTMLButtonElement>(null);
   // Keep the current level while the dialog is closed, until Back or a fresh session.
@@ -244,7 +232,6 @@ export function CommandPalette({
   const back = () => setThemes(false);
 
   useEffect(() => {
-    if (disabled) return;
     function shortcut(event: KeyboardEvent) {
       if (
         event.defaultPrevented ||
@@ -270,7 +257,7 @@ export function CommandPalette({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [open, setOpen, disabled]);
+  }, [open, setOpen]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -281,7 +268,6 @@ export function CommandPalette({
           ref={searchButton}
           aria-label="Search tasks and commands"
           aria-keyshortcuts="Meta+K Control+K"
-          disabled={disabled}
           className="h-8 min-w-0 flex-1 cursor-pointer justify-start gap-2 border-input bg-card px-2 font-normal text-muted-foreground"
         >
           <SearchIcon />
@@ -394,7 +380,6 @@ export function CommandPalette({
               <Actions
                 current={current}
                 onTheme={() => setThemes(true)}
-                onTour={onTour}
                 onChangelog={() => {
                   next.current = onChangelog;
                 }}

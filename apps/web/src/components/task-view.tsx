@@ -156,7 +156,7 @@ function useDetailsShown() {
 /**
  * A chat, from what is known about its task: what it is and how far along, the conversation,
  * which scrolls by itself, and the composer under it. Its details are listed to the right
- * while there is room and no panel has taken it. The tour shows its practice task here too.
+ * while there is room and no panel has taken it.
  */
 export function TaskView({
   task,

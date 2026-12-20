@@ -37,7 +37,6 @@ export function renderPage(
       displayName: "Pat",
       email: "pat@example.com",
       isAdmin: false,
-      onboardingCompleted: true,
     },
     seesAllTasks: false,
     signOut: null,

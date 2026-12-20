@@ -13,7 +13,6 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     jiraBoard: vi.fn(),
     changeJira: vi.fn(),
     me: vi.fn(),
-    completeOnboarding: vi.fn(),
     catalog: vi.fn(() => Promise.resolve({ tlas: [] })),
     reviews: vi.fn(),
     openReview: vi.fn(),

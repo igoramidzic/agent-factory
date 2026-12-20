@@ -47,10 +47,7 @@ export function RequesterMessage({
   answer?: boolean;
 }) {
   return (
-    <div
-      data-tour={answer ? undefined : "asked"}
-      className="ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 py-3 sm:max-w-[80%]"
-    >
+    <div className="ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 py-3 sm:max-w-[80%]">
       <div className="flex items-baseline justify-end gap-2 text-xs font-medium text-muted-foreground">
         {requester ?? "You"}
         {answer && " answered"}

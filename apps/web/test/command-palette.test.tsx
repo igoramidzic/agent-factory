@@ -25,13 +25,12 @@ function Palette(props: Omit<ComponentProps<typeof CommandPalette>, "open" | "on
 }
 
 function setup(route = "/tasks", signOut: null | (() => void) = null, jiraDemo = false) {
-  const onTour = vi.fn();
   const onConnect = vi.fn();
   const onChangelog = vi.fn();
   renderPage(
     <AppThemes>
       <input aria-label="Draft" />
-      <Palette onConnect={onConnect} disabled={false} onTour={onTour} onChangelog={onChangelog} />
+      <Palette onConnect={onConnect} onChangelog={onChangelog} />
       <Location />
     </AppThemes>,
     {
@@ -41,7 +40,7 @@ function setup(route = "/tasks", signOut: null | (() => void) = null, jiraDemo =
       client: { listTasks: async () => ({ tasks: [taskDetail({ title: "Update git hooks" })] }) },
     },
   );
-  return { user: userEvent.setup(), onTour, onConnect, onChangelog };
+  return { user: userEvent.setup(), onConnect, onChangelog };
 }
 
 it.each(["/tasks", "/tasks/123", "/containers"])(
@@ -118,12 +117,9 @@ it("allows backing out of a theme preview and saves only the selected theme", as
   expect(localStorage.getItem("theme")).toBe("nord");
 });
 
-it("offers onboarding and sign-out by alias, invoking only the chosen action", async () => {
+it("offers sign-out by alias", async () => {
   const signOut = vi.fn();
-  const { user, onTour } = setup("/tasks", signOut);
-  await user.keyboard("{Control>}k{/Control}tour{Enter}");
-  expect(onTour).toHaveBeenCalledOnce();
-  expect(signOut).not.toHaveBeenCalled();
+  const { user } = setup("/tasks", signOut);
   await user.keyboard("{Control>}k{/Control}sign out{Enter}");
   expect(signOut).toHaveBeenCalledOnce();
 });

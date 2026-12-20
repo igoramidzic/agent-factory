@@ -359,7 +359,6 @@ export async function reviewFixture(
     const user = (await store.findUserByEmail(person.username + "@example.test"))!;
     const token = generateToken();
     await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name: "test" });
-    await store.completeOnboarding(user.id);
     async function connect(expiresAt?: number) {
       await store.saveScmAccount({
         userId: user.id,

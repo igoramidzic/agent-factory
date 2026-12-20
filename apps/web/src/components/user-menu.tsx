@@ -1,6 +1,5 @@
 import {
   ChevronsUpDownIcon,
-  CompassIcon,
   LogOutIcon,
   PackageOpenIcon,
   PaletteIcon,
@@ -64,13 +63,11 @@ function ThemeMenu() {
 /** Who is signed in, at the foot of the sidebar, and what is theirs to set. */
 export function UserMenu({
   compact = false,
-  onTour,
   onChangelog,
   onConnect,
 }: {
   /** Just the initials, for the sidebar narrowed to a strip. */
   compact?: boolean;
-  onTour: () => void;
   onChangelog: () => void;
   onConnect: (trigger: HTMLElement | null) => void;
 }) {
@@ -120,9 +117,6 @@ export function UserMenu({
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onChangelog}>
           <PackageOpenIcon /> What’s new
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onTour}>
-          <CompassIcon /> Take the tour
         </DropdownMenuItem>
         {signOut ? <DropdownMenuSeparator /> : null}
         {signOut && (

@@ -219,25 +219,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     }
   });
 
-  it("only records onboarding for the caller, including repeated browser restores", async () => {
-    const url = "/v1/me/onboarding";
-    const payload = { completed: true };
-    expect((await app.inject({ method: "PUT", url, payload })).statusCode).toBe(401);
-    const headers = { authorization: `Bearer ${adaToken}` };
-    const attempt = await app.inject({
-      method: "PUT",
-      url,
-      headers,
-      payload: { ...payload, userId: (await eve.me()).user.id },
-    });
-    expect(attempt.statusCode).toBe(400);
-    expect((await ada.me()).user.onboardingCompleted).toBe(false);
-    await ada.completeOnboarding();
-    await ada.completeOnboarding();
-    expect((await ada.me()).user.onboardingCompleted).toBe(true);
-    expect((await eve.me()).user.onboardingCompleted).toBe(false);
-  });
-
   it("shows what a task has changed and against which branch, to those who may see it", async () => {
     const task = await ada.createTask({ prompt: "Round up", repo: "ledger" });
     expect(await ada.taskChanges(task.id)).toEqual({
@@ -1396,12 +1377,6 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
         })
       ).statusCode,
     ).toBe(401);
-  });
-
-  it("reads completion even when local auth reuses the same principal", async () => {
-    expect((await client.me()).user.onboardingCompleted).toBe(false);
-    await client.completeOnboarding();
-    expect((await client.me()).user.onboardingCompleted).toBe(true);
   });
 
   it("answers only requests addressed to this machine, from pages on this machine", async () => {

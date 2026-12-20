@@ -159,7 +159,6 @@ function ChatRow({
   task: TaskDto;
   state: ChatState;
   open: boolean;
-  /** Left out where the chat cannot be archived: while it works, or in the tour. */
   onArchive?: (() => void) | undefined;
   /** Lined up under its environment's name. */
   inEnvironment?: boolean;
@@ -269,7 +268,7 @@ function EnvironmentFolder({
   onFold: () => void;
   states: ReadonlyMap<string, ChatState>;
   openId: string | undefined;
-  onArchive: ((task: TaskDto) => void) | undefined;
+  onArchive: (task: TaskDto) => void;
 }) {
   const [all, setAll] = useState(false);
   // One more than the limit is listed too, not hidden behind a button.
@@ -332,8 +331,8 @@ function EnvironmentFolder({
 }
 
 /** A row's archive action, where the chat can be archived now. */
-const archiveFor = (task: TaskDto, onArchive: ((task: TaskDto) => void) | undefined) =>
-  onArchive && !isActive(task) ? () => onArchive(task) : undefined;
+const archiveFor = (task: TaskDto, onArchive: (task: TaskDto) => void) =>
+  !isActive(task) ? () => onArchive(task) : undefined;
 
 /** A section's heading, which folds it away. */
 function SectionToggle({
@@ -433,28 +432,21 @@ function ChatList({
   folded,
   sort,
   onPrefs,
-  practice,
 }: {
   showEnvironments: boolean;
   folded: readonly string[];
   sort: ChatSort;
   onPrefs: (change: (prefs: SidebarPrefs) => SidebarPrefs) => void;
-  practice: readonly TaskDto[] | undefined;
 }) {
   const { user } = useSession();
   const query = useAllTasks("mine");
   const openId = useMatch("/tasks/:id")?.params.id;
   const tasks = useMemo(
-    () =>
-      practice ??
-      query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ??
-      [],
-    [practice, query.data],
+    () => query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ?? [],
+    [query.data],
   );
   // History can render entirely from snapshots, even before a saved list loads.
-  const saved = useEnvironmentList(
-    showEnvironments && !practice && tasks.some((task) => !!task.environment),
-  );
+  const saved = useEnvironmentList(showEnvironments && tasks.some((task) => !!task.environment));
   const { environments, other } = useMemo(
     () => sidebarChats(tasks, saved.data, sort),
     [tasks, saved.data, sort],
@@ -469,7 +461,6 @@ function ChatList({
   }, [environments, other, seen, openId]);
   const needsYou = other.filter((task) => states.get(task.id) === "needs-you").length;
   const archive = useArchive(openId);
-  const onArchive = practice ? undefined : archive;
   const { fetchNextPage } = query;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
 
@@ -503,7 +494,7 @@ function ChatList({
 
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
-    <nav aria-label="Chats" inert={!!practice?.length} className="flex min-h-0 flex-1 flex-col">
+    <nav aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
       {/* The edges fade where there are more chats above or below. */}
       <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain px-2 pb-3">
         {environments.length > 0 && (
@@ -528,7 +519,7 @@ function ChatList({
                     onFold={() => fold(group.key)}
                     states={states}
                     openId={openId}
-                    onArchive={onArchive}
+                    onArchive={archive}
                   />
                 ))}
               </ul>
@@ -552,12 +543,11 @@ function ChatList({
                     task={task}
                     state={states.get(task.id) ?? "done"}
                     open={task.id === openId}
-                    onArchive={archiveFor(task, onArchive)}
+                    onArchive={archiveFor(task, archive)}
                   />
                 ))}
               </ul>
             ) : (
-              !practice &&
               !query.isPending &&
               !query.error && (
                 <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
@@ -571,8 +561,7 @@ function ChatList({
         </section>
         {/* A folded group can hide an entire page. Keep pagination outside
             both sections, and avoid loading endless pages behind a fold. */}
-        {!practice &&
-          query.hasNextPage &&
+        {query.hasNextPage &&
           (query.isFetchNextPageError || environments.length || !otherOpen ? (
             <Button
               type="button"
@@ -651,11 +640,8 @@ export function Sidebar({
   onPrefs,
   search,
   account,
-  touring,
-  practice,
   needsYou,
   hasUnread,
-  className,
 }: {
   open: boolean;
   onClose: () => void;
@@ -667,16 +653,11 @@ export function Sidebar({
   /** The command palette's button. */
   search: ReactNode;
   account: ReactNode;
-  /** The tour shows pretend work: other people's are left out of it. */
-  touring: boolean;
-  /** What the tour lists in place of the person's own chats. */
-  practice?: readonly TaskDto[] | undefined;
   needsYou: number;
   hasUnread: boolean;
-  className?: string;
 }) {
   const where = useWhere();
-  const catalog = useWorkspaceCatalog(!touring);
+  const catalog = useWorkspaceCatalog(true);
   const homeLabel = [
     "New chat",
     hasUnread && "unread updates",
@@ -697,7 +678,6 @@ export function Sidebar({
         // Beside the page it closes all the way, sliding its contents out of the left edge.
         "lg:overflow-hidden lg:transition-[width,visibility] lg:duration-300 lg:ease-panel lg:motion-reduce:transition-none",
         collapsed && "lg:invisible lg:w-0 lg:border-r-0",
-        className,
       )}
     >
       <div className="flex min-h-0 w-full flex-1 flex-col lg:w-68 lg:shrink-0">
@@ -733,7 +713,6 @@ export function Sidebar({
           <nav aria-label="Main" className="grid">
             <Link
               to="/tasks"
-              data-tour="nav/tasks"
               aria-label={homeLabel}
               aria-current={where.home ? "page" : undefined}
               className={cn(ITEM, CURRENT)}
@@ -742,7 +721,7 @@ export function Sidebar({
               <span className="min-w-0 flex-1 truncate">New chat</span>
               {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
             </Link>
-            {!touring && catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace && (
+            {catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace && (
               <Link
                 to={
                   "/tasks?environments=1" +
@@ -755,7 +734,7 @@ export function Sidebar({
                 Environments
               </Link>
             )}
-            {where.reviewsAvailable && !touring && (
+            {where.reviewsAvailable && (
               <Link
                 to="/reviews"
                 aria-current={where.reviews ? "page" : undefined}
@@ -765,17 +744,14 @@ export function Sidebar({
                 Reviews
               </Link>
             )}
-            {where.seesAllTasks && !touring && <TeamLink active={where.team} />}
+            {where.seesAllTasks && <TeamLink active={where.team} />}
           </nav>
         </div>
         <ChatList
-          showEnvironments={
-            !touring && !!catalog.data?.workspaceEnvironments && !!catalog.data.chatWorkspace
-          }
+          showEnvironments={!!catalog.data?.workspaceEnvironments && !!catalog.data.chatWorkspace}
           folded={folded}
           sort={sort}
           onPrefs={onPrefs}
-          practice={practice}
         />
         <div className="shrink-0 border-t p-2">{account}</div>
       </div>

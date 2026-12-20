@@ -1,5 +1,5 @@
 import { MenuIcon, PanelLeftOpenIcon, SquarePenIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useHomeRepoLabel } from "@/hooks/use-repo-label";
 import { RepoLabelContext } from "@/lib/repo-label";
@@ -11,14 +11,11 @@ import { CommandPalette } from "@/components/command-palette";
 import { ConnectAgent } from "@/components/connect-agent";
 import { ComposerDock } from "@/components/composer-dock";
 import { Sidebar } from "@/components/sidebar";
-import { TourGuide } from "@/components/task-tour";
 import { Button } from "@/components/ui/button";
 import { UserMenu } from "@/components/user-menu";
 import { TasksReady, useTaskUpdates } from "@/hooks/use-task-updates";
 import { useChangelog } from "@/hooks/use-changelog";
-import { useTaskTour } from "@/hooks/use-task-tour";
 import { useTaskNotifications } from "@/hooks/use-task-notifications";
-import { practiceTasks } from "@/lib/practice-task";
 import { API_BASE_URL, useSession } from "@/lib/session";
 import { readSidebarPrefs, saveSidebarPrefs, sidebarKey, type SidebarPrefs } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
@@ -80,7 +77,6 @@ function Shell() {
     return () => document.removeEventListener("keydown", close);
   }, [drawer]);
 
-  const tour = useTaskTour();
   const changelog = useChangelog();
   const navigate = useNavigate();
   const { needsYou, hasUnread } = useTaskNotifications();
@@ -89,24 +85,11 @@ function Shell() {
     else if (to === "connect") setConnectTrigger(document.body);
     else void navigate(to);
   }
-  // Nothing real is listed until the tour is over, and nothing at all before it gets here.
-  const touring = !!tour.step;
-  const listed = touring && (tour.shows("tasks") || tour.leaving);
-  const practice = useMemo(
-    () => (touring ? (listed ? practiceTasks(tour.startedAt) : []) : undefined),
-    [touring, listed, tour.startedAt],
-  );
-  // Hidden in place, so nothing moves when the tour gets to it.
-  const chrome = cn(
-    "motion-safe:transition-opacity motion-safe:duration-500",
-    !tour.shows("tasks") && !tour.leaving && "invisible opacity-0",
-  );
   const account = (compact: boolean) => (
     <UserMenu
       compact={compact}
       onConnect={setConnectTrigger}
       onChangelog={() => changelog.show()}
-      onTour={tour.restart}
     />
   );
   return (
@@ -114,14 +97,11 @@ function Shell() {
       <div
         data-slot="workspace"
         data-sidebar={prefs.collapsed ? "collapsed" : "expanded"}
-        // The tour drives: only the steps done by hand leave the page live.
-        // At the very end the composer takes the focus as the tour fades out.
         // The expanded changelog covers the page.
-        inert={(!!tour.step && !tour.step.manual && !tour.finishing) || changelog.expanded}
+        inert={changelog.expanded}
         className="group/workspace flex h-dvh w-full min-w-0 overflow-hidden bg-background"
       >
         <Sidebar
-          className={chrome}
           open={drawer}
           onClose={() => setDrawer(false)}
           collapsed={prefs.collapsed}
@@ -135,13 +115,9 @@ function Shell() {
               onOpenChange={setPaletteOpen}
               onChangelog={() => changelog.show()}
               onConnect={setConnectTrigger}
-              onTour={tour.restart}
-              disabled={!!tour.step}
             />
           }
           account={account(false)}
-          touring={!!tour.step}
-          practice={practice}
           needsYou={needsYou}
           hasUnread={hasUnread}
         />
@@ -166,19 +142,13 @@ function Shell() {
               className={cn(
                 "absolute top-2 left-2 z-20 text-muted-foreground max-lg:hidden",
                 "transition-opacity delay-150 duration-300 starting:opacity-0 motion-reduce:transition-none",
-                chrome,
               )}
             >
               <PanelLeftOpenIcon />
               <NeedsYouCount count={needsYou} className="absolute -top-0.5 -right-0.5" />
             </Button>
           )}
-          <header
-            className={cn(
-              "flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] lg:hidden",
-              chrome,
-            )}
-          >
+          <header className="flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] lg:hidden">
             <Button
               variant="ghost"
               size="icon"
@@ -201,7 +171,7 @@ function Shell() {
             </Button>
           </header>
           <main className="relative min-h-0 flex-1 overflow-y-auto">
-            <Outlet context={tour} />
+            <Outlet />
           </main>
         </div>
       </div>
@@ -211,8 +181,7 @@ function Shell() {
           restoreFocus={() => connectTrigger.focus({ preventScroll: true })}
         />
       )}
-      {!tour.step && <ChangelogCorner changelog={changelog} onAction={followChangelog} />}
-      <TourGuide tour={tour} />
+      <ChangelogCorner changelog={changelog} onAction={followChangelog} />
     </>
   );
 }

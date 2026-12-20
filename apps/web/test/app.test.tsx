@@ -12,7 +12,6 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
     email: "pat@example.com",
     displayName: "Pat Doe",
     isAdmin: false,
-    onboardingCompleted: true,
   };
   const fetchApi = vi.fn<typeof fetch>(async (url, options) => {
     switch ((url instanceof Request ? url.url : url.toString()).split("?")[0]) {
@@ -58,8 +57,12 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
   );
   expect(readToken()).toBe("af_verified");
 
+  const composer = await screen.findByRole("textbox", { name: "Describe a task" });
+  await user.type(composer, "Draft a change");
+  expect((composer as HTMLTextAreaElement).value).toBe("Draft a change");
   await user.click(account);
   await screen.findByText(identity.email);
+  expect(screen.queryByRole("menuitem", { name: /tour/i })).toBeNull();
   await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
   await screen.findByLabelText("API token");
   const logout = fetchApi.mock.calls.find(([url]) => url === "/v1/auth/logout")?.[1];

@@ -88,6 +88,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0031_side_chat_models",
       "0032_environment_access",
       "0033_workspace_route",
+      "0034_remove_onboarding",
     ]);
   });
 
@@ -513,17 +514,17 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     expect(await db.store.pollWarmTask(second, "second", 5000, 5000)).toBe("gone");
   });
 
-  it("upgrades users from 0012 and keeps completion across account updates", async () => {
+  it("removes the obsolete completion flag without losing existing accounts", async () => {
     const existing = await createTestDatabase();
     try {
-      await existing.pool.query(`ALTER TABLE users DROP COLUMN onboarding_completed;
-        DELETE FROM schema_migrations WHERE version='0013_onboarding'`);
-      const email = "tour@example.com";
-      const user = await seedUser(existing, email);
-      expect(await migrate(existing.pool)).toEqual(["0013_onboarding"]);
-      expect((await existing.store.getUser(user.id))?.onboardingCompleted).toBe(false);
-      await existing.store.completeOnboarding(user.id);
-      expect((await seedUser(existing, email)).onboardingCompleted).toBe(true);
+      await existing.pool
+        .query(`ALTER TABLE users ADD COLUMN onboarding_completed boolean NOT NULL DEFAULT true;
+        DELETE FROM schema_migrations WHERE version='0034_remove_onboarding'`);
+      const user = await seedUser(existing, "existing@example.com");
+      expect(await migrate(existing.pool)).toEqual(["0034_remove_onboarding"]);
+      expect(await existing.store.getUser(user.id)).toEqual(user);
+      const result = await existing.pool.query("SELECT * FROM users WHERE id = $1", [user.id]);
+      expect(result.rows[0]).not.toHaveProperty("onboarding_completed");
     } finally {
       await existing.cleanup();
     }
@@ -691,6 +692,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0031_side_chat_models",
         "0032_environment_access",
         "0033_workspace_route",
+        "0034_remove_onboarding",
       ]);
     } finally {
       await fresh.cleanup();

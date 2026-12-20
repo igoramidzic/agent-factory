@@ -730,7 +730,6 @@ export class InMemoryStore implements PipelineStore {
       email,
       displayName: email,
       isAdmin: false,
-      onboardingCompleted: false,
       scmLogins,
     };
     this.users.push(user);

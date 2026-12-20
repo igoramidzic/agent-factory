@@ -125,10 +125,7 @@ export function ComposerForm({
       }}
     >
       <Setup>{setup}</Setup>
-      <div
-        data-tour="composer"
-        className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
-      >
+      <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
         <Textarea
           ref={(element) => {
             own.current = element;

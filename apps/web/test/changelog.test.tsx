@@ -23,7 +23,7 @@ function Corner({ onAction }: { onAction: (to: string) => void }) {
   return <ChangelogCorner changelog={useChangelog()} onAction={onAction} />;
 }
 
-function setup({ route = "/tasks", newcomer = false } = {}) {
+function setup({ route = "/tasks" } = {}) {
   const onAction = vi.fn();
   renderPage(<Corner onAction={onAction} />, {
     path: "*",
@@ -34,7 +34,6 @@ function setup({ route = "/tasks", newcomer = false } = {}) {
         displayName: "Pat",
         email: "pat@example.com",
         isAdmin: false,
-        onboardingCompleted: !newcomer,
       },
     },
   });
@@ -110,6 +109,7 @@ it("presents early task titles as a feature in the queue", async () => {
 });
 
 it("previews every unseen change until it is dismissed, then stays quiet", async () => {
+  writeSeen(KEY, []);
   const { user } = setup();
   expect(preview()!.textContent).toContain(`${ALL.length} fresh off the line`);
   expect(preview()!.textContent).toContain(`and ${ALL.length - 3} more`);
@@ -167,18 +167,20 @@ it("previews only what landed since the last visit and opens straight to it", as
 });
 
 it("shows no preview to someone who has just arrived", () => {
-  setup({ newcomer: true });
+  setup();
   expect(preview()).toBeNull();
   expect(readSeen(KEY)).toEqual(ALL);
 });
 
 it("counts unread changes on a task page instead of covering it", () => {
+  writeSeen(KEY, []);
   setup({ route: "/tasks/123" });
   expect(preview()).toBeNull();
   screen.getByRole("button", { name: `What’s new, ${ALL.length} unread` });
 });
 
 it("reads entries in the corner, expands, and steps back with Escape", async () => {
+  writeSeen(KEY, []);
   const { user } = setup();
   await user.click(screen.getByRole("button", { name: /See what’s new/ }));
   const corner = within(await panel());
@@ -203,6 +205,7 @@ it("reads entries in the corner, expands, and steps back with Escape", async () 
 });
 
 it("closes before following an entry's button", async () => {
+  writeSeen(KEY, []);
   const { user, onAction } = setup();
   await user.click(screen.getByRole("button", { name: /See what’s new/ }));
   const entry = CHANGELOG.find(({ action }) => action?.to === "palette")!;
@@ -213,6 +216,7 @@ it("closes before following an entry's button", async () => {
 });
 
 it("follows a dismissal in another tab", () => {
+  writeSeen(KEY, []);
   setup();
   expect(preview()).not.toBeNull();
   writeSeen(KEY, ALL);

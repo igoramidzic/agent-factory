@@ -105,7 +105,7 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
   const label = `${action} ${request}${number}`;
   return (
     <Button asChild size="sm">
-      <a href={result.url} target="_blank" rel="noreferrer" aria-label={label} data-tour="result">
+      <a href={result.url} target="_blank" rel="noreferrer" aria-label={label}>
         <RequestIcon data-icon="inline-start" />
         <span className="hidden sm:inline">{label}</span>
         <span className="sm:hidden">
@@ -267,7 +267,6 @@ export function TaskSummary({
   return (
     <header className="@container/header z-10 min-w-0 shrink-0 border-b border-input bg-background text-xs">
       <div
-        data-tour="heading"
         className={cn(
           "flex min-h-12 min-w-0 items-center gap-2 px-4 py-1.5 md:px-5",
           // Clear of the button that brings a closed sidebar back.
@@ -331,11 +330,7 @@ export function TaskSummary({
           </div>
         </div>
         {/* While it works, what it is doing right now. How it ended is in the conversation. */}
-        <div
-          data-slot="task-progress"
-          data-tour="progress"
-          className="flex max-w-[45%] min-w-0 items-center gap-2 pl-2"
-        >
+        <div data-slot="task-progress" className="flex max-w-[45%] min-w-0 items-center gap-2 pl-2">
           {cancelling ? (
             <span
               role="status"
