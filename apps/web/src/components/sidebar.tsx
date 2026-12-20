@@ -237,10 +237,20 @@ function useArchive(openId: string | undefined) {
       applyTaskChange(queryClient, { kind: "upsert", task });
       void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
       if (!archived) return void toast.success("Chat restored");
+      // Undo brings back the page it left.
+      const left = id === openId;
       toast.success("Chat archived", {
-        action: { label: "Undo", onClick: () => archive.mutate({ id, archived: false }) },
+        action: {
+          label: "Undo",
+          onClick: () =>
+            archive.mutate(
+              { id, archived: false },
+              { onSuccess: () => left && void navigate(`/tasks/${id}`) },
+            ),
+        },
       });
-      if (id === openId) void navigate("/tasks");
+      // In place of the chat, so Back can't return to it.
+      if (left) void navigate("/tasks", { replace: true });
     },
     onError: (error) => toast.error(errorMessage(error)),
   });

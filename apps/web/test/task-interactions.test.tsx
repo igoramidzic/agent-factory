@@ -3,6 +3,7 @@ import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, TaskDetailDto } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Link, Route, Routes, useNavigate } from "react-router";
 import { expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
@@ -698,15 +699,14 @@ it("navigates slash commands in the message box and archives without sending a m
   expect(sendMessage).not.toHaveBeenCalled();
 });
 
-it("restores a chat by clicking a command, then opens Changes from the keyboard", async () => {
+it("copies a chat's link by clicking a command, then opens Changes from the keyboard", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });
-  const setArchived = vi.fn().mockResolvedValue(task);
-  openTask({ ...task, archivedAt: task.createdAt }, { setArchived });
+  openTask(task);
   const box = await screen.findByRole("textbox", { name: "Message the agents" });
   await user.type(box, "/");
-  await user.click(screen.getByRole("option", { name: /^unarchive / }));
-  await waitFor(() => expect(setArchived).toHaveBeenCalledExactlyOnceWith(task.id, false));
+  await user.click(screen.getByRole("option", { name: /^copy-link / }));
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBeTruthy());
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(box).toHaveProperty("value", "");
   expect(document.activeElement).toBe(box);
@@ -794,11 +794,48 @@ it("leaves dismissed commands, paths and multiline input available as normal tex
   );
 });
 
-it("archives a stopped chat from its menu and copies its ID", async () => {
+/** Opens a chat beside the chat list, to see where the page goes. */
+function openTaskWithList(
+  task: TaskDetailDto,
+  client: Partial<AgentFactoryClient> = {},
+  route = `/tasks/${task.id}`,
+) {
+  vi.stubGlobal("scrollTo", vi.fn());
+  return renderPage(
+    <Routes>
+      <Route path="/tasks/:id" element={<TaskPage />} />
+      <Route path="/tasks" element={<BackPage name="All chats" />} />
+      <Route path="/" element={<Link to={`/tasks/${task.id}`}>Open chat</Link>} />
+    </Routes>,
+    {
+      path: "*",
+      route,
+      client: {
+        getTask: async () => task,
+        listEvents: async () => ({ events: [] }),
+        async *streamEvents() {
+          yield* [];
+        },
+        ...client,
+      },
+    },
+  );
+}
+
+function BackPage({ name }: { name: string }) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => void navigate(-1)}>
+      {name}
+    </button>
+  );
+}
+
+it("archives a stopped chat from its menu, copies its ID and leaves its page", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });
   const setArchived = vi.fn().mockResolvedValue({ ...task, archivedAt: task.createdAt });
-  openTask(task, { setArchived });
+  openTaskWithList(task, { setArchived });
   await user.click(await screen.findByRole("button", { name: "Chat options" }));
   await user.click(await screen.findByRole("menuitem", { name: "Copy chat ID" }));
   expect(await navigator.clipboard.readText()).toBe(task.id);
@@ -806,16 +843,27 @@ it("archives a stopped chat from its menu and copies its ID", async () => {
   await user.click(screen.getByRole("button", { name: "Chat options" }));
   await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
   await waitFor(() => expect(setArchived).toHaveBeenCalledWith(task.id, true));
+  expect(await screen.findByText("All chats")).toBeDefined();
 });
 
-it("offers to restore an archived chat and keeps a working one out of the archive", async () => {
+it("keeps an archived chat out of the history, so Back skips it", async () => {
+  const user = userEvent.setup();
+  const task = taskDetail({ status: "completed" });
+  const setArchived = vi.fn().mockResolvedValue({ ...task, archivedAt: task.createdAt });
+  openTaskWithList(task, { setArchived }, "/");
+  await user.click(screen.getByRole("link", { name: "Open chat" }));
+  await user.click(await screen.findByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+  await user.click(await screen.findByRole("button", { name: "All chats" }));
+  expect(await screen.findByRole("link", { name: "Open chat" })).toBeDefined();
+});
+
+it("leaves an archived chat for the list and keeps a working one out of the archive", async () => {
   const user = userEvent.setup();
   const archived = taskDetail({ status: "completed", archivedAt: "2026-12-20T10:00:00.000Z" });
-  const setArchived = vi.fn().mockResolvedValue(taskDetail({ status: "completed" }));
-  const view = openTask(archived, { setArchived });
-  await user.click(await screen.findByRole("button", { name: "Chat options" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Unarchive" }));
-  await waitFor(() => expect(setArchived).toHaveBeenCalledWith(archived.id, false));
+  const view = openTaskWithList(archived);
+  expect(await screen.findByText("All chats")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Chat options" })).toBeNull();
   view.unmount();
 
   openTask(running);

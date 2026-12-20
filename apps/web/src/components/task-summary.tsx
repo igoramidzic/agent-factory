@@ -373,7 +373,9 @@ export function TaskSummary({
           aria-hidden="true"
           className={cn(
             "-ml-2 shrink-0 transition-[width] duration-300 ease-panel motion-reduce:transition-none",
-            panel?.open ? "w-0" : panel ? "w-12" : "w-4",
+            // Each toggle is 1.75rem with a 0.25rem gap, held 0.5rem from the edge: leave
+            // room for every one shown, and a little more, so the actions never touch them.
+            panel?.open ? "w-0" : panel ? "w-15" : "w-8",
           )}
         />
         {/* Held to the corner of the room the chat shares with its panel, not to this bar: they

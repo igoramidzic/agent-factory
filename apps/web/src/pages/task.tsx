@@ -7,7 +7,6 @@ import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveIcon,
-  ArchiveRestoreIcon,
   ArrowLeftIcon,
   FileDiffIcon,
   LinkIcon,
@@ -168,11 +167,14 @@ function TaskDetail({ id }: { id: string }) {
       applyTaskChange(queryClient, { kind: "upsert", task });
       // It left the lists, or came back: read them again where they are shown.
       void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
-      if (!archived) return void toast.success("Chat restored");
+      if (!archived) {
+        toast.success("Chat restored");
+        return void navigate(`/tasks/${id}`);
+      }
+      // The page leaves an archived chat on its own; Undo brings it back here.
       toast.success("Chat archived", {
         action: { label: "Undo", onClick: () => archive.mutate(false) },
       });
-      void navigate("/tasks");
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -425,6 +427,9 @@ function TaskDetail({ id }: { id: string }) {
     );
 
   const data = task.data;
+  // An archived chat is out of the way: archiving it, here or anywhere else, leaves its page,
+  // in place of it in the history so Back can't return to it.
+  if (data.archivedAt) return <Navigate replace to="/tasks" />;
   if (data.reviewOnly)
     return <Navigate replace to={`/reviews/${data.reviewOnly.project}/${data.reviewOnly.iid}`} />;
   const published = changes.data?.draft?.published;
@@ -469,12 +474,12 @@ function TaskDetail({ id }: { id: string }) {
     send.error instanceof ApiError && send.error.status === 409 && send.context !== data.status;
 
   const archiveAction = {
-    name: data.archivedAt ? "/unarchive" : "/archive",
-    label: data.archivedAt ? "Unarchive" : "Archive",
-    keywords: data.archivedAt ? ["restore", "unhide"] : ["hide", "done"],
-    icon: data.archivedAt ? ArchiveRestoreIcon : ArchiveIcon,
-    disabled: archive.isPending || (!data.archivedAt && live),
-    run: () => archive.mutate(!data.archivedAt),
+    name: "/archive",
+    label: "Archive",
+    keywords: ["hide", "done"],
+    icon: ArchiveIcon,
+    disabled: archive.isPending || live,
+    run: () => archive.mutate(true),
   };
   const sideChatAction = {
     name: "/side-chat",
@@ -483,7 +488,7 @@ function TaskDetail({ id }: { id: string }) {
     icon: MessageCircleIcon,
     run: () => openSideChat(crypto.randomUUID()),
   };
-  const archiveHint = !data.archivedAt && live ? "Archive it once it has stopped" : undefined;
+  const archiveHint = live ? "Archive it once it has stopped" : undefined;
   const commands: SlashCommand[] = [
     {
       name: "/changes",
@@ -587,17 +592,16 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
         actions={
-          ((changed && conversation && mine) || data.archivedAt) && (
-            <>
-              {data.archivedAt && <span className="text-muted-foreground">Archived</span>}
-              {conversation && mine && !changes.error && changes.data?.draft && (
-                <PublicationButton
-                  draft={changes.data.draft}
-                  busy={live}
-                  hasChanges={!!changes.data.files.length}
-                />
-              )}
-            </>
+          changed &&
+          conversation &&
+          mine &&
+          !changes.error &&
+          changes.data?.draft && (
+            <PublicationButton
+              draft={changes.data.draft}
+              busy={live}
+              hasChanges={!!changes.data.files.length}
+            />
           )
         }
         details={
