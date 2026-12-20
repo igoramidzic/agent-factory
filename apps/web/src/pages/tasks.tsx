@@ -22,7 +22,6 @@ import { TaskSplit } from "@/components/task-split";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { TokenHeatmap } from "@/components/token-heatmap";
 import { useNewChatPage } from "@/hooks/use-chat-projects";
 import { useFlip } from "@/hooks/use-flip";
 import { useNow } from "@/hooks/use-now";
@@ -337,22 +336,23 @@ export function TasksPage() {
         className={cn(
           "grid-cols-1",
           newChat
-            ? "min-h-full grid-rows-[1fr_auto] pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            ? "min-h-full content-center pb-[calc(8svh+env(safe-area-inset-bottom))]"
             : "pb-[20svh]",
         )}
       >
-        {newChat && <TokenHeatmap />}
         {/* A new chat starts here: the question, and the box to answer it in. */}
         <div
           className={cn(
             "mx-auto grid w-full max-w-3xl grid-cols-1 gap-5",
-            // Held to the bottom, also where the tracker above it is left out.
-            newChat && "row-start-2",
             board && !search && "pt-[clamp(0.5rem,9svh,6rem)] pb-2",
           )}
         >
-          {!board || search ? (
-            <h1 className="sr-only">{newChat ? "New chat" : "Tasks"}</h1>
+          {newChat ? (
+            <h1 className="text-center text-lg font-medium tracking-tight text-balance">
+              What should we work on?
+            </h1>
+          ) : !board || search ? (
+            <h1 className="sr-only">Tasks</h1>
           ) : (
             <h1 className="text-center text-2xl font-semibold tracking-tight text-balance">
               What should we work on?

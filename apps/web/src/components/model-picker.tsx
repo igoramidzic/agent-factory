@@ -16,7 +16,7 @@ import {
 } from "@/lib/models";
 
 const trigger =
-  "h-7 min-w-0 max-w-full gap-1 border-transparent bg-transparent px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground";
+  "h-7 min-w-0 max-w-full shrink gap-1 border-transparent bg-transparent px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground";
 
 /**
  * One model is shown as text. Two are a plain choice. Three or more get a
@@ -28,12 +28,27 @@ export function ModelPicker({
   value,
   onChange,
   disabled,
+  inChat = false,
 }: {
   models: TaskModels;
   value: ModelChoice;
   onChange: (choice: ModelChoice) => void;
   disabled?: boolean;
+  /** Always offer the slider in chat, even with a small catalog. */
+  inChat?: boolean;
 }) {
+  if (inChat) {
+    const single = models.available.length === 1 && models.available[0] === value.model;
+    return (
+      <ModelSlider
+        models={models}
+        value={single ? { ...value, pinned: true } : value}
+        onChange={onChange}
+        disabled={disabled}
+        single={single}
+      />
+    );
+  }
   const names = modelNames(models.available);
   const name = (id: string) => names.get(id) ?? id;
 
@@ -78,11 +93,13 @@ function ModelSlider({
   value,
   onChange,
   disabled,
+  single = false,
 }: {
   models: TaskModels;
   value: ModelChoice;
   onChange: (choice: ModelChoice) => void;
   disabled?: boolean | undefined;
+  single?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [listing, setListing] = useState(false);
@@ -115,6 +132,7 @@ function ModelSlider({
           variant="ghost"
           size="sm"
           aria-label="Task model"
+          aria-description={`${name(value.model)}, ${effort} thinking`}
           title={value.model}
           disabled={disabled}
           className={trigger}
@@ -136,10 +154,14 @@ function ModelSlider({
             slider.focus();
           }
         }}
-        className="w-72 max-w-[calc(100vw-1.25rem)] gap-2 p-2.5 shadow-lg"
+        className="max-h-(--radix-popover-content-available-height) w-72 max-w-[calc(100vw-1.25rem)] gap-2 overflow-y-auto p-2.5 shadow-lg"
       >
-        {listing ? (
-          <div role="listbox" aria-label="Select model" className="flex flex-col">
+        {listing && (
+          <div
+            role="listbox"
+            aria-label="Select model"
+            className="flex max-h-56 flex-col overflow-y-auto"
+          >
             <p className="px-2 py-1.5 text-sm text-muted-foreground">Select model</p>
             <ListOption
               selected={!value.pinned}
@@ -163,53 +185,60 @@ function ModelSlider({
               />
             ))}
           </div>
-        ) : (
+        )}
+        {!listing && (
           <>
-            <div className="relative flex min-h-11 items-center">
-              <button
-                type="button"
-                aria-label="Choose a model"
-                onClick={() => setListing(true)}
-                className={cn(
-                  "flex min-w-0 flex-1 flex-col items-center px-2 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-info/40",
-                  // Leave room for the reset button while keeping the text centred.
-                  !value.pinned && "mx-8",
-                )}
-              >
-                {value.pinned ? (
-                  <span className="flex max-w-full items-center gap-1 text-sm">
-                    <span className="truncate font-medium">{name(value.model)}</span>
-                    <span className="shrink-0 text-muted-foreground">{effort}</span>
-                    <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  </span>
-                ) : (
-                  <>
-                    <span className="text-base font-semibold text-info">{effort}</span>
-                    <span className="flex max-w-full items-center gap-0.5 text-xs text-muted-foreground">
-                      <span className="truncate">{name(value.model)}</span>
-                      <ChevronRightIcon className="size-3.5 shrink-0" />
-                    </span>
-                  </>
-                )}
-              </button>
-              {!value.pinned && !atDefault && (
-                <Button
+            {single ? (
+              <div className="flex justify-between border-t px-2 pt-2 text-sm first:border-0 first:pt-0">
+                Thinking <span className="text-muted-foreground">{effort}</span>
+              </div>
+            ) : (
+              <div className="relative flex min-h-11 items-center">
+                <button
                   type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Reset to default"
-                  title="Reset to default"
-                  className="absolute right-0 text-muted-foreground"
-                  onClick={() => {
-                    onChange(fallback);
-                    // The button goes away at the default, so keep focus in the popover.
-                    content.current?.querySelector<HTMLElement>("[role=slider]")?.focus();
-                  }}
+                  aria-label="Choose a model"
+                  onClick={() => setListing(true)}
+                  className={cn(
+                    "flex min-w-0 flex-1 flex-col items-center px-2 py-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-info/40",
+                    // Leave room for the reset button while keeping the text centred.
+                    !value.pinned && "mx-8",
+                  )}
                 >
-                  <RotateCcwIcon />
-                </Button>
-              )}
-            </div>
+                  {value.pinned ? (
+                    <span className="flex max-w-full items-center gap-1 text-sm">
+                      <span className="truncate font-medium">{name(value.model)}</span>
+                      <span className="shrink-0 text-muted-foreground">{effort}</span>
+                      <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-base font-semibold text-info">{effort}</span>
+                      <span className="flex max-w-full items-center gap-0.5 text-xs text-muted-foreground">
+                        <span className="truncate">{name(value.model)}</span>
+                        <ChevronRightIcon className="size-3.5 shrink-0" />
+                      </span>
+                    </>
+                  )}
+                </button>
+                {!value.pinned && !atDefault && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Reset to default"
+                    title="Reset to default"
+                    className="absolute right-0 text-muted-foreground"
+                    onClick={() => {
+                      onChange(fallback);
+                      // The button goes away at the default, so keep focus in the popover.
+                      content.current?.querySelector<HTMLElement>("[role=slider]")?.focus();
+                    }}
+                  >
+                    <RotateCcwIcon />
+                  </Button>
+                )}
+              </div>
+            )}
             <div className="pb-0.5">
               <Slider
                 label={value.pinned ? "Thinking" : "Model and thinking"}

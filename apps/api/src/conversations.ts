@@ -99,7 +99,7 @@ export async function startConversations(
       const updates = allUpdates.filter(
         (m) => !context.checkpoint || m.seq <= context.checkpoint.through,
       );
-      const through = updates.at(-1)?.seq ?? lastMessageSeq;
+      let through = updates.at(-1)?.seq ?? lastMessageSeq;
       let answer;
       try {
         const prompt = [
@@ -176,6 +176,13 @@ export async function startConversations(
         }
         const response = await runConversation({
           reviewEvidence: await evidence(),
+          async takeSteering() {
+            const messages = await store.listMessages(task.id, through);
+            const last = messages.at(-1);
+            if (!last) return;
+            through = last.seq;
+            return messages.map((m) => m.text).join("\n\n");
+          },
           intent: state.intent,
           implementationPlan: state.implementationPlan,
           approvedPlanId: state.approvedPlanId,

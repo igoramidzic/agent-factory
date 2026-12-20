@@ -795,3 +795,19 @@ it("requires qualified secondary citations and never preloads them into the prim
   expect(next.citations).toEqual([]);
   expect(JSON.stringify(followup.requests)).not.toMatch(/primary data|also secondary/);
 });
+
+it("takes steering between repository tool calls and saves it with the response", async () => {
+  const { input } = fixture();
+  const model = new ScriptedModel((_, run) =>
+    run === 1 ? [[{ tool: "resolve_revision", input: {} }]] : [[{ text: "Done" }]],
+  );
+  const takeSteering = vi.fn(async () => "Focus on sign-in");
+  const answer = await runConversation({
+    ...input,
+    takeSteering,
+    model: model.languageModel("chat"),
+  });
+  expect(takeSteering).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(model.requests[1]?.messages)).toContain("Focus on sign-in");
+  expect(answer.messages).toContainEqual({ role: "user", content: "Focus on sign-in" });
+});

@@ -16,6 +16,12 @@ Use the same text box for questions, planning and requests for changes. General 
 
 Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
 
+## Changing models
+
+Select the model beside **Send** to choose another model for this chat. A preview appears above the composer. Choose the original model again to undo the switch before sending. Once you send, a line above the message records the switch. Hover over the information icon, focus it or tap it to learn how switching can affect earlier context.
+
+Use **Default** to slide through recommended combinations of model and thinking effort. Choose a specific model to adjust only its **Thinking** level. Select **Default** again to return to the recommended set. If a reply is in progress when you change either setting, Enter queues your message for the next turn. The current reply continues with its original settings. Queued messages share one turn and use the last settings selected in the queue. Removing a queued message or sending it as steering also removes its settings from the queue.
+
 ## Attaching context
 
 The web composer accepts text only. API clients can still send a validated source range, excerpt or reviewed screenshot on compatible models. The service clears the attachment after the turn ends. An answer may discuss supplied information. Review it before sharing.

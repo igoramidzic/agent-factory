@@ -52,6 +52,9 @@ export function TaskSplit({
   // It stays until it has slid out.
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
+  // Open from the start, it is simply there. It slides in only when it is opened later.
+  const [arrived, setArrived] = useState(open);
+  if (!open && arrived) setArrived(false);
   useEffect(() => {
     if (open) return;
     const timer = setTimeout(() => setMounted(false), SLIDE_MS);
@@ -129,8 +132,9 @@ export function TaskSplit({
           className={cn(
             "absolute z-11 overflow-hidden bg-background motion-reduce:transition-none",
             docked
-              ? "inset-y-0 right-0 flex justify-end border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0 starting:w-0"
-              : "inset-0 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
+              ? "inset-y-0 right-0 flex justify-end border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0"
+              : "inset-0 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0",
+            !arrived && (docked ? "starting:w-0" : "starting:translate-x-6 starting:opacity-0"),
             // It grows from its place to the whole window and back.
             docked && (full ? "w-full border-l-transparent" : "w-(--panel-width)"),
             dragging && "transition-none",

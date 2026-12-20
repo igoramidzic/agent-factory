@@ -205,6 +205,11 @@ it.skipIf(!hasTestDatabase)(
       await wait(id);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Help me think");
       const events = await listAllEvents(owner, id);
+      const seq = events.findLast((e) => e.type === "task.completed")!.seq;
+      expect(await owner.taskSource(id, seq, 0)).toEqual({ lines: ["export const app = 1;"] });
+      expect(await owner.taskSource(id, seq, 1)).toEqual({ lines: ["export const lib = 2;"] });
+      await expect(admin.taskSource(id, seq, 0)).rejects.toMatchObject({ status: 404 });
+      await expect(owner.taskSource(id, seq, 2)).rejects.toMatchObject({ status: 404 });
       expect(events.findLast((e) => e.type === "task.completed")?.payload.citations).toMatchObject([
         { path: "index.ts", sha: primary.head },
         { path: "index.ts", repository: "DEV/lib", sha: lib.head },
@@ -213,6 +218,7 @@ it.skipIf(!hasTestDatabase)(
         (await owner.setChatRepositories(id, { version: 1, repositories: [ref] })).chat
           ?.repositories,
       ).toMatchObject([ref]);
+      await expect(owner.taskSource(id, seq, 1)).rejects.toMatchObject({ status: 404 });
       await expect(
         owner.sendMessage(id, { ...follow, requestId: newId(), scopeVersion: 1 }),
       ).rejects.toMatchObject({ status: 409 });

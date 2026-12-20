@@ -222,7 +222,7 @@ it("creates an issue, edits it and submits a command with a repository preview a
   await user.type(screen.getByLabelText("Add a comment"), "@cod");
   await user.click(button("@Codi-Integration"));
   await user.click(button("Repository: org/ledger"));
-  await user.click(await screen.findByRole("option", { name: "org/ledger" }));
+  await user.click(await screen.findByRole("option", { name: "ledger" }));
   await screen.findByText(/real Codi Box as Pat in PAY\/ledger/);
   changeJira.mockRejectedValueOnce(new Error("Retry delivery"));
   await user.click(button("Send command"));
@@ -333,7 +333,7 @@ it("searches GitLab with no saved repositories and sends the selected path only 
   await user.click(button("Codi-Integration"));
   await user.click(button("Choose repository"));
   await user.type(await screen.findByLabelText("Search repositories"), "portal");
-  await user.click(await screen.findByRole("option", { name: "group/sub/portal" }));
+  await user.click(await screen.findByRole("option", { name: "portal" }));
   expect(changeJira).not.toHaveBeenCalled();
   await screen.findByText(/real Codi Box as Pat in group\/sub\/portal/);
   await user.click(button("Send command"));

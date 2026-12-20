@@ -24,6 +24,7 @@ export interface ComposerConfig {
   onChange: (value: string) => void;
   /** Called on Enter or the form's submit button. Check whether sending is allowed first. */
   onSend: () => void;
+  onQueue?: (() => void) | undefined;
   disabled?: boolean;
   readOnly?: boolean;
   describedBy?: string | undefined;
@@ -71,7 +72,10 @@ function Setup({ children }: { children: ReactNode }) {
   }, [open]);
   return (
     <div ref={outer} inert={!open} className={cn("overflow-hidden", !open && "h-0")}>
-      <div ref={inner} className={cn("mx-3", !open && "translate-y-full")}>
+      <div
+        ref={inner}
+        className={cn("mx-3 border border-b-0 border-input text-xs", !open && "translate-y-full")}
+      >
         {shown}
       </div>
     </div>
@@ -86,6 +90,7 @@ export function ComposerForm({
   value,
   onChange,
   onSend,
+  onQueue,
   disabled = false,
   readOnly = false,
   describedBy,
@@ -124,6 +129,7 @@ export function ComposerForm({
           }}
           aria-label={label}
           aria-describedby={describedBy}
+          aria-keyshortcuts={onQueue ? "Meta+Enter Control+Enter" : undefined}
           rows={2}
           maxLength={20000}
           placeholder={placeholder}
@@ -135,7 +141,9 @@ export function ComposerForm({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            if (!event.repeat && value.trim()) event.currentTarget.form?.requestSubmit();
+            if (event.repeat || !value.trim() || readOnly) return;
+            if ((event.metaKey || event.ctrlKey) && onQueue) onQueue();
+            else event.currentTarget.form?.requestSubmit();
           }}
         />
         <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">{footer}</div>

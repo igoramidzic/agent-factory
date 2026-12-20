@@ -1377,7 +1377,12 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
       expect(await store.writeConversation(chat.id, worker, delta)).toBe(false);
       expect(await store.writeConversation(chat.id, fresh, { kind: "shutdown" })).toBe(true);
       expect((await store.claimConversation(worker, 60000, 1))?.id).toBe(chat.id);
+      await store.postMessage(chat.id, "later", "later-key", undefined, undefined, true);
       await store.postMessage(chat.id, "one more thing", "key");
+      await store.postMessage(chat.id, "also later", "second-key", undefined, undefined, true);
+      expect(await store.listMessages(chat.id, 0)).toMatchObject([
+        { text: "one more thing", steer: true },
+      ]);
       await store.writeConversation(chat.id, worker, {
         kind: "complete",
         through: 0,
@@ -1389,6 +1394,10 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
         status: "queued",
         state: { turn: 2, baseSha: null, baseBranch: null },
       });
+      expect(await store.listMessages(chat.id, 0)).toMatchObject([
+        { text: "one more thing", steer: true },
+        { text: "later\n\nalso later", steer: false },
+      ]);
       expect((await store.claimConversation(fresh, 60000, 1))?.id).toBe(chat.id);
       await store.requestCancel(chat.id);
       expect(await store.writeConversation(chat.id, fresh, delta)).toBe(false);

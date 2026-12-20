@@ -120,3 +120,14 @@ export function shortRepoPath(path: string, home: string | null): string {
     ? path.slice(home.length + 1)
     : path;
 }
+
+/** A repository's own name: the last part of its path or clone URL, such as `kualia-oss`. */
+export function repoName(slug: string): string {
+  const name = slug
+    .trim()
+    .replace(/\.git\/?$/i, "")
+    .replace(/\/+$/, "")
+    .split(/[/:]/)
+    .pop();
+  return name || slug;
+}

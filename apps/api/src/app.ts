@@ -36,6 +36,10 @@ import {
   type CreateConversationRequest,
   type ChatSource,
   repositoryRevisionSchema,
+  conversationEventSchema,
+  readCitedFile,
+  citedFileQuerySchema,
+  type CitedFile,
   TERMINAL_STATUSES,
   publicationActionSchema,
   draftActionSchema,
@@ -59,6 +63,7 @@ import {
   workspaceWindowSchema,
   archiveTaskRequestSchema,
   sendMessageRequestSchema,
+  queuedMessageActionSchema,
   automationChangeSchema,
   completeOnboardingSchema,
   startSuggestionRequestSchema,
@@ -134,6 +139,7 @@ export interface AppOptions {
   publicationProviders?: string[];
   submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
+  citedDraft?: PgStore["citedDraft"];
   storeDraft?: PgStore["taskDraft"];
   taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
@@ -469,6 +475,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(state && {
         chat: {
           intent: state.intent,
+          models: options.taskModels,
           ref: state.baseBranch ?? task.options.baseBranch,
           planId: state.implementationPlan?.id,
           scopeVersion: task.options.scopeVersion ?? 0,
@@ -1228,6 +1235,57 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/draft", async (request) =>
         draft(await ownTask(request), parse(draftActionSchema, request.body)),
       );
+      api.get("/tasks/:id/source", async (request, reply): Promise<CitedFile> => {
+        const task = await ownTask(request);
+        const { seq, index } = parse(citedFileQuerySchema, request.query);
+        const missing = new HttpError(404, "not_found", "This source is unavailable.");
+        if (
+          task.options.workflow !== "conversation" ||
+          !task.repoId ||
+          !options.privateRepositories
+        )
+          throw missing;
+        // Resolve only a saved citation. The caller cannot supply a file path or revision.
+        const [event] = await store.listEvents(task.id, seq - 1, 1);
+        if (!event || event.seq !== seq) throw missing;
+        const answer = conversationEventSchema.safeParse(toEventDto(event)).data;
+        if (answer?.type !== "task.completed") throw missing;
+        const citation = answer.payload.citations?.[index];
+        if (!citation) throw missing;
+        const context = task.options.contextRepos?.find(
+          (r) => r.tla + "/" + r.repo === citation.repository,
+        );
+        if (citation.repository && (!context || citation.draftRevision)) throw missing;
+        const signal = AbortSignal.timeout(15000);
+        try {
+          const access = options.privateRepositories(
+            {
+              requesterId: task.requesterId,
+              repoId: context?.id ?? task.repoId,
+              tlaId: context?.tlaId ?? task.tlaId,
+              options: { workflow: "conversation" },
+              state: {
+                ...parseState(task.state),
+                baseSha: citation.sha,
+                ...(context && {
+                  baseBranch: context.revision.ref,
+                  pinnedSlug: context.slug,
+                  pinnedProvider: context.revision.provider,
+                }),
+              },
+            },
+            signal,
+          );
+          const draft = citation.draftRevision
+            ? await options.citedDraft?.(task.id, citation.draftRevision)
+            : undefined;
+          reply.header("Cache-Control", "private, no-store");
+          return await readCitedFile(access, citation, signal, draft);
+        } catch {
+          throw missing;
+        }
+      });
+
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
         const task = await visibleTask(request);
         if (task.options.workflow === "conversation" && options.storeDraft) return draft(task);
@@ -1338,7 +1396,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
       // A message to the task. Once it has stopped, the message starts its next turn,
       // with everything it already knows. While it works, the message steers the
-      // turn in progress: the author reads it at its next step.
+      // turn in progress unless explicitly queued for the next turn.
       api.post("/tasks/:id/messages", async (request) => {
         const task = await ownTask(request);
         const body = parse(sendMessageRequestSchema, request.body);
@@ -1358,12 +1416,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         if (body.turn) {
           if (task.options.workflow !== "conversation" || !body.requestId)
             throw new HttpError(400, "invalid_request", "Choose a chat and include a request ID.");
+          if (body.turn.model && !options.taskModels?.available.includes(body.turn.model))
+            throw new HttpError(400, "invalid_request", "Choose an available chat model.");
           const repo = task.repoId
             ? (await store.listReposForUser(task.requesterId)).find((r) => r.id === task.repoId)
             : null;
           if (repo === undefined)
             throw new HttpError(403, "forbidden", "Repository access is unavailable.");
-          checkTurn(body.turn, task.options.model, repo);
+          checkTurn(body.turn, body.turn.model ?? task.options.model, repo);
         }
         const posted = await store.postMessage(
           task.id,
@@ -1371,9 +1431,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           body.requestId,
           body.turn,
           body.scopeVersion,
+          body.queue,
         );
         // A chat that is worked on again belongs back in the lists.
         return detail(task.archivedAt ? await store.setArchived(task.id, false) : posted, request);
+      });
+
+      api.post("/tasks/:id/messages/queue", async (request) => {
+        const task = await ownTask(request);
+        const input = parse(queuedMessageActionSchema, request.body);
+        if (task.options.workflow === "conversation" && !options.conversationsEnabled)
+          throw new HttpError(409, "conflict", "Conversations are disabled.");
+        return detail(await store.actOnQueuedMessage(task.id, input), request);
       });
 
       api.post("/tasks/:id/workspace/extend", async (request) => {

@@ -1,4 +1,4 @@
-import type { CatalogResponse } from "@af/core/api-contract";
+import type { CatalogResponse, MessageTurn } from "@af/core/api-contract";
 import { EFFORTS, type Effort } from "@af/core/domain";
 
 export type TaskModels = NonNullable<CatalogResponse["taskModels"]>;
@@ -95,6 +95,36 @@ export function ladder(models: TaskModels): Stop[] {
 
 export function defaultChoice(models: TaskModels): ModelChoice {
   return { model: models.default, effort: models.effort ?? "medium", pinned: false };
+}
+
+type Selection = Pick<MessageTurn, "model" | "effort">;
+
+/** Queued messages share a turn. A draft can still override its last explicit settings. */
+export function chatChoice(
+  models: TaskModels,
+  task: Selection,
+  queued: readonly Selection[],
+  draft: Selection & { pinned?: boolean },
+) {
+  const model = task.model ?? models.default;
+  const effort = task.effort ?? models.effort ?? "medium";
+  const queuedModel = queued.findLast((m) => m.model)?.model ?? model;
+  const queuedEffort = queued.findLast((m) => m.effort)?.effort ?? effort;
+  const selected = { model: draft.model ?? queuedModel, effort: draft.effort ?? queuedEffort };
+  // Keep exact saved settings when a pair falls between recommended stops.
+  const choice = {
+    ...selected,
+    pinned: !!draft.pinned || !ladder(models).some((stop) => same(stop, selected)),
+  };
+  const changeModel = choice.model !== model || choice.model !== queuedModel;
+  const changeEffort = choice.effort !== effort || choice.effort !== queuedEffort;
+  // An existing chat can keep a retired model, including when only effort changes.
+  const unavailable = changeModel && !models.available.includes(choice.model);
+  const changes =
+    changeModel || changeEffort
+      ? { ...(changeModel && { model: choice.model }), effort: choice.effort }
+      : undefined;
+  return { choice, changes, unavailable };
 }
 
 /**

@@ -105,7 +105,7 @@ export interface TaskOptions {
   /** Absent on legacy, box-backed work. Set only by the conversation endpoint. */
   workflow?: "conversation";
   reviewOnly?: { project: number; iid: number };
-  /** Pinned at creation for both roles and all subsequent turns. */
+  /** Pinned at creation for both roles. A chat follow-up can select another model. */
   model?: string;
   /** Thinking effort for both roles. Absent means the deployment default. */
   effort?: Effort;
@@ -332,6 +332,8 @@ export const EVENT_TYPES = [
   "input.answered",
   /** A follow-up message from the requester; starts a new turn of the conversation. */
   "user.message",
+  "message.queued",
+  "message.removed",
   "step.started",
   "step.finished",
   "agent.message",

@@ -1,5 +1,6 @@
 import {
   FileDiffIcon,
+  FileTextIcon,
   Maximize2Icon,
   Minimize2Icon,
   PanelRightIcon,
@@ -29,6 +30,7 @@ export type PanelTab = (typeof PANEL_TOOLS)[number]["id"];
  */
 export function SidePanel({
   tab,
+  sourceLabel,
   onTab,
   full,
   onFull,
@@ -37,6 +39,7 @@ export function SidePanel({
 }: {
   /** The open tab. Without one, the panel lists what it can show. */
   tab: PanelTab | null;
+  sourceLabel?: string;
   onTab: (tab: PanelTab | null) => void;
   full: boolean;
   onFull: (full: boolean) => void;
@@ -59,7 +62,9 @@ export function SidePanel({
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
   }, []);
-  const open = PANEL_TOOLS.filter((tool) => tool.id === tab);
+  const open = sourceLabel
+    ? [{ id: "source", label: sourceLabel, icon: FileTextIcon }]
+    : PANEL_TOOLS.filter((tool) => tool.id === tab);
   return (
     <section
       ref={panel}
@@ -78,7 +83,9 @@ export function SidePanel({
                 className="flex h-full min-w-0 cursor-default items-center gap-2 pr-2 pl-2.5 font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
                 <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                <span className="truncate">{label}</span>
+                <span title={label} className="truncate">
+                  {label}
+                </span>
               </button>
               <Button
                 type="button"
@@ -144,7 +151,7 @@ export function SidePanel({
         </div>
       </header>
       <div className="min-h-0 flex-1">
-        {tab ? (
+        {tab || sourceLabel ? (
           children
         ) : (
           <div className="flex h-full items-center justify-center overflow-y-auto p-6">

@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
+import { draftKey } from "../src/lib/drafts";
 
 const plan: ImplementationPlan = {
   version: 2,
@@ -21,7 +22,7 @@ const plan: ImplementationPlan = {
 };
 const chat = { intent: "plan", ref: "topic", execute: true, edit: true, images: true } as const;
 
-function setup(overrides: Partial<TaskDetailDto> = {}) {
+function setup(overrides: Partial<TaskDetailDto> = {}, queued: string[] = [], switched = false) {
   vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
     turns: 3,
@@ -30,10 +31,12 @@ function setup(overrides: Partial<TaskDetailDto> = {}) {
     chat,
     ...overrides,
   });
-  const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>(async () => ({
+  const sendMessage = vi.fn<AgentFactoryClient["sendMessage"]>(async (_, { turn, queue }) => ({
     ...task,
+    ...(!queue && turn?.model && { model: turn.model, effort: turn.effort }),
     status: "queued",
   }));
+  const actOnQueuedMessage = vi.fn(async () => task);
   const cancel = vi.fn<AgentFactoryClient["cancel"]>(async () => ({
     ...task,
     status: "cancelled",
@@ -44,11 +47,27 @@ function setup(overrides: Partial<TaskDetailDto> = {}) {
     client: {
       getTask: async () => task,
       sendMessage,
+      actOnQueuedMessage,
       cancel,
       listEvents: async () => ({
         events:
           task.status === "completed"
             ? [
+                ...(switched
+                  ? [
+                      {
+                        type: "user.message" as const,
+                        seq: 1,
+                        taskId: task.id,
+                        createdAt: task.createdAt,
+                        payload: {
+                          text: "Thanks",
+                          previousModel: "gpt-6.3-astra",
+                          model: task.model,
+                        },
+                      },
+                    ]
+                  : []),
                 {
                   type: "task.completed",
                   seq: 2,
@@ -57,17 +76,140 @@ function setup(overrides: Partial<TaskDetailDto> = {}) {
                   payload: { summary: "Add retry.", turn: plan.turn, implementationPlan: plan },
                 },
               ]
-            : [],
+            : queued.map((text, index) => ({
+                type: "message.queued" as const,
+                seq: index + 1,
+                taskId: task.id,
+                createdAt: task.createdAt,
+                payload: { text },
+              })),
       }),
       async *streamEvents() {
         yield* [];
       },
     },
   });
-  return { sendMessage, cancel, user: userEvent.setup(), task };
+  return { sendMessage, actOnQueuedMessage, cancel, user: userEvent.setup(), task };
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const input = () => screen.getByRole("textbox", { name: "Message the agents" });
+
+const models = { available: ["gpt-6.3-astra", "gpt-6.2-sol"], default: "gpt-6.2-sol" };
+const withModels = {
+  chat: { ...chat, models },
+  model: models.available[0],
+  effort: "high",
+} as const;
+const info = "About switching models";
+
+it("previews only a real model change, lets the user undo it, and sends the final choice", async () => {
+  const { user, sendMessage, task } = setup(withModels);
+  const picker = await screen.findByRole("button", { name: "Task model" });
+  expect(picker.textContent).toBe("GPT-6.3 AstraHigh");
+  expect(screen.queryByLabelText(info)).toBeNull();
+  await user.type(input(), "Thanks");
+  const pick = async (name: string) => {
+    await user.click(picker);
+    await user.click(button("Choose a model"));
+    await user.click(await screen.findByRole("option", { name }));
+    await user.keyboard("{Escape}");
+  };
+  await pick("GPT-6.2 Sol");
+  await screen.findByText("Switching from GPT-6.3 Astra to GPT-6.2 Sol on the next turn.");
+  await user.click(button(info));
+  expect((await screen.findByRole("tooltip")).textContent).toContain("response quality");
+  await user.keyboard("{Escape}");
+  await pick("GPT-6.3 Astra");
+  expect(screen.queryByLabelText(info)).toBeNull();
+  expect(sendMessage).not.toHaveBeenCalled();
+  await pick("GPT-6.2 Sol");
+  sendMessage.mockRejectedValueOnce(new Error("Offline"));
+  await user.click(button("Send"));
+  await screen.findByText("Offline");
+  expect(input()).toHaveProperty("value", "Thanks");
+  expect(picker.textContent).toBe("GPT-6.2 SolHigh");
+  await user.click(button("Send"));
+  await waitFor(() => expect(input()).toHaveProperty("value", ""));
+  expect(sendMessage.mock.calls[1]).toEqual(sendMessage.mock.calls[0]);
+  expect(sendMessage).toHaveBeenCalledWith(task.id, {
+    text: "Thanks",
+    turn: { intent: "edit", model: "gpt-6.2-sol", effort: "high" },
+    requestId: expect.any(String) as string,
+  });
+  expect(picker.textContent).toBe("GPT-6.2 SolHigh");
+  expect(screen.queryByLabelText(info)).toBeNull();
+  await user.click(picker);
+  await screen.findByRole("slider", { name: "Thinking" });
+});
+
+it("shows the saved switch above the message and explains it on keyboard focus", async () => {
+  const { user } = setup({ ...withModels, model: models.default }, [], true);
+  const notice = await screen.findByText("Model changed from GPT-6.3 Astra to GPT-6.2 Sol.");
+  expect(notice.closest("li")?.textContent).toContain("Thanks");
+  button(info).focus();
+  expect((await screen.findByRole("tooltip")).textContent).toContain("summarized");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+});
+
+it("keeps thinking independent even with one model and applies it to a plan approval", async () => {
+  const { user, sendMessage } = setup({
+    ...withModels,
+    chat: { ...chat, models: { available: ["only"], default: "only" } },
+    model: "only",
+  });
+  await user.click(await screen.findByRole("button", { name: "Task model" }));
+  await screen.findByRole("slider", { name: "Thinking" });
+  await user.keyboard("{Home}{Escape}");
+  expect(button("Task model").textContent).toBe("OnlyLight");
+  expect(screen.queryByLabelText(info)).toBeNull();
+  await user.click(button("Implement this plan"));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({
+    intent: "edit",
+    approvedPlanId: plan.id,
+    effort: "low",
+  });
+});
+
+it("queues changed settings instead of steering a reply already in progress", async () => {
+  const { user, sendMessage } = setup({ ...withModels, status: "running" });
+  await user.click(await screen.findByRole("button", { name: "Task model" }));
+  await user.click(button("Choose a model"));
+  await user.click(await screen.findByRole("option", { name: "GPT-6.2 Sol" }));
+  await user.keyboard("{Escape}");
+  expect(button("Stop task")).toBeTruthy();
+  await user.type(input(), "Next");
+  expect(button("Queue")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
+    queue: true,
+    text: "Next",
+    turn: { intent: "plan", model: "gpt-6.2-sol", effort: "high" },
+  });
+});
+
+it("keeps a draft with an unavailable model until its author chooses a replacement", async () => {
+  localStorage.setItem(
+    draftKey("", "me", "task-id"),
+    JSON.stringify({ text: "Finish the draft", model: "removed", effort: "low" }),
+  );
+  const { user, sendMessage } = setup(withModels);
+  await screen.findByText(/This model is unavailable/);
+  expect(button("Send")).toHaveProperty("disabled", true);
+  await user.click(button("Task model"));
+  await user.click(button("Choose a model"));
+  await user.click(await screen.findByRole("option", { name: "GPT-6.2 Sol" }));
+  await user.keyboard("{Escape}");
+  await user.click(button("Send"));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
+    text: "Finish the draft",
+    turn: { model: "gpt-6.2-sol", effort: "low" },
+  });
+});
 
 it("offers approval only for the latest completed plan and posts its exact id once", async () => {
   const { sendMessage, user, task } = setup();
@@ -111,4 +253,84 @@ it("keeps steering in the active mode, stops and resumes without an approval", a
   await user.click(await screen.findByRole("button", { name: "Resume task" }));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
   expect(sendMessage.mock.calls[1]?.[1]?.turn).toEqual({ intent: "edit" });
+});
+
+it("queues with Command Enter and keeps regular sends for steering", async () => {
+  const { user, sendMessage } = setup({ status: "running" });
+  await screen.findByRole("button", { name: "Queue" });
+  await user.type(input(), "One{Meta>}{Enter}{/Meta}");
+  await waitFor(() => expect(input()).toHaveProperty("value", ""));
+  expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
+    text: "One",
+    queue: true,
+    turn: { intent: "plan" },
+  });
+  await user.type(input(), "Two");
+  await user.click(button("Queue"));
+  await waitFor(() => expect(input()).toHaveProperty("value", ""));
+  expect(sendMessage.mock.calls[1]?.[1]).toMatchObject({ text: "Two", queue: true });
+  await user.type(input(), "Now{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(3));
+  expect(sendMessage.mock.calls[2]?.[1]).not.toHaveProperty("queue");
+});
+
+it("keeps the draft and retry key if queueing fails", async () => {
+  const { user, sendMessage } = setup({ status: "running" });
+  sendMessage.mockRejectedValueOnce(new Error("Offline"));
+  await screen.findByRole("button", { name: "Queue" });
+  await user.type(input(), "Save this{Meta>}{Enter}{/Meta}");
+  await screen.findByText("Offline");
+  expect(input()).toHaveProperty("value", "Save this");
+  await user.click(button("Queue"));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+  expect(sendMessage.mock.calls[1]).toEqual(sendMessage.mock.calls[0]);
+});
+
+it("steers or removes individual queued messages without sending the draft", async () => {
+  const { user, task, actOnQueuedMessage, sendMessage } = setup({ status: "running" }, [
+    "Later",
+    "Soon",
+  ]);
+  await screen.findByRole("list", { name: "Queued messages" });
+  await user.type(input(), "Keep my draft");
+  expect(button("Steer with Soon")).toHaveProperty("disabled", false);
+  await user.click(button("Steer with Soon"));
+  await waitFor(() =>
+    expect(actOnQueuedMessage).toHaveBeenCalledWith(task.id, { seq: 2, action: "steer" }),
+  );
+  await user.click(button("Remove from queue: Later"));
+  await waitFor(() =>
+    expect(actOnQueuedMessage).toHaveBeenCalledWith(task.id, { seq: 1, action: "remove" }),
+  );
+  expect(input()).toHaveProperty("value", "Keep my draft");
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("keeps the recommended slider in chat and lets a pinned model return to Default", async () => {
+  const { user, sendMessage } = setup({
+    chat: { ...chat, models: { available: ["a", "b", "c"], default: "b" } },
+    model: "b",
+    effort: "medium",
+  });
+  await user.click(await screen.findByRole("button", { name: "Task model" }));
+  const slider = screen.getByRole("slider", { name: "Model and thinking" });
+  expect(slider.getAttribute("aria-valuetext")).toBe("B, Medium");
+  await user.keyboard("{End}");
+  expect(screen.getByLabelText(info)).toBeTruthy();
+  await user.click(button("Reset to default"));
+  expect(screen.queryByLabelText(info)).toBeNull();
+  await user.click(button("Choose a model"));
+  await user.click(screen.getByRole("option", { name: "B" }));
+  expect(screen.getByRole("slider", { name: "Thinking" })).toBeTruthy();
+  await user.click(button("Choose a model"));
+  await user.click(screen.getByRole("option", { name: /Default/ }));
+  const recommended = screen.getByRole("slider", { name: "Model and thinking" });
+  recommended.focus();
+  await user.keyboard("{End}{Escape}");
+  await user.type(input(), "Next{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  expect(sendMessage.mock.calls[0]?.[1].turn).toMatchObject({ model: "c", effort: "high" });
+  await waitFor(() => expect(input()).toHaveProperty("value", ""));
+  await user.click(button("Task model"));
+  await screen.findByRole("slider", { name: "Model and thinking" });
 });

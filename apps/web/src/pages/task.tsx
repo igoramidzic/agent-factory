@@ -1,8 +1,12 @@
-import { implementationPlanSchema, type ChatTurn } from "@af/core/api-contract";
+import {
+  implementationPlanSchema,
+  type ChatTurn,
+  type QueuedMessageAction,
+} from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon, FileDiffIcon } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
@@ -13,12 +17,16 @@ import { Markdown } from "@/components/markdown";
 import { PendingInput, QuestionForm } from "@/components/pending-input";
 import { PANEL_TOOLS, SidePanel } from "@/components/side-panel";
 import { TaskContainers } from "@/components/task-containers";
+import { SourcePreview, type Source } from "@/components/source-preview";
 import { TaskSplit } from "@/components/task-split";
 import { TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { MessageQueue, QueueButton } from "@/components/message-queue";
+import { ModelChange } from "@/components/model-change";
+import { ModelPicker } from "@/components/model-picker";
 import { ComposerAction } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTab, useTaskChanges } from "@/hooks/use-changes";
@@ -31,6 +39,7 @@ import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage } from "@/lib/format";
+import { chatChoice } from "@/lib/models";
 import { markSeen } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
@@ -112,10 +121,15 @@ function TaskDetail({ id }: { id: string }) {
     }
     return history;
   }, [feed.events, pendingInput, unanswered, recovered]);
-  const { text: message, setText: setMessage, clear: clearMessage } = useDraft(id);
+  const draft = useDraft(id);
+  const { text: message, setText: setMessage, clear: clearMessage } = draft;
   const docked = useComposerDocked();
   const chat = task.data?.chat;
   const live = task.data ? isActive(task.data) : false;
+  const selection =
+    chat?.models && task.data
+      ? chatChoice(chat.models, task.data, feed.activity.queuedMessages, draft)
+      : undefined;
 
   useWorkspaceExtension(task.data);
   const cancel = useMutation({
@@ -137,20 +151,32 @@ function TaskDetail({ id }: { id: string }) {
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
+  const queuedAction = useMutation({
+    mutationFn: (input: QueuedMessageAction) => client.actOnQueuedMessage(id, input),
+    onError: (error) => toast.error(errorMessage(error)),
+    onSuccess: (_, input) => {
+      if (input.action === "steer") jumpToLatest();
+    },
+  });
   const send = useMutation({
-    mutationFn: (input: string | { text: string; turn: ChatTurn }) => {
+    mutationFn: (input: string | { text: string; turn?: ChatTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;
-      if (!conversation) return client.sendMessage(id, { text });
+      const queue = typeof input !== "string" && input.queue;
+      if (!conversation && !queue) return client.sendMessage(id, { text });
       // Steering keeps the active turn's permissions. The service checks the
       // request before any edits on an execution-enabled follow-up.
       const intent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
-      const turn: ChatTurn | undefined =
-        typeof input !== "string" ? input.turn : intent ? { intent } : undefined;
+      const mode =
+        (typeof input !== "string" ? input.turn : undefined) ?? (intent ? { intent } : undefined);
+      if (selection?.changes && !mode)
+        throw new Error("Wait for this reply to finish before sending with new settings.");
+      const turn = mode && { ...mode, ...selection?.changes };
       const scopeVersion = chat?.scopeVersion;
-      const key = JSON.stringify([text, turn, scopeVersion]);
+      const key = JSON.stringify([text, turn, scopeVersion, queue]);
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
       return client.sendMessage(id, {
         text,
+        ...(queue && { queue: true }),
         ...(turn && { turn }),
         ...(scopeVersion && { scopeVersion }),
         requestId: retry.current.requestId,
@@ -158,12 +184,16 @@ function TaskDetail({ id }: { id: string }) {
     },
     onMutate: () => task.data?.status,
     onError: async (error) => {
-      if (error instanceof ApiError && error.status === 409) await task.refetch();
+      if (
+        error instanceof ApiError &&
+        (error.status === 409 || (selection?.changes && error.status === 400))
+      )
+        await task.refetch();
     },
-    onSuccess: (task) => {
+    onSuccess: (task, input) => {
       retry.current = null;
       clearMessage();
-      jumpToLatest();
+      if (typeof input === "string" || !input.queue) jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
     },
   });
@@ -179,8 +209,10 @@ function TaskDetail({ id }: { id: string }) {
     id,
     PANEL_TOOLS.map((tool) => tool.id),
   );
-  const viewing = panel !== "closed" && tab === "changes";
+  const [source, setSource] = useState<Source>();
+  const viewing = !source && panel !== "closed" && tab === "changes";
   const openChanges = () => {
+    setSource(undefined);
     setTab("changes");
     setPanel(panel === "full" ? "full" : "open");
   };
@@ -225,6 +257,25 @@ function TaskDetail({ id }: { id: string }) {
   );
 
   const panelButton = useRef<HTMLButtonElement>(null);
+  const sidePanel = (content: ReactNode) => (
+    <SidePanel
+      tab={tab}
+      sourceLabel={source?.label}
+      onTab={(next) => {
+        setSource(undefined);
+        setTab(next);
+      }}
+      full={panel === "full"}
+      onFull={(full) => setPanel(full ? "full" : "open")}
+      onClose={() => {
+        setPanel("closed");
+        // Once the conversation can take the focus again.
+        requestAnimationFrame(() => panelButton.current?.focus({ preventScroll: true }));
+      }}
+    >
+      {content}
+    </SidePanel>
+  );
   // The conversation gets narrower and so longer. Keep its end in view if it was.
   const atLatest = useRef(true);
   useEffect(() => {
@@ -272,37 +323,46 @@ function TaskDetail({ id }: { id: string }) {
       </Page>
     );
   }
+  // While the chat arrives, its panel and the shared box already stand where they will be.
   if (!task.data)
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <Page className="max-w-3xl content-start">
-          <p role="status" className="text-xs text-muted-foreground">
-            Loading task…
-          </p>
-        </Page>
-        {/* The shared box stays on screen while the chat arrives. */}
-        {docked && (
-          <div className="mt-auto shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
-            <div className="mx-auto w-full max-w-3xl">
-              <Composer
-                name="Send a message"
-                label="Message the agents"
-                placeholder="Send a message…"
-                value={message}
-                onChange={setMessage}
-                // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
-                readOnly
-                onSend={() => undefined}
-                footer={
-                  <div className="ml-auto flex">
-                    <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
-                  </div>
-                }
-              />
+      <TaskSplit state={panel} panel={sidePanel(null)}>
+        <div className="flex h-full min-h-0 flex-col">
+          <Page className="max-w-3xl content-start">
+            <p role="status" className="text-xs text-muted-foreground">
+              Loading task…
+            </p>
+          </Page>
+          {/* The shared box stays on screen while the chat arrives. */}
+          {docked && (
+            <div className="mt-auto shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
+              <div className="mx-auto w-full max-w-3xl">
+                <Composer
+                  name="Send a message"
+                  label="Message the agents"
+                  placeholder="Send a message…"
+                  value={message}
+                  onChange={setMessage}
+                  // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
+                  readOnly
+                  onSend={() => undefined}
+                  footer={
+                    <div className="ml-auto flex">
+                      <ComposerAction
+                        text=""
+                        busy={false}
+                        disabled
+                        resume={false}
+                        canSend={false}
+                      />
+                    </div>
+                  }
+                />
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </TaskSplit>
     );
 
   const data = task.data;
@@ -318,7 +378,15 @@ function TaskDetail({ id }: { id: string }) {
   const cancelling = cancel.isPending || (live && data.cancelling === true);
   const cancelled = data.status === "cancelled";
   const text = message.trim();
-  const canSend = !cancelling && !waiting && !send.isPending && (!!text || cancelled);
+  const canSend =
+    !cancelling && !waiting && !send.isPending && !selection?.unavailable && (!!text || cancelled);
+  const queue =
+    live && !waiting && !cancelling && !locked
+      ? () => {
+          if (canSend && text) send.mutate({ text, queue: true });
+        }
+      : undefined;
+  const queueNext = queue && !!selection?.changes;
   const proposal =
     chat && data.status === "completed" && mine
       ? implementationPlanSchema.safeParse(
@@ -344,28 +412,29 @@ function TaskDetail({ id }: { id: string }) {
   return (
     <TaskSplit
       state={shown}
-      panel={
-        <SidePanel
-          tab={tab}
-          onTab={setTab}
-          full={shown === "full"}
-          onFull={(full) => setPanel(full ? "full" : "open")}
-          onClose={() => {
-            setPanel("closed");
-            // Once the conversation can take the focus again.
-            requestAnimationFrame(() => panelButton.current?.focus({ preventScroll: true }));
-          }}
-        >
+      panel={sidePanel(
+        source ? (
+          <SourcePreview
+            key={source.seq + "-" + source.index}
+            id={id}
+            source={source}
+            client={client}
+          />
+        ) : (
           <ChangesPanel
             changes={changes.error && conversation ? undefined : changes.data}
             busy={live || locked}
             error={changes.error ? errorMessage(changes.error) : undefined}
             target={target}
           />
-        </SidePanel>
-      }
+        ),
+      )}
     >
       <TaskView
+        onSource={(file) => {
+          setSource(file);
+          setPanel("open");
+        }}
         task={data}
         step={step}
         context={feed.activity.context}
@@ -445,7 +514,7 @@ function TaskDetail({ id }: { id: string }) {
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!!text || locked || send.isPending}
+                  disabled={!!text || locked || send.isPending || selection?.unavailable}
                   onClick={() =>
                     send.mutate({
                       text: "Implement plan " + plan.version + " in my draft.",
@@ -515,6 +584,16 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
       >
+        {pendingInput && mine && feed.activity.queuedMessages.length > 0 && (
+          <div className="mx-3 border border-input text-xs">
+            <MessageQueue
+              messages={feed.activity.queuedMessages}
+              onAction={queuedAction.mutate}
+              busy={queuedAction.isPending || cancelling}
+              waiting
+            />
+          </div>
+        )}
         {pendingInput && mine && (
           <PendingInput
             key={pendingInput.id}
@@ -526,6 +605,19 @@ function TaskDetail({ id }: { id: string }) {
         )}
         {mine && !pendingInput && (
           <>
+            {selection?.unavailable ? (
+              <p role="alert" className="mb-2 text-xs text-negative">
+                This model is unavailable. Choose another model to continue.
+              </p>
+            ) : (
+              selection &&
+              data.model &&
+              selection.choice.model !== data.model && (
+                <div role="status">
+                  <ModelChange from={data.model} to={selection.choice.model} pending />
+                </div>
+              )
+            )}
             {recovered ? (
               <QuestionForm
                 questions={recovered}
@@ -540,24 +632,57 @@ function TaskDetail({ id }: { id: string }) {
               <Composer
                 name="Send a message"
                 label="Message the agents"
-                placeholder={placeholder}
+                placeholder={queueNext ? "Queue a message for the next turn…" : placeholder}
                 value={message}
                 onChange={setMessage}
+                setup={
+                  feed.activity.queuedMessages.length > 0 && (
+                    <MessageQueue
+                      messages={feed.activity.queuedMessages}
+                      onAction={queuedAction.mutate}
+                      busy={queuedAction.isPending || cancelling || locked}
+                      waiting={waiting}
+                    />
+                  )
+                }
+                onQueue={queue}
                 readOnly={send.isPending}
                 disabled={waiting || cancelling || locked}
                 onSend={() => {
-                  if (canSend) send.mutate(text || "Continue where you left off.");
+                  if (queueNext) queue();
+                  else if (canSend) send.mutate(text || "Continue where you left off.");
                 }}
                 footer={
-                  <div className="ml-auto flex">
-                    <ComposerAction
-                      text={text}
-                      busy={send.isPending}
-                      disabled={waiting || cancelling || locked}
-                      resume={cancelled}
-                      canSend={canSend && !locked}
-                      onStop={live ? () => cancel.mutate() : undefined}
-                    />
+                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                    {chat?.models && selection && (
+                      <ModelPicker
+                        inChat
+                        models={chat.models}
+                        value={selection.choice}
+                        disabled={send.isPending}
+                        onChange={(choice) => {
+                          draft.setModel(choice);
+                          send.reset();
+                        }}
+                      />
+                    )}
+                    {queue && (
+                      <QueueButton
+                        onQueue={queue}
+                        disabled={!canSend}
+                        primary={!!queueNext && !!text}
+                      />
+                    )}
+                    {(!queueNext || !text) && (
+                      <ComposerAction
+                        text={text}
+                        busy={send.isPending}
+                        disabled={waiting || cancelling || locked}
+                        resume={cancelled}
+                        canSend={canSend && !locked}
+                        onStop={live ? () => cancel.mutate() : undefined}
+                      />
+                    )}
                   </div>
                 }
               />

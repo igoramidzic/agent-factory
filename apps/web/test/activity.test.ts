@@ -727,3 +727,40 @@ it("replays publication receipts by action, keeping distinct confirmations and t
     { kind: "publication", receipt: next },
   ]);
 });
+
+it("marks only model changes on delivered messages and keeps queued choices separate", () => {
+  const change = { previousModel: "first", model: "second", effort: "high", text: "Later" };
+  const queued = event("message.queued", change);
+  expect(summarize([queued]).queuedMessages[0]).toMatchObject({ model: "second", effort: "high" });
+  const items = buildTimeline([
+    queued,
+    event("user.message", { ...change, queuedCount: 1 }),
+    event("user.message", { ...change, previousModel: "second", effort: "low" }),
+    event("user.message", { text: "Keep going", effort: "medium" }),
+    event("user.message", { ...change, steer: true }),
+  ]);
+  expect(items).toHaveLength(4);
+  expect(items[0]).toMatchObject({ kind: "user", modelChange: { from: "first", to: "second" } });
+  for (const item of items.slice(1)) expect(item).not.toHaveProperty("modelChange");
+});
+
+it("replays the queue independently of steering until delivery or cancellation", () => {
+  const events = [
+    event("message.queued", { text: "One" }),
+    event("user.message", { text: "Now", steer: true }),
+    event("message.queued", { text: "Two" }),
+  ];
+  expect(summarize(events).queuedMessages.map((m) => m.text)).toEqual(["One", "Two"]);
+  expect(
+    summarize([
+      ...events,
+      event("message.removed", { queuedSeq: events[0]!.seq }),
+      event("user.message", { queuedSeq: events[2]!.seq, steer: true }),
+    ]).queuedMessages,
+  ).toEqual([]);
+  expect(
+    summarize([...events, event("user.message", { text: "One\n\nTwo", queuedCount: 2 })])
+      .queuedMessages,
+  ).toEqual([]);
+  expect(summarize([...events, event("task.cancelled")]).queuedMessages).toEqual([]);
+});

@@ -2,7 +2,12 @@
  * What a task's events say its agents are doing. Pure: events in, view state out.
  * Event payloads are not part of the API contract, so every field is read defensively.
  */
-import { decisionOption, directDecisionPrompt, type DecisionPrompt } from "@af/core/domain";
+import {
+  decisionOption,
+  directDecisionPrompt,
+  EFFORTS,
+  type DecisionPrompt,
+} from "@af/core/domain";
 import {
   agentContextSchema,
   conversationEventSchema,
@@ -16,6 +21,7 @@ import {
   type FileCitation,
   type AgentContext,
   type EventDto,
+  type MessageTurn,
   type TaskDto,
 } from "@af/core/api-contract";
 
@@ -264,6 +270,7 @@ export function stageTiming(
 // ---------------------------------------------------------------------------
 
 export interface Activity {
+  queuedMessages: ({ seq: number; text: string } & Pick<MessageTurn, "model" | "effort">)[];
   context?: AgentContext;
   /** The step in progress, as the pipeline names it: container, resolve, workspace, setup, implement, verify, review, publish. */
   step: string | undefined;
@@ -286,6 +293,7 @@ export interface Activity {
 
 export function emptyActivity(): Activity {
   return {
+    queuedMessages: [],
     step: undefined,
     stepStartedAt: undefined,
     agent: undefined,
@@ -306,6 +314,24 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
   const p = event.payload;
   const next: Activity = { ...previous, lastEventAt: event.createdAt };
   switch (event.type) {
+    case "message.queued":
+      if (typeof p.text === "string")
+        next.queuedMessages = [
+          ...previous.queuedMessages,
+          {
+            seq: event.seq,
+            text: p.text,
+            model: str(p, "model"),
+            effort: EFFORTS.find((effort) => effort === p.effort),
+          },
+        ];
+      break;
+    case "message.removed":
+    case "user.message":
+      if (p.queuedSeq)
+        next.queuedMessages = previous.queuedMessages.filter((m) => m.seq !== p.queuedSeq);
+      if (p.queuedCount) next.queuedMessages = [];
+      break;
     case "publication": {
       const data = publicationEventSchema.safeParse(p).data;
       if (data) next.step = "publication." + data.phase;
@@ -392,6 +418,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     case "task.completed":
     case "task.failed":
     case "task.cancelled":
+      if (event.type === "task.cancelled") next.queuedMessages = [];
       // Nobody is working any more.
       next.context = undefined;
       next.step = undefined;
@@ -453,7 +480,7 @@ export type TimelineItem =
             role: AgentRole | undefined;
             text: string;
             conversation?: boolean;
-            citations?: FileCitation[];
+            sources?: { seq: number; citations: FileCitation[] };
             submitted?: boolean;
             submission?: string;
             unanswered?: string;
@@ -467,7 +494,13 @@ export type TimelineItem =
           }
         | { kind: "checks"; checks: CheckResult[] }
         | { kind: "review"; review: ReviewRound }
-        | { kind: "user"; text: string; steer: boolean; automatic: boolean }
+        | {
+            kind: "user";
+            text: string;
+            steer: boolean;
+            automatic: boolean;
+            modelChange?: { from: string; to: string };
+          }
         | { kind: "question"; question: string }
         | {
             kind: "answer";
@@ -764,10 +797,13 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       }
       case "user.message": {
         const text = str(p, "text", "message");
+        const from = str(p, "previousModel");
+        const to = str(p, "model");
         if (text)
           items.push({
             ...base,
             kind: "user",
+            ...(from && to && from !== to && !p.steer && { modelChange: { from, to } }),
             text,
             steer: p["steer"] === true,
             automatic: p["source"] === "automatic",
@@ -858,7 +894,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           if (summary) answer.item.text = summary;
           const completed = conversationEventSchema.safeParse(event).data;
           if (completed?.type === "task.completed" && completed.payload.citations?.length)
-            answer.item.citations = completed.payload.citations;
+            answer.item.sources = { seq: event.seq, citations: completed.payload.citations };
           answer = undefined;
           break;
         }

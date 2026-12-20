@@ -595,9 +595,19 @@ export const taskSchema = z.object({
 });
 export type TaskDto = z.infer<typeof taskSchema>;
 
+const taskModelsSchema = z.object({
+  /** Listed from lightest to strongest. */
+  available: z.array(z.string()),
+  default: z.string(),
+  /** The deployment's thinking effort, used when a task names none. */
+  effort: z.enum(EFFORTS).optional(),
+});
+
 export const taskDetailSchema = taskSchema.extend({
   chat: z
     .object({
+      /** Present when this chat accepts model changes on follow-up turns. */
+      models: taskModelsSchema.optional(),
       intent: chatIntentSchema.optional(),
       planId: z.uuid().optional(),
       repositories: z.array(chatRepositorySchema.extend({ slug: z.string() })).optional(),
@@ -819,13 +829,27 @@ export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
 /** A follow-up message on a task that has stopped. Starts a new turn. */
 export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() });
 
+/** Only a new turn can change the model or thinking effort. */
+const messageTurnSchema = chatTurnSchema.safeExtend({
+  model: createTaskRequestSchema.shape.model,
+  effort: createTaskRequestSchema.shape.effort,
+});
+export type MessageTurn = z.infer<typeof messageTurnSchema>;
+
 export const sendMessageRequestSchema = z.object({
+  queue: z.boolean().optional(),
   scopeVersion: z.int().nonnegative().optional(),
-  turn: chatTurnSchema.optional(),
+  turn: messageTurnSchema.optional(),
   requestId: z.uuid().optional(),
   text: z.string().trim().min(1).max(20_000),
 });
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
+
+export const queuedMessageActionSchema = z.strictObject({
+  seq: z.int().positive(),
+  action: z.enum(["steer", "remove"]),
+});
+export type QueuedMessageAction = z.infer<typeof queuedMessageActionSchema>;
 
 export const eventsQuerySchema = z.object({
   after: z.coerce.number().int().min(0).default(0),
@@ -896,6 +920,13 @@ export const draftSchema = z.object({
 export type Draft = z.infer<typeof draftSchema>;
 
 /** What a task has changed so far, as last saved by its worker. */
+export const citedFileQuerySchema = z.strictObject({
+  seq: z.coerce.number().int().positive(),
+  index: z.coerce.number().int().nonnegative(),
+});
+export const citedFileSchema = z.object({ lines: z.array(z.string()) });
+export type CitedFile = z.infer<typeof citedFileSchema>;
+
 export const taskChangesSchema = z.object({
   /** The branch and commit the change is against. Null before work has started. */
   baseBranch: z.string().nullable(),
@@ -970,15 +1001,7 @@ export const catalogResponseSchema = z.object({
   publicationAvailable: z.boolean().optional(),
   editingAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),
-  taskModels: z
-    .object({
-      /** Listed from lightest to strongest. */
-      available: z.array(z.string()),
-      default: z.string(),
-      /** The deployment's thinking effort, used when a task names none. */
-      effort: z.enum(EFFORTS).optional(),
-    })
-    .optional(),
+  taskModels: taskModelsSchema.optional(),
   /** Opt-in discovery omits GitLab credentials, account metadata and diagnostics. */
   gitlab: z
     .array(
@@ -1329,8 +1352,10 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    that has stopped (completed, failed, cancelled): a follow-up,
  *                                    the agent picks the conversation up again on the same
  *                                    branch. On a queued or running task: steering, the agent is
- *                                    given the message in the middle of its work. 409 while the
+ *                                    given the message during its work unless queue is true,
+ *                                    which batches messages for the next turn. 409 while the
  *                                    task waits for an answer (answer with /reply instead).
+ *   POST /tasks/:id/messages/queue -> TaskDetailDto       body: QueuedMessageAction
  *   POST /tasks/:id/cancel        -> TaskDetailDto
  *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
  *                                    while it is running (cancel it first). Pull requests and
@@ -1395,9 +1420,11 @@ export const ROUTES = {
   events: (id: string) => `/tasks/${encodeURIComponent(id)}/events`,
   publication: (id: string) => `/tasks/${encodeURIComponent(id)}/publication`,
   draft: (id: string) => `/tasks/${encodeURIComponent(id)}/draft`,
+  source: (id: string) => `/tasks/${encodeURIComponent(id)}/source`,
   changes: (id: string) => `/tasks/${encodeURIComponent(id)}/changes`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
+  queuedMessage: (id: string) => `/tasks/${encodeURIComponent(id)}/messages/queue`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
   extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,

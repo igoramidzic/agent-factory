@@ -198,6 +198,14 @@ it.skipIf(!hasTestDatabase)(
       await wait();
       expect(promptOf(models.requests[0]!)).toContain("export const valid");
       expect(promptOf(models.requests[0]!)).toContain("Just explain");
+      await expect(
+        owner.sendMessage(id, {
+          requestId: requestId(),
+          text: "What does the screenshot show?",
+          turn: { intent: "ask", model: "unknown", attachment: image },
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+      expect((await owner.getTask(id)).model).toBe(model);
       for (const attachment of [
         { ...image, png: Buffer.alloc(100).toString("base64") },
         { kind: "excerpt", text: "password=oops" },

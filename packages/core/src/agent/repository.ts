@@ -1,4 +1,4 @@
-import { overlay } from "../pipeline/drafts";
+import { overlay, type DraftContent } from "../pipeline/drafts";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import type { FileCitation, RepositoryTool, RepositoryToolActivity } from "../api-contract";
@@ -8,6 +8,7 @@ import {
   readErrors,
   RepositoryError,
   type RepositorySnapshot,
+  type RepositoryAccess,
 } from "../ports/repository";
 import type { AgentTool, ConversationOptions, ToolOutput } from "./loop";
 
@@ -54,6 +55,32 @@ function decode(bytes: Uint8Array) {
     .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" || c === "\t" ? c : ""));
   if (sensitive.test(text)) throw new RepositoryError("size");
   return text;
+}
+
+/** Apply the same path, regular file, size and content checks as read_file. */
+export async function readCitedFile(
+  access: RepositoryAccess,
+  citation: FileCitation,
+  signal: AbortSignal,
+  draft?: DraftContent,
+) {
+  const snapshot = await access.open();
+  if (snapshot.revision.sha !== citation.sha || draft?.id !== citation.draftRevision)
+    throw new RepositoryError("unavailable");
+  const index = repositoryIndex(
+    draft ? overlay(snapshot, draft) : snapshot,
+    access,
+    signal,
+    () => {},
+    safePath,
+    decode,
+  );
+  const entry = await index.find(validPath(citation.path));
+  if (!entry) throw new RepositoryError("missing");
+  const lines = await index.lines(entry);
+  if (!lines || lines.length < citation.endLine) throw new RepositoryError("range");
+  await access.authorize();
+  return { lines };
 }
 
 interface ReadBudget {

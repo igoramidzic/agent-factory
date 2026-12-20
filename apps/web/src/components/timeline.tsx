@@ -1,3 +1,4 @@
+import { CitedAnswer } from "./source-preview";
 import {
   BanIcon,
   BoxIcon,
@@ -31,6 +32,7 @@ import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
 import { CommandProgress, commandLabel, CheckTiming, SetupIssue } from "./command-progress";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
+import { ModelChange } from "@/components/model-change";
 
 export function RequesterMessage({
   at,
@@ -533,41 +535,12 @@ function Item({
     case "message":
       return (
         <Row at={undefined} className="py-2">
-          {item.conversation ? (
+          {item.sources ? (
+            <CitedAnswer text={item.text} {...item.sources} />
+          ) : item.conversation ? (
             <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
           ) : (
             item.text && <AgentUpdate text={item.text} submission={item.submission} />
-          )}
-          {item.citations && (
-            <Disclosure
-              className="mt-2 text-xs text-muted-foreground"
-              summary={
-                <>
-                  Sources ·{" "}
-                  {item.citations.some((c) => c.repository)
-                    ? item.citations.length + " references"
-                    : item.citations.some((c) => c.draftRevision)
-                      ? "Draft"
-                      : item.citations[0]?.sha.slice(0, 8)}
-                </>
-              }
-            >
-              <ul className="font-mono text-xs">
-                {item.citations.map((c) => (
-                  <li
-                    className="break-all"
-                    key={JSON.stringify([c.repository, c.sha, c.path, c.startLine, c.endLine])}
-                  >
-                    {c.repository && c.repository + " · "}
-                    {c.draftRevision
-                      ? "Draft " + c.draftRevision.slice(0, 8) + " · "
-                      : c.sha.slice(0, 8) + " · "}
-                    {c.path}:{c.startLine}
-                    {c.endLine !== c.startLine ? "–" + c.endLine : ""}
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
           )}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
@@ -602,6 +575,7 @@ function Item({
     case "answer":
       return (
         <li>
+          {item.kind === "user" && item.modelChange && <ModelChange {...item.modelChange} />}
           <RequesterMessage
             at={item.at}
             requester={item.kind === "user" && item.automatic ? "MR automation" : requester}

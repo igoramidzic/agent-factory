@@ -1,4 +1,4 @@
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
@@ -95,10 +95,22 @@ export function commentText(body: string): string {
  * text comes out as it was, line breaks included. Raw HTML in it is shown as text, and
  * images as links.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({
+  text,
+  className,
+  links,
+}: {
+  text: string;
+  className?: string;
+  links?: Pick<Options, "components" | "rehypePlugins">;
+}) {
   return (
     <div className={cn("grid min-w-0 grid-cols-1 wrap-anywhere", "gap-2", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={links?.rehypePlugins}
+        components={links ? { ...components, ...links.components } : components}
+      >
         {text}
       </ReactMarkdown>
     </div>

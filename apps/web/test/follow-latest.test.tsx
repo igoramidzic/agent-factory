@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import "./dom";
 import { useFollowLatest } from "../src/components/task-view";
 
@@ -95,4 +95,32 @@ it("returns to the reading position only for the same chat after replay", () => 
   view.rerender(<Conversation key="one" session="one" count={12} live />);
   expect(history().scrollTop).toBe(300);
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeDefined();
+});
+
+it("keeps the bottom visible through queue expansion only when already following", () => {
+  let resize!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  render(<Conversation count={8} live />);
+  function shrink(height: number) {
+    Object.defineProperty(history(), "clientHeight", { configurable: true, value: height });
+    act(() => resize());
+  }
+  act(() => scrollTo(800));
+  shrink(175);
+  expect(history().scrollTop).toBe(1000);
+  act(() => scrollTo(825));
+  shrink(120);
+  expect(history().scrollTop).toBe(1000);
+  act(() => scrollTo(300));
+  shrink(95);
+  expect(history().scrollTop).toBe(300);
 });

@@ -132,9 +132,7 @@ export function NewChatRepositories({
       >
         <RepositoryChoices selected={selected} onChange={onChange} disabled={disabled} multiple />
         <div className="flex items-center gap-2 border-t p-2">
-          <p className="min-w-0 flex-1 text-[0.6875rem] text-muted-foreground">
-            The first is the working copy for edits. Add up to four read-only sources.
-          </p>
+          <span className="flex-1" />
           {selected.length > 0 && (
             <Button
               type="button"

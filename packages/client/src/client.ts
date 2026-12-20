@@ -77,6 +77,8 @@ import {
   runnersResponseSchema,
   sandboxesResponseSchema,
   taskChangesSchema,
+  citedFileSchema,
+  type CitedFile,
   taskDetailSchema,
   type CatalogQuery,
   type CatalogResponse,
@@ -96,6 +98,7 @@ import {
   type RunnersResponse,
   type SandboxesResponse,
   type SendMessageRequest,
+  type QueuedMessageAction,
   type TaskChanges,
   type PublicationAction,
   type DraftAction,
@@ -186,6 +189,7 @@ export interface AgentFactoryClient {
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
+  taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
   publication(id: string, body: PublicationAction): Promise<TaskChanges>;
@@ -193,9 +197,11 @@ export interface AgentFactoryClient {
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
   /**
    * A message to a task. On a stopped task it starts a new turn on the same branch
-   * and PR; on a queued or running one it steers the turn in progress.
+   * and PR; on a queued or running one it steers the turn in progress
+   * unless queue is true, which batches messages for the next turn.
    */
   sendMessage(id: string, request: SendMessageRequest): Promise<TaskDetailDto>;
+  actOnQueuedMessage(id: string, input: QueuedMessageAction): Promise<TaskDetailDto>;
   extendWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
   releaseWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
@@ -447,10 +453,14 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       }),
     publication: (id, body) => request("POST", ROUTES.publication(id), taskChangesSchema, { body }),
     draftAction: (id, body) => request("POST", ROUTES.draft(id), taskChangesSchema, { body }),
+    taskSource: (id, seq, index) =>
+      request("GET", ROUTES.source(id), citedFileSchema, { query: { seq, index } }),
     taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
     sendMessage: (taskId, body) =>
       request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),
+    actOnQueuedMessage: (taskId, body) =>
+      request("POST", ROUTES.queuedMessage(taskId), taskDetailSchema, { body }),
     extendWorkspace: (taskId, expiresAt) =>
       request("POST", ROUTES.extendWorkspace(taskId), taskDetailSchema, { body: { expiresAt } }),
     releaseWorkspace: (taskId, expiresAt) =>

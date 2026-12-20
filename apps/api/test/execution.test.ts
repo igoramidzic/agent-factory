@@ -102,7 +102,7 @@ it.skipIf(!hasTestDatabase)(
         input: { command: "node --test", cwd: ".", timeoutSeconds: 10 },
       };
       const models = new ScriptedModel((_, turn) => {
-        if (turn === 8) return [[run], [{ text: "Tests did not run." }]];
+        if (turn === 9) return [[run], [{ text: "Tests did not run." }]];
         if (turn === 6)
           return [
             [run],
@@ -242,8 +242,18 @@ it.skipIf(!hasTestDatabase)(
         await update({ phase: "reused" });
         await update({ phase: "running", actualSha: fixture.head });
         if (command === "node --version") {
-          const later = { text: "What version did it find?", requestId: crypto.randomUUID() };
+          const later = {
+            text: "What version did it find?",
+            queue: true,
+            requestId: crypto.randomUUID(),
+          };
           await Promise.all([owner.sendMessage(chat.id, later), owner.sendMessage(chat.id, later)]);
+          await send("Keep the answer short");
+          await owner.sendMessage(chat.id, {
+            text: "Explain the major version.",
+            queue: true,
+            requestId: crypto.randomUUID(),
+          });
         }
         await update({
           phase: "finish",
@@ -255,7 +265,9 @@ it.skipIf(!hasTestDatabase)(
       const history = await listAllEvents(owner, chat.id);
       expect(
         history.filter(
-          (e) => e.type === "user.message" && e.payload.text === "What version did it find?",
+          (e) =>
+            e.type === "user.message" &&
+            e.payload.text === "What version did it find?\n\nExplain the major version.",
         ),
       ).toHaveLength(1);
       expect(
@@ -264,6 +276,12 @@ it.skipIf(!hasTestDatabase)(
         ),
       ).toHaveLength(2);
       expect(history.at(-1)?.payload.turn).toBe(6);
+      const steered = JSON.stringify(models.requests.at(-2)?.messages);
+      expect(steered).toContain("Keep the answer short");
+      expect(steered).not.toContain("What version did it find?");
+      expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain(
+        "Explain the major version.",
+      );
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("v24.0.0");
 
       await send("Run tests again");

@@ -300,7 +300,7 @@ it("keeps the new chat clear of history and activity, including inside a project
     expect(page).not.toMatch(
       /Earlier|Old result|In progress|Suggested from|New results|New in Boxes/,
     );
-    expect(page).toContain("Daily token usage");
+    expect(page).toContain("What should we work on?");
   }
   expect(pageOf(render("/tasks?tasks=mine"))).toContain("Earlier");
   expect(pageOf(render("/tasks?tasks=mine"))).not.toContain("<figure");

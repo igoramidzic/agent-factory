@@ -390,15 +390,6 @@
   /* Content that has just arrived fades in, where a placeholder would have stood. */
   --animate-reveal: reveal 260ms ease-out both;
 
-  --animate-usage-cell: usage-cell 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-
-  @keyframes usage-cell {
-    from {
-      opacity: 0;
-      scale: 0.45;
-    }
-  }
-
   @keyframes reveal {
     from {
       opacity: 0;
@@ -530,6 +521,23 @@
     scrollbar-gutter: stable;
     color-scheme: light;
     @apply font-sans;
+  }
+
+  /* Scrollbars as on macOS: thin, with no track, and a thumb only while its own element
+   * scrolls (lib/scrollbars.ts marks it). The colour is inherited, so a scroller inside one
+   * that is scrolling is set back to hidden. The width is not inherited: every element takes it. */
+  html {
+    scrollbar-color: transparent transparent;
+  }
+  *,
+  html {
+    scrollbar-width: thin;
+  }
+  [data-scrolling] * {
+    scrollbar-color: transparent transparent;
+  }
+  [data-scrolling] {
+    scrollbar-color: color-mix(in oklab, var(--foreground) 35%, transparent) transparent;
   }
 
   /* The workspace fills the window and scrolls its own parts: nothing is left for the

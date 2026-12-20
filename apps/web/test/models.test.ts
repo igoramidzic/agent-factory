@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { currentChoice, ladder, modelName, modelNames } from "../src/lib/models";
+import { chatChoice, currentChoice, ladder, modelName, modelNames } from "../src/lib/models";
 
 it.each([
   ["vertex:claude-sonnet-4-5@20250929", "Claude Sonnet 4.5"],
@@ -23,6 +23,28 @@ it("adds the provider only where two names collide", () => {
 });
 
 const models = { available: ["a", "b", "c"], default: "b", effort: "high" as const };
+
+it("reflects the last queued settings and lets a new message restore the current model", () => {
+  const queued = [{ model: "c" }, { effort: "medium" as const }, {}];
+  const task = { model: "a" };
+  expect(chatChoice(models, task, queued, {}).choice).toMatchObject({
+    model: "c",
+    effort: "medium",
+  });
+  expect(chatChoice(models, task, queued, { model: "a" }).changes).toEqual({
+    model: "a",
+    effort: "medium",
+  });
+  expect(chatChoice(models, task, [], {}).changes).toBeUndefined();
+});
+
+it("changes only thinking when a chat's original model has left the list", () => {
+  expect(chatChoice(models, { model: "retired" }, [], { effort: "low" })).toMatchObject({
+    unavailable: false,
+    choice: { model: "retired", effort: "low" },
+    changes: { effort: "low" },
+  });
+});
 
 const pairs = (stops: { model: string; effort: string }[]) =>
   stops.map((stop) => `${stop.model}:${stop.effort}`);

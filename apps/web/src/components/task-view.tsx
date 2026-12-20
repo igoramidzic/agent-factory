@@ -1,3 +1,4 @@
+import { OpenSource, type Source } from "./source-preview";
 import { ArrowDownIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
@@ -72,7 +73,15 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean, 
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
       setShowLatest(!pinned.current);
     };
-    const observer = new ResizeObserver(onScroll);
+    // As the queue slides out, the viewport shrinks on every frame. Preserve
+    // the reader's position before measuring the new distance from the end.
+    let height = scroller.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = scroller.clientHeight;
+      if (pinned.current && nextHeight < height) scroller.scrollTop = scroller.scrollHeight;
+      height = nextHeight;
+      onScroll();
+    });
     observer.observe(scroller);
     if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
     scroller.addEventListener("scroll", onScroll, { passive: true });
@@ -153,6 +162,7 @@ export function TaskView({
   error,
   cancelling,
   onCancel,
+  onSource,
   onLatest,
   history,
   actions,
@@ -163,6 +173,7 @@ export function TaskView({
   question,
   children,
 }: {
+  onSource?: (source: Source) => void;
   task: TaskDto;
   step: string | undefined;
   context?: AgentContext;
@@ -273,11 +284,13 @@ export function TaskView({
               ) : items.length === 0 && !error ? (
                 <p className="text-xs text-muted-foreground">No activity yet.</p>
               ) : (
-                <Timeline
-                  items={items}
-                  live={live && !context?.compacting}
-                  requester={mine ? undefined : requester}
-                />
+                <OpenSource value={onSource ?? null}>
+                  <Timeline
+                    items={items}
+                    live={live && !context?.compacting}
+                    requester={mine ? undefined : requester}
+                  />
+                </OpenSource>
               )}
               {task.error &&
                 !items.some((item) => item.kind === "outcome" && item.text === task.error) && (

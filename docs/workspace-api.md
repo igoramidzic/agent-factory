@@ -33,6 +33,12 @@ await client.sendMessage(chat.id, {
 
 Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messages`. Both return `TaskDetailDto`. Wait for the first answer before sending a separate follow-up. Concurrent unread messages can be grouped. The opening prompt lives on the task. Later prompts appear in `user.message` events.
 
+### Model and thinking changes
+
+When `detail.chat.models` is present, follow-up turns accept an optional `turn.model` from its `available` list and an optional `turn.effort` of `low`, `medium` or `high`. The chat keeps each setting until it changes. Include a fresh request ID if you change the settings on a retry. An unlisted selection returns 400. The selected model must support any screenshot in the same message.
+
+While a turn is active, send `queue: true` to select settings for the next turn. Steering cannot change either setting and returns 409 if a selection is supplied. The last explicit value of each setting in the remaining queue applies when the batch starts. The delivered `user.message` includes `previousModel` and `model` when the saved model changes. These fields stay out of the model transcript.
+
 ### Projects and repository selection
 
 When `catalog.chatWorkspace` is true, omit `repo`, `tla`, `baseBranch` and `contextRepos` for a general Ask. No catalog entries are required. The API never infers a repository from message text. Legacy `POST /tasks` still requires a repository. The web picker uses saved entries when `chatGitLabDiscovery` is false.
@@ -52,7 +58,7 @@ Attaching the first repository requires an idle conversation and pins its commit
 
 ### Turns
 
-Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: ChatTurn, scopeVersion?: number }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
+Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: MessageTurn, scopeVersion?: number, queue?: boolean }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
 
 ## Events
 
@@ -129,7 +135,7 @@ type ConversationPayloads = {
 };
 ```
 
-- The existing `user.message` payload is `{ text: string, requestId?: string, steer?: true }`. A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
+- A `user.message` carries `text`, optional `requestId`, `steer` and [model settings](#model-and-thinking-changes). A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
 - `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
 - Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. Old completions can omit all three optional fields. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.

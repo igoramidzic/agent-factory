@@ -466,6 +466,14 @@ export async function answer(input: ConversationOptions) {
       if (++steps > 12)
         throw new AgentError("max_turns", "Repository question exceeded the turn limit.");
       await repo.checkAccess();
+      // Read guidance between model calls, including after a box checkpoint.
+      if (steps > 1 || checkpoint) {
+        const steering = await input.takeSteering?.();
+        if (steering) {
+          messages.push({ role: "user", content: steering });
+          history.push({ role: "user", content: steering });
+        }
+      }
       const context = estimateContext(options, declarations, messages);
       if (input.intent || compacted) await input.onContext?.(context);
       if (context.used > context.limit || JSON.stringify(messages).length > 380000)

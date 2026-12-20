@@ -15,9 +15,8 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useRepoLabel } from "@/lib/repo-label";
 import type { SelectedRepo } from "@/lib/drafts";
-import { cn } from "@/lib/utils";
+import { repoName } from "@/lib/format";
 
 /**
  * A repository a task can be given. `ref` when the factory already knows it (the
@@ -45,10 +44,9 @@ const githubKey = (slug: string) =>
     .replace(/\.git$/, "");
 const selectedKey = (value: SelectedRepo | null) =>
   value?.provider === "github" ? githubKey(value.slug) : value?.slug.toLowerCase();
-export function repositoryLabel(repo: SelectedRepo, label: (slug: string) => string) {
-  return repo.ref && repo.slug.startsWith("/")
-    ? repo.ref.tla + "/" + repo.ref.repo
-    : label(repo.slug);
+/** What the picker calls a repository: its own name, or its catalog name for a local path. */
+export function repositoryLabel(repo: SelectedRepo) {
+  return repo.ref && repo.slug.startsWith("/") ? repo.ref.repo : repoName(repo.slug);
 }
 const matches = (choice: RepoChoice, search: string) =>
   search === "" ||
@@ -191,22 +189,12 @@ export function groupRepos({
     .filter((group) => group.choices.length > 0);
 }
 
-function ChoiceText({
-  repo,
-  github,
-  note,
-}: {
-  repo: SelectedRepo;
-  github: boolean;
-  note?: string;
-}) {
-  const label = useRepoLabel();
-  const name = repositoryLabel(repo, label);
+function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
+  const name = repositoryLabel(repo);
   return (
     <span className="grid min-w-0 flex-1 gap-0.5">
-      <span className="wrap-anywhere whitespace-normal font-mono" title={repo.slug}>
+      <span className="truncate" title={repo.slug}>
         {name}
-        {github && <span className="ml-2 font-sans text-xs text-muted-foreground">GitHub</span>}
       </span>
       {note && note !== name && (
         <span className="truncate text-[0.6875rem] text-muted-foreground">{note}</span>
@@ -259,7 +247,6 @@ export function RepoPicker({
   problem: string | null;
 }) {
   const chose = useRef(false);
-  const label = useRepoLabel();
   const current = selectedKey(value);
   const contents = (
     <Command
@@ -302,7 +289,7 @@ export function RepoPicker({
                 disabled={disabled}
                 onSelect={() => onRemove?.(index)}
               >
-                <ChoiceText repo={repo} github={repo.provider === "github"} />
+                <ChoiceText repo={repo} />
                 <span className="shrink-0 border px-1 text-[0.625rem] text-muted-foreground">
                   {index ? "Read-only" : "Primary"}
                 </span>
@@ -326,11 +313,7 @@ export function RepoPicker({
                   onSearch("");
                 }}
               >
-                <ChoiceText
-                  repo={choice}
-                  github={choice.provider === "github" && group.heading !== "GitHub"}
-                  note={choice.blocked ?? choice.description}
-                />
+                <ChoiceText repo={choice} note={choice.blocked ?? choice.description} />
               </CommandItem>
             ))}
           </CommandGroup>
@@ -373,9 +356,7 @@ export function RepoPicker({
           className="h-auto min-h-8 min-w-0 shrink py-1 text-left font-normal"
         >
           <GitBranchIcon className="text-muted-foreground" />
-          <span className={cn("wrap-anywhere whitespace-normal", value && "font-mono")}>
-            {value ? label(value.slug) : "Choose repository"}
-          </span>
+          <span className="truncate">{value ? repositoryLabel(value) : "Choose repository"}</span>
           <ChevronsUpDownIcon className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>

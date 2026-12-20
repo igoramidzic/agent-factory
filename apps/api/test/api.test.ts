@@ -861,6 +861,55 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     });
   });
 
+  it("keeps queued messages out of steering and delivers one ordered follow-up", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Add a flag" });
+    const first = { text: "Document it", queue: true, requestId: crypto.randomUUID() };
+    expect(await status(eve.sendMessage(task.id, first))).toBe(404);
+    await ada.sendMessage(task.id, first);
+    await ada.sendMessage(task.id, first);
+    await db.store.updateTask(task.id, { status: "running" });
+    await ada.sendMessage(task.id, { text: "Use --dry-run" });
+    await ada.sendMessage(task.id, { text: "Include examples", queue: true });
+    const messages = await db.store.listMessages(task.id, 0);
+    expect(messages).toMatchObject([{ text: "Use --dry-run", steer: true }]);
+    expect(
+      (await ada.listEvents(task.id)).events.filter((e) => e.type === "message.queued"),
+    ).toHaveLength(2);
+    const through = messages[0]!.seq;
+    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
+    expect(await db.store.requeueForMessages(task.id, through)).toBe(true);
+    const batch = await db.store.listMessages(task.id, through);
+    expect(batch).toMatchObject([{ text: "Document it\n\nInclude examples", steer: false }]);
+    await db.store.updateTask(task.id, { status: "completed" });
+    expect(await db.store.requeueForMessages(task.id, batch[0]!.seq)).toBe(false);
+  });
+
+  it("removes or steers only pending entries and rejects stale actions", async () => {
+    const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Add a flag" });
+    for (const text of ["Omit", "Keep", "Now", "Keep"])
+      await ada.sendMessage(task.id, { text, queue: true });
+    const queued = (await ada.listEvents(task.id)).events.filter(
+      (e) => e.type === "message.queued",
+    );
+    const remove = { seq: queued[0]!.seq, action: "remove" as const };
+    const steer = { seq: queued[2]!.seq, action: "steer" as const };
+    expect(await status(eve.actOnQueuedMessage(task.id, remove))).toBe(404);
+    await ada.actOnQueuedMessage(task.id, remove);
+    expect(await status(ada.actOnQueuedMessage(task.id, { ...remove, action: "steer" }))).toBe(409);
+    await ada.actOnQueuedMessage(task.id, steer);
+    expect(await status(ada.actOnQueuedMessage(task.id, steer))).toBe(409);
+    const messages = await db.store.listMessages(task.id, 0);
+    expect(messages).toMatchObject([{ text: "Now", steer: true }]);
+    await db.store.updateTask(task.id, { status: "completed", phase: "done" });
+    await db.store.requeueForMessages(task.id, messages[0]!.seq);
+    expect(await db.store.listMessages(task.id, messages[0]!.seq)).toMatchObject([
+      { text: "Keep\n\nKeep", steer: false },
+    ]);
+    expect(await status(ada.actOnQueuedMessage(task.id, { ...steer, seq: queued[1]!.seq }))).toBe(
+      409,
+    );
+  });
+
   it("takes a message at any time except while the task waits for an answer", async () => {
     const task = await ada.createTask({
       repo: "PAY/ledger",
@@ -941,9 +990,12 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
 
   it("cancels a waiting task and is idempotent about it", async () => {
     const task = await ada.createTask({ repo: "PAY/ledger", prompt: "Cancel me" });
+    await ada.sendMessage(task.id, { text: "Discard on stop", queue: true });
     expect((await ada.cancel(task.id)).status).toBe("cancelled");
     expect((await ada.cancel(task.id)).status).toBe("cancelled");
     expect(await status(ada.reply(task.id, { text: "too late" }))).toBe(409);
+    await ada.sendMessage(task.id, { text: "Resume" });
+    expect(await db.store.listMessages(task.id, 0)).toMatchObject([{ text: "Resume" }]);
   });
 
   it("accepts follow-ups once cancellation finishes, even with an older worker's flag", async () => {
@@ -1455,6 +1507,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       store: db.store,
       auth: createTokenAuth(db.store),
       conversationsEnabled: true,
+      taskModels: { available: ["first", "second"], default: "first" },
       tasksVisibleToEveryone: true,
       maxActiveTasks: 1,
     });
@@ -1476,6 +1529,76 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     await stop?.();
     await app.close();
     await db.cleanup();
+  });
+
+  it("switches models at turn boundaries, keeps history and retries a switch only once", async () => {
+    const worker = new ScriptedModel((_, run) => [[{ text: "Reply " + run }]]);
+    const { id } = await owner.createConversation({ prompt, requestId: crypto.randomUUID() });
+    const follow = {
+      text: "Use an example",
+      requestId: crypto.randomUUID(),
+      turn: { intent: "ask", model: "second", effort: "high" },
+    } as const;
+    const wait = (turns: number) =>
+      vi.waitFor(
+        async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),
+        { timeout: 5000 },
+      );
+    expect(await status(other.sendMessage(id, follow))).toBe(404);
+    expect(await status(owner.sendMessage(id, follow))).toBe(409);
+    const queued = { ...follow, queue: true };
+    expect(await owner.sendMessage(id, queued)).toMatchObject({ model: "first", turns: 1 });
+    await owner.sendMessage(id, queued);
+    const remove = {
+      ...queued,
+      requestId: crypto.randomUUID(),
+      turn: { ...follow.turn, model: "first" },
+    };
+    await owner.sendMessage(id, remove);
+    const seq = (await owner.listEvents(id)).events.findLast(
+      (e) => e.type === "message.queued",
+    )!.seq;
+    await owner.actOnQueuedMessage(id, { seq, action: "remove" });
+    stop = await startConversations(db.store, worker, settings, warn);
+    try {
+      await wait(2);
+      expect(worker.requests[0]?.model).toBe("first");
+      expect(worker.requests[1]).toMatchObject({ model: "second", reasoning: "high" });
+      expect(JSON.stringify(worker.requests[1]?.messages)).toContain("Reply 1");
+      expect(await owner.getTask(id)).toMatchObject({ model: "second", effort: "high" });
+      expect(
+        await status(
+          owner.sendMessage(id, { ...follow, turn: { ...follow.turn, model: "unknown" } }),
+        ),
+      ).toBe(400);
+      const light = { intent: "ask", effort: "low" } as const;
+      await owner.sendMessage(id, { text: "Briefly", turn: light, requestId: crypto.randomUUID() });
+      await wait(3);
+      expect(worker.requests[2]).toMatchObject({ model: "second", reasoning: "low" });
+      const back = {
+        ...follow,
+        requestId: crypto.randomUUID(),
+        turn: { intent: "ask", model: "first" },
+      } as const;
+      await owner.sendMessage(id, back);
+      await owner.sendMessage(id, back);
+      expect(await status(owner.sendMessage(id, { ...back, turn: light }))).toBe(409);
+      await wait(4);
+      expect(worker.requests[3]).toMatchObject({ model: "first", reasoning: "low" });
+      const messages = (await owner.listEvents(id)).events.filter((e) => e.type === "user.message");
+      expect(messages).toHaveLength(3);
+      expect(messages[0]?.payload).toMatchObject({
+        previousModel: "first",
+        model: "second",
+        queuedCount: 1,
+      });
+      expect(messages[1]?.payload).not.toHaveProperty("previousModel");
+      expect(messages[2]?.payload).toMatchObject({ previousModel: "second", model: "first" });
+      await owner.deleteTask(id);
+    } finally {
+      await stop();
+      stop = undefined;
+    }
   });
 
   it("streams and resumes a private chat with the only box occupied and the task quota full", async () => {

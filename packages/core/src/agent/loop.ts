@@ -271,6 +271,7 @@ export interface ConversationOptions {
   history: unknown;
   prompt: string;
   signal: AbortSignal;
+  takeSteering?: () => Promise<string | undefined>;
   onText: (text: string) => Promise<void>;
 }
 

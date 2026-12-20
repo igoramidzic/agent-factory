@@ -141,9 +141,11 @@ it("lists a chat's repository, model and requester in its details", () => {
   expect(facts({ mine: false, requester: undefined })).toMatch(/Asked by.*someone else/);
 });
 
-it("shows when a chat is answering without a separate workflow label", () => {
+it("keeps chat status labels out of the toolbar while showing elapsed time", () => {
   const working = render({ workflow: "conversation" });
-  expect(working).toMatch(/data-tour="progress".*Answering/);
+  expect(working).not.toContain("Answering");
+  expect(working).toContain("22s");
+  expect(render({ workflow: "conversation", status: "queued" })).not.toContain("Waiting to answer");
   const done = render({ workflow: "conversation", status: "completed" });
   expect(done).not.toContain("Private chat");
   expect(done).not.toContain("Answering");

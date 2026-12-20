@@ -95,6 +95,33 @@ it("uses a single text input for questions and changes without modes or attachme
   expect(client.createTask).not.toHaveBeenCalled();
 });
 
+it("carries an explicit pin into the created chat without saving its prompt", async () => {
+  const { user, input } = setup([], { available: ["a", "b", "c"], default: "b" }, true);
+  await user.click(await screen.findByRole("button", { name: "Task model" }));
+  await user.click(screen.getByRole("button", { name: "Choose a model" }));
+  await user.click(screen.getByRole("option", { name: "B" }));
+  await user.keyboard("{Escape}");
+  await chooseRecent(user);
+  await user.type(input, "Help{Enter}");
+  await screen.findByRole("heading", { name: "/tasks/chat" });
+  expect(readDraft(draftKey("", "me", "chat"))).toEqual({ text: "", repo: null, pinned: true });
+  expect(localStorage.getItem(draft)).toBeNull();
+});
+
+it("lets a chat start with light thinking even when only one model is listed", async () => {
+  const { user, input, client } = setup([], { available: ["only"], default: "only" }, true);
+  await user.click(await screen.findByRole("button", { name: "Task model" }));
+  await screen.findByRole("slider", { name: "Thinking" });
+  await user.keyboard("{Home}{Escape}");
+  await chooseRecent(user);
+  await user.type(input, "Explain retries{Enter}");
+  await screen.findByRole("heading", { name: "/tasks/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "only", effort: "low" }),
+  );
+  expect(screen.queryByLabelText("About switching models")).toBeNull();
+});
+
 it("retains an unsent message if the server stops offering chat", async () => {
   localStorage.setItem(
     draft,
@@ -162,7 +189,7 @@ it("refreshes a removed model before submitting the draft", async () => {
   await user.click(await screen.findByRole("combobox", { name: "Task model" }));
   await user.click(await screen.findByRole("option", { name: "Claude B" }));
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("option", { name: /team\/ledger/ }));
+  await user.click(await screen.findByRole("option", { name: /^ledger/ }));
   client.catalog.mockResolvedValue({
     ...catalog,
     taskModels: { available: ["gemini-a"], default: "gemini-a" },
@@ -319,7 +346,7 @@ it("keeps blocked recent projects out of the picker’s eligible results and add
       .map((option) => option.getAttribute("aria-disabled")),
   ).toEqual(["true", "true", "true"]);
   expect(screen.queryByRole("group", { name: "Recently used" })).toBeNull();
-  await user.click(screen.getByRole("option", { name: "team/fresh" }));
+  await user.click(screen.getByRole("option", { name: "fresh" }));
   client.setGitLabRepo.mockImplementationOnce(async () => {
     client.catalog.mockResolvedValue({
       tlas: [{ ...catalog.tlas[0]!, repos: [{ ...ledger, slug: "team/fresh", name: "fresh" }] }],
@@ -339,7 +366,7 @@ it("keeps blocked recent projects out of the picker’s eligible results and add
 it("refuses to submit if the selected catalog entry was reassigned", async () => {
   const { client, user, input } = setup();
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("option", { name: /team\/ledger/ }));
+  await user.click(await screen.findByRole("option", { name: /^ledger/ }));
   client.catalog.mockResolvedValue({
     tlas: [{ ...catalog.tlas[0]!, repos: [{ ...ledger, slug: "other/ledger" }] }],
   });
@@ -404,7 +431,7 @@ it("searches the local GitHub account, saves the provider and submits the exact 
   );
   await user.type(screen.getByRole("combobox", { name: "Search repositories" }), "fresh");
   expect(screen.queryByText("me/old")).toBeNull();
-  await user.click(screen.getByRole("option", { name: /me\/fresh/ }));
+  await user.click(screen.getByRole("option", { name: /^fresh/ }));
   expect(readDraft(draft).repo).toEqual({ slug: "me/fresh", provider: "github" });
   await user.type(screen.getByLabelText("Describe a task"), "Fix dates{Enter}");
   await screen.findByText("/tasks/created");

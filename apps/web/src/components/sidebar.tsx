@@ -277,7 +277,7 @@ function ProjectFolder({
           type="button"
           aria-expanded={!folded}
           title={name}
-          className={cn(ITEM, "text-[0.8125rem] hover:bg-transparent")}
+          className={cn(ITEM, "text-[0.8125rem] text-foreground/80 hover:bg-transparent")}
           onClick={onFold}
         >
           <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -344,7 +344,7 @@ function SectionToggle({
         type="button"
         aria-expanded={open}
         className={cn(
-          "flex h-8 cursor-pointer items-center gap-1 px-2 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+          "flex h-8 w-full cursor-pointer items-center gap-1 px-2 outline-none group-hover/row:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
           HEADING,
         )}
         onClick={onFold}
@@ -473,10 +473,11 @@ function ChatList({
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
     <nav aria-label="Chats" inert={!!practice?.length} className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+      {/* The edges fade where there are more chats above or below. */}
+      <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain px-2 pb-3">
         {available && (
           <section aria-labelledby="sidebar-projects" className="mb-4">
-            <div className="group/row flex h-8 items-center gap-1 text-muted-foreground">
+            <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
               <SectionToggle
                 id="sidebar-projects"
                 open={sectionOpen}
@@ -536,7 +537,7 @@ function ChatList({
           </section>
         )}
         <section aria-labelledby="sidebar-recents">
-          <div className="flex h-8 items-center text-muted-foreground">
+          <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
             <SectionToggle
               id="sidebar-recents"
               open={recentsOpen}

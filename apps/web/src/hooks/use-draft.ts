@@ -25,6 +25,12 @@ export function useDraft(taskId?: string) {
         repo: repo ?? null,
         contextRepos,
       }),
-    clear: () => update(EMPTY_DRAFT),
+    clear: (createdChatId?: string) => {
+      // Keep only the picker mode. The server owns the model and effort after sending.
+      const next = draft.pinned ? { ...EMPTY_DRAFT, pinned: true } : EMPTY_DRAFT;
+      if (createdChatId && draft.pinned)
+        saveDraft(draftKey(API_BASE_URL, user.id, createdChatId), next);
+      update(taskId ? next : EMPTY_DRAFT);
+    },
   };
 }

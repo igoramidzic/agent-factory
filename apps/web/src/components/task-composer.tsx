@@ -135,8 +135,8 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const models = catalog.data?.taskModels;
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
-  // Only the slider offers thinking levels; otherwise the deployment default applies.
-  const effort = models && models.available.length > 2 ? choice?.effort : undefined;
+  const effort =
+    models && (conversation || models.available.length > 2) ? choice?.effort : undefined;
   const create = useMutation({
     mutationFn: async (prompt: string) => {
       const { current, refs } = await resolveRepositories(client, repositories);
@@ -174,7 +174,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       return client.createConversation({ ...chat, requestId: retry.current.requestId });
     },
     onSuccess: async (task) => {
-      clear();
+      clear(conversation ? task.id : undefined);
       applyTaskChange(queryClient, { kind: "upsert", task });
       // Let the chat subscribe immediately, even if catalog refresh is slow.
       const refresh = queryClient.invalidateQueries({ queryKey: ["catalog"] });
@@ -234,7 +234,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         setup={
           workspace && (
             <div
-              className="flex min-w-0 flex-wrap items-center gap-x-1 border border-b-0 border-input bg-muted px-1.5 py-1 text-xs dark:bg-card"
+              className="flex min-w-0 flex-wrap items-center gap-x-1 bg-muted px-1.5 py-1 dark:bg-card"
               role="group"
               aria-label="Chat setup"
             >
@@ -270,6 +270,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
               {models && choice && (
                 <ModelPicker
                   models={models}
+                  inChat={conversation}
                   value={choice}
                   disabled={create.isPending}
                   onChange={(value) => {

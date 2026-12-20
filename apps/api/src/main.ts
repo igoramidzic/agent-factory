@@ -206,6 +206,7 @@ const app = await buildApp({
     env.AF_CONVERSATIONS_ENABLED && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
   privateRepositories: conversationRepositories(store, env, conversationToken),
   storeDraft: store.taskDraft.bind(store),
+  citedDraft: store.citedDraft.bind(store),
   submitPublication: store.submitPublication.bind(store),
   publicationProviders: env.AF_CONVERSATION_PUBLICATION
     ? [

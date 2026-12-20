@@ -39,6 +39,7 @@ it.skipIf(!hasTestDatabase)(
       editingEnabled: true,
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
+      citedDraft: store.citedDraft.bind(store),
       tasksVisibleToEveryone: true,
     });
     let stop: (() => Promise<void>) | undefined;
@@ -205,6 +206,7 @@ it.skipIf(!hasTestDatabase)(
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("isValid");
       const answer = (await events()).findLast((e) => e.type === "task.completed")!;
       expect(answer.payload.citations).toMatchObject([{ path: "auth.ts", draftRevision: one.id }]);
+      expect((await owner.taskSource(id, answer.seq, 0)).lines.join("\n")).toContain("isValid");
       await send("Would you change it?");
       await wait();
       expect(

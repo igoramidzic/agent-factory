@@ -1,7 +1,8 @@
 import type {
   AutomationChange,
   AutomationKind,
-  ChatTurn,
+  MessageTurn,
+  QueuedMessageAction,
   ChatProject,
   RepositoryRevision,
   TokenUsage,
@@ -300,7 +301,7 @@ export interface TaskStore extends PipelineStore {
    * cancelled), atomically: append `user.message`, clear the error and any cancel
    * request, and put the task back in the queue; the pipeline starts a new turn
    * from it. On a queued or running task: append `user.message` with `steer: true`
-   * and leave the task as it is; the pipeline hands it to the current turn.
+   * unless queue is true, which holds the message for the next turn.
    * Throws StoreError("conflict") while the task waits for an answer or is being
    * cancelled.
    */
@@ -308,9 +309,11 @@ export interface TaskStore extends PipelineStore {
     taskId: string,
     text: string,
     requestId?: string,
-    turn?: ChatTurn,
+    turn?: MessageTurn,
     scopeVersion?: number,
+    queue?: boolean,
   ): Promise<Task>;
+  actOnQueuedMessage(taskId: string, input: QueuedMessageAction): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`

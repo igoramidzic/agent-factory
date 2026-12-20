@@ -1,3 +1,4 @@
+import type { QueuedMessageAction } from "@af/core/api-contract";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
 import type { PipelineState, ReviewQuestion, ReviewAnswer } from "@af/core";
@@ -52,7 +53,7 @@ import {
   type InputRequest,
   type McpToken,
   type ModelUsage,
-  type ChatTurn,
+  type MessageTurn,
   type ChatProject,
   type ChatSource,
   type ImplementationPlan,
@@ -980,8 +981,9 @@ export class PgStore
     taskId: string,
     text: string,
     requestId?: string,
-    turn?: ChatTurn,
+    turn?: MessageTurn,
     scopeVersion?: number,
+    queue = false,
     fix?: Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
   ): Promise<Task> {
     return this.tx(async (db) => {
@@ -989,7 +991,7 @@ export class PgStore
       await unlocked(db, task);
       if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
         throw new StoreError("conflict", "Ask about this merge request in Reviews.");
-      const key = task.options.workflow === "conversation" ? requestId : undefined;
+      const key = task.options.workflow === "conversation" || queue ? requestId : undefined;
       if (turn && !key) throw new StoreError("invalid", "Choose a chat and include a request ID.");
       if (
         fix &&
@@ -1001,11 +1003,17 @@ export class PgStore
         conflict();
       // Preserve legacy v0 retry keys. The same words in another scope are a different turn.
       const fingerprint =
-        turn || scopeVersion
+        queue || turn || scopeVersion
           ? createHash("sha256")
               .update(
                 JSON.stringify(
-                  fix ? [turn, fix.input] : scopeVersion ? [turn, scopeVersion] : turn,
+                  queue
+                    ? ["queue", turn, scopeVersion]
+                    : fix
+                      ? [turn, fix.input]
+                      : scopeVersion
+                        ? [turn, scopeVersion]
+                        : turn,
                 ),
               )
               .digest("hex")
@@ -1014,12 +1022,16 @@ export class PgStore
         intent: turn?.intent,
         approvedPlanId: turn?.approvedPlanId,
         attachment: turn?.attachment?.kind,
+        model: turn?.model,
+        effort: turn?.effort,
+        previousModel:
+          turn?.model && turn.model !== task.options.model ? task.options.model : undefined,
         fingerprint,
       };
       if (key) {
         const prior = await db.query<{ text: string; fingerprint: string | null }>(
           `SELECT payload->>'text' AS text, payload->>'fingerprint' AS fingerprint FROM task_events
-           WHERE task_id=$1 AND type='user.message' AND payload ? 'requestId' AND payload->>'requestId'=$2`,
+           WHERE task_id=$1 AND type IN ('user.message','message.queued') AND payload ? 'requestId' AND payload->>'requestId'=$2`,
           [taskId, key],
         );
         if (prior.rows[0]) {
@@ -1044,6 +1056,11 @@ export class PgStore
         // the row lock orders this against the run finishing, so a message that
         // lands just after the last look is still found (see requeueForMessages).
         if (fix) conflict();
+        if (!queue && (turn?.model || turn?.effort))
+          throw new StoreError(
+            "conflict",
+            "Queue the message to change model or thinking on the next turn.",
+          );
         if (
           turn &&
           (turn.intent !== parseState(task.state).intent || turn.attachment || turn.approvedPlanId)
@@ -1052,9 +1069,9 @@ export class PgStore
             "conflict",
             "Finish the current turn before changing modes, attaching context or approving a plan.",
           );
-        await this.insertEvent(db, taskId, "user.message", {
+        await this.insertEvent(db, taskId, queue ? "message.queued" : "user.message", {
           text,
-          steer: true,
+          ...(!queue && { steer: true }),
           requestId: key,
           ...metadata,
         });
@@ -1122,6 +1139,69 @@ export class PgStore
     });
   }
 
+  // The task lock serializes individual actions with delivery. The batch
+  // event closes the stack independently of the agent's steering cursor.
+  private async pendingMessages(db: Queryable, taskId: string) {
+    const { rows } = await db.query<{
+      seq: string;
+      payload: Pick<MessageTurn, "model" | "effort"> & { text: string; previousModel?: string };
+    }>(
+      `SELECT q.seq, q.payload FROM task_events q
+       WHERE q.task_id=$1 AND q.type='message.queued' AND q.seq > COALESCE((
+         SELECT max(seq) FROM task_events WHERE task_id=$1 AND
+           (type='task.cancelled' OR (type='user.message' AND payload ? 'queuedCount'))
+       ), 0) AND NOT EXISTS (
+         SELECT 1 FROM task_events WHERE task_id=$1 AND seq > q.seq
+           AND type IN ('message.removed','user.message') AND payload->>'queuedSeq'=q.seq::text
+       ) ORDER BY q.seq`,
+      [taskId],
+    );
+    return rows;
+  }
+
+  async actOnQueuedMessage(taskId: string, { seq, action }: QueuedMessageAction): Promise<Task> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      await unlocked(db, task);
+      if (
+        isTerminal(task.status) ||
+        task.cancel_requested ||
+        (action === "steer" && task.status === "awaiting_input")
+      )
+        throw new StoreError("conflict", "The task is no longer accepting this action.");
+      const message = (await this.pendingMessages(db, taskId)).find(
+        (row) => Number(row.seq) === seq,
+      );
+      if (!message) throw new StoreError("conflict", "This message is no longer queued.");
+      if (action === "steer")
+        await this.insertEvent(db, taskId, "user.message", {
+          text: message.payload.text,
+          steer: true,
+          queuedSeq: seq,
+        });
+      else await this.insertEvent(db, taskId, "message.removed", { queuedSeq: seq });
+      return mapTask(task);
+    });
+  }
+
+  private async flushQueue(db: Queryable, taskId: string) {
+    const rows = await this.pendingMessages(db, taskId);
+    if (!rows.length) return;
+    // A batch is one turn. Only the last explicit choices still in the queue count.
+    const selected = rows.findLast((row) => row.payload.model)?.payload;
+    const choice = {
+      model: selected?.model,
+      effort: rows.findLast((row) => row.payload.effort)?.payload.effort,
+    };
+    await this.insertEvent(db, taskId, "user.message", {
+      text: rows.map((row) => row.payload.text).join("\n\n"),
+      queuedCount: rows.length,
+      previousModel: selected?.previousModel,
+      ...choice,
+    });
+    return choice;
+  }
+
   // The message and the requeue commit together: a worker can never pick the
   // task up without seeing what it was woken for.
   private async followUp(
@@ -1130,27 +1210,33 @@ export class PgStore
     text: string,
     source: FollowUpSource = "manual",
     requestId?: string,
-    metadata?: Record<string, unknown>,
+    metadata?: Record<string, unknown> & Pick<MessageTurn, "model" | "effort">,
   ): Promise<Task> {
+    // A manual follow-up can win the lock before requeueForMessages.
+    const queued = await this.flushQueue(db, taskId);
     await this.insertEvent(db, taskId, "user.message", {
       text,
       requestId,
       ...metadata,
       ...(source === "automatic" && { source }),
     });
-    return this.requeue(db, taskId, source);
+    return this.requeue(db, taskId, source, {
+      model: metadata?.model ?? queued?.model,
+      effort: metadata?.effort ?? queued?.effort,
+    });
   }
 
   async requeueForMessages(taskId: string, afterSeq: number): Promise<boolean> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       if (task.status !== "completed" && task.status !== "failed") return false;
+      const choice = await this.flushQueue(db, taskId);
       const { rows } = await db.query(
         "SELECT 1 FROM task_events WHERE task_id = $1 AND type = 'user.message' AND seq > $2 LIMIT 1",
         [taskId, afterSeq],
       );
       if (rows.length === 0) return false;
-      await this.requeue(db, taskId);
+      await this.requeue(db, taskId, "manual", choice);
       return true;
     });
   }
@@ -1158,7 +1244,8 @@ export class PgStore
   private async requeue(
     db: Queryable,
     taskId: string,
-    source: FollowUpSource = "manual",
+    source: FollowUpSource,
+    choice?: Pick<MessageTurn, "model" | "effort">,
   ): Promise<Task> {
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'queued', error = NULL, finished_at = NULL,
@@ -1166,10 +1253,10 @@ export class PgStore
                         state = CASE WHEN ${SERVICE} THEN jsonb_set(
                           CASE WHEN state->>'pinnedConversation'='true' THEN state ELSE state || '{"baseBranch":null,"baseSha":null}'::jsonb END,
                           '{turn}', to_jsonb(coalesce((state->>'turn')::int,1)+1)) ELSE state END,
-                        options = jsonb_set(options, '{followUpSource}', to_jsonb($2::text)),
+                        options = options || $2::jsonb,
                         locked_by = NULL, lease_expires_at = NULL, updated_at = now()
        WHERE id = $1 RETURNING *`,
-      [taskId, source],
+      [taskId, toJson({ followUpSource: source, ...choice })],
     );
     await this.insertEvent(db, taskId, "task.status", { status: "queued" });
     await this.notifyQueued(db);
@@ -1347,6 +1434,10 @@ export class PgStore
       }
       return projection;
     });
+  }
+
+  citedDraft(taskId: string, revision: string) {
+    return savedRevision(this.pool, taskId, revision);
   }
 
   async workingDraft(task: Task) {
@@ -1928,11 +2019,12 @@ export class PgStore
         });
       else await this.insertEvent(db, taskId, "task.failed", { error });
       // Ordered against postMessage by the same row lock. Never strand a late steering message.
+      const choice = await this.flushQueue(db, taskId);
       const unread = await db.query(
         `SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1`,
         [taskId, update.through],
       );
-      if (unread.rowCount) await this.requeue(db, taskId);
+      if (unread.rowCount) await this.requeue(db, taskId, "manual", choice);
       return true;
     });
   }

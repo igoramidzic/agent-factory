@@ -659,7 +659,7 @@ it("replays and streams one private reply and accepts a follow-up without queryi
   });
   await screen.findByText("Hello there");
   expect(screen.queryByText("Private chat")).toBeNull();
-  expect(screen.getByText("Answering")).toBeDefined();
+  expect(screen.queryByText("Answering")).toBeNull();
   await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "Why?{Enter}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
   expect(sendMessage.mock.calls[0]?.[1].requestId).toBeTruthy();
@@ -696,4 +696,15 @@ it("offers to restore an archived chat and keeps a working one out of the archiv
   await user.click(await screen.findByRole("button", { name: "Chat options" }));
   const item = await screen.findByRole("menuitem", { name: "Archive" });
   expect(item.getAttribute("aria-disabled")).toBe("true");
+});
+
+it("keeps an open panel in place while the task loads, so nothing shifts when it arrives", async () => {
+  sessionStorage.setItem(`agent-factory.changes-panel:${running.id}`, "open");
+  try {
+    openTask(running, { getTask: () => new Promise<never>(() => undefined) });
+    expect(screen.getByText("Loading task…")).toBeDefined();
+    expect(screen.getByRole("region", { name: "Side panel" })).toBeDefined();
+  } finally {
+    sessionStorage.removeItem(`agent-factory.changes-panel:${running.id}`);
+  }
 });

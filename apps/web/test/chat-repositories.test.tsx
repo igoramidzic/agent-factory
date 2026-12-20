@@ -36,7 +36,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const missing = (name: string) => expect(screen.queryByRole("button", { name })).toBeNull();
 const option = (name: string | RegExp) => screen.getByRole("option", { name });
 const selection = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("option", { name: "team/" + name }));
+  await user.click(await screen.findByRole("option", { name }));
 };
 const disabled = (element: HTMLElement) => element.getAttribute("aria-disabled") === "true";
 
@@ -103,16 +103,16 @@ it("keeps a primary edit target, saves four read-only sources and submits their 
   await user.click(button("1 included repository"));
   // What is picked stays in the list, checked, above the rest.
   const picked = within(await screen.findByRole("group", { name: "Selected" }));
-  expect(
-    picked.getByRole("option", { name: /team\/api.*Primary/ }).getAttribute("aria-checked"),
-  ).toBe("true");
-  await user.click(await screen.findByRole("option", { name: "team/ui" }));
+  expect(picked.getByRole("option", { name: /^api.*Primary/ }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  await user.click(await screen.findByRole("option", { name: "ui" }));
   for (const repo of ["docs", "data", "sdk"]) await selection(user, repo);
   // Five is the most: the rest can be seen but not added.
-  expect(disabled(option("team/tools"))).toBe(true);
+  expect(disabled(option("tools"))).toBe(true);
   expect(screen.getAllByText("Read-only")).toHaveLength(4);
   expect(readDraft(draftKey("", "me")).contextRepos?.map((r) => r.ref)).toEqual(refs.slice(1, 5));
-  await user.click(option(/team\/data.*Read-only/));
+  await user.click(option(/^data.*Read-only/));
   await selection(user, "tools");
   await user.click(button("Done"));
   expect(button("5 included repositories")).toBeTruthy();
@@ -217,12 +217,9 @@ it("permits a saved GitLab project without push access only as a secondary sourc
     }),
   });
   await user.click(await screen.findByRole("button", { name: "Add repositories" }));
-  expect(disabled(await screen.findByRole("option", { name: /team\/ui.*pushing needs/ }))).toBe(
-    true,
-  );
+  expect(disabled(await screen.findByRole("option", { name: /^ui.*pushing needs/ }))).toBe(true);
   await selection(user, "api");
-  for (const name of [/team\/data/, /team\/docs/, /unknown\/repo/])
-    expect(disabled(option(name))).toBe(true);
+  for (const name of [/^data/, /^docs/, /^repo/]) expect(disabled(option(name))).toBe(true);
   await selection(user, "ui");
   await user.click(button("Done"));
   await user.type(

@@ -338,7 +338,8 @@ export function TaskSummary({
               may take a couple of minutes.
             </span>
           ) : (
-            doing && (
+            doing &&
+            task.workflow !== "conversation" && (
               <span
                 title={doing}
                 className="min-w-0 truncate text-muted-foreground @max-[33rem]/header:hidden"
