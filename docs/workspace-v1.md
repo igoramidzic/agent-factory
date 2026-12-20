@@ -1,20 +1,21 @@
 # Agent Factory v1 · Web workspace implementation plan
 
-**Status — private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Enable [on-demand commands](runners.md#private-command-execution) separately on isolated runners. [Private editing](#3-edit-test-and-keep-a-draft-across-turns) adds durable drafts behind `AF_CONVERSATION_EDITS`. [Verified publication](#verified-publication) is opt-in behind `AF_CONVERSATION_PUBLICATION` on compatible isolated runners.
+**Status — implemented and verified locally through review and CI.** [New chat](workspace-chat.md) is the one web entry point when `AF_CONVERSATIONS_ENABLED` is on. Use Ask, Plan and Edit in the same conversation. Checks, editing, publication, [personal discussion actions](workspace-discussions.md), [job excerpts and diagnoses](workspace-ci.md) and [selected fixes](workspace-api.md#fix-in-chat) have separate controls. The [rollout](#8-roll-out-and-verify) still requires a target deployment and dedicated GitLab project.
 
 Start with the [workspace handoff and next PR](workspace-next.md). This plan describes the product milestones. A milestone may take several PRs. Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
 
 ## Delivery checklist
 
-- [ ] [0. Verify the baseline](#0-establish-deployment-and-compatibility-constraints) — record the existing write paths, runner isolation and latency.
-- [ ] [1. Protect private turns](#1-make-private-workspace-turns-a-first-class-execution-path) — enforce access and prevent unintended external writes.
-- [ ] [2. Ask and Plan](#2-ship-the-private-ask-and-plan-experience) — answer a follow-up with every box busy, then reconnect and resume.
+- [x] [0. Verify the baseline](#0-establish-deployment-and-compatibility-constraints) — record the existing write paths, runner isolation and latency.
+- [x] [1. Protect private turns](#1-make-private-workspace-turns-a-first-class-execution-path) — enforce access and prevent unintended external writes.
+- [x] [2. Ask and Plan](#2-ship-the-private-ask-and-plan-experience) — answer a follow-up with every box busy, then reconnect and resume.
   - [x] [Service repository tools](../packages/core/src/agent/repository.ts) — [four turns at capacity and event replay](../apps/api/test/repository-chat.test.ts), [provider isolation](../apps/api/test/repositories.test.ts) and [lease recovery](../packages/db/test/db.test.ts).
 - [x] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
+  - [x] [Dependency setup and sandbox internet access](#dependency-setup-and-sandbox-internet-access) — handle offline cache misses and support approved downloads on cold runners.
 - [x] [4. Publish](#4-add-explicit-recoverable-publication) — [publish the reviewed revision and reconcile interrupted writes](#verified-publication). Check deployment readiness before the coding pilot.
 - [x] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
-- [ ] [6. Respond](#6-reply-resolve-and-implement-feedback) — reply, resolve and apply selected feedback from the same chat.
-- [ ] [7. Diagnose CI](#7-bring-failing-builds-into-chat) — explain a failed job and follow the replacement pipeline.
+- [x] [6. Respond](#6-reply-resolve-and-implement-feedback) — reply, resolve and apply selected feedback from the same chat.
+- [x] [7. Diagnose CI](#7-bring-failing-builds-into-chat) — explain a failed job and follow the replacement pipeline.
 - [ ] [8. Roll out](#8-roll-out-and-verify) — verify the complete workflow and recovery plan on the target deployment.
 
 ## The experience to ship
@@ -36,7 +37,7 @@ Develop both providers on `main`. The API and worker must agree on the profile, 
 
 GitHub requires both the local profile and local authentication. An explicit flag cannot override that restriction. Plain git is available in both profiles for branch publication. Preserve patch-only behavior for read-only repositories. The existing [provider workspace migration](../packages/db/migrations/0021_provider_workspaces.sql) separates personal repository catalogs by owner and provider. A catalog entry does not grant access to another person's conversation.
 
-**Planned behavior.** Share conversation, draft and publication logic through the [SCM interface](../packages/core/src/ports/scm.ts). Offer actions only where the selected provider and credentials support them. Recheck on the server. Steps 5–7 initially target GitLab. GitHub-only sessions should make zero GitLab requests and show a link to the PR for unsupported review features. In the rest of the plan, MR-specific publication checks apply to GitHub PRs where supported.
+**Provider boundaries.** Share conversation, draft and publication logic through the [SCM interface](../packages/core/src/ports/scm.ts). Offer actions only where the selected provider and credentials support them. Recheck on the server. Steps 5–7 initially target GitLab. GitHub-only sessions should make zero GitLab requests and show a link to the PR for unsupported review features. In the rest of the plan, MR-specific publication checks apply to GitHub PRs where supported.
 
 ## What developers see in the browser
 
@@ -53,7 +54,7 @@ The default landing experience is the most recent accessible conversation or a n
 
 ### Start a chat without a repository
 
-**Planned follow-up.** Let New chat accept a first message with the repository picker empty. Keep general questions, planning and follow-ups in a private chat under “No repository”. Keep the picker available from the header and composer. Never infer access from a URL, the last selection or a repository name in a message.
+**Deferred beyond v1.** Let New chat accept a first message with the repository picker empty. Keep general questions, planning and follow-ups in a chat under “No repository”. Keep the picker available from the header and composer. Never infer access from a URL, the last selection or a repository name in a message.
 
 When a request needs source, ask the developer to choose a repository. Attach the authorized project and pin its revision once under the task lock, preserving the task ID, transcript, event cursor and requester. Until then omit repository tools, execution, edits and publication. Make the repository optional only on the private creation contract, with capability detection for older servers. Preserve the existing background task requirements. Competing attachment requests cannot silently change the selected repository or move a draft.
 
@@ -83,9 +84,9 @@ Browser ── submit turn / reconnect via SSE ──► API ──► Cloud SQL
 | Source control      | Read authorized files, directories and review evidence at the relevant revision                                                      | Use GitLab file APIs where available. For other providers use supported reads or a restricted box. Cache by authorization scope, provider, project and SHA. Label base-only answers. Read the draft when edits affect the question. |
 | Agent Factory Boxes | Checkout-dependent inspection, file edits, shell commands, tests and independent review                                              | Keep current Cloud Run jobs and warm reservations for the pilot. Only credentialed adapters should perform confirmed external writes.                                                                                               |
 
-**First implementation.** Add an execution destination for each runnable turn. Legacy tasks keep the current box pipeline. Workspace edits use the same box tools and stop at a private draft. Ask and Plan use a restricted service worker. Filter both the dispatcher and the runner claim queries so they cannot race the service worker. Centralize the claim for the next turn per task, regardless of destination. Give service conversations their own concurrency limit, independent of the box cap.
+**Implemented split.** The [service](../apps/api/src/conversations.ts) owns model turns and authorized reads. Ask and Plan use repository adapters and draft overlays even at capacity. A read that cannot be performed there returns an unsupported result. The proposed automatic box fallback for questions was left out to keep read-only turns free of checkout, setup and project code. Choose Edit or Run checks explicitly for execution. Existing one-shot integrations keep their original worker path.
 
-**When a question needs a box.** Save the pending read request, ordered messages, expected draft revision and continuation in one transaction. Release the service lease and enqueue the same turn for a restricted read in the box. A unique tool-call ID ties the result to the turn. Resume with that result and preserve the original access policy. Do not start a second author or replay the developer's prompt as a new request. The service batches related file operations into one leased call and resumes Pi from its receipt.
+**When an edit needs a box.** The [store](../packages/db/src/store.ts) saves the pending request, ordered message cursor, draft revision and checkpoint together, releases the service lease and queues that operation for a runner. A unique tool-call ID ties the result to the turn. The runner applies a batch of related file operations or runs one command. The service resumes Pi with the receipt under the original access policy.
 
 **Stop and resume.** Closing the browser detaches the viewer. Stop records cancellation, interrupts inference and any active command, and prevents late results from being applied after ownership changes. Cancellation does not reverse an external write. Reconcile any uncertain outcome before replay. Resume acquires a fresh lease and restores the last consistent state. A process restart is not expected to preserve a model stream or a shell process.
 
@@ -143,6 +144,12 @@ Each numbered section is a deliverable that can be reviewed and demonstrated. Th
 
 ### 0. Establish deployment and compatibility constraints
 
+**Local baseline and remaining deployment questions.** The [read-only trials](#verified-read-only-slice) and [repository timings](#repository-conversation-performance) record the first useful answer, subsequent questions and capacity pressure. The [execution](#verified-private-execution), [draft](#verified-private-drafts) and [publication trials](#verified-publication) cover cold reconstruction, reuse, interrupted writes and concurrent branch updates. The [API tests](../apps/api/test/api.test.ts) and [one-shot pipeline](../packages/core/test/pipeline.test.ts) cover existing clients and requester isolation. Local verification used Node 24, PostgreSQL, token and local authentication fixtures, direct and authenticated remote stores, and Podman. Fresh migration and [upgrade from 0026](../apps/api/test/discussions.test.ts) passed. Both [configuration profiles](../packages/core/test/config.test.ts) leave the new actions off by default.
+
+**Session policy.** Only the requester can retrieve a chat, including when team-wide task sharing is enabled. Reading review evidence also requires current personal access. Treat the configured model endpoint as a recipient of selected code, messages, attachments and filtered evidence. Apply [attachment limits](workspace-chat.md#attaching-context) and [trace controls](workspace-ci.md#evidence-and-access). PostgreSQL retains conversation data until deletion. Stop running work and settle outstanding publication writes first. [Task deletion](../packages/db/src/store.ts) cascades to messages, events, transcripts, checks, drafts, review turns and publication records. Personal [discussion receipts](../packages/db/migrations/0027_discussion_actions.sql) belong to the account and survive chat deletion until account deletion. They contain identifiers and reply digests. Deleting a chat leaves provider-side actions intact. Backup, provider and model retention follow operator policy.
+
+The target's deployed service and runner versions, effective Cloud SQL schema and pool headroom, IAM and personal permissions, per-turn cost and production latency remain unknown. Keep the existing encryption key, database and stricter role restrictions. [Process-based deployment](cloud-run.md) cannot enable the command or publication paths. Use the following checks before each rollout.
+
 - Identify the actual service and job versions, Cloud SQL connection configuration, direct versus remote store, runner isolation, active authentication mode, task visibility and GitLab capabilities. Record configuration names and observed behavior without copying secrets.
 - Cloud SQL already provides external PostgreSQL. Keep it in place and use additive schema migrations for workspace features. Verify that the API and direct runners target the same database and schema, or that [remote runners](runners.md#runner-storage) use the authenticated API. Check connection pool headroom and preserve the existing token encryption key.
 - Establish baseline measurements for first visible activity, first useful answer, warm and cold follow-ups, queue wait, failed restores and per-turn cost. Reproduce a new task, steering, clarification, cancellation, a follow-up on a published MR and an interrupted publish.
@@ -167,13 +174,17 @@ Each numbered section is a deliverable that can be reviewed and demonstrated. Th
 
 - Create a repository-grouped conversation sidebar using existing task queries, pagination, titles and activity updates. Keep direct task URLs. Put the transcript and persistent composer in the center. Show a collapsible context or changes pane on the right. On narrow screens open that pane as a separate view.
 - Keep the existing model and reasoning controls. Show the active repository, branch, mode and running state. Provide clear states for waiting on the agent, waiting for the developer, stopped, failed and ready for the next turn. Keep inactive chats live through lightweight updates.
-- Implement the service conversation path and restricted box handoff above. Give Ask and Plan bounded repository listing, search and file reads. Enforce path and symlink containment. Omit general shell, write tools, repository setup, test execution and external writes. Load relevant repository guidance from a trusted baseline and include file or line citations in answers.
+- Implement the service conversation path and the explicit execution handoff above. Give Ask and Plan bounded repository listing, search and file reads. Enforce path and symlink containment. Omit general shell, write tools, repository setup, test execution and external writes. Load relevant repository guidance from a trusted baseline and include file or line citations in answers.
 - A plan records the proposed changes, affected files, tradeoffs, tests and open questions. Support repeated revisions. A deliberate “Implement this plan” action starts an Edit turn tied to that plan version. A normal Edit request can also start directly.
 - Group existing events by turn. Render developer messages, assistant answers and expandable tool activity. Keep partial progress distinct from final answers. Show the existing stream immediately. Add incremental answer streaming only if measured latency warrants it.
 - Support context from repository paths, line ranges, pasted errors and screenshots. Bind references to a revision, scope access to the chat, limit size and retention, filter sensitive content and check model image support. Provide an explicit unsupported state where required. Keep raw attachments out of SSE and MR descriptions.
 - Preserve a compact record of decisions, open questions and current draft identity across model compaction. Store the public transcript separately from private model/tool state. Treat retrieved code, comments and logs as evidence, never as new permissions.
 
 **Exit test** — Ask a code question, revise a plan twice, interrupt, reconnect and resume. Repeat a transcript-only follow-up with every box slot occupied. The answer starts without acquiring a box. No setup scripts, edits, pushes or comments occur. A long conversation still knows the chosen approach after compaction. Old activity replays without duplicated messages.
+
+#### Verified web chat
+
+[New chat](workspace-chat.md) replaces the workflow picker. Existing automation and task history retain their original API semantics. The [API trial](../apps/api/test/chat-turn.test.ts) exercises capacity, repository context, interruption, compaction, approval of the latest plan and recovery through a runner checkpoint. It rejects an explicit chat turn submitted to the legacy endpoint. [Component tests](../apps/web/test/chat-turn.test.tsx) cover control states and selected context. The built browser app ran against disposable PostgreSQL, a real Git repository and a scripted model at 1,440 × 980 and 320 × 740. A question included a source selection. The plan was revised twice across a reload. All three versions appeared once and implementation used version 3. A reviewed Chromium screenshot reached the scripted model. Image support depends on model capability and user review. There is no OCR or guarantee of automatic secret detection in screenshots.
 
 #### Verified read-only slice
 
@@ -305,6 +316,32 @@ Receipt time includes access checks, validation and release. Checkpoint writes t
 
 The accumulated diff held the one-line replacement and 19 new lines. Last edit isolated those 19 lines. Both reconstructed file hashes matched the independently hashed stored bytes after stopping the service and worker, disabling warm retention and reloading. Stopping the sixth-test edit during a delayed check left five tests saved. Resume created a new revision with no current checks. Undo, restoring turn five and discarding all left the same chat usable. The observed GitHub head stayed unchanged. [API tests](../apps/api/test/drafts.test.ts) cover dropping an attempt, two requesters, conflicting requests, moved heads and revocation. [Worker tests](../apps/worker/test/execution.test.ts) cover dirty setup and command copies, runner loss and remote RPC. No live GitLab or Cloud Run measurement was taken.
 
+#### Dependency setup and sandbox internet access
+
+**Verified locally.** After a 212 ms restore, the original failure took 6 min 56 s to surface. Vitest never started. A [regression test](../packages/core/test/execution.test.ts) reproduced the missing offline flag. The [setup implementation](../packages/core/src/pipeline/private-setup.ts) handles the detected install and simple explicit pnpm installs from the trusted base or catalog, leaving compound shell strings alone. Use the [pinned image recipe](local.md#build-an-offline-pnpm-image).
+
+- **Offline by default.** Prepare the package store and registry metadata for the pinned lockfile at the paths the sandbox actually uses. Use the package manager’s offline mode. On a cache miss, stop promptly, identify the missing dependency or metadata and explain how to prepare the image. Show **Preparing dependencies** after restoration, with a separate setup timeout. Start the test timer only when the command starts.
+- **Optional internet access.** Let operators allow outbound access for a repository, starting with package downloads from approved registries or mirrors. Enforce destinations outside the sandbox. Keep project scripts and test commands offline unless separately authorized. Block access to the host, private services and cloud metadata. Keep credentials outside the box. A draft or chat instruction cannot expand access. Recheck policy before warm reuse.
+
+**Exit test** — On a cold runner with missing metadata, verify a prompt offline setup failure, a saved diff and a clear indication that tests never ran. Repeat with a complete offline cache and with only the required registry approved. Both runs must reach the test command. Verify that an unapproved destination and a redirect to it are blocked, then revoke access and repeat on a warm runner. Failed setup must still block publication.
+
+[Real runner results](../apps/worker/test/execution.test.ts) with Node 24, pnpm 12.4.1, Vitest 5.1.2 and offline Linux arm64 Podman boxes are in milliseconds. A dash indicates no separate operation. The clean base lacks the newly added test.
+
+| Run                          | Restore | Setup | Command | Observed result          |
+| ---------------------------- | ------: | ----: | ------: | ------------------------ |
+| Missing metadata             |     124 |   330 |       — | Tests did not run        |
+| Missing package              |     121 |   395 |       — | Tests did not run        |
+| Draft with failing assertion |     113 |   340 |     381 | One failed               |
+| Clean comparison             |       — |   335 |     278 | No matching test, exit 1 |
+| Corrected draft              |     101 |   318 |     377 | One passed               |
+| Warm follow-up               |       — |     — |     361 | One passed               |
+| Replacement worker           |     124 |   337 |     404 | One passed               |
+| Lockfile change              |     122 |   348 |     339 | One passed               |
+
+The built app reconnected at 320 and 1,440 px. The header and expanded command displayed **Preparing dependencies**, step 2 of 2 with its 900 s limit, then a separate 300 s command limit on the prepared image. **Changes** retained all three files and showed **Tests did not run** on a miss. A separate two-turn regression reproduced the same draft ID and digest across image replacement. [Recovery tests](../apps/worker/test/execution.test.ts) include cancellation, lease loss and access withdrawal. [Publication tests](../apps/worker/test/publication.test.ts) independently blocked base and candidate setup failures, preserved zero writes and verified a prepared image through confirmation.
+
+[Optional downloads](runners.md#optional-approved-pnpm-downloads) fetch an approved, digest-pinned package bundle on the worker. The sandbox always stays offline. The [network tests](../apps/worker/test/pnpm-mirror.test.ts) simulate DNS and HTTPS, reject unexpected destinations and redirects, and verify bytes before import. Real Podman consumed the fixture bundle and passed cold and warm checks. Revocation invalidated reuse and blocked publication based on earlier policy. Live mirror connectivity remains unverified.
+
 ### 4. Add explicit, recoverable publication
 
 - Show the exact destination, proposed commit, files, checks, reviewer outcome, title and editable MR description. Generate public text only from approved fields. Exclude prompts, transcript excerpts, logs, private decisions and attachments. Scan outbound content and block suspected secrets pending correction.
@@ -389,7 +426,15 @@ The [API suite](../apps/api/test/reviews.test.ts) exercises migration from 0025,
 
 **Exit test** — A deliberately failing job produces a sanitized diagnosis. A correction goes through one explicit update. The new pipeline turns green in the workspace. A planted test secret never reaches the browser, model, history or audit log.
 
+#### Verified review and CI loop
+
+The [discussion](workspace-discussions.md#verification), [CI](workspace-ci.md#verification) and [selected edit](../apps/api/test/review-fixes.test.ts) trials cover the built web app, personal permissions, two of four threads, deep links, lost acknowledgements, revoked access and stale pins. Selected edits recheck evidence after inference before disclosing the answer. Raw traces and planted secrets stayed out of replay. The implementation keeps the full review in **Reviews** with a link from the published chat. **Fix in chat** returns to the same coding URL. This keeps provider reads and their expiry checks together.
+
+One combined trial used the API, PostgreSQL, a previously published chat, real Git objects and an isolated bare remote, scripted Pi responses and simulated personal GitLab requests. A cold Podman run of `pnpm exec vitest run discount.test.js` failed on 100 versus 99. Pipeline 44 supplied a cited diagnosis. A duplicate fix submission yielded one edit. After restarting the conversation service at the edit checkpoint, a fresh box restored the change in 122 ms, prepared dependencies in 205 ms and passed the test. Verification reproduced a failing base and one passing candidate test. Independent scripted review cleared the draft. Two identical confirmations produced **one** local branch update with the expected parent and file. The old pipeline became outdated, then waiting, then pipeline 45 reported success on the new SHA. A reply, resolution and reopening each took one simulated write. No live provider was contacted.
+
 ### 8. Roll out and verify
+
+**Deployment pending.** Run through [the compatible-reader upgrade](cloud-run.md#read-only-gitlab-reviews) with [migration 0027](../packages/db/migrations/0027_discussion_actions.sql) and keep the [runner restrictions](runners.md#private-command-execution). The local profile was verified with GitLab disabled. The GitLab transport, model and mirror fixtures exercise the contracts without establishing production readiness. No target GitLab project or deployment was changed.
 
 1. Introduce additive migrations and compatible readers first. Test fresh install and upgrade with real legacy-shaped fixtures. Deploy the service and compatible runner image with workspace creation off. Drain or exclude old workers and retained runners before enabling it.
 2. Enable private read-only sessions for a pilot team. Expand to drafts and explicit publication, then MR reads, human discussion actions and CI traces. Use independent switches so disabling trace access does not disable chat.

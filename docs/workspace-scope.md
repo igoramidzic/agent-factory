@@ -10,33 +10,34 @@ The [implementation plan](workspace-v1.md) explains how to build and verify this
 
 ## V1 checklist
 
-The first pilot covers private conversation through publication. The full release adds GitLab review and CI. [Provider defaults](workspace-v1.md#one-codebase-two-provider-defaults) determine which actions are available. Keep the app usable when GitLab is disabled.
+The checkmarks record local implementation and verification, including real PostgreSQL, Git and Podman with scripted model and GitLab fixtures. The [target rollout](workspace-v1.md#8-roll-out-and-verify) remains separate. [Provider defaults](workspace-v1.md#one-codebase-two-provider-defaults) determine availability. Chat remains usable with GitLab disabled.
 
 ### Foundations
 
-[Steps 0–1](workspace-v1.md#0-establish-deployment-and-compatibility-constraints) · 6 capabilities
+[Steps 0–1](workspace-v1.md#0-establish-deployment-and-compatibility-constraints) · 6 capabilities · [Access, retention and deployment constraints](workspace-v1.md#0-establish-deployment-and-compatibility-constraints)
 
 - [x] **[Action permissions](https://docs.factory.com/autonomy-and-safety/permission-rules)** — Separate reading, editing, executing and publishing. Confirm external writes and enforce team policy server-side.
 - [x] **[Isolated execution](https://docs.factory.com/autonomy-and-safety/sandbox)** — Constrain file and network access. [Verified on Podman](../apps/worker/test/execution.test.ts) with offline setup, a clean copy per command and no host credentials or mounts. Process runners cannot enable private execution.
-- [ ] **[Secret protection](https://docs.factory.com/autonomy-and-safety/droid-shield)** — Scan outgoing changes for credentials. Extend protection to CI excerpts before sending them to a model.
-- [ ] **[Sign-in and roles](https://docs.factory.com/enterprise/identity-and-access)** — Reuse existing identity and team membership. Recheck authorization on every project action.
+  - [x] [Sandbox internet access](workspace-v1.md#dependency-setup-and-sandbox-internet-access) — Keep checks offline. Operators can approve exact dependency bundles for the worker to fetch from a mirror.
+- [x] **[Secret protection](https://docs.factory.com/autonomy-and-safety/droid-shield)** — Scan outgoing changes for credentials. Extend protection to CI excerpts before sending them to a model.
+- [x] **[Sign-in and roles](https://docs.factory.com/enterprise/identity-and-access)** — Reuse existing identity and team membership. Recheck authorization on every project action.
 - [x] **[Action history](https://docs.factory.com/enterprise/audit-log)** — Record the actor, target, authorized action, revision and result for [private draft publication](workspace-api.md#recovery-and-replay).
-- [ ] **[Session data policy](https://docs.factory.com/enterprise/droid-session-data)** — Define who can see private discussions, how long they persist and how deletion works. Exclude raw CI logs.
+- [x] **[Session data policy](https://docs.factory.com/enterprise/droid-session-data)** — Define who can see private discussions, how long they persist and how deletion works. Exclude raw CI logs.
 
-### Private chat
+### Chat
 
-[Steps 1–2](workspace-v1.md#1-make-private-workspace-turns-a-first-class-execution-path) · 10 capabilities
+[Steps 1–2](workspace-v1.md#1-make-private-workspace-turns-a-first-class-execution-path) · 10 capabilities · [Verified web chat](workspace-v1.md#verified-web-chat)
 
-- [ ] **[Web workspace](https://docs.factory.com/factory-app/overview)** — Make the existing browser app the place to code, review and follow builds.
+- [x] **[Web workspace](https://docs.factory.com/factory-app/overview)** — Make the existing browser app the place to code, review and follow builds.
 - [x] **[A chat that outlives the job](https://docs.factory.com/api-reference/sessions)** — Keep a timeline across questions, edits, tests and follow-ups. Reuse task messages and events. A finished run should leave the composer open.
-- [ ] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Group chats by repository and show which need an answer. Reuse task history and status.
+- [x] **[Project and session switcher](https://docs.factory.com/factory-app/overview)** — Group chats by repository and show which need an answer. Reuse task history and status.
 - [x] **[Ask without changing code](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Let “where is auth handled?” end in an answer. The [at-capacity API test](../apps/api/test/repository-chat.test.ts) and [browser smoke test](workspace-v1.md#verified-read-only-slice) cover read-only answers and follow-ups. [Performance trials](workspace-v1.md#repository-conversation-performance) measure reuse of authorized, revision-pinned evidence across questions.
-- [ ] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
-- [ ] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
+- [x] **[Plan before editing](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Explore the repository, clarify the goal and revise a plan before approving implementation.
+- [x] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
 - [x] **[Live activity and results](https://docs.factory.com/droid-cli/settings)** — Show what is running, expandable tool output, test failures and the final answer. [Private commands](workspace-v1.md#verified-private-execution) stream and replay in the same chat.
-- [ ] **[Long conversation memory](https://docs.factory.com/api-reference/sessions)** — Summarize older turns while preserving decisions and recent evidence. Reuse Pi compaction.
-- [ ] **[Attach context to a turn](workspace-v1.md)** — Bring a file, selected lines, screenshot or error excerpt into the conversation without retyping it.
-- [x] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Private chat reads root and ancestor `AGENTS.md` files at the pinned commit. [Tests](../packages/core/test/repository.test.ts) verify that guidance is untrusted and grants no additional tools.
+- [x] **[Long conversation memory](https://docs.factory.com/api-reference/sessions)** — Summarize older turns while preserving decisions and recent evidence. Reuse Pi compaction.
+- [x] **[Attach context to a turn](workspace-v1.md)** — Bring a file, selected lines, screenshot or error excerpt into the conversation without retyping it.
+- [x] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Chat reads root and ancestor `AGENTS.md` files at the pinned commit. [Tests](../packages/core/test/repository.test.ts) verify that guidance is untrusted and grants no additional tools.
 
 ### Editing and publishing
 
@@ -53,26 +54,26 @@ The first pilot covers private conversation through publication. The full releas
 
 [Steps 5–6](workspace-v1.md#5-build-the-gitlab-review-workspace) · 9 capabilities
 
-[Read-only review trials](workspace-v1.md#verified-gitlab-reviews) cover personal reads, current pipelines, revision changes and revoked access. The broader personal access and refresh items stay open until write permissions and stale actions are verified.
+[Review trials](workspace-v1.md#verified-gitlab-reviews), [personal actions](workspace-discussions.md) and [selected fixes](workspace-v1.md#verified-review-and-ci-loop) cover authorization, writes and stale selections against a simulated self-managed installation. Permission behavior on the target version is unverified.
 
-- [ ] **[Personal GitLab access](https://docs.factory.com/enterprise/self-managed-scm)** — Use the signed-in developer’s actual project access. Verify self-managed instance support and permitted writes.
+- [x] **[Personal GitLab access](https://docs.factory.com/enterprise/self-managed-scm)** — Use the signed-in developer’s actual project access. Verify self-managed instance support and permitted writes. The [fixture](../apps/api/test/discussions.test.ts) covers project roles and access denial. The target installation still needs rollout verification.
 - [x] **[My merge requests and reviews](https://docs.factory.com/factory-app/code-review)** — Include authored merge requests and requests for review, even for changes started outside Agent Factory.
 - [x] **[Open an existing MR by link](https://docs.factory.com/factory-app/code-review)** — Paste a merge request URL and discuss its current diff, even when no agent created it.
 - [x] **[Merge readiness](https://docs.factory.com/workstreams/pull-requests)** — Show latest revision, conflicts, reviewers, checks and open discussions together.
 - [x] **[Chat about a review](https://docs.factory.com/factory-app/code-review)** — Ask why a line changed or what could break, using the current MR diff as context.
-- [ ] **[Read and reply inline](https://docs.factory.com/automations/code-review-ci)** — Extend the existing thread reader. Draft, edit and send a reply as yourself beside the relevant line.
-- [ ] **[Resolve and reopen threads](https://docs.gitlab.com/api/discussions/)** — After verifying a fix, change the thread state in GitLab and reflect the result locally.
-- [ ] **[Fix selected feedback](https://docs.factory.com/workstreams/pull-requests)** — Reuse suggestion selection to send only the chosen comments to the owning chat. Show the resulting patch.
-- [ ] **[Refresh after external changes](https://docs.gitlab.com/api/merge_requests/)** — Reconcile GitLab state on reopen and before writes. Reject a stale action when someone else pushed.
+- [x] **[Read and reply inline](https://docs.factory.com/automations/code-review-ci)** — Extend the existing thread reader. Draft, edit and send a reply as yourself beside the relevant line.
+- [x] **[Resolve and reopen threads](https://docs.gitlab.com/api/discussions/)** — After verifying a fix, change the thread state in GitLab and reflect the result locally.
+- [x] **[Fix selected feedback](https://docs.factory.com/workstreams/pull-requests)** — Reuse suggestion selection to send only the chosen comments to the owning chat. Show the resulting patch.
+- [x] **[Refresh after external changes](https://docs.gitlab.com/api/merge_requests/)** — Reconcile GitLab state on reopen and before writes. Reject a stale action when someone else pushed.
 
 ### GitLab CI
 
-[Step 7](workspace-v1.md#7-bring-failing-builds-into-chat) · 4 capabilities
+[Step 7](workspace-v1.md#7-bring-failing-builds-into-chat) · 4 capabilities · [Job evidence](workspace-ci.md) · [Verified loop](workspace-v1.md#verified-review-and-ci-loop)
 
 - [x] **[Pipeline status on the MR](https://docs.factory.com/workstreams/pull-requests)** — Show running, passed and failed checks for the current commit. Distinguish local tests from remote CI.
-- [ ] **[Failed job logs](https://docs.gitlab.com/api/jobs/)** — Show the failing stage, job and relevant redacted trace lines without a GitLab tab.
-- [ ] **[Explain this failure](https://docs.gitlab.com/api/jobs/)** — Give chat the failing job excerpt and exact commit. Require evidence for the diagnosis and flag uncertainty.
-- [ ] **[Fix and verify on demand](https://docs.factory.com/workstreams/pull-requests)** — Send a failed check back to the same chat. Test a fix, publish on approval and track the replacement pipeline.
+- [x] **[Failed job logs](https://docs.gitlab.com/api/jobs/)** — Show the failing stage, job and relevant redacted trace lines without a GitLab tab.
+- [x] **[Explain this failure](https://docs.gitlab.com/api/jobs/)** — Give chat the failing job excerpt and exact commit. Require evidence for the diagnosis and flag uncertainty.
+- [x] **[Fix and verify on demand](https://docs.factory.com/workstreams/pull-requests)** — Send a failed check back to the same chat. Test a fix, publish on approval and track the replacement pipeline.
 
 ## Consider later
 
@@ -80,7 +81,7 @@ Revisit [queueing, search, forks and conflict assistance](workspace-v1.md#web-en
 
 ### Coding conversations
 
-- **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Make project selection optional for a new private chat. Attach a repository later in the same conversation when code access is needed.
+- **[Start without a repository](workspace-v1.md#start-a-chat-without-a-repository)** — Make project selection optional for a new chat. Attach a repository later in the same conversation when code access is needed.
 
 - **[Queue the next instruction](https://docs.factory.com/changelog/release-notes)** — Queue a separate turn to run later while keeping live steering available for the current turn.
 - **[Fork a conversation](https://docs.factory.com/droid-cli/cli-reference)** — Try a competing approach from a copy without changing the original discussion.

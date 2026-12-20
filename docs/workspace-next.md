@@ -1,6 +1,6 @@
 # Web workspace handoff
 
-**PR 6 delivered on `main`.** [Read and discuss a GitLab merge request](#next-pr) covers [milestone 5](workspace-v1.md#5-build-the-gitlab-review-workspace). Reviews and publication remain off by default. No following PR has been selected.
+**PR 7 delivered locally.** The expanded [workspace v1](#workspace-v1) implementation is on local `main`. The local app serves one chat composer. [Hosted rollout and verification](workspace-v1.md#8-roll-out-and-verify) remain pending. No following assignment has been selected.
 
 | What you want                                                     | What to ask Codex                                                                       |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -11,15 +11,15 @@
 
 A developer should be able to ask a question, discuss a plan, edit, test, inspect the actual diff, publish deliberately and respond to review and CI in the same chat. V1 ends at a reviewable, passing merge request. Approval and merge stay with the host.
 
-| Product outcome                            | Where we stand                                                                                                                | What would move us forward                                                                                                                                                                                        |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Understand the code                        | Private service-side Pi conversations, repository tools and citations work without a box.                                     | Preserve responsive questions at capacity. Structured plans, attachments and other open items remain in the [checklist](workspace-scope.md#private-chat).                                                         |
-| Keep working across sessions               | Edits, checks, recovery and draft history survive a cold restart.                                                             | Keep history and citations tied to their original bases as the chat advances.                                                                                                                                     |
-| Publish deliberately                       | A private draft can be verified, confirmed and reconciled in the same chat.                                                   | Verify [runner readiness](runners.md#publishing-private-drafts) and hosted behavior before enabling a coding pilot.                                                                                               |
-| Follow a change to review readiness        | [Reviews](workspace-api.md#private-gitlab-reviews) shows the current GitLab diff, readiness, discussions and private answers. | Replies, selected fixes and CI investigation remain open. Verify personal access and response times against the deployment before enabling Reviews.                                                               |
-| Start a chat without choosing a repository | Planned. A repository is still required today.                                                                                | Allow general chat first, then attach an authorized project once without changing the task or history. Keep [the empty-catalog exit test](workspace-v1.md#start-a-chat-without-a-repository) when reprioritizing. |
+| Outcome                             | Where it lives                                                                                                                                                                                                                                        |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Understand, plan and implement      | [Ask, Plan and Edit](workspace-chat.md) share a composer, URL, history and draft. Sessions stay requester-only.                                                                                                                                       |
+| Keep working across sessions        | [Changes](workspace-api.md#inspect-changes) restores the saved draft, check history and any interrupted attempt. [Offline setup](workspace-v1.md#dependency-setup-and-sandbox-internet-access) distinguishes preparation failures from test failures. |
+| Publish deliberately                | [Verify and confirm](workspace-api.md#publish-a-private-draft) before a push or MR creation. Reconcile interrupted writes.                                                                                                                            |
+| Follow a change through review      | [Reviews](workspace-api.md#private-gitlab-reviews) shows the current GitLab diff, readiness, [discussions](workspace-discussions.md) and [CI](workspace-ci.md). Fix selected feedback in the linked chat.                                             |
+| Start without choosing a repository | [Deferred](workspace-v1.md#start-a-chat-without-a-repository). A repository is still required. Keep the empty-catalog exit test with that proposal.                                                                                                   |
 
-Keep one requester, task ID, URL, transcript and ordered event stream. PostgreSQL owns durable state. The API runs Pi and authorized reads. Isolated, replaceable boxes run project code. A private turn cannot authorize a public action. Preserve the existing web app, shared client, background tasks and integrations.
+Keep one requester, task ID, URL, transcript and ordered event stream. PostgreSQL owns durable state. The API runs Pi and authorized reads. Isolated, replaceable boxes run project code. A chat message cannot authorize a public action. Preserve existing CLI, MCP and automation clients.
 
 Use the [implementation plan](workspace-v1.md) for milestones and exit tests, the [scope checklist](workspace-scope.md) for open and deferred capabilities and the [API contract](workspace-api.md) for shipped behavior. This file owns the delivery record and the single current assignment. The order of later work can change.
 
@@ -46,9 +46,9 @@ Public text is entered explicitly to avoid carrying private context into the req
 
 **PR 5 verification.** The [focused suite](testing.md#run-the-integrations) passed all 97 tests. `pnpm check` and `pnpm build` passed. `pnpm test:coverage` passed 1,232 tests in 120 files with PostgreSQL, process and Podman integrations enabled. V8 covered 565 of 605 changed executable lines (93.39%) against `e8b6631`, including new source files. Overall line coverage was 93.08%.
 
-**Open constraints.** [Migration 0025](../packages/db/migrations/0025_private_publications.sql) and compatible queue readers are required even when publication is off. Follow [the rollout order](runners.md#publishing-private-drafts). Keep private execution, edits and publication off on process-based deployments. Hosted writes used controlled GitHub and GitLab fixtures. Live hosted publication, live reviewer behavior and Cloud Run are unverified. [Hydrogen 42](hydrogen/42-private-draft-transport.md) covers draft transport. [Hydrogen 43](hydrogen/43-private-publication-routing.md) is ready for comparison against upstream `main`. Company routing and lease checks remain unverified.
+**PR 5 constraints at delivery.** [Migration 0025](../packages/db/migrations/0025_private_publications.sql) and compatible queue readers are required even when publication is off. Follow [the rollout order](runners.md#publishing-private-drafts). Keep private execution, edits and publication off on process-based deployments. Hosted writes used controlled GitHub and GitLab fixtures. Live hosted publication, live reviewer behavior and Cloud Run are unverified. [Hydrogen 42](hydrogen/42-private-draft-transport.md) covers draft transport. [Hydrogen 43](hydrogen/43-private-publication-routing.md) is ready for comparison against upstream `main`. Company routing and lease checks remain unverified.
 
-**PR 6 · Read and discuss a GitLab MR · Delivered on `main` · Based on `c8e008e`**
+**PR 6 · Read and discuss a GitLab MR · Delivered on `main` · `4cf1d18`**
 
 [Reviews](../apps/web/src/pages/reviews.tsx) lists authored and requested changes and opens verified links on the configured instance. Inspect versioned files, line anchors, discussions, approvals and current checks. Ask privately even with no catalog selection or free box. [Personal GitLab reads](../packages/scm-gitlab/src/reviews.ts) never use the shared credential. New pushes, retargets and closure make earlier answers historical.
 
@@ -56,7 +56,27 @@ The [service](../apps/api/src/reviews.ts) and [turn store](../packages/db/src/re
 
 **Verification.** The [focused suite](testing.md#run-the-integrations) passed 158 tests. `pnpm check`, `pnpm build` and `pnpm test:coverage` passed. Both full test runs passed 1,241 tests across 122 files with PostgreSQL, process and Podman integrations. V8 covered 537 of 564 changed executable lines (95.21%) against `c8e008e`, including new files. Overall line coverage was 93.15%. [Browser and API trials](workspace-v1.md#verified-gitlab-reviews) used two fixture accounts and scripted Pi. The browser used the built app on a separate prefixed test server because the development server was already active. No shared service was restarted.
 
-**Open constraints.** Apply [0026](../packages/db/migrations/0026_private_reviews.sql) and upgrade compatible conversation readers even when Reviews is off. Follow the [rollout and rollback guidance](cloud-run.md#read-only-gitlab-reviews). Fork review, public actions and job logs remain unavailable. The first answer required 24 local provider GETs. Live GitLab, real model quality, Cloud Run and company restrictions remain unverified. [Hydrogen 44](hydrogen/44-personal-review-scope.md) asks whether private project restrictions also apply outside catalog selection. The review is ready for comparison with upstream `main`.
+**PR 6 constraints at delivery.** Apply [0026](../packages/db/migrations/0026_private_reviews.sql) and upgrade compatible conversation readers even when Reviews is off. Follow the [rollout and rollback guidance](cloud-run.md#read-only-gitlab-reviews). Fork review, public actions and job logs remain unavailable. The first answer required 24 local provider GETs. Live GitLab, real model quality, Cloud Run and company restrictions remain unverified. [Hydrogen 44](hydrogen/44-personal-review-scope.md) asks whether private project restrictions also apply outside catalog selection. The review is ready for comparison with upstream `main`.
+
+### Workspace v1
+
+**PR 7 · Offline checks · Delivered locally · `5271879`, `c0b62d1`**
+
+The original focused test never ran. A 212 ms restore was followed by 6 min 56 s of registry retries while the UI still showed restoration and the test timeout. [Setup](../packages/core/src/pipeline/private-setup.ts) now runs simple pnpm installs frozen and offline. The [header and command](../apps/web/src/components/command-progress.tsx) show actual phase, step, elapsed time and limit. On a cache miss, the requester and model see **Tests did not run**, a bounded explanation and a recovery step. The saved diff remains available. The [same-draft regression](../apps/worker/test/execution.test.ts) covers a second turn after replacing the image. [Podman measurements](workspace-v1.md#dependency-setup-and-sandbox-internet-access) include metadata and content failures in 330 and 395 ms, one failed test, a passing correction, warm reuse, replacement and a changed lockfile. [Publication verification](../apps/worker/test/publication.test.ts) checks base and candidate independently.
+
+**One chat and GitLab follow-ups · Delivered locally · `0ad3830`, `c0b62d1`**
+
+The scope expanded from PR 7 to the full v1 implementation. The browser now has one chat experience. Choose Ask, Plan or Edit, attach reviewed context and approve a specific plan version in that chat. Older integrations keep their existing contracts. [Browser and API trials](workspace-v1.md#verified-web-chat) cover planning through implementation, reconnect, compaction and operation at capacity.
+
+[Personal replies, resolution and reopening](workspace-discussions.md) are individual actions. [Failed jobs](workspace-ci.md) offer bounded excerpts and cited diagnoses. [Fix in chat](workspace-api.md#fix-in-chat) accepts only selected versions or job IDs and checks access before and after inference. A [combined trial](workspace-v1.md#verified-review-and-ci-loop) ran a real failing Vitest check, restarted the conversation service, saved a passing correction, verified the draft and confirmed twice with one push to an isolated bare Git remote. Simulated GitLab reported success only for the replacement revision.
+
+**Optional package downloads · Delivered locally · `515a39a`**
+
+The expanded scope included the optional [approved mirror](runners.md#optional-approved-pnpm-downloads). The worker fetches only an operator-selected bundle for that repository and lockfile. Tests and project scripts stay offline. Simulated DNS and HTTPS with real Podman verified permitted consumption, rejection of redirects and revocation on a warm worker and at confirmation.
+
+**Verification.** Node 24 passed `pnpm check`, `pnpm build` and `pnpm test:coverage`. Each full run passed 1,308 tests across 131 files with no skipped tests. The [integration suites](testing.md#run-the-integrations) used disposable PostgreSQL, process tests, local Git, real Podman, the prepared pnpm image and an approved bundle fixture. V8 reported 93.32% line coverage, 85.15% branch coverage and 95.63% of changed executable lines (941 of 984 LCOV lines against `4cf1d18`). Vite warned about the main bundle size. The local app was refreshed with the additive migration. A browser check confirmed one composer with Ask, Plan and Edit, with GitLab still disabled in the local profile.
+
+**Rollout.** Apply [0027](../packages/db/migrations/0027_discussion_actions.sql), drain incompatible workers and upgrade all readers before enabling actions. [Feature switches](cloud-run.md#optional-review-actions) default off. No hosted rollout, live GitLab write, production mirror request or upstream push was made. [Hydrogen 45](hydrogen/45-personal-gitlab-actions.md) asks about company-only routing and distinct write and trace permissions. The new code is available for comparison only after it reaches upstream `main`.
 
 ## How to keep this current
 
@@ -83,6 +103,4 @@ Use this compact format for each new entry in the delivery record. Include the r
 
 ## Next PR
 
-**Delivered on `main` · PR 6 — Read and discuss a GitLab merge request**
-
-The [read-only journey](workspace-v1.md#verified-gitlab-reviews) and [API contract](workspace-api.md#private-gitlab-reviews) are implemented. Reviews remains off by default. See the [rollout guidance](cloud-run.md#read-only-gitlab-reviews) before enabling it. The following assignment is unselected pending a planning request.
+**PR 7 delivered locally.** See the [offline check results](workspace-v1.md#dependency-setup-and-sandbox-internet-access) and [v1 delivery record](#workspace-v1). The scope was expanded to complete v1 implementation in this checkout. [Target rollout](workspace-v1.md#8-roll-out-and-verify) remains unverified. No following PR has been selected.

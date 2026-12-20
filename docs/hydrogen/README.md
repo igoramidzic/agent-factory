@@ -55,6 +55,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [42 · Draft transport](42-private-draft-transport.md)                                 | Private runner RPC body limits and draft fields                         |
 | [43 · Private publication routing](43-private-publication-routing.md)                 | Company queue predicates and runner RPC allowlists                      |
 | [44 · Personal review scope](44-personal-review-scope.md)                             | Company restrictions on reading MRs outside the selected catalog        |
+| [45 · Personal GitLab actions](45-personal-gitlab-actions.md)                         | Personal credential routing and separate action permissions             |
 
 ## Report
 
