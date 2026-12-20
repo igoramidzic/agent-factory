@@ -214,6 +214,39 @@ The runner freezes the setup container. Each command gets a fresh copy from its 
 
 See [events and timing](workspace-api.md#commands-in-a-private-chat) and the [browser measurements](workspace-v1.md#verified-private-execution).
 
+### Optional approved pnpm downloads
+
+Offline images are the default. To supply a missing package store or metadata for a particular repository, the [worker](../apps/worker/src/pnpm-mirror.ts) can fetch an immutable pnpm bundle from an operator-approved HTTPS mirror. The worker checks the digest and streams the bundle through stdin into a fresh networkless container before running any setup scripts. The setup, test, editing and reviewer containers retain `--network none`. The worker never unpacks downloaded data on the host.
+
+1. Follow the [offline image recipe](local.md#build-an-offline-pnpm-image) on the runner's architecture using a reviewed lockfile and public dependencies. Use only the documented toolchain and paths. Export the store and metadata from that trusted image. Check the archive for credentials, private packages and unexpected files before publishing it at a fixed, anonymous HTTPS URL. Where a credential-free bundle is inappropriate, keep an offline image.
+2. Compute both digests locally. The archive is part of the trusted toolchain. Only approve bundles built and inspected by the operator.
+
+```sh
+podman run --rm --network none "$IMAGE" tar -C /home/node -czf - pnpm-store pnpm-cache >pnpm.tar.gz
+sha256sum "$PROJECT/pnpm-lock.yaml" pnpm.tar.gz
+```
+
+3. Set `AF_PNPM_MIRROR_POLICY` on **each isolated worker** to the absolute path of a regular JSON file in an operator-controlled directory outside all checkouts and sandbox mounts. Use the repository UUID from the catalog database. Replace the example values below. Each repository and lockfile pair accepts one entry. Use a root-owned or worker-owned file, no group or other write access, no symlink, at most 128 KiB and 256 entries. The service and runner RPC carry no mirror URLs or credentials.
+
+```json
+{
+  "bundles": [
+    {
+      "repositoryId": "761309ff-08e1-4c71-8874-0b1c99e2aeed",
+      "lockSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "url": "https://mirror.example.org/cache/pnpm-12.4.1.tar.gz",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ]
+}
+```
+
+4. Restrict worker egress at the network boundary to trusted destinations. Use a public DNS name on HTTPS port 443 with a literal path. Credentials, queries, redirects, custom ports, proxies, IPv6 and IP literals are unsupported. The worker validates every IPv4 answer before connecting to a pinned address. It excludes local interfaces, [special-purpose addresses](https://www.iana.org/assignments/iana-ipv4-special-registry), multicast and the [Azure platform address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16). Internal services routed through public IPs must also be excluded by network policy.
+5. A simple pnpm install triggers the extra preparation step. Both the checked-out commit and the restored `pnpm-lock.yaml` must match the approved digest. A different lockfile or unlisted repository uses the offline image only. No model instruction, repository URL or custom shell command can select a download. A matching download must return HTTP 200, at most 128 MiB of direct archive bytes, within the smaller of the setup limit and 60 seconds including import. An invalid policy or a failed approved import blocks setup. Both publication checks use this policy.
+6. Replace the file atomically across workers. To revoke, remove the repository entries or use `{"bundles":[]}`. The worker rereads the policy before taking a warm workspace, before importing a download and before starting a command. Changing a repository's policy invalidates its previous warm command preparations and publication checks. Prepare outstanding confirmations again. In-flight requests can complete. Drain workers and clear the environment setting to restore image-only operation.
+
+The [worker tests](../apps/worker/test/pnpm-mirror.test.ts) cover private and mixed DNS answers, redirects, malformed policy, tampering and cancellation. For the [Podman fixture](testing.md#offline-private-checks), set `AF_TEST_PNPM_BUNDLE` to the archive exported from the fixture's `:ready` image. With simulated DNS and HTTPS, the [command test](../apps/worker/test/execution.test.ts) ran Vitest with missing metadata, reused the warm installation, then stopped before running tests after revocation. The [remote publication test](../apps/worker/test/publication.test.ts) supplied missing packages for both checks and refused a push after the policy changed. A live mirror and deployment routing remain unverified.
+
 ### Reconstructing private drafts
 
 1. Apply migrations through 0025 even when editing is disabled. Upgrade services, dispatchers and workers sharing a schema with the flags off. Enable execution on isolated workers. Enable `AF_CONVERSATION_EDITS` on those workers before enabling it on the API. Both ends must support draft claims. An older `claimWork` without `limits.drafts` skips them. The authenticated claim response can carry both a current and a proposed delta, each up to 2 MiB, plus operation and repository metadata. Never log these bodies. A successful edit requires the matching `captured` digest on `executionUpdate`. Drain before rollback and retain the new readers and schema.

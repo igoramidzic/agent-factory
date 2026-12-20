@@ -55,10 +55,12 @@ for omit in cache store; do
   printf 'FROM %s:ready\nRUN mv /home/node/pnpm-%s /home/node/disabled\n' "$AF_TEST_PNPM_IMAGE" "$omit" |
     podman build --network none -t "$AF_TEST_PNPM_IMAGE:no-$omit" -f - "$AF_TEST_PNPM_FIXTURE"
 done
+export AF_TEST_PNPM_BUNDLE="$PROJECT/cache.tar.gz"
+podman run --rm --network none "$AF_TEST_PNPM_IMAGE:ready" tar -C /home/node -czf - pnpm-store pnpm-cache > "$AF_TEST_PNPM_BUNDLE"
 AF_TEST_TIMINGS=1 pnpm test apps/worker/test/execution.test.ts apps/worker/test/publication.test.ts packages/sandbox-docker/test/integration.test.ts --silent=false
 ```
 
-The failing lifecycle script detects an unexpected install in the command copy. The fixture also verifies a real assertion failure, successful fix, reuse, replacement, lockfile invalidation, publication verification and independent setup failures. No dependency downloads occur inside the private boxes.
+The failing lifecycle script detects an unexpected install in the command copy. The fixture also verifies a real assertion failure, successful fix, reuse, replacement, lockfile invalidation, publication verification and independent setup failures. The [approved mirror](runners.md#optional-approved-pnpm-downloads) trial uses the bundle with simulated DNS and HTTPS responses. It verifies warm revocation and rejects confirmation after policy changes. No dependency downloads occur inside the boxes.
 
 ## Decide what to test
 

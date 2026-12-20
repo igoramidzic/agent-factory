@@ -19,6 +19,7 @@ import { executionWorker } from "../src/execution";
 import { createSandboxProvider, createScmRegistry, pipelineConfig } from "../src/providers";
 import { RemoteStore } from "../src/remote-store";
 import { publicationFixture } from "./publication-fixture";
+import { hasMirrorImages, mirrorFixture } from "./pnpm-mirror-fixture";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -132,6 +133,46 @@ async function setup(provider: "git" | "github" | "gitlab" = "git", offline = fa
   };
 }
 describe.skipIf(!hasTestDatabase)("private publication", () => {
+  it.skipIf(!hasMirrorImages)(
+    "pins mirror policy across remote verification and confirmation",
+    async () => {
+      const { repo, runner, claim, env, models, remote, draft, submit, view } = await setup(
+        "git",
+        true,
+      );
+      const mirror = await mirrorFixture(repo.id);
+      cleanup.push(() => mirror.cleanup());
+      env.AF_PNPM_MIRROR_POLICY = mirror.file;
+      env.AF_SANDBOX_IMAGE = process.env.AF_TEST_PNPM_IMAGE + ":no-store";
+      const worker = executionWorker(
+        env,
+        runner,
+        "runner",
+        createSandboxProvider(env),
+        async () => null,
+        models,
+      );
+      cleanup.push(() => worker.close());
+      const run = async () => worker.publish(await claim(), new AbortController().signal);
+      await submit(prepare(draft.id));
+      await run();
+      const prepared = await view();
+      expect(prepared.phase, prepared.issue).toBe("ready");
+      expect(mirror.request).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify([prepared, models.requests])).not.toContain("mirror.example.org");
+      await submit(confirm(prepared));
+      await mirror.write([]);
+      await run();
+      expect((await view()).issue).toContain("policy");
+      expect(remote("branch", "--list", branch)).toBe("");
+      await submit(prepare(draft.id));
+      await run();
+      expect((await view()).issue).toContain("Base checks did not run");
+      expect(mirror.request).toHaveBeenCalledTimes(2);
+      expect(remote("branch", "--list", branch)).toBe("");
+    },
+    90000,
+  );
   it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
     "blocks failed base and candidate setup separately before review or any external write",
     async () => {

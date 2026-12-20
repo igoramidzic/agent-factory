@@ -78,6 +78,15 @@ export interface SandboxInfo {
   memLimitMb: number | null;
 }
 
+/** A worker-local policy for authenticated, immutable pnpm cache bundles.
+ * Only the fingerprint travels beyond the runner. The box gets verified bytes. */
+export interface PnpmBundle {
+  key: string;
+  timeoutMs: number;
+  prepare(box: Sandbox, timeoutMs: number): Promise<"ready" | "failed" | "timeout">;
+}
+export type PnpmMirror = (repoId: string, signal: AbortSignal) => Promise<PnpmBundle | undefined>;
+
 export interface SandboxProvider {
   readonly id: string;
   /** True when `image` in a spec means nothing here: every sandbox is the worker's own machine. */

@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { setupFailureSchema, type SetupFailure } from "../api-contract";
-import type { Sandbox } from "../ports/sandbox";
+import type { PnpmBundle, Sandbox } from "../ports/sandbox";
 import { NON_INTERACTIVE_ENV } from "./verify";
 
 const install = "pnpm install --frozen-lockfile --ignore-scripts --offline";
@@ -48,14 +48,27 @@ export async function runPrivateSetup(
   box: Sandbox,
   commands: readonly string[],
   limitMs: number,
-  beforeStep?: (step: number, timeoutMs: number) => Promise<void>,
+  beforeStep?: (step: number, timeoutMs: number, total: number) => Promise<void>,
   deadline = Infinity,
+  mirror?: PnpmBundle,
 ): Promise<SetupFailure | undefined> {
-  for (const [index, raw] of commands.entries()) {
-    const command = privateCommand(raw);
-    const timeoutMs = Math.min(limitMs, deadline - Date.now());
+  const steps: (string | PnpmBundle)[] = commands.map(privateCommand);
+  // Only a recognized install can use a bundle. Import it into the pristine
+  // box before executing any repository-provided setup step.
+  if (mirror && steps.includes(install)) steps.unshift(mirror);
+  for (const [index, command] of steps.entries()) {
+    const timeoutMs = Math.min(
+      limitMs,
+      deadline - Date.now(),
+      typeof command === "string" ? Infinity : command.timeoutMs,
+    );
     if (timeoutMs <= 0) return { reason: "timeout" };
-    await beforeStep?.(index + 1, timeoutMs);
+    await beforeStep?.(index + 1, timeoutMs, steps.length);
+    if (typeof command !== "string") {
+      const reason = await command.prepare(box, timeoutMs);
+      if (reason !== "ready") return { reason };
+      continue;
+    }
     const result = await box.exec(command, { timeoutMs, env: NON_INTERACTIVE_ENV });
     if (result.timedOut) return { reason: "timeout" };
     if (result.exitCode !== 0) {

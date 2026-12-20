@@ -142,6 +142,26 @@ export const PROFILES = {
 } as const satisfies Record<string, Record<string, string>>;
 export type Profile = keyof typeof PROFILES;
 
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+// This policy is read from an operator-controlled file on each worker.
+// Repository configuration, drafts and runner RPCs cannot declare endpoints.
+export const pnpmMirrorPolicySchema = z.strictObject({
+  bundles: z
+    .array(
+      z.strictObject({
+        repositoryId: z.uuid(),
+        lockSha256: sha256,
+        url: z.string().max(2048),
+        sha256,
+      }),
+    )
+    .max(256)
+    .refine(
+      (entries) =>
+        new Set(entries.map((e) => e.repositoryId + "/" + e.lockSha256)).size === entries.length,
+    ),
+});
+
 export const envSchema = z.object({
   /** The set of defaults to start from: see PROFILES. */
   AF_PROFILE: z.enum(["cloud", "local"]).default("cloud"),
@@ -317,6 +337,7 @@ export const envSchema = z.object({
   AF_SANDBOX_RUNTIME: z.string().default("docker"),
   AF_SANDBOX_IMAGE: z.string().default("node:24-bookworm"),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
+  AF_PNPM_MIRROR_POLICY: z.string().optional(),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
   /**

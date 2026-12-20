@@ -22,6 +22,7 @@ import { createSandboxProvider } from "../src/providers";
 import { executionWorker } from "../src/execution";
 import { Dispatcher } from "../src/dispatcher";
 import { Worker } from "../src/worker";
+import { hasMirrorImages, mirrorFixture } from "./pnpm-mirror-fixture";
 
 const limits = { max: 1, perUser: 1 };
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -139,6 +140,58 @@ async function fixture(provider = "git" as "git" | "gitlab", files: Record<strin
 }
 
 describe.skipIf(!hasTestDatabase)("private executions", () => {
+  it.skipIf(!hasMirrorImages)(
+    "imports approved pnpm data once, then drops the warm setup on revocation",
+    async () => {
+      const read = (name: string) =>
+        readFile(join(process.env.AF_TEST_PNPM_FIXTURE!, name), "utf8");
+      const { repo, queue, store, pool, results, git } = await fixture("git", {
+        "package.json": await read("package.json"),
+        "pnpm-lock.yaml": await read("pnpm-lock.yaml"),
+        "focused.test.js": 'import {it,expect} from "vitest"; it("adds",()=>expect(1+1).toBe(2));',
+      });
+      await pool.query("UPDATE repos SET setup=$1", [JSON.stringify(["pnpm install"])]);
+      const mirror = await mirrorFixture(repo.id);
+      cleanup.push(() => mirror.cleanup());
+      const env = loadEnv({
+        AF_PROFILE: "local",
+        AF_DATA_DIR: join(git.path, ".scratch"),
+        AF_DB_SCHEMA: "t" + randomUUID().replaceAll("-", ""),
+        AF_SANDBOX_IMAGE: process.env.AF_TEST_PNPM_IMAGE + ":no-cache",
+        AF_SANDBOX_RUNTIME: process.env.AF_TEST_SANDBOX_RUNTIME,
+        AF_PNPM_MIRROR_POLICY: mirror.file,
+      });
+      const worker = executionWorker(
+        env,
+        store,
+        "runner",
+        createSandboxProvider(env),
+        async () => null,
+      );
+      cleanup.push(() => worker.close());
+      async function run() {
+        await queue("pnpm exec vitest run focused.test.js");
+        const claim = (await store.claimWork("runner", 30000, worker.limits))!.execution!;
+        await worker.run(claim, new AbortController().signal);
+        return (await results()).at(-1)!;
+      }
+      for (const warm of [false, true]) {
+        const check = await run();
+        expect(check).toMatchObject({ warm, exitCode: 0 });
+        expect(check.stdout + check.stderr).toMatch(/Tests\s+1 passed/);
+        expect(JSON.stringify(check)).not.toContain("mirror.example.org");
+      }
+      await mirror.write([]);
+      expect(await run()).toMatchObject({
+        failure: "setup",
+        setupFailure: { reason: "metadata" },
+        warm: false,
+        durationMs: null,
+      });
+      expect(mirror.request).toHaveBeenCalledTimes(1);
+    },
+    90000,
+  );
   it.skipIf(
     !process.env.AF_TEST_SANDBOX_RUNTIME ||
       !process.env.AF_TEST_PNPM_FIXTURE ||
@@ -182,13 +235,15 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
         await worker.run(claim, new AbortController().signal);
         const result = (await results()).at(-1)!;
         if (process.env.AF_TEST_TIMINGS && !proposal)
-          console.info(
-            "private check",
-            result.setupFailure?.reason ?? result.exitCode,
-            result.warm,
-            result.timing.restoreMs,
-            result.timing.setupMs,
-            result.durationMs,
+          process.stdout.write(
+            [
+              "private check",
+              result.setupFailure?.reason ?? result.exitCode,
+              result.warm,
+              result.timing.restoreMs,
+              result.timing.setupMs,
+              result.durationMs,
+            ].join(" ") + "\n",
           );
         const events = (await store.listEvents(task.id, 0, 500)).filter(
           (e) => e.payload.executionId === claim.id,

@@ -10,7 +10,14 @@ import type {
   PublicationTransport,
   PublicationUpdate,
 } from "../ports/publication";
-import { PRIVATE_LABEL, TASK_LABEL, type SandboxProvider, type Sandbox } from "../ports/sandbox";
+import {
+  PRIVATE_LABEL,
+  TASK_LABEL,
+  type SandboxProvider,
+  type Sandbox,
+  type PnpmBundle,
+  type PnpmMirror,
+} from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { StoreError } from "../ports/store";
 import { buildReviewerPrompt, reviewerSystem, type CheckReport } from "../review/prompts";
@@ -50,6 +57,7 @@ interface Deps {
   config: PipelineConfig;
   models: ModelRegistry;
   sandboxes: SandboxProvider;
+  mirror?: PnpmMirror;
   authorize: () => Promise<ScmProvider>;
   update: (change: PublicationUpdate) => Promise<boolean>;
 }
@@ -147,6 +155,7 @@ async function verify(
   scm: ScmProvider,
   evidence: PublicationEvidence,
   signal: AbortSignal,
+  bundle: PnpmBundle | undefined,
 ) {
   const { repo, action: a, draft } = claim;
   const { sandboxes, config } = deps;
@@ -197,7 +206,14 @@ async function verify(
       )
     )
       throw new Refusal("incomplete");
-    const failure = await runPrivateSetup(box, plan.setup, config.verifyTimeoutMs);
+    const failure = await runPrivateSetup(
+      box,
+      plan.setup,
+      config.verifyTimeoutMs,
+      undefined,
+      undefined,
+      bundle,
+    );
     if (failure)
       throw new Refusal("infrastructure", { target: baseline ? "candidate" : "base", failure });
     const tree = baseline ? evidence.tree : sha + "^{tree}";
@@ -287,19 +303,21 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     }
   }, 2000);
   const reviewer = claim.reviewer ?? deps.config.reviewerModel;
-  const policy = createHash("sha256")
-    .update(
-      JSON.stringify([
-        2, // Private setup policy changed. Re-verify pending confirmations.
-        reviewer,
-        claim.effort ?? deps.config.effort,
-        repo.sandboxImage ?? deps.config.sandboxImage,
-        deps.config.verifyTimeoutMs,
-        deps.config.reviewerMaxTurns,
-        deps.config.contextBudget,
-      ]),
-    )
-    .digest("hex");
+  const verificationPolicy = (bundle?: PnpmBundle) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify([
+          2, // Private setup policy changed. Re-verify pending confirmations.
+          reviewer,
+          claim.effort ?? deps.config.effort,
+          repo.sandboxImage ?? deps.config.sandboxImage,
+          deps.config.verifyTimeoutMs,
+          deps.config.reviewerMaxTurns,
+          deps.config.contextBudget,
+          ...(bundle ? [bundle.key] : []),
+        ]),
+      )
+      .digest("hex");
   const reconcile = a.phase === "reconciling";
   let expected: Identity | undefined = a.evidence;
   async function inspect(pushed: boolean) {
@@ -358,6 +376,15 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
   }
   try {
     validatePublicText(a, draft);
+    // Only reconciliation of a write already attempted may outlive a policy
+    // change. No mirror access is needed to observe that provider outcome.
+    stage = "policy";
+    const readBundle = () => (reconcile ? undefined : deps.mirror?.(repo.id, signal));
+    const bundle = await readBundle();
+    const policy = verificationPolicy(bundle);
+    const checkPolicy = async () =>
+      requireState((await readBundle())?.key === bundle?.key, "policy");
+    stage = "access";
     requireState(
       draft.id === a.revision && draft.digest === a.digest && draft.files.length,
       "incomplete",
@@ -381,8 +408,9 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
         timing: { prepare: Date.now() - started, verify: 0, review: 0 },
       };
       stage = "infrastructure";
-      await verify(deps, claim, scm, evidence, signal);
+      await verify(deps, claim, scm, evidence, signal, bundle);
       await inspect(false);
+      await checkPolicy();
       await send({ phase: "verified", evidence });
       return;
     }
@@ -400,6 +428,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
       const { transport } = await inspect(false);
       await transport.build(a, draft, signal, async () => {
         await inspect(false);
+        await checkPolicy();
         await send({ phase: "pushing" });
         stage = "unknown";
       });
@@ -412,6 +441,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     let link = existing;
     if (a.request && !link) {
       requireState(!reconcile && !a.attempted, "unknown");
+      await checkPolicy();
       await send({ phase: "creating" });
       stage = "unknown";
       if ((await transport.create!(a)) === "rejected") {

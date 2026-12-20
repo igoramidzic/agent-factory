@@ -3,7 +3,13 @@ import { stripVTControlCharacters } from "node:util";
 import { sensitive } from "../agent/repository";
 import { commandSchema, commitShaSchema, type ExecutionResult } from "../api-contract";
 import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
-import { PRIVATE_LABEL, TASK_LABEL, type Sandbox, type SandboxProvider } from "../ports/sandbox";
+import {
+  PRIVATE_LABEL,
+  TASK_LABEL,
+  type Sandbox,
+  type SandboxProvider,
+  type PnpmMirror,
+} from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { planVerification } from "./verify";
 import { runPrivateSetup } from "./private-setup";
@@ -147,6 +153,7 @@ export interface ExecutionDeps {
   setupTimeoutMs: number;
   deadline?: number;
   cache: PreparedWorkspaces;
+  mirror?: PnpmMirror;
   /** Verify provider access before checkout and before starting, including warm hits. */
   authorize: () => Promise<{ scm: ScmProvider; scope: string }>;
 }
@@ -206,6 +213,8 @@ async function executeAttempt(
       throw new Error("Invalid private operation");
     stage = "access";
     const { scm, scope } = await deps.authorize();
+    stage = "setup";
+    const bundle = proposal ? undefined : await deps.mirror?.(repo.id, signal);
     key = JSON.stringify([
       taskId,
       requesterId,
@@ -218,7 +227,7 @@ async function executeAttempt(
       image,
       repo.setup,
       repo.verify,
-      proposal ? "clean-editor" : [draft?.id, draft?.digest],
+      proposal ? "clean-editor" : [draft?.id, draft?.digest, bundle?.key],
     ]);
     signal.throwIfAborted();
     stage = "infrastructure";
@@ -273,10 +282,11 @@ async function executeAttempt(
             guarded,
             setup,
             deps.setupTimeoutMs,
-            async (step, timeoutMs) => {
-              await send({ phase: "setup", progress: { step, total: setup.length, timeoutMs } });
+            async (step, timeoutMs, total) => {
+              await send({ phase: "setup", progress: { step, total, timeoutMs } });
             },
             deps.deadline,
+            bundle,
           );
           if (result.setupFailure) throw new Error("Setup failed");
         } finally {
@@ -363,6 +373,9 @@ async function executeAttempt(
       throw new Error("Invalid directory");
     stage = "access";
     if ((await deps.authorize()).scope !== scope) throw new Error("Access changed");
+    stage = "setup";
+    if ((await deps.mirror?.(repo.id, signal))?.key !== bundle?.key)
+      throw new Error("Dependency policy changed");
     signal.throwIfAborted();
     stage = "infrastructure";
     await send({ phase: "running", actualSha: sha });
@@ -391,7 +404,11 @@ async function executeAttempt(
     signal.throwIfAborted();
   } catch {
     result.failure = stage;
-    if (stage === "setup" && signal.reason?.name === "TimeoutError")
+    if (
+      stage === "setup" &&
+      signal.reason instanceof Error &&
+      signal.reason.name === "TimeoutError"
+    )
       result.setupFailure = { reason: "timeout" };
   } finally {
     if (result.failure === "uncertain") {

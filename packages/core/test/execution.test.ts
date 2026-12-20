@@ -137,6 +137,19 @@ it("uses a private pnpm plan for detection and base overrides without changing b
     const exec = vi
       .spyOn(box, "exec")
       .mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", timedOut: false });
+    const progress = vi.fn();
+    const mirror = {
+      key: "approved",
+      timeoutMs: 60000,
+      prepare: vi.fn(async () => "ready" as const),
+    };
+    await runPrivateSetup(box, plan.setup, 900000, progress, Infinity, mirror);
+    expect(progress.mock.calls).toEqual([
+      [1, 60000, 2],
+      [2, 900000, 2],
+    ]);
+    expect(mirror.prepare).toHaveBeenCalledWith(box, 60000);
+    exec.mockClear();
     const compound = "pnpm install && echo ok";
     await runPrivateSetup(box, [...plan.setup, compound, "npm ci"], 1234);
     expect(exec.mock.calls.map(([cmd]) => cmd)).toEqual([install, compound, "npm ci"]);

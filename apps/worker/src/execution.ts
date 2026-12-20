@@ -15,6 +15,7 @@ import {
 import { openGitRepository, openGitHubRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
 import { createScmRegistry, pipelineConfig } from "./providers";
+import { createPnpmMirror } from "./pnpm-mirror";
 
 export function executionWorker(
   env: Env,
@@ -26,6 +27,9 @@ export function executionWorker(
   ) => Promise<string | null>,
   models?: ModelRegistry,
 ) {
+  const mirror = env.AF_PNPM_MIRROR_POLICY
+    ? createPnpmMirror(env.AF_PNPM_MIRROR_POLICY)
+    : undefined;
   const cache = new PreparedWorkspaces(
     Math.min(env.AF_RUNNER_MAX_WARM, env.AF_RUNNER_MAX),
     env.AF_RUNNER_IDLE_SECONDS * 1000,
@@ -53,6 +57,7 @@ export function executionWorker(
       await publishDraft(
         {
           models,
+          mirror,
           sandboxes,
           config: pipelineConfig(env),
           update: (change) => store.publicationUpdate!(action.taskId, workerId, lease, change),
@@ -159,6 +164,7 @@ export function executionWorker(
         const result = await executeCommand(
           {
             cache,
+            mirror,
             sandboxes,
             image: env.AF_SANDBOX_IMAGE,
             deadline,
