@@ -1,8 +1,14 @@
+import { BrandMark } from "@/components/layout/brand-mark";
 import { OpenSource, type Source } from "./source-preview";
 import { ArrowDownIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
-import { TaskDetails, TaskSummary, type PanelToggle } from "@/components/task-summary";
+import {
+  hasTaskDetails,
+  TaskDetails,
+  TaskSummary,
+  type PanelToggle,
+} from "@/components/task-summary";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -176,7 +182,7 @@ export function TaskView({
 }: {
   onSideChat?: ((id: string) => void) | undefined;
   onSource?: (source: Source) => void;
-  task: TaskDto;
+  task: TaskDto & { setupEnvironment?: boolean };
   step: string | undefined;
   context?: AgentContext;
   timing: StageTiming;
@@ -210,10 +216,12 @@ export function TaskView({
   const author = mine ? "You" : requester;
   const wide = useSideBySide();
   const [detailsShown, toggleDetails] = useDetailsShown();
+  // With nothing to list, the details stay out of the way and nothing offers to show them.
+  const detailed = hasTaskDetails(task, details);
   const docked = wide && !panel?.open;
   // The details stay where they are under an open panel, which covers them.
-  const listed = wide && detailsShown;
-  const railOpen = docked && detailsShown;
+  const listed = wide && detailsShown && detailed;
+  const railOpen = docked && listed;
   return (
     <div
       data-slot="task-page"
@@ -262,6 +270,16 @@ export function TaskView({
               data-slot="task-thread"
               className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
             >
+              {task.setupEnvironment && (
+                <div className="mx-auto grid max-w-md justify-items-center gap-3 py-5 text-center">
+                  <BrandMark className="size-12" />
+                  <h2 className="text-base font-medium">Environment setup</h2>
+                  <p className="text-sm text-muted-foreground">
+                    Boxes inspects your repositories and suggests tools and checks. Review the
+                    settings before saving them for future chats.
+                  </p>
+                </div>
+              )}
               <RequesterMessage
                 at={task.createdAt}
                 requester={

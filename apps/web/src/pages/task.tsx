@@ -34,6 +34,14 @@ import { SideChat, useSideChat } from "@/components/side-chat";
 import { PANEL_TOOLS, SidePanel } from "@/components/side-panel";
 import { TaskContainers } from "@/components/task-containers";
 import { SourcePreview, type Source } from "@/components/source-preview";
+import {
+  EnvironmentSetupPanel,
+  EnvironmentSetupActions,
+  useSetupPublication,
+  type SetupEdits,
+} from "@/components/environment-setup";
+import { ThreadSwitcher } from "@/components/environment-targets";
+import { useSideBySide } from "@/hooks/use-changes";
 import { TaskSplit } from "@/components/task-split";
 import { copyChatLink } from "@/components/task-summary";
 import { TaskView, useFollowLatest } from "@/components/task-view";
@@ -239,7 +247,11 @@ function TaskDetail({ id }: { id: string }) {
     id,
     PANEL_TOOLS.map((tool) => tool.id),
   );
-  const sideChatAvailable = !!(task.data?.mine && task.data.sideChatAvailable);
+  const sideChatAvailable = !!(
+    task.data?.mine &&
+    task.data.sideChatAvailable &&
+    !task.data.setupEnvironment
+  );
   const tab = savedTab === "side-chat" && !sideChatAvailable ? null : savedTab;
   const [source, setSource] = useState<Source>();
   const viewing = !source && panel !== "closed" && tab === "changes";
@@ -279,7 +291,27 @@ function TaskDetail({ id }: { id: string }) {
     publication?.phase === "missing";
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
   const changed = Boolean(draftEvent) || (counts !== undefined && counts.files > 0);
-  const shown = panel;
+  const setupSave = useSetupPublication(task.data?.projectId);
+  const [setupEdits, setSetupEdits] = useState<SetupEdits>({});
+  const [setupOpen, showSetup] = useState<boolean>();
+  const wideSetup = useSideBySide();
+  const isSetup = task.data?.setupEnvironment;
+  const shown =
+    isSetup && !source
+      ? (setupOpen ?? wideSetup)
+        ? panel === "full"
+          ? "full"
+          : "open"
+        : "closed"
+      : panel;
+  const summary = isSetup
+    ? feed.events.findLast((e) => e.type === "task.completed")?.payload.summary
+    : undefined;
+  const editSetup = () => {
+    setSource(undefined);
+    setPanel("open");
+    showSetup(true);
+  };
   const beside = shown !== "closed";
   const { history, showLatest, jumpToLatest } = useFollowLatest(
     feed.loading ? 0 : feed.events.length + 1,
@@ -319,17 +351,23 @@ function TaskDetail({ id }: { id: string }) {
   const panelButton = useRef<HTMLButtonElement>(null);
   const sidePanel = (content: ReactNode) => (
     <SidePanel
-      tab={tab}
+      environment={!!isSetup}
+      tab={isSetup ? null : tab}
       sideChatAvailable={sideChatAvailable}
       sourceLabel={source?.label}
       onTab={(next) => {
         setSource(undefined);
+        if (isSetup) showSetup(true);
         setTab(next);
       }}
       full={panel === "full"}
       onFull={(full) => setPanel(full ? "full" : "open")}
       onClose={() => {
         setPanel("closed");
+        if (isSetup) {
+          setSource(undefined);
+          showSetup(false);
+        }
         // Once the conversation can take the focus again.
         requestAnimationFrame(() => panelButton.current?.focus({ preventScroll: true }));
       }}
@@ -427,8 +465,7 @@ function TaskDetail({ id }: { id: string }) {
     );
 
   const data = task.data;
-  // An archived chat is out of the way: archiving it, here or anywhere else, leaves its page,
-  // in place of it in the history so Back can't return to it.
+  // An archived chat is out of the way: archiving it, here or anywhere else, leaves its page.
   if (data.archivedAt) return <Navigate replace to="/tasks" />;
   if (data.reviewOnly)
     return <Navigate replace to={`/reviews/${data.reviewOnly.project}/${data.reviewOnly.iid}`} />;
@@ -478,7 +515,7 @@ function TaskDetail({ id }: { id: string }) {
     label: "Archive",
     keywords: ["hide", "done"],
     icon: ArchiveIcon,
-    disabled: archive.isPending || live,
+    disabled: live || archive.isPending,
     run: () => archive.mutate(true),
   };
   const sideChatAction = {
@@ -522,7 +559,15 @@ function TaskDetail({ id }: { id: string }) {
     <TaskSplit
       state={shown}
       panel={sidePanel(
-        source ? (
+        data.setupEnvironment && !source ? (
+          <EnvironmentSetupPanel
+            task={data}
+            answer={typeof summary === "string" ? summary : ""}
+            save={setupSave}
+            edits={setupEdits}
+            setEdits={setSetupEdits}
+          />
+        ) : source ? (
           <SourcePreview
             key={source.seq + "-" + source.index}
             id={id}
@@ -569,7 +614,10 @@ function TaskDetail({ id }: { id: string }) {
         history={history}
         panel={{
           open: beside,
-          onToggle: () => setPanel(beside ? "closed" : "open"),
+          onToggle: () => {
+            if (isSetup && !source) showSetup(!beside);
+            else setPanel(beside ? "closed" : "open");
+          },
           ref: panelButton,
         }}
         menu={
@@ -592,17 +640,18 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
         actions={
-          changed &&
-          conversation &&
-          mine &&
-          !changes.error &&
-          changes.data?.draft && (
-            <PublicationButton
-              draft={changes.data.draft}
-              busy={live}
-              hasChanges={!!changes.data.files.length}
-            />
-          )
+          <>
+            {data.environmentThreads && (
+              <ThreadSwitcher threads={data.environmentThreads} id={data.id} />
+            )}
+            {changed && conversation && mine && !changes.error && changes.data?.draft && (
+              <PublicationButton
+                draft={changes.data.draft}
+                busy={live}
+                hasChanges={!!changes.data.files.length}
+              />
+            )}
+          </>
         }
         details={
           (changed || !conversation) && (
@@ -749,6 +798,16 @@ function TaskDetail({ id }: { id: string }) {
                 </div>
               )
             )}
+            {isSetup && (
+              <EnvironmentSetupActions
+                task={data}
+                edits={setupEdits}
+                setEdits={setSetupEdits}
+                save={setupSave}
+                open={beside && !source}
+                onEdit={() => (beside && !source ? showSetup(false) : editSetup())}
+              />
+            )}
             {recovered ? (
               <QuestionForm
                 questions={recovered}
@@ -763,7 +822,13 @@ function TaskDetail({ id }: { id: string }) {
               <Composer
                 name="Send a message"
                 label="Message the agents"
-                placeholder={queueNext ? "Queue a message for the next turn…" : placeholder}
+                placeholder={
+                  queueNext
+                    ? "Queue a message for the next turn…"
+                    : isSetup
+                      ? "Describe what your setup needs…"
+                      : placeholder
+                }
                 value={message}
                 onChange={setMessage}
                 commands={commands}
@@ -780,7 +845,7 @@ function TaskDetail({ id }: { id: string }) {
                 }
                 onQueue={queue}
                 readOnly={send.isPending}
-                disabled={waiting || cancelling || locked}
+                disabled={waiting || cancelling || locked || setupSave.isPending}
                 onSend={() => {
                   if (queueNext) queue();
                   else if (canSend) send.mutate(text || "Continue where you left off.");
@@ -811,7 +876,7 @@ function TaskDetail({ id }: { id: string }) {
                       <ComposerAction
                         text={text}
                         busy={send.isPending}
-                        disabled={waiting || cancelling || locked}
+                        disabled={waiting || cancelling || locked || setupSave.isPending}
                         resume={cancelled}
                         canSend={canSend && !locked}
                         onStop={live ? () => cancel.mutate() : undefined}

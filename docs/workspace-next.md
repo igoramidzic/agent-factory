@@ -80,13 +80,13 @@ The expanded scope included the optional [approved mirror](runners.md#optional-a
 
 ### Chat projects and optional repositories
 
-The user prioritized general chat and project folders ahead of the deferred backlog. New chats can start with an empty catalog. A user can select one working repository and up to four read-only sources before sending. The first repository remains the only edit and publication target. [Chat controls](workspace-chat.md#projects-and-repositories) and [API contract](workspace-api.md#projects-and-repository-selection) describe the selection and version checks.
+The user prioritized general chat and project folders ahead of the deferred backlog. New chats can start with an empty catalog. A user can select one working repository and up to four read-only sources before sending. The first repository remains the only edit and publication target. [Chat controls](workspace-chat.md#environments-and-repositories) and [API contract](workspace-api.md#projects-and-repository-selection) describe the selection and version checks.
 
 Verification against `a473236` used Node 24, PostgreSQL, local Git, process tests and real Podman with offline pnpm fixtures. The coverage run passed all 1,331 tests across 134 files. V8 measured 93.37% line coverage, 85.44% branch coverage and 96.79% of changed executable lines (453 of 468). The build passed with the existing bundle size warning. At 320 and 1440 pixels, the bundled app with a scripted model handled empty, single and multiple selections, attaching repositories to an existing chat, and project creation, moves, renames and deletion. The local app also loaded the new controls after migration.
 
-**Composer follow-up.** The user asked for a bottom-aligned text box with no activity feed, attachment controls or mode switch. Project and repository choices appear above the first prompt and disappear after sending. A chat’s project is fixed at creation. The task board remains available at `/tasks?tasks=mine`. Older API turn formats remain compatible.
+**Composer follow-up.** The user asked for a bottom-aligned text box with no activity feed, attachment controls or mode switch. Environment and repository choices appear above the first prompt and disappear after sending. The web app groups history by environment and preserves existing project associations. The task board remains available at `/tasks?tasks=mine`. Older API turn formats remain compatible.
 
-Apply [migration 0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade conversation readers together. The new controls use the catalog capability. Older clients still submit repository-backed work. See the [test record](workspace-v1.md#start-a-chat-without-a-repository). Hosted rollout and live provider checks remain pending.
+Apply [migration 0033](../packages/db/migrations/0033_workspace_route.sql) and upgrade conversation readers together. The new controls use the catalog capability. Older clients still submit repository-backed work. See the [test record](workspace-v1.md#start-a-chat-without-a-repository). Hosted rollout and live provider checks remain pending.
 
 ## How to keep this current
 

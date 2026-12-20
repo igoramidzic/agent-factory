@@ -7,6 +7,7 @@ import { createTokenAuth } from "@af/api/auth";
 import { createSecretRunnerAuth } from "@af/api/runner-auth";
 import {
   loadEnv,
+  managedWorkspaceRoute,
   content,
   type DraftContent,
   type ExecutionCommand,
@@ -570,8 +571,12 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
     const remote = (workerId: string) =>
       new RemoteStore({ url, token: async () => token, workerId });
     await queue();
+    expect(
+      await remote("no-private-route").claimWork("", 30000, { ...limits, workspaceRoutes: [] }),
+    ).toBeNull();
     const runner = remote("runner");
     const claim = await runner.claimWork("", 30000, limits);
+    expect(claim?.execution?.workspaceRoute).toEqual(managedWorkspaceRoute);
     expect(JSON.stringify(claim)).not.toContain("private");
     const lease = claim!.execution!.lease;
     expect(await runner.executionToken(task.id, lease)).toBe("gitlab-credential");

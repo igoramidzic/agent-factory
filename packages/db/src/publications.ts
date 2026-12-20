@@ -255,7 +255,16 @@ export class Publications {
         "UPDATE private_publications SET worker_id=$2,read_only_claim=receipt->>'phase' NOT IN ('queued','finishing') WHERE id=$1",
         [row.receipt.id, worker],
       );
-      return { repo, reviewer, effort, draft, action: row.receipt, lease };
+      return {
+        repo,
+        reviewer,
+        effort,
+        draft,
+        action: row.receipt,
+        lease,
+        workspaceRoute: this.task.workspace_route,
+        ...(this.task.environment && { environment: this.task.environment }),
+      };
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
       await this.halt(row.receipt, "access");

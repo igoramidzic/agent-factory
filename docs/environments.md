@@ -1,5 +1,7 @@
 # Environments: what a repository's commands run in
 
+This page describes how background tasks choose dependencies. For the workspace editor, project profiles, pinned repositories and prepared checkout retention, see [saved environments](saved-environments.md).
+
 A task's commands (dependency installs, the agent's own commands, the checks) run in a sandbox. The repository decides what is in that sandbox, using files that repositories already have. Nobody edits the factory to add a language.
 
 [Pi](pi-sdk.md) runs in the worker for both profiles. The sandbox needs the tools for the repository. The [local profile](local.md) builds its default toolchain image from `deploy/sandbox/Containerfile` with `pnpm sandbox:build`. Set `AF_SANDBOX_BASE_IMAGE` to change the base. A trusted catalog `sandboxImage` takes priority over repository image declarations.

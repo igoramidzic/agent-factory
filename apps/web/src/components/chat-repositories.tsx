@@ -108,7 +108,7 @@ function RepositoryButton({ count, disabled }: { count: number; disabled: boolea
   );
 }
 
-const contentStyle =
+export const chatPickerContentClass =
   "flex max-h-(--radix-popover-content-available-height) w-[min(28rem,var(--radix-popover-content-available-width))] flex-col gap-0 overflow-hidden p-0";
 
 export function NewChatRepositories({
@@ -127,7 +127,7 @@ export function NewChatRepositories({
       <PopoverContent
         align="start"
         collisionPadding={12}
-        className={contentStyle}
+        className={chatPickerContentClass}
         aria-label="Included repositories"
       >
         <RepositoryChoices selected={selected} onChange={onChange} disabled={disabled} multiple />

@@ -13,6 +13,7 @@ export const WORKER_LABEL = "agent-factory.worker";
 export function labelledByWorker(provider: SandboxProvider, workerId: string): SandboxProvider {
   return {
     id: provider.id,
+    ...(provider.restorePrepared && { restorePrepared: provider.restorePrepared.bind(provider) }),
     ...(provider.ignoresImages ? { ignoresImages: true } : {}),
     create: (spec) =>
       provider.create({ ...spec, labels: { ...spec.labels, [WORKER_LABEL]: workerId } }),

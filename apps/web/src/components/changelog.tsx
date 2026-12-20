@@ -13,7 +13,7 @@ import {
 import { Dialog } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "@/lib/session";
-import { useNewChatPage } from "@/hooks/use-chat-projects";
+import { useNewChatPage } from "@/hooks/use-workspace";
 import { useMatch } from "react-router";
 import { CHANGELOG, type ChangelogEntry, type ChangelogTarget } from "@/changelog";
 import { Button } from "@/components/ui/button";

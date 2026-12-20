@@ -1,0 +1,30 @@
+# Run with deploy/profiles as the entire build context. CI should supply
+# digest-pinned bases from an approved registry, for the runner architecture.
+ARG NODE_BASE=docker.io/library/node:24-bookworm
+ARG DOTNET_BASE=mcr.microsoft.com/dotnet/sdk:10.0
+FROM ${NODE_BASE} AS shared
+RUN mkdir -p /workspace && chown node:node /workspace
+WORKDIR /workspace
+RUN git --version && node --version && bash --version
+
+FROM shared AS node
+ARG PNPM_VERSION=12.4.1
+RUN npm install --global --ignore-scripts --no-audit --no-fund "pnpm@${PNPM_VERSION}" && npm cache clean --force
+USER node
+RUN pnpm --version && test -w /workspace
+
+FROM shared AS python
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python-is-python3 python3-venv python3-pytest python3-pip python3-setuptools python3-wheel \
+    && mkdir /opt/wheels && rm -rf /var/lib/apt/lists/*
+ENV PIP_FIND_LINKS=/opt/wheels PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+USER node
+RUN python -m pytest --version && test -w /workspace
+
+FROM ${DOTNET_BASE} AS dotnet
+# The editor uses a fixed Node program even in non-JS checkouts.
+COPY --from=shared /usr/local/bin/node /usr/local/bin/node
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+RUN mkdir -p /workspace /opt/nuget && chown app:app /workspace
+WORKDIR /workspace
+USER app
+RUN git --version && bash --version && node --version && dotnet --version && test -w /workspace

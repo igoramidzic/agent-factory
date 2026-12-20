@@ -1,3 +1,4 @@
+import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
 import { z } from "zod";
 import { publicationEvidenceSchema, setupFailureSchema, type Publication } from "../api-contract";
 import type { Repo, Effort } from "../domain";
@@ -8,6 +9,8 @@ export interface PublicationClaim {
   lease: string;
   action: Publication;
   repo: Repo;
+  environment?: WorkspaceEnvironment;
+  workspaceRoute?: WorkspaceRoute;
   draft: DraftContent;
   reviewer?: string;
   effort?: Effort;

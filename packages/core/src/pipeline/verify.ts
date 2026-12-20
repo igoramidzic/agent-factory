@@ -118,8 +118,10 @@ async function detect(
 
   const packageJson = await readText(sandbox, "package.json");
   const pnpm = packageJson !== null && (await exists(sandbox, "pnpm-lock.yaml"));
-  // The offline pnpm image supplies the pinned tools, including Node.
-  if (!pnpm || mode !== "private") setup.push(...(await toolchainSetup(sandbox)));
+  // Offline images supply the approved toolchains. Never bootstrap tools from
+  // the network or provision them only in the setup container's home directory.
+  const offline = mode === "private";
+  if (!offline) setup.push(...(await toolchainSetup(sandbox)));
   if (packageJson !== null) {
     let scripts: Record<string, string> = {};
     try {
@@ -137,10 +139,20 @@ async function detect(
       );
     } else if (manager === "yarn") {
       setup.push(
-        "(command -v yarn >/dev/null 2>&1 || corepack enable yarn >/dev/null 2>&1 || npm install -g yarn) && yarn install",
+        offline
+          ? 'case "$(yarn --version)" in 1.*) yarn install --frozen-lockfile --offline --ignore-scripts --non-interactive ;; *) YARN_ENABLE_NETWORK=0 YARN_ENABLE_SCRIPTS=false yarn install --immutable --mode=skip-builds ;; esac'
+          : "(command -v yarn >/dev/null 2>&1 || corepack enable yarn >/dev/null 2>&1 || npm install -g yarn) && yarn install",
       );
     } else {
-      setup.push((await exists(sandbox, "package-lock.json")) ? "npm ci" : "npm install");
+      const locked = await exists(sandbox, "package-lock.json");
+      const command = locked ? "npm ci" : "npm install";
+      setup.push(
+        offline
+          ? command +
+              " --offline --ignore-scripts --no-audit --no-fund" +
+              (locked ? "" : " --package-lock=false")
+          : command,
+      );
     }
     for (const name of ["lint", "typecheck", "test"]) {
       const script = scripts[name];
@@ -162,10 +174,16 @@ async function detect(
   }
 
   const dotnet = await sandbox.exec(
-    "ls *.sln *.slnx *.csproj *.fsproj 2>/dev/null | head -1; test -e global.json",
+    `ls *.sln *.slnx *.csproj *.fsproj${offline ? " *.vbproj" : ""} 2>/dev/null | head -1; test -e global.json`,
   );
   if (dotnet.stdout.trim() !== "" || dotnet.exitCode === 0) {
-    setup.push("dotnet restore");
+    // .NET writes absolute package paths to obj/project.assets.json. Keep
+    // restored packages in the same volume as the prepared checkout.
+    setup.push(
+      offline
+        ? 'if test -d /opt/nuget; then dotnet restore --source /opt/nuget --packages "$PWD/.af-nuget"; else dotnet restore --packages "$PWD/.af-nuget"; fi'
+        : "dotnet restore",
+    );
     verify.push("dotnet build --no-restore", "dotnet test --no-build");
   }
 
@@ -181,7 +199,33 @@ async function detect(
     ]));
   // Python commands go through `run`, so they use the project's own environment.
   let run = "";
-  if (await exists(sandbox, "uv.lock")) {
+  if (python && offline) {
+    // Only the workspace survives a freeze. A fresh venv here also preserves
+    // editable package paths and entrypoint shebangs across command copies.
+    const setupCommands = ["test ! -e .venv", "test ! -L .venv"];
+    if (await exists(sandbox, "uv.lock")) {
+      setupCommands.push(
+        "UV_PYTHON_DOWNLOADS=never uv sync --offline --frozen --all-extras --dev --link-mode copy",
+      );
+    } else if (await exists(sandbox, "poetry.lock")) {
+      setupCommands.push("POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --no-interaction");
+    } else {
+      setupCommands.push("python -m venv --system-site-packages .venv");
+      const pip =
+        ".venv/bin/python -m pip install --no-index --no-build-isolation --disable-pip-version-check -q";
+      for (const file of ["requirements.txt", "requirements-dev.txt"]) {
+        if (await exists(sandbox, file)) setupCommands.push(pip + " -r " + file);
+      }
+      if (
+        /^\s*\[(project|build-system)\]/m.test(pyproject ?? "") ||
+        (await exists(sandbox, "setup.py"))
+      ) {
+        setupCommands.push(pip + " -e '.[dev,test]'");
+      }
+    }
+    setup.push(setupCommands.join(" && "));
+    run = ".venv/bin/";
+  } else if (await exists(sandbox, "uv.lock")) {
     setup.push("uv sync --all-extras --dev");
     run = "uv run ";
   } else if (await exists(sandbox, "poetry.lock")) {
@@ -208,16 +252,19 @@ async function detect(
   if (python && autoVerify) {
     const config = `${pyproject ?? ""}\n${(await readText(sandbox, "requirements-dev.txt")) ?? ""}\n${(await readText(sandbox, "requirements.txt")) ?? ""}`;
     if (/\[tool\.ruff|\bruff\b/.test(config) || (await exists(sandbox, "ruff.toml"))) {
-      verify.push(`${run}ruff check .`);
+      verify.push(offline ? ".venv/bin/python -m ruff check ." : `${run}ruff check .`);
     }
     if (
       /pytest/.test(config) ||
       (await existsAny(sandbox, ["pytest.ini", "tests", "test", "conftest.py"]))
     ) {
-      // The image's pytest is invisible inside isolated environments. Keep any
-      // version installed by the project, including pins from transitive dependencies.
-      const install =
-        run === "uv run " ? "uv pip install pytest" : `${run}python -m pip install -q pytest`;
+      // Keep a pytest already available to the project interpreter, including
+      // the one in the offline image's system packages when visible.
+      const install = offline
+        ? ".venv/bin/python -m pip install --no-index --disable-pip-version-check -q pytest"
+        : run === "uv run "
+          ? "uv pip install pytest"
+          : `${run}python -m pip install -q pytest`;
       setup.push(`${run}python -I -c 'import pytest' >/dev/null 2>&1 || ${install}`);
       verify.push(`${run}python -m pytest -q`);
     }

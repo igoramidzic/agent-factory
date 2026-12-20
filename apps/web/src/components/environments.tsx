@@ -1,0 +1,722 @@
+import type { CatalogResponse, WorkspaceEnvironment } from "@af/core/api-contract";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  BoxesIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  GitBranchIcon,
+  LoaderIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+import { useRef, useState, type RefObject } from "react";
+import { chatPickerContentClass, resolveRepositories } from "@/components/chat-repositories";
+import { useNavigate } from "react-router";
+import { ChooseEnvironmentRepos } from "@/components/environment-chooser";
+import { applyTaskChange } from "@/lib/task-updates";
+import { EnvironmentAccess, type DependencyAccess } from "@/components/environment-access";
+import { EnvironmentTargets } from "@/components/environment-targets";
+import { EnvironmentRepositories } from "@/components/environment-repositories";
+import { Button } from "@/components/ui/button";
+import {
+  Command,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { environmentsKey, type useEnvironments } from "@/hooks/use-environments";
+import type { Draft, SelectedRepo } from "@/lib/drafts";
+import { choiceName, environmentChoices, profileLabel, targetFirst } from "@/lib/environments";
+import { errorMessage } from "@/lib/format";
+import { useSession } from "@/lib/session";
+
+type Manager = ReturnType<typeof useEnvironments>;
+type EditorValues = {
+  name: string;
+  profile: WorkspaceEnvironment["profile"];
+  instructions?: string;
+  dependencyAccess: DependencyAccess;
+  choices: SelectedRepo[];
+};
+type Choose = (repos: SelectedRepo[], environment?: Draft["environment"]) => void;
+type Change = { action: "create" } | { action: "edit" | "delete"; item: WorkspaceEnvironment };
+
+function filterEnvironments(items: WorkspaceEnvironment[] | undefined, search: string) {
+  const needle = search.trim().toLowerCase();
+  return (items ?? []).filter(
+    (env) =>
+      env.name.toLowerCase().includes(needle) ||
+      env.repositories.some(({ tla, repo }) => (tla + "/" + repo).toLowerCase().includes(needle)),
+  );
+}
+
+function EnvironmentEditor({
+  initial,
+  catalog,
+  disabled,
+  onSave,
+  onCancel,
+}: {
+  initial: EditorValues;
+  catalog: CatalogResponse;
+  disabled: boolean;
+  onSave: (values: EditorValues) => void;
+  onCancel: () => void;
+}) {
+  const [access, setAccess] = useState(initial.dependencyAccess);
+  const [notes, setNotes] = useState(initial.instructions ?? "");
+  const [name, setName] = useState(initial.name);
+  const [profile, setProfile] = useState(initial.profile);
+  const [choices, setChoices] = useState(initial.choices);
+  const [target, setTarget] = useState(0);
+  const ready = !!name.trim() && !!choices[target] && choices.every((repo) => !!repo.slug);
+  return (
+    <form
+      className="grid min-w-0 grid-cols-1 gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!disabled && ready)
+          onSave({
+            name: name.trim(),
+            profile,
+            dependencyAccess: access,
+            choices: targetFirst(choices, target),
+            ...(notes.trim() && { instructions: notes.trim() }),
+          });
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+        <label className="grid min-w-0 gap-1.5">
+          Environment name
+          <Input
+            required
+            autoFocus
+            maxLength={80}
+            placeholder="Checkout service"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            disabled={disabled}
+          />
+        </label>
+        <div className="grid gap-1.5">
+          <span>Project type</span>
+          <Select
+            value={profile}
+            disabled={disabled}
+            onValueChange={(next) => setProfile(next as WorkspaceEnvironment["profile"])}
+          >
+            <SelectTrigger aria-label="Project type" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              {Object.entries(profileLabel).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <p className="-mt-2 text-muted-foreground">
+        Repository settings take priority. Unconfigured types use the default image.
+      </p>
+      <EnvironmentRepositories
+        catalog={catalog}
+        choices={choices}
+        change={setChoices}
+        target={target}
+        setTarget={setTarget}
+        disabled={disabled}
+      />
+      <EnvironmentAccess value={access} onChange={setAccess} disabled={disabled} />
+      <label className="grid gap-1.5">
+        Setup notes
+        <textarea
+          className="h-16 resize-none border border-input p-2"
+          placeholder="Optional guidance for future chats"
+          maxLength={2000}
+          value={notes}
+          disabled={disabled}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+      </label>
+      <DialogFooter className="flex-row justify-end">
+        <Button type="button" variant="outline" disabled={disabled} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={disabled || !ready}>
+          {disabled && <LoaderIcon className="animate-spin" />}Save and use
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+export function EnvironmentManager({
+  catalog,
+  manager,
+  repositories,
+  choose,
+  trigger,
+}: {
+  catalog: CatalogResponse;
+  manager: Manager;
+  repositories: SelectedRepo[];
+  choose: Choose;
+  trigger: RefObject<HTMLButtonElement | null>;
+}) {
+  const { client, user } = useSession();
+  const cache = useQueryClient();
+  const { list, selected, projectId } = manager;
+  const navigate = useNavigate();
+  const [filter, setFilter] = useState("");
+  const [manual, setManual] = useState<SelectedRepo[]>();
+  const [change, setChange] = useState<Change | undefined>(
+    manager.create ? { action: "create" } : undefined,
+  );
+  const item = change && change.action !== "create" ? change.item : undefined;
+  function selectItem(environment: WorkspaceEnvironment, current = catalog) {
+    choose(environmentChoices(environment, current), {
+      id: environment.id,
+      version: environment.version,
+    });
+    manager.setDialog(null);
+  }
+  const mutation = useMutation({
+    mutationFn: async (values?: EditorValues) => {
+      if (change?.action === "delete") {
+        await client.deleteEnvironment(change.item.id, change.item.version);
+        return;
+      }
+      if (!values) throw new Error("Choose repositories before saving.");
+      const { current, refs } = await resolveRepositories(client, values.choices);
+      cache.setQueryData(["catalog"], current);
+      const saved = await client.saveEnvironment({
+        ...(item && { id: item.id, version: item.version }),
+        name: values.name,
+        profile: values.profile,
+        dependencyAccess: values.dependencyAccess,
+        ...(values.instructions && { instructions: values.instructions }),
+        repositories: refs,
+      });
+      return { saved, current };
+    },
+    onSuccess: (result) => {
+      const queryKey = environmentsKey(user.id);
+      cache.setQueryData<WorkspaceEnvironment[]>(queryKey, (prev = []) => {
+        const rest = prev.filter((entry) => entry.id !== item?.id);
+        return result ? [result.saved, ...rest] : rest;
+      });
+      void cache.invalidateQueries({ queryKey });
+      if (result) selectItem(result.saved, result.current);
+      else {
+        if (selected?.id === item?.id) choose([]);
+        setChange(undefined);
+      }
+    },
+    onError: () => void list.refetch(),
+  });
+
+  const request = useRef<{ key: string; id: string } | null>(null);
+  const start = useMutation({
+    mutationFn: async (choices: SelectedRepo[]) => {
+      const { refs } = await resolveRepositories(client, choices);
+      const [primary, ...contextRepos] = refs;
+      if (!primary) throw Error("Choose a repository.");
+      const key = JSON.stringify([projectId, refs]);
+      if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
+      return client.createConversation({
+        ...primary,
+        ...(contextRepos.length ? { contextRepos } : {}),
+        ...(projectId && { projectId }),
+        setupEnvironment: true,
+        prompt: "Set up this environment",
+        requestId: request.current.id,
+      });
+    },
+    onSuccess: (task) => {
+      applyTaskChange(cache, { kind: "upsert", task });
+      void cache.invalidateQueries({ queryKey: ["catalog"] });
+      void navigate("/tasks/" + task.id);
+    },
+  });
+  const results = filterEnvironments(list.data, filter);
+  function restoreFocus(event: Event) {
+    if (trigger.current) {
+      event.preventDefault();
+      trigger.current.focus();
+    }
+  }
+  const back = () => {
+    if (manager.create) return manager.setDialog(null);
+    setManual(undefined);
+    start.reset();
+    mutation.reset();
+    setChange(undefined);
+  };
+  if (change?.action === "create" && !manual)
+    return (
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open && !start.isPending) back();
+        }}
+      >
+        <DialogContent
+          className="max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-lg"
+          showCloseButton={!start.isPending}
+          onCloseAutoFocus={restoreFocus}
+        >
+          <ChooseEnvironmentRepos
+            catalog={catalog}
+            initial={repositories}
+            busy={start.isPending}
+            onStart={(choices) => start.mutate(choices)}
+            onCancel={back}
+            onManual={(choices) => setManual(choices)}
+          />
+          {start.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {errorMessage(start.error)}
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
+    );
+  const deleting = change?.action === "delete";
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !mutation.isPending) manager.setDialog(null);
+      }}
+    >
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        showCloseButton={!mutation.isPending}
+        onCloseAutoFocus={restoreFocus}
+      >
+        <DialogHeader className="pr-6">
+          <DialogTitle>
+            {deleting
+              ? "Delete environment?"
+              : change
+                ? item
+                  ? "Edit environment"
+                  : "New environment"
+                : "Environments"}
+          </DialogTitle>
+          <DialogDescription className="wrap-anywhere">
+            {deleting ? (
+              <>
+                Remove <strong>{item?.name}</strong> from your saved setups? Existing chats and
+                their changes will stay available.
+              </>
+            ) : change ? (
+              "Enabled runners can reuse prepared files for up to 48 hours."
+            ) : (
+              "Save a group of repositories and a preferred toolchain for your chats."
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        {!change ? (
+          <>
+            {!!list.data?.length && (
+              <Input
+                aria-label="Search environments"
+                placeholder="Search environments or repositories"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+            )}
+            {list.isPending ? (
+              <p role="status">Loading environments…</p>
+            ) : list.error ? (
+              <div className="grid gap-2">
+                <p role="alert" className="text-destructive">
+                  {errorMessage(list.error)}
+                </p>
+                <Button variant="outline" type="button" onClick={() => void list.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : results.length ? (
+              <ul className="divide-y border-y">
+                {results.map((env) => {
+                  const choices = environmentChoices(env, catalog);
+                  const unavailable = choices.some((entry) => !entry.slug);
+                  return (
+                    <li key={env.id} className="flex min-w-0 items-center gap-1 py-1.5">
+                      <button
+                        type="button"
+                        disabled={unavailable}
+                        aria-label={"Use " + env.name}
+                        onClick={() => selectItem(env)}
+                        className="grid min-w-0 flex-1 cursor-pointer grid-cols-1 gap-0.5 px-2 py-1.5 text-left hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default"
+                      >
+                        <span className="flex min-w-0 items-center gap-2 font-medium">
+                          <span className="min-w-0 wrap-anywhere">{env.name}</span>
+                          {selected?.id === env.id && !manager.problem && (
+                            <CheckIcon className="size-3.5 shrink-0" />
+                          )}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {profileLabel[env.profile]} ·{" "}
+                          {choices.length === 1 ? "1 repository" : choices.length + " repositories"}
+                        </span>
+                        <span className="wrap-anywhere text-muted-foreground">
+                          {choices.map(choiceName).join(", ")}
+                        </span>
+                        {unavailable && (
+                          <span className="text-destructive">
+                            Edit to replace unavailable repositories.
+                          </span>
+                        )}
+                      </button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        title="Edit environment"
+                        aria-label={"Edit " + env.name}
+                        onClick={() => setChange({ action: "edit", item: env })}
+                      >
+                        <PencilIcon />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        title="Delete environment"
+                        aria-label={"Delete " + env.name}
+                        onClick={() => setChange({ action: "delete", item: env })}
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="border border-dashed px-3 py-6 text-center text-muted-foreground">
+                {" "}
+                {filter && list.data?.length
+                  ? "No matching environments."
+                  : "No saved environments yet."}
+              </p>
+            )}
+            <DialogFooter>
+              <Button
+                type="button"
+                onClick={() => setChange({ action: "create" })}
+                disabled={!list.isSuccess}
+              >
+                <PlusIcon />
+                New environment
+              </Button>
+            </DialogFooter>
+          </>
+        ) : deleting ? (
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={mutation.isPending} onClick={back}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={mutation.isPending}
+              onClick={() => mutation.mutate(undefined)}
+            >
+              Delete environment
+            </Button>
+          </DialogFooter>
+        ) : (
+          <EnvironmentEditor
+            catalog={catalog}
+            disabled={mutation.isPending}
+            initial={{
+              name: item?.name ?? "",
+              profile: item?.profile ?? "auto",
+              choices: item ? environmentChoices(item, catalog) : (manual ?? repositories),
+              instructions: item?.instructions ?? "",
+              dependencyAccess: item ? (item.dependencyAccess ?? "approved") : "offline",
+            }}
+            onSave={(values) => mutation.mutate(values)}
+            onCancel={back}
+          />
+        )}
+        {mutation.error && (
+          <p role="alert" className="wrap-anywhere text-destructive">
+            {errorMessage(mutation.error)}
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EnvironmentOptions({
+  manager,
+  catalog,
+  choose,
+  disabled,
+}: {
+  manager: Manager;
+  catalog: CatalogResponse;
+  choose: Choose;
+  disabled: boolean;
+}) {
+  const [search, setSearch] = useState("");
+  const { list } = manager;
+  const results = filterEnvironments(list.data, search);
+  return (
+    <Command
+      shouldFilter={false}
+      loop
+      label="Search environments"
+      className="min-h-0 min-w-0 bg-transparent"
+    >
+      <CommandInput
+        aria-label="Search environments"
+        placeholder="Search environments or repositories"
+        value={search}
+        onValueChange={setSearch}
+      />
+      <CommandList>
+        {list.error ? (
+          <div role="alert" className="flex items-center justify-between gap-2 p-2 text-xs">
+            Could not load environments.
+            <Button type="button" variant="outline" size="sm" onClick={() => void list.refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : !results.length ? (
+          <div role="status" className="py-6 text-center text-xs text-muted-foreground">
+            {list.isPending
+              ? "Loading environments…"
+              : search.trim()
+                ? "No matching environments."
+                : "No saved environments yet."}
+          </div>
+        ) : (
+          <CommandGroup heading="Saved environments">
+            {results.map((env) => {
+              const choices = environmentChoices(env, catalog);
+              const unavailable = choices.some((entry) => !entry.slug);
+              const checked = manager.selected?.id === env.id && !manager.problem;
+              const details =
+                profileLabel[env.profile] + " · " + choices.map(choiceName).join(", ");
+              return (
+                <CommandItem
+                  key={env.id}
+                  value={env.id}
+                  aria-label={env.name}
+                  aria-checked={checked}
+                  data-checked={checked}
+                  disabled={disabled || unavailable}
+                  onSelect={() => {
+                    if (!checked) choose(choices, { id: env.id, version: env.version });
+                    manager.setPicking(false);
+                  }}
+                >
+                  <BoxesIcon />
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    <span className="truncate font-medium" title={env.name}>
+                      {env.name}
+                    </span>
+                    <span className="truncate text-muted-foreground" title={details}>
+                      {details}
+                    </span>
+                    {unavailable && (
+                      <span className="text-destructive">Repository unavailable</span>
+                    )}
+                  </span>
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        )}
+      </CommandList>
+    </Command>
+  );
+}
+
+export function EnvironmentPicker({
+  trigger,
+  targets,
+  setTargets,
+  manager,
+  catalog,
+  selection,
+  repositories,
+  choose,
+  disabled,
+}: {
+  manager: Manager;
+  catalog: CatalogResponse;
+  selection: Draft["environment"];
+  trigger: RefObject<HTMLButtonElement | null>;
+  targets: string[];
+  setTargets: (names: string[]) => void;
+  repositories: SelectedRepo[];
+  choose: Choose;
+  disabled: boolean;
+}) {
+  const label = selection ? (manager.selected?.name ?? "Choose environment") : "Environment";
+  const primary = repositories[0];
+  const openingDialog = useRef(false);
+  function openDialog(view: "manage" | "create") {
+    openingDialog.current = true;
+    manager.setDialog(view);
+  }
+  return (
+    <>
+      <Popover open={manager.picking} onOpenChange={manager.setPicking}>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            ref={trigger}
+            className="min-w-0 max-w-full font-normal text-foreground"
+            aria-label={selection ? "Environment, " + label : label}
+            title={label}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                manager.setPicking(true);
+              }
+            }}
+          >
+            <BoxesIcon className="size-3.5" />
+            <span className="truncate">{label}</span>
+            <ChevronDownIcon className="size-3" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          collisionPadding={12}
+          aria-label="Choose environment"
+          className={chatPickerContentClass}
+          onCloseAutoFocus={(event) => {
+            if (openingDialog.current) event.preventDefault();
+            openingDialog.current = false;
+          }}
+        >
+          <EnvironmentOptions
+            manager={manager}
+            catalog={catalog}
+            choose={choose}
+            disabled={disabled}
+          />
+          <div className="flex shrink-0 flex-wrap items-center justify-between border-t p-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Manage environments"
+              onClick={() => openDialog("manage")}
+            >
+              Manage<span className="hidden sm:inline">environments</span>
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => openDialog("create")}>
+              <PlusIcon />
+              New environment
+            </Button>
+          </div>
+        </PopoverContent>
+      </Popover>
+      {selection && primary && (
+        <div className="flex min-w-0 max-w-full items-center">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                title={choiceName(primary)}
+                aria-label={"Work in " + choiceName(primary)}
+                className="min-w-0 shrink font-normal"
+                disabled={disabled || !!manager.problem}
+              >
+                <GitBranchIcon />
+                <span className="truncate">{choiceName(primary)}</span>
+                {repositories.length > 1 && (
+                  <span className="whitespace-nowrap text-muted-foreground">
+                    {targets.length
+                      ? "· " + (targets.length + 1) + " targets"
+                      : "+" + (repositories.length - 1)}
+                  </span>
+                )}
+                <ChevronDownIcon className="size-3 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64 max-w-[calc(100vw-2rem)]">
+              <DropdownMenuLabel>Work in</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value="0"
+                onValueChange={(index) =>
+                  choose(targetFirst(repositories, Number(index)), selection)
+                }
+              >
+                {repositories.map((repo, i) => (
+                  <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
+                    <span className="min-w-0 wrap-anywhere">{choiceName(repo)}</span>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <EnvironmentTargets
+                catalog={catalog}
+                repositories={repositories}
+                targets={targets}
+                setTargets={setTargets}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={disabled}
+            aria-label="Clear environment"
+            title="Clear environment"
+            onClick={() => choose([])}
+          >
+            <XIcon />
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}

@@ -1,5 +1,7 @@
 # A machine per task: runners
 
+For saved, multi-repository chat environments, follow [the deployment and rollback guide](saved-environments.md). Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) and update all queue readers before enabling this release. The job must support the pinned environment contract. The process idle timer below is independent of prepared workspace retention.
+
 In [the one-container deployment](cloud-run.md) the service that shows the web app is also the machine every task runs on. It is sized for a task (2 CPUs, 4 GiB) and it is on all day, whether or not anyone has asked for anything.
 
 With runners, the two are apart:
@@ -52,7 +54,7 @@ A runner also checks the database before it takes a task. The service owns the s
 
 ## Warm follow-ups
 
-The Cloud Run image uses `AF_SANDBOX_PROVIDER=process`. After completion, failure, cancellation or a pause for input, a `once` runner stops command groups, releases the task lease and keeps its checkout for five minutes by default, subject to capacity. The window restarts after each turn. A runner that found no work exits promptly. Long-running workers and Docker or Podman sandboxes retain their existing behavior.
+The default Cloud Run image uses `AF_SANDBOX_PROVIDER=process`. After completion, failure, cancellation or a pause for input, a `once` runner stops command groups, releases the task lease and keeps its checkout for five minutes by default, subject to capacity. The window restarts after each turn. A runner that found no work exits promptly. Long-running workers and Docker or Podman sandboxes retain their existing behavior.
 
 A follow-up goes through the normal queue. The dispatcher grants a slot to the waiting runner, which polls once a second and takes a fresh lease on the same task. Each checkout is scoped to its task, requester, repository and image. The runner cleans the worktree, including ignored files, refreshes published branches, reruns setup and restores the saved work. A failed refresh falls back to a fresh clone. The task log records a successful reuse as **Warm workspace refreshed**.
 
@@ -204,7 +206,7 @@ A unique task, turn and tool ID protects creation. The execution UUID identifies
 
 ### Private workspaces
 
-Use the Docker adapter with Docker or Podman, a trusted credential-free toolchain image, runtime resource limits and dependencies available offline. The repository image takes precedence over the team image and then `AF_SANDBOX_IMAGE`. The snapshot transport caps packs at 128 MiB and omits submodule and LFS downloads. Process mode fails closed. The runner checks active membership and provider access before preparation and launch, and periodically during execution. A fresh authenticated shallow fetch on the runner supplies a pack for the pinned commit. The sandbox has no transport configuration or repository token. Setup and commands both use `--network none`, no added capabilities or privilege escalation, no host volumes, credential files, sockets, proxy settings or inherited sandbox environment. Keep all secrets out of the image, catalog setup and tracked files. Redaction is a backstop. Only enable execution on repositories approved for sending command evidence to the model.
+Use Docker, Podman or a configured Cloud Run sandbox template with a trusted credential-free toolchain image, resource limits and offline dependencies. The repository image takes precedence over the team image, then the saved environment profile, then `AF_SANDBOX_IMAGE`. The snapshot transport caps packs at 128 MiB and omits submodule and LFS downloads. Process mode fails closed. The runner checks active membership and provider access before preparation and launch, and periodically during execution. A fresh authenticated shallow fetch on the runner supplies a pack for the pinned commit. The sandbox has no transport configuration or repository token. Setup and commands both run offline (`--network none` on Docker and Podman), no added capabilities or privilege escalation, no host volumes, credential files, sockets, proxy settings or inherited sandbox environment. Keep all secrets out of the image, catalog setup and tracked files. Redaction is a backstop. Only enable execution on repositories approved for sending command evidence to the model.
 
 For pnpm, [prepare the image](local.md#build-an-offline-pnpm-image) before starting a private check. Detection and plain `pnpm install` with any combination of `--frozen-lockfile`, `--ignore-scripts` and `--offline` use all three flags. Keep other trusted scripts offline-compatible. Compound shell commands are never rewritten. No automatic Node or pnpm bootstrap is planned for a detected pnpm lock. Both volumes disable Corepack downloads and pnpm's automatic install before commands. The default background verification path retains its own toolchain detection.
 

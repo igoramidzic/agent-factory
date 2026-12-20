@@ -176,3 +176,80 @@ describe("planVerification", () => {
     expect((await planVerification(sandbox, { ...repo, setup: [] })).setup).toEqual([]);
   });
 });
+
+describe("offline preparation paths", () => {
+  it("keeps private npm and Yarn setup offline without changing explicit commands", async () => {
+    const box = await repoWith({ "package.json": "{}", ".node-version": "24" });
+    const plan = async () => (await planVerification(box, repo, "private")).setup;
+    expect(await plan()).toEqual([
+      "npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false",
+    ]);
+    await box.writeFile("package-lock.json", "{}");
+    expect(await plan()).toEqual(["npm ci --offline --ignore-scripts --no-audit --no-fund"]);
+    await box.writeFile("yarn.lock", "");
+    const [yarn] = await plan();
+    expect(yarn).toContain("yarn install --frozen-lockfile --offline --ignore-scripts");
+    expect(yarn).toContain(
+      "YARN_ENABLE_NETWORK=0 YARN_ENABLE_SCRIPTS=false yarn install --immutable --mode=skip-builds",
+    );
+    expect(yarn).not.toContain("npm install -g");
+    await box.writeFile(".agent-factory.yml", "setup: [npm ci]");
+    expect(await plan()).toEqual(["npm ci"]);
+    expect(
+      (await planVerification(box, { ...repo, setup: ["make setup"] }, "private")).setup,
+    ).toEqual(["make setup"]);
+  });
+
+  it("keeps private Python tools and dependencies in the prepared checkout", async () => {
+    const box = await repoWith({
+      "pyproject.toml": "[project]\nname = 'offline'\n[tool.ruff]\n",
+      ".python-version": "3.12",
+      "requirements.txt": "example-pkg==1.2",
+      "requirements-dev.txt": "pytest==8.3.5",
+    });
+    const plan = await planVerification(box, repo, "private");
+    expect(plan.setup[0]).toContain("python -m venv --system-site-packages .venv");
+    expect(plan.setup[0]).toContain("-r requirements.txt");
+    expect(plan.setup[0]).toContain("-r requirements-dev.txt");
+    expect(plan.setup[0]).toContain("-e '.[dev,test]'");
+    expect(plan.setup.join(" ")).not.toMatch(/HOME|mise|--upgrade/);
+    expect(plan.setup.join(" ").match(/pip install --no-index/g)).toHaveLength(4);
+    expect(plan.verify).toEqual([
+      ".venv/bin/python -m ruff check .",
+      ".venv/bin/python -m pytest -q",
+    ]);
+  });
+
+  it("skips editable installs for tool configuration and rejects a checked-in virtual environment", async () => {
+    const box = await repoWith({
+      "pyproject.toml": "[tool.pytest.ini_options]\n",
+      ".venv/collision": "existing",
+    });
+    const plan = await planVerification(box, repo, "private");
+    expect(plan.setup[0]).not.toContain("pip install");
+    expect((await box.exec(plan.setup[0]!)).exitCode).not.toBe(0);
+  });
+
+  it.each([
+    ["uv.lock", "uv sync --offline --frozen"],
+    ["poetry.lock", "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install"],
+  ])("uses preinstalled tools for private %s projects", async (lock, setup) => {
+    const box = await repoWith({ [lock]: "", "tests/test_sample.py": "" });
+    const plan = await planVerification(box, repo, "private");
+    expect(plan.setup[0]).toContain(setup);
+    expect(plan.setup[0]).not.toContain("pip install");
+    expect(plan.verify).toEqual([".venv/bin/python -m pytest -q"]);
+  });
+
+  it("restores private NuGet packages to the project volume using an image source when available", async () => {
+    const box = await repoWith({ "App.csproj": "", "global.json": "{}" });
+    const plan = await planVerification(box, repo, "private");
+    expect(plan.setup).toHaveLength(1);
+    expect(plan.setup[0]).toContain(
+      'dotnet restore --source /opt/nuget --packages "$PWD/.af-nuget"',
+    );
+    const vb = await planVerification(await repoWith({ "Sample.vbproj": "" }), repo, "private");
+    expect(vb).toEqual(plan);
+    expect(plan.verify).toEqual(["dotnet build --no-restore", "dotnet test --no-build"]);
+  });
+});

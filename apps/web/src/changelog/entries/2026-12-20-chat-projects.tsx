@@ -48,11 +48,10 @@ export const entry: ChangelogNote = {
   kind: "new",
   icon: FolderOpenIcon,
   title: "Start a chat with or without code",
-  summary: "Choose repositories when you need them and organize your chats into projects.",
+  summary: "Ask a general question or give a chat access to one or more repositories.",
   points: [
     "Send a question right away or select repositories before your first message.",
     "Edit in the first repository and compare code from up to four more.",
-    "Choose a project before starting a chat. Deleting a project keeps its chats.",
   ],
   Demo,
   action: { label: "New chat", to: "/tasks" },

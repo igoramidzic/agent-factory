@@ -17,6 +17,7 @@ import type {
   TaskPhase,
   TaskResult,
   TaskStatus,
+  WorkspaceRoute,
   Tla,
   TlaSettings,
   User,
@@ -70,6 +71,8 @@ export function executionIdentity(row: ExecutionRow) {
 
 export interface TaskRow {
   project_id: string | null;
+  environment: Task["environment"] | null;
+  workspace_route: WorkspaceRoute;
   archived_at: Date | null;
   publication_id: string | null;
   execution_id: string | null;
@@ -113,6 +116,8 @@ export function mapTask(row: TaskRow): Task {
     id: row.id,
     requesterId: row.requester_id,
     ...(row.project_id && { projectId: row.project_id }),
+    ...(row.environment && { environment: row.environment }),
+    ...(row.options.workflow === "conversation" && { workspaceRoute: row.workspace_route }),
     ...(row.archived_at && { archivedAt: row.archived_at }),
     tlaId: row.tla_id,
     repoId: row.repo_id,

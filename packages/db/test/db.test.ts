@@ -83,7 +83,11 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0028_chat_projects",
       "0029_archived_chats",
       "0030_side_chats",
+      "0030_workspace_environments",
+      "0031_environment_instructions",
       "0031_side_chat_models",
+      "0032_environment_access",
+      "0033_workspace_route",
     ]);
   });
 
@@ -116,6 +120,60 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       await rejectsWith(store.sideChats.append(task.id, input, reply), "conflict");
       await pool.query("DELETE FROM tasks WHERE id=$1", [task.id]);
       expect(await store.sideChats.turns(task.id, input.chatId)).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("preserves existing tasks when upgrading to workspace environments", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const owner = await seedUser(existing, "upgrade-environments@example.com");
+      const task = await seedTask(existing, owner.id);
+      await pool.query(
+        "ALTER TABLE tasks DROP COLUMN environment; DROP TABLE workspace_environments; DELETE FROM schema_migrations WHERE version IN ('0030_workspace_environments', '0031_environment_instructions', '0032_environment_access')",
+      );
+      expect(await migrate(pool)).toEqual([
+        "0030_workspace_environments",
+        "0031_environment_instructions",
+        "0032_environment_access",
+      ]);
+      expect(await store.getTask(task.id)).toEqual(task);
+      expect(await store.environments(owner.id)).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
+  });
+
+  it("preserves existing environment settings through the dependency policy upgrade", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const owner = await seedUser(existing, "upgrade-access@example.com");
+      await pool.query(
+        "ALTER TABLE workspace_environments DROP COLUMN dependency_access; DELETE FROM schema_migrations WHERE version='0032_environment_access'",
+      );
+      const repositories = [{ tla: "DEV", repo: "app" }];
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO workspace_environments (requester_id, name, profile, repositories, binding, instructions)
+           VALUES ($1, 'Site', 'node', $2, 'original', 'Use pnpm') RETURNING id`,
+        [owner.id, JSON.stringify(repositories)],
+      );
+      expect(await migrate(pool)).toEqual(["0032_environment_access"]);
+      expect(await store.environments(owner.id)).toEqual([
+        {
+          id: rows[0]!.id,
+          name: "Site",
+          profile: "node",
+          version: 1,
+          repositories,
+          instructions: "Use pnpm",
+        },
+      ]);
+      await expect(
+        pool.query("UPDATE workspace_environments SET dependency_access='internet'"),
+      ).rejects.toMatchObject({ code: "23514" });
     } finally {
       await existing.cleanup();
     }
@@ -628,7 +686,11 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0028_chat_projects",
         "0029_archived_chats",
         "0030_side_chats",
+        "0030_workspace_environments",
+        "0031_environment_instructions",
         "0031_side_chat_models",
+        "0032_environment_access",
+        "0033_workspace_route",
       ]);
     } finally {
       await fresh.cleanup();

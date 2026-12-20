@@ -1,10 +1,10 @@
-import type { ChatProject, TaskDto } from "@af/core/api-contract";
+import type { TaskDto, WorkspaceEnvironment } from "@af/core/api-contract";
 import { isNewResult, type SeenResults } from "@/lib/seen-results";
 import { displayStatus } from "@/lib/task-list";
 
-/** One project's chats, in the order the person sorts them. */
+/** Chat history for one environment, including launches from older versions. */
 export interface ChatGroup {
-  project: ChatProject;
+  name: string;
   key: string;
   tasks: TaskDto[];
 }
@@ -12,11 +12,8 @@ export interface ChatGroup {
 /** How the sidebar orders chats: by when they last moved, or when they were started. */
 export type ChatSort = "updated" | "created";
 
-/** The keys that fold the whole Projects and Recents sections away. */
-export const PROJECTS_SECTION = "section:projects";
-export const RECENTS_SECTION = "section:recents";
-
-export const projectFoldKey = (project: Pick<ChatProject, "id">) => "project:" + project.id;
+export const ENVIRONMENTS_SECTION = "section:environments";
+export const OTHER_SECTION = "section:other";
 
 /** When a chat last moved: a follow-up brings an old one back to the top. */
 export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): string {
@@ -24,33 +21,46 @@ export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): st
 }
 
 /**
- * The person's projects, each with its chats, including empty ones, and every other chat
- * in one list of recents. Chats are newest first by `sort`. A chat in a project that no
- * longer exists is a recent one. A task that arrives twice, across a page boundary or
- * from a live update, is listed once, as it was last told.
+ * Keep launch snapshots intact. The same environment can span many versions and
+ * names, and its chats remain available if it is deleted or the list fails.
+ * Only show groups with chats, ordered by their first chat in the chosen sort.
  */
 export function sidebarChats(
   tasks: readonly TaskDto[],
-  projects: readonly ChatProject[] = [],
+  saved: readonly WorkspaceEnvironment[] = [],
   sort: ChatSort = "updated",
-): { projects: ChatGroup[]; recents: TaskDto[] } {
+): { environments: ChatGroup[]; other: TaskDto[] } {
   const unique = new Map<string, TaskDto>();
   for (const task of tasks) {
     const previous = unique.get(task.id);
     if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
   }
-  const folders = new Map<string, ChatGroup>(
-    projects.map((project) => [project.id, { key: projectFoldKey(project), project, tasks: [] }]),
-  );
+  const currentNames = new Map(saved.map(({ id, name }) => [id, name]));
+  const snapshots = new Map<string, WorkspaceEnvironment>();
+  for (const { environment } of unique.values()) {
+    if (environment && environment.version > (snapshots.get(environment.id)?.version ?? 0))
+      snapshots.set(environment.id, environment);
+  }
+  const folders = new Map<string, ChatGroup>();
   const when = sort === "created" ? (task: TaskDto) => task.createdAt : lastActivity;
   const newestFirst = [...unique.values()].sort((a, b) => when(b).localeCompare(when(a)));
-  const recents: TaskDto[] = [];
+  const other: TaskDto[] = [];
   for (const task of newestFirst) {
-    const folder = task.projectId && folders.get(task.projectId);
-    if (folder) folder.tasks.push(task);
-    else recents.push(task);
+    if (!task.environment) {
+      other.push(task);
+      continue;
+    }
+    const { id, name } = task.environment;
+    const group = folders.get(id);
+    if (group) group.tasks.push(task);
+    else
+      folders.set(id, {
+        key: "environment:" + id,
+        name: currentNames.get(id) ?? snapshots.get(id)?.name ?? name,
+        tasks: [task],
+      });
   }
-  return { projects: [...folders.values()], recents };
+  return { environments: [...folders.values()], other };
 }
 
 /** What a chat's row says about it at a glance. */
@@ -93,7 +103,7 @@ export function chatState(task: TaskDto, seen: SeenResults, open: boolean): Chat
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
-  /** Projects whose chats are folded away, and the Projects and Recents sections. */
+  /** Folded environment groups and sections. */
   folded: string[];
   sort: ChatSort;
 }

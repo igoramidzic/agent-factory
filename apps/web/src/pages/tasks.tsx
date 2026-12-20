@@ -22,7 +22,7 @@ import { TaskSplit } from "@/components/task-split";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useNewChatPage } from "@/hooks/use-chat-projects";
+import { useNewChatPage } from "@/hooks/use-workspace";
 import { useFlip } from "@/hooks/use-flip";
 import { useNow } from "@/hooks/use-now";
 import type { TaskTour } from "@/hooks/use-task-tour";

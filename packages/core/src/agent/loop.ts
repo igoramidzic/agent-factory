@@ -240,6 +240,12 @@ export async function chatImageModels(models: string[]) {
 }
 
 export interface ConversationOptions {
+  /** Display name of the primary repository for a read-only setup consultation. */
+  setupEnvironment?: string;
+  /** Reviewed environment notes included with user context, never tool policy. */
+  environmentInstructions?: string;
+  /** Repository assigned to this conversation in a grouped environment launch. */
+  workingTarget?: string;
   reviewEvidence?: string;
   intent?: ChatIntent;
   implementationPlan?: ImplementationPlan;

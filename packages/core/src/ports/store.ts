@@ -4,6 +4,10 @@ import type {
   MessageTurn,
   QueuedMessageAction,
   ChatProject,
+  WorkspaceEnvironment,
+  WorkspaceRoute,
+  EnvironmentThread,
+  SaveEnvironmentRequest,
   RepositoryRevision,
   TokenUsage,
 } from "../api-contract";
@@ -124,6 +128,10 @@ export interface NewTask {
   /** Seed the checkpoint before the task becomes claimable. */
   state?: PipelineState;
   projectId?: string;
+  workspaceRoute?: WorkspaceRoute;
+  environment?: Pick<WorkspaceEnvironment, "id" | "version">;
+  /** Additional writable targets in the pinned context, in request order. */
+  editRepoIds?: string[];
   /** Absent for general chats and legacy tasks without repository selection. */
   repo?: Repo;
   requesterId: string;
@@ -244,6 +252,7 @@ export interface QueueSnapshot {
   queued: {
     id: string;
     queuedAt: Date;
+    workspaceRoute?: WorkspaceRoute;
     execution?: boolean;
     warm?: boolean;
     granted?: boolean;
@@ -265,6 +274,14 @@ export class StoreError extends Error {
 }
 
 export interface TaskStore extends PipelineStore {
+  environmentThreads(user: string, threads: EnvironmentThread[]): Promise<EnvironmentThread[]>;
+  environments(user: string): Promise<WorkspaceEnvironment[]>;
+  saveEnvironment(
+    user: string,
+    request: SaveEnvironmentRequest,
+    repos: Repo[],
+  ): Promise<WorkspaceEnvironment>;
+  deleteEnvironment(user: string, id: string, version: number): Promise<void>;
   chatProjects(user: string): Promise<ChatProject[]>;
   saveChatProject(user: string, project: { id?: string; name: string }): Promise<ChatProject>;
   deleteChatProject(user: string, id: string): Promise<void>;
@@ -346,6 +363,7 @@ export interface TaskStore extends PipelineStore {
     maxRunners: number,
     holdMs: number,
     perUser?: number,
+    workspaceRoutes?: WorkspaceRoute[],
   ): Promise<string | null>;
   /** Wait for arrival or back off after a failed start, only for this reservation. */
   finishRunnerStart(taskId: string, token: string, started: boolean, waitMs: number): Promise<void>;
@@ -376,7 +394,7 @@ export interface TaskStore extends PipelineStore {
    */
   recoverExpired(maxAttempts: number): Promise<number>;
   /** At most `limit` queued tasks, and the number running. Claims nothing. */
-  queueSnapshot(limit: number): Promise<QueueSnapshot>;
+  queueSnapshot(limit: number, workspaceRoutes?: WorkspaceRoute[]): Promise<QueueSnapshot>;
 
   /** Latest row activity for the given, already authorized tasks. */
   listTaskActivity(ids: string[]): Promise<TaskEvent[]>;

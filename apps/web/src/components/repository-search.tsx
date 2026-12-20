@@ -18,16 +18,19 @@ type Props = Pick<
   chat?: boolean;
 };
 
-export function RepositorySearch({
+export function useRepositoryOptions({
   catalog,
   catalogError,
   loading,
   selected,
   chat = false,
-  ...props
-}: Props) {
+  discoverGitHub,
+  checklist,
+}: Pick<Props, "catalog" | "catalogError" | "loading" | "selected" | "chat"> & {
+  discoverGitHub: boolean;
+  checklist?: boolean;
+}) {
   const { client } = useSession();
-  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
   useEffect(() => {
@@ -41,7 +44,7 @@ export function RepositorySearch({
   const github = useQuery({
     queryKey: ["github"],
     queryFn: () => client.githubStatus(),
-    enabled: chat && (open || !!props.inline) && catalog?.githubAvailable === true,
+    enabled: chat && discoverGitHub && catalog?.githubAvailable === true,
     staleTime: 60000,
     retry: false,
   });
@@ -54,36 +57,66 @@ export function RepositorySearch({
       groupRepos({
         tasks: recent ?? [],
         selected,
+        checklist,
         github: chat ? github.data : undefined,
         catalog,
         gitlab: !discover || searching ? undefined : gitlab.data,
         search: typed,
       }),
-    [recent, selected, catalog, gitlab.data, searching, typed, chat, github.data, discover],
+    [
+      recent,
+      selected,
+      checklist,
+      catalog,
+      gitlab.data,
+      searching,
+      typed,
+      chat,
+      github.data,
+      discover,
+    ],
   );
 
+  return {
+    groups,
+    search: typed,
+    onSearch: setTyped,
+    loading: searching || (discover && gitlab.isFetching) || loading || (chat && github.isFetching),
+    problem: problem
+      ? errorMessage(problem)
+      : chat && github.error
+        ? errorMessage(github.error)
+        : discover
+          ? (gitlab.data?.problem ?? null)
+          : null,
+  };
+}
+
+export function RepositorySearch({
+  catalog,
+  catalogError,
+  loading,
+  selected,
+  chat,
+  ...props
+}: Props) {
+  const [open, setOpen] = useState(false);
+  const options = useRepositoryOptions({
+    catalog,
+    catalogError,
+    loading,
+    selected,
+    chat,
+    discoverGitHub: open || !!props.inline,
+    checklist: !!props.inline,
+  });
   return (
     <RepoPicker
       {...props}
+      {...options}
       picked={props.inline ? selected : undefined}
       open={open}
       onOpenChange={setOpen}
-      groups={groups}
-      search={typed}
-      onSearch={setTyped}
-      loading={
-        searching || (discover && gitlab.isFetching) || loading || (chat && github.isFetching)
-      }
-      githubAccount={chat ? github.data?.login : undefined}
-      problem={
-        problem
-          ? errorMessage(problem)
-          : chat && github.error
-            ? errorMessage(github.error)
-            : discover
-              ? (gitlab.data?.problem ?? null)
-              : null
-      }
     />
   );
 }

@@ -68,6 +68,15 @@ it.each(["/tasks", "/tasks/123", "/containers"])(
   },
 );
 
+it("starts a fresh chat from a legacy project link without offering project actions", async () => {
+  const { user } = setup("/tasks?project=launch");
+  await user.keyboard("{Control>}k{/Control}");
+  const start = await screen.findByRole("option", { name: "New chat" });
+  expect(screen.queryByRole("option", { name: /project/i })).toBeNull();
+  await user.click(start);
+  await screen.findByText("/tasks");
+});
+
 it("keeps unrelated commands out of search and opens the selected task", async () => {
   const signOut = vi.fn();
   const { user } = setup("/containers?q=ignored", signOut);

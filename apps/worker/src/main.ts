@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import process from "node:process";
 import {
+  privateIsolation,
   RUNNER_AUDIENCE,
   jiraPersonalGitLab,
   WarmWorkspace,
@@ -35,6 +36,7 @@ import { startReporter } from "./reporter";
 import { createRunnerLauncher } from "./runners";
 import { abandonedWhenUnleased, labelledByWorker } from "./sandboxes";
 import { executionWorker } from "./execution";
+import { discoverLocalImages } from "./environment-image";
 import { Worker } from "./worker";
 
 loadDotEnv();
@@ -155,6 +157,7 @@ if (once) {
   }
 }
 
+discoverLocalImages(env);
 const concurrency = once ? 1 : env.AF_WORKER_CONCURRENCY;
 const sandboxes = labelledByWorker(createSandboxProvider(env), workerId);
 if (env.AF_SANDBOX_PROVIDER === "process") {
@@ -226,8 +229,10 @@ async function depsFor(taskId: string): Promise<PipelineDeps> {
   return { ...deps, scm: entry.scm, personalGitLab: !!token && jiraPersonalGitLab(env) };
 }
 
-if (env.AF_CONVERSATION_EXECUTION && sandboxes.id !== "docker")
-  throw new Error("Private execution needs an isolated Docker or Podman runner.");
+if (env.AF_CONVERSATION_EXECUTION && !privateIsolation(sandboxes))
+  throw new Error(
+    "Private execution needs an isolated Docker, Podman or Cloud Run sandbox runner.",
+  );
 const runnerId = env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId;
 const execution = env.AF_CONVERSATION_EXECUTION
   ? executionWorker(

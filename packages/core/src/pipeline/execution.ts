@@ -4,6 +4,7 @@ import { sensitive } from "../agent/repository";
 import { commandSchema, commitShaSchema, type ExecutionResult } from "../api-contract";
 import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
 import {
+  privateIsolation,
   PRIVATE_LABEL,
   TASK_LABEL,
   type Sandbox,
@@ -155,7 +156,7 @@ export interface ExecutionDeps {
   cache: PreparedWorkspaces;
   mirror?: PnpmMirror;
   /** Verify provider access before checkout and before starting, including warm hits. */
-  authorize: () => Promise<{ scm: ScmProvider; scope: string }>;
+  authorize: () => Promise<{ scm: ScmProvider; scope: string; image?: string }>;
 }
 export async function executeCommand(
   deps: ExecutionDeps,
@@ -187,7 +188,9 @@ async function executeAttempt(
   const { repo, taskId, requesterId, revision, draft, proposal } = claim;
   const { sandboxes, cache } = deps;
   const labels = { [TASK_LABEL]: taskId, [PRIVATE_LABEL]: "true" };
-  const image = repo.sandboxImage ?? deps.image;
+  const environment = claim.environment;
+  // Neither user edits nor command side effects may outlive this task in the shared cache.
+  let durableKey: string | undefined;
   const result: ExecutionResult = {
     exitCode: null,
     stdout: "",
@@ -201,7 +204,7 @@ async function executeAttempt(
   let stage: ExecutionResult["failure"] = "infrastructure";
   let key = "";
   try {
-    if (sandboxes.id !== "docker") throw new Error("Isolation unavailable");
+    if (!privateIsolation(sandboxes)) throw new Error("Isolation unavailable");
     const sha = commitShaSchema.parse(revision.sha);
     const op = commandSchema.parse(claim.operation);
     if (
@@ -212,11 +215,15 @@ async function executeAttempt(
     )
       throw new Error("Invalid private operation");
     stage = "access";
-    const { scm, scope } = await deps.authorize();
+    const { scm, scope, image: selected } = await deps.authorize();
+    const image = repo.sandboxImage ?? selected ?? deps.image;
     stage = "setup";
     const bundle = proposal ? undefined : await deps.mirror?.(repo.id, signal);
-    key = JSON.stringify([
-      taskId,
+    const inputs = [
+      "offline-v1",
+      environment?.id,
+      environment?.version,
+      environment?.profile,
       requesterId,
       repo.tlaId,
       repo.id,
@@ -228,11 +235,16 @@ async function executeAttempt(
       repo.setup,
       repo.verify,
       proposal ? "clean-editor" : [draft?.id, draft?.digest, bundle?.key],
-    ]);
+    ];
+    key = JSON.stringify([taskId, inputs]);
+    if (environment && !draft && !proposal) durableKey = JSON.stringify(inputs);
     signal.throwIfAborted();
     stage = "infrastructure";
     const provision = now();
     seed = allowWarm ? cache.take(key) : undefined;
+    if (allowWarm && !seed && durableKey && sandboxes.restorePrepared) {
+      seed = await sandboxes.restorePrepared(durableKey, image, signal).catch(() => undefined);
+    }
     if (seed) {
       try {
         box = await sandboxes.create({
@@ -421,7 +433,11 @@ async function executeAttempt(
     });
     if (seed) {
       if (result.failure || signal.aborted) await seed.destroy().catch(() => undefined);
-      else await cache.put(key, seed).catch(() => seed?.destroy().catch(() => undefined));
+      else {
+        const retained = durableKey && (await seed.retainPrepared?.(durableKey).catch(() => false));
+        if (!retained)
+          await cache.put(key, seed).catch(() => seed?.destroy().catch(() => undefined));
+      }
     }
     result.timing.releaseMs = elapsed(release);
   }

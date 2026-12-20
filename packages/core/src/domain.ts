@@ -1,4 +1,9 @@
-import type { RepositoryRevision } from "./api-contract";
+import type {
+  RepositoryRevision,
+  WorkspaceEnvironment,
+  EnvironmentThread,
+  WorkspaceRoute,
+} from "./api-contract";
 
 /**
  * Domain model shared by every package. Nothing here knows about HTTP, Postgres,
@@ -100,6 +105,12 @@ export interface ChatSource {
 }
 
 export interface TaskOptions {
+  /** The initial turn only prepares the environment. Follow-ups use normal chat. */
+  prepareEnvironment?: boolean;
+  /** A read-only setup advisor for the original, pinned repository selection. */
+  setupEnvironment?: boolean;
+  /** Immutable links to the parallel per-repository conversations from one submission. */
+  environmentThreads?: EnvironmentThread[];
   contextRepos?: ChatSource[];
   scopeVersion?: number;
   /** Absent on legacy, box-backed work. Set only by the conversation endpoint. */
@@ -142,6 +153,9 @@ export interface TaskOptions {
 export interface Task {
   id: string;
   projectId?: string;
+  workspaceRoute?: WorkspaceRoute;
+  /** Immutable launch template, independent of later edits to this chat or environment. */
+  environment?: WorkspaceEnvironment;
   /** When its requester put it away. Archived tasks are left out of the lists. */
   archivedAt?: Date;
   requesterId: string;

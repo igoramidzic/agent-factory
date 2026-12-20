@@ -35,7 +35,7 @@ export interface ComposerConfig {
   inputRef?: Ref<HTMLTextAreaElement>;
   /** Changes when the page wants the text box focused, such as on arrival. */
   focusKey?: string | number | undefined;
-  /** The card behind the box, such as the project and repositories of a new chat. */
+  /** The card behind the box, such as the environment and repositories of a new chat. */
   setup?: ReactNode;
   /** The row under the text: pickers on the left, the send button on the right. */
   footer: ReactNode;

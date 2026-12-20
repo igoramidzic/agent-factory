@@ -660,7 +660,11 @@ describe("parseSizeMb", () => {
 });
 
 it("isolates package managers in both private volumes without host settings", async () => {
-  const { spawn, calls } = harness();
+  const name = "a".repeat(64);
+  const mounts = JSON.stringify([{ Type: "volume", Destination: "/workspace", Name: name }]);
+  const { spawn, calls } = harness(({ args }, child) =>
+    child.finish(0, args[0] === "inspect" ? 'false\n{"agent-factory.seed-v1":"1"}\n' + mounts : ""),
+  );
   const provider = createDockerSandboxProvider({
     ...baseOptions,
     spawn,
@@ -685,5 +689,185 @@ it("isolates package managers in both private volumes without host settings", as
     );
     expect(args.join(" ")).not.toMatch(/INJECTED|shared:/);
   }
-  expect(runs[1]?.args).toContain(seed.id + ":ro");
+  expect(runs[1]?.args).toContain(name + ":/af-seed:ro,nocopy");
+  expect(runs[0]?.args).toContain("/workspace");
+  expect(runs[1]?.args).toContain("/workspace");
+});
+
+it("rejects a live, foreign or non-volume preparation before mounting any path", async () => {
+  const seed = "af-sbx-" + "a".repeat(16);
+  const mount = { Type: "volume", Destination: "/workspace", Name: "c".repeat(64) };
+  for (const [running, factory, overrides] of [
+    [true, "1", {}],
+    [false, "other", {}],
+    [false, "1", { Type: "bind" }],
+    [false, "1", { Destination: "/cache" }],
+    [false, "1", { Name: "/host/secrets" }],
+  ] as const) {
+    const labels = { "agent-factory.seed-v1": factory };
+    const output = [
+      String(running),
+      JSON.stringify(labels),
+      JSON.stringify([{ ...mount, ...overrides }]),
+    ];
+    const { spawn, calls } = harness((_call, child) => child.finish(0, output.join("\n")));
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
+    await expect(provider.create({ privateWorkspace: { seed } })).rejects.toThrow(
+      "Invalid workspace",
+    );
+    expect(calls.map((call) => call.args[0])).toEqual(["inspect"]);
+  }
+});
+
+describe("persistent offline preparations", () => {
+  const installed = "sha256:" + "d".repeat(64);
+  const fullId = "b".repeat(64);
+  const policy = { ttlMs: 48 * 60 * 60_000, maxEntries: 2 };
+  const key = "private repo id / revision / requester / environment version / image";
+  function runtime() {
+    let actual = installed;
+    let mounts = "/workspace:volume;";
+    let broken = false;
+    let record = "";
+    let extras = "";
+    const test = harness(({ args }, child) => {
+      if (args[0] === "create") {
+        const labels: Record<string, string> = {};
+        for (const [i, flag] of args.entries()) {
+          if (flag !== "--label") continue;
+          const [name, value] = args[i + 1]!.split("=");
+          labels[name!] = value!;
+        }
+        const owner = args[args.indexOf("--name") + 1];
+        record = "/" + owner + "|" + installed + "|created|" + JSON.stringify(labels);
+      }
+      if (args[0] === "ps" && args.includes("label=agent-factory.prepared-v1=one"))
+        return child.finish(broken ? 125 : 0, record ? fullId : "");
+      if (args[0] === "inspect")
+        return child.finish(0, args.includes(fullId) ? record + extras : installed + "|" + mounts);
+      if (args[0] === "image") return child.finish(0, actual);
+      child.finish(0);
+    });
+    const provider = () =>
+      createDockerSandboxProvider({
+        ...baseOptions,
+        factoryId: "one",
+        spawn: test.spawn,
+        preparedCache: policy,
+      });
+    return {
+      provider,
+      calls: test.calls,
+      otherMount: () => {
+        mounts += "/cache:volume;";
+      },
+      retag: () => {
+        actual = "sha256:" + "f".repeat(64);
+      },
+      fail: () => {
+        broken = true;
+      },
+      extend: (lines: string[]) => {
+        extras = "\n" + lines.join("\n");
+      },
+    };
+  }
+
+  it("never serializes credentials and refuses mismatched identities, tags and cancelled lookups", async () => {
+    const { provider, calls, retag, fail } = runtime();
+    const seed = await provider().create({ privateWorkspace: "prepare" });
+    expect(await seed.retainPrepared!(key)).toBe(false);
+    await seed.freeze!();
+    expect(await seed.retainPrepared!(key)).toBe(true);
+    expect(await seed.retainPrepared!(key)).toBe(false);
+    const owner = calls.find(({ args }) => args[0] === "create")!;
+    expect(owner.args).toEqual(
+      expect.arrayContaining([
+        "--network",
+        "none",
+        "--volumes-from",
+        seed.id + ":ro",
+        "--http-proxy=false",
+        "--pull=never",
+        installed,
+      ]),
+    );
+    expect(JSON.stringify(calls.map((c) => c.args))).not.toContain(key);
+    const next = provider();
+    const ready = await next.restorePrepared!(key, baseOptions.image);
+    expect(ready?.id).toBe(owner.args[owner.args.indexOf("--name") + 1]);
+    expect(await ready!.retainPrepared!(key)).toBe(true);
+    expect(await ready!.retainPrepared!(key + "other")).toBe(false);
+    expect(await next.restorePrepared!(key + "changed", baseOptions.image)).toBeUndefined();
+    expect(
+      await next.restorePrepared!(key, baseOptions.image, AbortSignal.abort()),
+    ).toBeUndefined();
+    retag();
+    expect(await next.restorePrepared!(key, baseOptions.image)).toBeUndefined();
+    fail();
+    expect(await next.restorePrepared!(key, baseOptions.image)).toBeUndefined();
+  });
+
+  it("does not retain additional image volumes", async () => {
+    const { provider, calls, otherMount } = runtime();
+    const seed = await provider().create({ privateWorkspace: "prepare" });
+    await seed.freeze!();
+    otherMount();
+    expect(await seed.retainPrepared!(key)).toBe(false);
+    expect(calls.some(({ args }) => args[0] === "create")).toBe(false);
+  });
+
+  it("never refreshes age on a hit and rejects an expired volume before the next sweep", async () => {
+    const { provider, calls } = runtime();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      const seed = await provider().create({ privateWorkspace: "prepare" });
+      await seed.freeze!();
+      expect(await seed.retainPrepared!(key)).toBe(true);
+      clock.mockReturnValue(999 + policy.ttlMs);
+      const restored = await provider().restorePrepared!(key, baseOptions.image);
+      expect(await restored!.retainPrepared!(key)).toBe(true);
+      clock.mockReturnValue(1000 + policy.ttlMs);
+      expect(await provider().restorePrepared!(key, baseOptions.image)).toBeUndefined();
+      expect(await provider().cleanup(0)).toBe(1);
+      expect(calls.at(-1)?.args).toEqual(["rm", "--volumes", restored!.id]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("evicts older duplicates and excess preparations without touching other factories or running containers", async () => {
+    const { provider, calls, extend } = runtime();
+    const seed = await provider().create({ privateWorkspace: "prepare" });
+    await seed.freeze!();
+    expect(await seed.retainPrepared!(key)).toBe(true);
+    const line = (suffix: string, age: number, hash: string, factory = "one", state = "created") =>
+      "af-sbx-" +
+      suffix.repeat(16) +
+      "|" +
+      installed +
+      "|" +
+      state +
+      "|" +
+      JSON.stringify({
+        "agent-factory.prepared-v1": factory,
+        "agent-factory.prepared-key": hash.repeat(64),
+        "agent-factory.created-at": String(Date.now() - age),
+      });
+    extend([
+      line("1", 1000, "a"),
+      line("2", 2000, "a"),
+      line("3", 3000, "b"),
+      line("4", 4000, "c", "other"),
+      line("5", 5000, "d", "one", "running"),
+      line("6", 6000, "e").replace(/\{.*$/, "{malformed"),
+    ]);
+    expect(await provider().cleanup(0)).toBe(2);
+    expect(calls.at(-1)?.args).toEqual([
+      "rm",
+      "--volumes",
+      "af-sbx-" + "2".repeat(16),
+      "af-sbx-" + "3".repeat(16),
+    ]);
+  });
 });

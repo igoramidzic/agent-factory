@@ -81,7 +81,7 @@ it("lists recent chats newest first with what each needs, and marks the open one
   ).toEqual(["Archive How does auth work?", "Archive Old docs fix"]);
   list.getByRole("link", { name: "Pick a format, Needs your answer" });
   // One chat needs the person: the list and the way to a new chat both say so.
-  expect(within(await chats()).getByRole("heading").textContent).toMatch(/Recents.*1/);
+  expect(within(await chats()).getByRole("heading").textContent).toMatch(/Other chats.*1/);
   const main = within(screen.getByRole("navigation", { name: "Main" }));
   const home = main.getByRole("link", { name: /^New chat/ });
   expect(home.getAttribute("aria-label")).toContain("1 needs you");
@@ -129,10 +129,10 @@ it("archives a chat from its row and leaves its page", async () => {
   await waitFor(() => expect(list.queryByRole("link", { name: /^Fix login/ })).toBeNull());
 });
 
-it("folds Recents away and remembers it", async () => {
+it("folds Other chats away and remembers it", async () => {
   const user = userEvent.setup();
   const view = workspace([chat("Old docs fix")]);
-  const toggle = await screen.findByRole("button", { name: "Recents" });
+  const toggle = await screen.findByRole("button", { name: "Other chats" });
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   await user.click(toggle);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -140,7 +140,7 @@ it("folds Recents away and remembers it", async () => {
   view.unmount();
   workspace([chat("Old docs fix")]);
   expect(
-    (await screen.findByRole("button", { name: "Recents" })).getAttribute("aria-expanded"),
+    (await screen.findByRole("button", { name: "Other chats" })).getAttribute("aria-expanded"),
   ).toBe("false");
 });
 

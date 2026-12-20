@@ -2,8 +2,9 @@ import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
   repositoryRevisionSchema,
+  setupExplanation,
   parseState,
-  initialState,
+  managedWorkspaces,
   runConversation,
   type Env,
   type ModelRegistry,
@@ -36,6 +37,12 @@ export async function startConversations(
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
   const limit = env.AF_CONVERSATION_MAX;
+  const workspaces = managedWorkspaces({
+    repositories,
+    workingDraft: (task) => store.workingDraft(task),
+    execution: !!env.AF_CONVERSATION_EXECUTION,
+    editing: !!env.AF_CONVERSATION_EDITS,
+  });
   let scanning: Promise<void> | undefined;
   let requested = false;
 
@@ -116,8 +123,6 @@ export async function startConversations(
           }
         }
         const enabled = !!task.repoId && !!env.AF_CONVERSATION_EXECUTION;
-        // A model, attachment or steering message cannot elevate Ask or Plan.
-        const execute = enabled && (!state.intent || state.intent === "edit");
         // When enabling execution on an existing read-only chat, its next
         // turn has already cleared the old task pin. Recover the last cited
         // revision from the transcript before resolving any branch.
@@ -129,38 +134,80 @@ export async function startConversations(
             state.baseBranch = prior.ref;
           }
         }
-        const working = await store.workingDraft({ ...task, state });
-        const repository = task.repoId ? repositories?.({ ...task, state }, signal) : undefined;
+        const workspace = await workspaces.open({ ...task, state }, context, signal);
+        const { repo } = workspace;
+        const { repository, contextRepositories, drafts, execution } = workspace.tools;
+        const { current: draft, editable } = drafts;
         const fix = state.reviewFix?.turn === turn ? state.reviewFix : undefined;
-        // Reviews confirms evidence on the working repository alone.
-        const contextRepositories = fix
-          ? undefined
-          : task.options.contextRepos?.map((source) => {
-              if (!repositories || !repository) throw new Error("Repository unavailable");
-              return {
-                name: source.tla + "/" + source.repo,
-                repository: repositories(
-                  {
-                    requesterId: task.requesterId,
-                    repoId: source.id,
-                    tlaId: source.tlaId,
-                    options: { workflow: "conversation" },
-                    state: {
-                      ...initialState(),
-                      baseBranch: source.revision.ref,
-                      baseSha: source.revision.sha,
-                      pinnedSlug: source.slug,
-                      pinnedProvider: source.revision.provider,
-                    },
-                  },
-                  signal,
-                ),
-              };
-            });
-        const edits = execute && env.AF_CONVERSATION_EDITS === true;
-        const editable =
-          edits && Boolean(working.repo && !working.repo.readOnly) && !working.recovery;
         const start = context.checkpoint?.startedAt ?? startedAt;
+        // Preparation is a fixed first turn, never a model request. Leave any
+        // concurrently queued steering for the next turn, including after a crash.
+        if (turn === 1 && task.options.prepareEnvironment) {
+          if (!task.environment || !execution.enabled || !repository || !repo || draft)
+            throw Error("Preparation unavailable");
+          const { revision } = await repository.open();
+          if (revision.sha !== state.baseSha) throw Error("Environment changed");
+          await repository.authorize();
+          signal.throwIfAborted();
+          const usage = { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
+          const receipt = context.receipts.find(
+            (r) => r.turn === turn && r.toolCallId === "prepare-environment",
+          );
+          if (!receipt) {
+            const tool = {
+              auto: "",
+              node: "",
+              python: " && python3 --version",
+              dotnet: " && dotnet --version",
+              universal: "",
+            }[task.environment.profile];
+            await record({ kind: "revision", revision, pin: true, slug: repo.slug });
+            await record({
+              kind: "execute",
+              headSha: revision.sha,
+              slug: repo.slug,
+              request: {
+                toolCallId: "prepare-environment",
+                revision,
+                operation: {
+                  cwd: ".",
+                  timeoutSeconds: 30,
+                  command: "git --version && node --version" + tool,
+                },
+              },
+              checkpoint: {
+                startedAt: start,
+                usage,
+                through: lastMessageSeq,
+                citations: [],
+                timing: { firstReadMs: null, firstTokenMs: null, firstAnswerMs: null },
+              },
+            });
+          } else {
+            const { result } = receipt;
+            const text =
+              result.failure === "setup"
+                ? "Setup failed. " + setupExplanation(result.setupFailure)
+                : result.failure || result.exitCode !== 0
+                  ? "Preparation failed. Check the command output and the configured toolchain before retrying."
+                  : (result.warm ? "Reused a prepared workspace" : "Prepared a fresh workspace") +
+                    " at " +
+                    revision.sha.slice(0, 8) +
+                    ". Tool checks passed. You can continue in this chat.";
+            await record({
+              kind: "complete",
+              through: lastMessageSeq,
+              usage,
+              revision,
+              text,
+              messages: [
+                { role: "user", content: task.prompt },
+                { role: "assistant", content: text },
+              ],
+            });
+          }
+          return;
+        }
         async function evidence() {
           if (!fix) return;
           if (
@@ -174,7 +221,19 @@ export async function startConversations(
             throw Error("Review no longer available");
           return reviews.fixEvidence(task.requesterId, fix);
         }
+        const target = task.options.environmentThreads?.find((thread) => thread.taskId === task.id);
+        if (
+          task.options.setupEnvironment &&
+          (!repo || !repository || state.intent !== "ask" || draft)
+        )
+          throw Error("Setup requires read-only source access");
         const response = await runConversation({
+          environmentInstructions: task.environment?.instructions,
+          ...(task.options.setupEnvironment &&
+            repo && {
+              setupEnvironment: repo.tlaKey + "/" + repo.name,
+            }),
+          ...(target && { workingTarget: target.tla + "/" + target.repo }),
           reviewEvidence: await evidence(),
           async takeSteering() {
             const messages = await store.listMessages(task.id, through);
@@ -188,23 +247,15 @@ export async function startConversations(
           approvedPlanId: state.approvedPlanId,
           attachment: state.attachment,
           onContext: (context) => record({ kind: "context", context }),
-          execution: { ...context, turn, enabled: execute && (!working.draft || edits) },
-          drafts: {
-            current: working.draft,
-            diff: working.diff,
-            editable,
-            recovery: working.recovery,
-          },
+          ...workspace.tools,
           startedAt: start,
           queueMs: task.queueMs,
-          repository,
-          contextRepositories,
           onRevision: (revision) =>
             record({
               kind: "revision",
               revision,
-              pin: enabled || !!contextRepositories?.length,
-              slug: working.repo?.slug,
+              pin: enabled || !!task.options.setupEnvironment || !!contextRepositories?.length,
+              slug: repo?.slug,
             }),
           onActivity: (activity) => record({ kind: "activity", activity }),
           model: models.languageModel(
@@ -220,22 +271,21 @@ export async function startConversations(
         // Recheck private selections after inference, before handing off a
         // command or promoting a draft. Interrupted edits retain normal recovery.
         if (fix) await evidence();
-        if (response.pending && repository && task.repoId) {
+        if (response.pending) {
           const { revision } = response.pending;
-          const repo = await store.getAccessibleRepo(task.requesterId, task.repoId);
           if (!repo) throw new Error("Repository unavailable");
-          const head = await repository.resolve(revision.ref).catch(() => null);
-          if (!head || (response.pending.edit && (!editable || head.sha !== revision.sha))) {
+          const headSha = await workspace.executionHead(response.pending);
+          if (!headSha || (response.pending.edit && headSha !== revision.sha)) {
             await record({
               kind: "draft",
               phase: "conflict",
-              headSha: head?.sha ?? null,
-              revision: working.draft?.id ?? null,
+              headSha,
+              revision: draft?.id ?? null,
             });
             const text =
               "The remote branch changed or is unavailable. This chat remains pinned to " +
               revision.sha.slice(0, 8) +
-              (head ? " and the branch is now at " + head.sha.slice(0, 8) : "") +
+              (headSha ? " and the branch is now at " + headSha.slice(0, 8) : "") +
               ". Existing saved work is unchanged. Inspect Changes here or start a new chat on the current branch.";
             await record({
               kind: "complete",
@@ -248,12 +298,10 @@ export async function startConversations(
             });
             return;
           }
-          await repository.authorize();
-          signal.throwIfAborted();
           await record({
             kind: "execute",
             request: response.pending,
-            headSha: head.sha,
+            headSha,
             slug: repo.slug,
             checkpoint: {
               proposal: response.pending.proposal,
@@ -267,7 +315,7 @@ export async function startConversations(
           });
           return;
         }
-        if (working.attempt && working.draft) {
+        if (workspace.attempt && draft) {
           if (
             !editable ||
             !repository ||
@@ -275,24 +323,23 @@ export async function startConversations(
             context.receipts.some((r) => r.turn === turn && r.edit && r.result.failure)
           )
             throw new Error("Incomplete edit");
-          const head = await repository.resolve(response.revision.ref).catch(() => null);
-          if (head?.sha !== response.revision.sha) {
+          const headSha = await workspace.draftHead(response.revision);
+          if (headSha !== response.revision.sha) {
             await record({
               kind: "draft",
               phase: "conflict",
-              headSha: head?.sha ?? null,
-              revision: working.draft.id,
+              headSha,
+              revision: draft.id,
             });
             throw new Error("Branch changed");
           }
-          await repository.authorize();
           await record({
             kind: "draft",
             phase: "saving",
-            headSha: head.sha,
-            revision: working.draft.id,
+            headSha,
+            revision: draft.id,
           });
-          answer = { ...response, saveDraft: working.draft.id };
+          answer = { ...response, saveDraft: draft.id };
         } else answer = response;
       } catch {
         // Provider errors can contain private prompts and credentials.

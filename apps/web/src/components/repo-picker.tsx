@@ -4,7 +4,7 @@ import type {
   GitLabStatusResponse,
   TaskDto,
 } from "@af/core/api-contract";
-import { ChevronsUpDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
+import { CheckIcon, ChevronsUpDownIcon, GitBranchIcon, LoaderIcon } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +29,8 @@ export interface RepoChoice extends SelectedRepo {
   description: string;
   /** Why it cannot be picked. */
   blocked?: string;
+  /** For checklist rows, the item's position in the ordered selection. */
+  checkedIndex?: number;
 }
 
 export interface RepoGroup {
@@ -65,7 +67,9 @@ export function groupRepos({
   github,
   search,
   selected = [],
+  checklist = false,
 }: {
+  checklist?: boolean;
   selected?: SelectedRepo[];
   tasks: TaskDto[];
   catalog: CatalogResponse | undefined;
@@ -169,24 +173,39 @@ export function groupRepos({
     if (blocked) others.push({ ...choice, blocked });
     else discovered.push(choice);
   }
-  return [
+  const groups: RepoGroup[] = [
     { heading: "Recently used", choices: recent },
     { heading: "You can work on", choices: yours },
     { heading: "GitHub", choices: discovered },
     { heading: "No access to push", choices: others },
-  ]
-    .map((group) => ({
-      ...group,
-      choices: group.choices.filter(
-        (choice) =>
-          !selected.some(
-            (repo) =>
-              selectedKey(repo) === choice.key ||
-              (repo.ref && repo.ref.tla === choice.ref?.tla && repo.ref.repo === choice.ref.repo),
-          ),
-      ),
-    }))
-    .filter((group) => group.choices.length > 0);
+  ];
+  // A checklist keeps rows in place while toggling them; a single picker
+  // leaves out what is already chosen.
+  const present = new Set<number>();
+  for (const group of groups) {
+    group.choices = group.choices.filter((choice) => {
+      const index = selected.findIndex(
+        (repo) =>
+          selectedKey(repo) === choice.key ||
+          (repo.ref && repo.ref.tla === choice.ref?.tla && repo.ref.repo === choice.ref.repo),
+      );
+      if (index < 0) return true;
+      if (!checklist) return false;
+      choice.checkedIndex = index;
+      present.add(index);
+      return true;
+    });
+  }
+  if (checklist) {
+    // A removed catalog entry or a remote result outside the current page
+    // still needs a way to be unchecked.
+    const extras = selected.flatMap((repo, index) => {
+      const choice = { ...repo, key: "picked:" + index, checkedIndex: index, description: "" };
+      return present.has(index) || !matches(choice, needle) ? [] : [choice];
+    });
+    groups.unshift({ heading: "Selected", choices: extras });
+  }
+  return groups.filter((group) => group.choices.length > 0);
 }
 
 function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
@@ -206,8 +225,8 @@ function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
 /**
  * A searchable list of repositories, the shadcn combobox: type to search, arrows to move
  * and Enter or a click to pick. Searching is done by the caller, so the list shows
- * `groups` as given. With `picked`, it is a multi-select: what is picked stays at the
- * top, checked, and picking it again takes it out.
+ * `groups` as given. With `picked`, it is a multi-select checklist: rows stay in place,
+ * a check marks what is picked, and picking it again takes it out.
  */
 export function RepoPicker({
   open,
@@ -225,7 +244,6 @@ export function RepoPicker({
   loading,
   problem,
   inline = false,
-  githubAccount,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -242,7 +260,6 @@ export function RepoPicker({
   search: string;
   onSearch: (search: string) => void;
   loading: boolean;
-  githubAccount?: string;
   inline?: boolean;
   problem: string | null;
 }) {
@@ -278,44 +295,50 @@ export function RepoPicker({
             )}
           </div>
         )}
-        {!!picked?.length && (
-          <CommandGroup heading="Selected">
-            {picked.map((repo, index) => (
-              <CommandItem
-                key={"picked:" + repo.slug}
-                value={"picked:" + repo.slug}
-                data-checked
-                aria-checked
-                disabled={disabled}
-                onSelect={() => onRemove?.(index)}
-              >
-                <ChoiceText repo={repo} />
-                <span className="shrink-0 border px-1 text-[0.625rem] text-muted-foreground">
-                  {index ? "Read-only" : "Primary"}
-                </span>
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
         {groups.map((group) => (
           <CommandGroup key={group.heading} heading={group.heading}>
-            {group.choices.map((choice) => (
-              <CommandItem
-                key={choice.key}
-                value={choice.key}
-                data-checked={current === choice.key}
-                aria-checked={picked ? false : current === choice.key}
-                disabled={disabled || full || choice.blocked !== undefined}
-                onSelect={() => {
-                  chose.current = true;
-                  onChange(choice);
-                  if (!inline) onOpenChange(false);
-                  onSearch("");
-                }}
-              >
-                <ChoiceText repo={choice} note={choice.blocked ?? choice.description} />
-              </CommandItem>
-            ))}
+            {group.choices.map((choice) => {
+              const index = choice.checkedIndex;
+              const checked = picked ? index !== undefined : current === choice.key;
+              return (
+                <CommandItem
+                  key={choice.key}
+                  value={choice.key}
+                  data-checked={picked ? undefined : checked}
+                  aria-checked={checked}
+                  disabled={disabled || (!checked && (full || choice.blocked !== undefined))}
+                  onSelect={() => {
+                    if (picked) {
+                      // A checklist: rows stay where they are and keep the search.
+                      if (index !== undefined) onRemove?.(index);
+                      else onChange(choice);
+                      return;
+                    }
+                    chose.current = true;
+                    onChange(choice);
+                    if (!inline) onOpenChange(false);
+                    onSearch("");
+                  }}
+                >
+                  {picked && (
+                    <span
+                      aria-hidden="true"
+                      className={
+                        checked
+                          ? "grid size-3.5 shrink-0 place-items-center bg-primary text-primary-foreground"
+                          : "size-3.5 shrink-0 border border-muted-foreground/60"
+                      }
+                    >
+                      {checked && <CheckIcon className="size-3" />}
+                    </span>
+                  )}
+                  <ChoiceText repo={choice} note={choice.blocked ?? choice.description} />
+                  {index === 0 && (
+                    <span className="shrink-0 text-[0.625rem] text-muted-foreground">Primary</span>
+                  )}
+                </CommandItem>
+              );
+            })}
           </CommandGroup>
         ))}
         {full && (
@@ -325,13 +348,6 @@ export function RepoPicker({
         )}
         {problem && <p className="px-2 py-2 text-xs break-words text-destructive">{problem}</p>}
       </CommandList>
-      {/* Below the list: it arrives after the results, and must not push them away. */}
-      {githubAccount && (
-        <div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-          <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />{" "}
-          <span className="truncate">GitHub · @{githubAccount}</span>
-        </div>
-      )}
     </Command>
   );
   if (inline) return contents;

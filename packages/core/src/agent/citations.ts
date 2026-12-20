@@ -6,7 +6,12 @@ const qualified = (c: FileCitation) => (c.repository ? c.repository + "//" + c.p
 
 /** Only attest to ranges actually returned at one revision. Match exact paths
  * before unique suffixes. Never bridge an unseen gap or guess from line numbers. */
-export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: string[] = []) {
+export function citedAnswer(
+  text: string,
+  evidence: FileCitation[],
+  knownPaths: string[] = [],
+  appendFileList = true,
+) {
   const citations: FileCitation[] = [];
   const paths = [...new Set([...knownPaths, ...evidence.map(qualified)])];
   const ranges = new Map<string, FileCitation[]>();
@@ -112,7 +117,7 @@ export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: 
         citations.push(c);
       if (citations.length === 3) break;
     }
-    if (citations.length)
+    if (appendFileList && citations.length)
       text +=
         "\n\nFiles inspected\n" +
         citations

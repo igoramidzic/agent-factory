@@ -11,6 +11,7 @@ import type {
   PublicationUpdate,
 } from "../ports/publication";
 import {
+  privateIsolation,
   PRIVATE_LABEL,
   TASK_LABEL,
   type SandboxProvider,
@@ -58,6 +59,7 @@ interface Deps {
   models: ModelRegistry;
   sandboxes: SandboxProvider;
   mirror?: PnpmMirror;
+  resolveImage?: (signal: AbortSignal) => Promise<string>;
   authorize: () => Promise<ScmProvider>;
   update: (change: PublicationUpdate) => Promise<boolean>;
 }
@@ -162,7 +164,7 @@ async function verify(
   const sha = a.base.sha;
   const start = Date.now();
   const access = await scm.getCloneAccess(repo.slug);
-  requireState(access.snapshot && sandboxes.id === "docker", "infrastructure");
+  requireState(access.snapshot && privateIsolation(sandboxes), "infrastructure");
   const bytes = await access.snapshot(sha, signal);
   // Independent pristine boxes. Neither setup nor a check can change the
   // source shown to the reviewer or supply any bytes to the transport.
@@ -379,6 +381,9 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     // Only reconciliation of a write already attempted may outlive a policy
     // change. No mirror access is needed to observe that provider outcome.
     stage = "policy";
+    if (!reconcile && deps.resolveImage && !repo.sandboxImage) {
+      deps = { ...deps, config: { ...deps.config, sandboxImage: await deps.resolveImage(signal) } };
+    }
     const readBundle = () => (reconcile ? undefined : deps.mirror?.(repo.id, signal));
     const bundle = await readBundle();
     const policy = verificationPolicy(bundle);

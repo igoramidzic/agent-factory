@@ -7,8 +7,19 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { gcpAccessToken } from "@af/db";
-import type { Env } from "@af/core";
+import {
+  managedWorkspaceRoute,
+  supportsWorkspaceRoute,
+  type Env,
+  type WorkspaceRoute,
+} from "@af/core";
 import type { RunnerLauncher } from "./dispatcher";
+
+/** Select a compatible pool without passing task data or overrides to a job. */
+function requireManagedRunner(route?: WorkspaceRoute) {
+  if (!supportsWorkspaceRoute([managedWorkspaceRoute], route))
+    throw new Error("Unsupported workspace route for managed runner.");
+}
 
 export interface CloudRunJobOptions {
   /** `projects/<project>/locations/<region>/jobs/<name>`. */
@@ -27,7 +38,8 @@ export interface CloudRunJobOptions {
 export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher {
   const fetchImpl = options.fetch ?? globalThis.fetch;
   const url = `${options.apiUrl.replace(/\/+$/, "")}/v2/${options.job}:run`;
-  return async () => {
+  return async (route) => {
+    requireManagedRunner(route);
     const token = await options.token();
     let response: Response;
     try {
@@ -70,8 +82,9 @@ export function cloudRunJobLauncher(options: CloudRunJobOptions): RunnerLauncher
 /** A `once` worker as a child of this one, with this one's environment. */
 export function processLauncher(log: (line: string) => void): RunnerLauncher {
   const main = fileURLToPath(new URL("./main.ts", import.meta.url));
-  return () =>
+  return (route) =>
     new Promise((resolve, reject) => {
+      requireManagedRunner(route);
       const id = `process-${randomBytes(3).toString("hex")}`;
       const child = spawn(process.execPath, ["--import", "tsx", main], {
         env: { ...process.env, AF_WORKER_MODE: "once", AF_RUNNER_ID: id },

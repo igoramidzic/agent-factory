@@ -15,33 +15,69 @@ afterEach(() => localStorage.clear());
 
 const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
 
-it("puts each project's chats in it and lists the rest as recents, newest first", () => {
-  const launch = { id: "launch", name: "Launch" };
-  const empty = { id: "empty", name: "Empty" };
+it("groups launches by environment and sorts other chats independently of legacy projects", () => {
+  const launch = {
+    id: "launch",
+    version: 1,
+    name: "Launch",
+    profile: "auto" as const,
+    repositories: [{ tla: "APP", repo: "menu" }],
+  };
+  const empty = { ...launch, id: "empty", name: "Empty" };
   const tasks = [
     taskDetail({ id: "old", createdAt: at(1), updatedAt: at(2) }),
-    taskDetail({ id: "planned", projectId: "launch", createdAt: at(3), updatedAt: at(3) }),
+    taskDetail({ id: "planned", environment: launch, createdAt: at(3), updatedAt: at(3) }),
     taskDetail({ id: "orphan", projectId: "deleted", createdAt: at(4), updatedAt: at(4) }),
     // A follow-up brings an old chat back to the top.
-    taskDetail({ id: "revived", projectId: "launch", createdAt: at(1), updatedAt: at(9) }),
+    taskDetail({ id: "revived", environment: launch, createdAt: at(1), updatedAt: at(9) }),
     taskDetail({ id: "fresh", createdAt: at(5), updatedAt: at(5) }),
   ];
-  const ids = ({ projects, recents }: ReturnType<typeof sidebarChats>) => ({
-    projects: projects.map((group) => [group.key, group.tasks.map((task) => task.id)]),
-    recents: recents.map((task) => task.id),
+  const ids = ({ environments, other }: ReturnType<typeof sidebarChats>) => ({
+    environments: environments.map((group) => [group.key, group.tasks.map((task) => task.id)]),
+    other: other.map((task) => task.id),
   });
   expect(ids(sidebarChats(tasks, [launch, empty]))).toEqual({
-    projects: [
-      ["project:launch", ["revived", "planned"]],
-      ["project:empty", []],
-    ],
-    recents: ["fresh", "orphan", "old"],
+    environments: [["environment:launch", ["revived", "planned"]]],
+    other: ["fresh", "orphan", "old"],
   });
   // Sorted by when they were started, the follow-up no longer counts.
   expect(ids(sidebarChats(tasks, [launch], "created"))).toEqual({
-    projects: [["project:launch", ["planned", "revived"]]],
-    recents: ["fresh", "orphan", "old"],
+    environments: [["environment:launch", ["planned", "revived"]]],
+    other: ["fresh", "orphan", "old"],
   });
+});
+
+it("uses the newest snapshot name after deletion and never merges distinct IDs sharing a name", () => {
+  const older = {
+    id: "a",
+    name: "Old",
+    version: 1,
+    profile: "node" as const,
+    repositories: [{ tla: "API", repo: "service" }],
+  };
+  const newer = { ...older, name: "Checkout", version: 2 };
+  const chats = [
+    taskDetail({ id: "recent", updatedAt: at(5), createdAt: at(5), environment: older }),
+    taskDetail({ id: "older", updatedAt: at(3), createdAt: at(3), environment: newer }),
+    taskDetail({
+      id: "other",
+      updatedAt: at(1),
+      createdAt: at(1),
+      environment: { ...newer, id: "b" },
+    }),
+  ];
+  const history = sidebarChats(chats);
+  expect(history.environments).toEqual([
+    { key: "environment:a", name: "Checkout", tasks: chats.slice(0, 2) },
+    { key: "environment:b", name: "Checkout", tasks: chats.slice(2) },
+  ]);
+  expect(
+    sidebarChats(chats, [{ ...newer, version: 3, name: "Current" }]).environments.map(
+      (group) => group.name,
+    ),
+  ).toEqual(["Current", "Checkout"]);
+  expect(chats[0]!.environment?.name).toBe("Old");
+  expect(chats[1]!.environment?.version).toBe(2);
 });
 
 it("lists a chat once, as it was last told, when it arrives twice", () => {
@@ -51,8 +87,8 @@ it("lists a chat once, as it was last told, when it arrives twice", () => {
     [stale, fresh],
     [fresh, stale],
   ])
-    expect(sidebarChats(order)).toEqual({ projects: [], recents: [fresh] });
-  expect(sidebarChats([])).toEqual({ projects: [], recents: [] });
+    expect(sidebarChats(order)).toEqual({ environments: [], other: [fresh] });
+  expect(sidebarChats([])).toEqual({ environments: [], other: [] });
 });
 
 it("takes the later of when a chat was made and when it last changed", () => {

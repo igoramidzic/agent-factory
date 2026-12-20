@@ -699,14 +699,14 @@ it("navigates slash commands in the message box and archives without sending a m
   expect(sendMessage).not.toHaveBeenCalled();
 });
 
-it("copies a chat's link by clicking a command, then opens Changes from the keyboard", async () => {
+it("copies a chat link by clicking a command, then opens Changes from the keyboard", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });
   openTask(task);
   const box = await screen.findByRole("textbox", { name: "Message the agents" });
   await user.type(box, "/");
   await user.click(screen.getByRole("option", { name: /^copy-link / }));
-  await waitFor(async () => expect(await navigator.clipboard.readText()).toBeTruthy());
+  expect(await navigator.clipboard.readText()).toBe(location.origin + location.pathname);
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(box).toHaveProperty("value", "");
   expect(document.activeElement).toBe(box);

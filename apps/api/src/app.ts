@@ -31,7 +31,11 @@ import {
   TASK_STATUSES,
   createTaskRequestSchema,
   createConversationSchema,
+  managedWorkspaceRoute,
+  supportsWorkspaceRoute,
   saveChatProjectSchema,
+  saveEnvironmentSchema,
+  deleteEnvironmentQuerySchema,
   setChatRepositoriesSchema,
   type CreateConversationRequest,
   type ChatSource,
@@ -476,10 +480,21 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       !task.options.reviewOnly
         ? parseState(task.state)
         : undefined;
+    const showPins =
+      task.requesterId === viewerId && (task.options.setupEnvironment || !!task.environment);
     return {
       ...(sideChats &&
         !task.options.reviewOnly &&
         task.requesterId === viewerId && { sideChatAvailable: true as const }),
+      ...(task.requesterId === viewerId &&
+        task.options.setupEnvironment && { setupEnvironment: true }),
+      ...(task.requesterId === viewerId &&
+        task.options.environmentThreads && {
+          environmentThreads: await store.environmentThreads(
+            viewerId,
+            task.options.environmentThreads,
+          ),
+        }),
       ...(state && {
         chat: {
           intent: state.intent,
@@ -490,22 +505,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           repositories:
             info.repo && info.tla
               ? [
-                  { tla: info.tla, repo: info.repo.name, slug: info.repo.slug },
-                  ...(task.options.contextRepos ?? []).map(({ tla, repo, slug }) => ({
+                  {
+                    tla: info.tla,
+                    repo: info.repo.name,
+                    slug: info.repo.slug,
+                    ...(showPins && state.baseSha && { sha: state.baseSha }),
+                  },
+                  ...(task.options.contextRepos ?? []).map(({ tla, repo, slug, revision }) => ({
                     tla,
                     repo,
                     slug,
+                    ...(showPins && { sha: revision.sha }),
                   })),
                 ]
               : [],
-          execute: !!info.repo && !!options.executionEnabled,
+          execute: !task.options.setupEnvironment && !!info.repo && !!options.executionEnabled,
           edit: !!(
+            !task.options.setupEnvironment &&
             options.executionEnabled &&
             options.editingEnabled &&
             info.repo &&
             !info.repo.readOnly
           ),
-          images: imageModels.includes(task.options.model ?? ""),
+          images: !task.options.setupEnvironment && imageModels.includes(task.options.model ?? ""),
         },
       }),
       ...toTaskDto(task, info, viewerId, options.gitlabUrl, pending),
@@ -550,6 +572,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         conversationsAvailable: true,
         chatModes: true,
         chatWorkspace: true,
+        workspaceRoutes: [managedWorkspaceRoute],
+        ...(options.privateRepositories && { workspaceEnvironments: true }),
         chatGitLabDiscovery: !!taskGitLab,
         imageModels,
       }),
@@ -591,7 +615,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   type Submission = Omit<CreateTaskRequest, "repo"> &
-    Pick<CreateConversationRequest, "repo" | "turn" | "contextRepos" | "projectId">;
+    Pick<
+      CreateConversationRequest,
+      | "repo"
+      | "turn"
+      | "contextRepos"
+      | "projectId"
+      | "workspaceRoute"
+      | "environment"
+      | "setupEnvironment"
+      | "prepareEnvironment"
+      | "editRepos"
+    >;
   type Selection = NonNullable<Submission["contextRepos"]>[number];
 
   function selectedRepository(catalog: Repo[], ref: Selection) {
@@ -601,7 +636,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return repo;
   }
 
-  async function pin(user: string, repo: Repo) {
+  async function pin(user: string, repo: Repo, baseBranch?: string) {
     if (!options.privateRepositories)
       throw new HttpError(409, "conflict", "Repository access is unavailable.");
     try {
@@ -611,7 +646,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           tlaId: repo.tlaId,
           repoId: repo.id,
           state: initialState(),
-          options: { workflow: "conversation" },
+          options: { workflow: "conversation", ...(baseBranch && { baseBranch }) },
         },
         AbortSignal.timeout(15000),
       );
@@ -664,12 +699,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       !conversation &&
       input &&
       typeof input === "object" &&
-      ("turn" in input || "contextRepos" in input || "projectId" in input)
+      ("turn" in input ||
+        "contextRepos" in input ||
+        "projectId" in input ||
+        "workspaceRoute" in input ||
+        "environment" in input ||
+        "editRepos" in input ||
+        "setupEnvironment" in input ||
+        "prepareEnvironment" in input)
     )
       throw new HttpError(400, "invalid_request", "Send chat turns to the conversations endpoint.");
     const body: Submission = conversation
       ? parse(createConversationSchema, input)
       : parse(createTaskRequestSchema, input);
+    if (body.editRepos && (!options.executionEnabled || !options.editingEnabled))
+      throw new HttpError(
+        409,
+        "conflict",
+        "Editing multiple repositories requires private editing.",
+      );
+    if (body.setupEnvironment) body.turn = { intent: "ask" };
+    if (body.prepareEnvironment && !options.executionEnabled) {
+      throw new HttpError(409, "conflict", "Environment preparation requires isolated execution.");
+    }
     if (body.model && !options.taskModels?.available.includes(body.model)) {
       throw new HttpError(400, "invalid_request", "Choose an available task model.");
     }
@@ -698,11 +750,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         parse(gitlabProjectPathSchema, body.repo.slice("gitlab:".length)),
       );
     } else {
-      repo = resolveRepo(
-        (await store.listReposForUser(principal.userId)).filter(enabledRepo),
-        body.repo,
-        body.tla,
-      );
+      const catalog = (await store.listReposForUser(principal.userId)).filter(enabledRepo);
+      repo =
+        body.environment || body.setupEnvironment
+          ? selectedRepository(catalog, { tla: body.tla!, repo: body.repo })
+          : resolveRepo(catalog, body.repo, body.tla);
     }
     if (!repo) {
       throw new HttpError(
@@ -724,30 +776,60 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   ) {
     if (repo && !enabledRepo(repo))
       throw new HttpError(403, "provider_disabled", "Repository provider is disabled.");
-    const contextRepos =
-      repo && body.contextRepos?.length
-        ? await sources(
-            principal.userId,
-            repo,
-            body.contextRepos,
-            (await store.listReposForUser(principal.userId)).filter(enabledRepo),
-          )
-        : undefined;
+    const catalog = body.contextRepos?.length
+      ? (await store.listReposForUser(principal.userId)).filter(enabledRepo)
+      : undefined;
+    const targets = body.editRepos?.map((ref) => selectedRepository(catalog ?? [], ref));
+    if (targets && (repo?.readOnly || targets.some((r) => r.readOnly)))
+      throw new HttpError(
+        403,
+        "forbidden",
+        "Select only writable repositories as working targets.",
+      );
+    const [contextRepos, primary] = await Promise.all([
+      repo && catalog && body.contextRepos
+        ? sources(principal.userId, repo, body.contextRepos, catalog)
+        : undefined,
+      repo && (body.environment || body.setupEnvironment)
+        ? pin(principal.userId, repo, body.baseBranch)
+        : undefined,
+    ]);
     const ticket = findTicket([body.prompt], options.ticketPattern);
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
       projectId: body.projectId,
+      ...(conversation && { workspaceRoute: body.workspaceRoute ?? managedWorkspaceRoute }),
+      environment: body.environment,
+      ...(targets && { editRepoIds: targets.map((target) => target.id) }),
       requestId: body.requestId,
       maxActiveTasks: principal.isAdmin ? undefined : options.maxActiveTasks,
       repo,
       prompt: body.prompt,
-      title: taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
+      title:
+        body.setupEnvironment && repo
+          ? ("Set up " + repo.name).slice(0, 120)
+          : taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
       // Reserve the name before the queue wakes a runner, even on a fast local worker.
-      state: { ...initialState(), ticket, hasOpeningTitle: true, ...body.turn },
+      state: {
+        ...initialState(),
+        ticket,
+        hasOpeningTitle: true,
+        ...body.turn,
+        ...(primary &&
+          repo && {
+            baseBranch: primary.ref,
+            baseSha: primary.sha,
+            pinnedConversation: true,
+            pinnedSlug: repo.slug,
+            pinnedProvider: primary.provider,
+          }),
+      },
       options: {
         ...(conversation && { workflow: "conversation" }),
+        ...(body.prepareEnvironment && { prepareEnvironment: true }),
+        ...(body.setupEnvironment && { setupEnvironment: true }),
         ...(contextRepos && { contextRepos }),
         ...(jira && { jiraIssue: jira.key }),
         ...(body.model && { model: body.model }),
@@ -1096,6 +1178,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
 
       if (options.conversationsEnabled) {
+        api.get("/environments", async (request, reply) => {
+          reply.header("cache-control", "private, no-store");
+          return store.environments(principalOf(request).userId);
+        });
+        api.post("/environments", async (request) => {
+          const user = principalOf(request).userId;
+          const body = parse(saveEnvironmentSchema, request.body);
+          const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
+          const repos = body.repositories.map((ref) => selectedRepository(catalog, ref));
+          await Promise.all(repos.map((repo) => pin(user, repo)));
+          return store.saveEnvironment(user, body, repos);
+        });
+        api.delete("/environments/:id", async (request) => {
+          const { id } = parse(idParams, request.params);
+          const { version } = parse(deleteEnvironmentQuerySchema, request.query);
+          await store.deleteEnvironment(principalOf(request).userId, id, version);
+          return { ok: true };
+        });
         api.get("/chat-projects", async (request) => ({
           projects: await store.chatProjects(principalOf(request).userId),
         }));
@@ -1116,6 +1216,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           const task = await ownTask(request);
           if (task.options.workflow !== "conversation" || task.options.reviewOnly)
             throw new HttpError(404, "not_found", "No such chat.");
+          if (task.options.setupEnvironment)
+            throw new HttpError(409, "conflict", "Start a new setup chat to change repositories.");
           const { version, repositories } = parse(setChatRepositoriesSchema, request.body);
           if (
             !TERMINAL_STATUSES.includes(task.status) ||
@@ -1221,9 +1323,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       async function draft(task: Task, action?: DraftAction) {
         if (
           task.options.workflow !== "conversation" ||
+          !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute) ||
           !options.privateRepositories ||
           !options.storeDraft ||
-          (action && !options.editingEnabled)
+          (action && (!options.editingEnabled || task.options.setupEnvironment))
         )
           throw new HttpError(409, "conflict", "Drafts are unavailable.");
         const access = options.privateRepositories(task, AbortSignal.timeout(15000));
@@ -1255,7 +1358,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/publication", async (request) => {
         const task = await ownTask(request);
         const input = parse(publicationActionSchema, request.body);
-        if (!options.submitPublication || task.options.workflow !== "conversation")
+        if (
+          !options.submitPublication ||
+          task.options.workflow !== "conversation" ||
+          task.options.setupEnvironment
+        )
           throw new HttpError(409, "conflict", "Publication unavailable.");
         if (input.action !== "stop") {
           const changes = await draft(task);
@@ -1274,6 +1381,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const missing = new HttpError(404, "not_found", "This source is unavailable.");
         if (
           task.options.workflow !== "conversation" ||
+          !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute) ||
           !task.repoId ||
           !options.privateRepositories
         )
@@ -1435,6 +1543,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const body = parse(sendMessageRequestSchema, request.body);
         if (body.sideChatId && !sideChats)
           throw new HttpError(409, "conflict", "Side chats are disabled.");
+        if (
+          task.options.setupEnvironment &&
+          body.turn &&
+          (body.turn.intent !== "ask" || body.turn.approvedPlanId || body.turn.attachment)
+        )
+          throw new HttpError(409, "conflict", "Environment setup accepts read-only questions.");
         if (task.options.workflow === "conversation" && !options.conversationsEnabled)
           throw new HttpError(409, "conflict", "Conversations are disabled.");
         if (task.status === "awaiting_input") {

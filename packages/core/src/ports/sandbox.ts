@@ -35,6 +35,8 @@ export interface Sandbox {
   quiesce?(): void;
   /** Freeze a private setup volume before copying it into disposable commands. */
   freeze?(): Promise<void>;
+  /** Transfer only a validated, frozen preparation to the provider's scoped cache. */
+  retainPrepared?(key: string): Promise<boolean>;
   /** Idempotent. */
   destroy(): Promise<void>;
 }
@@ -87,11 +89,18 @@ export interface PnpmBundle {
 }
 export type PnpmMirror = (repoId: string, signal: AbortSignal) => Promise<PnpmBundle | undefined>;
 
+/** Private commands require a provider with enforced offline, disposable copies. */
+export function privateIsolation(provider: SandboxProvider) {
+  return provider.id === "docker" || provider.id === "cloud-run";
+}
+
 export interface SandboxProvider {
   readonly id: string;
   /** True when `image` in a spec means nothing here: every sandbox is the worker's own machine. */
   readonly ignoresImages?: boolean;
   create(spec: SandboxSpec): Promise<Sandbox>;
+  /** Acquire a read-only preparation, never a running command or its changes. */
+  restorePrepared?(key: string, image: string, signal?: AbortSignal): Promise<Sandbox | undefined>;
   /**
    * Removes sandboxes that `abandoned` says nobody is using any more, and those
    * it knows nothing about once they were created at least `olderThanMs` ago. One

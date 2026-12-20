@@ -1,14 +1,13 @@
-import type { ChatProject, TaskDto } from "@af/core/api-contract";
+import type { TaskDto } from "@af/core/api-contract";
 import {
   ArchiveIcon,
+  BoxesIcon,
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   CircleHelpIcon,
   Clock3Icon,
-  FolderIcon,
-  FolderOpenIcon,
   GitPullRequestIcon,
   LoaderCircleIcon,
   OctagonXIcon,
@@ -23,8 +22,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useMatch, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { NewProject, ProjectActions } from "@/components/chat-projects";
-import { useChatProjects } from "@/hooks/use-chat-projects";
+import { useEnvironmentList } from "@/hooks/use-environments";
+import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
@@ -51,8 +50,8 @@ import { applyTaskChange } from "@/lib/task-updates";
 import {
   CHAT_STATE_LABEL,
   chatState,
-  PROJECTS_SECTION,
-  RECENTS_SECTION,
+  ENVIRONMENTS_SECTION,
+  OTHER_SECTION,
   sidebarChats,
   type ChatGroup,
   type ChatSort,
@@ -61,7 +60,7 @@ import {
 } from "@/lib/sidebar";
 import { cn, reducedMotion } from "@/lib/utils";
 
-/** This many of a project's chats are listed until the rest are asked for. */
+/** Number of chats shown per environment before expanding the group. */
 const LISTED = 5;
 
 const SURFACE = "bg-[color-mix(in_oklab,var(--muted)_55%,var(--background))]";
@@ -155,15 +154,15 @@ function ChatRow({
   state,
   open,
   onArchive,
-  inProject = false,
+  inEnvironment = false,
 }: {
   task: TaskDto;
   state: ChatState;
   open: boolean;
   /** Left out where the chat cannot be archived: while it works, or in the tour. */
   onArchive?: (() => void) | undefined;
-  /** Lined up under its project's name. */
-  inProject?: boolean;
+  /** Lined up under its environment's name. */
+  inEnvironment?: boolean;
 }) {
   const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
   const [hovered, setHovered] = useState(false);
@@ -183,7 +182,7 @@ function ChatRow({
         className={cn(
           ITEM,
           "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
-          inProject && "pl-7.5",
+          inEnvironment && "pl-7.5",
           loud ? "font-medium text-foreground" : "text-foreground/80",
         )}
       >
@@ -257,7 +256,7 @@ function useArchive(openId: string | undefined) {
   return (task: TaskDto) => archive.mutate({ id: task.id, archived: true });
 }
 
-function ProjectFolder({
+function EnvironmentFolder({
   group,
   folded,
   onFold,
@@ -275,36 +274,36 @@ function ProjectFolder({
   const [all, setAll] = useState(false);
   // One more than the limit is listed too, not hidden behind a button.
   const listed =
-    all || group.tasks.length <= LISTED + 1 ? group.tasks : group.tasks.slice(0, LISTED);
-  // A folded project still says that something in it wants the person.
+    all ||
+    group.tasks.length <= LISTED + 1 ||
+    group.tasks.slice(LISTED).some((task) => task.id === openId)
+      ? group.tasks
+      : group.tasks.slice(0, LISTED);
+  // A folded environment still says that something in it wants the person.
   const waiting = group.tasks.filter((task) => states.get(task.id) === "needs-you").length;
-  const { name } = group.project;
-  const Icon = folded ? FolderIcon : FolderOpenIcon;
+  const { name } = group;
   return (
     <li className="min-w-0">
-      <div className="group/row flex min-w-0 items-center hover:bg-foreground/[0.06]">
-        <button
-          type="button"
-          aria-expanded={!folded}
-          title={name}
-          className={cn(ITEM, "text-[0.8125rem] text-foreground/80 hover:bg-transparent")}
-          onClick={onFold}
-        >
-          <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">{name}</span>
-          {folded && <NeedsYouCount count={waiting} />}
-        </button>
-        <div className={cn("flex shrink-0 items-center pr-0.5", ON_HOVER)}>
-          <ProjectActions project={group.project} />
-        </div>
-      </div>
+      <button
+        type="button"
+        aria-expanded={!folded}
+        title={name}
+        className={cn(ITEM, "text-[0.8125rem] text-foreground/80")}
+        onClick={onFold}
+      >
+        <BoxesIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {folded && <NeedsYouCount count={waiting} />}
+        <ChevronDownIcon
+          aria-hidden="true"
+          className={cn(
+            "size-3 text-muted-foreground motion-safe:transition-transform",
+            folded && "-rotate-90",
+          )}
+        />
+      </button>
       <Fold open={!folded}>
         <ul aria-label={name}>
-          {!group.tasks.length && (
-            <li className="py-1.5 pr-2 pl-7.5 text-[0.8125rem] text-muted-foreground/70">
-              No chats
-            </li>
-          )}
           {listed.map((task) => (
             <ChatRow
               key={task.id}
@@ -312,7 +311,7 @@ function ProjectFolder({
               state={states.get(task.id) ?? "done"}
               open={task.id === openId}
               onArchive={archiveFor(task, onArchive)}
-              inProject
+              inEnvironment
             />
           ))}
           {listed.length < group.tasks.length && (
@@ -371,7 +370,7 @@ function SectionToggle({
 
 const SORT_LABEL: Record<ChatSort, string> = { updated: "Last updated", created: "Created" };
 
-/** How the sidebar orders chats, and a way to fold every project at once. */
+/** How the sidebar orders chats, and a way to fold every environment at once. */
 function ListOptions({
   sort,
   onSort,
@@ -380,7 +379,7 @@ function ListOptions({
 }: {
   sort: ChatSort;
   onSort: (sort: ChatSort) => void;
-  allFolded: boolean;
+  allFolded: boolean | undefined;
   onFoldAll: (fold: boolean) => void;
 }) {
   return (
@@ -415,24 +414,28 @@ function ListOptions({
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onFoldAll(!allFolded)}>
-          {allFolded ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
-          {allFolded ? "Expand all projects" : "Collapse all projects"}
-        </DropdownMenuItem>
+        {allFolded !== undefined && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onFoldAll(!allFolded)}>
+              {allFolded ? <ChevronsUpDownIcon /> : <ChevronsDownUpIcon />}
+              {allFolded ? "Expand all environments" : "Collapse all environments"}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** The person's projects, then every other chat, newest first. */
-const NO_PROJECTS: ChatProject[] = [];
 function ChatList({
+  showEnvironments,
   folded,
   sort,
   onPrefs,
   practice,
 }: {
+  showEnvironments: boolean;
   folded: readonly string[];
   sort: ChatSort;
   onPrefs: (change: (prefs: SidebarPrefs) => SidebarPrefs) => void;
@@ -440,29 +443,31 @@ function ChatList({
 }) {
   const { user } = useSession();
   const query = useAllTasks("mine");
-  const { available, projects: projectQuery } = useChatProjects(!practice);
-  const projectList = available && projectQuery.data ? projectQuery.data.projects : NO_PROJECTS;
   const openId = useMatch("/tasks/:id")?.params.id;
-  const { projects, recents } = useMemo(
+  const tasks = useMemo(
     () =>
-      sidebarChats(
-        practice ??
-          query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ??
-          [],
-        projectList,
-        sort,
-      ),
-    [practice, query.data, projectList, sort],
+      practice ??
+      query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ??
+      [],
+    [practice, query.data],
+  );
+  // History can render entirely from snapshots, even before a saved list loads.
+  const saved = useEnvironmentList(
+    showEnvironments && !practice && tasks.some((task) => !!task.environment),
+  );
+  const { environments, other } = useMemo(
+    () => sidebarChats(tasks, saved.data, sort),
+    [tasks, saved.data, sort],
   );
   // Read again when another chat is opened: the one left behind has been looked at.
   const seen = useMemo(() => readSeenResults(user.id), [user.id, openId]);
   const states = useMemo(() => {
     const states = new Map<string, ChatState>();
-    for (const task of [...projects.flatMap((group) => group.tasks), ...recents])
+    for (const task of [...environments.flatMap((group) => group.tasks), ...other])
       states.set(task.id, chatState(task, seen, task.id === openId));
     return states;
-  }, [projects, recents, seen, openId]);
-  const needsYou = recents.filter((task) => states.get(task.id) === "needs-you").length;
+  }, [environments, other, seen, openId]);
+  const needsYou = other.filter((task) => states.get(task.id) === "needs-you").length;
   const archive = useArchive(openId);
   const onArchive = practice ? undefined : archive;
   const { fetchNextPage } = query;
@@ -475,92 +480,73 @@ function ChatList({
         ? prefs.folded.filter((entry) => entry !== key)
         : [...prefs.folded, key],
     }));
-  const keys = projects.map((group) => group.key);
-  const allFolded = keys.length > 0 && keys.every((key) => folded.includes(key));
-  const sectionOpen = !folded.includes(PROJECTS_SECTION);
-  const recentsOpen = !folded.includes(RECENTS_SECTION);
+  const keys = environments.map((group) => group.key);
+  const sectionOpen = !folded.includes(ENVIRONMENTS_SECTION);
+  const otherOpen = !folded.includes(OTHER_SECTION);
+  const options = (
+    <div className={cn("flex shrink-0 items-center pr-0.5", ON_HOVER)}>
+      <ListOptions
+        sort={sort}
+        onSort={(sort) => onPrefs((prefs) => ({ ...prefs, sort }))}
+        allFolded={keys.length ? keys.every((key) => folded.includes(key)) : undefined}
+        onFoldAll={(fold) =>
+          onPrefs((prefs) => ({
+            ...prefs,
+            folded: fold
+              ? [...new Set([...prefs.folded, ...keys])]
+              : prefs.folded.filter((key) => !keys.includes(key)),
+          }))
+        }
+      />
+    </div>
+  );
 
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
     <nav aria-label="Chats" inert={!!practice?.length} className="flex min-h-0 flex-1 flex-col">
       {/* The edges fade where there are more chats above or below. */}
       <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain px-2 pb-3">
-        {available && (
-          <section aria-labelledby="sidebar-projects" className="mb-4">
+        {environments.length > 0 && (
+          <section aria-labelledby="sidebar-environments" className="mb-4">
             <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
               <SectionToggle
-                id="sidebar-projects"
+                id="sidebar-environments"
                 open={sectionOpen}
-                onFold={() => fold(PROJECTS_SECTION)}
+                onFold={() => fold(ENVIRONMENTS_SECTION)}
               >
-                Projects
+                By environment
               </SectionToggle>
-              <div className={cn("flex shrink-0 items-center pr-0.5", ON_HOVER)}>
-                <ListOptions
-                  sort={sort}
-                  onSort={(sort) => onPrefs((prefs) => ({ ...prefs, sort }))}
-                  allFolded={allFolded}
-                  onFoldAll={(fold) =>
-                    onPrefs((prefs) => ({
-                      ...prefs,
-                      folded: fold
-                        ? [...new Set([...prefs.folded, ...keys])]
-                        : prefs.folded.filter((key) => !keys.includes(key)),
-                    }))
-                  }
-                />
-                <NewProject />
-              </div>
+              {options}
             </div>
             <Fold open={sectionOpen}>
-              {projectQuery.isPending && (
-                <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
-                  Loading projects…
-                </p>
-              )}
-              {projectQuery.error && (
-                <Button variant="ghost" size="sm" onClick={() => void projectQuery.refetch()}>
-                  Retry projects
-                </Button>
-              )}
-              {projectQuery.isSuccess && !projects.length && (
-                <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground/70">
-                  No projects yet
-                </p>
-              )}
-              {projects.length > 0 && (
-                <ul className="grid min-w-0 grid-cols-1 gap-1">
-                  {projects.map((group) => (
-                    <ProjectFolder
-                      key={group.key}
-                      group={group}
-                      folded={folded.includes(group.key)}
-                      onFold={() => fold(group.key)}
-                      states={states}
-                      openId={openId}
-                      onArchive={onArchive}
-                    />
-                  ))}
-                </ul>
-              )}
+              <ul className="grid min-w-0 grid-cols-1 gap-1">
+                {environments.map((group) => (
+                  <EnvironmentFolder
+                    key={group.key}
+                    group={group}
+                    folded={folded.includes(group.key)}
+                    onFold={() => fold(group.key)}
+                    states={states}
+                    openId={openId}
+                    onArchive={onArchive}
+                  />
+                ))}
+              </ul>
             </Fold>
           </section>
         )}
-        <section aria-labelledby="sidebar-recents">
+        <section aria-labelledby="sidebar-other">
           <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
-            <SectionToggle
-              id="sidebar-recents"
-              open={recentsOpen}
-              onFold={() => fold(RECENTS_SECTION)}
-            >
-              Recents
+            <SectionToggle id="sidebar-other" open={otherOpen} onFold={() => fold(OTHER_SECTION)}>
+              Other chats
               <NeedsYouCount count={needsYou} />
             </SectionToggle>
+            {!environments.length && options}
           </div>
-          <Fold open={recentsOpen}>
-            {recents.length > 0 ? (
-              <ul aria-label="Recents" className="grid min-w-0 grid-cols-1">
-                {recents.map((task) => (
+          <Fold open={otherOpen}>
+            {other.length > 0 ? (
+              <ul aria-label="Other chats" className="grid min-w-0 grid-cols-1">
+                {other.map((task) => (
                   <ChatRow
                     key={task.id}
                     task={task}
@@ -576,20 +562,35 @@ function ChatList({
               !query.error && (
                 <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
                   {states.size
-                    ? "All chats are in projects."
+                    ? "No other chats yet."
                     : "No chats yet. Your first one will show up here."}
                 </p>
               )
             )}
-            {!practice && !query.error && (
-              <LoadMore
-                more={query.hasNextPage}
-                loading={query.isFetchingNextPage}
-                onLoad={loadMore}
-              />
-            )}
           </Fold>
         </section>
+        {/* A folded group can hide an entire page. Keep pagination outside
+            both sections, and avoid loading endless pages behind a fold. */}
+        {!practice &&
+          query.hasNextPage &&
+          (query.isFetchNextPageError || environments.length || !otherOpen ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full text-muted-foreground"
+              disabled={query.isFetchingNextPage}
+              onClick={loadMore}
+            >
+              {query.isFetchingNextPage
+                ? "Loading chats…"
+                : query.isFetchNextPageError
+                  ? "Retry older chats"
+                  : "Load older chats"}
+            </Button>
+          ) : (
+            <LoadMore more loading={query.isFetchingNextPage} onLoad={loadMore} />
+          ))}
       </div>
     </nav>
   );
@@ -623,12 +624,21 @@ function useWhere() {
   const [params] = useSearchParams();
   const onBoard = !!useMatch("/tasks") && !params.get("q")?.trim();
   const team = seesAllTasks && params.get("tasks") === "team";
-  return { home: onBoard && !team, team: onBoard && team, seesAllTasks, reviewsAvailable, reviews };
+  const environments = onBoard && !team && params.has("environments");
+  return {
+    environments,
+    project: onBoard ? params.get("project") : null,
+    home: onBoard && !team && !environments,
+    team: onBoard && team,
+    seesAllTasks,
+    reviewsAvailable,
+    reviews,
+  };
 }
 
 /**
- * The way around the app, down its left edge: a new chat, search, the person's projects,
- * their recent chats and their account. Below the width where it fits beside a chat it is a drawer
+ * The way around the app, down its left edge: a new chat, search, chats grouped by
+ * environment and their account. Below the width where it fits beside a chat it is a drawer
  * that `open` slides over the page.
  */
 export function Sidebar({
@@ -666,6 +676,7 @@ export function Sidebar({
   className?: string;
 }) {
   const where = useWhere();
+  const catalog = useWorkspaceCatalog(!touring);
   const homeLabel = [
     "New chat",
     hasUnread && "unread updates",
@@ -731,6 +742,19 @@ export function Sidebar({
               <span className="min-w-0 flex-1 truncate">New chat</span>
               {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
             </Link>
+            {!touring && catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace && (
+              <Link
+                to={
+                  "/tasks?environments=1" +
+                  (where.project ? "&project=" + encodeURIComponent(where.project) : "")
+                }
+                aria-current={where.environments ? "page" : undefined}
+                className={cn(ITEM, CURRENT)}
+              >
+                <BoxesIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+                Environments
+              </Link>
+            )}
             {where.reviewsAvailable && !touring && (
               <Link
                 to="/reviews"
@@ -744,7 +768,15 @@ export function Sidebar({
             {where.seesAllTasks && !touring && <TeamLink active={where.team} />}
           </nav>
         </div>
-        <ChatList folded={folded} sort={sort} onPrefs={onPrefs} practice={practice} />
+        <ChatList
+          showEnvironments={
+            !touring && !!catalog.data?.workspaceEnvironments && !!catalog.data.chatWorkspace
+          }
+          folded={folded}
+          sort={sort}
+          onPrefs={onPrefs}
+          practice={practice}
+        />
         <div className="shrink-0 border-t p-2">{account}</div>
       </div>
     </div>

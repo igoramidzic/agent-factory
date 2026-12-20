@@ -1,5 +1,7 @@
 # Agent Factory
 
+[Saved environments](docs/saved-environments.md) let you group repositories, choose a toolchain and prepare a private workspace before starting a chat.
+
 A service where engineers hand coding tasks to background agents. The requester picks a repository and describes the task in plain language. The factory makes the change in an isolated sandbox, runs the repository's lint and tests, puts the change through an adversarial review by a second agent, and opens a pull request. It serves many organisational units (TLAs, three-letter-acronym teams), each with its own repositories, members and settings.
 
 ```

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { expect, vi, it } from "vitest";
@@ -62,7 +62,6 @@ function setup(empty = false, extra: Partial<AgentFactoryClient> = {}) {
         createConversation,
         gitlabStatus,
         githubStatus,
-        chatProjects: async () => ({ projects: [{ id: projectId, name: "Checkout" }] }),
         listTasks: async () => ({ tasks: [] }),
         catalog: async () => ({ ...catalog, tlas: empty ? [] : catalog.tlas }),
         ...extra,
@@ -72,15 +71,16 @@ function setup(empty = false, extra: Partial<AgentFactoryClient> = {}) {
   return { createTask, createConversation, gitlabStatus, githubStatus, user: userEvent.setup() };
 }
 
-it("starts a general chat in the chosen project without guessing a repository or querying providers", async () => {
+it("honors a legacy project link without showing a project control, guessing a repository or querying providers", async () => {
   const { createTask, createConversation, user, githubStatus, gitlabStatus } = setup(true);
-  await screen.findByRole("button", { name: "Project, Checkout" });
+  await screen.findByRole("button", { name: "Add repositories" });
+  expect(screen.queryByRole("button", { name: /^Project(?:,|$)/ })).toBeNull();
   missing("Plan");
   missing("Edit");
   missing("Ask");
   missing("Attach context");
   const form = screen.getByRole("form", { name: "Start a chat" });
-  expect(form.querySelector("button")).toBe(button("Project, Checkout"));
+  expect(form.querySelector("button")).toBe(button("Add repositories"));
   await user.type(screen.getByRole("textbox", { name: "Message" }), "What does that mean?{Enter}");
   await screen.findByRole("heading", { name: "Conversation opened" });
   expect(createConversation).toHaveBeenCalledWith({
@@ -101,18 +101,24 @@ it("keeps a primary edit target, saves four read-only sources and submits their 
   await user.click(button("Done"));
   missing("Edit");
   await user.click(button("1 included repository"));
-  // What is picked stays in the list, checked, above the rest.
-  const picked = within(await screen.findByRole("group", { name: "Selected" }));
-  expect(picked.getByRole("option", { name: /^api.*Primary/ }).getAttribute("aria-checked")).toBe(
-    "true",
-  );
+  // What is picked stays where it is, checked.
+  const options = screen.getAllByRole("option");
+  expect(options[0]!.textContent).toMatch(/^api.*Primary/);
+  expect(options[0]!.getAttribute("aria-checked")).toBe("true");
+  expect(screen.queryByRole("group", { name: "Selected" })).toBeNull();
   await user.click(await screen.findByRole("option", { name: "ui" }));
+  // Picking keeps the order of the list.
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(
+    options.map((o) => o.textContent),
+  );
   for (const repo of ["docs", "data", "sdk"]) await selection(user, repo);
   // Five is the most: the rest can be seen but not added.
   expect(disabled(option("tools"))).toBe(true);
-  expect(screen.getAllByText("Read-only")).toHaveLength(4);
+  expect(
+    screen.getAllByRole("option").filter((o) => o.getAttribute("aria-checked") === "true"),
+  ).toHaveLength(5);
   expect(readDraft(draftKey("", "me")).contextRepos?.map((r) => r.ref)).toEqual(refs.slice(1, 5));
-  await user.click(option(/^data.*Read-only/));
+  await user.click(option("data"));
   await selection(user, "tools");
   await user.click(button("Done"));
   expect(button("5 included repositories")).toBeTruthy();

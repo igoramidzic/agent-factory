@@ -1,4 +1,4 @@
-import { initialState, loadEnv, type RunOutcome } from "@af/core";
+import { initialState, loadEnv, managedWorkspaceRoute, type RunOutcome } from "@af/core";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Dispatcher, type DispatcherOptions } from "../src/dispatcher";
@@ -404,10 +404,11 @@ describe("cloud run job launcher", () => {
         });
       },
     });
-    expect(await launch()).toBe("runner-abc12");
+    expect(await launch(managedWorkspaceRoute)).toBe("runner-abc12");
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe(`https://run.example/v2/${job}:run`);
     expect(calls[0]!.init.method).toBe("POST");
+    expect(calls[0]!.init.body).toBe("{}");
     expect(new Headers(calls[0]!.init.headers).get("authorization")).toBe("Bearer tok");
   });
 

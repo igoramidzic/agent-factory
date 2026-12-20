@@ -1,5 +1,12 @@
 import type { QueuedMessageAction } from "@af/core/api-contract";
 import { SideChats } from "./side-chats";
+import {
+  environmentLaunches,
+  listEnvironments,
+  lockEnvironment,
+  saveEnvironment,
+  snapshotEnvironment,
+} from "./environments";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
 import type { PipelineState, ReviewQuestion, ReviewAnswer } from "@af/core";
@@ -56,6 +63,12 @@ import {
   type ModelUsage,
   type MessageTurn,
   type ChatProject,
+  type EnvironmentThread,
+  type WorkspaceEnvironment,
+  type WorkspaceRoute,
+  managedWorkspaceRoute,
+  supportsWorkspaceRoute,
+  type SaveEnvironmentRequest,
   type ChatSource,
   type ImplementationPlan,
   type AgentContext,
@@ -154,8 +167,13 @@ const REVIEW_URL = `COALESCE(
 
 const SERVICE = "options->>'workflow' = 'conversation'";
 const BOX = "options->>'workflow' IS DISTINCT FROM 'conversation'";
-const INFERENCE = "(" + SERVICE + " AND execution_id IS NULL AND publication_id IS NULL)";
-const RUNNABLE = "(" + BOX + " OR execution_id IS NOT NULL OR publication_id IS NOT NULL)";
+// Compare the entire persisted route under the queue lock. A newer database may
+// contain destinations this process cannot run. Public box work stays independent.
+const MANAGED = `workspace_route = '{"target":"managed","strategy":"isolated"}'::jsonb`;
+const INFERENCE = `(${SERVICE} AND ${MANAGED} AND execution_id IS NULL AND publication_id IS NULL)`;
+const RUNNABLE = `(${BOX} OR (${MANAGED} AND (execution_id IS NOT NULL OR publication_id IS NOT NULL)))`;
+const runnableFor = (routes?: WorkspaceRoute[]) =>
+  supportsWorkspaceRoute(routes, managedWorkspaceRoute) ? RUNNABLE : BOX;
 const SLOT_USED =
   "(" +
   RUNNABLE +
@@ -173,8 +191,13 @@ const failedExecution = (failure: ExecutionResult["failure"]): ExecutionResult =
 const ACTIVE_TASK = "status IN ('queued', 'running', 'awaiting_input')";
 const MCP_TOKEN_FIELDS = 'id, name, mcp_expires_at AS "expiresAt", last_used_at AS "lastUsedAt"';
 
-function checkCapacity(active: number, limit: number | undefined) {
-  if (limit !== undefined && active >= limit) {
+function checkCapacity(active: number, limit: number | undefined, count = 1) {
+  if (limit !== undefined && active + count > limit) {
+    if (count > 1)
+      throw new StoreError(
+        "too_many_tasks",
+        `Starting ${count} chats would exceed the limit of ${limit}. Choose fewer repositories or wait for another chat to finish.`,
+      );
     throw new StoreError(
       "too_many_tasks",
       `You have ${active} tasks in progress, which is the limit. Wait for one to finish or cancel one.`,
@@ -503,6 +526,35 @@ export class PgStore
 
   // ---- TaskStore ----------------------------------------------------------
 
+  async environmentThreads(user: string, threads: EnvironmentThread[]) {
+    const { rows } = await this.pool.query<{ id: string }>(
+      "SELECT id FROM tasks WHERE requester_id=$1 AND id=ANY($2::uuid[]) AND environment IS NOT NULL",
+      [user, threads.map((t) => t.taskId)],
+    );
+    return threads.filter((t) => rows.some((r) => r.id === t.taskId));
+  }
+
+  async environments(user: string) {
+    return listEnvironments(this.pool, user);
+  }
+
+  async saveEnvironment(user: string, request: SaveEnvironmentRequest, repos: Repo[]) {
+    return this.tx(async (db) => {
+      await this.checkSources(db, user, repos);
+      return saveEnvironment(db, user, request, repos);
+    });
+  }
+
+  async deleteEnvironment(user: string, id: string, version: number) {
+    await this.tx(async (db) => {
+      await lockEnvironment(db, user, id, version, true);
+      await db.query("DELETE FROM workspace_environments WHERE requester_id=$1 AND id=$2", [
+        user,
+        id,
+      ]);
+    });
+  }
+
   async chatProjects(user: string) {
     const { rows } = await this.pool.query<ChatProject>(
       "SELECT id, name FROM chat_projects WHERE requester_id=$1 ORDER BY lower(name), id",
@@ -552,17 +604,22 @@ export class PgStore
     if (!project.rowCount) throw new StoreError("not_found", "No such project.");
   }
 
-  private async checkSources(db: Queryable, user: string, primary: Repo, context: ChatSource[]) {
-    for (const item of [primary, ...context]) {
+  private async checkSources(db: Queryable, user: string, sources: (Repo | ChatSource)[]) {
+    const accessible: Repo[] = [];
+    for (const item of sources) {
       const repo = await this.getAccessibleRepo(user, item.id, db);
       if (
         !repo ||
         repo.tlaId !== item.tlaId ||
         repo.slug !== item.slug ||
+        repo.tlaKey !== ("revision" in item ? item.tla : item.tlaKey) ||
+        repo.name !== ("revision" in item ? item.repo : item.name) ||
         repo.scmProvider !== ("revision" in item ? item.revision.provider : item.scmProvider)
       )
         throw new StoreError("conflict", "Repository access changed. Review your selection.");
+      accessible.push(repo);
     }
+    return accessible;
   }
 
   async setChatRepositories(
@@ -581,6 +638,7 @@ export class PgStore
         task.options.reviewOnly
       )
         throw new StoreError("not_found", "No such chat.");
+      if (task.options.setupEnvironment) conflict();
       await unlocked(db, task);
       if (
         !isTerminal(task.status) ||
@@ -593,7 +651,7 @@ export class PgStore
         );
       if (task.repo_id ? task.repo_id !== primary.id : !revision)
         throw new StoreError("conflict", "The working repository cannot change.");
-      await this.checkSources(db, user, primary, contextRepos);
+      await this.checkSources(db, user, [primary, ...contextRepos]);
       const state = parseState(task.state);
       if (!task.repo_id && revision) {
         state.baseBranch = revision.ref;
@@ -615,6 +673,14 @@ export class PgStore
 
   async createTask(input: NewTask): Promise<Task & { replayed?: boolean }> {
     const { requesterId, requestId, maxActiveTasks, options, repo } = input;
+    // Validate before a retry can return an existing task. The sole enabled route
+    // and its implicit legacy equivalent share the original request fingerprint.
+    if (
+      input.workspaceRoute !== undefined &&
+      (options.workflow !== "conversation" ||
+        !supportsWorkspaceRoute(undefined, input.workspaceRoute))
+    )
+      throw new StoreError("invalid", "Unsupported workspace route.");
     return this.tx(async (db) => {
       // Serialize with other submissions and review starts, even across API replicas.
       if (requestId || maxActiveTasks !== undefined) {
@@ -638,6 +704,12 @@ export class PgStore
               ...(options.model ? [options.model] : []),
               ...(options.effort ? [{ effort: options.effort }] : []),
               ...(input.projectId ? [{ projectId: input.projectId }] : []),
+              ...(options.prepareEnvironment ? [{ prepareEnvironment: true }] : []),
+              ...(options.setupEnvironment ? [{ setupEnvironment: true }] : []),
+              ...(input.editRepoIds ? [{ editRepos: input.editRepoIds }] : []),
+              ...(input.environment
+                ? [{ environment: [input.environment.id, input.environment.version] }]
+                : []),
               ...(options.contextRepos?.length
                 ? [{ sources: options.contextRepos.map((r) => r.id) }]
                 : []),
@@ -651,7 +723,16 @@ export class PgStore
           [requesterId, requestId],
         );
         if (rows[0]) {
-          if (rows[0].fingerprint !== fingerprint) {
+          if (rows[0].fingerprint === "deleted-group-root")
+            throw new StoreError(
+              "conflict",
+              "The original chat was deleted. Review the surviving repository chats before starting another group.",
+            );
+          if (
+            rows[0].fingerprint !== fingerprint ||
+            (options.workflow === "conversation" &&
+              !supportsWorkspaceRoute(undefined, rows[0].workspace_route))
+          ) {
             throw new StoreError(
               "conflict",
               "This request ID was already used for different work.",
@@ -664,6 +745,7 @@ export class PgStore
         checkCapacity(
           await this.countActiveTasks(requesterId, db, options.workflow === "conversation"),
           maxActiveTasks,
+          1 + (input.editRepoIds?.length ?? 0),
         );
       }
       const task = await this.insertTask(db, input);
@@ -690,25 +772,70 @@ export class PgStore
 
   private async insertTask(db: Queryable, input: NewTask): Promise<Task> {
     if (input.projectId) await this.checkProject(db, input.requesterId, input.projectId);
-    if (input.repo && input.options.contextRepos?.length)
-      await this.checkSources(db, input.requesterId, input.repo, input.options.contextRepos);
+    const context = input.options.contextRepos ?? [];
+    if (
+      input.options.setupEnvironment &&
+      (!input.repo ||
+        input.options.workflow !== "conversation" ||
+        input.state?.intent !== "ask" ||
+        !input.state.pinnedConversation ||
+        !input.state.baseSha ||
+        input.environment ||
+        input.options.prepareEnvironment ||
+        input.editRepoIds)
+    )
+      throw new StoreError("invalid", "Environment setup requires a pinned read-only chat.");
+    if (input.environment && (!input.repo || input.options.workflow !== "conversation"))
+      throw new StoreError("invalid", "Environments require a repository chat.");
+    const accessible =
+      input.repo && (input.environment || input.options.setupEnvironment || context.length)
+        ? await this.checkSources(db, input.requesterId, [input.repo, ...context])
+        : [];
+    const snapshot =
+      input.environment && input.repo
+        ? await snapshotEnvironment(db, input.requesterId, input.environment, [
+            input.repo,
+            ...context,
+          ])
+        : undefined;
+    if (!input.editRepoIds) return this.insertOneTask(db, input, snapshot);
+    const launches = environmentLaunches(input, accessible);
+    const created: Task[] = [];
+    for (const { taskId, task } of launches)
+      created.push(await this.insertOneTask(db, task, snapshot, taskId));
+    return created[0]!;
+  }
+
+  private async insertOneTask(
+    db: Queryable,
+    input: NewTask,
+    snapshot?: WorkspaceEnvironment,
+    taskId?: string,
+  ): Promise<Task> {
+    const title =
+      input.options.prepareEnvironment && snapshot && input.repo
+        ? ("Prepare " + snapshot.name + " · " + input.repo.name).slice(0, 120)
+        : input.title;
     const { rows } = await db.query<TaskRow>(
-      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state,project_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7,$8) RETURNING *`,
+      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state,project_id,environment,id,workspace_route)
+       VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9,coalesce($10::uuid,gen_random_uuid()),$11) RETURNING *`,
       [
         input.requesterId,
         input.prompt,
-        input.title,
+        title,
         JSON.stringify({ startSource: "manual", model: input.defaultModel, ...input.options }),
         input.repo?.tlaId,
         input.repo?.id,
         toJson(input.state),
         input.projectId,
+        toJson(snapshot),
+        taskId,
+        toJson(input.workspaceRoute ?? managedWorkspaceRoute),
       ],
     );
     const task = rows[0]!;
     await this.insertEvent(db, task.id, "task.created", {
-      title: input.title,
+      title,
       ...(input.state?.intent && {
         intent: input.state.intent,
         attachment: input.state.attachment?.kind,
@@ -998,6 +1125,12 @@ export class PgStore
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       await unlocked(db, task);
+      if (
+        task.options.setupEnvironment &&
+        turn &&
+        (turn.intent !== "ask" || turn.approvedPlanId || turn.attachment)
+      )
+        conflict();
       if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
         throw new StoreError("conflict", "Ask about this merge request in Reviews.");
       const fix = origin && !("sideChatId" in origin) ? origin : undefined;
@@ -1380,6 +1513,13 @@ export class PgStore
 
   async deleteTask(taskId: string): Promise<void> {
     await this.tx(async (db) => {
+      // Take the submission lock first so simultaneous sibling deletions and
+      // retries cannot move or recreate a group behind one another.
+      await db.query(
+        `SELECT u.id FROM users u JOIN tasks t ON t.requester_id=u.id
+         WHERE t.id=$1 AND t.options?'environmentThreads' FOR UPDATE OF u`,
+        [taskId],
+      );
       const task = await this.lockTask(db, taskId);
       if (task.status === "running") {
         throw new StoreError(
@@ -1388,6 +1528,16 @@ export class PgStore
         );
       }
       await unlocked(db, task);
+      if (task.options.environmentThreads) {
+        // Keep the request ID reserved while any sibling survives. A retry
+        // cannot be redirected to a different working repository.
+        await db.query(
+          `UPDATE task_submissions SET task_id=remaining.id, fingerprint='deleted-group-root'
+           FROM (SELECT id FROM tasks WHERE requester_id=$1 AND id<>$2 AND id=ANY($3::uuid[]) LIMIT 1) remaining
+           WHERE requester_id=$1 AND task_id=$2`,
+          [task.requester_id, taskId, task.options.environmentThreads.map((t) => t.taskId)],
+        );
+      }
       // Events, questions, transcripts and the checkpoint go with it (ON DELETE CASCADE).
       await db.query("DELETE FROM tasks WHERE id = $1", [taskId]);
     });
@@ -1426,7 +1576,13 @@ export class PgStore
   async submitPublication(taskId: string, user: string, input: PublicationAction) {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      if (task.requester_id !== user || task.options.workflow !== "conversation") conflict();
+      if (
+        task.requester_id !== user ||
+        task.options.workflow !== "conversation" ||
+        !supportsWorkspaceRoute(undefined, task.workspace_route) ||
+        task.options.setupEnvironment
+      )
+        conflict();
       await this.publications(db, task).submit(input);
     });
   }
@@ -1438,14 +1594,19 @@ export class PgStore
   ) {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      return !!task.publication_id && this.publications(db, task).update(worker, lease, change);
+      return (
+        !!task.publication_id &&
+        supportsWorkspaceRoute(undefined, task.workspace_route) &&
+        this.publications(db, task).update(worker, lease, change)
+      );
     });
   }
 
   async taskDraft(taskId: string, user: string, headSha: string | null, action?: DraftAction) {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      if (task.requester_id !== user || !task.repo_id) conflict();
+      if (task.requester_id !== user || !task.repo_id || (action && task.options.setupEnvironment))
+        conflict();
       const repo = ensureScope(task, await this.getAccessibleRepo(user, task.repo_id, db));
       if (action) {
         await unlocked(db, task);
@@ -1619,14 +1780,14 @@ export class PgStore
   async executionRequester(taskId: string, worker: string, lease: string) {
     const { rows } = await this.pool.query<ExecutionRow>(
       `SELECT e.* FROM tasks t JOIN conversation_executions e ON e.id=t.execution_id
-     WHERE t.id=$1 AND e.worker_id=$2 AND e.lease=$3 AND t.lease_expires_at>clock_timestamp()
+     WHERE t.id=$1 AND ${MANAGED} AND e.worker_id=$2 AND e.lease=$3 AND t.lease_expires_at>clock_timestamp()
        AND NOT t.cancel_requested AND e.revision->>'provider'='gitlab'`,
       [taskId, worker, lease],
     );
     const row = rows[0];
     if (!row) {
       const pub = await this.pool.query<{ requester_id: string; repo_id: string; slug: string }>(
-        `SELECT t.requester_id,t.repo_id,p.policy#>>'{repo,slug}' AS slug FROM tasks t JOIN private_publications p ON p.id=t.publication_id WHERE t.id=$1 AND p.worker_id=$2 AND t.locked_by='conversation:box:'||$3 AND t.lease_expires_at>clock_timestamp() AND p.receipt#>>'{base,provider}'='gitlab'`,
+        `SELECT t.requester_id,t.repo_id,p.policy#>>'{repo,slug}' AS slug FROM tasks t JOIN private_publications p ON p.id=t.publication_id WHERE t.id=$1 AND ${MANAGED} AND p.worker_id=$2 AND t.locked_by='conversation:box:'||$3 AND t.lease_expires_at>clock_timestamp() AND p.receipt#>>'{base,provider}'='gitlab'`,
         [taskId, worker, lease],
       );
       const r = pub.rows[0];
@@ -1644,7 +1805,7 @@ export class PgStore
     return this.tx(async (db) => {
       const { rows } = await db.query<ExecutionRow & { cancel_requested: boolean }>(
         `SELECT e.*,t.cancel_requested FROM tasks t JOIN conversation_executions e ON t.execution_id=e.id
-      WHERE t.id=$1 AND e.worker_id=$2 AND e.lease=$3 AND t.status='running' AND
+      WHERE t.id=$1 AND ${MANAGED} AND e.worker_id=$2 AND e.lease=$3 AND t.status='running' AND
       t.locked_by='conversation:box:'||e.lease::text AND t.lease_expires_at>clock_timestamp() FOR UPDATE OF t`,
         [taskId, worker, lease],
       );
@@ -1866,7 +2027,7 @@ export class PgStore
         return true;
       }
       if (update.kind === "execute") {
-        if (state.intent && state.intent !== "edit") conflict();
+        if (task.options.setupEnvironment || (state.intent && state.intent !== "edit")) conflict();
         const { request, checkpoint, slug, headSha } = update;
         const repo =
           task.repo_id && (await this.getAccessibleRepo(task.requester_id, task.repo_id, db));
@@ -2128,7 +2289,8 @@ export class PgStore
            -- FOR UPDATE would count as taken and skip. A runner started for that
            -- very task would then take another or find the queue empty and leave.
            SELECT id AS candidate, queued_at AS submitted FROM tasks
-           WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? RUNNABLE : conversationLimit === undefined ? BOX : INFERENCE}
+           WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? runnableFor(limits.workspaceRoutes) : conversationLimit === undefined ? BOX : INFERENCE}
+             ${limits && !limits.environments ? "AND environment IS NULL" : ""}
              ${limits && !limits.publication ? (limits.publicationRecovery ? "AND (publication_id IS NULL OR EXISTS (SELECT 1 FROM private_publications p WHERE p.id=tasks.publication_id AND p.receipt->>'phase'='reconciling'))" : "AND publication_id IS NULL") : ""}
              ${limits && !limits.drafts ? "AND NOT EXISTS (SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id AND (e.checkpoint?'edit' OR e.checkpoint?'draftRevision'))" : ""}
              AND (warm_until IS NULL OR warm_until <= now())
@@ -2183,6 +2345,8 @@ export class PgStore
         return {
           ...mapTask(task),
           execution: {
+            workspaceRoute: task.workspace_route,
+            ...(task.environment && { environment: task.environment }),
             id: row.id,
             taskId: task.id,
             requesterId: row.requester_id,
@@ -2263,12 +2427,13 @@ export class PgStore
     maxRunners: number,
     holdMs: number,
     perUser?: number,
+    workspaceRoutes?: WorkspaceRoute[],
   ): Promise<string | null> {
     return this.withRunnerSlot(maxRunners, async (db) => {
       const { rows } = await db.query<{ dispatch_id: string }>(
         `UPDATE tasks SET dispatch_id = gen_random_uuid(),
            dispatch_until = now() + $2::double precision * interval '1 millisecond'
-         WHERE id = $1 AND ${RUNNABLE} AND status = 'queued' AND NOT cancel_requested
+         WHERE id = $1 AND ${runnableFor(workspaceRoutes)} AND status = 'queued' AND NOT cancel_requested
            AND (warm_until IS NULL OR warm_until <= now())
            AND (dispatch_until IS NULL OR dispatch_until <= now())
            AND ($3::int IS NULL OR (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND ${SLOT_USED})<$3)
@@ -2289,7 +2454,7 @@ export class PgStore
     await this.pool.query(
       `UPDATE tasks SET dispatch_until = now() + $4::double precision * interval '1 millisecond',
          dispatch_id = CASE WHEN $3 THEN dispatch_id END
-       WHERE id = $1 AND dispatch_id = $2 AND status = 'queued'`,
+       WHERE id = $1 AND dispatch_id = $2 AND status = 'queued' AND (${BOX} OR ${MANAGED})`,
       [taskId, token, started, waitMs],
     );
   }
@@ -2395,7 +2560,7 @@ export class PgStore
   async heartbeat(taskId: string, workerId: string, leaseMs: number): Promise<Heartbeat> {
     const { rows } = await this.pool.query<{ cancel_requested: boolean }>(
       `UPDATE tasks SET lease_expires_at = now() + $3::double precision * interval '1 millisecond'
-       WHERE id = $1 AND locked_by = $2 AND status = 'running' AND (${BOX} OR lease_expires_at > now())
+       WHERE id = $1 AND locked_by = $2 AND status = 'running' AND (${BOX} OR (${MANAGED} AND lease_expires_at > now()))
        RETURNING cancel_requested`,
       [taskId, workerId, leaseMs],
     );
@@ -2419,7 +2584,7 @@ export class PgStore
       const requested = async () => {
         const { rows } = await this.pool.query<{ cancel_requested: boolean }>(
           `SELECT cancel_requested FROM tasks
-           WHERE id = $1 AND locked_by = $2 AND status = 'running' AND lease_expires_at > now()`,
+           WHERE id = $1 AND (${BOX} OR ${MANAGED}) AND locked_by = $2 AND status = 'running' AND lease_expires_at > now()`,
           [taskId, workerId],
         );
         if (!rows[0]) throw new StoreError("conflict", "This runner no longer holds the task.");
@@ -2440,7 +2605,7 @@ export class PgStore
     if (!UUID.test(taskId)) return false;
     const { rows } = await this.pool.query(
       `SELECT 1 FROM tasks
-       WHERE id = $1 AND ((locked_by = $2 AND status = 'running' AND lease_expires_at > now())
+       WHERE id = $1 AND (${BOX} OR ${MANAGED}) AND ((locked_by = $2 AND status = 'running' AND lease_expires_at > now())
          OR ($3 AND warm_worker = $2 AND warm_until > now())
        OR (lease_expires_at>now() AND publication_id IN (SELECT id FROM private_publications WHERE worker_id=$2))
        OR (lease_expires_at>now() AND execution_id IN (SELECT id FROM conversation_executions WHERE worker_id=$2)))`,
@@ -2457,12 +2622,13 @@ export class PgStore
     );
   }
 
-  async queueSnapshot(limit: number): Promise<QueueSnapshot> {
+  async queueSnapshot(limit: number, workspaceRoutes?: WorkspaceRoute[]): Promise<QueueSnapshot> {
     // One statement, so one snapshot: read apart, a claim landing in between would
     // be in neither the queue nor the count, and the dispatcher would start a runner too many.
     const { rows } = await this.pool.query<{
       running: string;
       execution: boolean;
+      workspace_route: WorkspaceRoute;
       id: string | null;
       queued_at: Date | null;
       pending: boolean | null;
@@ -2470,13 +2636,13 @@ export class PgStore
       warm: boolean | null;
       warm_granted: boolean;
     }>(
-      `SELECT r.running, q.execution,q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
+      `SELECT r.running, q.execution, q.workspace_route, q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
        FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running' AND ${RUNNABLE}) r
        LEFT JOIN LATERAL (
-         SELECT id, (execution_id IS NOT NULL OR publication_id IS NOT NULL) AS execution, queued_at, created_at, warm_granted, warm_until > now() AS warm,
+         SELECT id, workspace_route, (execution_id IS NOT NULL OR publication_id IS NOT NULL) AS execution, queued_at, created_at, warm_granted, warm_until > now() AS warm,
            dispatch_until > now() AS pending, dispatch_id IS NOT NULL AND dispatch_until <= now() AS retry
          FROM tasks
-         WHERE status = 'queued' AND NOT cancel_requested AND ${RUNNABLE}
+         WHERE status = 'queued' AND NOT cancel_requested AND ${runnableFor(workspaceRoutes)}
          ORDER BY queued_at, id LIMIT $1
        ) q ON true
        ORDER BY q.queued_at, q.id`,
@@ -2489,7 +2655,7 @@ export class PgStore
               {
                 id: row.id,
                 queuedAt: row.queued_at,
-                ...(row.execution && { execution: true }),
+                ...(row.execution && { execution: true, workspaceRoute: row.workspace_route }),
                 ...(row.pending && { pending: true }),
                 ...(row.retry && { retry: true }),
                 ...(row.warm && { warm: true, granted: row.warm_granted }),
@@ -2514,8 +2680,8 @@ export class PgStore
       const { rows } = await db.query<TaskRow>(
         // A running task with no lease at all has no worker either: treat it the same.
         `SELECT * FROM tasks
-         WHERE (status = 'running' AND ${conversation ? SERVICE : RUNNABLE} AND (lease_expires_at IS NULL OR lease_expires_at < now()))
-         OR ((execution_id IS NOT NULL OR publication_id IS NOT NULL) AND status='queued' AND queued_at < now()-interval '30 minutes')
+         WHERE (status = 'running' AND ${conversation ? `(${SERVICE} AND ${MANAGED})` : RUNNABLE} AND (lease_expires_at IS NULL OR lease_expires_at < now()))
+         OR (${MANAGED} AND (execution_id IS NOT NULL OR publication_id IS NOT NULL) AND status='queued' AND queued_at < now()-interval '30 minutes')
          ORDER BY created_at FOR UPDATE SKIP LOCKED`,
       );
       let requeued = false;

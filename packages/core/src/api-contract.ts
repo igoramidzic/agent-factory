@@ -84,6 +84,43 @@ export const setChatRepositoriesSchema = z.strictObject({
   repositories: z.array(chatRepositorySchema).min(1).max(5),
 });
 
+/** Personal launch templates only reference catalog names and approved toolchain profiles. */
+/** Placement is resolved once per chat, independently of the environment and AF_PROFILE. */
+export const workspaceRouteSchema = z.strictObject({
+  target: z.literal("managed"),
+  strategy: z.literal("isolated"),
+});
+export type WorkspaceRoute = z.infer<typeof workspaceRouteSchema>;
+export const managedWorkspaceRoute = Object.freeze({
+  target: "managed",
+  strategy: "isolated",
+} satisfies WorkspaceRoute);
+
+const environmentRefSchema = z.strictObject({ id: z.uuid(), version: z.int().positive() });
+export const workspaceEnvironmentSchema = environmentRefSchema.extend({
+  /** Omission keeps the worker's approved dependency policy for existing environments. */
+  dependencyAccess: z.enum(["offline", "approved"]).optional(),
+  instructions: z.string().trim().min(1).max(2000).optional(),
+  name: saveChatProjectSchema.shape.name,
+  profile: z.enum(["auto", "node", "dotnet", "python", "universal"]),
+  repositories: setChatRepositoriesSchema.shape.repositories.refine(
+    (repos) =>
+      new Set(repos.map(({ tla, repo }) => JSON.stringify([tla, repo]))).size === repos.length,
+    "Choose each repository only once.",
+  ),
+});
+export type WorkspaceEnvironment = z.infer<typeof workspaceEnvironmentSchema>;
+export const saveEnvironmentSchema = workspaceEnvironmentSchema
+  .partial({ id: true, version: true })
+  .refine(
+    ({ id, version }) => (id === undefined) === (version === undefined),
+    "Supply both the environment ID and version when updating.",
+  );
+export type SaveEnvironmentRequest = z.infer<typeof saveEnvironmentSchema>;
+export const deleteEnvironmentQuerySchema = z.strictObject({
+  version: z.coerce.number().int().positive(),
+});
+
 /** A distinct route keeps older servers from treating chat prompts as box tasks. */
 export const createConversationSchema = createTaskRequestSchema
   .pick({
@@ -97,11 +134,57 @@ export const createConversationSchema = createTaskRequestSchema
     requestId: z.uuid(),
     repo: createTaskRequestSchema.shape.repo.optional(),
     contextRepos: z.array(chatRepositorySchema).max(4).optional(),
+    editRepos: z.array(chatRepositorySchema).min(1).max(4).optional(),
     projectId: z.uuid().optional(),
+    workspaceRoute: workspaceRouteSchema.optional(),
+    environment: environmentRefSchema.optional(),
+    prepareEnvironment: z.literal(true).optional(),
+    setupEnvironment: z.literal(true).optional(),
     turn: chatTurnSchema.refine((t) => !t.approvedPlanId).optional(),
     baseBranch: repositoryRefSchema.optional(),
   })
   .strict()
+  .refine(
+    (b) =>
+      !b.setupEnvironment ||
+      (b.prompt === "Set up this environment" &&
+        b.repo &&
+        b.tla &&
+        !/^gitlab:/i.test(b.repo) &&
+        !b.turn &&
+        !b.environment &&
+        !b.prepareEnvironment &&
+        !b.editRepos &&
+        !b.baseBranch),
+    "Start environment setup with the standard prompt and selected catalog repositories only.",
+  )
+  .refine(
+    (b) =>
+      !b.prepareEnvironment ||
+      (b.environment && !b.turn && b.prompt === "Prepare this environment"),
+    "Preparation requires a saved environment and the standard preparation prompt with no chat turn.",
+  )
+  .refine((b) => {
+    if (!b.editRepos) return true;
+    const indexes = b.editRepos.map(
+      (target) =>
+        b.contextRepos?.findIndex(
+          (source) => source.tla === target.tla && source.repo === target.repo,
+        ) ?? -1,
+    );
+    return (
+      !!b.environment &&
+      !b.baseBranch &&
+      !b.turn?.attachment &&
+      (b.prepareEnvironment || b.turn?.intent === "edit") &&
+      !indexes.includes(-1) &&
+      new Set(indexes).size === indexes.length
+    );
+  }, "Select distinct targets from the environment's context repositories for Edit or Prepare, without a branch or attachment.")
+  .refine(
+    (b) => !b.environment || (b.repo && b.tla && !/^gitlab:/i.test(b.repo)),
+    "Choose a working repository from the saved environment.",
+  )
   .refine(
     (b) =>
       b.repo !== undefined ||
@@ -562,6 +645,8 @@ export const taskSchema = z.object({
   ...ownerFields,
   workflow: z.literal("conversation").optional(),
   projectId: z.uuid().optional(),
+  workspaceRoute: workspaceRouteSchema.optional(),
+  environment: workspaceEnvironmentSchema.optional(),
   /** When its requester archived it. Archived tasks are left out of the lists. */
   archivedAt: z.iso.datetime().optional(),
   reviewOnly: z.object({ project: z.number(), iid: z.number() }).optional(),
@@ -603,15 +688,22 @@ const taskModelsSchema = z.object({
   effort: z.enum(EFFORTS).optional(),
 });
 
+const environmentThreadSchema = chatRepositorySchema.extend({ taskId: z.uuid() });
+export type EnvironmentThread = z.infer<typeof environmentThreadSchema>;
+
 export const taskDetailSchema = taskSchema.extend({
   sideChatAvailable: z.literal(true).optional(),
+  setupEnvironment: z.boolean().optional(),
+  environmentThreads: z.array(environmentThreadSchema).max(5).optional(),
   chat: z
     .object({
       /** Present when this chat accepts model changes on follow-up turns. */
       models: taskModelsSchema.optional(),
       intent: chatIntentSchema.optional(),
       planId: z.uuid().optional(),
-      repositories: z.array(chatRepositorySchema.extend({ slug: z.string() })).optional(),
+      repositories: z
+        .array(chatRepositorySchema.extend({ slug: z.string(), sha: commitShaSchema.optional() }))
+        .optional(),
       scopeVersion: z.int().nonnegative().optional(),
       ref: z.string().optional(),
       execute: z.boolean(),
@@ -1035,6 +1127,8 @@ export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
   chatModes: z.boolean().optional(),
   chatWorkspace: z.boolean().optional(),
+  workspaceEnvironments: z.boolean().optional(),
+  workspaceRoutes: z.array(workspaceRouteSchema).optional(),
   chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
@@ -1453,6 +1547,8 @@ export const ROUTES = {
   startSuggestion: "/suggestions/start",
   suggestionDismissal: "/suggestions/dismissal",
   conversations: "/conversations",
+  environments: "/environments",
+  environment: (id: string) => `/environments/${encodeURIComponent(id)}`,
   chatProjects: "/chat-projects",
   chatProject: (id: string) => `/chat-projects/${encodeURIComponent(id)}`,
   chatRepositories: (id: string) => `/conversations/${encodeURIComponent(id)}/repositories`,

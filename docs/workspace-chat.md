@@ -2,13 +2,15 @@
 
 Open **New chat** and type a question or request at the bottom of the screen. Press Enter to send or Shift+Enter for another line. Find past chats in the sidebar or search for them with ⌘K or Ctrl+K.
 
-## Projects and repositories
+## Environments and repositories
 
-Use **New project** in the sidebar to create a personal folder. Start a chat using the plus button beside its name or select **Project** above the message box. Leave the project empty for an unfiled chat. The first message fixes the project. Deleting a folder keeps its chats and history.
+Open **Environment** above the message box. Search by environment name or repository and choose a result with the mouse or the arrow keys and Enter. **New environment** opens guided setup. **Manage environments** opens the full editor. See [working across repositories](saved-environments.md#work-across-repositories) for choosing multiple edit targets.
 
-Choose **Add repositories** before sending if the conversation needs code. The first selection is the working repository for changes, checks and publication. Select up to four more for read-only comparison. Project folders never grant repository access.
+For a one-off chat, choose **Add repositories**. The first selection is the working repository for changes, checks and publication. Select up to four more for read-only comparison. Leave both selectors empty to ask a general question.
 
-Both selectors disappear after the first message. Start another chat to use a different project or repository selection. A source reference such as `DEV/lib//src/index.ts:4` identifies an additional repository and line. Expand **Sources** for the commit.
+Both selectors disappear after the first message. Start another chat to change the selection. A source reference such as `DEV/lib//src/index.ts:4` identifies an additional repository and line. Expand **Sources** for the commit.
+
+**By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
 
 ## Sending a message
 
@@ -20,7 +22,7 @@ Messages sent while work is running steer the current turn. Stop work, review an
 
 Type `/` at the start of a message to see the commands for that chat. Keep typing to filter them, then use ↑ and ↓ to highlight a command and Enter to run it. You can also click a command. Press Escape to keep the text in the message box.
 
-Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. You can undo the action or open the archived chat and use `/unarchive`. Use `/new` to start a chat.
+Use `/changes` to view edits, `/copy-link` to copy the chat link, or `/model` to open model settings when available. Use `/stop` while work is running. Once it stops, `/archive` removes the chat from Recents. Choose **Undo** to restore the chat and return to it. Use `/new` to start a chat.
 
 ## Side chats
 
@@ -42,7 +44,7 @@ The web composer accepts text only. API clients can still send a validated sourc
 
 ## Compatibility
 
-Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply [0028](../packages/db/migrations/0028_chat_projects.sql) for projects. The catalog advertises `chatWorkspace` for optional repository selection and projects, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) for workspace routing. The catalog advertises `chatWorkspace` for optional repository selection, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
 The web composer uses chat whenever available. On older servers without chat, the composer warns that repository settings may allow automatic publication. An unsent chat prompt stays blocked if chat support disappears. Existing task integrations retain their API behavior.
 

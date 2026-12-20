@@ -23,6 +23,7 @@
     "demo:decision": "pnpm --filter @af/web build && tsx apps/worker/test/decision-demo.ts",
     "dev:stop": "node scripts/dev.mjs stop",
     "sandbox:build": "node scripts/dev.mjs build-image",
+    "environments:build": "node scripts/build-profiles.mjs",
     "db:migrate": "pnpm --filter @af/db run migrate",
     "dev:api": "pnpm --filter @af/api run dev",
     "dev:worker": "pnpm --filter @af/worker run dev",

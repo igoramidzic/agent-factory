@@ -43,6 +43,7 @@ import {
   type User,
   type UserMessage,
 } from "@af/core";
+import { checkWorkClaim } from "./workspaces";
 
 const gzipped = promisify(gzip);
 
@@ -220,7 +221,10 @@ export class RemoteStore implements ReportingRunnerStore {
 
   async claimWork(_worker: string, leaseMs: number, limits: BoxLimits) {
     const claim = (await this.call("claimWork", null, { leaseMs, limits })) as WorkClaim | null;
-    if (claim) this.current = claim.id;
+    if (claim) {
+      checkWorkClaim(claim, limits);
+      this.current = claim.id;
+    }
     return claim;
   }
   executionUpdate(taskId: string, _worker: string, lease: string, update: ExecutionUpdate) {

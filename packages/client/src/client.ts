@@ -58,6 +58,9 @@ import {
   API_PREFIX,
   ROUTES,
   catalogResponseSchema,
+  workspaceEnvironmentSchema,
+  type WorkspaceEnvironment,
+  type SaveEnvironmentRequest,
   chatProjectSchema,
   type ChatProject,
   type saveChatProjectSchema,
@@ -185,6 +188,9 @@ export interface AgentFactoryClient {
   suggestionThreads(query: SuggestionThreadsQuery): Promise<SuggestionThreads>;
   startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
   setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
+  environments(): Promise<WorkspaceEnvironment[]>;
+  saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
+  deleteEnvironment(id: string, version: number): Promise<void>;
   chatProjects(): Promise<{ projects: ChatProject[] }>;
   saveChatProject(request: z.infer<typeof saveChatProjectSchema>): Promise<ChatProject>;
   deleteChatProject(id: string): Promise<void>;
@@ -432,6 +438,14 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     startSuggestion: (body) => request("POST", ROUTES.startSuggestion, taskDetailSchema, { body }),
     setSuggestionDismissed: async (body) => {
       await request("PUT", ROUTES.suggestionDismissal, z.object({ ok: z.literal(true) }), { body });
+    },
+    environments: () => request("GET", ROUTES.environments, z.array(workspaceEnvironmentSchema)),
+    saveEnvironment: (body) =>
+      request("POST", ROUTES.environments, workspaceEnvironmentSchema, { body }),
+    deleteEnvironment: async (id, version) => {
+      await request("DELETE", ROUTES.environment(id), z.object({ ok: z.literal(true) }), {
+        query: { version },
+      });
     },
     chatProjects: () =>
       request("GET", ROUTES.chatProjects, z.object({ projects: z.array(chatProjectSchema) })),

@@ -15,6 +15,7 @@ import {
   type BoxLimits,
   type WorkClaim,
 } from "@af/core";
+import { checkWorkClaim } from "./workspaces";
 
 export { SHUTDOWN_REASON };
 export const LEASE_LOST_REASON = "lease_lost";
@@ -180,6 +181,7 @@ export class Worker {
               sawEmpty = true;
               break;
             }
+            if (execution) checkWorkClaim(task, execution.limits);
             this.launch(task.id, task.execution, task.publication);
           }
         } while (this.pumpAgain && !this.stopping);

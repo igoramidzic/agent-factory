@@ -144,6 +144,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
         tools: prefix + "*",
         citation: name + "//path:line",
         revision: source.revision,
+        ...(input.setupEnvironment && { setup: source.context }),
       }),
     );
     sources.push(source);
@@ -163,7 +164,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       for (const source of sources) source.checkReporting?.();
     },
     async checkAccess() {
-      if (!contexts.length) return;
+      if (!contexts.length && !input.setupEnvironment) return;
       input.signal.throwIfAborted();
       try {
         await Promise.all(repositories.map((r) => r.authorize()));
@@ -328,6 +329,7 @@ async function sourceTools(
   }
   let paths: Entry[] = [];
   const root =
+    !input.setupEnvironment &&
     !source &&
     (await activity(
       "read_instructions",
@@ -342,6 +344,53 @@ async function sourceTools(
       },
     ));
   const context = root ? [root.content] : [];
+  if (input.setupEnvironment) {
+    // Read bounded evidence for *every* selected repository before the first
+    // model call. Lockfiles can be enormous; list names and read manifests.
+    const preview = await activity(
+      "read_file",
+      "Inspect environment setup files",
+      async (ranges) => {
+        const { entries, truncated } = await tree("");
+        const candidates = entries
+          .filter(regular)
+          .filter((entry) =>
+            /^(?:package\.json|pyproject\.toml|requirements(?:-dev)?\.txt|setup\.py|Pipfile|global\.json|Directory\.Packages\.props|.+\.(?:[cf]sproj|vbproj)|go\.mod|Cargo\.toml|pom\.xml|build\.gradle(?:\.kts)?|\.agent-factory\.yml|\.nvmrc|\.node-version|\.python-version|README\.md)$/i.test(
+              entry.path,
+            ),
+          )
+          .sort((a, b) => Number(/^README/i.test(a.path)) - Number(/^README/i.test(b.path)));
+        // Keep lockfiles visible even when a large listing must be clipped.
+        const markers = entries.filter(
+          (e) =>
+            regular(e) &&
+            /^(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|packages\.lock\.json|.+\.(?:slnx?|lockb?))$/i.test(
+              e.path,
+            ),
+        );
+        const names = [...new Set([...markers, ...candidates, ...entries])]
+          .map((e) => e.path + (regular(e) ? "" : "/"))
+          .join("\n");
+        let text =
+          "Root entries\n" +
+          names.slice(0, 1800) +
+          (truncated || names.length > 1800 ? partial : "");
+        for (const entry of candidates.slice(0, 4)) {
+          try {
+            const rows = await lines(entry);
+            if (rows?.length)
+              text += "\n" + excerpt(ranges, entry.path, rows, 1, rows.length, 1800);
+          } catch {
+            signal.throwIfAborted();
+            text += "\n" + entry.path + " unavailable.";
+          }
+        }
+        return text;
+      },
+    );
+    if (!source) context.push("Primary repository " + input.setupEnvironment);
+    context.push(preview.content);
+  }
   if (input.attachment?.kind === "source") {
     const { path, startLine, endLine: last } = input.attachment;
     const selected = await activity("read_file", "Read attached lines", async (ranges) => {
@@ -388,7 +437,7 @@ async function sourceTools(
     targets.length,
     ...[...new Set([...mentioned.slice(0, 3), ...targets])].slice(0, 5),
   );
-  if (targets.length) {
+  if (!input.setupEnvironment && targets.length) {
     const preview = await activity(
       "read_file",
       "Inspect relevant source ranges",

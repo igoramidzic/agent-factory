@@ -132,10 +132,10 @@ it("heads a chat with one line: where it is, its name, then what it is doing", (
   expect(html).not.toMatch(/Model|High|<dl/);
 });
 
-it("lists a chat's repository, model and requester in its details", () => {
+it("lists a chat's repository and requester in its details, but not its model", () => {
   const mine = facts({ repoSlug: "team/ledger", model: "sonnet", effort: "high" });
-  expect(mine).toMatch(/Repository.*team\/ledger.*Model.*High/);
-  expect(mine).not.toMatch(/Asked by|Branch/);
+  expect(mine).toMatch(/Repository.*team\/ledger/);
+  expect(mine).not.toMatch(/Model|High|Asked by|Branch/);
   // Someone else's chat says whose it is.
   expect(facts({ mine: false, requester: { displayName: "Sam" } })).toMatch(/Asked by.*Sam/);
   expect(facts({ mine: false, requester: undefined })).toMatch(/Asked by.*someone else/);
@@ -179,4 +179,16 @@ it("puts the page's own actions before the result, and says when work is being s
   // What the page adds about the task is listed with its details, not in the line.
   expect(html).not.toContain("Started from Jira");
   expect(render({}, false, true)).toMatch(/role="status"[^>]*>.*Cancelling…/);
+});
+
+it("offers no chat details when there is nothing to list", () => {
+  const empty: Partial<TaskDto> = {
+    repoSlug: null,
+    tla: null,
+    repo: null,
+    model: "sonnet",
+    result: null,
+  };
+  expect(render(empty)).not.toContain('aria-label="Chat details"');
+  expect(render({ ...empty, mine: false })).toContain('aria-label="Chat details"');
 });

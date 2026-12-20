@@ -1,6 +1,7 @@
 import { githubProject } from "@af/scm-git";
 import {
   recoveredClarification,
+  managedWorkspaceRoute,
   clarificationPrompts,
   pipelineStateSchema,
   type EventDto,
@@ -116,6 +117,11 @@ export function toTaskDto(
     mine: task.requesterId === viewerId,
     title: task.title,
     workflow: task.options.workflow,
+    ...(task.requesterId === viewerId &&
+      task.options.workflow === "conversation" && {
+        workspaceRoute: task.workspaceRoute ?? managedWorkspaceRoute,
+      }),
+    ...(task.requesterId === viewerId && task.environment && { environment: task.environment }),
     ...(task.requesterId === viewerId && task.projectId && { projectId: task.projectId }),
     ...(task.archivedAt && { archivedAt: task.archivedAt.toISOString() }),
     reviewOnly: task.options.reviewOnly,

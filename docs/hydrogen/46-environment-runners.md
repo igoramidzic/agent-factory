@@ -1,0 +1,7 @@
+# 46 · Can company jobs preserve the saved environment contract?
+
+Follow the [snapshot and comparison guide](update-the-code.md) first. The upstream snapshot must include migrations through [0033](../../packages/db/migrations/0033_workspace_route.sql), the matching [runner contract](../../packages/core/src/runner-contract.ts) and [Cloud Run provider](../../apps/worker/src/cloud-sandbox.ts).
+
+After the update, compare versioned company job templates, launch overrides and runner RPC filters with [saved environments](../saved-environments.md). Could a job intended for private environment execution lose its isolated template or pinned environment settings because of a company override? Check in particular whether an offline template could be routed to a worker that ignores the dependency policy. Look for a forced process provider, missing launcher or image bindings, worker credentials passed to command containers, or a filter dropping `limits.environments` or the task's environment snapshot.
+
+Preserve intentionally disabled deployments, process jobs restricted to background work, personal GitLab access and stricter storage controls. Optional caching may stay off. Report the smallest company-only compatibility change supported by source, or why none is needed. If the definitions are unavailable, identify the missing source. Follow the [report format](README.md#report) and stop after the read-only finding.

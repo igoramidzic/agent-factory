@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import {
+  managedWorkspaceRoute,
+  privateIsolation,
   executeCommand,
   publishDraft,
   type PublicationClaim,
@@ -15,7 +17,9 @@ import {
 import { openGitRepository, openGitHubRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
 import { createScmRegistry, pipelineConfig } from "./providers";
+import { environmentImage } from "./environment-image";
 import { createPnpmMirror } from "./pnpm-mirror";
+import { workspaceWorker, type WorkspaceExecutor } from "./workspaces";
 
 export function executionWorker(
   env: Env,
@@ -27,22 +31,44 @@ export function executionWorker(
   ) => Promise<string | null>,
   models?: ModelRegistry,
 ) {
+  function open(
+    repo: ExecutionClaim["repo"],
+    revision: ExecutionClaim["revision"],
+    signal: AbortSignal,
+    token?: string,
+  ) {
+    if (revision.provider === "gitlab" && !token) throw Error("Missing credential");
+    return revision.provider === "gitlab"
+      ? openGitLabRepository(
+          { url: env.AF_SCM_GITLAB_URL, token: token! },
+          repo.slug,
+          revision.sha,
+          signal,
+        )
+      : revision.provider === "github"
+        ? openGitHubRepository(repo.slug, revision.sha, signal)
+        : openGitRepository(
+            resolveRemoteUrl(repo.slug, {
+              baseDir: projectRoot(),
+              urlTemplate: env.AF_SCM_GIT_URL_TEMPLATE,
+            }),
+            revision.sha,
+            signal,
+          );
+  }
   const mirror = env.AF_PNPM_MIRROR_POLICY
     ? createPnpmMirror(env.AF_PNPM_MIRROR_POLICY)
     : undefined;
+  // A saved environment can opt out of the operator's mirror, never widen it.
+  // Omit the reader itself so offline runs also skip policy reads and rechecks.
+  const mirrorFor = (claim: ExecutionClaim | PublicationClaim) =>
+    claim.environment?.dependencyAccess === "offline" ? undefined : mirror;
   const cache = new PreparedWorkspaces(
     Math.min(env.AF_RUNNER_MAX_WARM, env.AF_RUNNER_MAX),
     env.AF_RUNNER_IDLE_SECONDS * 1000,
   );
-  return {
-    limits: {
-      drafts: env.AF_CONVERSATION_EDITS,
-      publicationRecovery: Boolean(env.AF_CONVERSATION_EDITS && models),
-      publication: Boolean(env.AF_CONVERSATION_PUBLICATION && env.AF_CONVERSATION_EDITS && models),
-      max: env.AF_RUNNER_MAX,
-      perUser: env.AF_USER_MAX_ACTIVE_TASKS,
-    },
-    close: () => cache.close(),
+  const managed: WorkspaceExecutor = {
+    route: managedWorkspaceRoute,
     async publish(claim: PublicationClaim, stop: AbortSignal) {
       const { action, lease } = claim;
       if (
@@ -50,16 +76,26 @@ export function executionWorker(
         !store.publicationUpdate ||
         !env.AF_CONVERSATION_EDITS ||
         (!env.AF_CONVERSATION_PUBLICATION && action.phase !== "reconciling") ||
-        sandboxes.id !== "docker"
+        !privateIsolation(sandboxes)
       )
         throw Error("Publication unavailable");
       let credential: string | undefined;
       await publishDraft(
         {
           models,
-          mirror,
+          mirror: mirrorFor(claim),
           sandboxes,
           config: pipelineConfig(env),
+          resolveImage: (signal) =>
+            environmentImage(env, claim.environment?.profile, async () => {
+              const token =
+                action.base.provider === "gitlab" && env.AF_GITLAB_SIGNIN && env.AF_GITLAB_ENABLED
+                  ? await personal({ taskId: action.taskId, lease, requesterId: action.actor })
+                  : undefined;
+              const snapshot = await open(claim.repo, action.base, signal, token ?? undefined);
+              if (snapshot.revision.sha !== action.base.sha) throw Error("Access changed");
+              return snapshot;
+            }),
           update: (change) => store.publicationUpdate!(action.taskId, workerId, lease, change),
           async authorize() {
             let token;
@@ -93,6 +129,7 @@ export function executionWorker(
         if (state !== "ok") cancel.abort(state);
         signal.throwIfAborted();
       }
+      let selected: string | undefined;
       let checked = 0;
       let scope: string | undefined;
       async function authorize() {
@@ -107,24 +144,10 @@ export function executionWorker(
           { ...env, AF_SCM_GIT_MODE: "read-only", AF_SCM_GITLAB_MODE: "read-only" },
           token ? { gitlabToken: token } : {},
         ).get(revision.provider);
-        const snapshot =
-          revision.provider === "gitlab"
-            ? await openGitLabRepository(
-                { url: env.AF_SCM_GITLAB_URL, token: token! },
-                repo.slug,
-                revision.sha,
-                signal,
-              )
-            : revision.provider === "github"
-              ? await openGitHubRepository(repo.slug, revision.sha, signal)
-              : await openGitRepository(
-                  resolveRemoteUrl(repo.slug, {
-                    baseDir: projectRoot(),
-                    urlTemplate: env.AF_SCM_GIT_URL_TEMPLATE,
-                  }),
-                  revision.sha,
-                  signal,
-                );
+        const snapshot = await open(repo, revision, signal, token ?? undefined);
+        selected ??=
+          repo.sandboxImage ??
+          (await environmentImage(env, claim.environment?.profile, async () => snapshot));
         const current = createHash("sha256")
           .update(token ?? revision.provider)
           .digest("hex");
@@ -132,7 +155,7 @@ export function executionWorker(
           throw new Error("Access changed");
         checked = Date.now();
         scope = current;
-        return { scm, scope: current };
+        return { scm, scope: current, image: selected };
       }
       let checking = false;
       let beating = false;
@@ -164,7 +187,7 @@ export function executionWorker(
         const result = await executeCommand(
           {
             cache,
-            mirror,
+            mirror: mirrorFor(claim),
             sandboxes,
             image: env.AF_SANDBOX_IMAGE,
             deadline,
@@ -192,5 +215,21 @@ export function executionWorker(
         cancel.abort();
       }
     },
+  };
+  const { workspaceRoutes, ...work } = workspaceWorker(
+    privateIsolation(sandboxes) ? [managed] : [],
+  );
+  return {
+    ...work,
+    limits: {
+      workspaceRoutes,
+      environments: true,
+      drafts: env.AF_CONVERSATION_EDITS,
+      publicationRecovery: Boolean(env.AF_CONVERSATION_EDITS && models),
+      publication: Boolean(env.AF_CONVERSATION_PUBLICATION && env.AF_CONVERSATION_EDITS && models),
+      max: env.AF_RUNNER_MAX,
+      perUser: env.AF_USER_MAX_ACTIVE_TASKS,
+    },
+    close: () => cache.close(),
   };
 }

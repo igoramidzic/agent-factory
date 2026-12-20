@@ -1,5 +1,7 @@
 # One container on one port: Cloud Run and the like
 
+For a separate Cloud Run Job with isolated command templates and optional cross-job reuse, see [saved environments](saved-environments.md). That configuration requires the Cloud Run sandbox preview and a compatible job definition.
+
 Some platforms run one container per service, route one port to it, and give it no way to start another container. The root `Dockerfile` is the factory in that shape:
 
 - the **API** listens on `PORT` (8080) and also serves the **web app** (`AF_WEB_DIR`);
@@ -8,7 +10,7 @@ Some platforms run one container per service, route one port to it, and give it 
 - the **agent** runs [embedded Pi](pi-sdk.md) in the worker;
 - state is in **PostgreSQL**, outside the container, as always.
 
-**Leave `AF_CONVERSATION_EXECUTION=false`, `AF_CONVERSATION_EDITS=false` and `AF_CONVERSATION_PUBLICATION=false` in this process-based configuration.** The process sandbox shares the worker identity. An execution-enabled worker requires a separate Docker or Podman boundary. Private repository questions can still use `AF_CONVERSATIONS_ENABLED`. For GitLab, keep GitHub disabled. Apply migrations through [0029](../packages/db/migrations/0029_archived_chats.sql), upgrade all queue readers, and keep private execution off until a compatible isolated runner, trusted offline image, authenticated runner calls and GitLab read access are available. Never mount a host runtime socket or job credentials into a command box. The [runner contract](runners.md#private-command-execution) has local and simulated remote coverage. Live Cloud Run and company overrides remain unverified.
+**Leave `AF_CONVERSATION_EXECUTION=false`, `AF_CONVERSATION_EDITS=false` and `AF_CONVERSATION_PUBLICATION=false` in this process-based configuration.** The process sandbox shares the worker identity. An execution-enabled worker requires an isolated command boundary such as Docker, Podman or a configured Cloud Run sandbox template. Private repository questions can still use `AF_CONVERSATIONS_ENABLED`. For GitLab, keep GitHub disabled. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql), upgrade all queue readers, and keep private execution off until a compatible isolated runner, trusted offline image, authenticated runner calls and GitLab read access are available. Never mount a host runtime socket or job credentials into a command box. The [runner contract](runners.md#private-command-execution) has local and simulated remote coverage. Live Cloud Run and company overrides remain unverified.
 
 Before any private publication pilot, follow the [runner rollout](runners.md#publishing-private-drafts). The API, dispatcher, job image and any company queue readers must agree on publication routing and lease checks. The GitLab path requires the standard HTTPS transport, a writable account and the enabled connector. Keep GitHub disabled. Existing process-based jobs cannot provide this isolation.
 
@@ -16,7 +18,7 @@ Private drafts require a separate isolated worker with a trusted offline Node 24
 
 ## Read-only GitLab reviews
 
-[Reviews](workspace-api.md#private-gitlab-reviews) is off by default. Apply migrations through [0029](../packages/db/migrations/0029_archived_chats.sql) before starting this version, including with Reviews off. The conversation service looks up the protected turn when claiming work and writing answers. Upgrade all API replicas and queue readers with the flag off before enabling any replica. An older service cannot distinguish a review from a normal coding turn. Preserve the existing runner protocol and GitHub-disabled cloud profile.
+[Reviews](workspace-api.md#private-gitlab-reviews) is off by default. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) before starting this version, including with Reviews off. The conversation service looks up the protected turn when claiming work and writing answers. Upgrade all API replicas and queue readers with the flag off before enabling any replica. An older service cannot distinguish a review from a normal coding turn. Preserve the existing runner protocol and GitHub-disabled cloud profile.
 
 Set `AF_GITLAB_ENABLED=true`, `AF_GITLAB_SIGNIN=true`, `AF_AUTH_PROVIDER=token` and `AF_CONVERSATIONS_ENABLED=true`. Configure the canonical HTTPS instance including any installation path in `AF_SCM_GITLAB_URL`. Only then enable `AF_GITLAB_REVIEWS=true` on the API. Read-only SCM mode works. A shared service token or OIDC login alone cannot establish personal access. The API needs personal read access to the account, projects, merge requests, diff versions and discussions. Approvals may be unavailable. Readers can inspect projects outside the selected catalog. Check any stricter project policy before rollout. Review prompts send bounded excerpts to the configured author model. Keep execution, editing and publication off on process deployments.
 

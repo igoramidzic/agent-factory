@@ -440,7 +440,8 @@ it("searches the local GitHub account, saves the provider and submits the exact 
   );
   expect(githubStatus).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await screen.findByText("GitHub · @me");
+  await screen.findByRole("option", { name: /^fresh/ });
+  expect(screen.queryByText(/@me/)).toBeNull();
   expect(gitlabStatus).not.toHaveBeenCalled();
   expect(screen.getAllByRole("option", { name: /listed/ })).toHaveLength(1);
   expect(screen.getByRole("option", { name: /Archived/ }).getAttribute("aria-disabled")).toBe(

@@ -62,6 +62,21 @@ AF_TEST_TIMINGS=1 pnpm test apps/worker/test/execution.test.ts apps/worker/test/
 
 The failing lifecycle script detects an unexpected install in the command copy. The fixture also verifies a real assertion failure, successful fix, reuse, replacement, lockfile invalidation, publication verification and independent setup failures. The [approved mirror](runners.md#optional-approved-pnpm-downloads) trial uses the bundle with simulated DNS and HTTPS responses. It verifies warm revocation and rejects confirmation after policy changes. No dependency downloads occur inside the boxes.
 
+### Saved environment images
+
+Build the [profile images](saved-environments.md) once. With the disposable test database and runtime settings above, run the offline project checks and cache tests.
+
+```sh
+pnpm environments:build
+export AF_TEST_SANDBOX_RUNTIME=podman AF_TEST_ENVIRONMENT_IMAGES=1
+export AF_TEST_NODE_IMAGE=localhost/af-environment-node:v1
+export AF_TEST_PYTHON_IMAGE=localhost/af-environment-python:v1
+export AF_TEST_DOTNET_IMAGE=localhost/af-environment-dotnet:v1
+pnpm test apps/worker/test/profile-images.test.ts apps/worker/test/environment.test.ts packages/sandbox-docker/test/integration.test.ts
+```
+
+The local tests cover real container execution. The Cloud Run CLI, object storage and GitLab publication tests use simulated services. See the [acceptance checks](saved-environments.md#acceptance-and-rollback) for a separate staging rollout.
+
 ## Decide what to test
 
 Start with the smallest real boundary that would expose a broken change. For a fix, run the regression against the original behavior and check that it fails for the expected reason. Keep the test when the fix lands.

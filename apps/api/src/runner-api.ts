@@ -17,6 +17,8 @@ import {
   RUNNER_GZIP_BYTES,
   RUNNER_PROTOCOL,
   RUNNER_TOKEN_HEADER,
+  managedWorkspaceRoute,
+  supportsWorkspaceRoute,
   StoreError,
   runnerRequestSchema,
   type InputKind,
@@ -129,6 +131,10 @@ export function createRunnerCalls(
         throw new HttpError(403, "forbidden", "Execution disabled.");
       const claim = await store.claimWork(workerId, as(call).leaseMs, {
         ...options.executionLimits,
+        workspaceRoutes: (as(call).limits.workspaceRoutes ?? [managedWorkspaceRoute]).filter(
+          (route) => supportsWorkspaceRoute(options.executionLimits?.workspaceRoutes, route),
+        ),
+        environments: as(call).limits.environments === true,
         publicationRecovery:
           options.executionLimits.drafts === true && as(call).limits.publicationRecovery === true,
         publication:

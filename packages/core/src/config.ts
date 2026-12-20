@@ -138,6 +138,7 @@ export const PROFILES = {
     AF_SANDBOX_PROVIDER: "docker",
     AF_SANDBOX_RUNTIME: "podman",
     AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
+    AF_PREPARED_CACHE_MAX: "4",
   },
 } as const satisfies Record<string, Record<string, string>>;
 export type Profile = keyof typeof PROFILES;
@@ -336,6 +337,17 @@ export const envSchema = z.object({
   /** The container CLI: `docker` or `podman`. */
   AF_SANDBOX_RUNTIME: z.string().default("docker"),
   AF_SANDBOX_IMAGE: z.string().default("node:24-bookworm"),
+  // Only operators supply images. A saved environment selects a toolchain, never a URL.
+  AF_ENVIRONMENT_NODE_IMAGE: z.string().min(1).optional(),
+  AF_ENVIRONMENT_PYTHON_IMAGE: z.string().min(1).optional(),
+  AF_ENVIRONMENT_DOTNET_IMAGE: z.string().min(1).optional(),
+  AF_ENVIRONMENT_UNIVERSAL_IMAGE: z.string().min(1).optional(),
+  AF_PREPARED_CACHE_HOURS: z.coerce.number().int().min(0).max(48).default(48),
+  AF_PREPARED_CACHE_MAX: z.coerce.number().int().min(0).max(128).default(0),
+  AF_PREPARED_CACHE_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)
+    .optional(),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_PNPM_MIRROR_POLICY: z.string().optional(),
   AF_SANDBOX_MEMORY: z.string().default("3g"),

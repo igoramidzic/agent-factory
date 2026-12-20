@@ -1,5 +1,6 @@
 import type { PublicationClaim, PublicationUpdate } from "./publication";
 import type { DraftContent, Edits } from "../pipeline/drafts";
+import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
 import { z } from "zod";
 import {
   executionOutputSchema,
@@ -53,6 +54,8 @@ export interface ExecutionClaim extends ExecutionRequest {
   taskId: string;
   requesterId: string;
   repo: Repo;
+  environment?: WorkspaceEnvironment;
+  workspaceRoute?: WorkspaceRoute;
   lease: string;
 }
 export const executionUpdateSchema = z.discriminatedUnion("phase", [
@@ -73,6 +76,9 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
 ]);
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
 export interface BoxLimits {
+  /** Omission is the legacy managed runner. An explicit empty list declines private work. */
+  workspaceRoutes?: WorkspaceRoute[];
+  environments?: boolean;
   drafts?: boolean;
   publication?: boolean;
   publicationRecovery?: boolean;

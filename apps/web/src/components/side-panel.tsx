@@ -1,4 +1,5 @@
 import {
+  BoxesIcon,
   FileDiffIcon,
   FileTextIcon,
   Maximize2Icon,
@@ -39,6 +40,7 @@ export function SidePanel({
   tab,
   sideChatAvailable,
   sourceLabel,
+  environment = false,
   onTab,
   full,
   onFull,
@@ -49,6 +51,7 @@ export function SidePanel({
   tab: PanelTab | null;
   sideChatAvailable?: boolean;
   sourceLabel?: string;
+  environment?: boolean;
   onTab: (tab: PanelTab | null) => void;
   full: boolean;
   onFull: (full: boolean) => void;
@@ -72,9 +75,27 @@ export function SidePanel({
     return () => document.removeEventListener("keydown", listen);
   }, []);
   const tools = PANEL_TOOLS.filter((tool) => tool.id !== "side-chat" || sideChatAvailable);
-  const open = sourceLabel
+  const picked: { id: string; label: string; icon: LucideIcon }[] = sourceLabel
     ? [{ id: "source", label: sourceLabel, icon: FileTextIcon }]
-    : tools.filter((tool) => tool.id === tab);
+    : environment
+      ? [{ id: "environment", label: "Environment", icon: BoxesIcon }]
+      : tools.filter((tool) => tool.id === tab);
+  // With nothing picked, the panel is a new tab of its own: closing it puts the panel away.
+  const tabs = picked.length
+    ? picked.map((open) => ({
+        ...open,
+        closeLabel: `Close ${open.label} tab`,
+        close: environment && !sourceLabel ? onClose : () => onTab(null),
+      }))
+    : [
+        {
+          id: "new",
+          label: "New tab",
+          icon: PlusIcon,
+          closeLabel: "Close new tab",
+          close: onClose,
+        },
+      ];
   return (
     <section
       ref={panel}
@@ -84,7 +105,7 @@ export function SidePanel({
       {/* As tall as the bar over the chat, so their lines meet. */}
       <header className="box-content flex min-h-12 shrink-0 items-center gap-1 border-b border-input px-2">
         <div role="tablist" aria-label="Open tools" className="flex min-w-0 items-center gap-1">
-          {open.map(({ id, label, icon: Icon }) => (
+          {tabs.map(({ id, label, icon: Icon, closeLabel, close }) => (
             <div key={id} className="group flex h-8 min-w-0 items-center bg-muted pr-1">
               <button
                 type="button"
@@ -101,41 +122,43 @@ export function SidePanel({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={"Close " + label + " tab"}
+                aria-label={closeLabel}
                 title="Close tab"
                 className="text-muted-foreground"
-                onClick={() => onTab(null)}
+                onClick={close}
               >
                 <XIcon />
               </Button>
             </div>
           ))}
         </div>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="New tab"
-              title="New tab"
-              className="shrink-0 text-muted-foreground"
-            >
-              <PlusIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64">
-            {tools.map(({ id, label, hint, icon: Icon }) => (
-              <DropdownMenuItem key={id} onSelect={() => onTab(id)}>
-                <Icon />
-                <span className="grid">
-                  {label}
-                  <span className="text-muted-foreground">{hint}</span>
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {!environment && picked.length > 0 && (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="New tab"
+                title="New tab"
+                className="shrink-0 text-muted-foreground"
+              >
+                <PlusIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-64">
+              {tools.map(({ id, label, hint, icon: Icon }) => (
+                <DropdownMenuItem key={id} onSelect={() => onTab(id)}>
+                  <Icon />
+                  <span className="grid">
+                    {label}
+                    <span className="text-muted-foreground">{hint}</span>
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
           <Button
             type="button"
@@ -161,7 +184,7 @@ export function SidePanel({
         </div>
       </header>
       <div className="min-h-0 flex-1">
-        {tab || sourceLabel ? (
+        {tab || sourceLabel || environment ? (
           children
         ) : (
           <div className="flex h-full items-center justify-center overflow-y-auto p-6">

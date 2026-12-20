@@ -6,8 +6,12 @@ Use the existing client from `@af/client/browser`. Check `(await client.catalog(
 type CreateConversationRequest = {
   requestId: string; // UUID, reuse only for retries of this request
   repo?: string; // required unless catalog.chatWorkspace is true
-  contextRepos?: { tla: string; repo: string }[]; // up to four read-only sources
+  contextRepos?: { tla: string; repo: string }[]; // up to four read-only sources in this chat
+  editRepos?: { tla: string; repo: string }[]; // extra targets, each with its own linked chat
   projectId?: string; // requester-owned folder
+  environment?: { id: string; version: number }; // requester-owned launch template
+  setupEnvironment?: true; // read-only advice for a new selection
+  prepareEnvironment?: true; // fixed first-turn toolchain check
   tla?: string;
   baseBranch?: string; // branch or full commit SHA, defaults to the repository default
   prompt: string;
@@ -58,15 +62,103 @@ When `catalog.chatWorkspace` is true, omit `repo`, `tla`, `baseBranch` and `cont
 | `deleteChatProject(id)`                              | DELETE `/chat-projects/:id`           | Unfile the chats and delete their folder.                                                                   |
 | `setChatRepositories(id, { version, repositories })` | PUT `/conversations/:id/repositories` | Save one to five distinct catalog selections as ordered `{ tla, repo }` pairs. Returns updated task detail. |
 
-Choose the project at creation. It cannot be reassigned. The browser only offers repository selection before sending the first message. API clients can update repositories between turns.
+An optional `projectId` remains fixed at creation. Project data and API operations remain available for compatibility. The web app honors existing project links and groups history by the environment's stable ID. It only offers repository selection before sending the first message. API clients can update repositories between turns.
 
 Use `detail.chat.repositories` for the ordered selection with slugs. Send the latest `detail.chat.scopeVersion` as `version` when changing repositories and as `scopeVersion` on messages. Version zero is implicit for unchanged chats. A stale update returns 409. Reload and confirm the selection before sending a new request. Reuse the original version and request ID to retry a submitted turn.
 
 Attaching the first repository requires an idle conversation and pins its commit. Additional sources retain their selected commits until removed. Only the first repository can receive changes, including fixes initiated in Reviews. A scope change clears the current plan approval target (`detail.chat.planId`). Older clients and servers without the capability use the single-repository flow.
 
+### Workspace routing
+
+Read `catalog.workspaceRoutes` for supported placements. A conversation request may specify `"workspaceRoute": {"target": "managed", "strategy": "isolated"}`. Omit the field for older servers and for the same default on this release. Unknown targets, strategies and extra route fields are rejected. Sending a chat route to the legacy task endpoint is invalid. An implicit and explicit default with the same request ID refer to the same chat.
+
+The owner's conversation detail includes the resolved route. Use the chat ID as the workspace ID. A linked chat gets its own workspace and draft. The server resolves permissions on each operation. Continue to check `executionAvailable`, `editingAvailable` and `publicationAvailable` separately. A route alone grants none of these capabilities. See [workspace identity and routing](saved-environments.md#workspace-identity-and-routing).
+
+### Saved environments
+
+Check `catalog.workspaceEnvironments === true` before showing [saved environments](saved-environments.md). Each requester can save a project type and one to five distinct catalog repositories, ordered with the default working repository first. A chat folder (`projectId`) is independent.
+
+| Client method                                                                                       | Route under `/v1`                    | Result                                                                                                  |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `environments()`                                                                                    | GET `/environments`                  | The requester's `WorkspaceEnvironment[]`, sorted by name.                                               |
+| `saveEnvironment({ name, profile, repositories, dependencyAccess?, instructions?, id?, version? })` | POST `/environments`                 | The saved environment and its new version. Omit both ID and version to create. Include both to replace. |
+| `deleteEnvironment(id, version)`                                                                    | DELETE `/environments/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. Existing chats keep their settings.       |
+
+Names are trimmed, unique per requester ignoring case, and limited to 80 characters. Valid profiles are `auto`, `node`, `dotnet`, `python` and `universal`. The service validates access to each repository on save and again at launch. Use catalog names and TLA keys. The contract rejects custom images, clone URLs in place of unknown catalog entries, credentials and setup scripts.
+
+The web UI defaults new environments to `dependencyAccess: "offline"`, which skips the dependency mirror. Choose `"approved"` to let a worker use its operator-configured pnpm mirror if available. Omitting the field on creation retains approved behavior for older clients. On update, omission preserves the current policy. Send an explicit value to change it. Neither setting grants general internet access. Clients cannot supply hostnames or mirror URLs.
+
+To review the repositories before saving, start a private, read-only setup chat with the exact prompt below. Omit `environment`, `prepareEnvironment`, `baseBranch`, `editRepos` and `turn`. The model can inspect the selected revisions and answer follow-up questions. Setup cannot change repositories, execute commands, create drafts or save a template. Review any proposed instructions before saving them as agent guidance (1–2,000 trimmed characters).
+
+```ts
+const setup = await client.createConversation({
+  requestId: crypto.randomUUID(),
+  setupEnvironment: true,
+  prompt: "Set up this environment",
+  tla: "WEB",
+  repo: "checkout",
+  contextRepos: [{ tla: "API", repo: "payments" }],
+});
+const pins = setup.chat?.repositories; // Each item includes tla, repo, slug and the pinned sha.
+```
+
+Both setup chats and saved-environment chats show the requester each actual pinned commit in `detail.chat.repositories[].sha`. The working repository comes first. A template stores catalog names. Launching a new chat resolves fresh pins, so compare them to the setup chat when the exact commit matters.
+
+```ts
+const environment = await client.saveEnvironment({
+  name: "Checkout",
+  profile: "node",
+  dependencyAccess: "offline",
+  instructions: "Use the local checkout fixtures for tests.",
+  repositories: [
+    { tla: "WEB", repo: "checkout" },
+    { tla: "API", repo: "payments" },
+  ],
+});
+const [working, ...contextRepos] = environment.repositories;
+const chat = await client.createConversation({
+  requestId: crypto.randomUUID(),
+  environment: { id: environment.id, version: environment.version },
+  ...working,
+  contextRepos,
+  prompt: "Compare the checkout request with the payment handler.",
+  turn: { intent: "ask" },
+});
+```
+
+Send exactly the saved set at launch. Choose any one as the working repository by passing its `tla` and `repo` at the top level. The other entries in `contextRepos` supply read-only source tools. Each repository is pinned independently. A new chat can target another member for a separate [draft and merge request](#publish-a-private-draft). The working repository's permissions still apply.
+
+The server saves a copy of the launch template in `detail.environment`. Use `detail.chat.repositories` for the actual working order and any later chat-specific changes. Template updates affect future launches. An inaccessible template returns 404. Inaccessible catalog entries return 403. A stale version, duplicate name, changed repository identity or unavailable checkout returns 409. Refresh the environment list and catalog, review the selection and save again if needed. Reuse the same request ID only to retry the original launch.
+
+For a toolchain check, require `catalog.executionAvailable === true`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. The first turn uses the isolated execution queue without a model call. Check the `execution` result for setup failures and the command exit code. The final `task.completed` event carries a summary even when preparation fails. Send normal follow-ups in that chat. A setup check never approves edits or publication.
+
+#### One prompt across several repositories
+
+With `catalog.editingAvailable` enabled, choose one to four additional working targets from `contextRepos` and send them in `editRepos`. Include the primary only at the top level. All selected targets must be writable. Omit `baseBranch` and attachments. Use `turn: { intent: "edit" }`, or use the preparation request above to check the selected toolchains without editing.
+
+```ts
+const primary = await client.createConversation({
+  requestId: crypto.randomUUID(),
+  environment: { id: environment.id, version: environment.version },
+  ...working,
+  contextRepos,
+  editRepos: contextRepos,
+  prompt: "Add a payment reference to the checkout form and the payment handler.",
+  turn: { intent: "edit" },
+});
+for (const thread of primary.environmentThreads ?? []) {
+  const detail = await client.getTask(thread.taskId);
+  console.log(thread.tla, thread.repo, detail.status);
+}
+```
+
+Creation queues all chats in a single transaction. If the whole group would exceed the requester's active chat limit, the API returns 429 and creates none. Retry with the original request ID and unchanged selection to retrieve the first chat. Each chat's detail includes requester-only `environmentThreads` in launch order with the primary first. Deleted chats disappear from these links.
+
+Every target receives the original prompt, its own editable working tree and the same pinned source revisions for the other repositories. Drafts are independent. A thread cannot see changes pending in its siblings. Check compatibility across drafts before confirming [publication](#publish-a-private-draft) separately in each chat. Later messages, cancellation and publication apply only to the selected chat.
+
 ### Turns
 
-Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: MessageTurn, scopeVersion?: number, queue?: boolean }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
+Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: MessageTurn, scopeVersion?: number, queue?: boolean }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. Single-repository chats without a pin clear these fields on a new turn. Environment launches pin every selected revision. Execution also pins the working repository. Start a new chat to select another revision. Use the events for historical revisions.
 
 ## Events
 

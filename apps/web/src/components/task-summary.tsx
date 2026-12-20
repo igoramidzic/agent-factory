@@ -1,8 +1,8 @@
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
 import {
   ArrowUpRightIcon,
+  BoxesIcon,
   CopyIcon,
-  CpuIcon,
   EllipsisIcon,
   FileTextIcon,
   FolderGit2Icon,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { toast } from "sonner";
+import { profileLabel } from "@/lib/environments";
 import { ContextMeter } from "@/components/context-meter";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
@@ -35,7 +36,6 @@ import { CommandProgress } from "./command-progress";
 import type { StageTiming, CommandItem } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
-import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
@@ -118,11 +118,32 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
   );
 }
 
+const hasBranch = (task: TaskDto) =>
+  task.result?.kind === "branch" || task.result?.kind === "pull_request";
+
+/** Whether a chat has anything to list in its details, with `extra` listed after its facts. */
+export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
+  return !!taskTarget(task) || hasBranch(task) || !task.mine || !!extra;
+}
+
 /** What there is to know about a chat beyond its name: where it works, on what, and for whom. */
 export function TaskFacts({ task }: { task: TaskDto }) {
   const target = taskTarget(task);
   return (
     <dl className="grid grid-cols-1 text-muted-foreground">
+      {task.environment && (
+        <Fact icon={BoxesIcon} label="Environment">
+          <span className="min-w-0 wrap-anywhere">
+            {task.environment.name} · v{task.environment.version}
+            <span className="block text-[0.6875rem]">
+              {profileLabel[task.environment.profile]} ·{" "}
+              {task.environment.repositories.length === 1
+                ? "1 repository"
+                : task.environment.repositories.length + " repositories"}
+            </span>
+          </span>
+        </Fact>
+      )}
       {target && (
         <Fact icon={FolderGit2Icon} label="Repository">
           <RepositoryLink label={target} url={taskRepoUrl(task)} />
@@ -132,16 +153,6 @@ export function TaskFacts({ task }: { task: TaskDto }) {
         <Fact icon={GitBranchIcon} label="Branch">
           <code className="min-w-0 wrap-anywhere select-all">{task.result.branch}</code>
           <CopyBranch value={task.result.branch} />
-        </Fact>
-      )}
-      {task.model && (
-        <Fact icon={CpuIcon} label="Model">
-          <span className="min-w-0 truncate">
-            {modelName(task.model)}
-            {task.effort && (
-              <span className="text-muted-foreground"> · {EFFORT_LABELS[task.effort]}</span>
-            )}
-          </span>
         </Fact>
       )}
       {!task.mine && (
@@ -228,6 +239,7 @@ export function TaskSummary({
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
       : undefined;
+  const hasDetails = hasTaskDetails(task, children);
   const detailsButton = (
     <Button
       variant="ghost"
@@ -375,14 +387,20 @@ export function TaskSummary({
             "-ml-2 shrink-0 transition-[width] duration-300 ease-panel motion-reduce:transition-none",
             // Each toggle is 1.75rem with a 0.25rem gap, held 0.5rem from the edge: leave
             // room for every one shown, and a little more, so the actions never touch them.
-            panel?.open ? "w-0" : panel ? "w-15" : "w-8",
+            panel?.open
+              ? "w-0"
+              : panel && hasDetails
+                ? "w-15"
+                : panel || hasDetails
+                  ? "w-8"
+                  : "w-4",
           )}
         />
         {/* Held to the corner of the room the chat shares with its panel, not to this bar: they
             stay where they are while the panel opens over them, with its own controls in the
             same places. */}
         <div inert={panel?.open} className="absolute right-2 flex items-center gap-1">
-          {rail?.docked || panel?.open ? (
+          {!hasDetails ? null : rail?.docked || panel?.open ? (
             detailsButton
           ) : (
             <Popover>

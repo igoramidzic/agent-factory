@@ -4,21 +4,17 @@ import {
   RepositoryError,
   type Env,
   type Repo,
-  type RepositoryAccess,
+  type WorkspaceRepositories,
   type RepositoryMetrics,
   type ProviderRequest,
   type RepositorySnapshot,
   type RepositoryTree,
-  type Task,
 } from "@af/core";
 import type { PgStore } from "@af/db";
 import { openGitHubRepository, openGitRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
 
-export type ConversationRepositories = (
-  task: Pick<Task, "requesterId" | "tlaId" | "repoId" | "state" | "options">,
-  signal: AbortSignal,
-) => RepositoryAccess;
+export type ConversationRepositories = WorkspaceRepositories;
 
 /** One bounded cache per service worker. No cached credentials, promises,
  * failed reads, branch heads or authorization decisions. */

@@ -9,6 +9,7 @@ import type {
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
+import { privateNetworkArgs, preparedCache, PREPARED, type PreparedPolicy } from "./prepared";
 import { defaultSpawn, run } from "./process";
 import type { RunResult, SpawnFn } from "./process";
 
@@ -44,6 +45,8 @@ export type DockerSandboxOptions = RuntimeOptions & {
    * Named volumes in `name:/path/in/container` form. Task code can read and write their contents.
    */
   volumes?: readonly string[];
+  /** Optional immutable, same-daemon, private environment preparations. */
+  preparedCache?: PreparedPolicy;
   /** Per-stream cap kept in memory; the tail is kept. */
   maxOutputBytes?: number;
 };
@@ -59,6 +62,7 @@ const NAME_PREFIX = "af-sbx-";
 const FACTORY_LABEL = "agent-factory";
 const factoryLabel = ({ factoryId = "1" }: RuntimeOptions) => `${FACTORY_LABEL}=${factoryId}`;
 const CREATED_LABEL = "agent-factory.created-at";
+const SEED_LABEL = "agent-factory.seed-v1";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // The command runs in its own session (setsid) so that, on timeout, the whole process group
@@ -127,9 +131,58 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     throw new SandboxRuntimeError(`${runtime} rm failed for ${name}: ${message}`);
   }
 
-  function makeSandbox(name: string, workdir: string, isolated: boolean): Sandbox {
+  const cache =
+    options.preparedCache &&
+    preparedCache(cli, options.factoryId ?? "1", options.preparedCache, runtime, defaultWorkdir);
+
+  // Keep the same absolute project path during setup and execution. Virtual
+  // environments, NuGet assets and other tools record it at install time.
+  // Remap only this factory's stopped seed workdir into /af-seed for copying.
+  async function seedVolume(id: string, signal?: AbortSignal): Promise<string> {
+    if (/^af-sbx-[a-f0-9]{16}$/.test(id)) {
+      const inspected = await cli(
+        [
+          "inspect",
+          "--format",
+          "{{.State.Running}}{{println}}{{json .Config.Labels}}{{println}}{{json .Mounts}}",
+          id,
+        ],
+        { timeoutMs: 15000, signal },
+      );
+      const [running, raw, mounts] = text(inspected.stdout).split("\n");
+      const labels = parseLabels(raw ?? "");
+      const factory = options.factoryId ?? "1";
+      if (
+        inspected.exitCode === 0 &&
+        running === "false" &&
+        (labels[SEED_LABEL] === factory || labels[PREPARED] === factory)
+      ) {
+        const volumes: unknown = JSON.parse(mounts ?? "null");
+        if (Array.isArray(volumes))
+          for (const entry of volumes) {
+            const { Name, Destination, Type } = asRecord(entry);
+            if (
+              Destination === defaultWorkdir &&
+              Type === "volume" &&
+              typeof Name === "string" &&
+              /^[a-f0-9]{64}$/.test(Name)
+            )
+              return Name;
+          }
+      }
+    }
+    throw new SandboxRuntimeError("Invalid workspace");
+  }
+
+  function makeSandbox(
+    name: string,
+    workdir: string,
+    isolated: boolean,
+    prepared?: { created: number } | { restored: string },
+  ): Sandbox {
     const resolvePath = (path: string): string => posix.resolve(workdir, path);
     let destroyed: Promise<void> | undefined;
+    let frozen = false;
 
     return {
       id: name,
@@ -137,7 +190,20 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       async freeze() {
         const stopped = await cli(["kill", name], { timeoutMs: 15000 });
         if (stopped.exitCode !== 0) throw new SandboxRuntimeError("Could not freeze workspace");
+        frozen = true;
       },
+      ...(prepared &&
+        cache?.enabled && {
+          async retainPrepared(key: string) {
+            if (destroyed) return false;
+            if ("restored" in prepared) return key === prepared.restored;
+            if (!frozen || !(await cache.save(name, key, prepared.created).catch(() => false)))
+              return false;
+            destroyed = removeContainer(name);
+            await destroyed;
+            return true;
+          },
+        }),
 
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
         const env = execOptions.env ?? {};
@@ -218,17 +284,20 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
   return {
     id: "docker",
 
+    ...(cache?.enabled && {
+      async restorePrepared(key: string, image: string, signal?: AbortSignal) {
+        const id = await cache.find(key, image, signal).catch(() => undefined);
+        return id ? makeSandbox(id, defaultWorkdir, true, { restored: key }) : undefined;
+      },
+    }),
+
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const name = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
       const isolated = spec.privateWorkspace;
-      const workdir = isolated === "prepare" ? "/af-seed" : defaultWorkdir;
+      const workdir = defaultWorkdir;
       const args = ["run", "-d", ...(isolated === "prepare" ? [] : ["--rm"]), "--name", name];
       if (isolated) {
-        if (runtime === "podman") args.push("--http-proxy=false");
-        // Docker can populate proxy variables from the CLI profile independently of the image.
-        for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY"]) {
-          args.push("--env", name + "=", "--env", name.toLowerCase() + "=");
-        }
+        args.push(...privateNetworkArgs(runtime));
         // Suppress tool bootstrapping in both preparation and command copies.
         args.push(
           "--env",
@@ -246,22 +315,31 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           "--entrypoint",
           "sleep",
         );
-        if (typeof isolated === "object") {
-          if (!/^af-sbx-[a-f0-9]{16}$/.test(isolated.seed))
-            throw new SandboxRuntimeError("Invalid workspace");
-          args.push("--volumes-from", isolated.seed + ":ro");
+        if (isolated === "prepare")
+          args.push("--label", SEED_LABEL + "=" + (options.factoryId ?? "1"));
+        else {
+          const volume = await seedVolume(isolated.seed, spec.signal);
+          args.push("--volume", volume + ":/af-seed:ro,nocopy");
         }
       }
       for (const [key, value] of Object.entries(spec.labels ?? {})) {
-        if (key === FACTORY_LABEL || key === CREATED_LABEL || key.includes("=") || key === "")
+        if (
+          key === FACTORY_LABEL ||
+          key === CREATED_LABEL ||
+          key === PREPARED ||
+          key === SEED_LABEL ||
+          key.includes("=") ||
+          key === ""
+        )
           continue;
         args.push("--label", `${key}=${value}`);
       }
+      const created = Date.now();
       args.push(
         "--label",
         factoryLabel(scope),
         "--label",
-        `${CREATED_LABEL}=${Date.now()}`,
+        `${CREATED_LABEL}=${created}`,
         "--init",
         "--network",
         isolated ? "none" : (options.network ?? "bridge"),
@@ -306,7 +384,12 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         throw new SandboxRuntimeError(`${runtime} run failed: ${describe(started)}`);
       }
 
-      const sandbox = makeSandbox(name, workdir, !!isolated);
+      const sandbox = makeSandbox(
+        name,
+        workdir,
+        !!isolated,
+        isolated === "prepare" ? { created } : undefined,
+      );
       // Writing a file is the test: the image's user has to be able to work there.
       const prepare = () =>
         cli(
@@ -381,8 +464,9 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       return true;
     },
 
-    cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
-      return cleanupOrphans({ ...scope, olderThanMs, abandoned });
+    async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
+      const orphans = await cleanupOrphans({ ...scope, olderThanMs, abandoned });
+      return orphans + (cache ? await cache.cleanup() : 0);
     },
   };
 }

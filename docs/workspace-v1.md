@@ -54,9 +54,9 @@ The default landing experience is the most recent accessible conversation or a n
 
 ### Start a chat without a repository
 
-**Implemented.** [New chat](workspace-chat.md#projects-and-repositories) works with an empty catalog. The browser accepts text and offers a working repository and up to four read-only sources before the first send. Only the working repository can receive edits, checks and publication. Personal folders organize chats independently of source access.
+**Implemented.** [New chat](workspace-chat.md#environments-and-repositories) works with an empty catalog. The browser accepts text and offers a working repository and up to four read-only sources before the first send. Only the working repository can receive edits, checks and publication. The sidebar groups history by saved environment, independently of source access.
 
-The [API integration test](../apps/api/test/chat-workspace.test.ts) exercises two messages with no repository calls or command box, attachment in the same chat, separate commit pins and citations for overlapping paths, access revocation, retry identity and stale selections. [Browser tests](../apps/web/test/chat-repositories.test.tsx) cover initial selection and the plain follow-up composer. [Project tests](../apps/web/test/chat-projects.test.tsx) cover folders and ownership in the sidebar. Apply [0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade all conversation workers before advertising `chatWorkspace`.
+The [API integration test](../apps/api/test/chat-workspace.test.ts) exercises two messages with no repository calls or command box, attachment in the same chat, separate commit pins and citations for overlapping paths, access revocation, retry identity and stale selections. [Browser tests](../apps/web/test/chat-repositories.test.tsx) cover initial selection and the plain follow-up composer. [History tests](../apps/web/test/environment-history.test.tsx) cover environment groups and access to existing chats. Apply [migration 0033](../packages/db/migrations/0033_workspace_route.sql) and upgrade all conversation workers before advertising `chatWorkspace`.
 
 ## Proposed infrastructure for interactive chat
 
@@ -432,7 +432,7 @@ One combined trial used the API, PostgreSQL, a previously published chat, real G
 
 ### 8. Roll out and verify
 
-**Deployment pending.** Run through [the compatible-reader upgrade](cloud-run.md#read-only-gitlab-reviews) with [migration 0028](../packages/db/migrations/0028_chat_projects.sql) and keep the [runner restrictions](runners.md#private-command-execution). The local profile was verified with GitLab disabled. The GitLab transport, model and mirror fixtures exercise the contracts without establishing production readiness. No target GitLab project or deployment was changed.
+**Deployment pending.** Run through [the compatible-reader upgrade](cloud-run.md#read-only-gitlab-reviews) with [migration 0033](../packages/db/migrations/0033_workspace_route.sql) and keep the [runner restrictions](runners.md#private-command-execution). The local profile was verified with GitLab disabled. The GitLab transport, model and mirror fixtures exercise the contracts without establishing production readiness. No target GitLab project or deployment was changed.
 
 1. Introduce additive migrations and compatible readers first. Test fresh install and upgrade with real legacy-shaped fixtures. Deploy the service and compatible runner image with workspace creation off. Drain or exclude old workers and retained runners before enabling it.
 2. Enable private read-only sessions for a pilot team. Expand to drafts and explicit publication, then MR reads, human discussion actions and CI traces. Use independent switches so disabling trace access does not disable chat.

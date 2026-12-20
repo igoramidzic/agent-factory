@@ -3,14 +3,21 @@
  * only its own follow-up. New runners take the oldest unreserved work.
  */
 
-import { errorMessage, type RunnerRegistry, type TaskStore } from "@af/core";
+import {
+  errorMessage,
+  managedWorkspaceRoute,
+  supportsWorkspaceRoute,
+  type RunnerRegistry,
+  type TaskStore,
+  type WorkspaceRoute,
+} from "@af/core";
 import type { WorkerLogger } from "./worker";
 
 /**
  * Starts one runner. Resolves once it is on its way, with the name it will report
  * itself under; null when the platform did not say.
  */
-export type RunnerLauncher = () => Promise<string | null>;
+export type RunnerLauncher = (route?: WorkspaceRoute) => Promise<string | null>;
 
 export interface DispatcherOptions {
   store: Pick<
@@ -116,7 +123,10 @@ export class Dispatcher {
 
   private async dispatch(): Promise<void> {
     const { store, log, maxRunners, startGraceMs } = this.options;
-    const { queued, running } = await store.queueSnapshot(200);
+    // This pool launches managed jobs only. Apply the same constraint to
+    // discovery and reservation, including after a lost or failed launch.
+    const routes = [managedWorkspaceRoute];
+    const { queued, running } = await store.queueSnapshot(200, routes);
     const waiting = new Set(queued.map((task) => task.id));
     for (const taskId of this.told.keys()) {
       if (!waiting.has(taskId)) this.told.delete(taskId);
@@ -129,6 +139,7 @@ export class Dispatcher {
       if (this.stopping) return;
       if (used >= maxRunners) break;
       if (task.granted || task.pending) continue;
+      if (!supportsWorkspaceRoute(routes, task.workspaceRoute)) continue;
       if (task.warm) {
         if (await store.grantWarmTask(task.id, maxRunners)) used++;
         continue;
@@ -138,12 +149,15 @@ export class Dispatcher {
         maxRunners,
         LAUNCH_TIMEOUT_MS + startGraceMs,
         this.options.perUser,
+        routes,
       );
       if (!token) continue;
       used++;
       let runner: string | null;
       try {
-        runner = await this.options.launch();
+        runner = await this.options.launch(
+          task.execution ? (task.workspaceRoute ?? managedWorkspaceRoute) : undefined,
+        );
       } catch (error) {
         const message = errorMessage(error);
         log.error({ taskId: task.id, error: message }, "could not start a runner");

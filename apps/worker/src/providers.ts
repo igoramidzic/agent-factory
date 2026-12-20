@@ -4,6 +4,7 @@
  * Model providers, for the worker, live in @af/models.
  */
 
+import { cloudSandboxProvider } from "./cloud-sandbox";
 import { join } from "node:path";
 import {
   parseEnvList,
@@ -145,9 +146,15 @@ export function createSandboxProvider(
       );
   }
   switch (env.AF_SANDBOX_PROVIDER) {
+    case "cloud-run":
+      return cloudSandboxProvider(env);
     case "docker":
       return createDockerSandboxProvider({
         runtime: env.AF_SANDBOX_RUNTIME,
+        preparedCache: {
+          ttlMs: env.AF_PREPARED_CACHE_HOURS * 3600000,
+          maxEntries: env.AF_PREPARED_CACHE_MAX,
+        },
         // Factories sharing a container runtime but not a database each sweep only
         // their own sandboxes: another factory's tasks have no lease here.
         ...(env.AF_DB_SCHEMA && { factoryId: env.AF_DB_SCHEMA }),
@@ -175,7 +182,7 @@ export function createSandboxProvider(
     }
     default:
       throw new Error(
-        `Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, process.`,
+        `Unknown sandbox provider "${env.AF_SANDBOX_PROVIDER}". Known: docker, process, cloud-run.`,
       );
   }
 }

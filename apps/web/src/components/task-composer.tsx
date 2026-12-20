@@ -11,7 +11,9 @@ import {
   RepositoryChoices,
   resolveRepositories,
 } from "@/components/chat-repositories";
-import { ProjectPicker } from "@/components/chat-projects";
+import { choiceName } from "@/lib/environments";
+import { EnvironmentManager, EnvironmentPicker } from "@/components/environments";
+import { useEnvironments } from "@/hooks/use-environments";
 import { Composer } from "@/components/composer-dock";
 import { useDraft } from "@/hooks/use-draft";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
@@ -102,6 +104,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const [targets, setTargets] = useState<string[]>([]);
   const [missingRepo, setMissingRepo] = useState(false);
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, repo, clear } = draft;
@@ -119,7 +122,15 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const general = workspace && !repo;
   const submission = prepareTask(draft, general);
   const projectId = workspace ? params.get("project") : null;
+  const environmentSupport = workspace && catalog.data?.workspaceEnvironments === true;
+  const envTrigger = useRef<HTMLButtonElement>(null);
+  const environments = useEnvironments(environmentSupport, draft.environment, repositories);
   const unavailable =
+    !!environments.problem ||
+    (targets.length > 0 &&
+      (!catalog.data?.editingAvailable ||
+        !catalog.data.chatModes ||
+        !catalog.data.executionAvailable)) ||
     (conversation && !catalog.data?.conversationsAvailable) ||
     (!workspace && repositories.length > 1);
   const modes = conversation && catalog.data?.chatModes;
@@ -149,7 +160,8 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       if (
         conversation !== !!current.conversationsAvailable ||
         !!modes !== !!current.chatModes ||
-        workspace !== !!current.chatWorkspace
+        workspace !== !!current.chatWorkspace ||
+        (draft.environment && !current.workspaceEnvironments)
       ) {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("Chat settings changed. Review your message before sending.");
@@ -159,6 +171,15 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         throw new Error("That model is no longer available. Check the model and try again.");
       }
       const [primary, ...contextRepos] = refs;
+      const editRepos = contextRepos.filter((_, index) =>
+        targets.includes(choiceName(repositories[index + 1]!)),
+      );
+      if (
+        editRepos.length !== targets.length ||
+        (targets.length &&
+          (!draft.environment || !current.editingAvailable || !current.executionAvailable))
+      )
+        throw Error("Review the selected edit targets before sending.");
       const input = { prompt, ...(model && { model }), ...(effort && { effort }) };
       if (!conversation) {
         if (!primary) throw new Error("Choose a repository before sending.");
@@ -168,7 +189,9 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
         ...input,
         ...primary,
         ...(contextRepos.length && { contextRepos }),
+        ...(editRepos.length && { editRepos }),
         ...(projectId && { projectId }),
+        ...(draft.environment && { environment: draft.environment }),
         ...(modes && {
           turn: {
             intent: primary && current.executionAvailable ? ("edit" as const) : ("ask" as const),
@@ -178,6 +201,9 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       const key = JSON.stringify(chat);
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
       return client.createConversation({ ...chat, requestId: retry.current.requestId });
+    },
+    onError: () => {
+      if (draft.environment) void environments.list.refetch();
     },
     onSuccess: async (task) => {
       clear(conversation ? task.id : undefined);
@@ -189,9 +215,10 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     },
   });
 
-  function selectRepositories(next: SelectedRepo[]) {
+  function selectRepositories(next: SelectedRepo[], environment?: typeof draft.environment) {
     setMissingRepo(false);
-    draft.setRepositories(next);
+    setTargets([]);
+    draft.setRepositories(next, environment);
     create.reset();
     if (!workspace) textarea.current?.focus();
   }
@@ -222,6 +249,17 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
                   : "Ask about committed code without running commands or changing files."}
         </p>
       )}
+      {/* The dock retains its last setup strip for the slide animation. Keep the
+          modal on this page so navigation always unmounts the dialog portal. */}
+      {environmentSupport && catalog.data && environments.open && !create.isPending && (
+        <EnvironmentManager
+          catalog={catalog.data}
+          manager={environments}
+          repositories={repositories}
+          choose={selectRepositories}
+          trigger={envTrigger}
+        />
+      )}
       <Composer
         name={conversation ? "Start a chat" : "Start a task"}
         label={conversation ? "Message" : "Describe a task"}
@@ -245,12 +283,29 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
               role="group"
               aria-label="Chat setup"
             >
-              <ProjectPicker disabled={create.isPending} />
-              <NewChatRepositories
-                selected={repositories}
-                disabled={create.isPending}
-                onChange={selectRepositories}
-              />
+              {environmentSupport && catalog.data && (
+                <EnvironmentPicker
+                  trigger={envTrigger}
+                  targets={targets}
+                  setTargets={(names) => {
+                    setTargets(names);
+                    create.reset();
+                  }}
+                  manager={environments}
+                  catalog={catalog.data}
+                  repositories={repositories}
+                  selection={draft.environment}
+                  choose={selectRepositories}
+                  disabled={create.isPending}
+                />
+              )}
+              {!draft.environment && (
+                <NewChatRepositories
+                  selected={repositories}
+                  disabled={create.isPending}
+                  onChange={selectRepositories}
+                />
+              )}
             </div>
           )
         }
@@ -291,13 +346,46 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
                 label={conversation ? "Send message" : "Start task"}
                 busy={create.isPending}
                 disabled={
-                  catalog.isPending || submission.kind !== "ready" || !catalog.data || unavailable
+                  create.isPending ||
+                  catalog.isPending ||
+                  submission.kind !== "ready" ||
+                  !catalog.data ||
+                  unavailable
                 }
               />
             </div>
           </>
         }
       />
+      {targets.length > 0 && (
+        <p role="status" className="text-xs text-muted-foreground wrap-anywhere">
+          Sends this prompt to {targets.length + 1} linked chats. Each uses its own model calls and
+          review. Edit targets include {[repo && choiceName(repo), ...targets].join(", ")}.
+        </p>
+      )}
+      {draft.environment && readOnly && !environments.problem && (
+        <p role="status" className="text-xs text-muted-foreground">
+          This repository is read-only. Choose another target to save edits.
+        </p>
+      )}
+      {catalog.data && environments.problem && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+        >
+          {environments.problem}
+          {!environmentSupport && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => selectRepositories([])}
+            >
+              Clear environment
+            </Button>
+          )}
+        </div>
+      )}
       {catalog.data && draft.model && draft.model !== model && !create.error && (
         <p role="status" className="text-xs text-muted-foreground">
           Your saved model is unavailable. The current default will be used.
