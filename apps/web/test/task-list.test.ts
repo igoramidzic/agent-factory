@@ -116,6 +116,15 @@ describe("live task cache", () => {
     expect(cache.getQueryData(mine)).toBeUndefined();
   });
 
+  it("drops an archived task from the list and takes it back once restored", () => {
+    const listed = { pages: [{ tasks: [row] }], pageParams: [""] };
+    const archived = { ...row, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };
+    const gone = patchPages(listed, { kind: "upsert", task: archived });
+    expect(gone.pages[0]?.tasks).toEqual([]);
+    const restored = patchPages(gone, { kind: "upsert", task: { ...row, updatedAt: "99" } });
+    expect(restored.pages[0]?.tasks.map((t) => t.id)).toEqual([row.id]);
+  });
+
   it("keeps activity, older follow-ups and cursors through new arrivals", () => {
     const tasks = Array.from({ length: PAGE_SIZE }, (_, i) => ({
       ...task(String(i), "completed"),

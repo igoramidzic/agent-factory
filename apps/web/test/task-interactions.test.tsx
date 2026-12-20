@@ -670,3 +670,33 @@ it("replays and streams one private reply and accepts a follow-up without queryi
   expect(listRunners).not.toHaveBeenCalled();
   expect(taskChanges).not.toHaveBeenCalled();
 });
+
+it("archives a stopped chat from its menu and copies its ID", async () => {
+  const user = userEvent.setup();
+  const task = taskDetail({ status: "completed" });
+  const setArchived = vi.fn().mockResolvedValue({ ...task, archivedAt: task.createdAt });
+  openTask(task, { setArchived });
+  await user.click(await screen.findByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Copy chat ID" }));
+  expect(await navigator.clipboard.readText()).toBe(task.id);
+
+  await user.click(screen.getByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+  await waitFor(() => expect(setArchived).toHaveBeenCalledWith(task.id, true));
+});
+
+it("offers to restore an archived chat and keeps a working one out of the archive", async () => {
+  const user = userEvent.setup();
+  const archived = taskDetail({ status: "completed", archivedAt: "2026-12-20T10:00:00.000Z" });
+  const setArchived = vi.fn().mockResolvedValue(taskDetail({ status: "completed" }));
+  const view = openTask(archived, { setArchived });
+  await user.click(await screen.findByRole("button", { name: "Chat options" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Unarchive" }));
+  await waitFor(() => expect(setArchived).toHaveBeenCalledWith(archived.id, false));
+  view.unmount();
+
+  openTask(running);
+  await user.click(await screen.findByRole("button", { name: "Chat options" }));
+  const item = await screen.findByRole("menuitem", { name: "Archive" });
+  expect(item.getAttribute("aria-disabled")).toBe("true");
+});

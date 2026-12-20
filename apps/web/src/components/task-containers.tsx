@@ -68,7 +68,7 @@ export function TaskContainers({
 function BoxesPopover({ count, children }: { count: number; children: ReactNode }) {
   return (
     <Popover>
-      <PopoverTrigger className="group flex h-7 cursor-pointer items-center gap-1.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-expanded:text-foreground">
+      <PopoverTrigger className="group flex h-8 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring aria-expanded:text-foreground">
         <BoxIcon aria-hidden="true" className="size-3.5 shrink-0" />
         {count === 1 ? "1 box" : `${count} boxes`}
         <ChevronDownIcon

@@ -544,7 +544,23 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         expect(await status(person.extendWorkspace(task.id, new Date().toISOString()))).toBe(403);
         expect(await status(person.releaseWorkspace(task.id, new Date().toISOString()))).toBe(403);
         expect(await status(person.deleteTask(task.id))).toBe(403);
+        expect(await status(person.setArchived(task.id, true))).toBe(403);
       }
+      // Work in progress stays in sight. Once stopped, its owner can put it away.
+      expect(await status(owner.setArchived(task.id, true))).toBe(409);
+      expect((await owner.cancel(task.id)).status).toBe("cancelled");
+      const listed = async (person: typeof owner, archived?: boolean) =>
+        (await person.listTasks({ scope: "everyone", archived })).tasks.map((entry) => entry.id);
+      expect((await owner.setArchived(task.id, true)).archivedAt).toEqual(expect.any(String));
+      expect(await listed(owner)).not.toContain(task.id);
+      expect(await listed(other)).not.toContain(task.id);
+      expect(await listed(owner, true)).toEqual([task.id]);
+      expect(await owner.getTask(task.id)).toMatchObject({ status: "cancelled" });
+      // Working on it again brings it back.
+      expect((await owner.sendMessage(task.id, { text: "one more thing" })).archivedAt).toBe(
+        undefined,
+      );
+      expect(await listed(owner)).toContain(task.id);
       expect((await owner.cancel(task.id)).status).toBe("cancelled");
 
       // Switched off, asking for everyone's still gives one's own.

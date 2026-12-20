@@ -10,9 +10,9 @@ import {
 import { useSideBySide, type PanelState } from "@/hooks/use-changes";
 import { cn } from "@/lib/utils";
 
-const SLIDE_MS = 200;
-// Half of what the sidebar leaves.
-const WIDTH = "clamp(26rem, 50cqw, 72rem)";
+const SLIDE_MS = 300;
+// A little under half of what the sidebar leaves: the page keeps the larger share.
+const WIDTH = "clamp(26rem, 45cqw, 64rem)";
 /** Neither side is dragged narrower than this, in pixels. */
 const NARROWEST = 352;
 const KEY_STEP = 32;
@@ -41,7 +41,7 @@ export function TaskSplit({
 }: {
   state: PanelState;
   panel: ReactNode;
-  /** How wide the panel is beside the page until it is dragged. Half the room unless given. */
+  /** How wide the panel is beside the page until it is dragged. Just under half unless given. */
   width?: string;
   children: ReactNode;
 }) {
@@ -115,10 +115,10 @@ export function TaskSplit({
           inert={!open}
           data-state={open ? "open" : "closed"}
           className={cn(
-            "h-full shrink-0 overflow-hidden bg-background motion-reduce:transition-none",
+            "group/panel h-full shrink-0 overflow-hidden bg-background motion-reduce:transition-none",
             beside
-              ? "relative w-(--panel-width) border-l border-input transition-[width,opacity] duration-200 ease-out data-[state=closed]:w-0 data-[state=closed]:opacity-0 starting:w-0 starting:opacity-0"
-              : "absolute inset-0 z-11 transition-[translate,opacity] duration-200 ease-out data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
+              ? "relative w-(--panel-width) border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0 starting:w-0"
+              : "absolute inset-0 z-11 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
             dragging && "transition-none",
           )}
         >
@@ -152,8 +152,19 @@ export function TaskSplit({
               onKeyDown={onKey}
             />
           )}
-          {/* At its full width from the start, so nothing in it reflows as it slides. */}
-          <div className={cn("h-full", beside ? "w-(--panel-width)" : "w-full")}>{panel}</div>
+          {/* At its full width from the start, so nothing in it reflows as the room opens. It
+              glides in from the right while the page gives way. */}
+          <div
+            className={cn(
+              "h-full",
+              beside
+                ? "w-(--panel-width) transition-[translate,opacity] duration-300 ease-panel group-data-[state=closed]/panel:translate-x-8 group-data-[state=closed]/panel:opacity-0 motion-reduce:transition-none starting:translate-x-8 starting:opacity-0"
+                : "w-full",
+              dragging && "transition-none",
+            )}
+          >
+            {panel}
+          </div>
         </div>
       )}
     </div>

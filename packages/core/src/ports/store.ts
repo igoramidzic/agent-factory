@@ -219,6 +219,8 @@ export interface TaskListFilter {
   /** Defaults to this user's tasks. The caller authorizes shared views. */
   scope?: "mine" | "everyone" | "others";
   statuses?: TaskStatus[];
+  /** Only archived tasks. Without it, only those that are not. */
+  archived?: boolean;
   limit: number;
   /** Return tasks created strictly before this instant (keyset pagination). */
   before?: Date;
@@ -314,6 +316,11 @@ export interface TaskStore extends PipelineStore {
    * questions can also be cancelled. Other terminal tasks are unchanged.
    */
   requestCancel(taskId: string): Promise<Task>;
+  /**
+   * Put a stopped task away, or bring it back. Nothing kept for it changes. A task that is
+   * still working is not archived (StoreError "conflict"): it would go on out of sight.
+   */
+  setArchived(taskId: string, archived: boolean): Promise<Task>;
   /**
    * Remove a task and everything kept for it: events, questions, transcripts and
    * its checkpoint. A running task is not removed (StoreError "conflict"): a worker

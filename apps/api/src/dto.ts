@@ -117,6 +117,7 @@ export function toTaskDto(
     title: task.title,
     workflow: task.options.workflow,
     ...(task.requesterId === viewerId && task.projectId && { projectId: task.projectId }),
+    ...(task.archivedAt && { archivedAt: task.archivedAt.toISOString() }),
     reviewOnly: task.options.reviewOnly,
     model: task.options.model,
     effort: task.options.effort,

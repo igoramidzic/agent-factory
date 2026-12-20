@@ -142,6 +142,8 @@ export interface TaskOptions {
 export interface Task {
   id: string;
   projectId?: string;
+  /** When its requester put it away. Archived tasks are left out of the lists. */
+  archivedAt?: Date;
   requesterId: string;
   tlaId: string | null;
   repoId: string | null;

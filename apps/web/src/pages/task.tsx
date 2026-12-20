@@ -1,7 +1,7 @@
 import { implementationPlanSchema, type ChatTurn } from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ArrowLeftIcon, FileDiffIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import { TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ChatComposer } from "@/components/chat-composer";
 import { useChangesPanel, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
@@ -117,6 +118,20 @@ function TaskDetail({ id }: { id: string }) {
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  const archive = useMutation({
+    mutationFn: (archived: boolean) => client.setArchived(id, archived),
+    onSuccess: (task, archived) => {
+      applyTaskChange(queryClient, { kind: "upsert", task });
+      // It left the lists, or came back: read them again where they are shown.
+      void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
+      if (!archived) return void toast.success("Chat restored");
+      toast.success("Chat archived", {
+        action: { label: "Undo", onClick: () => archive.mutate(false) },
+      });
+      void navigate("/tasks");
+    },
     onError: (error) => toast.error(errorMessage(error)),
   });
   const send = useMutation({
@@ -324,9 +339,29 @@ function TaskDetail({ id }: { id: string }) {
         onCancel={send.isPending ? undefined : () => cancel.mutate()}
         onLatest={showLatest ? jumpToLatest : undefined}
         history={history}
+        panelOpen={beside}
+        menu={
+          mine &&
+          (data.archivedAt ? (
+            <DropdownMenuItem disabled={archive.isPending} onSelect={() => archive.mutate(false)}>
+              <ArchiveRestoreIcon />
+              Unarchive
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              disabled={live || archive.isPending}
+              title={live ? "Archive it once it has stopped" : undefined}
+              onSelect={() => archive.mutate(true)}
+            >
+              <ArchiveIcon />
+              Archive
+            </DropdownMenuItem>
+          ))
+        }
         actions={
-          changed && (
+          (changed || data.archivedAt) && (
             <>
+              {data.archivedAt && <span className="text-muted-foreground">Archived</span>}
               {conversation && mine && !changes.error && changes.data?.draft && (
                 <PublicationButton
                   draft={changes.data.draft}
@@ -334,22 +369,39 @@ function TaskDetail({ id }: { id: string }) {
                   hasChanges={!!changes.data.files.length}
                 />
               )}
-              <ChangesButton
-                ref={changesButton}
-                open={beside}
-                counts={counts}
-                onClick={() => setPanel(beside ? "closed" : "open")}
-              />
+              {changed && (
+                <ChangesButton
+                  ref={changesButton}
+                  open={beside}
+                  counts={counts}
+                  onClick={() => setPanel(beside ? "closed" : "open")}
+                />
+              )}
             </>
           )
         }
         details={
-          !conversation && (
-            <TaskContainers
-              taskId={data.id}
-              now={now}
-              working={data.status === "queued" || data.status === "running"}
-            />
+          (changed || !conversation) && (
+            <>
+              {changed && (
+                <button
+                  type="button"
+                  aria-label="Open changes"
+                  onClick={() => setPanel("open")}
+                  className="flex h-8 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
+                  Changes
+                </button>
+              )}
+              {!conversation && (
+                <TaskContainers
+                  taskId={data.id}
+                  now={now}
+                  working={data.status === "queued" || data.status === "running"}
+                />
+              )}
+            </>
           )
         }
         changes={

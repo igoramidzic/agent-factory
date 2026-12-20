@@ -372,6 +372,9 @@
   --text-base: 1.125rem;
   --text-base--line-height: calc(1.75 / 1.125);
 
+  /* Side panels open fast and settle gently. */
+  --ease-panel: cubic-bezier(0.22, 1, 0.36, 1);
+
   /* Indeterminate progress: a third-width bar sweeping across its track. */
   --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
 

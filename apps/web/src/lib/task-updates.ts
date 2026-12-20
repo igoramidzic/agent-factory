@@ -9,7 +9,12 @@ type Change = Exclude<TaskUpdate, { kind: "sync" }>;
 
 /** Keep the original server cursor even if the last row disappears. New tasks
  * go on the first page. Older follow-ups stay visible beyond loaded history. */
-export function patchPages(data: Pages, change: Change): Pages {
+export function patchPages(data: Pages, update: Change): Pages {
+  // An archived task has left the lists, though it is still there to open.
+  const change: Change =
+    update.kind === "upsert" && update.task.archivedAt
+      ? { kind: "deleted", id: update.task.id, mine: update.task.mine }
+      : update;
   const id = change.kind === "upsert" ? change.task.id : change.id;
   let found = false;
   const patch = (tasks: TaskDto[]) => {

@@ -56,6 +56,7 @@ import {
   gitlabRepoRequestSchema,
   replyRequestSchema,
   workspaceWindowSchema,
+  archiveTaskRequestSchema,
   sendMessageRequestSchema,
   automationChangeSchema,
   completeOnboardingSchema,
@@ -789,6 +790,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(after && { after }),
       scope,
       ...(statuses && { statuses }),
+      ...(query.archived && { archived: true }),
       ...(before && { before }),
     });
     const hasMore = tasks.length > query.limit;
@@ -1356,10 +1358,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             throw new HttpError(403, "forbidden", "Repository access is unavailable.");
           checkTurn(body.turn, task.options.model, repo);
         }
-        return detail(
-          await store.postMessage(task.id, body.text, body.requestId, body.turn, body.scopeVersion),
-          request,
+        const posted = await store.postMessage(
+          task.id,
+          body.text,
+          body.requestId,
+          body.turn,
+          body.scopeVersion,
         );
+        // A chat that is worked on again belongs back in the lists.
+        return detail(task.archivedAt ? await store.setArchived(task.id, false) : posted, request);
       });
 
       api.post("/tasks/:id/workspace/extend", async (request) => {
@@ -1377,6 +1384,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/cancel", async (request) => {
         const task = await ownTask(request);
         return detail(await store.requestCancel(task.id), request);
+      });
+
+      api.post("/tasks/:id/archive", async (request) => {
+        const task = await ownTask(request);
+        const { archived } = parse(archiveTaskRequestSchema, request.body);
+        return detail(await store.setArchived(task.id, archived), request);
       });
 
       api.delete("/tasks/:id", async (request) => {

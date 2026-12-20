@@ -125,6 +125,8 @@ export interface ListTasksOptions {
   scope?: "mine" | "everyone" | "others" | undefined;
   /** Supplement the unfiltered first page with older active tasks. */
   includeActive?: boolean;
+  /** Only archived tasks, which are otherwise left out. */
+  archived?: boolean;
   includeActivity?: boolean;
   status?: string | readonly string[] | undefined;
   limit?: number | undefined;
@@ -197,6 +199,8 @@ export interface AgentFactoryClient {
   extendWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
   releaseWorkspace(id: string, expiresAt: string): Promise<TaskDetailDto>;
   cancel(id: string): Promise<TaskDetailDto>;
+  /** Puts a stopped task away, out of the lists, or brings it back. 409 while it works. */
+  setArchived(id: string, archived: boolean): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
   /** Repositories visible to the local worker's GitHub CLI account. */
@@ -432,6 +436,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
           cursor: opts.cursor,
           scope: opts.scope,
           includeActive: opts.includeActive ? "true" : undefined,
+          archived: opts.archived ? "true" : undefined,
           includeActivity: opts.includeActivity ? "true" : undefined,
         },
       }),
@@ -451,6 +456,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     releaseWorkspace: (taskId, expiresAt) =>
       request("POST", ROUTES.releaseWorkspace(taskId), taskDetailSchema, { body: { expiresAt } }),
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
+    setArchived: (taskId, archived) =>
+      request("POST", ROUTES.archive(taskId), taskDetailSchema, { body: { archived } }),
     deleteTask: async (taskId) => {
       await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
     },

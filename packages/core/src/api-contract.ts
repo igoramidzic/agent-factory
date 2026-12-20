@@ -562,6 +562,8 @@ export const taskSchema = z.object({
   ...ownerFields,
   workflow: z.literal("conversation").optional(),
   projectId: z.uuid().optional(),
+  /** When its requester archived it. Archived tasks are left out of the lists. */
+  archivedAt: z.iso.datetime().optional(),
   reviewOnly: z.object({ project: z.number(), iid: z.number() }).optional(),
   model: z.string().optional(),
   effort: z.enum(EFFORTS).optional(),
@@ -652,6 +654,8 @@ export const listTasksQuerySchema = z.object({
   includeActivity: z.literal("true").optional(),
   includeActive: z.literal("true").optional(),
   status: z.string().optional(),
+  /** Only archived tasks. Without it they are left out. */
+  archived: z.literal("true").optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   before: z.string().optional(),
   cursor: z.string().max(100).optional(),
@@ -797,6 +801,8 @@ export type ReplyRequest = z.infer<typeof replyRequestSchema>;
 export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
 
 /** A follow-up message on a task that has stopped. Starts a new turn. */
+export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() });
+
 export const sendMessageRequestSchema = z.object({
   scopeVersion: z.int().nonnegative().optional(),
   turn: chatTurnSchema.optional(),
@@ -1378,6 +1384,7 @@ export const ROUTES = {
   extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
+  archive: (id: string) => `/tasks/${encodeURIComponent(id)}/archive`,
   authGitlab: "/auth/gitlab",
   authGitlabOAuth: "/auth/gitlab/oauth",
   authOidc: "/auth/oidc",

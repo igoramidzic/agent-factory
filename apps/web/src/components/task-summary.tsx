@@ -4,9 +4,13 @@ import {
   CopyIcon,
   CpuIcon,
   EllipsisIcon,
+  FileTextIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitPullRequestIcon,
+  HashIcon,
+  LinkIcon,
+  PanelRightIcon,
   SquareIcon,
   UserIcon,
   type LucideIcon,
@@ -19,6 +23,13 @@ import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CommandProgress } from "./command-progress";
 import type { StageTiming, CommandItem } from "@/lib/activity";
@@ -27,8 +38,18 @@ import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/f
 import { EFFORT_LABELS, modelName } from "@/lib/models";
 import { isStarting, nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
+import { cn } from "@/lib/utils";
 
-/** One line of the chat's details: what it is, then its value. */
+async function copyText(value: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast.success(what + " copied");
+  } catch {
+    toast.error("Could not copy " + what.toLowerCase());
+  }
+}
+
+/** One line of the chat's details: an icon for what it is, then its value. */
 function Fact({
   icon: Icon,
   label,
@@ -39,10 +60,10 @@ function Fact({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-7 min-w-0 items-center gap-2">
-      <dt className="flex w-24 shrink-0 items-center gap-1.5 text-muted-foreground">
-        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-        {label}
+    <div title={label} className="flex min-h-8 min-w-0 items-center gap-2.5">
+      <dt className="flex shrink-0 items-center">
+        <Icon aria-hidden="true" className="size-4 shrink-0" />
+        <span className="sr-only">{label}</span>
       </dt>
       <dd className="flex min-w-0 flex-1 items-center gap-1">{children}</dd>
     </div>
@@ -50,21 +71,13 @@ function Fact({
 }
 
 function CopyBranch({ value }: { value: string }) {
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast.success("Branch copied");
-    } catch {
-      toast.error("Could not copy branch");
-    }
-  };
   return (
     <Button
       variant="ghost"
       size="icon-xs"
       title="Copy branch"
       aria-label="Copy branch"
-      onClick={() => void copy()}
+      onClick={() => void copyText(value, "Branch")}
     >
       <CopyIcon />
     </Button>
@@ -105,7 +118,7 @@ function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
 export function TaskFacts({ task }: { task: TaskDto }) {
   const target = taskTarget(task);
   return (
-    <dl className="grid grid-cols-1 gap-0.5">
+    <dl className="grid grid-cols-1 text-muted-foreground">
       {target && (
         <Fact icon={FolderGit2Icon} label="Repository">
           <RepositoryLink label={target} url={taskRepoUrl(task)} />
@@ -136,9 +149,29 @@ export function TaskFacts({ task }: { task: TaskDto }) {
   );
 }
 
+/** Everything about a chat beyond its name, as listed beside it or behind "Chat details". */
+export function TaskDetails({ task, children }: { task: TaskDto; children?: ReactNode }) {
+  return (
+    <>
+      <TaskFacts task={task} />
+      <div className="flex min-h-8 flex-col items-start justify-center text-muted-foreground empty:hidden">
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** Where a chat's details show: beside it while there is room, behind a button otherwise. */
+export interface DetailsRail {
+  docked: boolean;
+  open: boolean;
+  onToggle: () => void;
+}
+
 /**
  * The bar over a chat, in one line: where it is and what it is called, then how it stands
- * and what can be done about it. Everything else about it waits behind "Chat details".
+ * and what can be done about it. Its menu archives or copies it. Everything else about it is
+ * listed beside the conversation, or waits behind "Chat details" where there is no room.
  */
 export function TaskSummary({
   task,
@@ -150,6 +183,9 @@ export function TaskSummary({
   cancelling,
   onCancel,
   actions,
+  menu,
+  transcript,
+  rail,
   children,
 }: {
   task: TaskDto;
@@ -162,6 +198,11 @@ export function TaskSummary({
   onCancel?: (() => void) | undefined;
   /** More buttons for the header, which stays in view. */
   actions?: ReactNode;
+  /** More to do with the chat, ahead of the copies in its menu. */
+  menu?: ReactNode;
+  /** The conversation as Markdown, to copy. */
+  transcript?: (() => string) | undefined;
+  rail?: DetailsRail | undefined;
   /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
@@ -170,6 +211,28 @@ export function TaskSummary({
   const status = displayStatus(task);
   const meter = task.status === "running" && !loading && !cancelling ? context : undefined;
   const target = taskTarget(task);
+  const branch =
+    task.result?.kind === "branch" || task.result?.kind === "pull_request"
+      ? task.result.branch
+      : undefined;
+  const detailsButton = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      title={
+        rail?.docked ? (rail.open ? "Hide chat details" : "Show chat details") : "Chat details"
+      }
+      aria-label="Chat details"
+      aria-pressed={rail?.docked ? rail.open : undefined}
+      onClick={rail?.docked ? rail.onToggle : undefined}
+      className={cn(
+        "shrink-0 text-muted-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
+        rail?.docked && rail.open && "bg-muted text-foreground",
+      )}
+    >
+      <PanelRightIcon />
+    </Button>
+  );
   const doing =
     active && !cancelling && !loading && task.status !== "awaiting_input"
       ? meter?.compacting
@@ -197,25 +260,47 @@ export function TaskSummary({
           <h1 title={task.title} className="min-w-0 font-medium tracking-tight">
             <TaskTitle key={task.id} title={task.title} className="block truncate" />
           </h1>
-          <Popover>
-            <PopoverTrigger asChild>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon-sm"
-                title="Chat details"
-                aria-label="Chat details"
+                title="Chat options"
+                aria-label="Chat options"
                 className="shrink-0 text-muted-foreground"
               >
                 <EllipsisIcon />
               </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" aria-label="Chat details" className="w-80 gap-1 p-3">
-              <TaskFacts task={task} />
-              <div className="flex min-h-7 items-center text-muted-foreground empty:hidden">
-                {children}
-              </div>
-            </PopoverContent>
-          </Popover>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              {menu}
+              {menu && <DropdownMenuSeparator />}
+              {branch && (
+                <DropdownMenuItem onSelect={() => void copyText(branch, "Branch")}>
+                  <GitBranchIcon />
+                  Copy branch
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={() => void copyText(task.id, "Chat ID")}>
+                <HashIcon />
+                Copy chat ID
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  void copyText(window.location.origin + window.location.pathname, "Link")
+                }
+              >
+                <LinkIcon />
+                Copy chat link
+              </DropdownMenuItem>
+              {transcript && (
+                <DropdownMenuItem onSelect={() => void copyText(transcript(), "Chat")}>
+                  <FileTextIcon />
+                  Copy as Markdown
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <div className="flex shrink-0 items-center gap-1.5 text-xs @max-[38rem]/header:hidden">
             <TaskOrigin task={task} />
           </div>
@@ -276,6 +361,16 @@ export function TaskSummary({
           )}
           {task.result && !task.unansweredQuestions && <ResultAction result={task.result} />}
         </div>
+        {rail?.docked ? (
+          detailsButton
+        ) : (
+          <Popover>
+            <PopoverTrigger asChild>{detailsButton}</PopoverTrigger>
+            <PopoverContent align="end" aria-label="Chat details" className="w-80 gap-0 p-3">
+              <TaskDetails task={task}>{children}</TaskDetails>
+            </PopoverContent>
+          </Popover>
+        )}
       </div>
       {doing && command && (
         <div className="flex flex-wrap items-baseline gap-x-2 px-4 pb-2 text-muted-foreground md:px-5">

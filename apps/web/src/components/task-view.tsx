@@ -1,11 +1,13 @@
 import { ArrowDownIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
-import { TaskSummary } from "@/components/task-summary";
+import { TaskDetails, TaskSummary } from "@/components/task-summary";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useSideBySide } from "@/hooks/use-changes";
 import type { StageTiming, TimelineItem } from "@/lib/activity";
+import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
@@ -114,9 +116,32 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean, 
   return { history: setScroller, showLatest, jumpToLatest };
 }
 
+const DETAILS_KEY = "agent-factory.chat-details";
+
+/** Whether a chat's details stay listed beside it. They do until they are hidden, in every chat. */
+function useDetailsShown() {
+  const [shown, setShown] = useState(() => {
+    try {
+      return localStorage.getItem(DETAILS_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () => {
+    setShown(!shown);
+    try {
+      localStorage.setItem(DETAILS_KEY, shown ? "hidden" : "shown");
+    } catch {
+      // It still holds until the page is left.
+    }
+  };
+  return [shown, toggle] as const;
+}
+
 /**
  * A chat, from what is known about its task: what it is and how far along, the conversation,
- * which scrolls by itself, and the composer under it. The tour shows its practice task here too.
+ * which scrolls by itself, and the composer under it. Its details are listed to the right
+ * while there is room and no panel has taken it. The tour shows its practice task here too.
  */
 export function TaskView({
   task,
@@ -131,7 +156,9 @@ export function TaskView({
   onLatest,
   history,
   actions,
+  menu,
   details,
+  panelOpen = false,
   changes,
   question,
   children,
@@ -152,8 +179,12 @@ export function TaskView({
   history?: ((element: HTMLElement | null) => void) | undefined;
   /** More buttons for the header. */
   actions?: ReactNode;
-  /** More about the task, in line under its title. */
+  /** More to do with the chat, in its menu. */
+  menu?: ReactNode;
+  /** More about the task, listed with its details. */
   details?: ReactNode;
+  /** A panel is open beside the chat, in the room its details would take. */
+  panelOpen?: boolean;
   /** What came of it, after the last activity. */
   changes?: ReactNode;
   question?: ReactNode;
@@ -164,6 +195,10 @@ export function TaskView({
   const live = !cancelling && !error && (task.status === "running" || task.status === "queued");
   const requester = task.requester?.displayName ?? "someone else";
   const author = mine ? "You" : requester;
+  const wide = useSideBySide();
+  const [detailsShown, toggleDetails] = useDetailsShown();
+  const docked = wide && !panelOpen;
+  const railOpen = docked && detailsShown;
   return (
     <div
       data-slot="task-page"
@@ -186,85 +221,108 @@ export function TaskView({
         cancelling={cancelling}
         onCancel={onCancel}
         actions={actions}
+        menu={menu}
+        transcript={loading ? undefined : () => chatMarkdown(task, items)}
+        rail={{ docked, open: railOpen, onToggle: toggleDetails }}
       >
         {details}
       </TaskSummary>
 
-      <div
-        ref={history}
-        data-slot="task-history"
-        className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8"
-      >
-        <div
-          data-slot="task-thread"
-          className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
-        >
-          <RequesterMessage
-            at={task.createdAt}
-            requester={
-              task.startSource === "automatic"
-                ? "MR automation"
-                : task.startSource === "mcp"
-                  ? `${author} via MCP`
-                  : author
-            }
+      <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div
+            ref={history}
+            data-slot="task-history"
+            className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8"
           >
-            <Request text={task.prompt} />
-          </RequesterMessage>
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          {loading ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              Loading activity…
-            </p>
-          ) : items.length === 0 && !error ? (
-            <p className="text-xs text-muted-foreground">No activity yet.</p>
-          ) : (
-            <Timeline
-              items={items}
-              live={live && !context?.compacting}
-              requester={mine ? undefined : requester}
-            />
-          )}
-          {task.error &&
-            !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
-              <Alert variant="destructive">
-                <AlertDescription className="whitespace-pre-wrap">{task.error}</AlertDescription>
-              </Alert>
-            )}
-          {changes}
-          {question}
-        </div>
-      </div>
+            <div
+              data-slot="task-thread"
+              className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
+            >
+              <RequesterMessage
+                at={task.createdAt}
+                requester={
+                  task.startSource === "automatic"
+                    ? "MR automation"
+                    : task.startSource === "mcp"
+                      ? `${author} via MCP`
+                      : author
+                }
+              >
+                <Request text={task.prompt} />
+              </RequesterMessage>
+              {error && (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              )}
+              {loading ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  Loading activity…
+                </p>
+              ) : items.length === 0 && !error ? (
+                <p className="text-xs text-muted-foreground">No activity yet.</p>
+              ) : (
+                <Timeline
+                  items={items}
+                  live={live && !context?.compacting}
+                  requester={mine ? undefined : requester}
+                />
+              )}
+              {task.error &&
+                !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
+                  <Alert variant="destructive">
+                    <AlertDescription className="whitespace-pre-wrap">
+                      {task.error}
+                    </AlertDescription>
+                  </Alert>
+                )}
+              {changes}
+              {question}
+            </div>
+          </div>
 
-      <div
-        data-slot="task-composer"
-        className="relative z-10 shrink-0 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6"
-      >
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-x-0 bottom-full bg-(--thread-bg) mask-[linear-gradient(transparent,black_100%)] motion-safe:transition-[height]",
-            onLatest ? "h-12" : "h-5",
-          )}
-        />
-        {onLatest && (
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            className="absolute bottom-[calc(100%+0.625rem)] left-1/2 -translate-x-1/2 border-input bg-card shadow-md dark:bg-card dark:hover:bg-muted"
-            aria-label="Jump to latest"
-            title="Jump to latest"
-            onClick={onLatest}
+          <div
+            data-slot="task-composer"
+            className="relative z-10 shrink-0 bg-(--thread-bg) px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6"
           >
-            <ArrowDownIcon />
-          </Button>
+            <div
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute inset-x-0 bottom-full bg-(--thread-bg) mask-[linear-gradient(transparent,black_100%)] motion-safe:transition-[height]",
+                onLatest ? "h-12" : "h-5",
+              )}
+            />
+            {onLatest && (
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                className="absolute bottom-[calc(100%+0.625rem)] left-1/2 -translate-x-1/2 border-input bg-card shadow-md dark:bg-card dark:hover:bg-muted"
+                aria-label="Jump to latest"
+                title="Jump to latest"
+                onClick={onLatest}
+              >
+                <ArrowDownIcon />
+              </Button>
+            )}
+            <div className="mx-auto w-full max-w-3xl">{children}</div>
+          </div>
+        </div>
+        {wide && (
+          <aside
+            aria-label="Chat details"
+            inert={!railOpen}
+            data-state={railOpen ? "open" : "closed"}
+            className="group/rail w-68 shrink-0 overflow-hidden bg-(--thread-bg) text-xs transition-[width] duration-300 ease-panel data-[state=closed]:w-0 motion-reduce:transition-none"
+          >
+            {/* At its full width throughout, so nothing in it reflows as the room opens. */}
+            <div className="h-full w-68 overflow-y-auto px-5 pt-5 pb-8 transition-[translate,opacity] duration-300 ease-panel group-data-[state=closed]/rail:translate-x-6 group-data-[state=closed]/rail:opacity-0 motion-reduce:transition-none">
+              <h2 className="mb-2 text-muted-foreground/80">Details</h2>
+              <TaskDetails task={task}>{details}</TaskDetails>
+            </div>
+          </aside>
         )}
-        <div className="mx-auto w-full max-w-3xl">{children}</div>
       </div>
     </div>
   );

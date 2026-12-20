@@ -81,7 +81,27 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0026_private_reviews",
       "0027_discussion_actions",
       "0028_chat_projects",
+      "0029_archived_chats",
     ]);
+  });
+
+  it("keeps existing tasks listed when upgrading to archiving", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const owner = await seedUser(existing, "upgrade-archive@example.com");
+      const task = await seedTask(existing, owner.id);
+      await pool.query(
+        "DROP TRIGGER task_archive_update ON tasks; ALTER TABLE tasks DROP COLUMN archived_at; DELETE FROM schema_migrations WHERE version='0029_archived_chats'",
+      );
+      expect(await migrate(pool)).toEqual(["0029_archived_chats"]);
+      expect((await store.getTask(task.id))?.archivedAt).toBeUndefined();
+      expect((await store.listTasksForUser(owner.id, { limit: 10 })).map((t) => t.id)).toEqual([
+        task.id,
+      ]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("preserves existing chats on upgrade and new chats when their project is deleted", async () => {
@@ -570,6 +590,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0026_private_reviews",
         "0027_discussion_actions",
         "0028_chat_projects",
+        "0029_archived_chats",
       ]);
     } finally {
       await fresh.cleanup();
@@ -889,6 +910,42 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await db.store.claimNextTask("w", 60_000);
     await rejectsWith(db.store.deleteTask(running.id), "conflict");
     expect(await db.store.getTask(running.id)).not.toBeNull();
+  });
+
+  it("setArchived takes a stopped task out of the lists and brings it back, keeping everything", async () => {
+    await drainQueue();
+    const user = await seedUser(db, "archive@example.com");
+    const listed = async (archived?: boolean) =>
+      (await db.store.listTasksForUser(user.id, { limit: 10, ...(archived && { archived }) })).map(
+        (task) => task.id,
+      );
+
+    const done = await seedTask(db, user.id, "done");
+    await db.store.requestCancel(done.id);
+    const seen: string[] = [];
+    const off = await db.store.onTaskChange((n) => {
+      if (n && "id" in n) seen.push(n.id);
+    });
+    const archived = await db.store.setArchived(done.id, true);
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    // Others looking at the lists hear that it left.
+    await waitFor(() => seen.includes(done.id));
+    await off();
+    expect(await listed()).toEqual([]);
+    expect(await listed(true)).toEqual([done.id]);
+    expect((await db.store.getTask(done.id))?.status).toBe("cancelled");
+    expect((await db.store.listEvents(done.id, 0, 10)).length).toBeGreaterThan(0);
+    // Asking again changes nothing.
+    expect((await db.store.setArchived(done.id, true)).archivedAt).toEqual(archived.archivedAt);
+
+    expect((await db.store.setArchived(done.id, false)).archivedAt).toBeUndefined();
+    expect(await listed()).toEqual([done.id]);
+    expect(await listed(true)).toEqual([]);
+
+    const running = await seedTask(db, user.id, "running");
+    await db.store.claimNextTask("w", 60_000);
+    await rejectsWith(db.store.setArchived(running.id, true), "conflict");
+    await rejectsWith(db.store.setArchived(crypto.randomUUID(), true), "not_found");
   });
 
   it("requestCancel handles queued, awaiting, running and terminal tasks", async () => {

@@ -124,7 +124,7 @@ it("heads a chat with one line: where it is, its name, then how it stands", () =
   } as const;
   const html = render(chat);
   expect(html).toMatch(
-    /<header.*Repository:.*team\/ledger.*<h1[^>]*title="Export ledger entries".*aria-label="Chat details".*Working.*Writing the change/,
+    /<header.*Repository:.*team\/ledger.*<h1[^>]*title="Export ledger entries".*aria-label="Chat options".*Working.*Writing the change.*aria-label="Chat details"/,
   );
   expect(html).not.toMatch(/<section|aria-label="Task progress"|aria-label="Pipeline"|Time worked/);
   // The rest is a click away, so the line stays short.

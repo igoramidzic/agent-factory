@@ -741,6 +741,7 @@ export class PgStore
           ? `requester_id <> $1 AND ${BOX}`
           : "requester_id = $1",
     ];
+    where.push(filter.archived ? "archived_at IS NOT NULL" : "archived_at IS NULL");
     if (filter.statuses && filter.statuses.length > 0) {
       values.push(filter.statuses);
       where.push(`status = ANY($${values.length}::text[])`);
@@ -1202,6 +1203,25 @@ export class PgStore
     await this.interruptedDraft(db, taskId);
     await this.insertEvent(db, taskId, "task.cancelled", { reason });
     return mapTask(rows[0]!);
+  }
+
+  async setArchived(taskId: string, archived: boolean): Promise<Task> {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (archived === (task.archived_at !== null)) return mapTask(task);
+      if (archived && !isTerminal(task.status)) {
+        throw new StoreError(
+          "conflict",
+          `task ${taskId} is still working; archive it once it has stopped`,
+        );
+      }
+      const { rows } = await db.query<TaskRow>(
+        `UPDATE tasks SET archived_at = ${archived ? "now()" : "NULL"}, updated_at = now()
+           WHERE id = $1 RETURNING *`,
+        [taskId],
+      );
+      return mapTask(rows[0]!);
+    });
   }
 
   async deleteTask(taskId: string): Promise<void> {

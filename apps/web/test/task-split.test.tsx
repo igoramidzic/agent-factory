@@ -81,7 +81,7 @@ it("keeps the panel until it has slid out", () => {
     );
     const panel = screen.getByText("diff");
     expect(panel.closest("[inert]")?.getAttribute("data-state")).toBe("closed");
-    act(() => void vi.advanceTimersByTime(250));
+    act(() => void vi.advanceTimersByTime(350));
     expect(screen.queryByText("diff")).toBeNull();
   } finally {
     vi.useRealTimers();
