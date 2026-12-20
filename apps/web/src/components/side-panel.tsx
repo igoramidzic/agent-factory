@@ -85,7 +85,10 @@ export function SidePanel({
     ? picked.map((open) => ({
         ...open,
         closeLabel: `Close ${open.label} tab`,
-        close: environment && !sourceLabel ? onClose : () => onTab(null),
+        close: () => {
+          if (!environment) onTab(null);
+          onClose();
+        },
       }))
     : [
         {

@@ -440,14 +440,17 @@ it("opens the panel on what it can show, and keeps the pick as a tab", async () 
   expect(await screen.findByRole("menuitem", { name: /^Changes/ })).toBeDefined();
   await user.keyboard("{Escape}");
 
-  // Closing the tab leaves the panel open on its tools, as a new tab again.
+  // Closing the last tab dismisses the panel and clears the selection.
   await user.click(side.getByRole("button", { name: "Close Changes tab" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Side panel" })).toBeNull());
+  await user.click(screen.getByRole("button", { name: "Show panel" }));
   expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();
-  expect(side.getByRole("tab", { name: "New tab" })).toBeDefined();
-  expect(side.queryByRole("button", { name: "New tab" })).toBeNull();
+  const reopened = within(await screen.findByRole("region", { name: "Side panel" }));
+  expect(reopened.getByRole("tab", { name: "New tab" })).toBeDefined();
+  expect(reopened.queryByRole("button", { name: "New tab" })).toBeNull();
 
   // Closing the new tab puts the panel away.
-  await user.click(side.getByRole("button", { name: "Close new tab" }));
+  await user.click(reopened.getByRole("button", { name: "Close new tab" }));
   await waitFor(() => expect(screen.queryByRole("region", { name: "Side panel" })).toBeNull());
   expect(screen.getByRole("button", { name: "Show panel" }).getAttribute("aria-expanded")).toBe(
     "false",

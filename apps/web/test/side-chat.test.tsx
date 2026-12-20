@@ -216,6 +216,7 @@ it("opens the referenced thread from replay and keeps side drafts separate when 
   expect(button("Side chat model").title).toBe("other");
   await user.type(await input(), "Next question");
   await user.click(button("Close Side chat tab"));
+  await user.click(button("Show panel"));
   await user.click(button("Changes"));
   await user.click(button("New tab"));
   await user.click(await screen.findByRole("menuitem", { name: /^Side chat/ }));
