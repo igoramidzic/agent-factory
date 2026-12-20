@@ -312,6 +312,7 @@ export interface TaskStore extends PipelineStore {
     turn?: MessageTurn,
     scopeVersion?: number,
     queue?: boolean,
+    origin?: { sideChatId: string },
   ): Promise<Task>;
   actOnQueuedMessage(taskId: string, input: QueuedMessageAction): Promise<Task>;
   /**

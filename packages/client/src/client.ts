@@ -1,4 +1,7 @@
 export type {
+  SideChatHistory,
+  SideQuestion,
+  SideTurn,
   ReviewList,
   ReviewKey,
   ReviewPin,
@@ -21,6 +24,11 @@ export type {
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
+  sideChatHistorySchema,
+  sideTurnSchema,
+  type SideChatHistory,
+  type SideQuestion,
+  type SideTurn,
   reviewListSchema,
   reviewKeySchema,
   reviewDetailSchema,
@@ -192,6 +200,8 @@ export interface AgentFactoryClient {
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
+  sideChats(id: string, chatId?: string): Promise<SideChatHistory>;
+  askSideChat(id: string, question: SideQuestion): Promise<SideTurn>;
   publication(id: string, body: PublicationAction): Promise<TaskChanges>;
   draftAction(id: string, body: DraftAction): Promise<TaskChanges>;
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
@@ -457,6 +467,9 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.source(id), citedFileSchema, { query: { seq, index } }),
     taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
+    sideChats: (id, chatId) =>
+      request("GET", ROUTES.sideChats(id), sideChatHistorySchema, { query: { chatId } }),
+    askSideChat: (id, body) => request("POST", ROUTES.sideChats(id), sideTurnSchema, { body }),
     sendMessage: (taskId, body) =>
       request("POST", ROUTES.messages(taskId), taskDetailSchema, { body }),
     actOnQueuedMessage: (taskId, body) =>

@@ -1,4 +1,5 @@
 /** The pipeline's agent contract. Keep SDK-specific types inside the Pi adapter. */
+import type { answerSideChat } from "./pi/side-chat";
 import type { answerReview } from "./pi/review";
 import type { LanguageModel, ModelMessage } from "ai";
 import type { z } from "zod";
@@ -287,4 +288,9 @@ export function errorMessage(error: unknown): string {
 export async function runReview(...args: Parameters<typeof answerReview>) {
   const { answerReview } = await import("./pi/review");
   return answerReview(...args);
+}
+
+export async function runSideChat(...args: Parameters<typeof answerSideChat>) {
+  const { answerSideChat } = await import("./pi/side-chat");
+  return answerSideChat(...args);
 }

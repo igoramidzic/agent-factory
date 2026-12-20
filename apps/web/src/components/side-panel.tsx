@@ -3,6 +3,7 @@ import {
   FileTextIcon,
   Maximize2Icon,
   Minimize2Icon,
+  MessageCircleIcon,
   PanelRightIcon,
   PlusIcon,
   XIcon,
@@ -21,6 +22,12 @@ import { cn } from "@/lib/utils";
 /** What the panel beside a chat can show. Each opens as a tab. */
 export const PANEL_TOOLS = [
   { id: "changes", label: "Changes", hint: "Review the chat's code changes", icon: FileDiffIcon },
+  {
+    id: "side-chat",
+    label: "Side chat",
+    hint: "Ask a question without interrupting the task",
+    icon: MessageCircleIcon,
+  },
 ] as const satisfies readonly { id: string; label: string; hint: string; icon: LucideIcon }[];
 export type PanelTab = (typeof PANEL_TOOLS)[number]["id"];
 
@@ -30,6 +37,7 @@ export type PanelTab = (typeof PANEL_TOOLS)[number]["id"];
  */
 export function SidePanel({
   tab,
+  sideChatAvailable,
   sourceLabel,
   onTab,
   full,
@@ -39,6 +47,7 @@ export function SidePanel({
 }: {
   /** The open tab. Without one, the panel lists what it can show. */
   tab: PanelTab | null;
+  sideChatAvailable?: boolean;
   sourceLabel?: string;
   onTab: (tab: PanelTab | null) => void;
   full: boolean;
@@ -62,9 +71,10 @@ export function SidePanel({
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
   }, []);
+  const tools = PANEL_TOOLS.filter((tool) => tool.id !== "side-chat" || sideChatAvailable);
   const open = sourceLabel
     ? [{ id: "source", label: sourceLabel, icon: FileTextIcon }]
-    : PANEL_TOOLS.filter((tool) => tool.id === tab);
+    : tools.filter((tool) => tool.id === tab);
   return (
     <section
       ref={panel}
@@ -115,7 +125,7 @@ export function SidePanel({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            {PANEL_TOOLS.map(({ id, label, hint, icon: Icon }) => (
+            {tools.map(({ id, label, hint, icon: Icon }) => (
               <DropdownMenuItem key={id} onSelect={() => onTab(id)}>
                 <Icon />
                 <span className="grid">
@@ -158,7 +168,7 @@ export function SidePanel({
             <div className="grid w-full max-w-xl gap-3">
               <h2 className="text-sm font-medium">Tools</h2>
               <ul className="grid grid-cols-1 gap-2 @min-[30rem]:grid-cols-2">
-                {PANEL_TOOLS.map(({ id, label, hint, icon: Icon }) => (
+                {tools.map(({ id, label, hint, icon: Icon }) => (
                   <li key={id}>
                     <button
                       type="button"

@@ -82,7 +82,43 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0027_discussion_actions",
       "0028_chat_projects",
       "0029_archived_chats",
+      "0030_side_chats",
+      "0031_side_chat_models",
     ]);
+  });
+
+  it("upgrades existing tasks with separate, cascading side history", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const owner = await seedUser(existing, "upgrade-side@example.com");
+      const task = await seedTask(existing, owner.id);
+      await pool.query(
+        "DROP TABLE side_chat_turns; DELETE FROM schema_migrations WHERE version IN ('0030_side_chats','0031_side_chat_models')",
+      );
+      expect(await migrate(pool)).toEqual(["0030_side_chats", "0031_side_chat_models"]);
+      expect(await store.sideChats.history(task.id)).toEqual({ chats: [], turns: [] });
+      const input = {
+        chatId: crypto.randomUUID(),
+        id: crypto.randomUUID(),
+        after: 0,
+        question: "Why?",
+      };
+      const reply = { kind: "answer" as const, text: "Because.", tokens: 15 };
+      await store.sideChats.append(task.id, input, reply);
+      await pool.query(
+        "ALTER TABLE side_chat_turns DROP COLUMN model, DROP COLUMN effort; DELETE FROM schema_migrations WHERE version='0031_side_chat_models'",
+      );
+      expect(await migrate(pool)).toEqual(["0031_side_chat_models"]);
+      expect(await store.sideChats.turns(task.id, input.chatId)).toMatchObject([
+        { id: input.id, question: input.question, text: reply.text, model: null, effort: null },
+      ]);
+      await rejectsWith(store.sideChats.append(task.id, input, reply), "conflict");
+      await pool.query("DELETE FROM tasks WHERE id=$1", [task.id]);
+      expect(await store.sideChats.turns(task.id, input.chatId)).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("keeps existing tasks listed when upgrading to archiving", async () => {
@@ -591,6 +627,8 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0027_discussion_actions",
         "0028_chat_projects",
         "0029_archived_chats",
+        "0030_side_chats",
+        "0031_side_chat_models",
       ]);
     } finally {
       await fresh.cleanup();

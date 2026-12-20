@@ -1,5 +1,6 @@
 import { CitedAnswer } from "./source-preview";
 import {
+  MessageCircleIcon,
   BanIcon,
   BoxIcon,
   SquareTerminalIcon,
@@ -422,11 +423,13 @@ function Review({ review }: { review: ReviewRound }) {
 }
 
 function Item({
+  onSideChat,
   item,
   previous,
   live,
   requester,
 }: {
+  onSideChat?: ((id: string) => void) | undefined;
   item: Entry;
   previous: Entry | undefined;
   live: boolean;
@@ -582,7 +585,19 @@ function Item({
             answer={item.kind === "answer"}
           >
             {item.kind === "user" ? (
-              <Markdown text={item.text} />
+              <>
+                {item.sideChatId && onSideChat && (
+                  <button
+                    type="button"
+                    onClick={() => onSideChat(item.sideChatId!)}
+                    className="mb-2 flex w-fit items-center gap-1.5 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <MessageCircleIcon aria-hidden="true" className="size-3.5" />
+                    From side chat
+                  </button>
+                )}
+                <Markdown text={item.text} />
+              </>
             ) : (
               <>
                 {item.responses && (
@@ -745,11 +760,13 @@ function Item({
 }
 
 export const Timeline = memo(function Timeline({
+  onSideChat,
   items,
   live = false,
   logs = false,
   requester,
 }: {
+  onSideChat?: ((id: string) => void) | undefined;
   items: TimelineItem[];
   live?: boolean;
   logs?: boolean;
@@ -764,6 +781,7 @@ export const Timeline = memo(function Timeline({
       {entries.map((item, index) => (
         <Item
           key={item.seq}
+          onSideChat={onSideChat}
           item={item}
           previous={entries[index - 1]}
           live={live && (item.kind === "tools" ? index >= liveFrom : index === entries.length - 1)}

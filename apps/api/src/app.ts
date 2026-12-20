@@ -62,6 +62,8 @@ import {
   replyRequestSchema,
   workspaceWindowSchema,
   archiveTaskRequestSchema,
+  sideChatQuerySchema,
+  sideQuestionSchema,
   sendMessageRequestSchema,
   queuedMessageActionSchema,
   automationChangeSchema,
@@ -117,6 +119,7 @@ import type { ConversationRepositories } from "./repositories";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
 import type { Reviews } from "./reviews";
+import type { createSideChats } from "./side-chats";
 import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
 import { generateMcpToken, hashToken } from "./auth";
@@ -134,6 +137,7 @@ export interface AppOptions {
   store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
   conversationsEnabled?: boolean;
+  sideChats?: ReturnType<typeof createSideChats>;
   executionEnabled?: boolean;
   editingEnabled?: boolean;
   publicationProviders?: string[];
@@ -458,6 +462,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return task;
   };
 
+  const sideChats = options.conversationsEnabled ? options.sideChats : undefined;
   const projectDetail = async (
     task: Task,
     viewerId: string,
@@ -472,6 +477,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ? parseState(task.state)
         : undefined;
     return {
+      ...(sideChats &&
+        !task.options.reviewOnly &&
+        task.requesterId === viewerId && { sideChatAvailable: true as const }),
       ...(state && {
         chat: {
           intent: state.intent,
@@ -1178,6 +1186,31 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
       api.get("/tasks/:id", async (request) => detail(await visibleTask(request), request));
 
+      if (sideChats) {
+        const sideTask = async (request: FastifyRequest) => {
+          const task = await ownTask(request);
+          if (task.options.reviewOnly) throw new HttpError(404, "not_found", "No such task.");
+          return task;
+        };
+        api.get("/tasks/:id/side-chats", async (request, reply) => {
+          reply.header("cache-control", "private, no-store");
+          const task = await sideTask(request);
+          const history = await sideChats.history(
+            task,
+            parse(sideChatQuerySchema, request.query).chatId,
+          );
+          return { ...history, models: options.taskModels };
+        });
+        api.post("/tasks/:id/side-chats", async (request, reply) => {
+          reply.header("cache-control", "private, no-store");
+          const task = await sideTask(request);
+          const input = parse(sideQuestionSchema, request.body);
+          if (input.model && !options.taskModels?.available.includes(input.model))
+            throw new HttpError(400, "invalid_request", "Choose an available chat model.");
+          return sideChats.ask(task, input);
+        });
+      }
+
       api.get("/tasks/:id/events", async (request): Promise<EventsResponse> => {
         const task = await visibleTask(request);
         const query = parse(eventsQuerySchema, request.query);
@@ -1400,6 +1433,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages", async (request) => {
         const task = await ownTask(request);
         const body = parse(sendMessageRequestSchema, request.body);
+        if (body.sideChatId && !sideChats)
+          throw new HttpError(409, "conflict", "Side chats are disabled.");
         if (task.options.workflow === "conversation" && !options.conversationsEnabled)
           throw new HttpError(409, "conflict", "Conversations are disabled.");
         if (task.status === "awaiting_input") {
@@ -1432,6 +1467,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           body.turn,
           body.scopeVersion,
           body.queue,
+          body.sideChatId ? { sideChatId: body.sideChatId } : undefined,
         );
         // A chat that is worked on again belongs back in the lists.
         return detail(task.archivedAt ? await store.setArchived(task.id, false) : posted, request);

@@ -507,6 +507,7 @@ export type TimelineItem =
             text: string;
             steer: boolean;
             automatic: boolean;
+            sideChatId?: string;
             modelChange?: { from: string; to: string };
           }
         | { kind: "question"; question: string }
@@ -811,6 +812,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           items.push({
             ...base,
             kind: "user",
+            ...(typeof p.sideChatId === "string" && { sideChatId: p.sideChatId }),
             ...(from && to && from !== to && !p.steer && { modelChange: { from, to } }),
             text,
             steer: p["steer"] === true,
