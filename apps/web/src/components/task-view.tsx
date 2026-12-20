@@ -232,11 +232,12 @@ export function TaskView({
       </TaskSummary>
 
       <div className="flex min-h-0 flex-1">
-        {/* The conversation leaves room for the details listed beside it. */}
+        {/* The conversation makes room for the details beside it only where its centred column
+            (max-w-3xl, 48rem) would run under them (w-68, 17rem): then just enough to clear them. */}
         <div
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
-            railOpen && "pr-68",
+            railOpen && "pr-[clamp(0px,calc(82rem-100%),17rem)]",
           )}
         >
           <div

@@ -12,8 +12,9 @@ export interface ChatGroup {
 /** How the sidebar orders chats: by when they last moved, or when they were started. */
 export type ChatSort = "updated" | "created";
 
-/** The key that folds the whole Projects section away. */
+/** The keys that fold the whole Projects and Recents sections away. */
 export const PROJECTS_SECTION = "section:projects";
+export const RECENTS_SECTION = "section:recents";
 
 export const projectFoldKey = (project: Pick<ChatProject, "id">) => "project:" + project.id;
 
@@ -88,25 +89,11 @@ export function chatState(task: TaskDto, seen: SeenResults, open: boolean): Chat
   return unseen ? "new-result" : "done";
 }
 
-/** A row's age in as few characters as say it: "now", "5m", "3h", "2d", "4w". */
-export function shortAge(iso: string, now: number): string {
-  const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
-  if (Number.isNaN(seconds)) return "";
-  if (seconds < 60) return "now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days < 14) return `${days}d`;
-  return `${Math.floor(days / 7)}w`;
-}
-
 /** What the person chose for the sidebar, kept in this browser. */
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
-  /** Projects whose chats are folded away, and the Projects section itself. */
+  /** Projects whose chats are folded away, and the Projects and Recents sections. */
   folded: string[];
   sort: ChatSort;
 }

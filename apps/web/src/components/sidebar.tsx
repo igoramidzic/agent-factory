@@ -1,5 +1,6 @@
 import type { ChatProject, TaskDto } from "@af/core/api-contract";
 import {
+  ArchiveIcon,
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronsDownUpIcon,
@@ -18,8 +19,10 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Link, useMatch, useSearchParams } from "react-router";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useMatch, useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
 import { NewProject, ProjectActions } from "@/components/chat-projects";
 import { useChatProjects } from "@/hooks/use-chat-projects";
 import { BrandMark } from "@/components/layout/brand-mark";
@@ -39,23 +42,24 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useNow } from "@/hooks/use-now";
 import { useAllTasks, useRecentTasks } from "@/hooks/use-tasks";
 import { readSeenResults } from "@/lib/seen-results";
+import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { isActive } from "@/lib/task-list";
+import { applyTaskChange } from "@/lib/task-updates";
 import {
   CHAT_STATE_LABEL,
   chatState,
-  lastActivity,
   PROJECTS_SECTION,
-  shortAge,
+  RECENTS_SECTION,
   sidebarChats,
   type ChatGroup,
   type ChatSort,
   type ChatState,
   type SidebarPrefs,
 } from "@/lib/sidebar";
-import { cn } from "@/lib/utils";
+import { cn, reducedMotion } from "@/lib/utils";
 
 /** This many of a project's chats are listed until the rest are asked for. */
 const LISTED = 5;
@@ -74,7 +78,7 @@ const HEADING = "text-[0.75rem] font-medium text-muted-foreground";
 const ON_HOVER =
   "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100";
 
-/** Only states worth a glance get a mark. The rest show how long ago the chat moved. */
+/** Only states worth a glance get a mark. The rest show nothing. */
 const GLYPH: Partial<Record<ChatState, { icon: LucideIcon; className: string }>> = {
   "needs-you": { icon: CircleHelpIcon, className: "text-primary" },
   waiting: { icon: CircleHelpIcon, className: "text-muted-foreground" },
@@ -83,7 +87,7 @@ const GLYPH: Partial<Record<ChatState, { icon: LucideIcon; className: string }>>
   failed: { icon: OctagonXIcon, className: "text-negative/80" },
 };
 
-function ChatMark({ state, age }: { state: ChatState; age: string }) {
+function ChatMark({ state }: { state: ChatState }) {
   // News is a dot, the way unread things are marked everywhere else.
   if (state === "new-result" || state === "new-failure")
     return (
@@ -97,56 +101,150 @@ function ChatMark({ state, age }: { state: ChatState; age: string }) {
       </span>
     );
   const glyph = GLYPH[state];
-  if (!glyph)
-    return (
-      <span
-        aria-hidden="true"
-        className="shrink-0 text-[0.6875rem] font-normal text-muted-foreground tabular-nums"
-      >
-        {age}
-      </span>
-    );
+  if (!glyph) return null;
   const { icon: Icon, className } = glyph;
   return <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", className)} />;
+}
+
+/** How wide the archive button opens on a row, which the title makes room for. */
+const ARCHIVE_WIDTH = 24;
+/** Pixels a scrolling title moves each second. */
+const SCROLL_SPEED = 32;
+
+/** Where a title starts to fade before the end of the space it has, in pixels. Matches index.css. */
+const CHAT_FADE = 24;
+
+/**
+ * A chat's title fades out at its end instead of being cut off. While its row is pointed at, a
+ * title that does not fit scrolls to its end and back.
+ */
+function ChatTitle({
+  title,
+  hovered,
+  archivable,
+}: {
+  title: string;
+  hovered: boolean;
+  archivable: boolean;
+}) {
+  const clip = useRef<HTMLSpanElement>(null);
+  const [duration, setDuration] = useState<number>();
+  useLayoutEffect(() => {
+    const box = clip.current;
+    if (!hovered || !box || reducedMotion()) return setDuration(undefined);
+    // Measured before the archive button opens, so its width is counted in.
+    const room = box.clientWidth - (archivable ? ARCHIVE_WIDTH : 0) - CHAT_FADE;
+    const hidden = box.scrollWidth - room;
+    // The moving takes 70% of each pass, the rest is a pause at either end.
+    setDuration(box.scrollWidth > room ? Math.max(2.5, hidden / SCROLL_SPEED / 0.7) : undefined);
+  }, [hovered, archivable, title]);
+  return (
+    <span ref={clip} className="chat-title min-w-0 flex-1">
+      <span
+        className={cn("block w-max", duration && "animate-chat-title")}
+        style={duration ? { animationDuration: `${duration}s` } : undefined}
+      >
+        <TaskTitle title={title} className="block whitespace-nowrap" />
+      </span>
+    </span>
+  );
 }
 
 function ChatRow({
   task,
   state,
   open,
-  now,
+  onArchive,
   inProject = false,
 }: {
   task: TaskDto;
   state: ChatState;
   open: boolean;
-  now: number;
+  /** Left out where the chat cannot be archived: while it works, or in the tour. */
+  onArchive?: (() => void) | undefined;
   /** Lined up under its project's name. */
   inProject?: boolean;
 }) {
   const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
+  const [hovered, setHovered] = useState(false);
   return (
-    <li className="min-w-0">
+    <li
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      className={cn(
+        "group/row flex min-w-0 items-center hover:bg-foreground/[0.06]",
+        "has-[[aria-current]]:bg-foreground/[0.08] has-[[aria-current]]:shadow-[inset_2px_0_0_var(--foreground)]",
+      )}
+    >
       <Link
         to={`/tasks/${task.id}`}
         title={task.title}
         aria-current={open ? "page" : undefined}
         className={cn(
           ITEM,
-          CURRENT,
-          "text-[0.8125rem]",
+          "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
           inProject && "pl-7.5",
           loud ? "font-medium text-foreground" : "text-foreground/80",
         )}
       >
-        <span className="min-w-0 flex-1">
-          <TaskTitle key={task.id} title={task.title} className="block truncate" />
-        </span>
+        <ChatTitle key={task.id} title={task.title} hovered={hovered} archivable={!!onArchive} />
         <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-        <ChatMark state={state} age={shortAge(lastActivity(task), now)} />
+        <ChatMark state={state} />
       </Link>
+      {onArchive && (
+        <button
+          type="button"
+          aria-label={`Archive ${task.title}`}
+          title="Archive"
+          className={cn(
+            "grid h-6 w-0 shrink-0 cursor-pointer place-items-center overflow-hidden text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-focus-within/row:mr-1 group-focus-within/row:w-6 group-focus-within/row:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
+          )}
+          onClick={onArchive}
+        >
+          <ArchiveIcon aria-hidden="true" className="size-3.5" />
+        </button>
+      )}
     </li>
   );
+}
+
+/** Folds what it holds away, sliding it shut, and keeps it out of reach while shut. */
+function Fold({ open, children }: { open: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "grid motion-safe:transition-[grid-template-rows,opacity] motion-safe:duration-300 motion-safe:ease-panel",
+        open ? "grid-rows-[1fr]" : "grid-rows-[0fr] opacity-0",
+      )}
+    >
+      <div className="min-h-0 overflow-hidden" inert={!open} aria-hidden={!open || undefined}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Archives a chat from the sidebar, with a way back. Leaves its page if it is open. */
+function useArchive(openId: string | undefined) {
+  const { client } = useSession();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const archive = useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      client.setArchived(id, archived),
+    onSuccess: (task, { id, archived }) => {
+      applyTaskChange(queryClient, { kind: "upsert", task });
+      void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
+      if (!archived) return void toast.success("Chat restored");
+      toast.success("Chat archived", {
+        action: { label: "Undo", onClick: () => archive.mutate({ id, archived: false }) },
+      });
+      if (id === openId) void navigate("/tasks");
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+  return (task: TaskDto) => archive.mutate({ id: task.id, archived: true });
 }
 
 function ProjectFolder({
@@ -155,14 +253,14 @@ function ProjectFolder({
   onFold,
   states,
   openId,
-  now,
+  onArchive,
 }: {
   group: ChatGroup;
   folded: boolean;
   onFold: () => void;
   states: ReadonlyMap<string, ChatState>;
   openId: string | undefined;
-  now: number;
+  onArchive: ((task: TaskDto) => void) | undefined;
 }) {
   const [all, setAll] = useState(false);
   // One more than the limit is listed too, not hidden behind a button.
@@ -190,7 +288,7 @@ function ProjectFolder({
           <ProjectActions project={group.project} />
         </div>
       </div>
-      {!folded && (
+      <Fold open={!folded}>
         <ul aria-label={name}>
           {!group.tasks.length && (
             <li className="py-1.5 pr-2 pl-7.5 text-[0.8125rem] text-muted-foreground/70">
@@ -203,7 +301,7 @@ function ProjectFolder({
               task={task}
               state={states.get(task.id) ?? "done"}
               open={task.id === openId}
-              now={now}
+              onArchive={archiveFor(task, onArchive)}
               inProject
             />
           ))}
@@ -219,8 +317,45 @@ function ProjectFolder({
             </li>
           )}
         </ul>
-      )}
+      </Fold>
     </li>
+  );
+}
+
+/** A row's archive action, where the chat can be archived now. */
+const archiveFor = (task: TaskDto, onArchive: ((task: TaskDto) => void) | undefined) =>
+  onArchive && !isActive(task) ? () => onArchive(task) : undefined;
+
+/** A section's heading, which folds it away. */
+function SectionToggle({
+  id,
+  open,
+  onFold,
+  children,
+}: {
+  id: string;
+  open: boolean;
+  onFold: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <h2 id={id} className="min-w-0 flex-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        className={cn(
+          "flex h-8 cursor-pointer items-center gap-1 px-2 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+          HEADING,
+        )}
+        onClick={onFold}
+      >
+        {children}
+        <ChevronDownIcon
+          aria-hidden="true"
+          className={cn("size-3 motion-safe:transition-transform", !open && "-rotate-90")}
+        />
+      </button>
+    </h2>
   );
 }
 
@@ -294,7 +429,6 @@ function ChatList({
   practice: readonly TaskDto[] | undefined;
 }) {
   const { user } = useSession();
-  const now = useNow(30_000);
   const query = useAllTasks("mine");
   const { available, projects: projectQuery } = useChatProjects(!practice);
   const projectList = available && projectQuery.data ? projectQuery.data.projects : NO_PROJECTS;
@@ -319,6 +453,8 @@ function ChatList({
     return states;
   }, [projects, recents, seen, openId]);
   const needsYou = recents.filter((task) => states.get(task.id) === "needs-you").length;
+  const archive = useArchive(openId);
+  const onArchive = practice ? undefined : archive;
   const { fetchNextPage } = query;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
 
@@ -332,6 +468,7 @@ function ChatList({
   const keys = projects.map((group) => group.key);
   const allFolded = keys.length > 0 && keys.every((key) => folded.includes(key));
   const sectionOpen = !folded.includes(PROJECTS_SECTION);
+  const recentsOpen = !folded.includes(RECENTS_SECTION);
 
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
@@ -340,26 +477,13 @@ function ChatList({
         {available && (
           <section aria-labelledby="sidebar-projects" className="mb-4">
             <div className="group/row flex h-8 items-center gap-1 text-muted-foreground">
-              <h2 id="sidebar-projects" className="min-w-0 flex-1">
-                <button
-                  type="button"
-                  aria-expanded={sectionOpen}
-                  className={cn(
-                    "flex h-8 cursor-pointer items-center gap-1 px-2 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-                    HEADING,
-                  )}
-                  onClick={() => fold(PROJECTS_SECTION)}
-                >
-                  Projects
-                  <ChevronDownIcon
-                    aria-hidden="true"
-                    className={cn(
-                      "size-3 motion-safe:transition-transform",
-                      !sectionOpen && "-rotate-90",
-                    )}
-                  />
-                </button>
-              </h2>
+              <SectionToggle
+                id="sidebar-projects"
+                open={sectionOpen}
+                onFold={() => fold(PROJECTS_SECTION)}
+              >
+                Projects
+              </SectionToggle>
               <div className={cn("flex shrink-0 items-center pr-0.5", ON_HOVER)}>
                 <ListOptions
                   sort={sort}
@@ -377,77 +501,83 @@ function ChatList({
                 <NewProject />
               </div>
             </div>
-            {sectionOpen && (
-              <>
-                {projectQuery.isPending && (
-                  <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
-                    Loading projects…
-                  </p>
-                )}
-                {projectQuery.error && (
-                  <Button variant="ghost" size="sm" onClick={() => void projectQuery.refetch()}>
-                    Retry projects
-                  </Button>
-                )}
-                {projectQuery.isSuccess && !projects.length && (
-                  <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground/70">
-                    No projects yet
-                  </p>
-                )}
-                {projects.length > 0 && (
-                  <ul className="grid min-w-0 grid-cols-1 gap-1">
-                    {projects.map((group) => (
-                      <ProjectFolder
-                        key={group.key}
-                        group={group}
-                        folded={folded.includes(group.key)}
-                        onFold={() => fold(group.key)}
-                        states={states}
-                        openId={openId}
-                        now={now}
-                      />
-                    ))}
-                  </ul>
-                )}
-              </>
-            )}
+            <Fold open={sectionOpen}>
+              {projectQuery.isPending && (
+                <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+                  Loading projects…
+                </p>
+              )}
+              {projectQuery.error && (
+                <Button variant="ghost" size="sm" onClick={() => void projectQuery.refetch()}>
+                  Retry projects
+                </Button>
+              )}
+              {projectQuery.isSuccess && !projects.length && (
+                <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground/70">
+                  No projects yet
+                </p>
+              )}
+              {projects.length > 0 && (
+                <ul className="grid min-w-0 grid-cols-1 gap-1">
+                  {projects.map((group) => (
+                    <ProjectFolder
+                      key={group.key}
+                      group={group}
+                      folded={folded.includes(group.key)}
+                      onFold={() => fold(group.key)}
+                      states={states}
+                      openId={openId}
+                      onArchive={onArchive}
+                    />
+                  ))}
+                </ul>
+              )}
+            </Fold>
           </section>
         )}
         <section aria-labelledby="sidebar-recents">
-          <h2 id="sidebar-recents" className={cn("flex h-8 items-center gap-2 px-2", HEADING)}>
-            Recents
-            <NeedsYouCount count={needsYou} />
-          </h2>
-          {recents.length > 0 ? (
-            <ul aria-label="Recents" className="grid min-w-0 grid-cols-1">
-              {recents.map((task) => (
-                <ChatRow
-                  key={task.id}
-                  task={task}
-                  state={states.get(task.id) ?? "done"}
-                  open={task.id === openId}
-                  now={now}
-                />
-              ))}
-            </ul>
-          ) : (
-            !practice &&
-            !query.isPending &&
-            !query.error && (
-              <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
-                {states.size
-                  ? "All chats are in projects."
-                  : "No chats yet. Your first one will show up here."}
-              </p>
-            )
-          )}
-          {!practice && !query.error && (
-            <LoadMore
-              more={query.hasNextPage}
-              loading={query.isFetchingNextPage}
-              onLoad={loadMore}
-            />
-          )}
+          <div className="flex h-8 items-center text-muted-foreground">
+            <SectionToggle
+              id="sidebar-recents"
+              open={recentsOpen}
+              onFold={() => fold(RECENTS_SECTION)}
+            >
+              Recents
+              <NeedsYouCount count={needsYou} />
+            </SectionToggle>
+          </div>
+          <Fold open={recentsOpen}>
+            {recents.length > 0 ? (
+              <ul aria-label="Recents" className="grid min-w-0 grid-cols-1">
+                {recents.map((task) => (
+                  <ChatRow
+                    key={task.id}
+                    task={task}
+                    state={states.get(task.id) ?? "done"}
+                    open={task.id === openId}
+                    onArchive={archiveFor(task, onArchive)}
+                  />
+                ))}
+              </ul>
+            ) : (
+              !practice &&
+              !query.isPending &&
+              !query.error && (
+                <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
+                  {states.size
+                    ? "All chats are in projects."
+                    : "No chats yet. Your first one will show up here."}
+                </p>
+              )
+            )}
+            {!practice && !query.error && (
+              <LoadMore
+                more={query.hasNextPage}
+                loading={query.isFetchingNextPage}
+                onLoad={loadMore}
+              />
+            )}
+          </Fold>
         </section>
       </div>
     </nav>

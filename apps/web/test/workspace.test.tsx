@@ -4,7 +4,7 @@ import type { TaskDto } from "@af/core/api-contract";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
@@ -73,7 +73,12 @@ it("lists recent chats newest first with what each needs, and marks the open one
   expect(
     list.getAllByRole("link").map((link) => link.getAttribute("aria-label") ?? link.title),
   ).toEqual(["Export entries", "Pick a format", "How does auth work?", "Old docs fix"]);
-  expect(list.queryByRole("button")).toBeNull();
+  // A row's only control archives it, and a chat still at work has none.
+  expect(
+    list
+      .getAllByRole("button", { name: /^Archive/ })
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Archive How does auth work?", "Archive Old docs fix"]);
   list.getByRole("link", { name: "Pick a format, Needs your answer" });
   // One chat needs the person: the list and the way to a new chat both say so.
   expect(within(await chats()).getByRole("heading").textContent).toMatch(/Recents.*1/);
@@ -91,6 +96,52 @@ it("lists recent chats newest first with what each needs, and marks the open one
   expect(home.getAttribute("aria-current")).toBeNull();
   await user.click(home);
   await screen.findByRole("heading", { name: "New chat page" });
+});
+
+it("archives a chat from its row and leaves its page", async () => {
+  const user = userEvent.setup();
+  const tasks = [chat("Fix login", { updatedAt: at(3) }), chat("Old docs fix")];
+  const archived = new Set<string>();
+  const setArchived = vi.fn(async (id: string, archive: boolean) => {
+    if (archive) archived.add(id);
+    else archived.delete(id);
+    return taskDetail({
+      id,
+      title: id,
+      status: "completed",
+      updatedAt: at(4),
+      ...(archive && { archivedAt: at(4) }),
+    });
+  });
+  workspace(
+    tasks,
+    {
+      setArchived,
+      listTasks: async () => ({ tasks: tasks.filter((task) => !archived.has(task.id)) }),
+    },
+    "/tasks/Fix login",
+  );
+  const list = within(await chats());
+  await user.click(await list.findByRole("button", { name: "Archive Fix login" }));
+  expect(setArchived).toHaveBeenCalledWith("Fix login", true);
+  // The open chat was the one archived: the person lands on a new chat.
+  await screen.findByRole("heading", { name: "New chat page" });
+  await waitFor(() => expect(list.queryByRole("link", { name: /^Fix login/ })).toBeNull());
+});
+
+it("folds Recents away and remembers it", async () => {
+  const user = userEvent.setup();
+  const view = workspace([chat("Old docs fix")]);
+  const toggle = await screen.findByRole("button", { name: "Recents" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await user.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("link", { name: /^Old docs fix/ })).toBeNull();
+  view.unmount();
+  workspace([chat("Old docs fix")]);
+  expect(
+    (await screen.findByRole("button", { name: "Recents" })).getAttribute("aria-expanded"),
+  ).toBe("false");
 });
 
 it("says so when there are no chats yet, and nothing while they load or fail", async () => {

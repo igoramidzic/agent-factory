@@ -473,6 +473,21 @@
     }
   }
 
+  /* A sidebar chat's title that does not fit, scrolled to its end and back; set
+   * animation-duration. It stops where its end meets the fade, in its container's width. */
+  --animate-chat-title: chat-title ease-in-out infinite alternate;
+
+  @keyframes chat-title {
+    0%,
+    15% {
+      transform: translateX(0);
+    }
+    85%,
+    100% {
+      transform: translateX(min(0px, calc(100cqw - 100% - 24px)));
+    }
+  }
+
   /* A bar emptying over the time something stays; set animation-duration. */
   --animate-countdown: countdown linear forwards;
 
@@ -487,6 +502,13 @@
 }
 
 @layer components {
+  /* A sidebar chat's title fades out over its last 24px instead of being cut off. */
+  .chat-title {
+    container-type: inline-size;
+    overflow: hidden;
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+
   /* Scope the quieter card surface to history, leaving the sticky composer elevated. */
   [data-slot="task-history"] {
     --card: color-mix(in oklab, var(--thread-bg) 70%, var(--input));

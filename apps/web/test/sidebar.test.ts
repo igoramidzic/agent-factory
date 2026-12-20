@@ -5,7 +5,6 @@ import {
   lastActivity,
   readSidebarPrefs,
   saveSidebarPrefs,
-  shortAge,
   sidebarChats,
   sidebarKey,
   type SidebarPrefs,
@@ -91,22 +90,6 @@ it("says what each chat needs, and counts a result as news until it is opened", 
       false,
     ),
   ).toBe("failed");
-});
-
-it("gives a chat's age in a few characters", () => {
-  const now = Date.parse(at(20));
-  const ago = (seconds: number) => shortAge(new Date(now - seconds * 1000).toISOString(), now);
-  expect(ago(0)).toBe("now");
-  expect(ago(59)).toBe("now");
-  expect(ago(60)).toBe("1m");
-  expect(ago(59 * 60)).toBe("59m");
-  expect(ago(3 * 3600)).toBe("3h");
-  expect(ago(2 * 86_400)).toBe("2d");
-  expect(ago(13 * 86_400)).toBe("13d");
-  expect(ago(28 * 86_400)).toBe("4w");
-  // A clock that runs behind the server never shows a chat from the future.
-  expect(ago(-90)).toBe("now");
-  expect(shortAge("not a date", now)).toBe("");
 });
 
 it("remembers the sidebar per person and deployment, and survives anything else in storage", () => {

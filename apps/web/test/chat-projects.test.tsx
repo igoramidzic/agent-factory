@@ -254,7 +254,8 @@ it("keeps project selection exclusive to new chats", async () => {
   const list = within(await screen.findByRole("list", { name: "Launch" }));
   const link = list.getByRole("link", { name: /Fix/ });
   expect(link.getAttribute("aria-current")).toBe("page");
-  expect(list.queryByRole("button")).toBeNull();
+  // The row's one control archives it: nothing on it picks a project.
+  expect(list.getByRole("button").getAttribute("aria-label")).toBe("Archive Fix");
   expect(screen.queryByRole("button", { name: /^Project(?:,|$)/ })).toBeNull();
   await user.click(screen.getByRole("link", { name: "New chat in Billing" }));
   await button("Project, Billing");
