@@ -5,6 +5,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes, useNavigate } from "react-router";
 import { expect, it, vi } from "vitest";
+import { ComposerDock } from "../src/components/composer-dock";
+import { TaskComposer } from "../src/components/task-composer";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
 import { disagreement, pendingInput, taskDetail } from "./task-detail";
@@ -27,6 +29,38 @@ function openTask(task: TaskDetailDto, client: Partial<AgentFactoryClient> = {})
     },
   });
 }
+
+it.each(["Enter", "Send message"])("keeps focus after the first message via %s", async (send) => {
+  const user = userEvent.setup();
+  const chat = taskDetail({ ...running, workflow: "conversation" });
+  renderPage(
+    <ComposerDock>
+      <Routes>
+        <Route path="/" element={<TaskComposer />} />
+        <Route path="/c/:id" element={<TaskPage />} />
+      </Routes>
+    </ComposerDock>,
+    {
+      path: "*",
+      client: {
+        catalog: async () => ({ tlas: [], conversationsAvailable: true, chatWorkspace: true }),
+        createConversation: async () => chat,
+        getTask: async () => chat,
+        listEvents: async () => ({ events: [] }),
+        async *streamEvents() {
+          yield* [];
+        },
+      },
+    },
+  );
+  await user.type(await screen.findByRole("textbox", { name: "Message" }), "Hello");
+  if (send === "Enter") await user.keyboard("{Enter}");
+  else await user.click(screen.getByRole("button", { name: send }));
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await waitFor(() => expect(box).toHaveProperty("readOnly", false));
+  await user.keyboard("Follow up");
+  expect(box).toHaveProperty("value", "Follow up");
+});
 
 it("shows the original automation reason after a manual follow-up", async () => {
   openTask({

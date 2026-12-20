@@ -22,7 +22,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import {
+  Link,
+  Navigate,
+  NavigationType,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  useParams,
+} from "react-router";
 import { toast } from "sonner";
 import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
 import { PublicationButton, publishing } from "@/components/publication";
@@ -83,6 +91,8 @@ export function TaskPage() {
 function TaskDetail({ id }: { id: string }) {
   const { client, user, reviewsAvailable } = useSession();
   const navigate = useNavigate();
+  const location = useLocation();
+  const navigation = useNavigationType();
   const queryClient = useQueryClient();
   const now = useNow();
   const task = useTask(id);
@@ -843,6 +853,11 @@ function TaskDetail({ id }: { id: string }) {
                       waiting={waiting}
                     />
                   )
+                }
+                focusKey={
+                  navigation === NavigationType.Push && location.state === "focus-composer"
+                    ? location.key
+                    : undefined
                 }
                 onQueue={queue}
                 readOnly={send.isPending}
