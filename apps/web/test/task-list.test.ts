@@ -118,6 +118,24 @@ describe("live task cache", () => {
     expect(cache.getQueryData(mine)).toBeUndefined();
   });
 
+  it("keeps an open chat out of history when a late update follows archive", () => {
+    const cache = new QueryClient();
+    const detail = ["tasks", "detail", done.id];
+    cache.setQueryData(detail, done);
+    cache.setQueryData(mine, { pages: [{ tasks: [done] }], pageParams: [""] });
+    const archived = { ...done, archivedAt: "2026-11-04", updatedAt: "2026-11-04" };
+    applyTaskChange(cache, { kind: "upsert", task: archived });
+    const history = () => cache.getQueryData<InfiniteData<TaskPage>>(mine)?.pages[0]?.tasks;
+    expect(history()).toEqual([]);
+    applyTaskChange(cache, { kind: "upsert", task: done });
+    expect(history()).toEqual([]);
+    const restored = { ...done, updatedAt: "2026-11-05" };
+    applyTaskChange(cache, { kind: "upsert", task: restored });
+    expect(history()).toEqual([restored]);
+    applyTaskChange(cache, { kind: "upsert", task: archived });
+    expect(history()).toEqual([restored]);
+  });
+
   it("drops an archived task from the list and takes it back once restored", () => {
     const listed = { pages: [{ tasks: [row] }], pageParams: [""] };
     const archived = { ...row, archivedAt: "2026-12-20T10:00:00.000Z", updatedAt: "9" };

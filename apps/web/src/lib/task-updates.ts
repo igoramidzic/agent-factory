@@ -9,12 +9,7 @@ type Change = Exclude<TaskUpdate, { kind: "sync" }>;
 
 /** Keep the original server cursor even if the last row disappears. New tasks
  * go on the first page. Older follow-ups stay visible beyond loaded history. */
-export function patchPages(data: Pages, update: Change): Pages {
-  // An archived task has left the lists, though it is still there to open.
-  const change: Change =
-    update.kind === "upsert" && update.task.archivedAt
-      ? { kind: "deleted", id: update.task.id, mine: update.task.mine }
-      : update;
+export function patchPages(data: Pages, change: Change): Pages {
   const id = change.kind === "upsert" ? change.task.id : change.id;
   let found = false;
   const patch = (tasks: TaskDto[]) => {
@@ -27,6 +22,7 @@ export function patchPages(data: Pages, update: Change): Pages {
       return tasks.toSpliced(index, 1, { ...current, activity: change.activity });
     if (current.updatedAt > change.task.updatedAt) return tasks;
     const task = change.task;
+    if (task.archivedAt) return tasks.toSpliced(index, 1);
     // Mutation responses lack the activity snapshot sent by the stream.
     return tasks.toSpliced(
       index,
@@ -42,7 +38,7 @@ export function patchPages(data: Pages, update: Change): Pages {
     ...(page.olderActive && { olderActive: patch(page.olderActive) }),
   }));
   const first = pages[0];
-  if (!found && first && change.kind === "upsert") {
+  if (!found && first && change.kind === "upsert" && !change.task.archivedAt) {
     const task = change.task;
     const last = pages.at(-1)?.beforeNext;
     if (last && task.createdAt < last) {
@@ -82,14 +78,18 @@ export function applyTaskChange(cache: QueryClient, change: Change) {
     if (!query || (query.state.isInvalidated && !query.isActive())) continue;
     const apply = () => {
       if (cache.getQueryCache().get(query.queryHash) !== query) return;
+      // Once archived, the row is gone. The open chat's detail still tells us
+      // whether an update arriving after archive or Undo is out of date.
+      if (change.kind === "upsert") {
+        const current = cache.getQueryData<TaskDetailDto>(detail);
+        if (current && current.updatedAt > change.task.updatedAt) return;
+      }
       if (key === list) {
         cache.setQueryData<Pages>(key, (data) => data && patchPages(data, change));
       } else if (change.kind === "deleted") {
         void cache.invalidateQueries({ queryKey: key });
       } else if (change.kind === "upsert") {
-        cache.setQueryData<TaskDetailDto>(key, (old) =>
-          old && old.updatedAt > change.task.updatedAt ? old : change.task,
-        );
+        cache.setQueryData<TaskDetailDto>(key, change.task);
       }
     };
     if (query.state.fetchStatus === "fetching" && query.promise)
