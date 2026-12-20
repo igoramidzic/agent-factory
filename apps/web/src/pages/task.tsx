@@ -471,21 +471,43 @@ function TaskDetail({ id }: { id: string }) {
   const archiveAction = {
     name: data.archivedAt ? "/unarchive" : "/archive",
     label: data.archivedAt ? "Unarchive" : "Archive",
+    keywords: data.archivedAt ? ["restore", "unhide"] : ["hide", "done"],
     icon: data.archivedAt ? ArchiveRestoreIcon : ArchiveIcon,
     disabled: archive.isPending || (!data.archivedAt && live),
     run: () => archive.mutate(!data.archivedAt),
   };
+  const sideChatAction = {
+    name: "/side-chat",
+    label: "Start side chat",
+    keywords: ["btw", "sidechat", "side chat", "aside", "by the way"],
+    icon: MessageCircleIcon,
+    run: () => openSideChat(crypto.randomUUID()),
+  };
   const archiveHint = !data.archivedAt && live ? "Archive it once it has stopped" : undefined;
   const commands: SlashCommand[] = [
-    { name: "/changes", label: "View changes", icon: FileDiffIcon, run: openChanges },
+    {
+      name: "/changes",
+      label: "View changes",
+      keywords: ["diff", "files", "edits"],
+      icon: FileDiffIcon,
+      run: openChanges,
+    },
     { ...archiveAction, label: archiveHint ?? archiveAction.label + " this chat" },
-    { name: "/copy-link", label: "Copy chat link", icon: LinkIcon, run: copyChatLink },
+    {
+      name: "/copy-link",
+      label: "Copy chat link",
+      keywords: ["link", "url", "share"],
+      icon: LinkIcon,
+      run: copyChatLink,
+    },
   ];
+  if (sideChatAvailable) commands.push(sideChatAction);
   if (chat?.models && selection) commands.push(picker.command);
   if (live)
     commands.push({
       name: "/stop",
       label: "Stop task",
+      keywords: ["cancel", "interrupt"],
       icon: SquareIcon,
       run: () => cancel.mutate(),
     });
@@ -549,8 +571,8 @@ function TaskDetail({ id }: { id: string }) {
           mine && (
             <>
               {sideChatAvailable && (
-                <DropdownMenuItem onSelect={() => openSideChat(crypto.randomUUID())}>
-                  <MessageCircleIcon /> Start side chat
+                <DropdownMenuItem onSelect={sideChatAction.run}>
+                  <sideChatAction.icon /> {sideChatAction.label}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem

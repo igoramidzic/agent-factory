@@ -715,6 +715,31 @@ it("restores a chat by clicking a command, then opens Changes from the keyboard"
   expect(box).toHaveProperty("value", "");
 });
 
+it("finds commands by alternate names and skips unavailable side chats", async () => {
+  const user = userEvent.setup();
+  openTask(running);
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  for (const [query, name] of [
+    ["diff", "changes"],
+    ["url", "copy-link"],
+    ["cancel", "stop"],
+    ["home", "new"],
+    ["s", "stop"],
+  ]) {
+    await user.clear(box);
+    await user.type(box, "/" + query);
+    expect(screen.getByRole("option", { selected: true }).textContent?.split(" ")[0]).toBe(name);
+  }
+  await user.clear(box);
+  await user.type(box, "/hide");
+  expect(screen.getByRole("option", { name: /^archive / }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  await user.clear(box);
+  await user.type(box, "/btw");
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+
 it("runs the highlighted command from the footer and keeps the message box focused", async () => {
   const user = userEvent.setup();
   const sendMessage = vi.fn();

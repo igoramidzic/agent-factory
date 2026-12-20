@@ -25,6 +25,7 @@ export function useModelCommand() {
     command: {
       name: "/model",
       label: "Model settings",
+      keywords: ["thinking", "effort", "settings"],
       icon: CpuIcon,
       run: () => onOpenChange(true),
     },

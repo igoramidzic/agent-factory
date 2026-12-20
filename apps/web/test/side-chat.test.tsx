@@ -41,6 +41,27 @@ const proposal: SideTurn = {
   sent: false,
 };
 
+it("starts a fresh side chat from /btw without sending the command to the task", async () => {
+  const user = userEvent.setup();
+  const sideChats = vi.fn().mockResolvedValue({ chats: [], turns: [] });
+  const sendMessage = vi.fn();
+  open({ sideChats, sendMessage });
+  const main = await screen.findByRole("textbox", { name: "Message the agents" });
+  for (const query of ["/side", "/side-chat", "/side chat", "/sidechat", "/bt", "/BTW"]) {
+    await user.clear(main);
+    await user.type(main, query);
+    const option = screen.getByRole("option");
+    expect(option.textContent).toBe("side-chat Start side chat");
+    expect(option.getAttribute("aria-selected")).toBe("true");
+  }
+  await user.keyboard("{Enter}");
+  expect(await input()).toBe(document.activeElement);
+  expect(sideChats).toHaveBeenCalledWith(task.id, expect.any(String));
+  expect(main).toHaveProperty("value", "");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
 it("answers separately, previews a handoff and sends only once confirmed without consuming the main draft", async () => {
   const user = userEvent.setup();
   const turns: SideTurn[] = [];

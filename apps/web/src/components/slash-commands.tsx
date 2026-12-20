@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import type { SlashCommand } from "@/lib/commands";
+import { matchSlashCommands, type SlashCommand } from "@/lib/commands";
 
 /** Keep focus in the textarea. Only a single leading command can take over Enter. */
 export function useSlashCommands(
@@ -24,10 +24,7 @@ export function useSlashCommands(
   const selected = useRef<HTMLDivElement>(null);
   // null closes the list. An edit starts over at the first available command.
   const [highlight, setHighlight] = useState<string | null>(null);
-  const matches =
-    commands && highlight !== null && value.startsWith("/")
-      ? commands.filter((command) => command.name.startsWith(value.toLowerCase()))
-      : [];
+  const matches = commands && highlight !== null ? matchSlashCommands(commands, value) : [];
   const available = matches.filter((command) => !command.disabled);
   const active = available.find((command) => command.name === highlight) ?? available[0];
   const open = matches.length > 0;
