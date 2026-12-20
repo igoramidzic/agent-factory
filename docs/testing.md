@@ -41,6 +41,8 @@ This example runs the full suite on a machine with Podman. The subshell uses a r
 
 For private editing use the same disposable server and sandbox settings. `pnpm test packages/core/test/drafts.test.ts apps/api/test/drafts.test.ts apps/worker/test/execution.test.ts apps/web/test/changes-panel.test.tsx` exercises overlay validation, migration, authorization, cancellation and recovery, remote claims, real checkout and the panel. Use the full unfiltered run for coverage. The [browser trial](workspace-v1.md#verified-private-drafts) records separate live-model observations. Keep live tests on a dedicated schema and ports with private execution only.
 
+For [explicit publication](workspace-v1.md#verified-publication), use the same database and container settings with `pnpm test apps/worker/test/publication.test.ts apps/worker/test/remote-store.test.ts apps/web/test/publication.test.tsx apps/web/test/activity.test.ts packages/core/test/publication.test.ts packages/scm-git/test/github.test.ts packages/scm-gitlab/test/gitlab.test.ts`. The worker suite uses temporary bare repositories, a scripted independent reviewer and simulated hosted requests. Inspect actual refs, parent and tree, provider call counts and the persisted event sequence. Keep all write tests on disposable fixtures.
+
 ## Decide what to test
 
 Start with the smallest real boundary that would expose a broken change. For a fix, run the regression against the original behavior and check that it fails for the expected reason. Keep the test when the fix lands.

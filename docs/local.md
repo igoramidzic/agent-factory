@@ -17,7 +17,7 @@ To try [private chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIO
 
 ### Run checks in private chat
 
-Upgrade through migration `0024_private_drafts` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside private chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
+Upgrade through migration `0025_private_publications` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside private chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
 
 For example, bake the package manager and a lockfile-matched pnpm store into the image at a fixed path outside the checkout. Set the same store path in the image for installation and configure catalog `setup: ["pnpm install --offline --frozen-lockfile"]`. Prepare the cache in a trusted build without running project scripts. For a dependency-free fixture use `setup: []`. Setup and commands cannot reach package registries or a host database. Check actual passed and skipped counts. No test database is injected. Read reports before the command exits.
 
@@ -25,11 +25,17 @@ Ask a question, request a check, then expand the command for status and output. 
 
 ### Edit privately
 
-Apply [0024](../packages/db/migrations/0024_private_drafts.sql) with `pnpm db:migrate` against the intended schema before starting this version, even with flags off. Upgrade every queue reader first. With private chat and isolated execution enabled as above, use a trusted image containing Node 24 and git. Set `AF_CONVERSATION_EDITS=true` on compatible workers and then on the API. All three features default off. Keep the process sandbox disabled for private execution.
+Apply [0025](../packages/db/migrations/0025_private_publications.sql) with `pnpm db:migrate` against the intended schema before starting this version, even with flags off. Upgrade every queue reader first. With private chat and isolated execution enabled as above, use a trusted image containing Node 24 and git. Set `AF_CONVERSATION_EDITS=true` on compatible workers and then on the API. All three features default off. Keep the process sandbox disabled for private execution.
 
 **New chat** defaults to **Private chat** when editing is available. Choose a repository. Ask about a function, request an edit and open **Changes**. Compare **All changes** with **Last edit** and expand the check history. Use **Revision history** to restore, undo or discard. Stop preserves the previous save. Review **Partial** before resuming or dropping an interrupted attempt. Resume adopts the recovered files and leaves the next instruction to you. Set `AF_RUNNER_MAX_WARM=0` to exercise a fresh checkout. A moved branch requires a new chat for the newer head.
 
-Catalog `readOnly: true` permits source inspection and isolated temporary commands when enabled. It blocks persistent private editing and recovery mutations. Background tasks retain their existing patch-only rules. Select **Background task** explicitly for the legacy flow, which can publish according to policy. Private drafts have no publication action. See [limits and retention](runners.md#reconstructing-private-drafts).
+Catalog `readOnly: true` permits source inspection and isolated temporary commands when enabled. It blocks persistent private editing and recovery mutations. Background tasks retain their existing patch-only rules. Select **Background task** explicitly for the legacy flow, which can publish according to policy. Private drafts require a separate, explicit publication action. See [limits and retention](runners.md#reconstructing-private-drafts).
+
+### Publish a private draft
+
+After [upgrading the queue readers](runners.md#publishing-private-drafts), enable `AF_CONVERSATION_PUBLICATION=true` on isolated workers and then the API. It defaults off. Keep the private editing prerequisites and use a writable repository with `AF_SCM_GIT_MODE=read-write`. Use a local path or file URL for branch-only git. For GitHub use local authentication and a writable GitHub CLI account. Check the displayed account before publishing.
+
+Open **Publish** beside Changes. Enter a new branch and a public commit message. For GitHub add the draft pull request title and description. Run checks and review. Inspect the complete patch and both heads, then confirm the exact effects. Closing the dialog leaves the job visible in the same chat. Reopen **Recovery** after an interruption, check the remote and confirm only a known missing step. [Recovery and replay](workspace-api.md#recovery-and-replay) explains when work must stay locked. Later edits stay private until another confirmation.
 
 ## Quick start
 

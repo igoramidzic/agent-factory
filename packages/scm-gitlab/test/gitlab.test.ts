@@ -1,3 +1,4 @@
+import type { Publication } from "@af/core";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -476,4 +477,45 @@ describe("the GitLab adapter", () => {
     );
     expect(calls).toEqual([]);
   });
+});
+
+it("binds merge requests to the authorized GitLab account and approved public fields", async () => {
+  const adapter = scm({ gitUrlTemplate: undefined }).publication!("group/sub/app");
+  routes["GET /api/v4/user"] = { json: { username: "igor" } };
+  routes["GET " + PROJECT] = {
+    json: {
+      path_with_namespace: "group/sub/app",
+      permissions: { group_access: { access_level: 30 } },
+    },
+  };
+  routes["GET " + PROJECT + "/merge_requests"] = { json: [mr({ description: "public" })] };
+  routes["POST " + PROJECT + "/merge_requests"] = { json: mr() };
+  expect(await adapter.identity()).toMatchObject({
+    account: "igor",
+    repository: "https://gitlab.example.com/group/sub/app",
+  });
+  expect(await adapter.requests!("agent-factory/one")).toMatchObject([
+    { sameRepo: true, body: "public", number: 7 },
+  ]);
+  const action = {
+    branch: "work",
+    target: "trunk",
+    request: { title: "Draft: Update", body: "public" },
+  } as Publication;
+  expect(await adapter.create!(action)).toBe("sent");
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+    {
+      source_branch: "work",
+      target_branch: "trunk",
+      title: "Draft: Update",
+      description: "public",
+    },
+  ]);
+  routes["POST " + PROJECT + "/merge_requests"] = { status: 403 };
+  expect(await adapter.create!(action)).toBe("rejected");
+  routes["POST " + PROJECT + "/merge_requests"] = { status: 500 };
+  await expect(adapter.create!(action)).rejects.toThrow();
+  expect(() => scm().publication!("group/sub/app")).toThrow();
+  routes["GET " + PROJECT] = { json: { path_with_namespace: "group/sub/app", permissions: {} } };
+  await expect(adapter.identity()).rejects.toThrow();
 });

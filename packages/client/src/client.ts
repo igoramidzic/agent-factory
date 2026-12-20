@@ -51,6 +51,7 @@ import {
   type SandboxesResponse,
   type SendMessageRequest,
   type TaskChanges,
+  type PublicationAction,
   type DraftAction,
   type TaskDetailDto,
 } from "@af/core/api-contract";
@@ -123,6 +124,7 @@ export interface AgentFactoryClient {
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
+  publication(id: string, body: PublicationAction): Promise<TaskChanges>;
   draftAction(id: string, body: DraftAction): Promise<TaskChanges>;
   reply(id: string, request: ReplyRequest): Promise<TaskDetailDto>;
   /**
@@ -354,6 +356,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       request("GET", ROUTES.events(taskId), eventsResponseSchema, {
         query: { after: opts.after, limit: opts.limit },
       }),
+    publication: (id, body) => request("POST", ROUTES.publication(id), taskChangesSchema, { body }),
     draftAction: (id, body) => request("POST", ROUTES.draft(id), taskChangesSchema, { body }),
     taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),

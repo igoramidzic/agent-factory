@@ -660,6 +660,25 @@ function Item({
         </Row>
       );
     }
+    case "publication": {
+      const r = item.receipt;
+      return (
+        <Row at={at}>
+          <p className="text-xs wrap-anywhere">
+            <strong>Publication · {r.phase}</strong> · {r.branch} → {r.target}
+            {r.pushed && " · pushed " + r.commit?.slice(0, 12)}{" "}
+            {r.link && (
+              <a className="underline" href={r.link.url} target="_blank" rel="noreferrer">
+                Request #{r.link.number}
+              </a>
+            )}
+          </p>
+          <p className="text-xs wrap-anywhere text-muted-foreground">
+            {r.repository} · Draft {r.revision.slice(0, 8)} · Requester {r.actor.slice(0, 8)}
+          </p>
+        </Row>
+      );
+    }
     case "branch":
       return (
         <Row at={at}>

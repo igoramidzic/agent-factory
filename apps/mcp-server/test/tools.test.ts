@@ -28,6 +28,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     listEvents: vi.fn(() => Promise.resolve({ events: [] as EventDto[] })),
     taskChanges: vi.fn(),
     draftAction: vi.fn(),
+    publication: vi.fn(),
     reply: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
     sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
     extendWorkspace: vi.fn(() => Promise.resolve(makeTask())),

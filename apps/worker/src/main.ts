@@ -230,15 +230,22 @@ if (env.AF_CONVERSATION_EXECUTION && sandboxes.id !== "docker")
   throw new Error("Private execution needs an isolated Docker or Podman runner.");
 const runnerId = env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId;
 const execution = env.AF_CONVERSATION_EXECUTION
-  ? executionWorker(env, store, workerId, sandboxes, async (claim) => {
-      if (remote) return remote.executionToken(claim.taskId, claim.lease);
-      const { key } = await resolveSecretKey(database!.pool, env.AF_SECRET_KEY);
-      return currentGitLabToken({
-        store: database!.store,
-        secrets: createSecretBox(key),
-        userId: claim.requesterId,
-      });
-    })
+  ? executionWorker(
+      env,
+      store,
+      workerId,
+      sandboxes,
+      async (claim) => {
+        if (remote) return remote.executionToken(claim.taskId, claim.lease);
+        const { key } = await resolveSecretKey(database!.pool, env.AF_SECRET_KEY);
+        return currentGitLabToken({
+          store: database!.store,
+          secrets: createSecretBox(key),
+          userId: claim.requesterId,
+        });
+      },
+      models,
+    )
   : undefined;
 const worker = new Worker({
   execution,

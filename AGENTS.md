@@ -16,6 +16,10 @@ Use this guide across the monorepo and read any nearer `AGENTS.md` for the files
 - Use workspace package exports for cross-package imports. Keep browser entry points free of Node-only dependencies.
 - For deployment changes, consult [Cloud Run](docs/cloud-run.md) and [runners](docs/runners.md). Company-side handoffs live in [docs/hydrogen](docs/hydrogen/README.md).
 
+## Web workspace PRs
+
+Use [the workspace handoff](docs/workspace-next.md) for the current direction, delivery record and next PR. When asked to **write the next PR**, reconcile the checkout with that record and refresh the implementation prompt only. When asked to **implement the next PR**, follow the active brief and update the handoff with actual results before finishing. Leave selection of the following PR for the next planning request.
+
 ## Keybank and Hydrogen
 
 - The Keybank laptop has a separate GitLab repository on `igor-dev`. Preserve company edits. Before each review, Hydrogen updates local `igor-dev` from a fresh read-only copy of upstream `main` using the [snapshot guide](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.

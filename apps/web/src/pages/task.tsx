@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 import { ChangesButton, ChangesPanel, type ChangesTarget } from "@/components/changes-panel";
+import { PublicationButton, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
@@ -47,7 +48,13 @@ function TaskDetail({ id }: { id: string }) {
   const transition = conversation
     ? feed.events.findLast(
         (e) =>
-          ["task.completed", "task.failed", "task.cancelled", "task.status"].includes(e.type) ||
+          [
+            "task.completed",
+            "task.failed",
+            "task.cancelled",
+            "task.status",
+            "publication",
+          ].includes(e.type) ||
           (e.type === "execution" && ["queued", "provisioning"].includes(String(e.payload.phase))),
       )
     : undefined;
@@ -60,9 +67,11 @@ function TaskDetail({ id }: { id: string }) {
           ? transition.payload.phase === "queued"
             ? "queued"
             : "running"
-          : transition.type.slice(5);
+          : transition.type === "publication"
+            ? undefined
+            : transition.type.slice(5);
     const cached = queryClient.getQueryData<{ status: string }>(["tasks", "detail", id]);
-    if (cached?.status === expected) return;
+    if (expected && cached?.status === expected) return;
     const controller = new AbortController();
     void client
       .getTask(id)
@@ -139,10 +148,11 @@ function TaskDetail({ id }: { id: string }) {
   const draftEvent = conversation
     ? feed.events.findLast(
         (e) =>
-          e.type === "draft" &&
-          ["saved", "partial", "restored", "discarded", "conflict", "failed"].includes(
-            String(e.payload.phase),
-          ),
+          e.type === "publication" ||
+          (e.type === "draft" &&
+            ["saved", "partial", "restored", "discarded", "conflict", "failed"].includes(
+              String(e.payload.phase),
+            )),
       )
     : undefined;
   const changes = useTaskChanges(
@@ -157,6 +167,11 @@ function TaskDetail({ id }: { id: string }) {
         : draftEvent?.seq
       : undefined,
   );
+  const publication = changes.data?.draft?.publication;
+  const locked =
+    publishing(publication) ||
+    publication?.phase === "uncertain" ||
+    publication?.phase === "missing";
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
   // Without changes there is nothing to offer, whatever was chosen before.
   const changed = Boolean(draftEvent) || (counts !== undefined && counts.files > 0);
@@ -255,7 +270,7 @@ function TaskDetail({ id }: { id: string }) {
       panel={
         <ChangesPanel
           changes={changes.error && conversation ? undefined : changes.data}
-          busy={live}
+          busy={live || locked}
           error={changes.error ? errorMessage(changes.error) : undefined}
           target={target}
           full={shown === "full"}
@@ -282,12 +297,21 @@ function TaskDetail({ id }: { id: string }) {
         history={history}
         actions={
           changed && (
-            <ChangesButton
-              ref={changesButton}
-              open={beside}
-              counts={counts}
-              onClick={() => setPanel(beside ? "closed" : "open")}
-            />
+            <>
+              {conversation && mine && !changes.error && changes.data?.draft && (
+                <PublicationButton
+                  draft={changes.data.draft}
+                  busy={live}
+                  hasChanges={!!changes.data.files.length}
+                />
+              )}
+              <ChangesButton
+                ref={changesButton}
+                open={beside}
+                counts={counts}
+                onClick={() => setPanel(beside ? "closed" : "open")}
+              />
+            </>
           )
         }
         details={
@@ -373,7 +397,7 @@ function TaskDetail({ id }: { id: string }) {
                 label="Message the agents"
                 placeholder={placeholder}
                 busy={send.isPending}
-                disabled={waiting || cancelling}
+                disabled={waiting || cancelling || locked}
                 resume={cancelled}
                 onStop={live ? () => cancel.mutate() : undefined}
                 onSend={() => {

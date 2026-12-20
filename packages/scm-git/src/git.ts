@@ -17,6 +17,7 @@
  * for opening one (GitLab does), it is passed along.
  */
 
+import { gitPublication } from "./publication";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
@@ -81,7 +82,7 @@ interface GitResult {
   stderr: string;
 }
 
-function runGit(
+export function runGit(
   binary: string,
   args: readonly string[],
   options: {
@@ -360,6 +361,7 @@ export function createGitScm(options: GitScmOptions): ScmProvider {
     id: options.id ?? "git",
     canWrite,
     opensPullRequests: false,
+    publication: (slug) => gitPublication(options, mirror(slug).url, author),
 
     getRepo(slug): Promise<RepoInfo> {
       const entry = mirror(slug);

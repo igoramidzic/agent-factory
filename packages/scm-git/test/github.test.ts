@@ -1,3 +1,4 @@
+import type { Publication } from "@af/core";
 import { beforeEach, expect, it, vi } from "vitest";
 import { createGitHubScm, githubDirectory, openGitHubRepository } from "../src";
 
@@ -190,4 +191,38 @@ it("reads a GitHub tree and regular blob with only fixed GET requests at the res
   await expect(openGitHubRepository(slug, sha, signal)).rejects.toMatchObject({
     code: "unavailable",
   });
+});
+
+it("checks the publishing account and sends just the confirmed draft fields", async () => {
+  const adapter = createGitHubScm({
+    dataDir: "unused",
+    author: { name: "Fixture", email: "test@example.test" },
+  }).publication!(slug);
+  run
+    .mockReturnValueOnce({ login: "me" })
+    .mockReturnValueOnce({ full_name: "ME/Demo", archived: false, permissions: { push: true } })
+    .mockReturnValueOnce([{ ...pr, body: "details" }])
+    .mockReturnValueOnce(pr);
+  expect(await adapter.identity()).toMatchObject({
+    account: "me",
+    repository: "github.com/me/demo",
+  });
+  expect(await adapter.requests!(input.head)).toMatchObject([
+    { number: 3, sameRepo: true, body: "details" },
+  ]);
+  const action = {
+    branch: input.head,
+    target: input.base,
+    request: input,
+  } as unknown as Publication;
+  expect(await adapter.create!(action)).toBe("sent");
+  expect(run.mock.calls.filter((c) => c[1].includes("POST")).map((c) => c[2])).toEqual([input]);
+  run.mockReturnValueOnce(422);
+  expect(await adapter.create!(action)).toBe("rejected");
+  run.mockReturnValueOnce(500);
+  await expect(adapter.create!(action)).rejects.toThrow();
+  run
+    .mockReturnValueOnce({ login: "me" })
+    .mockReturnValueOnce({ full_name: slug, permissions: { push: false } });
+  await expect(adapter.identity()).rejects.toThrow();
 });

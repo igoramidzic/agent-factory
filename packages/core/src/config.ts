@@ -237,6 +237,7 @@ export const envSchema = z.object({
   AF_CONVERSATIONS_ENABLED: flag(false),
   AF_CONVERSATION_EXECUTION: flag(false),
   AF_CONVERSATION_EDITS: flag(false),
+  AF_CONVERSATION_PUBLICATION: flag(false),
   AF_CONVERSATION_MAX: int(8),
   /**
    * Who can look at a task: the person who asked for it, or everyone signed in.

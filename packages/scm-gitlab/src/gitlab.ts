@@ -57,6 +57,7 @@ export interface GitLabScmOptions {
 }
 
 interface MergeRequestPayload {
+  description?: string;
   iid: number;
   web_url: string;
   title: string;
@@ -504,6 +505,77 @@ export function createGitLabScm(options: GitLabScmOptions): ScmProvider {
     id: "gitlab",
     canWrite,
     opensPullRequests: true,
+    publication(slug) {
+      const project = remote(slug);
+      if (
+        !/^[\w.-]+(?:\/[\w.-]+)+$/.test(project) ||
+        project.split("/").some((p) => p === "." || p === "..") ||
+        gitUrlTemplate !== instance + "/{slug}.git"
+      )
+        throw Error("Unsupported publication transport");
+      const adapter = transport.publication!(project);
+      return {
+        ...adapter,
+        async identity() {
+          const user = await gitlab.request<{ username: string }>("account", "GET", "/user");
+          const repo = await api<{
+            path_with_namespace: string;
+            archived: boolean;
+            permissions?: {
+              project_access?: { access_level: number };
+              group_access?: { access_level: number };
+            };
+          }>("access", project, "GET", projectRoute(project));
+          if (
+            !user.username ||
+            repo.archived ||
+            repo.path_with_namespace.toLowerCase() !== project.toLowerCase() ||
+            Math.max(
+              repo.permissions?.project_access?.access_level ?? 0,
+              repo.permissions?.group_access?.access_level ?? 0,
+            ) < 30
+          )
+            throw Error("Access unavailable");
+          const { identity } = await adapter.identity();
+          return {
+            account: user.username,
+            repository: new URL(instance).href.replace(/\/$/, "") + "/" + project.toLowerCase(),
+            identity,
+          };
+        },
+        async requests(branch) {
+          const query = new URLSearchParams({
+            state: "all",
+            scope: "all",
+            source_branch: branch,
+            per_page: "100",
+          });
+          const rows = await api<MergeRequestPayload[]>(
+            "inspect",
+            project,
+            "GET",
+            projectRoute(project) + "/merge_requests?" + query.toString(),
+          );
+          if (rows.length >= 100) throw Error("Incomplete request list");
+          return rows.map((r) => ({ ...toPullRequestInfo(r), body: r.description ?? "" }));
+        },
+        async create(action) {
+          requireWrite("publication");
+          try {
+            await api("publication", project, "POST", projectRoute(project) + "/merge_requests", {
+              source_branch: action.branch,
+              target_branch: action.target,
+              title: action.request!.title,
+              description: action.request!.body,
+            });
+            return "sent";
+          } catch (e) {
+            if (e instanceof ScmError && [400, 403, 422].includes(e.status ?? 0)) return "rejected";
+            throw e;
+          }
+        },
+      };
+    },
     threads,
 
     async getRepo(slug): Promise<RepoInfo> {

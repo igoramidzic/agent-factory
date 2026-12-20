@@ -29,6 +29,7 @@ export interface WorkerOptions {
   store: RunnerStore;
   execution?: {
     limits: BoxLimits;
+    publish?: (claim: NonNullable<WorkClaim["publication"]>, signal: AbortSignal) => Promise<void>;
     run: (claim: ExecutionClaim, signal: AbortSignal) => Promise<void>;
   };
   /** Runs the pipeline for one task until it finishes, waits on a human, or is aborted. */
@@ -179,7 +180,7 @@ export class Worker {
               sawEmpty = true;
               break;
             }
-            this.launch(task.id, task.execution);
+            this.launch(task.id, task.execution, task.publication);
           }
         } while (this.pumpAgain && !this.stopping);
       } catch (error) {
@@ -202,14 +203,22 @@ export class Worker {
     })();
   }
 
-  private launch(taskId: string, execution?: ExecutionClaim): void {
+  private launch(
+    taskId: string,
+    execution?: ExecutionClaim,
+    publication?: WorkClaim["publication"],
+  ): void {
     const controller = new AbortController();
     const done = (
-      execution
-        ? this.options
-            .execution!.run(execution, controller.signal)
-            .catch(() => this.options.log.error({ taskId }, "Execution interrupted"))
-        : this.execute(taskId, controller)
+      publication
+        ? this.options.execution!.publish!(publication, controller.signal).catch(() =>
+            this.options.log.error({ taskId }, "Publication interrupted"),
+          )
+        : execution
+          ? this.options
+              .execution!.run(execution, controller.signal)
+              .catch(() => this.options.log.error({ taskId }, "Execution interrupted"))
+          : this.execute(taskId, controller)
     ).finally(() => {
       this.active.delete(taskId);
       if (!this.stopping) this.pump();

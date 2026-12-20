@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   executeCommand,
+  publishDraft,
+  type PublicationClaim,
+  type ModelRegistry,
   PreparedWorkspaces,
   projectRoot,
   type ExecutionClaim,
@@ -11,14 +14,17 @@ import {
 } from "@af/core";
 import { openGitRepository, openGitHubRepository, resolveRemoteUrl } from "@af/scm-git";
 import { openGitLabRepository } from "@af/scm-gitlab";
-import { createScmRegistry } from "./providers";
+import { createScmRegistry, pipelineConfig } from "./providers";
 
 export function executionWorker(
   env: Env,
   store: RunnerStore,
   workerId: string,
   sandboxes: SandboxProvider,
-  personal: (claim: ExecutionClaim) => Promise<string | null>,
+  personal: (
+    claim: Pick<ExecutionClaim, "taskId" | "requesterId" | "lease">,
+  ) => Promise<string | null>,
+  models?: ModelRegistry,
 ) {
   const cache = new PreparedWorkspaces(
     Math.min(env.AF_RUNNER_MAX_WARM, env.AF_RUNNER_MAX),
@@ -27,10 +33,49 @@ export function executionWorker(
   return {
     limits: {
       drafts: env.AF_CONVERSATION_EDITS,
+      publicationRecovery: Boolean(env.AF_CONVERSATION_EDITS && models),
+      publication: Boolean(env.AF_CONVERSATION_PUBLICATION && env.AF_CONVERSATION_EDITS && models),
       max: env.AF_RUNNER_MAX,
       perUser: env.AF_USER_MAX_ACTIVE_TASKS,
     },
     close: () => cache.close(),
+    async publish(claim: PublicationClaim, stop: AbortSignal) {
+      const { action, lease } = claim;
+      if (
+        !models ||
+        !store.publicationUpdate ||
+        !env.AF_CONVERSATION_EDITS ||
+        (!env.AF_CONVERSATION_PUBLICATION && action.phase !== "reconciling") ||
+        sandboxes.id !== "docker"
+      )
+        throw Error("Publication unavailable");
+      let credential: string | undefined;
+      await publishDraft(
+        {
+          models,
+          sandboxes,
+          config: pipelineConfig(env),
+          update: (change) => store.publicationUpdate!(action.taskId, workerId, lease, change),
+          async authorize() {
+            let token;
+            if (
+              action.base.provider === "gitlab" &&
+              env.AF_GITLAB_ENABLED &&
+              env.AF_GITLAB_SIGNIN
+            ) {
+              token = await personal({ taskId: action.taskId, lease, requesterId: action.actor });
+              if (!token || (credential && credential !== token)) throw Error("Access unavailable");
+              credential = token;
+            }
+            return createScmRegistry(env, token ? { gitlabToken: token } : {}).get(
+              action.base.provider,
+            );
+          },
+        },
+        claim,
+        stop,
+      );
+    },
     async run(claim: ExecutionClaim, stop: AbortSignal) {
       const { taskId, lease, repo, revision } = claim;
       const cancel = new AbortController();

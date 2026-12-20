@@ -18,6 +18,7 @@ import {
   TASK_STATUSES,
   createTaskRequestSchema,
   createConversationSchema,
+  publicationActionSchema,
   draftActionSchema,
   type DraftAction,
   findTicket,
@@ -109,6 +110,8 @@ export interface AppOptions {
   conversationsEnabled?: boolean;
   executionEnabled?: boolean;
   editingEnabled?: boolean;
+  publicationProviders?: string[];
+  submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
   storeDraft?: PgStore["taskDraft"];
   taskModels?: CatalogResponse["taskModels"];
@@ -457,6 +460,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         options.executionEnabled && {
           executionAvailable: true,
           ...(options.editingEnabled && { editingAvailable: true }),
+          ...(options.editingEnabled &&
+            options.publicationProviders?.length &&
+            options.submitPublication && { publicationAvailable: true }),
         }),
       ...(github && { githubAvailable: true }),
       ...additional,
@@ -914,8 +920,30 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         const changes = await options.storeDraft(task.id, task.requesterId, head, action);
         if (changes.draft && !options.editingEnabled) changes.draft.editable = false;
+        if (
+          changes.draft?.editable &&
+          options.conversationsEnabled &&
+          options.executionEnabled &&
+          options.editingEnabled &&
+          options.submitPublication &&
+          options.publicationProviders?.includes(changes.draft.base.provider)
+        )
+          changes.draft.publishable = true;
         return changes;
       }
+      api.post("/tasks/:id/publication", async (request) => {
+        const task = await ownTask(request);
+        const input = parse(publicationActionSchema, request.body);
+        if (!options.submitPublication || task.options.workflow !== "conversation")
+          throw new HttpError(409, "conflict", "Publication unavailable.");
+        if (input.action !== "stop") {
+          const changes = await draft(task);
+          if (input.action !== "reconcile" && !changes.draft?.publishable)
+            throw new HttpError(409, "conflict", "Publication unavailable.");
+        }
+        await options.submitPublication(task.id, task.requesterId, input);
+        return draft((await store.getTask(task.id))!);
+      });
       api.post("/tasks/:id/draft", async (request) =>
         draft(await ownTask(request), parse(draftActionSchema, request.body)),
       );

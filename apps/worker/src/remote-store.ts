@@ -29,6 +29,7 @@ import {
   type ExecutionStore,
   type BoxLimits,
   type WorkClaim,
+  type PublicationUpdate,
   type ExecutionUpdate,
   type RunnerHello,
   type ReportingRunnerStore,
@@ -226,6 +227,9 @@ export class RemoteStore implements ReportingRunnerStore {
     return this.call("executionUpdate", taskId, { lease, update }) as ReturnType<
       ExecutionStore["executionUpdate"]
     >;
+  }
+  publicationUpdate(taskId: string, _worker: string, lease: string, update: PublicationUpdate) {
+    return this.call("publicationUpdate", taskId, { lease, update }) as Promise<boolean>;
   }
   executionToken(taskId: string, lease: string) {
     return this.call("executionToken", taskId, { lease }) as Promise<string | null>;

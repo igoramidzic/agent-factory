@@ -7,6 +7,7 @@
  * not an API to build on. docs/runners.md says when it is used.
  */
 
+import { publicationUpdateSchema } from "./ports/publication";
 import { executionUpdateSchema, type ExecutionStore } from "./ports/execution";
 import { z } from "zod";
 import type { InputRequest, Task, TaskEvent } from "./domain";
@@ -58,8 +59,11 @@ export const RUNNER_CALLS = {
       max: seq.positive(),
       perUser: seq.positive(),
       drafts: z.boolean().optional(),
+      publication: z.boolean().optional(),
+      publicationRecovery: z.boolean().optional(),
     }),
   }),
+  publicationUpdate: z.object({ lease: z.uuid(), update: publicationUpdateSchema }),
   executionUpdate: z.object({ lease: z.uuid(), update: executionUpdateSchema }),
   executionToken: z.object({ lease: z.uuid() }),
   claimNextTask: z.object({ leaseMs, warm: z.boolean().optional() }),

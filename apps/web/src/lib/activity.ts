@@ -6,6 +6,8 @@ import { decisionOption, directDecisionPrompt, type DecisionPrompt } from "@af/c
 import {
   agentContextSchema,
   conversationEventSchema,
+  publicationEventSchema,
+  type PublicationEvent,
   draftEventSchema,
   executionPayloadSchema,
   type ExecutionPayload,
@@ -304,6 +306,11 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
   const p = event.payload;
   const next: Activity = { ...previous, lastEventAt: event.createdAt };
   switch (event.type) {
+    case "publication": {
+      const data = publicationEventSchema.safeParse(p).data;
+      if (data) next.step = "publication." + data.phase;
+      break;
+    }
     case "draft": {
       const data = draftEventSchema.safeParse(p).data;
       if (data) next.step = "draft." + data.phase;
@@ -425,6 +432,7 @@ export type CommandItem = Base & {
   result?: ExecutionResult;
 };
 export type TimelineItem =
+  | (Base & { kind: "publication"; receipt: PublicationEvent })
   | CommandItem
   | (Base &
       (
@@ -588,6 +596,15 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
     if (event.type === "step.started" || (event.type === "task.status" && p["status"] === "queued"))
       openTools.clear();
     switch (event.type) {
+      case "publication": {
+        const receipt = publicationEventSchema.safeParse(p).data;
+        if (receipt) {
+          const prior = items.at(-1);
+          if (prior?.kind === "publication" && prior.receipt.id === receipt.id) items.pop();
+          items.push({ ...base, kind: "publication", receipt });
+        }
+        break;
+      }
       case "draft": {
         const data = draftEventSchema.safeParse(p).data;
         if (data?.executionId && data.files) edits.set(data.executionId, data.files);
@@ -905,6 +922,7 @@ export function threadEntries(items: readonly TimelineItem[]) {
     if (
       index <= lastOutcome &&
       ((item.kind === "message" && item.conversation) ||
+        item.kind === "publication" ||
         item.kind === "execution" ||
         item.kind === "outcome" ||
         item.kind === "user" ||

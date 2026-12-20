@@ -258,6 +258,7 @@ type FileDiff = {
 };
 type DraftRevision = {
   id: string;
+  historical?: boolean;
   parent: string | null;
   turn: number;
   action: string;
@@ -268,6 +269,9 @@ type DraftRevision = {
 type Draft = {
   id: string;
   editable?: boolean;
+  publishable?: boolean;
+  publication?: Publication;
+  published?: Publication;
   base: RepositoryRevision;
   headSha: string | null;
   current: DraftRevision | null;
@@ -456,6 +460,59 @@ Use the existing SSE cursor and `conversationEventSchema`. Pair a `draft` reques
 ```
 
 A checkpoint or saving event is provisional. Only saved, restored and discarded events reflect committed transitions. Refetch changes after these, a partial, failure, conflict or terminal turn. Invalidate old checks on stale. On reconnect apply each sequence once and refetch after a gap. Never resubmit an edit from a stream event. The shared client handles transport for web, CLI and MCP. Existing task consumers can ignore the new event and optional fields. No runner credentials or file bodies travel in draft activity.
+
+## Publish a private draft
+
+Use `client.publication(id, body)` for `POST /v1/tasks/:id/publication`. The requester must still have repository access. The catalog can advertise `publicationAvailable: true`. Check `draft.publishable` on the current task too. All actions return the latest `TaskChanges`. A successful HTTP response can mean queued work. Read `draft.publication` for the latest action and `draft.published` for the last completed destination. Both are optional. Older clients can ignore them.
+
+### Prepare and confirm
+
+Wait for a completed, nonempty revision and resolve any partial edit. Use a new branch for the first publication. Set `request` only for the first hosted publication. This example prepares a draft PR or MR.
+
+```json
+{
+  "action": "prepare",
+  "requestId": "d5d36053-c5d7-4389-a13a-c13a3267e5ac",
+  "revision": "f7dbafe0-27a5-42e9-a3fb-22beab27b861",
+  "branch": "work/ledger-rounding",
+  "message": "Round ledger entries once",
+  "request": {
+    "title": "Round ledger entries once",
+    "body": "Keep sub-cent precision until the total is known."
+  }
+}
+```
+
+Message and title take 1–180 characters on one line. Body takes 1–8,000. The preview includes the action UUID in the commit trailer and request description, plus the draft title prefix for GitLab. Use only developer-supplied public fields. Preparing replaces an earlier idle preview. Changing the text or draft requires another preparation.
+
+Wait for `preparing` to become `ready`, `blocked` or `stopped`. Show the actual public payload, actor, repository, source and target, expected heads, base, revision, digest, commit and [evidence](../packages/core/src/api-contract.ts). A null `sourceHead` requires a new branch. `evidence.diff` is the complete reviewed patch. The Changes panel can have abbreviated hunks. Evidence also includes author identity, provider account, tree, policy fingerprint, base and draft check results, reviewer, findings and separate preparation, verification and review times in milliseconds. Never infer consent from a message, a passed check or a stream event.
+
+Only after explicit confirmation copy the current action ID and its server-issued approval UUID into a new request.
+
+```json
+{
+  "action": "confirm",
+  "requestId": "fc49f12d-4192-408c-bb6d-9d46d8139b46",
+  "id": "bf399c08-1e4d-45f8-a441-44619569c9e4",
+  "approval": "01ed4af2-6028-43a6-a597-a8904b3ef659"
+}
+```
+
+The normal sequence is `queued → pushing → pushed → creating → published`. Plain git and follow-up commits skip creation. A follow-up uses the same source and original target. A linked open same-repository request receives the commit without changing its title, body, reviewers or draft status.
+
+### Recovery and replay
+
+| Action      | Required fields besides `action` | Behavior                                                                                                                                                                |
+| ----------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stop`      | `requestId`, `id`                | Cancel preparation, an idle preview or pending work. Before the write starts this prevents dispatch. After dispatch inspect the receipt for known or uncertain effects. |
+| `reconcile` | `requestId`, `id`                | Read the host again from `uncertain` or `missing`. The `reconciling` job can recognize success or a missing creation step. It cannot send a write.                      |
+| `finish`    | `requestId`, `id`, `approval`    | After a separate confirmation in `missing`, enter `finishing` and create only the missing request if still needed.                                                      |
+
+`pushed` records a confirmed branch write. `attempted` tracks a request submission with no definitive rejection. An ambiguous send with no matching remote result stays unresolved. Do not start another publication to get around this. New turns, changes to saved work and deletion are blocked while jobs run or the destination is reserved, including `missing` and `uncertain`. A stopped or blocked preflight preserves the draft. An idle preview does not lock editing. A later revision invalidates its confirmation even when the bytes match.
+
+Retry the same body with its original request UUID. Reusing a key with changed inputs yields 409. A second confirmation of the same action and approval cannot queue another push, even with a different key. Invalid bodies yield 400. Another requester sees 404. Denied repository reads yield 403. An unavailable capability, busy task, branch reservation, invalid transition or stale input can yield 409. Worker failures appear in `phase` and `issue`. Refresh the task and changes after any lost response.
+
+Consume requester-only `publication` events using the same ordered SSE cursor. Payloads include `id`, `actor`, `revision`, `phase`, `repository`, `branch`, `target`, `pushed` and optional `messageId`, `commit` and `link: { number, url }`. The envelope supplies the timestamp. Refetch task detail and changes after transitions and reconnects. A successful receipt advances the base to the new source commit and starts an empty revision with action `published`. Earlier revisions marked `historical` remain inspectable but cannot be restored across the base change. Deleting a resolved chat removes its private history and leaves public effects in place.
 
 ## Example replay
 

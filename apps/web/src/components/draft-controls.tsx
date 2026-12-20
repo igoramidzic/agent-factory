@@ -133,7 +133,8 @@ export function DraftControls({
             >
               <option value="">Earlier revision</option>
               {history.slice(1).map((r) => (
-                <option key={r.id} value={r.id}>
+                <option key={r.id} value={r.id} disabled={r.historical}>
+                  {r.historical ? "Earlier base · " : ""}
                   Turn {r.turn} · {r.action} · {r.id.slice(0, 8)}
                 </option>
               ))}

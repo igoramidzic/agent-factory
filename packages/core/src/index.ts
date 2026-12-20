@@ -33,3 +33,5 @@ export * from "./ports/repository";
 export * from "./ports/execution";
 export * from "./pipeline/execution";
 export * from "./pipeline/drafts";
+export * from "./ports/publication";
+export * from "./pipeline/publication";

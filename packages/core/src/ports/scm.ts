@@ -1,3 +1,4 @@
+import type { PublicationTransport } from "./publication";
 /**
  * Plain git publishes a branch. GitHub adds pull requests through the local
  * GitHub CLI. GitLab opens merge requests through its API.
@@ -139,6 +140,7 @@ export interface PullRequestThreads {
 }
 
 export interface ScmProvider {
+  publication?(slug: string): PublicationTransport;
   readonly id: string;
   /** False when the adapter is configured read-only; publishing then ends in a patch. */
   readonly canWrite: boolean;

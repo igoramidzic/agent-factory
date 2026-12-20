@@ -1,8 +1,8 @@
 # Agent Factory v1 · Web workspace implementation plan
 
-**Status — private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Enable [on-demand commands](runners.md#private-command-execution) separately on isolated runners. [Private editing](#3-edit-test-and-keep-a-draft-across-turns) adds durable drafts behind `AF_CONVERSATION_EDITS`. Explicit publication remains open.
+**Status — private chat is available behind `AF_CONVERSATIONS_ENABLED`.** The [service runtime](pi-sdk.md#private-chat-in-the-api) reads committed files and streams answers without a box. See the [API and replay contract](workspace-api.md). Existing background tasks keep their execution and publication behavior. Enable [on-demand commands](runners.md#private-command-execution) separately on isolated runners. [Private editing](#3-edit-test-and-keep-a-draft-across-turns) adds durable drafts behind `AF_CONVERSATION_EDITS`. [Verified publication](#verified-publication) is opt-in behind `AF_CONVERSATION_PUBLICATION` on compatible isolated runners.
 
-Start with the [first three pull requests](#suggested-first-three-pull-requests). Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
+Start with the [workspace handoff and next PR](workspace-next.md). This plan describes the product milestones. A milestone may take several PRs. Use the [feature checklist](workspace-scope.md) to track scope and the exit tests below to decide when a milestone is ready. When a test passes, link the change and its verification beside the relevant item. Record any remaining deployment blockers here without including credentials.
 
 ## Delivery checklist
 
@@ -11,7 +11,7 @@ Start with the [first three pull requests](#suggested-first-three-pull-requests)
 - [ ] [2. Ask and Plan](#2-ship-the-private-ask-and-plan-experience) — answer a follow-up with every box busy, then reconnect and resume.
   - [x] [Service repository tools](../packages/core/src/agent/repository.ts) — [four turns at capacity and event replay](../apps/api/test/repository-chat.test.ts), [provider isolation](../apps/api/test/repositories.test.ts) and [lease recovery](../packages/db/test/db.test.ts).
 - [x] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
-- [ ] [4. Publish](#4-add-explicit-recoverable-publication) — publish the reviewed revision exactly once, including after a retry. Start the coding pilot here.
+- [x] [4. Publish](#4-add-explicit-recoverable-publication) — [publish the reviewed revision and reconcile interrupted writes](#verified-publication). Check deployment readiness before the coding pilot.
 - [ ] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
 - [ ] [6. Respond](#6-reply-resolve-and-implement-feedback) — reply, resolve and apply selected feedback from the same chat.
 - [ ] [7. Diagnose CI](#7-bring-failing-builds-into-chat) — explain a failed job and follow the replacement pipeline.
@@ -318,6 +318,26 @@ The accumulated diff held the one-line replacement and 19 new lines. Last edit i
 
 **Pilot A** — Developers can now replace the basic coding-chat loop, including publication. Pilot on a small set of repositories before expanding GitLab writes.
 
+#### Verified publication
+
+The [Publish dialog](../apps/web/src/components/publication.tsx) prepares a complete candidate from the saved revision and developer-entered public text. See the [action contract](workspace-api.md#publish-a-private-draft), [rollout and limits](runners.md#publishing-private-drafts) and [worker integration tests](../apps/worker/test/publication.test.ts). Plain git adds a branch. The hosted paths create a draft request once and then update its source branch by a direct child commit. Publication does not edit existing request text or send comments or reviewer invitations.
+
+A browser trial used the real web app, API, PostgreSQL, worker and Podman boxes with a seeded draft, one catalog assertion, scripted review and a temporary bare git remote. At 320 × 760 in dark mode and 1380 × 890 in light mode the chat stayed within the viewport. Escape returned focus, confirmation required the checkbox, keyboard submission worked and a fake password blocked preparation. The preview showed the executable edit, deletion and new file together. No branch existed before confirmation.
+
+| Stage   | Observed time | Measurement                                                         |
+| ------- | ------------: | ------------------------------------------------------------------- |
+| Prepare |        245 ms | Worker start through destination inspection and commit construction |
+| Verify  |      3,387 ms | Fresh base and candidate checkouts, setup and checks                |
+| Review  |        671 ms | Separate reviewer copy and scripted verdict                         |
+| Publish |        448 ms | Queue event through lost push receipt and visible uncertainty       |
+| Recover |        151 ms | Reconciliation event through published receipt                      |
+
+These are single fixture observations. The publish measurement includes 103 ms from push intent to uncertainty. The browser reloaded after the remote accepted the commit and the local acknowledgement was deliberately lost. The composer was locked. After replacing the API and worker instances, **Check remote again** found the exact commit. Events 6–13 recorded preparation, readiness, queue, push intent, uncertainty, reconciliation, push receipt and publication in order. The original target was unchanged, one new direct child existed and the same chat showed no unpublished changes with the composer enabled.
+
+A second trial used scripted Pi responses with the conversation service, worker and offline Podman checks. A repository question and “publish this” produced no publication event or branch. After explicit publication, a new edit went through checkout, restoration, capture and save on the published commit. Changes listed only the edited `note` file. Both remote heads and the published file bytes stayed unchanged.
+
+The worker suite separately uses Node tests in offline boxes, compares exact bytes, tree, modes and parent, and exercises a second publication. Simulated GitHub and GitLab each lost both the push acknowledgement and the request response. Each recorded one initial push, one draft creation and one later push to the linked branch. A moved target, closed or retargeted request, unsupported fork, competing chat, stale lease or lost access cannot authorize another write. [GitHub](../packages/scm-git/test/github.test.ts) and [GitLab](../packages/scm-gitlab/test/gitlab.test.ts) adapter fixtures inspect the actual request shapes. Live provider writes, live model review, company routing and Cloud Run remain unverified.
+
 ### 5. Build the GitLab review workspace
 
 This read-only work can start after step 1 if a second engineer is available. Writing fixes depends on steps 3 and 4.
@@ -379,12 +399,6 @@ This read-only work can start after step 1 if a second engineer is available. Wr
 - **GitLab** — Test paginated and stale responses, partial failures, duplicate requests, permission changes, deleted threads, malformed logs and mismatched pipeline revisions. Use a dedicated non-production project for live acceptance.
 - **Web** — Test keyboard navigation, saved composer drafts, long chats, narrow and wide layouts, light and dark themes, reconnection, empty states, errors and confirmation dialogs.
 - **Repository checks during implementation** — Follow the [testing guide](testing.md). Run focused suites, database-backed tests, `pnpm check`, `pnpm build` for bundled changes and the coverage gate. Follow the repository's 85% changed executable line requirement. Record any skipped integrations before rollout.
-
-## Suggested first three pull requests
-
-1. **Characterize today's behavior.** Start with [pipeline](../packages/core/test/pipeline.test.ts), [feedback](../packages/core/test/feedback.test.ts) and [worker end-to-end](../apps/worker/test/e2e.test.ts) tests. Add regression fixtures for follow-ups that write discussion text, patch carryover, steering during completion, cold recovery, and interrupted publication. Document the verified deployment constraints. No product behavior change.
-2. **Add a private workflow behind a disabled flag.** Extend task and runner contracts, enforce private visibility, separate legacy publication policy and prove private turns cannot write externally. Ship compatible readers before creating new tasks.
-3. **Deliver one complete Ask turn in the existing task page.** Pick a repo, ask, inspect citations, ask a follow-up, stop, refresh and resume. Verify no setup, model-directed shell or external writes. Verify a context-only follow-up starts no box even when every box slot is occupied. Measure first-token time separately from checkout latency.
 
 ## Reference material
 

@@ -119,6 +119,7 @@ if (env.AF_RUNNER_API) {
     ...(env.AF_CONVERSATION_EXECUTION && {
       executionLimits: {
         drafts: env.AF_CONVERSATION_EDITS,
+        publication: env.AF_CONVERSATION_PUBLICATION && env.AF_CONVERSATION_EDITS,
         max: env.AF_RUNNER_MAX,
         perUser: env.AF_USER_MAX_ACTIVE_TASKS,
       },
@@ -191,6 +192,26 @@ const app = await buildApp({
     env.AF_CONVERSATIONS_ENABLED && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
   privateRepositories: conversationRepositories(store, env, conversationToken),
   storeDraft: store.taskDraft.bind(store),
+  submitPublication: store.submitPublication.bind(store),
+  publicationProviders: env.AF_CONVERSATION_PUBLICATION
+    ? [
+        ...(env.AF_SCM_GIT_MODE === "read-write"
+          ? [
+              "git",
+              ...(env.AF_PROFILE === "local" &&
+              env.AF_AUTH_PROVIDER === "local" &&
+              env.AF_GITHUB_ENABLED
+                ? ["github"]
+                : []),
+            ]
+          : []),
+        ...(env.AF_GITLAB_ENABLED &&
+        env.AF_SCM_GITLAB_MODE === "read-write" &&
+        !env.AF_SCM_GITLAB_GIT_URL_TEMPLATE
+          ? ["gitlab"]
+          : []),
+      ]
+    : [],
   ...(env.AF_DEFAULT_MODEL && {
     taskModels: {
       available: env.AF_AVAILABLE_MODELS,

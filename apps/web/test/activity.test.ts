@@ -702,3 +702,28 @@ it("joins private answer batches including whitespace, replaces a lost lease and
     buildTimeline([...events, event("task.completed", { messageId, summary: "New answer" })]),
   ).toMatchObject([{ kind: "message", text: "New answer" }]);
 });
+
+it("replays publication receipts by action, keeping distinct confirmations and the latest result", () => {
+  const action = {
+    id: crypto.randomUUID(),
+    actor: "alex",
+    revision: crypto.randomUUID(),
+    branch: "work",
+    target: "main",
+    repository: "demo/app",
+    pushed: false,
+  };
+  const history = [
+    event("publication", { ...action, phase: "preparing" }),
+    event("publication", { ...action, phase: "queued" }),
+  ];
+  expect(summarize(history).step).toBe("publication.queued");
+  const complete = { ...action, phase: "published", pushed: true, commit: "a".repeat(40) };
+  const next = { ...action, id: crypto.randomUUID(), phase: "preparing" };
+  expect(
+    buildTimeline([...history, event("publication", complete), event("publication", next)]),
+  ).toMatchObject([
+    { kind: "publication", receipt: complete },
+    { kind: "publication", receipt: next },
+  ]);
+});

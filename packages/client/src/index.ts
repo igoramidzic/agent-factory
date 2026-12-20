@@ -9,6 +9,13 @@ export * from "./style";
 export {
   conversationEventSchema,
   draftEventSchema,
+  publicationActionSchema,
+  publicationSchema,
+  publicationEventSchema,
+  type Publication,
+  type PublicationAction,
+  type PublicationEvent,
+  type PublicationEvidence,
   draftActionSchema,
   draftSchema,
   type Draft,

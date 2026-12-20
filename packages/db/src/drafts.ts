@@ -144,6 +144,17 @@ export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: Draft
   if (partial)
     await db.query("DELETE FROM private_drafts WHERE id=$1 AND task_id=$2", [partial.id, id]);
   if (action.action === "drop") return { revision: current?.id ?? null, discard: true };
+  if (
+    action.target &&
+    !(
+      await db.query("SELECT 1 FROM private_drafts WHERE task_id=$1 AND id=$2 AND base=$3::jsonb", [
+        id,
+        action.target,
+        latest.base,
+      ])
+    ).rowCount
+  )
+    conflict();
   const source = partial
     ? validateContent(partial.base, partial)
     : await revision(db, id, action.target ?? (action.action === "undo" ? current!.parent : null));
@@ -184,7 +195,7 @@ export async function projectDraft(
   const parent = current && (await revision(db, task.id, current.parent));
   result.files = draftDiff(saved?.files ?? []);
   const history = await db.query<Row>(
-    "SELECT id,parent,turn,action,digest,created_at,completed_at FROM private_drafts WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY seq DESC",
+    "SELECT id,parent,turn,action,digest,created_at,completed_at,base FROM private_drafts WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY seq DESC",
     [task.id],
   );
   const { rows } = await db.query<ExecutionRow>(
@@ -213,7 +224,10 @@ export async function projectDraft(
     base: last.base,
     headSha,
     current: current ? metadata(current) : null,
-    history: history.rows.map(metadata),
+    history: history.rows.map((r) => ({
+      ...metadata(r),
+      ...(r.base.sha !== baseSha && { historical: true }),
+    })),
     latest: draftDiff(saved?.files ?? [], parent?.files),
     partial: show
       ? {

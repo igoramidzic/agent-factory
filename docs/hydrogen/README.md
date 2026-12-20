@@ -53,6 +53,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [40 · GitLab access for private chat](40-conversation-repository-access.md)           | Company-only GitLab credential and repository filters                   |
 | [41 · Private execution runners](41-private-execution-runners.md)                     | Company runner isolation and private RPC restrictions                   |
 | [42 · Draft transport](42-private-draft-transport.md)                                 | Private runner RPC body limits and draft fields                         |
+| [43 · Private publication routing](43-private-publication-routing.md)                 | Company queue predicates and runner RPC allowlists                      |
 
 ## Report
 

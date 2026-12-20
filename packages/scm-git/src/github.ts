@@ -10,6 +10,7 @@ export function githubProject(slug: string): string {
 }
 
 interface Pull {
+  body?: string;
   number: number;
   html_url: string;
   title: string;
@@ -102,6 +103,55 @@ export function createGitHubScm(
   return {
     ...git,
     opensPullRequests: true,
+    publication(slug) {
+      const project = githubProject(slug);
+      return {
+        ...git.publication!(project),
+        async identity() {
+          const account = (await request("user", "GET")) as { login: string };
+          const repo = await githubDirectory.get(project);
+          if (
+            !repo.canPush ||
+            repo.archived ||
+            !account.login ||
+            repo.slug.toLowerCase() !== project.toLowerCase()
+          )
+            throw Error("Access unavailable");
+          const { identity } = await git.publication!(project).identity();
+          return {
+            account: account.login,
+            repository: "github.com/" + repo.slug.toLowerCase(),
+            identity,
+          };
+        },
+        async requests(branch) {
+          const query = new URLSearchParams({
+            state: "all",
+            head: project.split("/")[0] + ":" + branch,
+            per_page: "100",
+          });
+          const rows = await api<Pull[]>(project, "pulls?" + query.toString());
+          if (rows.length >= 100) throw Error("Incomplete request list");
+          return rows.map((r) => ({ ...info(r), body: r.body ?? "" }));
+        },
+        async create(action) {
+          try {
+            await api(project, "pulls", "POST", {
+              head: action.branch,
+              base: action.target,
+              title: action.request!.title,
+              body: action.request!.body,
+              draft: true,
+            });
+            return "sent";
+          } catch (e) {
+            if (e instanceof GitHubError && [400, 403, 422].includes(e.status ?? 0))
+              return "rejected";
+            throw e;
+          }
+        },
+      };
+    },
     getRepo: (slug) => git.getRepo(githubProject(slug)),
     getBranchHead: (slug, branch) => git.getBranchHead(githubProject(slug), branch),
     getCloneAccess: (slug) => git.getCloneAccess(githubProject(slug)),

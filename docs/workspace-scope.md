@@ -16,11 +16,11 @@ The first pilot covers private conversation through publication. The full releas
 
 [Steps 0–1](workspace-v1.md#0-establish-deployment-and-compatibility-constraints) · 6 capabilities
 
-- [ ] **[Action permissions](https://docs.factory.com/autonomy-and-safety/permission-rules)** — Separate reading, editing, executing and publishing. Confirm external writes and enforce team policy server-side.
+- [x] **[Action permissions](https://docs.factory.com/autonomy-and-safety/permission-rules)** — Separate reading, editing, executing and publishing. Confirm external writes and enforce team policy server-side.
 - [x] **[Isolated execution](https://docs.factory.com/autonomy-and-safety/sandbox)** — Constrain file and network access. [Verified on Podman](../apps/worker/test/execution.test.ts) with offline setup, a clean copy per command and no host credentials or mounts. Process runners cannot enable private execution.
 - [ ] **[Secret protection](https://docs.factory.com/autonomy-and-safety/droid-shield)** — Scan outgoing changes for credentials. Extend protection to CI excerpts before sending them to a model.
 - [ ] **[Sign-in and roles](https://docs.factory.com/enterprise/identity-and-access)** — Reuse existing identity and team membership. Recheck authorization on every project action.
-- [ ] **[Action history](https://docs.factory.com/enterprise/audit-log)** — Record the actor, target, authorized action, revision and result for external writes.
+- [x] **[Action history](https://docs.factory.com/enterprise/audit-log)** — Record the actor, target, authorized action, revision and result for [private draft publication](workspace-api.md#recovery-and-replay).
 - [ ] **[Session data policy](https://docs.factory.com/enterprise/droid-session-data)** — Define who can see private discussions, how long they persist and how deletion works. Exclude raw CI logs.
 
 ### Private chat
@@ -40,14 +40,14 @@ The first pilot covers private conversation through publication. The full releas
 
 ### Editing and publishing
 
-[Steps 3–4](workspace-v1.md#3-edit-test-and-keep-a-draft-across-turns) · 6 capabilities · [Browser trial and recovery tests](workspace-v1.md#verified-private-drafts)
+[Steps 3–4](workspace-v1.md#3-edit-test-and-keep-a-draft-across-turns) · 6 capabilities · [Draft recovery](workspace-v1.md#verified-private-drafts) · [Publication trial](workspace-v1.md#verified-publication)
 
 - [x] **[Edit and test in chat](https://docs.factory.com/autonomy-and-safety/specification-mode)** — Ask for a change, run a focused test and ask for another edit. Reuse Pi and existing verification.
 - [x] **[Changes beside chat](https://docs.factory.com/factory-app/overview)** — Inspect the accumulated diff alongside the conversation before publishing.
 - [x] **[Cold resume with unpublished edits](workspace-v1.md)** — Restore the base commit, draft patch, conversation and test summary on a fresh runner. Detect a moved branch before applying edits.
 - [x] **[Warm follow-ups](workspace-v1.md)** — Reuse the existing short runner window for speed. Never rely on it for saved work.
-- [ ] **[Explicit publish action](workspace-v1.md)** — Preview the destination, diff and public text. Require confirmation for each push or request update.
-- [ ] **[One writer per branch](workspace-v1.md)** — Serialize publication to the same branch and reject stale heads. Allow independent private drafts.
+- [x] **[Explicit publish action](workspace-v1.md)** — Preview the destination, diff and public text. Require confirmation for each push or request update.
+- [x] **[One writer per branch](workspace-v1.md)** — Serialize publication to the same branch and reject stale heads. Allow independent private drafts.
 
 ### GitLab review
 

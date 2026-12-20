@@ -129,10 +129,22 @@ export function createRunnerCalls(
         throw new HttpError(403, "forbidden", "Execution disabled.");
       const claim = await store.claimWork(workerId, as(call).leaseMs, {
         ...options.executionLimits,
+        publicationRecovery:
+          options.executionLimits.drafts === true && as(call).limits.publicationRecovery === true,
+        publication:
+          options.executionLimits.publication === true && as(call).limits.publication === true,
         drafts: options.executionLimits.drafts === true && as(call).limits.drafts === true,
       });
-      if (claim && !claim.execution) await owned(claim.id, workerId);
+      if (claim && !claim.execution && !claim.publication) await owned(claim.id, workerId);
       return claim;
+    }
+    if (call === "publicationUpdate") {
+      if (!taskId || !store.publicationUpdate)
+        throw new HttpError(400, "invalid_request", "Missing publication.");
+      const { lease, update } = as(call);
+      if (!options.executionLimits?.publication && ["pushing", "creating"].includes(update.phase))
+        return false;
+      return store.publicationUpdate(taskId, workerId, lease, update);
     }
     if (call === "executionUpdate" || call === "executionToken") {
       if (!taskId || !store.executionUpdate || !store.executionRequester)

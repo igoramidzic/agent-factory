@@ -1,3 +1,5 @@
+import { Publications, latest, unlocked } from "./publications";
+import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
   checkpoint as checkpointDraft,
   conflict,
@@ -141,8 +143,8 @@ const REVIEW_URL = `COALESCE(
 
 const SERVICE = "options->>'workflow' = 'conversation'";
 const BOX = "options->>'workflow' IS DISTINCT FROM 'conversation'";
-const INFERENCE = "(" + SERVICE + " AND execution_id IS NULL)";
-const RUNNABLE = "(" + BOX + " OR execution_id IS NOT NULL)";
+const INFERENCE = "(" + SERVICE + " AND execution_id IS NULL AND publication_id IS NULL)";
+const RUNNABLE = "(" + BOX + " OR execution_id IS NOT NULL OR publication_id IS NOT NULL)";
 const SLOT_USED =
   "(" +
   RUNNABLE +
@@ -743,6 +745,7 @@ export class PgStore
   async postMessage(taskId: string, text: string, requestId?: string): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
+      await unlocked(db, task);
       const key = task.options.workflow === "conversation" ? requestId : undefined;
       if (key) {
         const prior = await db.query<{ text: string }>(
@@ -828,6 +831,10 @@ export class PgStore
   async requestCancel(taskId: string): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
+      if (task.publication_id) {
+        await this.publications(db, task).interrupted();
+        return mapTask(await this.lockTask(db, taskId));
+      }
       if (isTerminal(task.status) && !recoveredClarification(task)) return mapTask(task);
 
       if (task.status === "running") {
@@ -884,6 +891,7 @@ export class PgStore
           `task ${taskId} is running; cancel it and delete it once it has stopped`,
         );
       }
+      await unlocked(db, task);
       // Events, questions, transcripts and the checkpoint go with it (ON DELETE CASCADE).
       await db.query("DELETE FROM tasks WHERE id = $1", [taskId]);
     });
@@ -913,12 +921,38 @@ export class PgStore
     if (partial) await this.draftEvent(db, taskId, partial.turn, "partial", partial.id);
   }
 
+  private publications(db: Queryable, task: TaskRow) {
+    return new Publications(db, task, this.insertEvent.bind(this), async () => ({
+      repo: task.repo_id ? await this.getAccessibleRepo(task.requester_id, task.repo_id, db) : null,
+      tla: task.tla_id ? await this.getTla(task.tla_id, db) : null,
+    }));
+  }
+  async submitPublication(taskId: string, user: string, input: PublicationAction) {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      if (task.requester_id !== user || task.options.workflow !== "conversation") conflict();
+      await this.publications(db, task).submit(input);
+    });
+  }
+  async publicationUpdate(
+    taskId: string,
+    worker: string,
+    lease: string,
+    change: PublicationUpdate,
+  ) {
+    return this.tx(async (db) => {
+      const task = await this.lockTask(db, taskId);
+      return !!task.publication_id && this.publications(db, task).update(worker, lease, change);
+    });
+  }
+
   async taskDraft(taskId: string, user: string, headSha: string | null, action?: DraftAction) {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       if (task.requester_id !== user || !task.repo_id) conflict();
       const repo = ensureScope(task, await this.getAccessibleRepo(user, task.repo_id, db));
       if (action) {
+        await unlocked(db, task);
         const changed = await lifecycle(db, task, repo, action);
         if (changed) {
           const { turn } = parseState(task.state);
@@ -933,7 +967,18 @@ export class PgStore
           );
         }
       }
-      return projectDraft(db, task, repo, headSha);
+      const projection = await projectDraft(db, task, repo, headSha);
+      if (projection.draft) {
+        const last = (await latest(db, taskId))?.receipt;
+        const published =
+          last && (last.phase === "published" ? last : (await latest(db, taskId, true))?.receipt);
+        if (last) projection.draft.publication = last;
+        if (published) {
+          projection.draft.published = published;
+          projection.branch = published.branch;
+        }
+      }
+      return projection;
     });
   }
 
@@ -1079,6 +1124,18 @@ export class PgStore
       [taskId, worker, lease],
     );
     const row = rows[0];
+    if (!row) {
+      const pub = await this.pool.query<{ requester_id: string; repo_id: string; slug: string }>(
+        `SELECT t.requester_id,t.repo_id,p.policy#>>'{repo,slug}' AS slug FROM tasks t JOIN private_publications p ON p.id=t.publication_id WHERE t.id=$1 AND p.worker_id=$2 AND t.locked_by='conversation:box:'||$3 AND t.lease_expires_at>clock_timestamp() AND p.receipt#>>'{base,provider}'='gitlab'`,
+        [taskId, worker, lease],
+      );
+      const r = pub.rows[0];
+      if (!r) return null;
+      const repo = await this.getAccessibleRepo(r.requester_id, r.repo_id);
+      return repo?.scmProvider === "gitlab" && !repo.readOnly && repo.slug === r.slug
+        ? r.requester_id
+        : null;
+    }
     return row && (await this.executionRepo(this.pool, row)) ? row.requester_id : null;
   }
 
@@ -1434,7 +1491,13 @@ export class PgStore
 
   async claimWork(workerId: string, leaseMs: number, limits: BoxLimits): Promise<WorkClaim | null> {
     const claim = await this.claim(workerId, leaseMs, false, undefined, limits);
-    return claim ? { id: claim.id, execution: claim.execution } : null;
+    return claim
+      ? {
+          id: claim.id,
+          execution: claim.execution,
+          ...(claim.publication && { publication: claim.publication }),
+        }
+      : null;
   }
   private async claim(
     workerId: string,
@@ -1442,7 +1505,7 @@ export class PgStore
     warm: boolean,
     conversationLimit?: number,
     limits?: BoxLimits,
-  ): Promise<(Task & { execution?: ExecutionClaim }) | null> {
+  ): Promise<(Task & { execution?: ExecutionClaim; publication?: PublicationClaim }) | null> {
     return this.tx(async (db) => {
       if (limits)
         await db.query("SELECT pg_advisory_xact_lock(726241, hashtext(current_schema()))");
@@ -1456,11 +1519,11 @@ export class PgStore
         if (active.rows[0]!.full) return null;
       }
       const { rows } = await db.query<TaskRow & { queue_ms: number; locked_by: string }>(
-        `UPDATE tasks SET status = 'running', locked_by = CASE WHEN execution_id IS NOT NULL THEN 'conversation:box:'||gen_random_uuid()::text ELSE $1 END,
+        `UPDATE tasks SET status = 'running', locked_by = CASE WHEN execution_id IS NOT NULL OR publication_id IS NOT NULL THEN 'conversation:box:'||gen_random_uuid()::text ELSE $1 END,
                           warm_worker = CASE WHEN $3 THEN $1 ELSE NULL END,
                           warm_runner_id = NULL, warm_extensions = 0,
                           warm_until = NULL, warm_expires_at = NULL, warm_granted = false,
-                          lease_expires_at = now() + CASE WHEN execution_id IS NULL THEN $2::double precision ELSE 30000 END * interval '1 millisecond',
+                          lease_expires_at = now() + CASE WHEN execution_id IS NULL AND publication_id IS NULL THEN $2::double precision ELSE 30000 END * interval '1 millisecond',
                           started_at = COALESCE(started_at, now()), updated_at = now()
          FROM (
            -- NO KEY UPDATE, not UPDATE: a row being written that refers to the task
@@ -1469,12 +1532,13 @@ export class PgStore
            -- very task would then take another or find the queue empty and leave.
            SELECT id AS candidate, queued_at AS submitted FROM tasks
            WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? RUNNABLE : conversationLimit === undefined ? BOX : INFERENCE}
+             ${limits && !limits.publication ? (limits.publicationRecovery ? "AND (publication_id IS NULL OR EXISTS (SELECT 1 FROM private_publications p WHERE p.id=tasks.publication_id AND p.receipt->>'phase'='reconciling'))" : "AND publication_id IS NULL") : ""}
              ${limits && !limits.drafts ? "AND NOT EXISTS (SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id AND (e.checkpoint?'edit' OR e.checkpoint?'draftRevision'))" : ""}
              AND (warm_until IS NULL OR warm_until <= now())
              ${
                limits
                  ? `AND (dispatch_until>now() OR (SELECT count(*) FROM tasks WHERE ${SLOT_USED})<$4)
-              AND (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND b.status='running' AND (b.execution_id IS NOT NULL OR b.options->>'workflow' IS DISTINCT FROM 'conversation'))<$5`
+              AND (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND b.status='running' AND (b.execution_id IS NOT NULL OR b.publication_id IS NOT NULL OR b.options->>'workflow' IS DISTINCT FROM 'conversation'))<$5`
                  : ""
              }
            ORDER BY ${limits ? "coalesce(dispatch_until>now(),false) DESC, queued_at" : conversationLimit === undefined ? "created_at" : "queued_at"}, id
@@ -1486,6 +1550,13 @@ export class PgStore
       );
       const task = rows[0];
       if (!task) return null;
+      if (task.publication_id) {
+        const publication = await this.publications(db, task).claim(
+          workerId,
+          task.locked_by.slice("conversation:box:".length),
+        );
+        return publication ? { ...mapTask(task), publication } : null;
+      }
       if (task.execution_id) {
         const lease = task.locked_by.slice("conversation:box:".length);
         const result = await db.query<ExecutionRow>(
@@ -1771,6 +1842,7 @@ export class PgStore
       `SELECT 1 FROM tasks
        WHERE id = $1 AND ((locked_by = $2 AND status = 'running' AND lease_expires_at > now())
          OR ($3 AND warm_worker = $2 AND warm_until > now())
+       OR (lease_expires_at>now() AND publication_id IN (SELECT id FROM private_publications WHERE worker_id=$2))
        OR (lease_expires_at>now() AND execution_id IN (SELECT id FROM conversation_executions WHERE worker_id=$2)))`,
       [taskId, workerId, includeWarm],
     );
@@ -1801,7 +1873,7 @@ export class PgStore
       `SELECT r.running, q.execution,q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
        FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running' AND ${RUNNABLE}) r
        LEFT JOIN LATERAL (
-         SELECT id, execution_id IS NOT NULL AS execution, queued_at, created_at, warm_granted, warm_until > now() AS warm,
+         SELECT id, (execution_id IS NOT NULL OR publication_id IS NOT NULL) AS execution, queued_at, created_at, warm_granted, warm_until > now() AS warm,
            dispatch_until > now() AS pending, dispatch_id IS NOT NULL AND dispatch_until <= now() AS retry
          FROM tasks
          WHERE status = 'queued' AND NOT cancel_requested AND ${RUNNABLE}
@@ -1843,13 +1915,15 @@ export class PgStore
         // A running task with no lease at all has no worker either: treat it the same.
         `SELECT * FROM tasks
          WHERE (status = 'running' AND ${conversation ? SERVICE : RUNNABLE} AND (lease_expires_at IS NULL OR lease_expires_at < now()))
-         OR (execution_id IS NOT NULL AND status='queued' AND queued_at < now()-interval '30 minutes')
+         OR ((execution_id IS NOT NULL OR publication_id IS NOT NULL) AND status='queued' AND queued_at < now()-interval '30 minutes')
          ORDER BY created_at FOR UPDATE SKIP LOCKED`,
       );
       let requeued = false;
       for (const task of rows) {
         const attempts = task.attempts + 1;
-        if (task.cancel_requested) {
+        if (task.publication_id) {
+          await this.publications(db, task).interrupted();
+        } else if (task.cancel_requested) {
           await this.cancelTask(db, task.id, "cancelled after the worker lost its lease");
         } else if (task.execution_id) {
           const execution = (

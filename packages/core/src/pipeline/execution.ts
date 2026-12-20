@@ -242,32 +242,14 @@ async function executeAttempt(
       signal.throwIfAborted();
       seed = await sandboxes.create({ image, labels, signal, privateWorkspace: "prepare" });
       result.timing.provisionMs = elapsed(provision);
-      const setupBox = seed;
-      const guarded: Sandbox = {
-        ...seed,
-        async readFile(path) {
-          const file = shellQuote(path);
-          const read = await setupBox.exec(
-            `test -f ${file} && ! test -L ${file} && head -c 262144 -- ${file}`,
-            { timeoutMs: 10000, signal },
-          );
-          if (read.exitCode !== 0) throw new Error("Cannot read setup metadata");
-          return Buffer.from(read.stdout);
-        },
-        exec: (cmd, options) => setupBox.exec(cmd, { timeoutMs: 30000, ...options, signal }),
-      };
+      const guarded = privateSandbox(seed, signal);
       stage = "checkout";
       await send({ phase: "checkout" });
       const checkout = now();
       const transport = await scm.getCloneAccess(repo.slug);
       if (!transport.snapshot || !seed.freeze) throw new Error("Missing isolated transport");
       const bytes = await transport.snapshot(sha, signal);
-      const checked = await guarded.exec(
-        `git init -q ${sha.length === 64 ? "--object-format=sha256" : ""} && git config core.hooksPath /dev/null && git unpack-objects -q && echo ${sha} >.git/shallow && git checkout -q --detach ${sha} && git rev-parse HEAD`,
-        { stdin: bytes, timeoutMs: 120000 },
-      );
-      if (checked.exitCode !== 0 || checked.stdout.trim() !== sha)
-        throw new Error("Checkout failed");
+      await checkoutSnapshot(guarded, sha, bytes);
       result.actualSha = sha;
       result.timing.checkoutMs = elapsed(checkout);
       stage = "setup";
@@ -400,4 +382,28 @@ async function executeAttempt(
     result.timing.releaseMs = elapsed(release);
   }
   return result;
+}
+
+export function privateSandbox(setupBox: Sandbox, signal: AbortSignal): Sandbox {
+  return {
+    ...setupBox,
+    async readFile(path) {
+      const file = shellQuote(path);
+      const read = await setupBox.exec(
+        `test -f ${file} && ! test -L ${file} && head -c 262144 -- ${file}`,
+        { timeoutMs: 10000, signal },
+      );
+      if (read.exitCode !== 0) throw new Error("Cannot read setup metadata");
+      return Buffer.from(read.stdout);
+    },
+    exec: (cmd, options) => setupBox.exec(cmd, { timeoutMs: 30000, ...options, signal }),
+  };
+}
+export async function checkoutSnapshot(guarded: Sandbox, sha: string, bytes: Uint8Array) {
+  commitShaSchema.parse(sha);
+  const checked = await guarded.exec(
+    `git init -q ${sha.length === 64 ? "--object-format=sha256" : ""} && git config core.hooksPath /dev/null && git unpack-objects -q && echo ${sha} >.git/shallow && git checkout -q --detach ${sha} && git rev-parse HEAD`,
+    { stdin: bytes, timeoutMs: 120000 },
+  );
+  if (checked.exitCode !== 0 || checked.stdout.trim() !== sha) throw new Error("Checkout failed");
 }

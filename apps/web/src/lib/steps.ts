@@ -4,6 +4,13 @@ import type { TaskDto } from "@af/core/api-contract";
 export const STEP_LABEL: Record<string, string> = {
   inspect: "Inspecting files",
   answer: "Answering",
+  "publication.preparing": "Checking the draft",
+  "publication.queued": "Waiting to publish",
+  "publication.pushing": "Pushing the commit",
+  "publication.pushed": "Checking the branch",
+  "publication.creating": "Opening the draft request",
+  "publication.finishing": "Finishing publication",
+  "publication.reconciling": "Checking the remote",
   "draft.requested": "Requesting edits",
   "draft.restoring": "Restoring draft",
   "draft.editing": "Editing files",
@@ -58,7 +65,10 @@ export function nowDoing(
 ): string {
   if (task.workflow === "conversation")
     return (
-      ((step === "inspect" || step?.startsWith("execution.") || step?.startsWith("draft.")) &&
+      ((step === "inspect" ||
+        step?.startsWith("execution.") ||
+        step?.startsWith("draft.") ||
+        step?.startsWith("publication.")) &&
         STEP_LABEL[step]) ||
       (task.status === "queued" ? "Waiting to answer" : "Answering")
     );

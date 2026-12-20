@@ -1,3 +1,4 @@
+import type { PublicationClaim, PublicationUpdate } from "./publication";
 import type { DraftContent, Edits } from "../pipeline/drafts";
 import { z } from "zod";
 import {
@@ -69,14 +70,23 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
 export interface BoxLimits {
   drafts?: boolean;
+  publication?: boolean;
+  publicationRecovery?: boolean;
   max: number;
   perUser: number;
 }
 export interface WorkClaim {
   id: string;
   execution?: ExecutionClaim;
+  publication?: PublicationClaim;
 }
 export interface ExecutionStore {
+  publicationUpdate?(
+    taskId: string,
+    workerId: string,
+    lease: string,
+    update: PublicationUpdate,
+  ): Promise<boolean>;
   claimWork(workerId: string, leaseMs: number, limits: BoxLimits): Promise<WorkClaim | null>;
   executionUpdate(
     taskId: string,

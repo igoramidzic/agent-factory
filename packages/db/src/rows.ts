@@ -69,6 +69,7 @@ export function executionIdentity(row: ExecutionRow) {
 }
 
 export interface TaskRow {
+  publication_id: string | null;
   execution_id: string | null;
   id: string;
   requester_id: string;
