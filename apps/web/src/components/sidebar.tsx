@@ -613,11 +613,8 @@ function useWhere() {
   const [params] = useSearchParams();
   const onBoard = !!useMatch("/tasks") && !params.get("q")?.trim();
   const team = seesAllTasks && params.get("tasks") === "team";
-  const environments = onBoard && !team && params.has("environments");
   return {
-    environments,
-    project: onBoard ? params.get("project") : null,
-    home: onBoard && !team && !environments,
+    home: onBoard && !team && !params.has("environments"),
     team: onBoard && team,
     seesAllTasks,
     reviewsAvailable,
@@ -721,19 +718,6 @@ export function Sidebar({
               <span className="min-w-0 flex-1 truncate">New chat</span>
               {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
             </Link>
-            {catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace && (
-              <Link
-                to={
-                  "/tasks?environments=1" +
-                  (where.project ? "&project=" + encodeURIComponent(where.project) : "")
-                }
-                aria-current={where.environments ? "page" : undefined}
-                className={cn(ITEM, CURRENT)}
-              >
-                <CloudIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-                Environments
-              </Link>
-            )}
             {where.reviewsAvailable && (
               <Link
                 to="/reviews"

@@ -249,7 +249,9 @@ it("preserves an explicit legacy link and draft, but new chats never inherit a h
   expect(location()).toBe("/tasks?project=legacy&ref=main");
   const prompt = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   await user.type(prompt, "Keep this draft");
-  await user.click(screen.getByRole("link", { name: "Environments" }));
+  expect(screen.queryByRole("link", { name: "Environments" })).toBeNull();
+  await user.click(await button("Environment"));
+  await user.click(await button("Manage environments"));
   await screen.findByRole("dialog", { name: "Environments" });
   expect(location()).toContain("project=legacy");
   await user.keyboard("{Escape}");
@@ -280,7 +282,10 @@ it("updates group names after a rename and falls back to the launch name after d
       },
     },
   });
-  const manage = () => user.click(screen.getByRole("link", { name: "Environments" }));
+  const manage = async () => {
+    await user.click(screen.getByRole("button", { name: /^Environment(,|$)/ }));
+    await user.click(await button("Manage environments"));
+  };
   await screen.findByRole("list", { name: first.name });
   await manage();
   await user.click(await button("Edit Launch"));

@@ -117,7 +117,9 @@ it("saves selected repositories, switches target for this chat and submits the e
   await button("Environment");
   expect(environments).not.toHaveBeenCalled();
   await user.type(prompt(), "Update checkout");
-  await user.click(await screen.findByRole("link", { name: "Environments" }));
+  expect(screen.queryByRole("link", { name: "Environments" })).toBeNull();
+  await user.click(await button("Environment"));
+  await user.click(await button("Manage environments"));
   await screen.findByText("No saved environments yet.");
   await user.click(await button("New environment"));
   await user.click(await button("Manual setup"));
