@@ -41,7 +41,7 @@ export function CheckTiming({
   const details = [
     timing.restoreMs !== undefined && "Restore " + formatDuration(timing.restoreMs),
     timing.setupMs !== undefined && !result?.warm && "Setup " + formatDuration(timing.setupMs),
-    result?.durationMs != null &&
+    typeof result?.durationMs === "number" &&
       (!result.failure || result.failure === "timeout") &&
       "Command " + formatDuration(result.durationMs),
   ].filter(Boolean);

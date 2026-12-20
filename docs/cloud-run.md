@@ -16,11 +16,21 @@ Private drafts require a separate isolated worker with a trusted offline Node 24
 
 ## Read-only GitLab reviews
 
-[Reviews](workspace-api.md#private-gitlab-reviews) is off by default. Apply [0026](../packages/db/migrations/0026_private_reviews.sql) before starting this version, including with Reviews off. The conversation service looks up the protected turn when claiming work and writing answers. Upgrade all API replicas and queue readers with the flag off before enabling any replica. An older service cannot distinguish a review from a normal coding turn. Preserve the existing runner protocol and GitHub-disabled cloud profile.
+[Reviews](workspace-api.md#private-gitlab-reviews) is off by default. Apply migrations through [0027](../packages/db/migrations/0027_discussion_actions.sql) before starting this version, including with Reviews off. The conversation service looks up the protected turn when claiming work and writing answers. Upgrade all API replicas and queue readers with the flag off before enabling any replica. An older service cannot distinguish a review from a normal coding turn. Preserve the existing runner protocol and GitHub-disabled cloud profile.
 
 Set `AF_GITLAB_ENABLED=true`, `AF_GITLAB_SIGNIN=true`, `AF_AUTH_PROVIDER=token` and `AF_CONVERSATIONS_ENABLED=true`. Configure the canonical HTTPS instance including any installation path in `AF_SCM_GITLAB_URL`. Only then enable `AF_GITLAB_REVIEWS=true` on the API. Read-only SCM mode works. A shared service token or OIDC login alone cannot establish personal access. The API needs personal read access to the account, projects, merge requests, diff versions and discussions. Approvals may be unavailable. Readers can inspect projects outside the selected catalog. Check any stricter project policy before rollout. Review prompts send bounded excerpts to the configured author model. Keep execution, editing and publication off on process deployments.
 
 For rollback, turn off `AF_GITLAB_REVIEWS` across the service. Keep the migration and compatible conversation readers in place. They fail any remaining review claim without using coding tools. Review content stays in PostgreSQL and becomes readable again only after re-enabling the capability and rechecking personal access. Do not downgrade to a service that ignores review turns. No live Cloud Run or enterprise identity check has been performed.
+
+### Optional review actions
+
+Upgrade all services that claim turns together. Older conversation readers do not understand plan approvals, attached context or selected evidence. Drain or exclude them before accepting new turns. The following API switches default to false. Keep them independent and preserve the personal sign-in requirement.
+
+- [CI status and filtered excerpts](workspace-ci.md) use `AF_GITLAB_CI` and `AF_GITLAB_CI_TRACES`. Enabling traces also allows selected excerpts to reach the configured model for diagnosis. Check data policy first.
+- [Personal discussion actions](workspace-discussions.md) require `AF_GITLAB_DISCUSSIONS`, read-write SCM mode and write eligibility for that project. They run in the API. Leave them off for read-only deployments.
+- [Fix in chat](workspace-api.md#fix-in-chat) needs `AF_GITLAB_REVIEW_FIXES` and isolated edit runners. **Keep it off on process-based deployments.**
+
+For rollback, disable affected actions first, reconcile previously submitted discussion receipts and pending publications, then disable Reviews if needed. Keep compatible readers and the additive schema. See the [workspace rollout](workspace-v1.md#8-roll-out-and-verify).
 
 ## What you give up
 

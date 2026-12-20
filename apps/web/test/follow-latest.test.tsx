@@ -6,8 +6,16 @@ import "./dom";
 import { useFollowLatest } from "../src/components/task-view";
 
 /** A conversation taller than its box. jsdom lays nothing out, so the heights are given. */
-function Conversation({ count, live }: { count: number; live: boolean }) {
-  const { history, showLatest, jumpToLatest } = useFollowLatest(count, live, false);
+function Conversation({
+  count,
+  live,
+  session,
+}: {
+  count: number;
+  live: boolean;
+  session?: string;
+}) {
+  const { history, showLatest, jumpToLatest } = useFollowLatest(count, live, false, session);
   return (
     <>
       <div
@@ -76,4 +84,15 @@ it("shows the end of the work once more as it finishes, then stays where it is p
   expect(history().scrollTop).toBe(1100);
   view.rerender(<Conversation count={10} live={false} />);
   expect(history().scrollTop).toBe(1100);
+});
+
+it("returns to the reading position only for the same chat after replay", () => {
+  const view = render(<Conversation key="one" session="one" count={8} live />);
+  act(() => scrollTo(300));
+  view.rerender(<Conversation key="two" session="two" count={8} live />);
+  expect(history().scrollTop).toBe(1000);
+  view.rerender(<Conversation key="one" session="one" count={0} live />);
+  view.rerender(<Conversation key="one" session="one" count={12} live />);
+  expect(history().scrollTop).toBe(300);
+  expect(screen.getByRole("button", { name: "Jump to latest" })).toBeDefined();
 });

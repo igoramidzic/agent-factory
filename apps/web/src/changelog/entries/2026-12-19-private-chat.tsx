@@ -40,7 +40,7 @@ function Demo() {
           at,
           role: "author",
           conversation: true,
-          text: "The private draft reuses one **idempotency key** across retries. Both payment tests passed.",
+          text: "The draft reuses one **idempotency key** across retries. Both payment tests passed.",
         },
       ]}
     />
@@ -51,10 +51,10 @@ export const entry: ChangelogNote = {
   kind: "new",
   sequence: 1,
   icon: MessageCircleIcon,
-  title: "Keep private edits in chat",
-  summary: "Ask about code, edit files and run checks in one private conversation.",
+  title: "Keep edits in chat",
+  summary: "Ask about code, edit files and run checks in one conversation.",
   points: [
-    "Start a private chat to keep your edits without publishing them.",
+    "Keep changes in a draft until you choose to publish.",
     "Explore committed code without waiting for a box.",
     "Where editing is enabled, compare changes, restore an earlier revision or resume interrupted work.",
   ],

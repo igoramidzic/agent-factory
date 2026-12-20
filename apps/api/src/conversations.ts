@@ -115,6 +115,8 @@ export async function startConversations(
           }
         }
         const enabled = !!env.AF_CONVERSATION_EXECUTION;
+        // A model, attachment or steering message cannot elevate Ask or Plan.
+        const execute = enabled && (!state.intent || state.intent === "edit");
         // When enabling execution on an existing read-only chat, its next
         // turn has already cleared the old task pin. Recover the last cited
         // revision from the transcript before resolving any branch.
@@ -128,12 +130,32 @@ export async function startConversations(
         }
         const working = await store.workingDraft({ ...task, state });
         const repository = repositories?.({ ...task, state }, signal);
-        const edits = enabled && env.AF_CONVERSATION_EDITS === true;
+        const edits = execute && env.AF_CONVERSATION_EDITS === true;
         const editable =
           edits && Boolean(working.repo && !working.repo.readOnly) && !working.recovery;
         const start = context.checkpoint?.startedAt ?? startedAt;
+        const fix = state.reviewFix?.turn === turn ? state.reviewFix : undefined;
+        async function evidence() {
+          if (!fix) return;
+          if (
+            !reviews ||
+            !editable ||
+            !repository ||
+            fix.input.taskId !== task.id ||
+            fix.input.pin.head !== state.baseSha ||
+            fix.input.pin.source !== state.baseBranch
+          )
+            throw Error("Review no longer available");
+          return reviews.fixEvidence(task.requesterId, fix);
+        }
         const response = await runConversation({
-          execution: { ...context, turn, enabled: enabled && (!working.draft || edits) },
+          reviewEvidence: await evidence(),
+          intent: state.intent,
+          implementationPlan: state.implementationPlan,
+          approvedPlanId: state.approvedPlanId,
+          attachment: state.attachment,
+          onContext: (context) => record({ kind: "context", context }),
+          execution: { ...context, turn, enabled: execute && (!working.draft || edits) },
           drafts: {
             current: working.draft,
             diff: working.diff,
@@ -156,6 +178,9 @@ export async function startConversations(
           signal,
           onText: (text) => record({ kind: "delta", text }),
         });
+        // Recheck private selections after inference, before handing off a
+        // command or promoting a draft. Interrupted edits retain normal recovery.
+        if (fix) await evidence();
         if (response.pending && repository && task.repoId) {
           const { revision } = response.pending;
           const repo = await store.getAccessibleRepo(task.requesterId, task.repoId);

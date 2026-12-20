@@ -1,5 +1,5 @@
 import { ArrowUpIcon, LoaderIcon, PlayIcon, SquareIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,7 @@ export function ComposerForm({ children, onSend }: { children: ReactNode; onSend
 }
 
 export function ChatComposer({
+  inputRef,
   children,
   value,
   onChange,
@@ -31,6 +32,7 @@ export function ChatComposer({
   onStop,
   maxLength = 20000,
 }: {
+  inputRef?: Ref<HTMLTextAreaElement>;
   children?: ReactNode;
   value: string;
   onChange: (value: string) => void;
@@ -53,6 +55,7 @@ export function ChatComposer({
     >
       {children}
       <Textarea
+        ref={inputRef}
         aria-label={label}
         rows={children ? 1 : 2}
         maxLength={maxLength}

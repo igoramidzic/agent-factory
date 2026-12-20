@@ -1,5 +1,10 @@
+import { createHash } from "node:crypto";
 import {
   commitShaSchema,
+  discussionPageSchema,
+  discussionSelectionSchema,
+  type DiscussionWrite,
+  type DiscussionSelection,
   gitlabProjectPathSchema,
   reviewPinSchema,
   sameReviewPin,
@@ -7,11 +12,14 @@ import {
   sensitive,
   type DiscussionPage,
   type ReviewDetail,
+  type ReviewDetailQuery,
   type ReviewDiff,
   type ReviewKey,
   type ReviewList,
   type ReviewPin,
 } from "@af/core";
+import { reviewCi, readJobExcerpt, type HeadPipeline } from "./review-ci";
+import type { ReviewJobRef } from "@af/core";
 import { ScmError, type GitLabApiOptions } from "./api";
 
 interface Person {
@@ -38,7 +46,7 @@ interface MR {
   reviewers?: Person[];
   has_conflicts?: boolean;
   detailed_merge_status?: string;
-  head_pipeline?: { sha: string; status: string };
+  head_pipeline?: HeadPipeline;
 }
 interface Version {
   id: number;
@@ -68,8 +76,10 @@ interface Note {
   system: boolean;
   internal?: boolean;
   confidential?: boolean;
+  updated_at?: string;
   resolvable?: boolean;
   resolved?: boolean;
+  resolved_at?: string | null;
   position?: {
     base_sha: string;
     start_sha: string;
@@ -80,6 +90,7 @@ interface Note {
     new_line?: number;
   };
 }
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 type Thread = { id: string; notes: Note[] };
 type Approvals = { approved?: boolean; approvals_left?: number; approved_by?: { user: Person }[] };
 function fail(status = 502): never {
@@ -137,11 +148,16 @@ function discussions(
   let partial = false;
   const result: DiscussionPage["threads"] = [];
   for (const thread of threads) {
+    let complete = true;
     const notes: DiscussionPage["threads"][number]["notes"] = [];
     let unresolved: boolean | null = null;
     for (const n of thread.notes) {
-      if (n.system || n.internal || n.confidential) continue;
+      if (n.system || n.internal || n.confidential) {
+        if (thread.notes[0] === n) complete = false;
+        continue;
+      }
       if (remaining <= 0) {
+        complete = false;
         partial = true;
         break;
       }
@@ -157,6 +173,13 @@ function discussions(
       const excerpt = body.slice(0, Math.min(remaining, 4000));
       remaining -= excerpt.length + 100;
       if (body !== excerpt) partial = true;
+      if (
+        body !== excerpt ||
+        body === "[protected]" ||
+        (p && !anchor) ||
+        (n.resolvable && typeof n.resolved !== "boolean")
+      )
+        complete = false;
       if (n.resolvable) unresolved = !!unresolved || n.resolved !== true;
       notes.push({
         id: n.id,
@@ -167,7 +190,24 @@ function discussions(
         placement: !anchor ? "unplaced" : current ? "current" : "outdated",
       });
     }
-    if (notes.length) result.push({ id: thread.id, unresolved, notes });
+    if (notes.length) {
+      // A version covers the entire visible thread, never just a shortened excerpt.
+      // Edited notes invalidate the selection even when their IDs do not change.
+      const version =
+        complete && /^[A-Za-z0-9_-]{1,128}$/.test(thread.id)
+          ? digest(
+              JSON.stringify([
+                thread.id,
+                unresolved,
+                notes,
+                thread.notes
+                  .filter((n) => !n.system && !n.internal && !n.confidential)
+                  .map((n) => [n.author.id, n.updated_at, n.resolved, n.resolved_at]),
+              ]),
+            )
+          : undefined;
+      result.push({ id: thread.id, unresolved, notes, version });
+    }
   }
   return { threads: result, next, partial };
 }
@@ -242,7 +282,7 @@ function patch(changes: Change[], version: Version): ReviewDiff {
   return { files, partial };
 }
 
-/** Short-lived reader for one linked personal identity. No redirects, writes or response cache. */
+/** One linked personal identity. No redirects or response cache. */
 export async function personalReviews(options: GitLabApiOptions, subject: string) {
   const instance = options.url.replace(/\/+$/, "");
   async function get<T>(path: string): Promise<{ data: T; more: boolean }> {
@@ -290,9 +330,16 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
     };
   }
   async function project(id: string | number) {
-    const { data } = await get<{ id: number; path_with_namespace: string; web_url: string }>(
-      "/projects/" + encodeURIComponent(id),
-    );
+    const { data } = await get<{
+      id: number;
+      path_with_namespace: string;
+      web_url: string;
+      archived?: boolean;
+      permissions?: {
+        project_access?: { access_level: number } | null;
+        group_access?: { access_level: number } | null;
+      };
+    }>("/projects/" + encodeURIComponent(id));
     if (
       !positive(data.id) ||
       data.web_url !== instance + "/" + data.path_with_namespace ||
@@ -329,8 +376,71 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
     );
     return { data, next: more ? page + 1 : null };
   }
+  async function discussion(key: ReviewKey, id: string, pin: ReviewPin | null = null) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) fail(409);
+    const { data } = await get<Thread>(pathFor(key) + "/discussions/" + id);
+    if (data.id !== id) fail(409);
+    const thread = discussionPageSchema.parse(discussions([data], pin, null)).threads[0];
+    if (!thread) fail(409);
+    const mine = data.notes
+      .filter((n) => !n.system && !n.internal && !n.confidential && n.author.id === me.id)
+      .map((n) => ({ id: n.id, digest: digest(n.body) }));
+    return { thread, mine };
+  }
   return {
     instance,
+    discussion,
+    async selected(pin: ReviewPin, selection: DiscussionSelection) {
+      if (pin.state !== "opened" || !discussionSelectionSchema.safeParse(selection).success)
+        fail(409);
+      const threads: DiscussionPage["threads"] = [];
+      let length = 0;
+      for (const { id, version } of selection) {
+        const { thread } = await discussion(pin, id, pin);
+        length += JSON.stringify(thread).length;
+        if (
+          thread.version !== version ||
+          !thread.unresolved ||
+          thread.notes.some((n) => n.placement === "outdated")
+        )
+          fail(409);
+        if (length > 24000) fail(413);
+        threads.push(thread);
+      }
+      await verify(pin);
+      return threads;
+    },
+    async discussionAccess(pin: ReviewPin, slug: string) {
+      const p = await project(pin.project);
+      const mr = await verify(pin);
+      if (row(mr).slug !== slug || p.path_with_namespace !== slug || mr.state !== "opened")
+        fail(409);
+      const level = Math.max(
+        p.permissions?.project_access?.access_level ?? 0,
+        p.permissions?.group_access?.access_level ?? 0,
+      );
+      if (p.archived || !(level >= 20)) return null;
+      return { actor: me.id, login: login(me), canResolve: level >= 30 || mr.author.id === me.id };
+    },
+    async sendDiscussion(input: DiscussionWrite) {
+      const reply = input.action === "reply";
+      const path = pathFor(input.pin) + "/discussions/" + input.thread.id + (reply ? "/notes" : "");
+      const response = await (options.fetch ?? fetch)(instance + "/api/v4" + path, {
+        method: reply ? "POST" : "PUT",
+        headers: { Authorization: "Bearer " + options.token, "Content-Type": "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify(
+          input.action === "reply"
+            ? { body: input.body }
+            : { resolved: input.action === "resolve" },
+        ),
+      });
+      await response.body?.cancel();
+      if (response.status === (reply ? 201 : 200)) return "confirmed" as const;
+      if ([400, 401, 403, 404, 409, 422, 429].includes(response.status)) return "rejected" as const;
+      return "uncertain" as const;
+    },
     async list(role: "authored" | "requested", page: number): Promise<ReviewList> {
       const filter = role === "authored" ? "author_id" : "reviewer_id";
       const { data, more } = await get<MR[]>(
@@ -356,7 +466,10 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
       await read(key, slug);
       return key;
     },
-    async detail(key: ReviewKey): Promise<ReviewDetail> {
+    async detail(
+      key: ReviewDetailQuery,
+      features: { ci?: boolean; traces?: boolean } = {},
+    ): Promise<ReviewDetail> {
       const p = await project(key.project);
       const m = await read(key, p.path_with_namespace);
       const fork = m.source_project_id !== key.project;
@@ -374,10 +487,27 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
             return null;
           }),
       ]);
-      const last = await read(key, p.path_with_namespace);
       const pin = pinFor(m, v);
+      const ci =
+        features.ci && pin
+          ? await reviewCi(get, p.web_url, pin, m.head_pipeline, features.traces === true)
+          : undefined;
+      const page = discussions(threads.data, pin, threads.next);
+      if (key.thread && pin && !page.threads.some((t) => t.id === key.thread)) {
+        const extra = await discussion(key, key.thread, pin);
+        page.threads.push(extra.thread);
+      }
+      const last = await read(key, p.path_with_namespace);
       if (
         last.id !== m.id ||
+        (ci &&
+          (last.head_pipeline?.id !== m.head_pipeline?.id ||
+            last.head_pipeline?.sha !== m.head_pipeline?.sha ||
+            last.head_pipeline?.project_id !== m.head_pipeline?.project_id ||
+            last.head_pipeline?.ref !== m.head_pipeline?.ref ||
+            last.head_pipeline?.source !== m.head_pipeline?.source ||
+            last.head_pipeline?.tag !== m.head_pipeline?.tag ||
+            last.head_pipeline?.status !== m.head_pipeline?.status)) ||
         last.state !== m.state ||
         last.sha !== m.sha ||
         last.target_branch !== m.target_branch ||
@@ -401,11 +531,18 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
         head,
         pin,
         mergeStatus,
-        pipeline: !pipeline
-          ? "unavailable"
-          : !head || pipeline.sha !== head
-            ? "outdated"
-            : pipeline.status || "unknown",
+        ...(ci && { ci }),
+        pipeline: ci
+          ? ci.kind === "merged-result"
+            ? "merged result · " + ci.status
+            : ci.pipeline && ci.kind === "outdated"
+              ? "outdated"
+              : ci.status
+          : !pipeline
+            ? "unavailable"
+            : !head || pipeline.sha !== head
+              ? "outdated"
+              : pipeline.status || "unknown",
         conflicts:
           last.has_conflicts === true
             ? true
@@ -413,7 +550,7 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
               ? null
               : (last.has_conflicts ?? null),
         approvals,
-        discussions: discussions(threads.data, pin, threads.next),
+        discussions: page,
         chat: null,
       };
     },
@@ -422,6 +559,10 @@ export async function personalReviews(options: GitLabApiOptions, subject: string
       await verify(pin);
       return discussions(data, pin, next);
     },
+    // The service authorizes the selected job against this reader's current
+    // non-retried jobs before this call and checks again after it.
+    excerpt: (project: number, ref: ReviewJobRef, sha: string) =>
+      readJobExcerpt(options, project, ref, sha),
     async diff(pin: ReviewPin) {
       const { data: v } = await get<Version & { diffs: Change[] }>(
         pathFor(pin) + "/versions/" + pin.version,

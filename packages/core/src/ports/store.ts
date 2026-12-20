@@ -1,4 +1,4 @@
-import type { AutomationChange, AutomationKind } from "../api-contract";
+import type { AutomationChange, AutomationKind, ChatTurn } from "../api-contract";
 import type { PipelineState } from "../pipeline/state";
 import type {
   AgentRole,
@@ -198,7 +198,7 @@ export type TaskNotice =
 
 export interface TaskNames {
   requester: { displayName: string } | null;
-  repo: Pick<Repo, "name" | "slug" | "scmProvider"> | null;
+  repo: (Pick<Repo, "name" | "slug" | "scmProvider"> & { readOnly?: boolean }) | null;
   tla: string | null;
 }
 export interface ListedTask extends Task {
@@ -281,7 +281,7 @@ export interface TaskStore extends PipelineStore {
    * Throws StoreError("conflict") while the task waits for an answer or is being
    * cancelled.
    */
-  postMessage(taskId: string, text: string, requestId?: string): Promise<Task>;
+  postMessage(taskId: string, text: string, requestId?: string, turn?: ChatTurn): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`

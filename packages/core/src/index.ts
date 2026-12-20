@@ -13,6 +13,7 @@ export * from "./ports/store";
 export * from "./runner-contract";
 export * from "./machine";
 export * from "./agent/loop";
+export * from "./agent/attachments";
 export * from "./agent/tools";
 export * from "./review/protocol";
 export * from "./review/feedback";

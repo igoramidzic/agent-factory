@@ -33,6 +33,20 @@ describe("task model configuration", () => {
 });
 
 describe("profiles", () => {
+  it.each(["local", "cloud"])("keeps each new GitLab action opt-in on %s", (AF_PROFILE) => {
+    const flags = [
+      "AF_GITLAB_REVIEWS",
+      "AF_GITLAB_DISCUSSIONS",
+      "AF_GITLAB_REVIEW_FIXES",
+      "AF_GITLAB_CI",
+      "AF_GITLAB_CI_TRACES",
+    ] as const;
+    for (const flag of flags) {
+      expect(loadEnv({ AF_PROFILE })[flag]).toBe(false);
+      const enabled = loadEnv({ AF_PROFILE, [flag]: "true" });
+      for (const other of flags) expect(enabled[other]).toBe(other === flag);
+    }
+  });
   it("defaults to the cloud setup: tokens, the model API, GitLab", () => {
     const env = loadEnv({});
     expect(env).toMatchObject({

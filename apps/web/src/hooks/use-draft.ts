@@ -15,11 +15,11 @@ export function useDraft(taskId?: string) {
 
   return {
     ...draft,
-    setConversation: (conversation: boolean) => update({ ...draft, conversation }),
+    setIntent: (intent: NonNullable<Draft["intent"]>) => update({ ...draft, intent }),
     setModel: (choice: Pick<Draft, "model" | "effort" | "pinned">) =>
       update({ ...draft, ...choice }),
-    setText: (text: string, privateChat = false) =>
-      update({ ...draft, text, ...(privateChat && { conversation: true }) }),
+    setText: (text: string, conversation = false) =>
+      update({ ...draft, text, ...(conversation && { conversation: !!text }) }),
     setRepo: (repo: Draft["repo"]) => update({ ...draft, repo }),
     clear: () => update(EMPTY_DRAFT),
   };

@@ -23,11 +23,11 @@ export const entry: ChangelogNote = {
   sequence: 3,
   kind: "new",
   icon: GitPullRequestIcon,
-  title: "Review GitLab changes privately",
+  title: "Review GitLab changes in chat",
   summary: "Where enabled, open a merge request and ask about the exact changes on GitLab.",
   points: [
     "Find your own merge requests, see who needs your review or paste a GitLab link.",
-    "Inspect changes, discussions and checks together. Questions stay private.",
+    "Inspect changes, discussions and checks together. Questions stay in chat.",
     "See which revision each answer covers after a new push.",
   ],
   Demo,

@@ -1,5 +1,6 @@
+import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
-import type { ReviewQuestion, ReviewAnswer } from "@af/core";
+import type { PipelineState, ReviewQuestion, ReviewAnswer } from "@af/core";
 import { Publications, latest, unlocked } from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
@@ -51,6 +52,9 @@ import {
   type InputRequest,
   type McpToken,
   type ModelUsage,
+  type ChatTurn,
+  type ImplementationPlan,
+  type AgentContext,
   type RepositoryToolActivity,
   type RepositoryRevision,
   type FileCitation,
@@ -512,6 +516,7 @@ export class PgStore
               repo?.id,
               input.prompt,
               ...(options.workflow ? [{ workflow: options.workflow }] : []),
+              ...(input.state?.intent ? [input.state.intent, input.state.attachment] : []),
               options.baseBranch,
               options.pullRequest,
               options.maxReviewRounds,
@@ -580,7 +585,13 @@ export class PgStore
       ],
     );
     const task = rows[0]!;
-    await this.insertEvent(db, task.id, "task.created", { title: input.title });
+    await this.insertEvent(db, task.id, "task.created", {
+      title: input.title,
+      ...(input.state?.intent && {
+        intent: input.state.intent,
+        attachment: input.state.attachment?.kind,
+      }),
+    });
     if (input.repo && !input.options.workflow) {
       await this.insertEvent(db, task.id, "repo.resolved", {
         tla: input.repo.tlaKey,
@@ -645,12 +656,13 @@ export class PgStore
         exact_time: string;
         display_name: string;
         repo_name: string | null;
+        read_only: boolean;
         slug: string;
         scm_provider: string;
         tla_key: string | null;
       }
     >(
-      `SELECT page.*, u.display_name, r.name AS repo_name, r.slug, r.scm_provider, t.key AS tla_key,
+      `SELECT page.*, u.display_name, r.name AS repo_name, r.read_only, r.slug, r.scm_provider, t.key AS tla_key,
               to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS exact_time
        FROM (${select}) page
        JOIN users u ON u.id=page.requester_id
@@ -667,7 +679,12 @@ export class PgStore
         repo:
           row.repo_name === null
             ? null
-            : { name: row.repo_name, slug: row.slug, scmProvider: row.scm_provider },
+            : {
+                name: row.repo_name,
+                slug: row.slug,
+                scmProvider: row.scm_provider,
+                ...(row.read_only && { readOnly: true }),
+              },
         tla: row.tla_key,
       },
     }));
@@ -745,6 +762,10 @@ export class PgStore
     });
   }
 
+  get discussionActions() {
+    return new DiscussionActions(this.pool);
+  }
+
   reviewHistory(user: string, scope: ReviewScope, url: string) {
     return reviewHistory(this.pool, user, scope, url);
   }
@@ -756,11 +777,13 @@ export class PgStore
     input: ReviewQuestion,
     limit?: number,
   ) {
+    // Store only the selected job IDs alongside its MR pin. No trace or excerpt.
+    const pin = input.job ? { ...input.pin, job: input.job } : input.pin;
     return this.tx(async (db) => {
       await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [user]);
       const prior = await db.query<{ task_id: string; turn: number; same: boolean }>(
         "SELECT task_id,turn,scope=$3 AND pin=$4 AND question=$5 AS same FROM private_reviews WHERE requester_id=$1 AND request_id=$2",
-        [user, input.requestId, scope, input.pin, input.question],
+        [user, input.requestId, scope, pin, input.question],
       );
       if (prior.rows[0]) {
         if (!prior.rows[0].same) conflict();
@@ -792,8 +815,8 @@ export class PgStore
         taskId = (
           await this.insertTask(db, {
             requesterId: user,
-            title: "Private review !" + iid,
-            prompt: "Open Reviews to read this private conversation.",
+            title: "Review !" + iid,
+            prompt: "Open Reviews to read this conversation.",
             state: initialState(),
             options: { workflow: "conversation", reviewOnly: { project, iid } },
           })
@@ -801,27 +824,56 @@ export class PgStore
       }
       await db.query(
         "INSERT INTO private_reviews(task_id,turn,requester_id,request_id,scope,pin,question) VALUES($1,$2,$3,$4,$5,$6,$7)",
-        [taskId, turn, user, input.requestId, scope, input.pin, input.question],
+        [taskId, turn, user, input.requestId, scope, pin, input.question],
       );
       return { taskId, turn };
     });
   }
 
-  async postMessage(taskId: string, text: string, requestId?: string): Promise<Task> {
+  async postMessage(
+    taskId: string,
+    text: string,
+    requestId?: string,
+    turn?: ChatTurn,
+    fix?: Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
+  ): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       await unlocked(db, task);
       if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
         throw new StoreError("conflict", "Ask about this merge request in Reviews.");
       const key = task.options.workflow === "conversation" ? requestId : undefined;
+      if (turn && !key) throw new StoreError("invalid", "Choose a chat and include a request ID.");
+      if (
+        fix &&
+        (turn?.intent !== "edit" ||
+          fix.user !== task.requester_id ||
+          fix.input.taskId !== taskId ||
+          fix.input.requestId !== key)
+      )
+        conflict();
+      const fingerprint = turn
+        ? createHash("sha256")
+            .update(JSON.stringify(fix ? [turn, fix.input] : turn))
+            .digest("hex")
+        : undefined;
+      const metadata = turn && {
+        intent: turn.intent,
+        approvedPlanId: turn.approvedPlanId,
+        attachment: turn.attachment?.kind,
+        fingerprint,
+      };
       if (key) {
-        const prior = await db.query<{ text: string }>(
-          `SELECT payload->>'text' AS text FROM task_events
+        const prior = await db.query<{ text: string; fingerprint: string | null }>(
+          `SELECT payload->>'text' AS text, payload->>'fingerprint' AS fingerprint FROM task_events
            WHERE task_id=$1 AND type='user.message' AND payload ? 'requestId' AND payload->>'requestId'=$2`,
           [taskId, key],
         );
         if (prior.rows[0]) {
-          if (prior.rows[0].text !== text)
+          if (
+            prior.rows[0].text !== text ||
+            (prior.rows[0].fingerprint ?? undefined) !== fingerprint
+          )
             throw new StoreError("conflict", "This request ID already belongs to another message.");
           return mapTask(task);
         }
@@ -836,10 +888,82 @@ export class PgStore
         // Guidance for the turn in progress. The worker picks it up while it runs;
         // the row lock orders this against the run finishing, so a message that
         // lands just after the last look is still found (see requeueForMessages).
-        await this.insertEvent(db, taskId, "user.message", { text, steer: true, requestId: key });
+        if (fix) conflict();
+        if (
+          turn &&
+          (turn.intent !== parseState(task.state).intent || turn.attachment || turn.approvedPlanId)
+        )
+          throw new StoreError(
+            "conflict",
+            "Finish the current turn before changing modes, attaching context or approving a plan.",
+          );
+        await this.insertEvent(db, taskId, "user.message", {
+          text,
+          steer: true,
+          requestId: key,
+          ...metadata,
+        });
         return mapTask(task);
       }
-      return this.followUp(db, taskId, text, "manual", key);
+      const state = task.options.workflow === "conversation" ? parseState(task.state) : undefined;
+      if (state && (turn || state.intent)) {
+        const plan = state.implementationPlan;
+        if (turn?.approvedPlanId) {
+          const { current, partial } = await versions(db, taskId);
+          if (
+            task.status !== "completed" ||
+            !plan ||
+            plan.id !== turn.approvedPlanId ||
+            plan.turn !== state.turn ||
+            plan.sha !== state.baseSha ||
+            partial ||
+            plan.draftRevision !== current?.id ||
+            plan.digest !== current?.digest
+          )
+            throw new StoreError(
+              "conflict",
+              "The plan or draft changed. Request a fresh plan before implementing.",
+            );
+          plan.selectedOnTurn = state.turn + 1;
+        }
+        delete state.reviewFix;
+        if (fix) {
+          const { pin } = fix.input;
+          const { current, partial } = await versions(db, taskId);
+          const repo = ensureScope(
+            task,
+            task.repo_id ? await this.getAccessibleRepo(fix.user, task.repo_id, db) : null,
+            current,
+          );
+          const published = (await latest(db, taskId, true))?.receipt;
+          if (
+            partial ||
+            repo.readOnly ||
+            repo.scmProvider !== "gitlab" ||
+            repo.slug !== fix.slug ||
+            !state.pinnedConversation ||
+            state.baseSha !== pin.head ||
+            state.baseBranch !== pin.source ||
+            published?.base.provider !== "gitlab" ||
+            published.actor !== fix.user ||
+            published.commit !== pin.head ||
+            published.branch !== pin.source ||
+            published.target !== pin.target ||
+            published.link?.url !== fix.url ||
+            published.link.number !== pin.iid
+          )
+            throw new StoreError(
+              "conflict",
+              "Check the linked chat, draft and published head before requesting a fix.",
+            );
+          state.reviewFix = { ...fix, turn: state.turn + 1 };
+        }
+        state.intent = turn?.intent ?? "ask";
+        state.approvedPlanId = turn?.approvedPlanId;
+        state.attachment = turn?.attachment;
+        await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
+      }
+      return this.followUp(db, taskId, text, "manual", key, metadata);
     });
   }
 
@@ -851,10 +975,12 @@ export class PgStore
     text: string,
     source: FollowUpSource = "manual",
     requestId?: string,
+    metadata?: Record<string, unknown>,
   ): Promise<Task> {
     await this.insertEvent(db, taskId, "user.message", {
       text,
       requestId,
+      ...metadata,
       ...(source === "automatic" && { source }),
     });
     return this.requeue(db, taskId, source);
@@ -937,7 +1063,7 @@ export class PgStore
     );
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'cancelled', execution_id=NULL,
-        state=CASE WHEN ${SERVICE} THEN jsonb_set(CASE WHEN state IS NULL OR state='{}' THEN $2::jsonb ELSE state END,'{lastMessageSeq}',
+        state=CASE WHEN ${SERVICE} THEN jsonb_set(CASE WHEN state IS NULL OR state='{}' THEN $2::jsonb ELSE state - 'attachment' - 'approvedPlanId' - 'reviewFix' END,'{lastMessageSeq}',
          to_jsonb(coalesce((SELECT max(seq) FROM task_events WHERE task_id=$1 AND type='user.message'),0))) ELSE state END,
         warm_granted = false, cancel_requested = false, finished_at = now(), updated_at = now(),
                           locked_by = NULL, lease_expires_at = NULL
@@ -1350,12 +1476,14 @@ export class PgStore
         }
       | { kind: "review"; answer?: ReviewAnswer; usage?: ModelUsage }
       | { kind: "delta"; text: string }
+      | { kind: "context"; context: AgentContext }
       | { kind: "revision"; revision: RepositoryRevision; pin?: boolean; slug?: string }
       | { kind: "activity"; activity: RepositoryToolActivity }
       | {
           kind: "complete";
           through: number;
           saveDraft?: string;
+          implementationPlan?: ImplementationPlan;
           messages: unknown;
           text: string;
           usage: ModelUsage;
@@ -1411,10 +1539,17 @@ export class PgStore
           await this.insertEvent(db, taskId, "task.completed", {
             turn: state.turn,
             messageId,
-            summary: "Private review available in Reviews.",
+            summary: "Conversation available in Reviews.",
             usage,
           });
         else await this.insertEvent(db, taskId, "task.failed", { error });
+        return true;
+      }
+      if (update.kind === "context") {
+        await this.insertEvent(db, taskId, "task.log", {
+          kind: "agent.context",
+          ...update.context,
+        });
         return true;
       }
       if (update.kind === "draft") {
@@ -1424,6 +1559,7 @@ export class PgStore
         return true;
       }
       if (update.kind === "execute") {
+        if (state.intent && state.intent !== "edit") conflict();
         const { request, checkpoint, slug, headSha } = update;
         const repo =
           task.repo_id && (await this.getAccessibleRepo(task.requester_id, task.repo_id, db));
@@ -1550,6 +1686,22 @@ export class PgStore
         });
         return true;
       }
+      if (update.kind === "complete" && update.implementationPlan) {
+        const plan = update.implementationPlan;
+        const { active } = await versions(db, taskId, state.turn);
+        if (
+          state.intent !== "plan" ||
+          plan.turn !== state.turn ||
+          plan.sha !== state.baseSha ||
+          plan.draftRevision !== active?.id ||
+          plan.digest !== active?.digest
+        )
+          conflict();
+        state.implementationPlan = plan;
+      }
+      delete state.attachment;
+      delete state.approvedPlanId;
+      delete state.reviewFix;
       if (update.kind === "complete" && update.saveDraft) {
         const start = Date.now();
         const { current, partial } = await versions(db, taskId, state.turn);
@@ -1598,6 +1750,7 @@ export class PgStore
           revision: update.revision,
           citations: update.citations,
           timing: update.timing,
+          implementationPlan: update.implementationPlan,
         });
       else await this.insertEvent(db, taskId, "task.failed", { error });
       // Ordered against postMessage by the same row lock. Never strand a late steering message.
@@ -2085,7 +2238,7 @@ export class PgStore
           const error = `Worker lease expired ${attempts} times (max ${maxAttempts}); giving up`;
           await db.query(
             `UPDATE tasks SET status = 'failed', error = $2, attempts = $3, finished_at = now(),
-                              state=CASE WHEN ${SERVICE} THEN jsonb_set(coalesce(state,'{}'::jsonb),'{lastMessageSeq}',
+                              state=CASE WHEN ${SERVICE} THEN jsonb_set(coalesce(state,'{}'::jsonb) - 'attachment' - 'approvedPlanId' - 'reviewFix','{lastMessageSeq}',
                                to_jsonb(coalesce((SELECT max(seq) FROM task_events WHERE task_id=$1 AND type='user.message'),0))) ELSE state END,
                               updated_at = now(), locked_by = NULL, lease_expires_at = NULL
              WHERE id = $1`,

@@ -1,3 +1,5 @@
+import type { ChatAttachment } from "@af/core/api-contract";
+import { ChatTurnControls } from "@/components/chat-turn";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
@@ -45,7 +47,7 @@ export function ComposerBox({
     >
       <Textarea
         ref={ref}
-        aria-label="Describe a task"
+        aria-label={conversation ? "Message" : "Describe a task"}
         aria-describedby={describedBy}
         autoFocus={autoFocus}
         rows={2}
@@ -103,6 +105,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const draft = useDraft();
   const { text: prompt, setText: setPrompt, repo, setRepo, clear } = draft;
   const submission = prepareTask(draft);
+  const [attachment, setAttachment] = useState<ChatAttachment>();
 
   const retry = useRef<{ key: string; requestId: string } | null>(null);
   const [typed, setTyped] = useState("");
@@ -125,7 +128,12 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     queryFn: () => client.catalog(),
     staleTime: 60_000,
   });
-  const conversation = draft.conversation ?? catalog.data?.editingAvailable === true;
+  // Keep an unsent chat prompt on its original path if support disappears.
+  const conversation = catalog.data?.conversationsAvailable === true || draft.conversation === true;
+  const unavailable = conversation && !catalog.data?.conversationsAvailable;
+  const modes = conversation && catalog.data?.chatModes;
+  const execute = catalog.data?.executionAvailable === true;
+  const intent = !execute && draft.intent === "edit" ? "ask" : (draft.intent ?? "ask");
   const readOnly =
     repo &&
     catalog.data?.tlas.some(
@@ -178,9 +186,14 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     }) => {
       const submit = (input: Parameters<typeof client.createTask>[0]) => {
         if (!conversation) return client.createTask(input);
-        const key = JSON.stringify(input);
+        const turn = modes ? { intent, attachment } : undefined;
+        const key = JSON.stringify([input, turn]);
         if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
-        return client.createConversation({ ...input, requestId: retry.current.requestId });
+        return client.createConversation({
+          ...input,
+          ...(turn && { turn }),
+          requestId: retry.current.requestId,
+        });
       };
       if (!repo.ref && repo.provider === "github") {
         const ref = await client.addGitHubRepo(repo.slug);
@@ -193,6 +206,10 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
       }
       if (!repo.ref) await client.setGitLabRepo(repo.slug, true);
       const current = await client.catalog();
+      if (conversation !== !!current.conversationsAvailable || !!modes !== !!current.chatModes) {
+        queryClient.setQueryData(["catalog"], current);
+        throw new Error("Chat settings changed. Review your message before sending.");
+      }
       if (model && !current.taskModels?.available.includes(model)) {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("That model is no longer available. Check the model and try again.");
@@ -208,6 +225,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     },
     onSuccess: async (task) => {
       clear();
+      setAttachment(undefined);
       applyTaskChange(queryClient, { kind: "upsert", task });
       // Let the chat subscribe immediately, even if catalog refresh is slow.
       const refresh = queryClient.invalidateQueries({ queryKey: ["catalog"] });
@@ -218,59 +236,26 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
 
   return (
     <form
-      aria-label="Start a task"
+      aria-label={conversation ? "Start a chat" : "Start a task"}
       className="grid min-w-0 grid-cols-1 gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (
-          create.isPending ||
-          catalog.isPending ||
-          (conversation && !catalog.data?.conversationsAvailable)
-        )
-          return;
+        if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
         if (submission.kind === "missing-repo") setMissingRepo(true);
         if (submission.kind === "ready") create.mutate({ ...submission, model, effort });
       }}
     >
-      {(catalog.data?.conversationsAvailable || conversation) && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <div role="group" aria-label="Work mode" className="inline-flex gap-0.5 bg-muted p-0.5">
-            {[true, false].map((chat) => (
-              <Button
-                key={String(chat)}
-                type="button"
-                size="sm"
-                variant={conversation === chat ? "outline" : "ghost"}
-                aria-pressed={conversation === chat}
-                disabled={create.isPending}
-                onClick={() => {
-                  draft.setConversation(chat);
-                  create.reset();
-                  textarea.current?.focus();
-                }}
-              >
-                {chat ? "Private chat" : "Background task"}
-              </Button>
-            ))}
-          </div>
-          {conversation && (
-            <span>
-              {!catalog.isPending && !catalog.data?.conversationsAvailable
-                ? "Private chat is unavailable."
-                : catalog.data?.editingAvailable
-                  ? readOnly
-                    ? "Read-only repository. You can ask questions and run isolated checks."
-                    : "Ask about code, edit privately and run checks. Nothing is published."
-                  : catalog.data?.executionAvailable
-                    ? "Ask about code or run checks in an isolated box. Changes are temporary."
-                    : "Ask about committed code. No commands or changes."}
-            </span>
-          )}
-        </div>
-      )}
-      {!conversation && catalog.data?.editingAvailable && (
+      {!catalog.isPending && !modes && (
         <p className="text-xs text-muted-foreground">
-          Background tasks can publish changes according to repository settings.
+          {unavailable
+            ? "Chat is unavailable. Your unsent message is saved."
+            : !conversation
+              ? "This server can publish changes automatically according to repository settings."
+              : catalog.data?.editingAvailable && !readOnly
+                ? "Ask about code, edit a draft or run checks. Publishing is separate."
+                : catalog.data?.executionAvailable
+                  ? "Ask about code or run checks in an isolated box. Changes are temporary."
+                  : "Ask about committed code without running commands or changing files."}
         </p>
       )}
       <ComposerBox
@@ -284,6 +269,23 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           if (!text.trim()) setMissingRepo(false);
         }}
       >
+        {modes && (
+          <div className="min-w-0 basis-full">
+            <ChatTurnControls
+              value={intent}
+              onChange={(mode) => {
+                draft.setIntent(mode);
+                create.reset();
+              }}
+              execute={execute}
+              edit={!readOnly && !!catalog.data?.editingAvailable}
+              images={!!catalog.data?.imageModels?.includes(model ?? "")}
+              attachment={attachment}
+              onAttach={setAttachment}
+              disabled={create.isPending}
+            />
+          </div>
+        )}
         <div
           className={
             models ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]" : "contents"
@@ -297,6 +299,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
             value={repo}
             onChange={(choice) => {
               setMissingRepo(false);
+              if (repo && repo.slug !== choice.slug) setAttachment(undefined);
               setRepo({ slug: choice.slug, ref: choice.ref, provider: choice.provider });
               create.reset();
               textarea.current?.focus();
@@ -324,6 +327,7 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
               disabled={create.isPending}
               onClick={() => {
                 setRepo(null);
+                setAttachment(undefined);
                 create.reset();
                 textarea.current?.focus();
               }}
@@ -339,18 +343,17 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
               value={choice}
               disabled={create.isPending}
               onChange={(value) => {
+                if (attachment?.kind === "screenshot") setAttachment(undefined);
                 draft.setModel(value);
                 create.reset();
               }}
             />
           )}
           <SendButton
-            label={conversation ? "Start private chat" : "Start task"}
+            label={conversation ? "Send message" : "Start task"}
             busy={create.isPending}
             disabled={
-              catalog.isPending ||
-              submission.kind !== "ready" ||
-              (conversation && !catalog.data?.conversationsAvailable)
+              catalog.isPending || submission.kind !== "ready" || !catalog.data || unavailable
             }
           />
         </div>

@@ -38,10 +38,6 @@ function OriginBadge({
 }
 
 export function TaskOrigin({ task }: { task: TaskDto }) {
-  if (task.workflow === "conversation")
-    return (
-      <span className="bg-primary/10 px-1.5 py-0.5 font-medium text-primary">Private chat</span>
-    );
   return (
     <>
       {task.startSource === "mcp" && (

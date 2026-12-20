@@ -2,6 +2,7 @@ import type pg from "pg";
 import {
   parseState,
   type ReviewAnswer,
+  type ReviewJobRef,
   type ReviewChat,
   type ReviewKey,
   type ReviewPin,
@@ -17,7 +18,7 @@ export interface ReviewRow {
   scope: ReviewScope;
   task_id: string;
   turn: number;
-  pin: ReviewPin;
+  pin: ReviewPin & { job?: ReviewJobRef };
   question: string;
   answer: ReviewAnswer | null;
 }
@@ -76,8 +77,9 @@ export async function reviewHistory(
     taskId: task.id,
     published: !task.options.reviewOnly,
     busy,
-    turns: rows.reverse().map(({ turn, pin, question, answer }) => ({
+    turns: rows.reverse().map(({ turn, pin: { job, ...pin }, question, answer }) => ({
       turn,
+      ...(job && { job }),
       pin,
       question,
       answer,

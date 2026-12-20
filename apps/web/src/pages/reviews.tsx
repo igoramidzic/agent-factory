@@ -6,6 +6,8 @@ import type {
   ReviewList,
   ReviewQuestion,
   ReviewAnchor,
+  DiscussionSelection,
+  ReviewPin,
 } from "@af/core/api-contract";
 import {
   ArrowLeftIcon,
@@ -14,13 +16,16 @@ import {
   RefreshCwIcon,
   SendIcon,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useEffect, useCallback, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Page, PageHeader } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DiscussionControls } from "@/components/discussion-controls";
+import { ReviewFixButton } from "@/components/review-fix";
 import { anchorId, jump, ReviewPatch } from "@/components/review-diff";
+import { ReviewJobs } from "@/components/review-jobs";
 import { useLiveReview } from "@/hooks/use-live-review";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -119,7 +124,7 @@ function ReviewListPage() {
   const navigate = useNavigate();
   return (
     <Page className="max-w-3xl">
-      <PageHeader title="Reviews" description="Read GitLab changes and ask private questions." />
+      <PageHeader title="Reviews" description="Inspect GitLab changes and discuss them in chat." />
       <form
         className="flex min-w-0 gap-2"
         onSubmit={(event) => {
@@ -220,8 +225,34 @@ function Readiness({ detail: d }: { detail: ReviewDetail }) {
     </dl>
   );
 }
-function Discussions({ view, more, loading }: { view: View; more: () => void; loading: boolean }) {
-  const { discussions, pin } = view.detail;
+function Discussions({
+  view,
+  more,
+  loading,
+  refresh,
+  clear,
+}: {
+  view: View;
+  more: () => void;
+  loading: boolean;
+  refresh: () => void;
+  clear: () => void;
+}) {
+  const { client } = useSession();
+  const { discussions, pin, chat, discussionActions } = view.detail;
+  const [selection, setSelection] = useState<{ pin: ReviewPin; threads: DiscussionSelection }>();
+  const selected = selection?.threads ?? [];
+  const canFix = pin?.state === "opened" && chat?.published && chat.fixes;
+  const stale =
+    selection &&
+    (!canFix ||
+      !same(selection.pin, pin) ||
+      selected.some(
+        (chosen) =>
+          !discussions.threads.some(
+            (t) => t.id === chosen.id && t.version === chosen.version && t.unresolved,
+          ),
+      ));
   const open = discussions.threads.filter((t) => t.unresolved).length;
   return (
     <section className="grid min-w-0 gap-3 text-xs">
@@ -232,8 +263,58 @@ function Discussions({ view, more, loading }: { view: View; more: () => void; lo
         <p className="text-muted-foreground">No comments on this page.</p>
       )}
       {discussions.partial && <p>Some comments are shortened or omitted.</p>}
+      {selected.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border p-2">
+          <span>{selected.length} selected</span>
+          {stale ? (
+            <span role="alert">
+              Selection changed or is no longer loaded. Check the threads and select again.
+            </span>
+          ) : (
+            pin && (
+              <ReviewFixButton
+                pin={pin}
+                chat={chat}
+                selection={{ kind: "discussions", threads: selected }}
+                clear={clear}
+                refresh={refresh}
+              />
+            )
+          )}
+          <Button size="sm" variant="ghost" onClick={() => setSelection(undefined)}>
+            Clear selection
+          </Button>
+        </div>
+      )}
       {discussions.threads.map((t) => (
-        <div key={t.id} className="grid gap-3 border-l-2 pl-3">
+        <div
+          key={t.id}
+          tabIndex={-1}
+          id={"thread-" + t.id}
+          className="grid min-w-0 gap-3 border-l-2 pl-3 focus:ring-1"
+        >
+          {canFix &&
+            pin &&
+            t.unresolved &&
+            t.version &&
+            !t.notes.some((n) => n.placement === "outdated") && (
+              <label className="flex w-fit items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={selected.some((s) => s.id === t.id)}
+                  disabled={stale || (selected.length >= 8 && !selected.some((s) => s.id === t.id))}
+                  onChange={(e) =>
+                    setSelection({
+                      pin,
+                      threads: e.target.checked
+                        ? [...selected, { id: t.id, version: t.version! }]
+                        : selected.filter((s) => s.id !== t.id),
+                    })
+                  }
+                />
+                Select thread #{t.notes[0]?.id} for a fix
+              </label>
+            )}
           {t.notes.map((n) => (
             <article
               tabIndex={-1}
@@ -243,7 +324,14 @@ function Discussions({ view, more, loading }: { view: View; more: () => void; lo
             >
               <p className="text-muted-foreground">
                 @{n.author} · {date(n.created)} ·{" "}
-                {t.unresolved === null ? "Comment" : t.unresolved ? "Open" : "Resolved"} · #{n.id}
+                {t.unresolved === null ? "Comment" : t.unresolved ? "Open" : "Resolved"} ·{" "}
+                <Link
+                  className="text-info hover:underline"
+                  to={"?thread=" + encodeURIComponent(t.id)}
+                  aria-label={"Link to discussion #" + n.id}
+                >
+                  #{n.id}
+                </Link>
               </p>
               <div>
                 {n.anchor && n.placement === "current" ? (
@@ -259,6 +347,17 @@ function Discussions({ view, more, loading }: { view: View; more: () => void; lo
               <p className="whitespace-pre-wrap leading-relaxed">{n.body}</p>
             </article>
           ))}
+          {discussionActions && pin && (
+            <DiscussionControls
+              key={discussionActions.actor}
+              actor={discussionActions}
+              thread={t}
+              pin={pin}
+              send={(input) => client.discussionAction(input)}
+              refresh={refresh}
+              clear={clear}
+            />
+          )}
         </div>
       ))}
       {discussions.next &&
@@ -304,17 +403,20 @@ function Chat({ view, refresh, clear }: { view: View; refresh: () => void; clear
   }
   return (
     <aside className="grid min-w-0 content-start gap-3 border p-4 text-xs">
-      <h2 className="text-sm font-semibold">Private review</h2>
+      <h2 className="text-sm font-semibold">Chat</h2>
       <p className="text-muted-foreground">
-        Only the GitLab change is included. Questions stay private.
+        Questions stay in chat. A diagnosis includes selected job evidence.
       </p>
       {chat?.published && (
         <Link className="text-info hover:underline" to={"/tasks/" + chat.taskId}>
-          Return to coding chat and unpublished work →
+          Return to chat and unpublished work →
         </Link>
       )}
       {chat?.turns.map((t) => {
-        const stale = t.answer?.stale || !same(pin, t.pin);
+        const stale =
+          t.answer?.stale ||
+          !same(pin, t.pin) ||
+          (t.job && t.job.pipeline !== view.detail.ci?.pipeline);
         return (
           <article key={t.turn} className="grid gap-2 border-t pt-3">
             <p className="whitespace-pre-wrap font-medium">{t.question}</p>
@@ -331,7 +433,14 @@ function Chat({ view, refresh, clear }: { view: View; refresh: () => void; clear
             {!stale &&
               t.answer?.citations.map((c, i) => (
                 <div key={i}>
-                  {"note" in c ? (
+                  {"job" in c ? (
+                    <button
+                      className="text-info hover:underline"
+                      onClick={() => jump("job-" + c.job)}
+                    >
+                      Job #{c.job} · line {c.line}
+                    </button>
+                  ) : "note" in c ? (
                     <button
                       className="text-info hover:underline"
                       onClick={() => jump("note-" + c.note)}
@@ -357,7 +466,7 @@ function Chat({ view, refresh, clear }: { view: View; refresh: () => void; clear
           <Textarea
             value={question}
             maxLength={4000}
-            aria-label="Ask privately"
+            aria-label="Ask in chat"
             placeholder="What could break if we merge this change?"
             onChange={(e) => setQuestion(e.target.value)}
             disabled={sending}
@@ -369,7 +478,7 @@ function Chat({ view, refresh, clear }: { view: View; refresh: () => void; clear
           )}
           <Button disabled={sending || chat?.busy || !question.trim()}>
             <SendIcon />
-            {chat?.busy ? "Chat in progress" : "Ask privately"}
+            {chat?.busy ? "Chat in progress" : "Ask in chat"}
           </Button>
         </form>
       )}
@@ -378,6 +487,8 @@ function Chat({ view, refresh, clear }: { view: View; refresh: () => void; clear
 }
 function Review({ project, iid }: { project: number; iid: number }) {
   const { client } = useSession();
+  const [params] = useSearchParams();
+  const thread = params.get("thread") ?? undefined;
   const load = useCallback(
     async (prior: View | undefined, more: boolean): Promise<View> => {
       if (more && prior?.detail.pin && prior.detail.discussions.next) {
@@ -401,7 +512,7 @@ function Review({ project, iid }: { project: number; iid: number }) {
           },
         };
       }
-      const detail = await client.reviewDetail({ project, iid });
+      const detail = await client.reviewDetail({ project, iid, thread });
       const diff = !detail.pin
         ? null
         : prior?.diff && same(prior.detail.pin, detail.pin)
@@ -409,11 +520,23 @@ function Review({ project, iid }: { project: number; iid: number }) {
           : await client.reviewDiff(detail.pin);
       return { detail, diff };
     },
-    [client, project, iid],
+    [client, project, iid, thread],
   );
   const live = useLiveReview(load, pending);
   const view = live.data;
   const d = view?.detail;
+  const focused = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!thread || !d) focused.current = undefined;
+    else if (
+      !live.loading &&
+      focused.current !== thread &&
+      d.discussions.threads.some((t) => t.id === thread)
+    ) {
+      jump("thread-" + thread);
+      focused.current = thread;
+    }
+  }, [thread, d, live.loading]);
   return (
     <Page className="max-w-7xl gap-4 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -455,6 +578,7 @@ function Review({ project, iid }: { project: number; iid: number }) {
             }
           />
           <Readiness detail={d} />
+          <ReviewJobs detail={d} refresh={live.refresh} clear={live.clear} />
           <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_21rem]">
             <div className="grid min-w-0 content-start gap-5">
               {d.pin && view.diff ? (
@@ -493,7 +617,13 @@ function Review({ project, iid }: { project: number; iid: number }) {
                     : "The current diff is unavailable or still being prepared. Refresh to try again."}
                 </p>
               )}
-              <Discussions view={view} loading={live.loading} more={() => live.refresh(true)} />
+              <Discussions
+                view={view}
+                loading={live.loading}
+                more={() => live.refresh(true)}
+                refresh={live.refresh}
+                clear={live.clear}
+              />
             </div>
             <div className="row-start-1 min-w-0 xl:sticky xl:top-4 xl:col-start-2 xl:max-h-[90vh] xl:self-start xl:overflow-auto">
               <Chat view={view} refresh={live.refresh} clear={live.clear} />

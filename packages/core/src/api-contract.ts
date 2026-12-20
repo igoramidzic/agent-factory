@@ -4,6 +4,8 @@
  */
 
 import { z } from "zod";
+import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./chat";
+export * from "./chat";
 import {
   AUTOMATION_KINDS,
   EFFORTS,
@@ -71,7 +73,11 @@ export const createConversationSchema = createTaskRequestSchema
     model: true,
     effort: true,
   })
-  .extend({ requestId: z.uuid(), baseBranch: repositoryRefSchema.optional() })
+  .extend({
+    requestId: z.uuid(),
+    turn: chatTurnSchema.refine((t) => !t.approvedPlanId).optional(),
+    baseBranch: repositoryRefSchema.optional(),
+  })
   .strict();
 export type CreateConversationRequest = z.infer<typeof createConversationSchema>;
 
@@ -507,6 +513,7 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       revision: repositoryRevisionSchema.optional(),
       citations: z.array(fileCitationSchema).optional(),
       timing: conversationTiming.optional(),
+      implementationPlan: implementationPlanSchema.optional(),
     }),
   }),
 ]);
@@ -553,6 +560,15 @@ export const taskSchema = z.object({
 export type TaskDto = z.infer<typeof taskSchema>;
 
 export const taskDetailSchema = taskSchema.extend({
+  chat: z
+    .object({
+      intent: chatIntentSchema.optional(),
+      ref: z.string().optional(),
+      execute: z.boolean(),
+      edit: z.boolean(),
+      images: z.boolean(),
+    })
+    .optional(),
   /** Visible only while the runner has an idle checkout for this task. */
   warmExpiresAt: z.iso.datetime().optional(),
   canExtendWorkspace: z.boolean().optional(),
@@ -745,6 +761,7 @@ export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
 
 /** A follow-up message on a task that has stopped. Starts a new turn. */
 export const sendMessageRequestSchema = z.object({
+  turn: chatTurnSchema.optional(),
   requestId: z.uuid().optional(),
   text: z.string().trim().min(1).max(20_000),
 });
@@ -885,6 +902,8 @@ export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
 
 export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
+  chatModes: z.boolean().optional(),
+  imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
   publicationAvailable: z.boolean().optional(),
   editingAvailable: z.boolean().optional(),
@@ -1293,7 +1312,10 @@ export const ROUTES = {
   reviewDetail: "/reviews/detail",
   reviewDiff: "/reviews/diff",
   reviewDiscussions: "/reviews/discussions",
+  discussionAction: "/reviews/discussions/action",
   reviewAsk: "/reviews/ask",
+  reviewFix: "/reviews/fix",
+  reviewTrace: "/reviews/trace",
   suggestions: "/suggestions",
   suggestionThreads: "/suggestions/threads",
   suggestionAutomation: "/suggestions/automation",

@@ -79,6 +79,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0024_private_drafts",
       "0025_private_publications",
       "0026_private_reviews",
+      "0027_discussion_actions",
     ]);
   });
 
@@ -535,6 +536,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0024_private_drafts",
         "0025_private_publications",
         "0026_private_reviews",
+        "0027_discussion_actions",
       ]);
     } finally {
       await fresh.cleanup();

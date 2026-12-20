@@ -46,12 +46,14 @@ function Request({ text }: { text: string }) {
 
 /** How near the end still counts as reading the newest, in pixels. */
 const NEAR_END = 48;
+// Retain scroll offsets only while this tab is open. Never cache transcript content.
+const readingPositions = new Map<string, number>();
 
 /**
  * Keeps the newest of `count` entries in view until the reader scrolls away from it. A
  * chat opens on its newest entry. `history` goes on the element that scrolls.
  */
-export function useFollowLatest(count: number, live: boolean, waiting: boolean) {
+export function useFollowLatest(count: number, live: boolean, waiting: boolean, session?: string) {
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const pinned = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
@@ -79,13 +81,35 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean) 
   }, [scroller]);
   const wasLive = useRef(false);
   const landed = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      if (!session || !landed.current || !scroller) return;
+      readingPositions.delete(session);
+      if (!pinned.current) {
+        readingPositions.set(session, scroller.scrollTop);
+        if (readingPositions.size > 40)
+          readingPositions.delete(readingPositions.keys().next().value!);
+      }
+    },
+    [session, scroller],
+  );
   useLayoutEffect(() => {
-    // Arriving, the conversation is read from where it has got to.
     const arriving = !landed.current && scroller !== null && count > 0;
-    if (arriving) landed.current = true;
+    if (arriving) {
+      landed.current = true;
+      const position = session && readingPositions.get(session);
+      if (
+        typeof position === "number" &&
+        position + scroller.clientHeight < scroller.scrollHeight - NEAR_END
+      ) {
+        scroller.scrollTop = position;
+        pinned.current = false;
+        setShowLatest(true);
+      }
+    }
     if ((arriving || live || wasLive.current) && pinned.current) jumpToLatest();
     wasLive.current = live;
-  }, [count, live, waiting, scroller, jumpToLatest]);
+  }, [count, live, waiting, scroller, jumpToLatest, session]);
 
   return { history: setScroller, showLatest, jumpToLatest };
 }

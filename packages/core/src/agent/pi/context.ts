@@ -17,6 +17,22 @@ const windows = new Map([
   ["claude-sonnet-4-5", 200_000],
 ]);
 
+export function acceptsImages(name: string) {
+  const [provider, id, extra] = name.split(":");
+  if (!id || extra !== undefined) return false;
+  const registry =
+    provider === "anthropic" || (provider === "vertex" && id.startsWith("claude-"))
+      ? "anthropic"
+      : provider === "google"
+        ? "google"
+        : provider === "vertex"
+          ? "google-vertex"
+          : null;
+  return (
+    !!registry && getBuiltinModels(registry).some((m) => m.id === id && m.input.includes("image"))
+  );
+}
+
 export function contextLimit(model: LanguageModel, budget = DEFAULT_CONTEXT_BUDGET) {
   const id = (typeof model === "string" ? model : model.modelId).split(/[/:]/).pop()!;
   const window = windows.get(id) ?? windows.get(id.replace(/[@-]\d{8}$/, ""));

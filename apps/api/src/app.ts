@@ -6,14 +6,20 @@
 import {
   reviewListQuery,
   reviewLinkSchema,
-  reviewKeySchema,
+  reviewDetailQuery,
   reviewPinSchema,
   discussionQuery,
+  discussionActionSchema,
   reviewQuestionSchema,
+  reviewFixSchema,
+  reviewTraceQuery,
   jiraChangeSchema,
   type JiraDemoStore,
   type Repo,
   type CreateTaskRequest,
+  type ChatTurn,
+  attachmentProblem,
+  chatImageModels,
   API_PREFIX,
   ROUTES,
   catalogQuerySchema,
@@ -300,6 +306,28 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
+  const imageModels = options.conversationsEnabled
+    ? await chatImageModels(options.taskModels?.available ?? [])
+    : [];
+  function checkTurn(turn: ChatTurn | undefined, model: string | undefined, repo: Repo | null) {
+    if (!turn) return;
+    if (!repo || !enabledRepo(repo))
+      throw new HttpError(403, "forbidden", "Repository access is unavailable.");
+    if (
+      turn.intent === "edit" &&
+      (!options.executionEnabled ||
+        (turn.approvedPlanId && (!options.editingEnabled || repo.readOnly)))
+    )
+      throw new HttpError(
+        409,
+        "conflict",
+        "This action is unavailable for the current repository.",
+      );
+    if (turn.attachment) {
+      const problem = attachmentProblem(turn.attachment, imageModels.includes(model ?? ""));
+      if (problem) throw new HttpError(422, "invalid_attachment", problem);
+    }
+  }
   if (
     options.gitlabEnabled === false &&
     (options.gitlab || options.gitlabSignIn || options.suggestions)
@@ -420,14 +448,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     names?: TaskNames,
   ): Promise<TaskDetailDto> => {
     const pending = task.status === "awaiting_input" ? await store.getPendingInput(task.id) : null;
+    const info = names ?? (await new NameLookup(store).forTask(task));
+    const state =
+      options.conversationsEnabled &&
+      task.options.workflow === "conversation" &&
+      !task.options.reviewOnly
+        ? parseState(task.state)
+        : undefined;
     return {
-      ...toTaskDto(
-        task,
-        names ?? (await new NameLookup(store).forTask(task)),
-        viewerId,
-        options.gitlabUrl,
-        pending,
-      ),
+      ...(state && {
+        chat: {
+          intent: state.intent,
+          ref: state.baseBranch ?? task.options.baseBranch,
+          execute: !!options.executionEnabled,
+          edit: !!(
+            options.executionEnabled &&
+            options.editingEnabled &&
+            info.repo &&
+            !info.repo.readOnly
+          ),
+          images: imageModels.includes(task.options.model ?? ""),
+        },
+      }),
+      ...toTaskDto(task, info, viewerId, options.gitlabUrl, pending),
       ...(task.warmExpiresAt && {
         warmExpiresAt: task.warmExpiresAt,
         canExtendWorkspace: (task.warmExtensions ?? 0) < 3,
@@ -465,7 +508,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const search = query.search?.toLowerCase();
     return {
-      ...(options.conversationsEnabled && { conversationsAvailable: true }),
+      ...(options.conversationsEnabled && {
+        conversationsAvailable: true,
+        chatModes: true,
+        imageModels,
+      }),
       ...(options.conversationsEnabled &&
         options.executionEnabled && {
           executionAvailable: true,
@@ -504,7 +551,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   async function submit(principal: Principal, input: unknown, conversation = false) {
-    const body: CreateTaskRequest = conversation
+    // Never strip a chat mode and accidentally queue work that can publish.
+    if (!conversation && input && typeof input === "object" && "turn" in input)
+      throw new HttpError(400, "invalid_request", "Send chat turns to the conversations endpoint.");
+    const body: CreateTaskRequest & { turn?: ChatTurn } = conversation
       ? parse(createConversationSchema, input)
       : parse(createTaskRequestSchema, input);
     if (body.model && !options.taskModels?.available.includes(body.model)) {
@@ -542,12 +592,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         "Choose a repository from your catalog. Use TLA/repo if the name is ambiguous.",
       );
     }
+    checkTurn(body.turn, body.model ?? options.taskModels?.default, repo);
     return queueTask(principal, body, repo, undefined, conversation);
   }
 
   async function queueTask(
     principal: Principal,
-    body: CreateTaskRequest,
+    body: CreateTaskRequest & { turn?: ChatTurn },
     repo: Repo,
     jira?: { comment: string; key: string },
     conversation = false,
@@ -565,7 +616,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       prompt: body.prompt,
       title: taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
       // Reserve the name before the queue wakes a runner, even on a fast local worker.
-      state: { ...initialState(), ticket, hasOpeningTitle: true },
+      state: { ...initialState(), ticket, hasOpeningTitle: true, ...body.turn },
       options: {
         ...(conversation && { workflow: "conversation" }),
         ...(jira && { jiraIssue: jira.key }),
@@ -820,14 +871,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             reviews.open(principalOf(request).userId, parse(reviewLinkSchema, request.body).url),
           );
           routes.post(ROUTES.reviewDetail, (request) =>
-            reviews.detail(principalOf(request).userId, parse(reviewKeySchema, request.body)),
+            reviews.detail(principalOf(request).userId, parse(reviewDetailQuery, request.body)),
           );
           routes.post(ROUTES.reviewDiff, (request) =>
             reviews.diff(principalOf(request).userId, parse(reviewPinSchema, request.body)),
           );
+          routes.post(ROUTES.discussionAction, (request) =>
+            reviews.discussionAction(
+              principalOf(request).userId,
+              parse(discussionActionSchema, request.body),
+            ),
+          );
           routes.post(ROUTES.reviewDiscussions, (request) => {
             const { pin, page } = parse(discussionQuery, request.body);
             return reviews.discussions(principalOf(request).userId, pin, page);
+          });
+          routes.post(ROUTES.reviewTrace, (request) => {
+            const { pin, ref } = parse(reviewTraceQuery, request.body);
+            return reviews.trace(principalOf(request).userId, pin, ref);
+          });
+          routes.post(ROUTES.reviewFix, (request) => {
+            if (!options.editingEnabled || !options.executionEnabled)
+              throw new HttpError(409, "editing_disabled", "Editing is unavailable.");
+            return reviews.fix(principalOf(request).userId, parse(reviewFixSchema, request.body));
           });
           routes.post(ROUTES.reviewAsk, (request) => {
             const principal = principalOf(request);
@@ -1118,7 +1184,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(409, "conflict", "This task is being cancelled.");
         }
         // The store checks again under a lock, against the task as it is then.
-        return detail(await store.postMessage(task.id, body.text, body.requestId), request);
+        if (body.turn) {
+          if (task.options.workflow !== "conversation" || !task.repoId || !body.requestId)
+            throw new HttpError(400, "invalid_request", "Choose a chat and include a request ID.");
+          checkTurn(
+            body.turn,
+            task.options.model,
+            (await store.listReposForUser(task.requesterId)).find((r) => r.id === task.repoId) ??
+              null,
+          );
+        }
+        return detail(
+          await store.postMessage(task.id, body.text, body.requestId, body.turn),
+          request,
+        );
       });
 
       api.post("/tasks/:id/workspace/extend", async (request) => {

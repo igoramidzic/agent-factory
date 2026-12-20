@@ -8,6 +8,10 @@ export * from "./render";
 export * from "./style";
 export {
   conversationEventSchema,
+  type ChatTurn,
+  type ChatIntent,
+  type ChatAttachment,
+  type ImplementationPlan,
   draftEventSchema,
   publicationActionSchema,
   publicationSchema,

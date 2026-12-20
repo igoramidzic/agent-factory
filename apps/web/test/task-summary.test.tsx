@@ -140,11 +140,11 @@ it("lists a chat's repository, model and requester in its details", () => {
   expect(facts({ mine: false, requester: undefined })).toMatch(/Asked by.*someone else/);
 });
 
-it("marks a private chat as one, and says when it is answering", () => {
+it("shows when a chat is answering without a separate workflow label", () => {
   const working = render({ workflow: "conversation" });
-  expect(working).toMatch(/Private chat.*data-tour="progress".*Answering/);
+  expect(working).toMatch(/data-tour="progress".*Answering/);
   const done = render({ workflow: "conversation", status: "completed" });
-  expect(done).toContain("Private chat");
+  expect(done).not.toContain("Private chat");
   expect(done).not.toContain("Answering");
 });
 

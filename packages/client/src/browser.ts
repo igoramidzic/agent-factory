@@ -9,6 +9,10 @@ export * from "./errors";
 export * from "./follow";
 export {
   conversationEventSchema,
+  type ChatTurn,
+  type ChatIntent,
+  type ChatAttachment,
+  type ImplementationPlan,
   draftEventSchema,
   publicationActionSchema,
   publicationSchema,

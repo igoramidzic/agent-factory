@@ -243,7 +243,7 @@ export function PublicationButton({
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{show ? status[a.phase] : "Publish a private draft"}</DialogTitle>
+          <DialogTitle>{show ? status[a.phase] : "Publish draft"}</DialogTitle>
           <DialogDescription>
             {show
               ? a.pushed
@@ -253,7 +253,7 @@ export function PublicationButton({
                   : a.phase === "uncertain"
                     ? "A write may have reached the host."
                     : "Nothing has been published from this preview."
-              : "Review the public text and destination. Checks and review run privately."}
+              : "Review the public text and destination. Nothing is sent until you confirm."}
           </DialogDescription>
         </DialogHeader>
         {show ? (

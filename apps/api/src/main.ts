@@ -190,7 +190,13 @@ const reviews =
   env.AF_GITLAB_REVIEWS &&
   env.AF_CONVERSATIONS_ENABLED &&
   conversationToken
-    ? createReviews(store, env.AF_SCM_GITLAB_URL, conversationToken)
+    ? createReviews(store, env.AF_SCM_GITLAB_URL, conversationToken, undefined, {
+        fixes:
+          env.AF_GITLAB_REVIEW_FIXES && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
+        ci: env.AF_GITLAB_CI,
+        traces: env.AF_GITLAB_CI_TRACES,
+        discussionActions: env.AF_GITLAB_DISCUSSIONS && env.AF_SCM_GITLAB_MODE !== "read-only",
+      })
     : undefined;
 const models = createModelRegistry(env);
 const app = await buildApp({

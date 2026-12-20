@@ -5,10 +5,18 @@ export type {
   ReviewDetail,
   ReviewDiff,
   DiscussionPage,
+  DiscussionAction,
+  DiscussionReceipt,
+  DiscussionSelection,
   ReviewQuestion,
+  ReviewFix,
   ReviewAnswer,
   ReviewCitation,
   ReviewChat,
+  ReviewCi,
+  ReviewJob,
+  ReviewTrace,
+  ReviewJobRef,
 } from "@af/core/api-contract";
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
@@ -18,12 +26,21 @@ import {
   reviewDetailSchema,
   reviewDiffSchema,
   discussionPageSchema,
+  discussionReceiptSchema,
+  type DiscussionAction,
+  type DiscussionReceipt,
   reviewReceiptSchema,
+  reviewFixReceiptSchema,
+  reviewTraceSchema,
+  type ReviewTrace,
+  type ReviewJobRef,
   type ReviewKey,
+  type ReviewDetailQuery,
   type ReviewList,
   type ReviewDetail,
   type ReviewPin,
   type ReviewQuestion,
+  type ReviewFix,
   type ReviewDiff,
   type DiscussionPage,
   jiraBoardSchema,
@@ -135,9 +152,12 @@ export interface AgentFactoryClient {
   me(): Promise<MeResponse>;
   reviews(role: "authored" | "requested", page?: number): Promise<ReviewList>;
   openReview(url: string): Promise<ReviewKey>;
-  reviewDetail(key: ReviewKey): Promise<ReviewDetail>;
+  reviewDetail(key: ReviewDetailQuery): Promise<ReviewDetail>;
   reviewDiff(pin: ReviewPin): Promise<ReviewDiff>;
+  discussionAction(body: DiscussionAction): Promise<DiscussionReceipt>;
   reviewDiscussions(pin: ReviewPin, page: number): Promise<DiscussionPage>;
+  reviewTrace(pin: ReviewPin, ref: ReviewJobRef): Promise<ReviewTrace>;
+  fixReview(body: ReviewFix): Promise<{ taskId: string }>;
   askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
   completeOnboarding(): Promise<void>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
@@ -351,11 +371,16 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     reviews: (role, page = 1) =>
       request("GET", ROUTES.reviews, reviewListSchema, { query: { role, page } }),
     openReview: (url) => request("POST", ROUTES.reviewLink, reviewKeySchema, { body: { url } }),
-    reviewDetail: ({ project, iid }) =>
-      request("POST", ROUTES.reviewDetail, reviewDetailSchema, { body: { project, iid } }),
+    reviewDetail: ({ project, iid, thread }) =>
+      request("POST", ROUTES.reviewDetail, reviewDetailSchema, { body: { project, iid, thread } }),
     reviewDiff: (body) => request("POST", ROUTES.reviewDiff, reviewDiffSchema, { body }),
+    discussionAction: (body) =>
+      request("POST", ROUTES.discussionAction, discussionReceiptSchema, { body }),
     reviewDiscussions: (pin, page) =>
       request("POST", ROUTES.reviewDiscussions, discussionPageSchema, { body: { pin, page } }),
+    reviewTrace: (pin, ref) =>
+      request("POST", ROUTES.reviewTrace, reviewTraceSchema, { body: { pin, ref } }),
+    fixReview: (body) => request("POST", ROUTES.reviewFix, reviewFixReceiptSchema, { body }),
     askReview: (body) => request("POST", ROUTES.reviewAsk, reviewReceiptSchema, { body }),
     me: () => request("GET", ROUTES.me, meResponseSchema),
     completeOnboarding: async () => {

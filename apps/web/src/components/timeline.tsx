@@ -545,7 +545,7 @@ function Item({
                 <>
                   Sources ·{" "}
                   {item.citations.some((c) => c.draftRevision)
-                    ? "Private draft"
+                    ? "Draft"
                     : item.citations[0]?.sha.slice(0, 8)}
                 </>
               }

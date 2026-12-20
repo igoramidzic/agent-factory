@@ -3,6 +3,9 @@ import type { answerReview } from "./pi/review";
 import type { LanguageModel, ModelMessage } from "ai";
 import type { z } from "zod";
 import type {
+  ChatIntent,
+  ChatAttachment,
+  ImplementationPlan,
   FileCitation,
   FileDiff,
   AgentContext,
@@ -228,7 +231,20 @@ export type ModelStepOptions = Pick<
   | "onContext"
 > & { modelMs?: number[] };
 
+/** Only advertise image input for an explicit, recognized model. */
+export async function chatImageModels(models: string[]) {
+  if (!models.length) return [];
+  const { acceptsImages } = await import("./pi/context");
+  return models.filter(acceptsImages);
+}
+
 export interface ConversationOptions {
+  reviewEvidence?: string;
+  intent?: ChatIntent;
+  implementationPlan?: ImplementationPlan;
+  approvedPlanId?: string;
+  attachment?: ChatAttachment;
+  onContext?: (context: AgentContext) => Promise<void>;
   drafts?: {
     editable: boolean;
     recovery: boolean;

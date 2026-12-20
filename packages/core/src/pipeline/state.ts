@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { reviewFixSchema } from "../review-contract";
+import { chatAttachmentSchema, chatIntentSchema, implementationPlanSchema } from "../chat";
 import { environmentPlanSchema } from "./environment";
 import {
   decisionSchema,
@@ -93,6 +95,22 @@ export const pipelineStateSchema = z.object({
   baseBranch: z.string().nullable(),
   baseSha: z.string().nullable(),
   pinnedConversation: z.boolean().optional(),
+  reviewFix: z
+    .object({
+      turn: z.int().positive(),
+      input: reviewFixSchema,
+      url: z.string(),
+      slug: z.string(),
+      user: z.uuid(),
+      subject: z.string(),
+      instance: z.string(),
+      evidenceDigest: z.string(),
+    })
+    .optional(),
+  intent: chatIntentSchema.optional(),
+  implementationPlan: implementationPlanSchema.optional(),
+  approvedPlanId: z.uuid().optional(),
+  attachment: chatAttachmentSchema.optional(),
   pinnedSlug: z.string().optional(),
   pinnedProvider: z.string().optional(),
   branch: z.string().nullable(),

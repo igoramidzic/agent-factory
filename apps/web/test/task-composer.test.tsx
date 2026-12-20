@@ -37,6 +37,7 @@ function setup(
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
   chat = false,
   editing = false,
+  chatModes = false,
 ) {
   const client = {
     createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
@@ -55,7 +56,7 @@ function setup(
     catalog: vi.fn(async () => ({
       ...catalog,
       ...(taskModels && { taskModels }),
-      ...(chat && { conversationsAvailable: true }),
+      ...(chat && { conversationsAvailable: true, chatModes }),
       ...(editing && { executionAvailable: true, editingAvailable: true }),
     })),
     setGitLabRepo: vi.fn(async () => {}),
@@ -68,31 +69,67 @@ function setup(
     </Routes>,
     { path: "*", client },
   );
-  return { client, user: userEvent.setup(), input: screen.getByLabelText("Describe a task") };
+  return {
+    client,
+    user: userEvent.setup(),
+    input: screen.getByLabelText(/Describe a task|Message/),
+  };
 }
 
-it("starts in private chat when editing is enabled and persists that intent with the prompt", async () => {
-  const { user, input } = setup([], undefined, true, true);
-  expect(
-    (await screen.findByRole("button", { name: "Private chat" })).getAttribute("aria-pressed"),
-  ).toBe("true");
-  await user.type(input, "Implement this privately");
-  expect(readDraft(draft).conversation).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Background task" }));
-  expect(readDraft(draft).conversation).toBe(false);
-  expect(screen.getByRole("button", { name: "Start task" })).toBeTruthy();
+it("uses one chat composer, saves the mode with the prompt and attaches source lines to a plan", async () => {
+  const { user, input, client } = setup([], undefined, true, true, true);
+  await user.click(await screen.findByRole("button", { name: "Plan" }));
+  expect(screen.queryByRole("group", { name: "Work mode" })).toBeNull();
+  await user.type(input, "Plan the change");
+  expect(readDraft(draft)).toMatchObject({ conversation: true, intent: "plan" });
+  await user.click(screen.getByRole("button", { name: "Choose repository" }));
+  await user.click(
+    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("button"),
+  );
+  await user.click(screen.getByRole("button", { name: "Attach context" }));
+  await user.type(screen.getByLabelText("Repository path"), "src/auth.ts");
+  const end = screen.getByLabelText("Last line");
+  await user.clear(end);
+  await user.type(end, "5");
+  await user.click(screen.getByRole("button", { name: "Attach to message" }));
+  expect(localStorage.getItem(draft)).not.toContain("src/auth.ts");
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await screen.findByRole("heading", { name: "/tasks/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      turn: {
+        intent: "plan",
+        attachment: { kind: "source", path: "src/auth.ts", startLine: 1, endLine: 5 },
+      },
+    }),
+  );
+  expect(client.createTask).not.toHaveBeenCalled();
 });
 
-it("opts into private chat and never submits the prompt as a box task", async () => {
+it("retains an unsent message if the server stops offering chat", async () => {
+  localStorage.setItem(
+    draft,
+    JSON.stringify({ text: "Ask a question", conversation: true, repo: { slug: ledger.slug } }),
+  );
+  const { user, input, client } = setup();
+  await screen.findByText(/Chat is unavailable/);
+  await user.type(input, "{Enter}");
+  expect(client.createTask).not.toHaveBeenCalled();
+  expect(readDraft(draft).text).toEqual("Ask a question");
+  await user.clear(input);
+  await screen.findByText(/can publish changes automatically/);
+});
+
+it("uses chat on older chat servers even when editing is unavailable", async () => {
   const { client, user, input } = setup([], undefined, true);
-  await user.click(await screen.findByRole("button", { name: "Private chat" }));
+  await screen.findByRole("button", { name: "Send message" });
   await user.type(input, "Explain backoff");
   expect(readDraft(draft).conversation).toBe(true);
   await user.click(screen.getByRole("button", { name: "Choose repository" }));
   await user.click(
     within(await screen.findByRole("group", { name: "Recently used" })).getByRole("button"),
   );
-  await user.click(screen.getByRole("button", { name: "Start private chat" }));
+  await user.click(screen.getByRole("button", { name: "Send message" }));
   await screen.findByRole("heading", { name: "/tasks/chat" });
   expect(client.createTask).not.toHaveBeenCalled();
   expect(client.createConversation).toHaveBeenCalledWith({

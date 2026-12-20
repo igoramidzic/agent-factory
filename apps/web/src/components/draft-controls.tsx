@@ -40,7 +40,7 @@ export function DraftControls({
       onClick={() => {
         if (
           window.confirm(
-            label + "? This affects only your private work. Completed revisions stay in history.",
+            label + "? This affects only your draft. Completed revisions stay in history.",
           )
         )
           change.mutate({

@@ -1,16 +1,26 @@
+import { createHash } from "node:crypto";
 import {
+  type ReviewFix,
+  type PipelineState,
   runReview,
+  discussionSelectionSchema,
+  type ReviewDetailQuery,
+  type DiscussionAction,
   sameReviewPin,
   reviewDetailSchema,
   reviewDiffSchema,
   sensitive,
   StoreError,
   type ReviewKey,
+  type ReviewDetail,
+  type ReviewJobRef,
+  reviewTraceSchema,
   type ReviewPin,
   type ReviewQuestion,
 } from "@af/core";
 import type { PgStore, ReviewRow } from "@af/db";
 import { personalReviews, ScmError } from "@af/scm-gitlab";
+import { discussionAction, withDiscussionActions, sameReviewProject } from "./discussion-actions";
 import { HttpError } from "./errors";
 
 export type Reviews = ReturnType<typeof createReviews>;
@@ -43,6 +53,12 @@ async function protect<T>(action: () => Promise<T>) {
           "Paste the full merge request URL from this GitLab installation.",
         );
       if (error.status === 409) changed();
+      if (error.status === 422)
+        throw new HttpError(
+          422,
+          "trace_unavailable",
+          "No safe excerpt is available. The log may be restricted, erased or too large. Check this job in GitLab.",
+        );
       if (error.status === 413)
         throw new HttpError(
           413,
@@ -61,6 +77,7 @@ export function createReviews(
   url: string,
   personalToken: (user: string) => Promise<string | null>,
   transport?: typeof fetch,
+  options: { fixes?: boolean; ci?: boolean; traces?: boolean; discussionActions?: boolean } = {},
 ) {
   async function reader(user: string) {
     const [account, token] = await Promise.all([
@@ -82,22 +99,160 @@ export function createReviews(
       }),
     };
   }
+  function selectedJob(detail: ReviewDetail, pin: ReviewPin, ref: ReviewJobRef) {
+    const { ci } = detail;
+    if (!ci?.traces || ci.pipeline !== ref.pipeline || !sameReviewPin(detail.pin, pin)) return;
+    return ci.jobs?.find((job) => job.id === ref.job && job.status === "failed" && !job.erased);
+  }
+  function requireJob(detail: ReviewDetail, pin: ReviewPin, ref: ReviewJobRef) {
+    if (!options.ci || !options.traces) denied();
+    if (pin.state !== "opened" || !selectedJob(detail, pin, ref)) changed();
+  }
   async function inspect(user: string, key: ReviewKey) {
     const gitlab = await reader(user);
-    const detail = reviewDetailSchema.parse(await gitlab.detail(key));
+    const detail = reviewDetailSchema.parse(await gitlab.detail(key, options));
     const scope = gitlab.scope(key);
     if (!detail.fork) detail.chat = await store.reviewHistory(user, scope, detail.url);
-    return { detail, scope, gitlab };
+    let fixSlug: string | undefined;
+    if (options.fixes && detail.chat?.published && detail.pin?.state === "opened") {
+      const task = await store.getTaskForUser(detail.chat.taskId, user);
+      const repo = task?.repoId && (await store.getAccessibleRepo(user, task.repoId));
+      if (
+        repo &&
+        !repo.readOnly &&
+        repo.scmProvider === "gitlab" &&
+        sameReviewProject(repo.slug, scope.instance, detail.slug)
+      ) {
+        fixSlug = repo.slug;
+        detail.chat.fixes = true;
+      }
+    }
+    // Withdraw diagnoses when the job, pipeline or access changes. Do not
+    // refetch traces implicitly, including for chat history.
+    for (const turn of detail.chat?.turns ?? []) {
+      if (turn.job && !selectedJob(detail, turn.pin, turn.job))
+        turn.answer = {
+          text: "Job evidence is no longer available for this revision.",
+          citations: [],
+          stale: true,
+        };
+    }
+    return { detail, scope, gitlab, fixSlug };
+  }
+  async function excerpt(
+    user: string,
+    pin: ReviewPin,
+    ref: ReviewJobRef,
+    context: Awaited<ReturnType<typeof inspect>>,
+  ) {
+    const { gitlab, scope, detail } = context;
+    requireJob(detail, pin, ref);
+    const trace = reviewTraceSchema.parse(await gitlab.excerpt(pin.project, ref, detail.ci!.sha!));
+    const fresh = await reader(user);
+    if (fresh.scope(pin).subject !== scope.subject) denied();
+    const current = await fresh.detail(pin, options);
+    requireJob(current, pin, ref);
+    if (trace.sha !== current.ci?.sha) changed();
+    return trace;
+  }
+  function trace(user: string, pin: ReviewPin, ref: ReviewJobRef) {
+    return protect(async () => {
+      if (!options.ci || !options.traces) denied();
+      return excerpt(user, pin, ref, await inspect(user, pin));
+    });
+  }
+  async function readFix(user: string, input: ReviewFix) {
+    if (!options.fixes) denied();
+    const { selection, pin } = input;
+    const context = await inspect(user, pin);
+    const { detail, scope, gitlab } = context;
+    if (
+      !context.fixSlug ||
+      !detail.chat?.fixes ||
+      detail.chat.taskId !== input.taskId ||
+      detail.fork
+    )
+      denied();
+    if (!sameReviewPin(pin, detail.pin)) changed();
+    const evidence = JSON.stringify(
+      selection.kind === "job"
+        ? await excerpt(user, pin, selection, context)
+        : await gitlab.selected(pin, discussionSelectionSchema.parse(selection.threads)),
+    );
+    if (sensitive.test(evidence) || evidence.length > 24000)
+      throw new HttpError(
+        409,
+        "unsafe_evidence",
+        "Select a smaller set of feedback without credentials.",
+      );
+    return {
+      evidence,
+      binding: {
+        user,
+        input,
+        url: detail.url,
+        slug: context.fixSlug,
+        subject: scope.subject,
+        instance: scope.instance,
+        evidenceDigest: createHash("sha256").update(evidence).digest("hex"),
+      },
+    };
   }
   return {
+    fix: (user: string, input: ReviewFix) =>
+      protect(async () => {
+        const { binding } = await readFix(user, input);
+        const selected = input.selection;
+        const prompt =
+          selected.kind === "job"
+            ? "Fix the selected failed GitLab job #" +
+              selected.job +
+              " if the evidence supports a code change. Run focused tests and explain any uncertainty."
+            : "Implement fixes for only the " +
+              selected.threads.length +
+              " selected GitLab discussions in this draft. Run focused tests and report what remains.";
+        await store.postMessage(input.taskId, prompt, input.requestId, { intent: "edit" }, binding);
+        return { taskId: input.taskId };
+      }),
+    fixEvidence: (user: string, fix: NonNullable<PipelineState["reviewFix"]>) =>
+      protect(async () => {
+        const { binding, evidence } = await readFix(user, fix.input);
+        if (
+          fix.user !== user ||
+          binding.subject !== fix.subject ||
+          binding.instance !== fix.instance
+        )
+          denied();
+        if (
+          binding.evidenceDigest !== fix.evidenceDigest ||
+          binding.url !== fix.url ||
+          binding.slug !== fix.slug
+        )
+          changed();
+        return evidence;
+      }),
     async available(user: string) {
       return !!(await personalToken(user));
     },
+    trace,
     list: (user: string, role: "authored" | "requested", page: number) =>
       protect(async () => (await reader(user)).list(role, page)),
     open: (user: string, link: string) => protect(async () => (await reader(user)).open(link)),
-    detail: (user: string, key: ReviewKey) =>
-      protect(async () => (await inspect(user, key)).detail),
+    detail: (user: string, key: ReviewDetailQuery) =>
+      protect(async () => {
+        const view = await inspect(user, key);
+        return options.discussionActions ? withDiscussionActions(store, user, view) : view.detail;
+      }),
+    discussionAction: (user: string, input: DiscussionAction) =>
+      protect(async () => {
+        if (!options.discussionActions && input.action !== "check") denied();
+        return discussionAction(
+          store,
+          user,
+          await inspect(user, input.action === "check" ? input : input.pin),
+          input,
+        );
+      }),
     diff: (user: string, pin: ReviewPin) => protect(async () => (await reader(user)).diff(pin)),
     discussions: (user: string, pin: ReviewPin, page: number) =>
       protect(async () => (await reader(user)).discussions(pin, page)),
@@ -107,19 +262,26 @@ export function createReviews(
           throw new HttpError(400, "review_secret", "Remove credentials from the question.");
         const { scope, detail } = await inspect(user, body.pin);
         if (body.pin.state !== "opened" || !sameReviewPin(detail.pin, body.pin)) changed();
+        if (body.job) requireJob(detail, body.pin, body.job);
         return store.askReview(user, scope, detail.url, body, limit);
       }),
-    async answer(user: string, row: ReviewRow, options: Parameters<typeof runReview>[0]) {
-      const { pin, question } = row;
-      const { detail, scope, gitlab } = await inspect(user, pin);
+    async answer(user: string, row: ReviewRow, model: Parameters<typeof runReview>[0]) {
+      const {
+        pin: { job, ...pin },
+        question,
+      } = row;
+      const context = await inspect(user, pin);
+      const { detail, scope, gitlab } = context;
       if (scope.subject !== row.scope.subject || scope.instance !== row.scope.instance) denied();
       if (pin.state !== "opened" || !sameReviewPin(detail.pin, pin)) changed();
       const diff = reviewDiffSchema.parse(await gitlab.diff(pin));
-      const { text, citations, usage } = await runReview(options, detail, diff, question);
+      const evidence = job && (await excerpt(user, pin, job, context));
+      const { text, citations, usage } = await runReview(model, detail, diff, question, evidence);
       // A later head may make an answer historical. Loss of access discards it.
       const fresh = await reader(user);
       if (fresh.scope(pin).subject !== scope.subject) denied();
-      const current = await fresh.detail(pin);
+      const current = await fresh.detail(pin, options);
+      if (job) requireJob(current, pin, job);
       const stale = !sameReviewPin(current.pin, pin);
       return { answer: { text, citations, stale }, usage };
     },

@@ -494,3 +494,77 @@ it("bounds the decoded line index even for very small lines", async () => {
   expect((await repo.run("read_file", { path: "two" })).content).toEqual(readErrors.limit);
   expect(repo.evidence.map((c) => c.path)).toEqual(["one"]);
 });
+
+it("bounds source attachments to authorized lines at this chat’s revision", async () => {
+  const { input, events } = fixture({
+    "src/a.ts": "one\ntwo\nthree",
+    "src/AGENTS.md": "Consult this file.",
+    link: "hidden",
+    "long.ts": "x".repeat(12000),
+  });
+  const source = { kind: "source", path: "src/a.ts", startLine: 2 } as const;
+  const repo = await open({ ...input, attachment: source });
+  expect(repo.context).toContain("Attached source at " + sha);
+  expect(repo.context).toContain("3: three");
+  expect(repo.context).toContain("Consult this file.");
+  for (const attachment of [
+    { ...source, path: "missing.ts" },
+    { ...source, path: "link" },
+    { ...source, startLine: 4 },
+    { ...source, endLine: 5 },
+    { ...source, path: "long.ts", startLine: 1 },
+  ])
+    await expect(open({ ...input, attachment })).rejects.toThrow();
+  expect(JSON.stringify(events)).not.toContain("Consult this file.");
+});
+
+it("requires a complete safe proposal, suppresses partial plan tokens and rejects stale approval", async () => {
+  const { input } = fixture();
+  const proposal = {
+    changes: ["Use an adapter."],
+    files: ["src/a.ts"],
+    tradeoffs: ["One extra layer."],
+    tests: ["Check dispatch."],
+    questions: [],
+  };
+  const onText = vi.fn(async () => {});
+  const plan = new ScriptedModel(() => [
+    [
+      { text: "This is tentative." },
+      { tool: "submit_plan", input: { ...proposal, files: [".env"] } },
+    ],
+    [{ tool: "submit_plan", input: { ...proposal, changes: ["glpat-not-allowed"] } }],
+    [{ tool: "submit_plan", input: proposal }],
+  ]);
+  const result = await runConversation({
+    ...input,
+    onText,
+    intent: "plan",
+    model: plan.languageModel("chat"),
+  });
+  if (result.pending || !result.implementationPlan) throw Error("Expected a completed plan");
+  expect(result.implementationPlan).toMatchObject({ ...proposal, version: 1, turn: 1, sha });
+  expect(result.text).toContain("Use an adapter.");
+  expect(onText).not.toHaveBeenCalled();
+  expect(JSON.stringify(result.messages)).not.toContain("tentative");
+  await expect(
+    runConversation({
+      ...input,
+      intent: "edit",
+      approvedPlanId: crypto.randomUUID(),
+      implementationPlan: result.implementationPlan,
+      execution: { turn: 2, enabled: true, receipts: [] },
+      drafts: { editable: true, recovery: false, diff: async () => [] },
+    }),
+  ).rejects.toThrow(/approved plan/);
+  await expect(
+    runConversation({
+      ...input,
+      intent: "plan",
+      model: new ScriptedModel(() => [[{ text: "Incomplete plan" }]]).languageModel("chat"),
+    }),
+  ).rejects.toThrow(/complete plan/);
+  await expect(runConversation({ ...input, repository: undefined, intent: "ask" })).rejects.toThrow(
+    /repository is unavailable/,
+  );
+});

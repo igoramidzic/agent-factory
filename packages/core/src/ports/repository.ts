@@ -33,9 +33,9 @@ export interface RepositoryAccess {
 /** Only fixed, public errors can cross the repository boundary. */
 export const readErrors = {
   unavailable: "Repository or revision unavailable. Check your access and the selected branch.",
-  unsupported: "This repository cannot be read without a box. Private chat cannot start one.",
+  unsupported: "This repository cannot be read without a box. Ask and Plan cannot start one.",
   missing: "File or directory not found at this revision.",
-  blocked: "This path cannot be read in private chat.",
+  blocked: "This path cannot be read in this chat.",
   size: "This file is binary, too large or contains sensitive data.",
   range: "The requested line range is outside the file.",
   discovery: "Discovery limit reached. Use read_file on a specific path.",

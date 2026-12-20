@@ -22,11 +22,11 @@ export const entry: ChangelogNote = {
   sequence: 2,
   icon: ArrowUpFromLineIcon,
   title: "Publish a reviewed draft",
-  summary: "Where enabled, review and publish a saved change from the same private chat.",
+  summary: "Where enabled, review and publish a saved change from the same chat.",
   points: [
     "Check the complete diff, destination and public text before you confirm.",
     "Return to the chat to check an interrupted push or finish opening the draft request.",
-    "Keep editing privately from the published commit.",
+    "Keep editing from the published commit.",
   ],
   Demo,
   action: { label: "Open tasks", to: "/tasks" },

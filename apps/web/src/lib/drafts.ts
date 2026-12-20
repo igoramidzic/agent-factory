@@ -1,4 +1,4 @@
-import type { CatalogResponse } from "@af/core/api-contract";
+import { chatIntentSchema, type ChatIntent, type CatalogResponse } from "@af/core/api-contract";
 import { EFFORTS, type Effort } from "@af/core/domain";
 
 export interface SelectedRepo {
@@ -10,6 +10,7 @@ export interface SelectedRepo {
 
 export interface Draft {
   conversation?: boolean;
+  intent?: ChatIntent;
   model?: string;
   effort?: Effort;
   /** A specific model rather than the recommended set. */
@@ -53,6 +54,7 @@ export function readDraft(key: string): Draft {
       if (typeof saved?.text === "string")
         return {
           text: saved.text,
+          ...(chatIntentSchema.safeParse(saved.intent).success && { intent: saved.intent }),
           ...(typeof saved.conversation === "boolean" && { conversation: saved.conversation }),
           repo: readRepo(saved.repo),
           ...(typeof saved.model === "string" && saved.model && { model: saved.model }),

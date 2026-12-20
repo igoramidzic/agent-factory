@@ -209,6 +209,22 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     },
   );
   const context = [root.content];
+  if (input.attachment?.kind === "source") {
+    const { path, startLine, endLine: last } = input.attachment;
+    const selected = await activity("read_file", "Read attached lines", async (ranges) => {
+      const entry = await find(validPath(path));
+      if (!entry || !regular(entry)) throw new RepositoryError("missing");
+      const rows = await lines(entry);
+      if (!rows?.length || startLine > rows.length) throw new RepositoryError("range");
+      const endLine = last ?? Math.min(rows.length, startLine + 199);
+      if (endLine > rows.length) throw new RepositoryError("range");
+      const text = excerpt(ranges, path, rows, startLine, endLine, 9000);
+      if (ranges[0]?.endLine !== endLine) throw new RepositoryError("size");
+      return text + "\n" + (await instructions(parent(path), ranges, true));
+    });
+    if (selected.isError) throw new RepositoryError("unavailable");
+    context.push("Attached source at " + revision.sha + "\n" + selected.content);
+  }
   const previous = input.previous;
   const current =
     previous?.revision.sha === revision.sha && previous.revision.provider === revision.provider;

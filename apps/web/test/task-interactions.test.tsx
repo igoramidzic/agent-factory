@@ -661,7 +661,7 @@ it("replays and streams one private reply and accepts a follow-up without queryi
     },
   });
   await screen.findByText("Hello there");
-  expect(screen.getByText("Private chat")).toBeDefined();
+  expect(screen.queryByText("Private chat")).toBeNull();
   expect(screen.getByText("Answering")).toBeDefined();
   await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "Why?{Enter}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));

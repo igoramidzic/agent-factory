@@ -37,7 +37,7 @@ export const entry: ChangelogNote = {
   kind: "fixed",
   icon: TimerIcon,
   title: "Know when tests actually start",
-  summary: "Private checks show setup time separately and explain when tests couldn’t start.",
+  summary: "Checks show setup time separately and explain when tests couldn’t start.",
   points: [
     "See the current setup step and its time limit while dependencies install.",
     "If the box is missing a dependency, your saved changes stay available. Retry once the image is ready.",

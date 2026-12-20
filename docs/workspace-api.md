@@ -1,4 +1,4 @@
-# Private conversation API
+# Chat API
 
 Use the existing client from `@af/client/browser`. Check `(await client.catalog()).conversationsAvailable === true`. Only the requester can read the conversation. A conversation is a task with `workflow === "conversation"`. Never fall back to creating a background task.
 
@@ -9,6 +9,7 @@ type CreateConversationRequest = {
   tla?: string;
   baseBranch?: string; // branch or full commit SHA, defaults to the repository default
   prompt: string;
+  turn?: ChatTurn; // when catalog.chatModes is true
   model?: string;
   effort?: "low" | "medium" | "high";
 };
@@ -18,17 +19,19 @@ const chat = await client.createConversation({
   tla: "API",
   repo: "ledger",
   prompt: "Where is authentication handled in this repository?",
+  turn: { intent: "ask" },
 });
 // After the initial task.completed event
 await client.sendMessage(chat.id, {
   requestId: crypto.randomUUID(),
   text: "Walk me through the request lifecycle.",
+  turn: { intent: "ask" },
 });
 ```
 
 Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messages`. Both return `TaskDetailDto`. Wait for the first answer before sending a separate follow-up. Concurrent unread messages can be grouped. The opening prompt lives on the task. Later prompts appear in `user.message` events.
 
-The follow-up type is `SendMessageRequest = { text: string, requestId?: string }`. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
+Check `catalog.chatModes` before sending a [ChatTurn](../packages/core/src/chat.ts). The follow-up type is `SendMessageRequest = { text: string, requestId?: string, turn?: ChatTurn }`. Explicit turns require a request ID. Use `{ intent: "ask" | "plan" | "edit", attachment? }` or approve the latest plan with `{ intent: "edit", approvedPlanId }` on a follow-up. See [chat and context](workspace-chat.md) for restrictions and compatibility. Use a fresh UUID per follow-up and reuse it for retries. Both prompt and text accept 1–20,000 trimmed characters. A branch can contain letters, digits, underscore, dot, slash and hyphen. Use a simple branch name without a `refs/heads/` prefix, or a full lowercase 40- or 64-digit hexadecimal commit ID. Omit `baseBranch` for older servers. The current branch or ref and SHA are also available from `client.taskChanges(chat.id)` as `baseBranch` and `baseSha`. Both are nullable until resolution. A read-only chat clears these fields on a new turn. Once execution pins a conversation they persist. Start a new chat to select another revision. Use the events for historical revisions.
 
 ## Events
 
@@ -523,7 +526,7 @@ Check `(await client.me()).reviewsAvailable === true`. [Enable Reviews](cloud-ru
 
 ### Find and inspect
 
-The [shared schemas](../packages/core/src/review-contract.ts) define the wire fields. Only asking queues a service turn. POST reads keep URLs and revision data out of access log paths. All upstream review requests are GETs against the configured GitLab installation, with redirects disabled.
+The [shared schemas](../packages/core/src/review-contract.ts) define the wire fields. Questions, diagnoses and explicit edit requests queue service turns. POST reads keep URLs and revision data out of access log paths. The reader uses GET against the configured GitLab installation with redirects disabled. [Human discussion actions](workspace-discussions.md) are the only review mutations sent to GitLab. The API records an intent before each write. [CI job and trace reads](workspace-ci.md) have separate switches.
 
 | Client call                    | HTTP under `/v1`                     | Request and result                                                                                                                                                                                                                                                                                               |
 | ------------------------------ | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -556,13 +559,29 @@ Lists and discussions request 25 items per page, starting at 1. Follow `next` un
 
 ### Private replay and retries
 
-The shareable application path is `/reviews/:project/:iid` under the configured prefix. Each visitor authorizes separately. The first question uses the requester's existing private publication receipt for this GitLab URL and IID when available. An unrelated MR uses a private conversation with `reviewOnly: { project, iid }` and no selected repository. Review questions always use the Reviews endpoint, including on a coding chat. Ordinary coding messages remain separate and cannot steer an active review. No working draft, box, publication or suggestion action participates in a review.
+The shareable application path is `/reviews/:project/:iid` under the configured prefix. Each visitor authorizes separately. The first question uses the requester's existing private publication receipt for this GitLab URL and IID when available. An unrelated MR uses a private conversation with `reviewOnly: { project, iid }` and no selected repository. Review questions always use the Reviews endpoint, including on a coding chat. Ordinary coding messages remain separate and cannot steer an active review. Review questions have no access to drafts, commands or publication tools. A separate edit can start from selected evidence.
 
-A detail read returns `chat: null` or `{ taskId, published, busy, turns }`. The last 50 review turns are ordered by the original task turn number. Each has `{ turn, pin, question, pending, answer }`. A null answer with `pending: false` indicates interruption or failure. A completed answer contains `{ text, stale, citations }`. Citations identify inspected hunks with `{ path, side: "old" | "new", line }` or discussions with `{ note }`. Treat an answer as historical whenever `stale` is true or its pin differs from the current pin. Refresh and ask again against the new pin.
+A detail read returns `chat: null` or `{ taskId, published, busy, turns, fixes? }`. The last 50 review turns are ordered by the original task turn number. Each has `{ turn, pin, question, pending, answer }`. A null answer with `pending: false` indicates interruption or failure. A completed answer contains `{ text, stale, citations }`. Citations identify inspected hunks with `{ path, side: "old" | "new", line }` or discussions with `{ note }`. Treat an answer as historical whenever `stale` is true or its pin differs from the current pin. Refresh and ask again against the new pin.
 
 Task SSE uses the existing status and terminal events. Completion contains a generic pointer. Only freshly authorized review detail returns the question and answer. After reconnect, replay by sequence and refetch detail. Never submit a question because an event arrived. The service verifies the pin again before inference and rechecks access on completion. The [tool-free Pi step](../packages/core/src/agent/pi/review.ts) sees up to 40,000 characters of numbered patch evidence and 8,000 of first-page note evidence plus up to three prior answers on the same pin. It has no access to the coding transcript. A detected secret, tool request or missing valid citation when references are supplied can prevent completion. Secret detection is best effort.
 
 Retry the identical question with its original UUID while authorized on the same pin. A different body for that requester's UUID, concurrent work on that chat or a changed revision yields 409. Invalid input yields 400. Lost personal or project access yields 403. Disabled routes yield 404. Clear evidence immediately on denial. Oversized provider responses yield 413, rate or capacity limits 429 and provider failures 502. The web app refreshes on request, focus and reconnect, polls visible pages every 90 seconds and checks pending answers every three seconds. Rate limits delay retries for 90 seconds or longer, up to ten minutes. Hidden pages discard their data. Tabs on the same account can exchange invalidations without sending review content.
+
+### Fix in chat
+
+Offer `client.fixReview` only when `chat.fixes` is true on an open MR with a published link. Wait until `chat.busy` is false. Use the current pin, task and returned thread versions or pipeline and job IDs. The authenticated request to `POST /v1/reviews/fix` returns `{ taskId }`. Navigate to that existing chat and replay its events.
+
+```ts
+await client.fixReview({
+  requestId: crypto.randomUUID(),
+  taskId: chat.taskId,
+  pin,
+  selection: { kind: "discussions", threads: selected.map(({ id, version }) => ({ id, version })) },
+  // For a job use { kind: "job", pipeline: pipelineId, job: jobId }.
+});
+```
+
+Retry the same selection, pin and request ID on a lost acknowledgement. The [service](../apps/api/src/reviews.ts) checks personal identity, project, current pin and selected evidence. The [task lock](../packages/db/src/store.ts) validates the original requester, writable repository, last published commit, branch, target and MR. Changed selections and partial drafts block a new edit. The service stores references and a digest for the turn, checks again before and after inference and supplies the bounded selection as untrusted model context. Review evidence stays out of the request, event replay and persisted model inputs. Generated answers and edits can reflect that evidence. A completed edit uses [Changes](#inspect-changes) and the same explicit [publication gates](#publish-a-private-draft). No reply, resolution or pipeline restart is implicit.
 
 ## Example replay
 
