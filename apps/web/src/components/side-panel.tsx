@@ -66,7 +66,8 @@ export function SidePanel({
       aria-label="Side panel"
       className="@container flex h-full flex-col overflow-hidden bg-background text-xs"
     >
-      <header className="flex min-h-12 shrink-0 items-center gap-1 border-b border-input px-2">
+      {/* As tall as the bar over the chat, so their lines meet. */}
+      <header className="box-content flex min-h-12 shrink-0 items-center gap-1 border-b border-input px-2">
         <div role="tablist" aria-label="Open tools" className="flex min-w-0 items-center gap-1">
           {open.map(({ id, label, icon: Icon }) => (
             <div key={id} className="group flex h-8 min-w-0 items-center bg-muted pr-1">

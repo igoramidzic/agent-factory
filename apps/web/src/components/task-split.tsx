@@ -30,7 +30,7 @@ function rememberedWidth(): number | null {
 /**
  * A page with a panel to its right, such as a chat and its changes. Each scrolls by itself, so the
  * panel stays put while the conversation moves. Opening the panel takes its width from
- * the page. The edge between them drags to share the room differently, and the choice is kept.
+ * the page, and filling the window grows it from there. The edge between them drags to share the room differently, and the choice is kept.
  * `full` gives the panel all of it. Where there is no room for both, the panel covers the page.
  */
 export function TaskSplit({
@@ -110,15 +110,29 @@ export function TaskSplit({
       <div inert={covered} className="h-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
         {children}
       </div>
+      {/* The room the panel takes from the page. It keeps it while the panel fills the
+          window, so nothing behind it reflows. */}
+      {docked && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            "h-full shrink-0 transition-[width] duration-300 ease-panel motion-reduce:transition-none",
+            open ? "w-(--panel-width)" : "w-0",
+            dragging && "transition-none",
+          )}
+        />
+      )}
       {mounted && (
         <div
           inert={!open}
           data-state={open ? "open" : "closed"}
           className={cn(
-            "h-full shrink-0 overflow-hidden bg-background motion-reduce:transition-none",
-            beside
-              ? "relative flex justify-end w-(--panel-width) border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0 starting:w-0"
-              : "absolute inset-0 z-11 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
+            "absolute z-11 overflow-hidden bg-background motion-reduce:transition-none",
+            docked
+              ? "inset-y-0 right-0 flex justify-end border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0 starting:w-0"
+              : "inset-0 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0 starting:translate-x-6 starting:opacity-0",
+            // It grows from its place to the whole window and back.
+            docked && (full ? "w-full border-l-transparent" : "w-(--panel-width)"),
             dragging && "transition-none",
           )}
         >
@@ -152,9 +166,11 @@ export function TaskSplit({
               onKeyDown={onKey}
             />
           )}
-          {/* At its full width and held to the right edge from the start: it stays where it
-              is while the room opens over it, and nothing in it reflows. */}
-          <div className={cn("h-full", beside ? "w-(--panel-width) shrink-0" : "w-full")}>
+          {/* Never narrower than the panel and held to the right edge: it stays where it is
+              while the room opens over it, and nothing in it reflows. It covers what the page
+              holds to the same edge, such as the toggles in its corner. Past that width it
+              follows the room, as it fills the window. */}
+          <div className={cn("h-full w-full shrink-0", docked && "min-w-(--panel-width)")}>
             {panel}
           </div>
         </div>

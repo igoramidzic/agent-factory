@@ -363,30 +363,43 @@ export function TaskSummary({
           )}
           {task.result && !task.unansweredQuestions && <ResultAction result={task.result} />}
         </div>
-        {rail?.docked ? (
-          detailsButton
-        ) : (
-          <Popover>
-            <PopoverTrigger asChild>{detailsButton}</PopoverTrigger>
-            <PopoverContent align="end" aria-label="Chat details" className="w-80 gap-0 p-3">
-              <TaskDetails task={task}>{children}</TaskDetails>
-            </PopoverContent>
-          </Popover>
-        )}
-        {panel && !panel.open && (
-          <Button
-            ref={panel.ref}
-            variant="ghost"
-            size="icon-sm"
-            title="Show panel"
-            aria-label="Show panel"
-            aria-expanded={false}
-            onClick={panel.onToggle}
-            className="shrink-0 text-muted-foreground"
-          >
-            <PanelRightIcon />
-          </Button>
-        )}
+        {/* Room for the toggles, which are held to the corner. An open panel takes it over. */}
+        <div
+          aria-hidden="true"
+          className={cn(
+            "-ml-2 shrink-0 transition-[width] duration-300 ease-panel motion-reduce:transition-none",
+            panel?.open ? "w-0" : panel ? "w-12" : "w-4",
+          )}
+        />
+        {/* Held to the corner of the room the chat shares with its panel, not to this bar: they
+            stay where they are while the panel opens over them, with its own controls in the
+            same places. */}
+        <div inert={panel?.open} className="absolute right-2 flex items-center gap-1">
+          {rail?.docked || panel?.open ? (
+            detailsButton
+          ) : (
+            <Popover>
+              <PopoverTrigger asChild>{detailsButton}</PopoverTrigger>
+              <PopoverContent align="end" aria-label="Chat details" className="w-80 gap-0 p-3">
+                <TaskDetails task={task}>{children}</TaskDetails>
+              </PopoverContent>
+            </Popover>
+          )}
+          {panel && (
+            <Button
+              ref={panel.ref}
+              variant="ghost"
+              size="icon-sm"
+              title="Show panel"
+              aria-label="Show panel"
+              aria-expanded={panel.open}
+              onClick={panel.onToggle}
+              className="shrink-0 text-muted-foreground"
+            >
+              <PanelRightIcon />
+            </Button>
+          )}
+        </div>
       </div>
       {doing && command && (
         <div className="flex flex-wrap items-baseline gap-x-2 px-4 pb-2 text-muted-foreground md:px-5">
