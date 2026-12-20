@@ -1,0 +1,203 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { createPortal } from "react-dom";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+
+/** What a page puts in the chat box: its words, its buttons and where a message goes. */
+export interface ComposerConfig {
+  /** The form's name, such as "Start a chat". */
+  name: string;
+  /** The text box's name, such as "Message the agents". */
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  /** Called on Enter or the form's submit button. Check whether sending is allowed first. */
+  onSend: () => void;
+  disabled?: boolean;
+  readOnly?: boolean;
+  describedBy?: string | undefined;
+  inputRef?: Ref<HTMLTextAreaElement>;
+  /** Changes when the page wants the text box focused, such as on arrival. */
+  focusKey?: string | number | undefined;
+  /** The card behind the box, such as the project and repositories of a new chat. */
+  setup?: ReactNode;
+  /** The row under the text: pickers on the left, the send button on the right. */
+  footer: ReactNode;
+}
+
+const SLIDE = "duration-300 ease-panel motion-reduce:transition-none";
+
+/** The card behind the box, which slides up from behind it and back down. */
+function Setup({ children }: { children: ReactNode }) {
+  // What it showed stays while it slides away.
+  const [shown, setShown] = useState(children);
+  if (children && children !== shown) setShown(children);
+  const open = !!children;
+  return (
+    <div
+      inert={!open}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity]",
+        SLIDE,
+        open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div
+          className={cn(
+            "mx-3 transition-transform",
+            SLIDE,
+            open ? "translate-y-0" : "translate-y-full",
+          )}
+        >
+          {shown}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The chat box itself. */
+export function ComposerForm({
+  name,
+  label,
+  placeholder,
+  value,
+  onChange,
+  onSend,
+  disabled = false,
+  readOnly = false,
+  describedBy,
+  inputRef,
+  focusKey,
+  setup,
+  footer,
+}: ComposerConfig) {
+  const own = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const input = own.current;
+    if (focusKey === undefined || !input) return;
+    input.focus({ preventScroll: true });
+    const end = input.value.length;
+    input.setSelectionRange(end, end);
+  }, [focusKey]);
+  return (
+    <form
+      aria-label={name}
+      className="grid min-w-0 grid-cols-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend();
+      }}
+    >
+      <Setup>{setup}</Setup>
+      <div
+        data-tour="composer"
+        className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
+      >
+        <Textarea
+          ref={(element) => {
+            own.current = element;
+            if (typeof inputRef === "function") inputRef(element);
+            else if (inputRef) inputRef.current = element;
+          }}
+          aria-label={label}
+          aria-describedby={describedBy}
+          rows={2}
+          maxLength={20000}
+          placeholder={placeholder}
+          value={value}
+          disabled={disabled}
+          readOnly={readOnly}
+          className="max-h-[min(40dvh,16rem)] min-h-[4.5rem] resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10"
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (!event.repeat && value.trim()) event.currentTarget.form?.requestSubmit();
+          }}
+        />
+        <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">{footer}</div>
+      </div>
+    </form>
+  );
+}
+
+interface Dock {
+  /** Where the one box lives. Each page's slot takes it in. */
+  node: HTMLDivElement;
+  publish: (config: ComposerConfig) => void;
+  subscribe: (listener: () => void) => () => void;
+  current: () => ComposerConfig | null;
+}
+
+const DockContext = createContext<Dock | null>(null);
+
+function createDock(): Dock {
+  let config: ComposerConfig | null = null;
+  const listeners = new Set<() => void>();
+  const node = document.createElement("div");
+  node.dataset.slot = "composer-dock";
+  return {
+    node,
+    publish(next) {
+      config = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    current: () => config,
+  };
+}
+
+function DockedForm({ dock }: { dock: Dock }) {
+  const config = useSyncExternalStore(dock.subscribe, dock.current);
+  return config && createPortal(<ComposerForm {...config} />, dock.node);
+}
+
+/**
+ * Keeps one chat box for every page that has one, so moving between a new chat and a chat
+ * carries the same box across instead of building another.
+ */
+export function ComposerDock({ children }: { children: ReactNode }) {
+  // Rendered to markup on its own, each page keeps its own box.
+  const [dock] = useState(() => (typeof document === "undefined" ? null : createDock()));
+  return (
+    <DockContext.Provider value={dock}>
+      {children}
+      {dock && <DockedForm dock={dock} />}
+    </DockContext.Provider>
+  );
+}
+
+/** Where a page shows the chat box. Outside the dock it is the page's own. */
+export function Composer(config: ComposerConfig) {
+  const dock = useContext(DockContext);
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    dock?.publish(config);
+  });
+  useLayoutEffect(() => {
+    const here = slot.current;
+    if (!dock || !here) return;
+    here.appendChild(dock.node);
+    return () => {
+      if (dock.node.parentNode === here) here.removeChild(dock.node);
+    };
+  }, [dock]);
+  if (!dock) return <ComposerForm {...config} />;
+  return <div ref={slot} className="min-w-0" />;
+}

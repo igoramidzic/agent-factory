@@ -157,26 +157,24 @@ it("keeps a long repository short until the rest of its chats are asked for", as
   expect(seven.queryByRole("button", { name: /Show/ })).toBeNull();
 });
 
-it("narrows to a strip of icons and back, and stays that way after a reload", async () => {
+it("closes all the way and back, and stays that way after a reload", async () => {
   const user = userEvent.setup();
   const page = workspace([chat("Pick a format", { status: "awaiting_input", finishedAt: null })]);
   await within(await chats()).findByRole("link", { name: /Pick a format/ });
-  expect(screen.queryByRole("button", { name: "Expand sidebar" })).toBeNull();
+  const expand = () => document.querySelector<HTMLElement>("[title='Expand sidebar']");
+  expect(expand()).toBeNull();
   await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-  // The wide one stays for the drawer on a narrow window, out of sight beside the strip.
-  expect(sidebar().className).toContain("lg:hidden");
-  const rail = within(document.querySelector<HTMLElement>("[data-slot=sidebar-rail]")!);
-  expect(rail.getByRole("link", { name: "New chat" }).getAttribute("href")).toBe("/tasks");
-  expect(rail.getByRole("link", { name: "New chat" }).textContent).toContain("1");
-  await user.click(rail.getByRole("button", { name: "Search" }));
-  await screen.findByRole("dialog");
-  await user.keyboard("{Escape}");
+  // No strip of icons is left: the sidebar slides to nothing, and one button brings it back.
+  expect(sidebar().className).toContain("lg:w-0");
+  expect(sidebar().className).toContain("lg:invisible");
+  expect(document.querySelector("[data-slot=sidebar-rail]")).toBeNull();
+  expect(expand()!.getAttribute("aria-label")).toBe("Expand sidebar, 1 need you");
 
   page.unmount();
   workspace([]);
   await user.click(await screen.findByRole("button", { name: "Expand sidebar" }));
-  expect(screen.queryByRole("button", { name: "Expand sidebar" })).toBeNull();
-  expect(sidebar().className).not.toContain("lg:hidden");
+  expect(expand()).toBeNull();
+  expect(sidebar().className).not.toContain("lg:w-0");
 });
 
 it("opens as a drawer on a narrow window, and closes on Escape, its button, or a chat", async () => {

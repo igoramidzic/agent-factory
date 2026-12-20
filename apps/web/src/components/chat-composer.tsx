@@ -11,7 +11,7 @@ export function ComposerForm({ children, onSend }: { children: ReactNode; onSend
         event.preventDefault();
         onSend();
       }}
-      className="border border-input bg-card text-card-foreground shadow-[0_-4px_20px_rgb(0_0_0/0.07),0_3px_8px_rgb(0_0_0/0.08)] dark:shadow-black/30 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50"
+      className="border border-input bg-card text-card-foreground focus-within:border-ring/60 dark:bg-muted"
     >
       {children}
     </form>
@@ -75,35 +75,57 @@ export function ChatComposer({
         }}
       />
       <div className="flex justify-end px-2 pb-2">
-        {onStop && !text && !busy && !disabled && !resume ? (
-          <Button
-            type="button"
-            size="icon"
-            aria-label="Stop task"
-            title="Stop task"
-            onClick={onStop}
-          >
-            <SquareIcon className="size-3.5 fill-current" />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            size={resume ? "default" : "icon"}
-            aria-label={resume ? undefined : "Send"}
-            title={resume ? undefined : "Send"}
-            disabled={!canSend}
-          >
-            {busy ? (
-              <LoaderIcon className="animate-spin" />
-            ) : resume ? (
-              <PlayIcon data-icon="inline-start" />
-            ) : (
-              <ArrowUpIcon />
-            )}
-            {resume && (text ? "Send and resume" : "Resume task")}
-          </Button>
-        )}
+        <ComposerAction
+          text={text}
+          busy={busy}
+          disabled={disabled}
+          resume={resume}
+          canSend={canSend}
+          onStop={onStop}
+        />
       </div>
     </ComposerForm>
+  );
+}
+
+/** The box's button: send, resume a cancelled task, or stop one that is working. */
+export function ComposerAction({
+  text,
+  busy,
+  disabled,
+  resume,
+  canSend,
+  onStop,
+}: {
+  text: string;
+  busy: boolean;
+  disabled: boolean;
+  resume: boolean;
+  canSend: boolean;
+  onStop?: (() => void) | undefined;
+}) {
+  if (onStop && !text && !busy && !disabled && !resume)
+    return (
+      <Button type="button" size="icon" aria-label="Stop task" title="Stop task" onClick={onStop}>
+        <SquareIcon className="size-3.5 fill-current" />
+      </Button>
+    );
+  return (
+    <Button
+      type="submit"
+      size={resume ? "default" : "icon"}
+      aria-label={resume ? undefined : "Send"}
+      title={resume ? undefined : "Send"}
+      disabled={!canSend}
+    >
+      {busy ? (
+        <LoaderIcon className="animate-spin" />
+      ) : resume ? (
+        <PlayIcon data-icon="inline-start" />
+      ) : (
+        <ArrowUpIcon />
+      )}
+      {resume && (text ? "Send and resume" : "Resume task")}
+    </Button>
   );
 }

@@ -11,8 +11,6 @@ import {
   LoaderCircleIcon,
   OctagonXIcon,
   PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
-  SearchIcon,
   SquarePenIcon,
   UsersIcon,
   XIcon,
@@ -309,19 +307,11 @@ function ChatList({
   );
 }
 
-function TeamLink({ active, compact = false }: { active: boolean; compact?: boolean }) {
+function TeamLink({ active }: { active: boolean }) {
   const tasks = useRecentTasks("others");
   if (!tasks?.length && !active) return null;
   const working = tasks?.filter((task) => task.status === "running").length ?? 0;
   const label = working ? `Team tasks, ${working} working` : "Team tasks";
-  if (compact)
-    return (
-      <Button asChild variant="ghost" size="icon" title={label}>
-        <Link to="/tasks?tasks=team" aria-label={label} aria-current={active ? "page" : undefined}>
-          <UsersIcon />
-        </Link>
-      </Button>
-    );
   return (
     <Link
       to="/tasks?tasks=team"
@@ -403,129 +393,70 @@ export function Sidebar({
         // A drawer where there is no room beside the page.
         "max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-[min(19rem,calc(100vw-3rem))] max-lg:shadow-[8px_0_30px_-12px_rgb(0_0_0/0.35)] max-lg:transition-[translate,visibility] max-lg:duration-200 max-lg:ease-out max-lg:motion-reduce:transition-none",
         !open && "max-lg:invisible max-lg:-translate-x-full",
-        collapsed && "lg:hidden",
+        // Beside the page it closes all the way, sliding its contents out of the left edge.
+        "lg:overflow-hidden lg:transition-[width,visibility] lg:duration-300 lg:ease-panel lg:motion-reduce:transition-none",
+        collapsed && "lg:invisible lg:w-0 lg:border-r-0",
         className,
       )}
     >
-      <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3">
-        <Link to="/tasks" aria-label="Boxes" className="flex min-w-0 items-center gap-2">
-          <BrandMark />
-          <span aria-hidden="true" className="truncate text-sm font-semibold tracking-tight">
-            Boxes
-          </span>
-        </Link>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="ml-auto text-muted-foreground max-lg:hidden"
-          aria-label="Collapse sidebar"
-          title="Collapse sidebar"
-          onClick={onCollapse}
-        >
-          <PanelLeftCloseIcon />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="ml-auto text-muted-foreground lg:hidden"
-          aria-label="Close sidebar"
-          onClick={onClose}
-        >
-          <XIcon />
-        </Button>
-      </div>
-      <div className="grid shrink-0 gap-2 px-2 pb-2">
-        <div className="flex min-w-0 items-center gap-1">{search}</div>
-        <nav aria-label="Main" className="grid">
-          <Link
-            to="/tasks"
-            data-tour="nav/tasks"
-            aria-label={homeLabel}
-            aria-current={where.home ? "page" : undefined}
-            className={cn(ITEM, CURRENT)}
-          >
-            <SquarePenIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">New chat</span>
-            {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
+      <div className="flex min-h-0 w-full flex-1 flex-col lg:w-68 lg:shrink-0">
+        <div className="flex h-12 shrink-0 items-center gap-2 pr-2 pl-3">
+          <Link to="/tasks" aria-label="Boxes" className="flex min-w-0 items-center gap-2">
+            <BrandMark />
+            <span aria-hidden="true" className="truncate text-sm font-semibold tracking-tight">
+              Boxes
+            </span>
           </Link>
-          {where.reviewsAvailable && !touring && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto text-muted-foreground max-lg:hidden"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            onClick={onCollapse}
+          >
+            <PanelLeftCloseIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto text-muted-foreground lg:hidden"
+            aria-label="Close sidebar"
+            onClick={onClose}
+          >
+            <XIcon />
+          </Button>
+        </div>
+        <div className="grid shrink-0 gap-2 px-2 pb-2">
+          <div className="flex min-w-0 items-center gap-1">{search}</div>
+          <nav aria-label="Main" className="grid">
             <Link
-              to="/reviews"
-              aria-current={where.reviews ? "page" : undefined}
+              to="/tasks"
+              data-tour="nav/tasks"
+              aria-label={homeLabel}
+              aria-current={where.home ? "page" : undefined}
               className={cn(ITEM, CURRENT)}
             >
-              <GitPullRequestIcon className="size-4 text-muted-foreground" />
-              Reviews
+              <SquarePenIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">New chat</span>
+              {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
             </Link>
-          )}
-          {where.seesAllTasks && !touring && <TeamLink active={where.team} />}
-        </nav>
+            {where.reviewsAvailable && !touring && (
+              <Link
+                to="/reviews"
+                aria-current={where.reviews ? "page" : undefined}
+                className={cn(ITEM, CURRENT)}
+              >
+                <GitPullRequestIcon className="size-4 text-muted-foreground" />
+                Reviews
+              </Link>
+            )}
+            {where.seesAllTasks && !touring && <TeamLink active={where.team} />}
+          </nav>
+        </div>
+        <ChatList folded={folded} onFold={onFold} practice={practice} />
+        <div className="shrink-0 border-t p-2">{account}</div>
       </div>
-      <ChatList folded={folded} onFold={onFold} practice={practice} />
-      <div className="shrink-0 border-t p-2">{account}</div>
-    </div>
-  );
-}
-
-/** The sidebar narrowed to a strip, where there is room for it beside the page. */
-export function SidebarRail({
-  onExpand,
-  onSearch,
-  account,
-  touring,
-  needsYou,
-  className,
-}: {
-  onExpand: () => void;
-  onSearch: () => void;
-  account: ReactNode;
-  touring: boolean;
-  needsYou: number;
-  className?: string;
-}) {
-  const where = useWhere();
-  return (
-    <div
-      data-slot="sidebar-rail"
-      className={cn(
-        "hidden w-12 shrink-0 flex-col items-center gap-1 border-r py-2 lg:flex",
-        SURFACE,
-        className,
-      )}
-    >
-      <Button
-        variant="ghost"
-        size="icon"
-        className="text-muted-foreground"
-        aria-label="Expand sidebar"
-        title="Expand sidebar"
-        onClick={onExpand}
-      >
-        <PanelLeftOpenIcon />
-      </Button>
-      <Button asChild variant="ghost" size="icon" title="New chat" className="relative">
-        <Link to="/tasks" aria-label="New chat" aria-current={where.home ? "page" : undefined}>
-          <SquarePenIcon />
-          <NeedsYouCount count={needsYou} className="absolute -top-0.5 -right-0.5" />
-        </Link>
-      </Button>
-      <Button variant="ghost" size="icon" aria-label="Search" title="Search" onClick={onSearch}>
-        <SearchIcon />
-      </Button>
-      {where.reviewsAvailable && !touring && (
-        <Button asChild variant="ghost" size="icon">
-          <Link
-            to="/reviews"
-            aria-label="Reviews"
-            title="Reviews"
-            aria-current={where.reviews ? "page" : undefined}
-          >
-            <GitPullRequestIcon />
-          </Link>
-        </Button>
-      )}
-      {where.seesAllTasks && !touring && <TeamLink active={where.team} compact />}
-      <div className="mt-auto">{account}</div>
     </div>
   );
 }

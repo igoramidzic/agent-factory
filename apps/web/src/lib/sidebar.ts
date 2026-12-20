@@ -106,7 +106,7 @@ export function shortAge(iso: string, now: number): string {
 
 /** What the person chose for the sidebar, kept in this browser. */
 export interface SidebarPrefs {
-  /** Narrowed to a strip of icons. */
+  /** Closed all the way, where it would sit beside the page. */
   collapsed: boolean;
   /** Projects and repositories whose chats are folded away. */
   folded: string[];

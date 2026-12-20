@@ -19,7 +19,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { ChatComposer } from "@/components/chat-composer";
+import { ComposerAction } from "@/components/chat-composer";
+import { Composer } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTab, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
@@ -511,18 +512,29 @@ function TaskDetail({ id }: { id: string }) {
                 }}
               />
             ) : (
-              <ChatComposer
-                value={message}
-                onChange={setMessage}
+              <Composer
+                name="Send a message"
                 label="Message the agents"
                 placeholder={placeholder}
-                busy={send.isPending}
+                value={message}
+                onChange={setMessage}
+                readOnly={send.isPending}
                 disabled={waiting || cancelling || locked}
-                resume={cancelled}
-                onStop={live ? () => cancel.mutate() : undefined}
                 onSend={() => {
                   if (canSend) send.mutate(text || "Continue where you left off.");
                 }}
+                footer={
+                  <div className="ml-auto flex">
+                    <ComposerAction
+                      text={text}
+                      busy={send.isPending}
+                      disabled={waiting || cancelling || locked}
+                      resume={cancelled}
+                      canSend={canSend && !locked}
+                      onStop={live ? () => cancel.mutate() : undefined}
+                    />
+                  </div>
+                }
               />
             )}
             {send.error && !staleConflict && (

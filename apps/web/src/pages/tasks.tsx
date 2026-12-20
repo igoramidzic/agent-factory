@@ -327,6 +327,8 @@ export function TasksPage() {
       panel={<SuggestionPanel open={board ? open : undefined} onOpen={setOpen} />}
     >
       <Page
+        // The chat box is already on screen, carried over from the last page: no fade in.
+        reveal={!newChat}
         className={cn(
           "grid-cols-1",
           newChat

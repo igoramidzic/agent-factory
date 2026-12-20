@@ -252,7 +252,11 @@ export function TaskSummary({
     <header className="@container/header z-10 min-w-0 shrink-0 border-b border-input bg-background text-xs">
       <div
         data-tour="heading"
-        className="flex min-h-12 min-w-0 items-center gap-2 px-4 py-1.5 md:px-5"
+        className={cn(
+          "flex min-h-12 min-w-0 items-center gap-2 px-4 py-1.5 md:px-5",
+          // Clear of the button that brings a closed sidebar back.
+          "transition-[padding] duration-300 ease-panel motion-reduce:transition-none lg:group-data-[sidebar=collapsed]/workspace:pl-12",
+        )}
       >
         {/* Where the chat is, then its name, as a path. */}
         <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">

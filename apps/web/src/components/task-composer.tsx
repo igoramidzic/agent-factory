@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   resolveRepositories,
 } from "@/components/chat-repositories";
 import { ProjectPicker } from "@/components/chat-projects";
+import { Composer } from "@/components/composer-dock";
 import { useDraft } from "@/hooks/use-draft";
 import { prepareTask, type SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
@@ -44,7 +45,7 @@ export function ComposerBox({
   return (
     <div
       data-tour="composer"
-      className="relative rounded-none border bg-card text-card-foreground shadow-xs transition-colors focus-within:border-ring/60 dark:bg-muted"
+      className="relative rounded-none border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
     >
       <Textarea
         ref={ref}
@@ -106,14 +107,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
   const repositories = repo ? [repo, ...(draft.contextRepos ?? [])] : [];
 
   const retry = useRef<{ key: string; requestId: string } | null>(null);
-  // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
-  useEffect(() => {
-    const input = textarea.current;
-    if (guided || !input) return;
-    input.focus({ preventScroll: true });
-    const end = input.value.length;
-    input.setSelectionRange(end, end);
-  }, [guided]);
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: () => client.catalog(),
@@ -197,17 +190,14 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
     if (!workspace) textarea.current?.focus();
   }
 
+  function send() {
+    if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
+    if (submission.kind === "missing-repo") setMissingRepo(true);
+    if (submission.kind === "ready") create.mutate(submission.prompt);
+  }
+
   return (
-    <form
-      aria-label={conversation ? "Start a chat" : "Start a task"}
-      className="grid min-w-0 grid-cols-1 gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
-        if (submission.kind === "missing-repo") setMissingRepo(true);
-        if (submission.kind === "ready") create.mutate(submission.prompt);
-      }}
-    >
+    <div className="grid min-w-0 grid-cols-1 gap-2">
       {!catalog.isPending && !workspace && repositories.length > 1 && (
         <p role="alert" className="text-xs text-destructive">
           This server no longer supports multiple repositories. Clear the selection to choose one.
@@ -226,23 +216,13 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
                   : "Ask about committed code without running commands or changing files."}
         </p>
       )}
-      {workspace && (
-        <div
-          className="mx-3 -mb-2 flex min-w-0 flex-wrap items-center gap-x-1 border border-b-0 bg-muted px-1.5 py-1 text-xs dark:bg-card"
-          role="group"
-          aria-label="Chat setup"
-        >
-          <ProjectPicker disabled={create.isPending} />
-          <NewChatRepositories
-            selected={repositories}
-            disabled={create.isPending}
-            onChange={selectRepositories}
-          />
-        </div>
-      )}
-      <ComposerBox
-        conversation={conversation}
-        ref={textarea}
+      <Composer
+        name={conversation ? "Start a chat" : "Start a task"}
+        label={conversation ? "Message" : "Describe a task"}
+        placeholder={conversation ? "Do anything" : "What would you like to change?"}
+        inputRef={textarea}
+        // On arrival, and when the tour hands the page over: its outline fades as this ring fades in.
+        focusKey={guided ? undefined : "new-chat"}
         describedBy={missingRepo ? "repo-required" : undefined}
         value={prompt}
         disabled={create.isPending}
@@ -250,45 +230,65 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           setPrompt(text, conversation);
           if (!text.trim()) setMissingRepo(false);
         }}
-      >
-        {!workspace && (
-          <div
-            className={
-              models
-                ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]"
-                : "contents"
-            }
-          >
-            <RepositoryChoices
-              selected={repositories}
-              multiple={false}
-              disabled={create.isPending}
-              invalid={missingRepo}
-              onChange={selectRepositories}
-            />
-          </div>
-        )}
-        <div className="ml-auto flex min-w-0 items-center gap-1">
-          {models && choice && (
-            <ModelPicker
-              models={models}
-              value={choice}
-              disabled={create.isPending}
-              onChange={(value) => {
-                draft.setModel(value);
-                create.reset();
-              }}
-            />
-          )}
-          <SendButton
-            label={conversation ? "Send message" : "Start task"}
-            busy={create.isPending}
-            disabled={
-              catalog.isPending || submission.kind !== "ready" || !catalog.data || unavailable
-            }
-          />
-        </div>
-      </ComposerBox>
+        onSend={send}
+        setup={
+          workspace && (
+            <div
+              className="flex min-w-0 flex-wrap items-center gap-x-1 border border-b-0 border-input bg-muted px-1.5 py-1 text-xs dark:bg-card"
+              role="group"
+              aria-label="Chat setup"
+            >
+              <ProjectPicker disabled={create.isPending} />
+              <NewChatRepositories
+                selected={repositories}
+                disabled={create.isPending}
+                onChange={selectRepositories}
+              />
+            </div>
+          )
+        }
+        footer={
+          <>
+            {!workspace && (
+              <div
+                className={
+                  models
+                    ? "flex min-w-0 items-center gap-1 max-sm:basis-full sm:max-w-[55%]"
+                    : "contents"
+                }
+              >
+                <RepositoryChoices
+                  selected={repositories}
+                  multiple={false}
+                  disabled={create.isPending}
+                  invalid={missingRepo}
+                  onChange={selectRepositories}
+                />
+              </div>
+            )}
+            <div className="ml-auto flex min-w-0 items-center gap-1">
+              {models && choice && (
+                <ModelPicker
+                  models={models}
+                  value={choice}
+                  disabled={create.isPending}
+                  onChange={(value) => {
+                    draft.setModel(value);
+                    create.reset();
+                  }}
+                />
+              )}
+              <SendButton
+                label={conversation ? "Send message" : "Start task"}
+                busy={create.isPending}
+                disabled={
+                  catalog.isPending || submission.kind !== "ready" || !catalog.data || unavailable
+                }
+              />
+            </div>
+          </>
+        }
+      />
       {catalog.data && draft.model && draft.model !== model && !create.error && (
         <p role="status" className="text-xs text-muted-foreground">
           Your saved model is unavailable. The current default will be used.
@@ -304,6 +304,6 @@ export function TaskComposer({ guided = false }: { guided?: boolean }) {
           <AlertDescription>{errorMessage(create.error)}</AlertDescription>
         </Alert>
       )}
-    </form>
+    </div>
   );
 }

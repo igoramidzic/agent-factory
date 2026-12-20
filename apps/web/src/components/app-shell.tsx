@@ -1,4 +1,4 @@
-import { MenuIcon, SquarePenIcon } from "lucide-react";
+import { MenuIcon, PanelLeftOpenIcon, SquarePenIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useHomeRepoLabel } from "@/hooks/use-repo-label";
@@ -9,7 +9,8 @@ import { BrandMark } from "@/components/layout/brand-mark";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { CommandPalette } from "@/components/command-palette";
 import { ConnectAgent } from "@/components/connect-agent";
-import { Sidebar, SidebarRail } from "@/components/sidebar";
+import { ComposerDock } from "@/components/composer-dock";
+import { Sidebar } from "@/components/sidebar";
 import { TourGuide } from "@/components/task-tour";
 import { Button } from "@/components/ui/button";
 import { UserMenu } from "@/components/user-menu";
@@ -28,7 +29,9 @@ export function AppShell() {
   return (
     <TasksReady.Provider value={ready}>
       <RepoLabelContext.Provider value={repoLabel}>
-        <Shell />
+        <ComposerDock>
+          <Shell />
+        </ComposerDock>
       </RepoLabelContext.Provider>
     </TasksReady.Provider>
   );
@@ -110,22 +113,13 @@ function Shell() {
     <>
       <div
         data-slot="workspace"
+        data-sidebar={prefs.collapsed ? "collapsed" : "expanded"}
         // The tour drives: only the steps done by hand leave the page live.
         // At the very end the composer takes the focus as the tour fades out.
         // The expanded changelog covers the page.
         inert={(!!tour.step && !tour.step.manual && !tour.finishing) || changelog.expanded}
-        className="flex h-dvh w-full min-w-0 overflow-hidden bg-background"
+        className="group/workspace flex h-dvh w-full min-w-0 overflow-hidden bg-background"
       >
-        {prefs.collapsed && (
-          <SidebarRail
-            className={chrome}
-            onExpand={() => setPrefs((prefs) => ({ ...prefs, collapsed: false }))}
-            onSearch={() => setPaletteOpen(true)}
-            account={account(true)}
-            touring={!!tour.step}
-            needsYou={needsYou}
-          />
-        )}
         <Sidebar
           className={chrome}
           open={drawer}
@@ -166,7 +160,25 @@ function Shell() {
           )}
           onClick={() => setDrawer(false)}
         />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {/* Where the sidebar closed beside the page, the way back to it. */}
+          {prefs.collapsed && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={needsYou > 0 ? `Expand sidebar, ${needsYou} need you` : "Expand sidebar"}
+              title="Expand sidebar"
+              onClick={() => setPrefs((prefs) => ({ ...prefs, collapsed: false }))}
+              className={cn(
+                "absolute top-2 left-2 z-20 text-muted-foreground max-lg:hidden",
+                "transition-opacity delay-150 duration-300 starting:opacity-0 motion-reduce:transition-none",
+                chrome,
+              )}
+            >
+              <PanelLeftOpenIcon />
+              <NeedsYouCount count={needsYou} className="absolute -top-0.5 -right-0.5" />
+            </Button>
+          )}
           <header
             className={cn(
               "flex h-[calc(3rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b px-2 pt-[env(safe-area-inset-top)] lg:hidden",
