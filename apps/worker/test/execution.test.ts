@@ -22,6 +22,7 @@ import { createSandboxProvider } from "../src/providers";
 import { executionWorker } from "../src/execution";
 import { Dispatcher } from "../src/dispatcher";
 import { Worker } from "../src/worker";
+import { publicationFixture } from "./publication-fixture";
 import { hasMirrorImages, mirrorFixture } from "./pnpm-mirror-fixture";
 
 const limits = { max: 1, perUser: 1 };
@@ -140,6 +141,91 @@ async function fixture(provider = "git" as "git" | "gitlab", files: Record<strin
 }
 
 describe.skipIf(!hasTestDatabase)("private executions", () => {
+  it.skipIf(
+    !process.env.AF_TEST_SANDBOX_RUNTIME ||
+      !process.env.AF_TEST_PNPM_FIXTURE ||
+      !process.env.AF_TEST_PNPM_IMAGE,
+  )(
+    "reruns the same focused check on a saved draft in a new turn after replacing an incomplete image",
+    async () => {
+      const fixture = await publicationFixture("git", true);
+      cleanup.push(() => fixture.cleanup());
+      const { store, owner, repo, env, sha } = fixture;
+      const { id, draft } = await fixture.chat();
+      const command = "pnpm exec vitest run focused.test.js";
+      const usage = { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 };
+      for (const [index, tag] of ["no-cache", "ready"].entries()) {
+        const turn = index + 2;
+        const service = "conversation:" + randomUUID();
+        env.AF_SANDBOX_IMAGE = process.env.AF_TEST_PNPM_IMAGE + ":" + tag;
+        const worker = executionWorker(
+          env,
+          store,
+          "runner",
+          createSandboxProvider(env),
+          async () => null,
+        );
+        cleanup.push(() => worker.close());
+        await store.postMessage(id, "Run the same test", randomUUID(), { intent: "edit" });
+        expect((await store.claimConversation(service, 30000, 1))?.id).toBe(id);
+        const through = (await store.listMessages(id, 0)).at(-1)!.seq;
+        expect(
+          await store.writeConversation(id, service, {
+            kind: "execute",
+            slug: repo.slug,
+            headSha: sha,
+            request: {
+              revision: { provider: "git", sha, ref: "main" },
+              operation: { command, cwd: ".", timeoutSeconds: 30 },
+              draftRevision: draft.id,
+              digest: draft.digest,
+              toolCallId: randomUUID(),
+            },
+            checkpoint: {
+              through,
+              startedAt: Date.now(),
+              usage,
+              citations: [],
+              timing: { firstTokenMs: 0, firstReadMs: 0, firstAnswerMs: null },
+            },
+          }),
+        ).toBe(true);
+        const claim = (await store.claimWork("runner", 30000, worker.limits))!.execution!;
+        await worker.run(claim, new AbortController().signal);
+        await worker.close();
+        expect((await store.claimConversation(service, 30000, 1))?.id).toBe(id);
+        const { receipts } = await store.executionContext(id, turn);
+        const current = receipts.filter((r) => r.turn === turn);
+        expect(current).toHaveLength(1);
+        const result = current[0]!.result;
+        if (index === 0)
+          expect(result).toMatchObject({
+            failure: "setup",
+            exitCode: null,
+            durationMs: null,
+            setupFailure: { reason: "metadata" },
+          });
+        else {
+          expect(result.exitCode).toBe(0);
+          expect(result.stdout + result.stderr).toMatch(/Tests\s+1 passed/);
+        }
+        expect(
+          await store.writeConversation(id, service, {
+            kind: "complete",
+            through,
+            messages: [],
+            usage,
+            text: result.failure ? "Tests did not run." : "One passed.",
+          }),
+        ).toBe(true);
+        expect((await store.taskDraft(id, owner.id, sha)).draft?.current).toMatchObject({
+          id: draft.id,
+          digest: draft.digest,
+        });
+      }
+    },
+    60000,
+  );
   it.skipIf(!hasMirrorImages)(
     "imports approved pnpm data once, then drops the warm setup on revocation",
     async () => {

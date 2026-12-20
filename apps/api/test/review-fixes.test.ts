@@ -223,8 +223,12 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
       stop = undefined;
       await client.fixReview({ ...input, requestId: randomUUID() });
       const selectionPending = async () =>
-        (await pool.query("SELECT state ? 'reviewFix' AS pending FROM tasks WHERE id=$1", [id]))
-          .rows[0].pending;
+        (
+          await pool.query<{ pending: boolean }>(
+            "SELECT state ? 'reviewFix' AS pending FROM tasks WHERE id=$1",
+            [id],
+          )
+        ).rows[0]!.pending;
       expect(await selectionPending()).toBe(true);
       expect((await client.cancel(id)).status).toBe("cancelled");
       expect(await selectionPending()).toBe(false);

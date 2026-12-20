@@ -1014,7 +1014,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           !options.storeDraft ||
           (action && !options.editingEnabled)
         )
-          throw new HttpError(409, "conflict", "Private drafts are unavailable.");
+          throw new HttpError(409, "conflict", "Drafts are unavailable.");
         const access = options.privateRepositories(task, AbortSignal.timeout(15000));
         const { baseSha, baseBranch } = parseState(task.state);
         let head: string | null = null;

@@ -295,6 +295,7 @@ it.skipIf(!hasTestDatabase)(
         },
         { timeout: 6000 },
       );
+      expect(execution.operation.command).toBe("Edit files");
       expect(execution.proposal?.files[0]?.after).toContain("isValid");
       expect(promptOf(models.requests.at(-1)!)).toBe("Implement plan 3");
       const update = (change: ExecutionUpdate) =>

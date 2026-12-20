@@ -237,7 +237,7 @@ export async function answer(input: ConversationOptions) {
               return result("No changes needed.", true);
             pending = {
               ...scope,
-              operation: { command: "Private file edit", cwd: ".", timeoutSeconds: 90 },
+              operation: { command: "Edit files", cwd: ".", timeoutSeconds: 90 },
               toolCallId,
               revision,
               edit,
