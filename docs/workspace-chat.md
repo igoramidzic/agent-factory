@@ -1,6 +1,6 @@
 # Coding in chat
 
-Open **New chat** and send a question. You can choose a project and repositories below the message box, or leave both empty. The same URL holds the requests, activity, answers, draft and publication history. Running chats keep working while you switch projects. The sidebar shows which chats need an answer. Returning to an earlier passage restores your scroll position in the current tab.
+Open **New chat** and send a question from the bottom of the screen. Find past chats in the sidebar or open **Task board** from the command palette for earlier results and suggestions. You can choose a project and repositories below the message box, or leave both empty. The same URL holds the requests, activity, answers, draft and publication history. Running chats keep working while you switch projects. The sidebar shows which chats need an answer. Returning to an earlier passage restores your scroll position in the current tab.
 
 ## Projects and repositories
 

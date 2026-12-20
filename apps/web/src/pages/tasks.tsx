@@ -22,6 +22,7 @@ import { TaskSplit } from "@/components/task-split";
 import { TaskSuggestions } from "@/components/task-suggestions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useNewChatPage } from "@/hooks/use-chat-projects";
 import { useFlip } from "@/hooks/use-flip";
 import { useNow } from "@/hooks/use-now";
 import type { TaskTour } from "@/hooks/use-task-tour";
@@ -308,7 +309,8 @@ export function TasksPage() {
     },
     [key, setParams],
   );
-  const board = !touring && !toured;
+  const newChat = useNewChatPage() && !touring;
+  const board = !touring && !toured && !newChat;
 
   if (!tour.shows("tasks"))
     return (
@@ -324,7 +326,14 @@ export function TasksPage() {
       width={SUGGESTION_PANEL_WIDTH}
       panel={<SuggestionPanel open={board ? open : undefined} onOpen={setOpen} />}
     >
-      <Page className="grid-cols-1 pb-[20svh]">
+      <Page
+        className={cn(
+          "grid-cols-1",
+          newChat
+            ? "min-h-full content-end pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            : "pb-[20svh]",
+        )}
+      >
         {/* A new chat starts here: the question, and the box to answer it in. */}
         <div
           className={cn(
@@ -333,7 +342,7 @@ export function TasksPage() {
           )}
         >
           {!board || search ? (
-            <h1 className="sr-only">Tasks</h1>
+            <h1 className="sr-only">{newChat ? "New chat" : "Tasks"}</h1>
           ) : (
             <h1 className="text-center text-2xl font-semibold tracking-tight text-balance">
               What should we work on?

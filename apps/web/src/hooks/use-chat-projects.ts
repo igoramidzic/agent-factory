@@ -1,18 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router";
+import { useMatch, useSearchParams } from "react-router";
 import { useSession } from "@/lib/session";
 
 export const projectKey = (user: string) => ["chat-projects", user] as const;
 
-export function useChatProjects(enabled = true) {
-  const { client, user } = useSession();
+function useWorkspaceAvailable(enabled: boolean) {
+  const { client } = useSession();
   const catalog = useQuery({
     queryKey: ["catalog"],
     queryFn: () => client.catalog(),
     staleTime: 60_000,
     enabled,
   });
-  const available = enabled && catalog.data?.chatWorkspace === true;
+  return enabled && catalog.data?.chatWorkspace === true;
+}
+
+/** Keep the corner clear wherever the composer sits at the bottom. */
+export function useNewChatPage() {
+  const home = useMatch("/tasks");
+  const [params] = useSearchParams();
+  const available = useWorkspaceAvailable(!!home);
+  return available && !params.get("q")?.trim() && !params.has("mr") && !params.has("tasks");
+}
+
+export function useChatProjects(enabled = true) {
+  const { client, user } = useSession();
+  const available = useWorkspaceAvailable(enabled);
   const projects = useQuery({
     queryKey: projectKey(user.id),
     queryFn: () => client.chatProjects(),

@@ -144,6 +144,7 @@ it.each(["what's new", "changelog", "release notes"])(
 );
 
 it.each([
+  ["board", "Task board", "/tasks?tasks=mine"],
   ["containers", "Go to boxes", "/containers"],
   ["jira", "Go to Jira", "/jira"],
 ])("finds %s from the palette", async (term, label, path) => {

@@ -13,6 +13,7 @@ import {
 import { Dialog } from "radix-ui";
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "@/lib/session";
+import { useNewChatPage } from "@/hooks/use-chat-projects";
 import { useMatch } from "react-router";
 import { CHANGELOG, type ChangelogEntry, type ChangelogTarget } from "@/changelog";
 import { Button } from "@/components/ui/button";
@@ -281,7 +282,8 @@ export function ChangelogCorner({
   onAction: (to: ChangelogTarget) => void;
 }) {
   const { open, expanded, setExpanded, selected, select, show, close, unseen } = changelog;
-  const onTask = !!useMatch("/tasks/:id");
+  const newChat = useNewChatPage();
+  const onTask = !!useMatch("/tasks/:id") || newChat;
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   /** Where an entry's button leads, followed once the window has let go of the focus. */

@@ -119,6 +119,12 @@ function Actions({ current, onTheme, onTour, onChangelog, onConnect, close }: Ac
       run: () => go("/tasks"),
     },
     {
+      label: "Task board",
+      keywords: ["earlier", "suggestions", "results", "activity"],
+      icon: Columns3Icon,
+      run: () => go("/tasks?tasks=mine"),
+    },
+    {
       label: "Go to boxes",
       keywords: ["go to containers", "debug", "sandboxes"],
       icon: BoxIcon,

@@ -285,6 +285,25 @@ it("shows your tasks or the team's, most pressing first, and ignores retired sta
   expect(render("/tasks?tasks=team")).not.toMatch(/Team work|tasks=team/);
 });
 
+it("keeps the new chat clear of history and activity, including inside a project", () => {
+  query.setQueryData(["catalog"], { tlas: [], conversationsAvailable: true, chatWorkspace: true });
+  seedTasks("mine", [
+    { ...task("Old result", "completed"), finishedAt: "2026-01-01T00:00:00.000Z" },
+    task("In progress", "running"),
+  ]);
+  for (const path of ["/tasks", "/tasks?project=example"]) {
+    const html = render(path);
+    expect(html).toContain("Old result");
+    const page = pageOf(html);
+    expect(page).toContain("Start a chat");
+    expect(page).not.toMatch(
+      /Earlier|Old result|In progress|Suggested from|New results|New in Boxes/,
+    );
+  }
+  expect(pageOf(render("/tasks?tasks=mine"))).toContain("Earlier");
+  expect(pageOf(render("/tasks?q=Old"))).toContain("Old result");
+});
+
 it("asks for answers first, then shows work under way, new results and the log", () => {
   const later = { finishedAt: "2999-01-01T00:00:00.000Z" };
   seedTasks("mine", [
