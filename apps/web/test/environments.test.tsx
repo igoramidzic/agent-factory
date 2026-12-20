@@ -9,7 +9,7 @@ import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { TaskComposer } from "../src/components/task-composer";
-import { TaskFacts } from "../src/components/task-summary";
+import { TaskFacts, TaskSummary } from "../src/components/task-summary";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { renderPage } from "./render";
 import { TaskPage } from "../src/pages/task";
@@ -332,10 +332,63 @@ it("blocks a stale draft until the new version is chosen", async () => {
   );
 });
 
-it("shows the version used at launch independent of saved templates", () => {
-  renderPage(<TaskFacts task={taskDetail({ environment: base })} />);
-  screen.getByText(/Checkout · v1/);
-  screen.getByText("Node.js · 2 repositories");
+it("lists launch repositories with the working link first and edits the latest saved version", async () => {
+  const user = userEvent.setup();
+  const latest = { ...base, name: "Updated", version: 2 };
+  const saveEnvironment = vi.fn(async () => ({ ...latest, name: "Shop", version: 3 }));
+  const task = taskDetail({
+    environment: base,
+    tla: "DEV",
+    repo: "ui",
+    repoSlug: "team/ui",
+    repoUrl: "https://example.org/team/ui",
+  });
+  renderPage(
+    <TaskSummary
+      task={task}
+      step={undefined}
+      timing={{ stage: "implement", durations: {} }}
+      loading={false}
+      cancelling={false}
+    />,
+    {
+      client: { catalog: async () => catalog, environments: async () => [latest], saveEnvironment },
+    },
+  );
+  await user.click(await button("Chat details"));
+  const details = screen.getByRole("dialog", { name: "Chat details" });
+  await screen.findByText("team/api");
+  expect(details.textContent).toMatch(/Checkout.*Node.js · v1.*team\/ui.*team\/api/);
+  expect(details.querySelectorAll("a")).toHaveLength(1);
+  expect(details.querySelector("a")?.href).toBe(task.repoUrl);
+  const gear = await button("Edit environment");
+  await user.click(gear);
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Environment name" });
+  expect(name.value).toBe("Updated");
+  await user.clear(name);
+  await user.type(name, "Shop");
+  await user.click(await button("Save changes"));
+  await waitFor(() =>
+    expect(saveEnvironment).toHaveBeenCalledWith(
+      expect.objectContaining({ id, version: 2, name: "Shop" }),
+    ),
+  );
+  await waitFor(() => expect(document.activeElement).toBe(gear));
+  screen.getByText("Checkout");
+});
+
+it("keeps unavailable launch repositories visible without offering edits", async () => {
+  renderPage(
+    <TaskFacts
+      task={taskDetail({
+        environment: { ...base, repositories: [...refs.slice(0, 1), { tla: "DEV", repo: "old" }] },
+      })}
+    />,
+    { client: { catalog: async () => catalog, environments: async () => [] } },
+  );
+  await screen.findByText("team/api");
+  screen.getByText("DEV/old");
+  expect(screen.queryByRole("button", { name: "Edit environment" })).toBeNull();
 });
 
 it("keeps failed writes editable, refuses missing catalog entries until removed", async () => {

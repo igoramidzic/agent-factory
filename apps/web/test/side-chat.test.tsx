@@ -92,7 +92,13 @@ it("answers separately, previews a handoff and sends only once confirmed without
   const main = await screen.findByRole("textbox", { name: "Message the agents" });
   await user.type(main, "Unsent draft");
   await user.click(button("Show panel"));
-  await user.click(button("Side chat"));
+  screen.getByRole("heading", { name: "Tools" });
+  const tools = within(screen.getByRole("list", { name: "Tools" }));
+  expect(tools.getAllByRole("button").map((item) => item.textContent)).toEqual([
+    "Changes",
+    "Side chat",
+  ]);
+  await user.click(tools.getByRole("button", { name: "Side chat" }));
   expect(await input()).toBe(document.activeElement);
   screen.getByText("Gemini 3 Pro");
   expect(screen.queryByText(/read.only/i)).toBeNull();

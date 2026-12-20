@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { TaskDto } from "@af/core/api-contract";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";

@@ -362,7 +362,7 @@ export function TaskView({
             data-state={listed ? "open" : "closed"}
             className="absolute right-0 max-h-[calc(100%-3.5rem)] w-68 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none"
           >
-            <h2 className="mb-2 text-muted-foreground/80">Details</h2>
+            {!task.environment && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
             <TaskDetails task={task}>{details}</TaskDetails>
           </aside>
         )}

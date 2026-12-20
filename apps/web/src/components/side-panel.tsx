@@ -166,7 +166,7 @@ export function SidePanel({
             size="icon-sm"
             className="max-lg:hidden"
             aria-label={full ? "Restore panel" : "Maximize panel"}
-            title={full ? "Restore (Esc)" : "Maximize"}
+            title={full ? "Restore" : "Maximize"}
             onClick={() => onFull(!full)}
           >
             {full ? <Minimize2Icon /> : <Maximize2Icon />}
@@ -176,7 +176,7 @@ export function SidePanel({
             variant="ghost"
             size="icon-sm"
             aria-label="Hide panel"
-            title="Hide panel (Esc)"
+            title="Hide panel"
             onClick={onClose}
           >
             <PanelRightIcon />
@@ -187,10 +187,12 @@ export function SidePanel({
         {tab || sourceLabel || environment ? (
           children
         ) : (
-          <div className="flex h-full items-center justify-center overflow-y-auto p-6">
-            <div className="grid w-full max-w-xl gap-3">
-              <h2 className="text-sm font-medium">Tools</h2>
-              <ul className="grid grid-cols-1 gap-2 @min-[30rem]:grid-cols-2">
+          <div className="flex h-full overflow-y-auto p-6">
+            <div className="m-auto w-full max-w-72">
+              <h2 id="panel-tools" className="mb-2 px-3 font-medium text-muted-foreground">
+                Tools
+              </h2>
+              <ul aria-labelledby="panel-tools" className="flex flex-col">
                 {tools.map(({ id, label, hint, icon: Icon }) => (
                   <li key={id}>
                     <button
@@ -198,11 +200,11 @@ export function SidePanel({
                       title={hint}
                       onClick={() => onTab(id)}
                       className={cn(
-                        "flex h-11 w-full cursor-pointer items-center gap-3 border border-input bg-card px-3 text-left outline-none",
+                        "flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-sm outline-none",
                         "hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring",
                       )}
                     >
-                      <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      <Icon aria-hidden="true" className="size-4 shrink-0" />
                       {label}
                     </button>
                   </li>

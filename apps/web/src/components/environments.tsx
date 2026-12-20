@@ -79,12 +79,14 @@ function filterEnvironments(items: WorkspaceEnvironment[] | undefined, search: s
 
 function EnvironmentEditor({
   initial,
+  saveLabel,
   catalog,
   disabled,
   onSave,
   onCancel,
 }: {
   initial: EditorValues;
+  saveLabel: string;
   catalog: CatalogResponse;
   disabled: boolean;
   onSave: (values: EditorValues) => void;
@@ -174,42 +176,50 @@ function EnvironmentEditor({
           Cancel
         </Button>
         <Button type="submit" disabled={disabled || !ready}>
-          {disabled && <LoaderIcon className="animate-spin" />}Save and use
+          {disabled && <LoaderIcon className="animate-spin" />}
+          {saveLabel}
         </Button>
       </DialogFooter>
     </form>
   );
 }
 
-export function EnvironmentManager({
-  catalog,
-  manager,
-  repositories,
-  choose,
-  trigger,
-}: {
-  catalog: CatalogResponse;
-  manager: Manager;
-  repositories: SelectedRepo[];
-  choose: Choose;
-  trigger: RefObject<HTMLButtonElement | null>;
-}) {
+export function EnvironmentManager(
+  props: {
+    catalog: CatalogResponse;
+    trigger: RefObject<HTMLButtonElement | null>;
+  } & (
+    | { manager: Manager; repositories: SelectedRepo[]; choose: Choose }
+    | { edit: WorkspaceEnvironment; list: Manager["list"]; onClose: () => void }
+  ),
+) {
+  const { catalog, trigger } = props;
+  const manager = "manager" in props ? props.manager : undefined;
+  const list = "list" in props ? props.list : props.manager.list;
+  const selected = manager?.selected;
+  const projectId = manager?.projectId;
+  const repositories = "repositories" in props ? props.repositories : [];
+  const close = () => ("onClose" in props ? props.onClose() : props.manager.setDialog(null));
   const { client, user } = useSession();
   const cache = useQueryClient();
-  const { list, selected, projectId } = manager;
   const navigate = useNavigate();
   const [filter, setFilter] = useState("");
   const [manual, setManual] = useState<SelectedRepo[]>();
   const [change, setChange] = useState<Change | undefined>(
-    manager.create ? { action: "create" } : undefined,
+    "edit" in props
+      ? { action: "edit", item: props.edit }
+      : manager?.create
+        ? { action: "create" }
+        : undefined,
   );
   const item = change && change.action !== "create" ? change.item : undefined;
   function selectItem(environment: WorkspaceEnvironment, current = catalog) {
-    choose(environmentChoices(environment, current), {
-      id: environment.id,
-      version: environment.version,
-    });
-    manager.setDialog(null);
+    if ("choose" in props)
+      props.choose(environmentChoices(environment, current), {
+        id: environment.id,
+        version: environment.version,
+      });
+    close();
   }
   const mutation = useMutation({
     mutationFn: async (values?: EditorValues) => {
@@ -239,7 +249,7 @@ export function EnvironmentManager({
       void cache.invalidateQueries({ queryKey });
       if (result) selectItem(result.saved, result.current);
       else {
-        if (selected?.id === item?.id) choose([]);
+        if ("choose" in props && selected?.id === item?.id) props.choose([]);
         setChange(undefined);
       }
     },
@@ -277,7 +287,7 @@ export function EnvironmentManager({
     }
   }
   const back = () => {
-    if (manager.create) return manager.setDialog(null);
+    if ("edit" in props || manager?.create) return close();
     setManual(undefined);
     start.reset();
     mutation.reset();
@@ -317,7 +327,7 @@ export function EnvironmentManager({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !mutation.isPending) manager.setDialog(null);
+        if (!open && !mutation.isPending) close();
       }}
     >
       <DialogContent
@@ -341,6 +351,8 @@ export function EnvironmentManager({
                 Remove <strong>{item?.name}</strong> from your saved setups? Existing chats and
                 their changes will stay available.
               </>
+            ) : "edit" in props ? (
+              "Changes apply to future chats. This chat keeps its original environment."
             ) : change ? (
               "Enabled runners can reuse prepared files for up to 48 hours."
             ) : (
@@ -385,7 +397,7 @@ export function EnvironmentManager({
                       >
                         <span className="flex min-w-0 items-center gap-2 font-medium">
                           <span className="min-w-0 wrap-anywhere">{env.name}</span>
-                          {selected?.id === env.id && !manager.problem && (
+                          {selected?.id === env.id && !manager?.problem && (
                             <CheckIcon className="size-3.5 shrink-0" />
                           )}
                         </span>
@@ -461,6 +473,7 @@ export function EnvironmentManager({
           </DialogFooter>
         ) : (
           <EnvironmentEditor
+            saveLabel={"edit" in props ? "Save changes" : "Save and use"}
             catalog={catalog}
             disabled={mutation.isPending}
             initial={{

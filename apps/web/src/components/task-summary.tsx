@@ -12,13 +12,17 @@ import {
   LinkIcon,
   ListIcon,
   PanelRightIcon,
+  SettingsIcon,
   SquareIcon,
   UserIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
-import { profileLabel } from "@/lib/environments";
+import { EnvironmentManager } from "@/components/environments";
+import { useEnvironmentList } from "@/hooks/use-environments";
+import { useWorkspaceCatalog } from "@/hooks/use-workspace";
+import { environmentChoices, profileLabel } from "@/lib/environments";
 import { ContextMeter } from "@/components/context-meter";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
@@ -123,31 +127,89 @@ const hasBranch = (task: TaskDto) =>
 
 /** Whether a chat has anything to list in its details, with `extra` listed after its facts. */
 export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
-  return !!taskTarget(task) || hasBranch(task) || !task.mine || !!extra;
+  return !!task.environment || !!taskTarget(task) || hasBranch(task) || !task.mine || !!extra;
+}
+
+function EnvironmentFacts({
+  task,
+  environment,
+  children,
+}: {
+  children: ReactNode;
+  task: TaskDto;
+  environment: NonNullable<TaskDto["environment"]>;
+}) {
+  const catalog = useWorkspaceCatalog(true);
+  const list = useEnvironmentList(task.mine && !!catalog.data?.workspaceEnvironments);
+  const saved =
+    task.mine &&
+    catalog.data?.workspaceEnvironments &&
+    list.data?.find((entry) => entry.id === environment.id);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
+  const choices = catalog.data && environmentChoices(environment, catalog.data);
+  return (
+    <>
+      <Fact icon={CloudIcon} label="Environment">
+        <span className="min-w-0 flex-1 wrap-anywhere text-foreground">{environment.name}</span>
+        <span className="shrink-0 bg-muted px-1.5 py-0.5 text-[0.6875rem]">
+          {profileLabel[environment.profile]} · v{environment.version}
+        </span>
+        {saved && catalog.data && (
+          <>
+            <Button
+              ref={trigger}
+              variant="ghost"
+              size="icon-sm"
+              title="Edit environment"
+              aria-label="Edit environment"
+              aria-haspopup="dialog"
+              onClick={() => setEditing(true)}
+            >
+              <SettingsIcon />
+            </Button>
+            {editing && (
+              <EnvironmentManager
+                catalog={catalog.data}
+                trigger={trigger}
+                edit={saved}
+                list={list}
+                onClose={() => setEditing(false)}
+              />
+            )}
+          </>
+        )}
+      </Fact>
+      {children}
+      {environment.repositories.map(({ tla, repo }, index) => {
+        if (tla === task.tla && repo === task.repo) return null;
+        const ref = { tla, repo, repoSlug: choices?.[index]?.slug ?? null };
+        return (
+          <Fact key={tla + "/" + repo} icon={FolderGit2Icon} label="Repository">
+            <RepositoryLink fullPath label={taskTarget(ref) ?? repo} url={taskRepoUrl(ref)} />
+          </Fact>
+        );
+      })}
+    </>
+  );
 }
 
 /** What there is to know about a chat beyond its name: where it works, on what, and for whom. */
 export function TaskFacts({ task }: { task: TaskDto }) {
   const target = taskTarget(task);
+  const workingRepo = target && (
+    <Fact icon={FolderGit2Icon} label="Repository">
+      <RepositoryLink fullPath={!!task.environment} label={target} url={taskRepoUrl(task)} />
+    </Fact>
+  );
   return (
     <dl className="grid grid-cols-1 text-muted-foreground">
-      {task.environment && (
-        <Fact icon={CloudIcon} label="Environment">
-          <span className="min-w-0 wrap-anywhere">
-            {task.environment.name} · v{task.environment.version}
-            <span className="block text-[0.6875rem]">
-              {profileLabel[task.environment.profile]} ·{" "}
-              {task.environment.repositories.length === 1
-                ? "1 repository"
-                : task.environment.repositories.length + " repositories"}
-            </span>
-          </span>
-        </Fact>
-      )}
-      {target && (
-        <Fact icon={FolderGit2Icon} label="Repository">
-          <RepositoryLink label={target} url={taskRepoUrl(task)} />
-        </Fact>
+      {task.environment ? (
+        <EnvironmentFacts key={task.id} task={task} environment={task.environment}>
+          {workingRepo}
+        </EnvironmentFacts>
+      ) : (
+        workingRepo
       )}
       {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
         <Fact icon={GitBranchIcon} label="Branch">
@@ -168,6 +230,7 @@ export function TaskFacts({ task }: { task: TaskDto }) {
 export function TaskDetails({ task, children }: { task: TaskDto; children?: ReactNode }) {
   return (
     <>
+      {task.environment && <h2 className="mb-2 font-medium text-foreground">Environment</h2>}
       <TaskFacts task={task} />
       <div className="flex min-h-8 flex-col items-start justify-center text-muted-foreground empty:hidden">
         {children}
@@ -400,7 +463,11 @@ export function TaskSummary({
           ) : (
             <Popover>
               <PopoverTrigger asChild>{detailsButton}</PopoverTrigger>
-              <PopoverContent align="end" aria-label="Chat details" className="w-80 gap-0 p-3">
+              <PopoverContent
+                align="end"
+                aria-label="Chat details"
+                className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-y-auto p-3"
+              >
                 <TaskDetails task={task}>{children}</TaskDetails>
               </PopoverContent>
             </Popover>

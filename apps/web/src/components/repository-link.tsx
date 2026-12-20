@@ -6,15 +6,18 @@ export function RepositoryLink({
   label,
   url,
   compact = false,
+  fullPath = false,
 }: {
   label: string;
   url: string | null | undefined;
   compact?: boolean;
+  fullPath?: boolean;
 }) {
-  const short = useRepoLabel()(label);
+  const shorten = useRepoLabel();
+  const short = fullPath ? label : shorten(label);
   const text = (
     <span
-      className={compact ? "truncate" : "min-w-0 wrap-anywhere"}
+      className={compact ? "truncate" : "min-w-0 wrap-anywhere text-foreground"}
       title={short === label ? undefined : label}
     >
       {short}
