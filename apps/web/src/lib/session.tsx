@@ -39,6 +39,7 @@ export interface Session {
   seesAllTasks: boolean;
   gitlabAvailable?: boolean | undefined;
   jiraDemo?: boolean | undefined;
+  reviewsAvailable?: boolean | undefined;
   suggestionsAvailable?: boolean | undefined;
   client: AgentFactoryClient;
   account: AccountClient;

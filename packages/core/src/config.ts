@@ -235,6 +235,7 @@ export const envSchema = z.object({
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
   AF_CONVERSATIONS_ENABLED: flag(false),
+  AF_GITLAB_REVIEWS: flag(false),
   AF_CONVERSATION_EXECUTION: flag(false),
   AF_CONVERSATION_EDITS: flag(false),
   AF_CONVERSATION_PUBLICATION: flag(false),

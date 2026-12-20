@@ -18,3 +18,4 @@ export {
   parseDatabaseUrl,
   type PoolOptions,
 } from "./pool";
+export type { ReviewRow, ReviewScope } from "./reviews";

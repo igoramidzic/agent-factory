@@ -12,7 +12,7 @@ Start with the [workspace handoff and next PR](workspace-next.md). This plan des
   - [x] [Service repository tools](../packages/core/src/agent/repository.ts) — [four turns at capacity and event replay](../apps/api/test/repository-chat.test.ts), [provider isolation](../apps/api/test/repositories.test.ts) and [lease recovery](../packages/db/test/db.test.ts).
 - [x] [3. Edit and test](#3-edit-test-and-keep-a-draft-across-turns) — restore the last completed draft on a fresh box.
 - [x] [4. Publish](#4-add-explicit-recoverable-publication) — [publish the reviewed revision and reconcile interrupted writes](#verified-publication). Check deployment readiness before the coding pilot.
-- [ ] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
+- [x] [5. Review](#5-build-the-gitlab-review-workspace) — open an existing GitLab merge request (MR) and inspect its current diff.
 - [ ] [6. Respond](#6-reply-resolve-and-implement-feedback) — reply, resolve and apply selected feedback from the same chat.
 - [ ] [7. Diagnose CI](#7-bring-failing-builds-into-chat) — explain a failed job and follow the replacement pipeline.
 - [ ] [8. Roll out](#8-roll-out-and-verify) — verify the complete workflow and recovery plan on the target deployment.
@@ -340,7 +340,7 @@ The worker suite separately uses Node tests in offline boxes, compares exact byt
 
 ### 5. Build the GitLab review workspace
 
-This read-only work can start after step 1 if a second engineer is available. Writing fixes depends on steps 3 and 4.
+Read-only Reviews is available behind `AF_GITLAB_REVIEWS` with personal authorization. See the [fixture results](#verified-gitlab-reviews). Writing fixes depends on steps 3 and 4.
 
 - Add a personal MR read service alongside suggestions. List authored MRs and review requests separately, including changes created outside Agent Factory. Paginate and deduplicate using instance, project and MR IID. Keep suggestions as shortcuts to actionable items.
 - Parse pasted links against the configured GitLab origin. Resolve project and MR together under the user's credentials. Reject mismatched projects. Do not fetch arbitrary URLs. An MR number alone is insufficient across repositories.
@@ -349,6 +349,26 @@ This read-only work can start after step 1 if a second engineer is available. Wr
 - Refresh on focus, manual request and after actions. Poll active MRs conservatively, back off on rate limits and stop polling hidden views. Cache by user and project. Compare the latest head before applying feedback.
 
 **Exit test** — An externally created MR appears under Reviews, opens from its URL and can be discussed without writes. A new push in GitLab marks the earlier context stale. A user losing access cannot continue reading cached discussions.
+
+#### Verified GitLab reviews
+
+The [Reviews page](../apps/web/src/pages/reviews.tsx) uses the [personal reader](../packages/scm-gitlab/src/reviews.ts) and [requester-only service](../apps/api/src/reviews.ts). The [contract](workspace-api.md#private-gitlab-reviews) describes the identity and revision checks. A task keeps one lease, turn sequence and event cursor. The [review rows](../packages/db/src/reviews.ts) hold the protected part of its history. This lets coding work continue without replaying review contents after GitLab access changes. The original draft, partial work and publication target stay in the coding view.
+
+The [controlled fixture](../apps/api/test/review-fixture.ts) ran the real API and shared client with disposable PostgreSQL, scripted Pi and a simulated GitLab installation under a nested path. Two linked users had distinct tokens. The reader had no catalog projects. Each list returned a duplicate on page one and another project with the same IID on page two. The MR reported six changes and returned five files, including a rename with three code lines, a collapsed patch, binary data, an oversized patch and a protected file. Two discussion pages included a current anchor, an internal note, an outdated note and an unplaced note. Approval reads could fail independently.
+
+One local sample measured elapsed time through the HTTP client. It excludes browser rendering and real provider or model network latency. Counts include identity and revision checks.
+
+| Operation                                    |  Elapsed | GitLab GETs | Model calls |
+| -------------------------------------------- | -------: | ----------: | ----------: |
+| Requested list, first page                   |  21.0 ms |           2 |           0 |
+| Detail with discussions and approval failure |   9.5 ms |           7 |           0 |
+| Versioned diff                               |   4.5 ms |           4 |           0 |
+| First question through terminal SSE          | 146.4 ms |          24 |           1 |
+| Reauthorized detail with answer              |   6.7 ms |           7 |           0 |
+
+A separate browser pass used the built web app behind a path prefix. Both lists and two detail tabs took 30 GETs with zero models, tasks, boxes or writes. Asking once produced one conversation and one model call. Both tabs showed the answer and cleared the content after revocation. Other passes covered nested link entry, keyboard submission, citation focus, a second question, deep-link reload, push to version 33, historical answers, outdated green CI and the changelog. Checked light and dark appearances, including 320–390 px phones and a 1,440 px desktop. The [web tests](../apps/web/test/reviews.test.tsx) cover loading, empty lists, late responses, rate limits, reconnect and lost receipts.
+
+The [API suite](../apps/api/test/reviews.test.ts) exercises migration from 0025, duplicate requests, full box capacity, published chat isolation and draft preservation, invalid links, a retarget during pagination, changed heads and closure during inference, expired personal credentials, access loss, disabled readers and SSE replay. A scripted tool call and uncited or secret-bearing responses fail closed. These results cover controlled fixtures only. Live GitLab permissions, provider latency, actual model citation quality and Cloud Run remain unverified. See [rollout and rollback](cloud-run.md#read-only-gitlab-reviews).
 
 ### 6. Reply, resolve and implement feedback
 

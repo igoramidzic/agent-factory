@@ -468,6 +468,7 @@ export const taskSchema = z.object({
   id: z.string(),
   ...ownerFields,
   workflow: z.literal("conversation").optional(),
+  reviewOnly: z.object({ project: z.number(), iid: z.number() }).optional(),
   model: z.string().optional(),
   effort: z.enum(EFFORTS).optional(),
   /** Original request and most recent follow-up. Absent when unrecorded. */
@@ -788,6 +789,7 @@ export const meResponseSchema = z.object({
   }),
   /** Everyone signed in here can look at everyone's tasks (AF_TASKS_VISIBLE_TO). */
   seesAllTasks: z.boolean().default(false),
+  reviewsAvailable: z.boolean().optional(),
   suggestionsAvailable: z.boolean().optional(),
   jiraDemo: z.boolean().optional(),
   gitlabAvailable: z.boolean().optional(),
@@ -1233,6 +1235,12 @@ export const ROUTES = {
   mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   onboarding: "/me/onboarding",
   catalog: "/catalog",
+  reviews: "/reviews",
+  reviewLink: "/reviews/open",
+  reviewDetail: "/reviews/detail",
+  reviewDiff: "/reviews/diff",
+  reviewDiscussions: "/reviews/discussions",
+  reviewAsk: "/reviews/ask",
   suggestions: "/suggestions",
   suggestionThreads: "/suggestions/threads",
   suggestionAutomation: "/suggestions/automation",
@@ -1332,3 +1340,5 @@ export type JiraIssue = z.infer<typeof jiraIssueSchema>;
 
 export const jiraCommand =
   /^@Codi-Integration\b[:,]?\s+(?:please\s+)?(?:implement|start|kick off|build|fix|run)\b/i;
+
+export * from "./review-contract";

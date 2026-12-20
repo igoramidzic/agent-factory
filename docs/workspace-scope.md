@@ -53,11 +53,13 @@ The first pilot covers private conversation through publication. The full releas
 
 [Steps 5–6](workspace-v1.md#5-build-the-gitlab-review-workspace) · 9 capabilities
 
+[Read-only review trials](workspace-v1.md#verified-gitlab-reviews) cover personal reads, current pipelines, revision changes and revoked access. The broader personal access and refresh items stay open until write permissions and stale actions are verified.
+
 - [ ] **[Personal GitLab access](https://docs.factory.com/enterprise/self-managed-scm)** — Use the signed-in developer’s actual project access. Verify self-managed instance support and permitted writes.
-- [ ] **[My merge requests and reviews](https://docs.factory.com/factory-app/code-review)** — Include authored merge requests and requests for review, even for changes started outside Agent Factory.
-- [ ] **[Open an existing MR by link](https://docs.factory.com/factory-app/code-review)** — Paste a merge request URL and start chatting about that branch, even when no agent created it.
-- [ ] **[Merge readiness](https://docs.factory.com/workstreams/pull-requests)** — Show latest revision, conflicts, reviewers, checks and open discussions together.
-- [ ] **[Chat about a review](https://docs.factory.com/factory-app/code-review)** — Ask why a line changed or what could break, using the current MR diff as context.
+- [x] **[My merge requests and reviews](https://docs.factory.com/factory-app/code-review)** — Include authored merge requests and requests for review, even for changes started outside Agent Factory.
+- [x] **[Open an existing MR by link](https://docs.factory.com/factory-app/code-review)** — Paste a merge request URL and discuss its current diff, even when no agent created it.
+- [x] **[Merge readiness](https://docs.factory.com/workstreams/pull-requests)** — Show latest revision, conflicts, reviewers, checks and open discussions together.
+- [x] **[Chat about a review](https://docs.factory.com/factory-app/code-review)** — Ask why a line changed or what could break, using the current MR diff as context.
 - [ ] **[Read and reply inline](https://docs.factory.com/automations/code-review-ci)** — Extend the existing thread reader. Draft, edit and send a reply as yourself beside the relevant line.
 - [ ] **[Resolve and reopen threads](https://docs.gitlab.com/api/discussions/)** — After verifying a fix, change the thread state in GitLab and reflect the result locally.
 - [ ] **[Fix selected feedback](https://docs.factory.com/workstreams/pull-requests)** — Reuse suggestion selection to send only the chosen comments to the owning chat. Show the resulting patch.
@@ -67,7 +69,7 @@ The first pilot covers private conversation through publication. The full releas
 
 [Step 7](workspace-v1.md#7-bring-failing-builds-into-chat) · 4 capabilities
 
-- [ ] **[Pipeline status on the MR](https://docs.factory.com/workstreams/pull-requests)** — Show running, passed and failed checks for the current commit. Distinguish local tests from remote CI.
+- [x] **[Pipeline status on the MR](https://docs.factory.com/workstreams/pull-requests)** — Show running, passed and failed checks for the current commit. Distinguish local tests from remote CI.
 - [ ] **[Failed job logs](https://docs.gitlab.com/api/jobs/)** — Show the failing stage, job and relevant redacted trace lines without a GitLab tab.
 - [ ] **[Explain this failure](https://docs.gitlab.com/api/jobs/)** — Give chat the failing job excerpt and exact commit. Require evidence for the diagnosis and flag uncertainty.
 - [ ] **[Fix and verify on demand](https://docs.factory.com/workstreams/pull-requests)** — Send a failed check back to the same chat. Test a fix, publish on approval and track the replacement pipeline.

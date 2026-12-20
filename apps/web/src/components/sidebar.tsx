@@ -1,5 +1,6 @@
 import type { TaskDto } from "@af/core/api-contract";
 import {
+  GitPullRequestIcon,
   BanIcon,
   ChevronRightIcon,
   CircleCheckIcon,
@@ -297,11 +298,12 @@ function TeamLink({ active, compact = false }: { active: boolean; compact?: bool
 
 /** Which of the sidebar's own pages is open. */
 function useWhere() {
-  const { seesAllTasks } = useSession();
+  const { seesAllTasks, reviewsAvailable } = useSession();
+  const reviews = !!useMatch("/reviews/*");
   const [params] = useSearchParams();
   const onBoard = !!useMatch("/tasks") && !params.get("q")?.trim();
   const team = seesAllTasks && params.get("tasks") === "team";
-  return { home: onBoard && !team, team: onBoard && team, seesAllTasks };
+  return { home: onBoard && !team, team: onBoard && team, seesAllTasks, reviewsAvailable, reviews };
 }
 
 /**
@@ -404,6 +406,16 @@ export function Sidebar({
             <span className="min-w-0 flex-1 truncate">New chat</span>
             {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
           </Link>
+          {where.reviewsAvailable && !touring && (
+            <Link
+              to="/reviews"
+              aria-current={where.reviews ? "page" : undefined}
+              className={cn(ITEM, CURRENT)}
+            >
+              <GitPullRequestIcon className="size-4 text-muted-foreground" />
+              Reviews
+            </Link>
+          )}
           {where.seesAllTasks && !touring && <TeamLink active={where.team} />}
         </nav>
       </div>
@@ -458,6 +470,18 @@ export function SidebarRail({
       <Button variant="ghost" size="icon" aria-label="Search" title="Search" onClick={onSearch}>
         <SearchIcon />
       </Button>
+      {where.reviewsAvailable && !touring && (
+        <Button asChild variant="ghost" size="icon">
+          <Link
+            to="/reviews"
+            aria-label="Reviews"
+            title="Reviews"
+            aria-current={where.reviews ? "page" : undefined}
+          >
+            <GitPullRequestIcon />
+          </Link>
+        </Button>
+      )}
       {where.seesAllTasks && !touring && <TeamLink active={where.team} compact />}
       <div className="mt-auto">{account}</div>
     </div>

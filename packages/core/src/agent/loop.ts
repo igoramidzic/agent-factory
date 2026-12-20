@@ -1,4 +1,5 @@
 /** The pipeline's agent contract. Keep SDK-specific types inside the Pi adapter. */
+import type { answerReview } from "./pi/review";
 import type { LanguageModel, ModelMessage } from "ai";
 import type { z } from "zod";
 import type {
@@ -262,4 +263,9 @@ export async function runConversation(options: ConversationOptions) {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export async function runReview(...args: Parameters<typeof answerReview>) {
+  const { answerReview } = await import("./pi/review");
+  return answerReview(...args);
 }

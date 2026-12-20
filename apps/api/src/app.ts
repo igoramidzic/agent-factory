@@ -4,6 +4,12 @@
  */
 
 import {
+  reviewListQuery,
+  reviewLinkSchema,
+  reviewKeySchema,
+  reviewPinSchema,
+  discussionQuery,
+  reviewQuestionSchema,
   jiraChangeSchema,
   type JiraDemoStore,
   type Repo,
@@ -91,6 +97,7 @@ import type { PgStore } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
+import type { Reviews } from "./reviews";
 import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
 import { generateMcpToken, hashToken } from "./auth";
@@ -129,6 +136,7 @@ export interface AppOptions {
   /** The configured project directory. Absent: the GitLab routes answer 404. */
   gitlab?: GitLabConnect;
   suggestions?: Suggestions;
+  reviews?: Reviews;
   /** Instance used for project links, independent of the viewer's connection. */
   gitlabUrl?: string;
   /** Signing in with a GitLab access token of one's own. */
@@ -298,6 +306,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   ) {
     throw new Error("GitLab services cannot be registered while GitLab is disabled.");
   }
+  const reviews =
+    options.gitlabEnabled && options.conversationsEnabled ? options.reviews : undefined;
   const github = auth.id === "local" ? options.github : undefined;
   const enabledRepo = (repo: Repo) =>
     repo.scmProvider === "github"
@@ -782,6 +792,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           ...(demo && { jiraDemo: true }),
           seesAllTasks: options.tasksVisibleToEveryone ?? false,
           suggestionsAvailable: !!options.suggestions,
+          ...(reviews && (await reviews.available(principal.userId)) && { reviewsAvailable: true }),
         };
       });
 
@@ -795,6 +806,39 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         reply.header("cache-control", "private, no-store");
         return catalog(principalOf(request).userId, parse(catalogQuerySchema, request.query));
       });
+
+      if (reviews) {
+        api.register(async (routes) => {
+          routes.addHook("onRequest", async (_, reply) => {
+            reply.header("cache-control", "private, no-store");
+          });
+          routes.get(ROUTES.reviews, (request) => {
+            const { role, page } = parse(reviewListQuery, request.query);
+            return reviews.list(principalOf(request).userId, role, page);
+          });
+          routes.post(ROUTES.reviewLink, (request) =>
+            reviews.open(principalOf(request).userId, parse(reviewLinkSchema, request.body).url),
+          );
+          routes.post(ROUTES.reviewDetail, (request) =>
+            reviews.detail(principalOf(request).userId, parse(reviewKeySchema, request.body)),
+          );
+          routes.post(ROUTES.reviewDiff, (request) =>
+            reviews.diff(principalOf(request).userId, parse(reviewPinSchema, request.body)),
+          );
+          routes.post(ROUTES.reviewDiscussions, (request) => {
+            const { pin, page } = parse(discussionQuery, request.body);
+            return reviews.discussions(principalOf(request).userId, pin, page);
+          });
+          routes.post(ROUTES.reviewAsk, (request) => {
+            const principal = principalOf(request);
+            return reviews.ask(
+              principal.userId,
+              parse(reviewQuestionSchema, request.body),
+              principal.isAdmin ? undefined : options.maxActiveTasks,
+            );
+          });
+        });
+      }
 
       api.get("/suggestions", async (request, reply) => {
         reply.header("cache-control", "private, no-store");

@@ -1,6 +1,31 @@
+export type {
+  ReviewList,
+  ReviewKey,
+  ReviewPin,
+  ReviewDetail,
+  ReviewDiff,
+  DiscussionPage,
+  ReviewQuestion,
+  ReviewAnswer,
+  ReviewCitation,
+  ReviewChat,
+} from "@af/core/api-contract";
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
+  reviewListSchema,
+  reviewKeySchema,
+  reviewDetailSchema,
+  reviewDiffSchema,
+  discussionPageSchema,
+  reviewReceiptSchema,
+  type ReviewKey,
+  type ReviewList,
+  type ReviewDetail,
+  type ReviewPin,
+  type ReviewQuestion,
+  type ReviewDiff,
+  type DiscussionPage,
   jiraBoardSchema,
   jiraResultSchema,
   type JiraBoard,
@@ -108,6 +133,12 @@ export interface AgentFactoryClient {
   jiraBoard(): Promise<JiraBoard>;
   changeJira(change: JiraChange): Promise<{ id: number }>;
   me(): Promise<MeResponse>;
+  reviews(role: "authored" | "requested", page?: number): Promise<ReviewList>;
+  openReview(url: string): Promise<ReviewKey>;
+  reviewDetail(key: ReviewKey): Promise<ReviewDetail>;
+  reviewDiff(pin: ReviewPin): Promise<ReviewDiff>;
+  reviewDiscussions(pin: ReviewPin, page: number): Promise<DiscussionPage>;
+  askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
   completeOnboarding(): Promise<void>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
   suggestionAutomation(): Promise<SuggestionAutomation>;
@@ -317,6 +348,15 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   return {
     jiraBoard: () => request("GET", ROUTES.jira, jiraBoardSchema),
     changeJira: (body) => request("POST", ROUTES.jira, jiraResultSchema, { body }),
+    reviews: (role, page = 1) =>
+      request("GET", ROUTES.reviews, reviewListSchema, { query: { role, page } }),
+    openReview: (url) => request("POST", ROUTES.reviewLink, reviewKeySchema, { body: { url } }),
+    reviewDetail: ({ project, iid }) =>
+      request("POST", ROUTES.reviewDetail, reviewDetailSchema, { body: { project, iid } }),
+    reviewDiff: (body) => request("POST", ROUTES.reviewDiff, reviewDiffSchema, { body }),
+    reviewDiscussions: (pin, page) =>
+      request("POST", ROUTES.reviewDiscussions, discussionPageSchema, { body: { pin, page } }),
+    askReview: (body) => request("POST", ROUTES.reviewAsk, reviewReceiptSchema, { body }),
     me: () => request("GET", ROUTES.me, meResponseSchema),
     completeOnboarding: async () => {
       await request("PUT", ROUTES.onboarding, z.object({ ok: z.literal(true) }), {

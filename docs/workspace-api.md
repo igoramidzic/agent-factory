@@ -514,6 +514,53 @@ Retry the same body with its original request UUID. Reusing a key with changed i
 
 Consume requester-only `publication` events using the same ordered SSE cursor. Payloads include `id`, `actor`, `revision`, `phase`, `repository`, `branch`, `target`, `pushed` and optional `messageId`, `commit` and `link: { number, url }`. The envelope supplies the timestamp. Refetch task detail and changes after transitions and reconnects. A successful receipt advances the base to the new source commit and starts an empty revision with action `published`. Earlier revisions marked `historical` remain inspectable but cannot be restored across the base change. Deleting a resolved chat removes its private history and leaves public effects in place.
 
+## Private GitLab reviews
+
+Check `(await client.me()).reviewsAvailable === true`. [Enable Reviews](cloud-run.md#read-only-gitlab-reviews) separately. The signed-in requester needs a linked personal GitLab identity with a usable token. Every operation checks the immutable account ID against GitLab. Shared credentials and catalog access cannot authorize a review. Requests use the authenticated API under the web base path. Responses are private and must never enter persistent browser caches.
+
+### Find and inspect
+
+The [shared schemas](../packages/core/src/review-contract.ts) define the wire fields. Only asking queues a service turn. POST reads keep URLs and revision data out of access log paths. All upstream review requests are GETs against the configured GitLab installation, with redirects disabled.
+
+| Client call                    | HTTP under `/v1`                     | Request and result                                                                                                                                                                                                                                                                                               |
+| ------------------------------ | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reviews(role, page)`          | `GET /reviews?role=requested&page=1` | Choose `requested` or `authored`. Returns `{ items, next }`. Each open row has `project` (numeric ID), `iid`, `slug`, `title`, `author`, `draft` and `updated`. Deduplicate by project and IID within each role on this instance.                                                                                |
+| `openReview(url)`              | `POST /reviews/open`                 | Send `{ url }` with the full canonical link, up to 1,500 characters. The configured origin and installation path must precede `group/subgroup/project/-/merge_requests/7`. Use the overview URL without query, fragment, extra tabs or encoded paths. Returns `{ project, iid }` after project and MR checks.    |
+| `reviewDetail(key)`            | `POST /reviews/detail`               | Send `{ project, iid }` from the list or link. The response adds `url, created, source, target, state, head, reviewers, approvals, conflicts, mergeStatus, pipeline, fork, pin, discussions, chat` to the list row.                                                                                              |
+| `reviewDiff(pin)`              | `POST /reviews/diff`                 | Send the complete pin below. Returns `{ partial, files }`. Each file has `oldPath, newPath, status, omitted, lines`. A line has `{ old, new, text }` with one-based numbers, null on an absent side and both null for a hunk header.                                                                             |
+| `reviewDiscussions(pin, page)` | `POST /reviews/discussions`          | Send `{ pin, page }` using the next page from detail. Each page has `{ threads, next, partial }`. A thread has `{ id, unresolved, notes }`. A note has `id, author, created, body, placement, anchor`. Only `current` anchors can navigate to loaded lines. Preserve `outdated` and `unplaced` notes separately. |
+| `askReview(body)`              | `POST /reviews/ask`                  | Send `{ pin, requestId, question }` with a fresh UUID and 1–4,000 trimmed characters. Returns `{ taskId, turn }`. Wait for the answer before asking again.                                                                                                                                                       |
+
+For example, copy this shape from `detail.pin` for a question or diff. Compare every field on refresh. The three commits correspond to the [GitLab diff version](https://docs.gitlab.com/api/merge_requests/#retrieve-a-merge-request-diff-version).
+
+```json
+{
+  "project": 81,
+  "iid": 7,
+  "version": 32,
+  "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "start": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "head": "cccccccccccccccccccccccccccccccccccccccc",
+  "source": "fix/rounding",
+  "target": "main",
+  "state": "opened"
+}
+```
+
+Only open, same-project requests with matching MR and diff references can receive questions. A missing pin means the current diff is unavailable or the source is unsupported. A null conflict or reviewer field is unknown. Approvals are null when unavailable, otherwise `{ approved, remaining, by }`. Pipeline status is the reported status for the current SHA, `outdated` for a mismatch, `unknown` for a missing status or `unavailable` when absent. Treat checks in progress as pending. No local check substitutes for GitLab.
+
+Lists and discussions request 25 items per page, starting at 1. Follow `next` until null. On refresh start again at page one. GitLab can reorder open requests between pages. A thread with `unresolved: null` is a comment. Counts cover only loaded, visible threads. System, internal and confidential notes are omitted. Each note is limited to 4,000 characters within a 64,000-character page budget. A provider response has a 6 MiB limit and a 15-second timeout. A diff includes up to 200 files, 64,000 patch characters per file, 256,000 total and 5,000 patch lines. Omission reasons include `binary`, `collapsed`, `too large`, `protected` and `unavailable`. Empty patches without a binary marker remain unavailable. Treat `partial` as incomplete evidence.
+
+### Private replay and retries
+
+The shareable application path is `/reviews/:project/:iid` under the configured prefix. Each visitor authorizes separately. The first question uses the requester's existing private publication receipt for this GitLab URL and IID when available. An unrelated MR uses a private conversation with `reviewOnly: { project, iid }` and no selected repository. Review questions always use the Reviews endpoint, including on a coding chat. Ordinary coding messages remain separate and cannot steer an active review. No working draft, box, publication or suggestion action participates in a review.
+
+A detail read returns `chat: null` or `{ taskId, published, busy, turns }`. The last 50 review turns are ordered by the original task turn number. Each has `{ turn, pin, question, pending, answer }`. A null answer with `pending: false` indicates interruption or failure. A completed answer contains `{ text, stale, citations }`. Citations identify inspected hunks with `{ path, side: "old" | "new", line }` or discussions with `{ note }`. Treat an answer as historical whenever `stale` is true or its pin differs from the current pin. Refresh and ask again against the new pin.
+
+Task SSE uses the existing status and terminal events. Completion contains a generic pointer. Only freshly authorized review detail returns the question and answer. After reconnect, replay by sequence and refetch detail. Never submit a question because an event arrived. The service verifies the pin again before inference and rechecks access on completion. The [tool-free Pi step](../packages/core/src/agent/pi/review.ts) sees up to 40,000 characters of numbered patch evidence and 8,000 of first-page note evidence plus up to three prior answers on the same pin. It has no access to the coding transcript. A detected secret, tool request or missing valid citation when references are supplied can prevent completion. Secret detection is best effort.
+
+Retry the identical question with its original UUID while authorized on the same pin. A different body for that requester's UUID, concurrent work on that chat or a changed revision yields 409. Invalid input yields 400. Lost personal or project access yields 403. Disabled routes yield 404. Clear evidence immediately on denial. Oversized provider responses yield 413, rate or capacity limits 429 and provider failures 502. The web app refreshes on request, focus and reconnect, polls visible pages every 90 seconds and checks pending answers every three seconds. Rate limits delay retries for 90 seconds or longer, up to ten minutes. Hidden pages discard their data. Tabs on the same account can exchange invalidations without sending review content.
+
 ## Example replay
 
 ```json

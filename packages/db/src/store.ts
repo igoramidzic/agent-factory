@@ -1,3 +1,5 @@
+import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
+import type { ReviewQuestion, ReviewAnswer } from "@af/core";
 import { Publications, latest, unlocked } from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
@@ -742,10 +744,74 @@ export class PgStore
     });
   }
 
+  reviewHistory(user: string, scope: ReviewScope, url: string) {
+    return reviewHistory(this.pool, user, scope, url);
+  }
+
+  async askReview(
+    user: string,
+    scope: ReviewScope,
+    url: string,
+    input: ReviewQuestion,
+    limit?: number,
+  ) {
+    return this.tx(async (db) => {
+      await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [user]);
+      const prior = await db.query<{ task_id: string; turn: number; same: boolean }>(
+        "SELECT task_id,turn,scope=$3 AND pin=$4 AND question=$5 AS same FROM private_reviews WHERE requester_id=$1 AND request_id=$2",
+        [user, input.requestId, scope, input.pin, input.question],
+      );
+      if (prior.rows[0]) {
+        if (!prior.rows[0].same) conflict();
+        return { taskId: prior.rows[0].task_id, turn: prior.rows[0].turn };
+      }
+      const task = await reviewTask(db, user, scope, url, true);
+      if (task) {
+        await unlocked(db, task);
+        if (!isTerminal(task.status))
+          throw new StoreError("conflict", "Wait for the current turn to finish.");
+      }
+      if (limit !== undefined) checkCapacity(await this.countActiveTasks(user, db, true), limit);
+      let taskId: string,
+        turn = 1;
+      if (task) {
+        taskId = task.id;
+        turn = parseState(task.state).turn + 1;
+        // Do not clear the original coding pin, even during a read-only rollout.
+        await db.query(
+          `UPDATE tasks SET status='queued',state=jsonb_set(state,'{turn}',to_jsonb($2::int)),
+          error=NULL,finished_at=NULL,cancel_requested=false,attempts=0,updated_at=now(),queued_at=now()
+          WHERE id=$1`,
+          [taskId, turn],
+        );
+        await this.insertEvent(db, taskId, "task.status", { status: "queued" });
+        await this.notifyQueued(db);
+      } else {
+        const { project, iid } = scope;
+        taskId = (
+          await this.insertTask(db, {
+            requesterId: user,
+            title: "Private review !" + iid,
+            prompt: "Open Reviews to read this private conversation.",
+            state: initialState(),
+            options: { workflow: "conversation", reviewOnly: { project, iid } },
+          })
+        ).id;
+      }
+      await db.query(
+        "INSERT INTO private_reviews(task_id,turn,requester_id,request_id,scope,pin,question) VALUES($1,$2,$3,$4,$5,$6,$7)",
+        [taskId, turn, user, input.requestId, scope, input.pin, input.question],
+      );
+      return { taskId, turn };
+    });
+  }
+
   async postMessage(taskId: string, text: string, requestId?: string): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
       await unlocked(db, task);
+      if (task.options.reviewOnly || (!isTerminal(task.status) && (await reviewTurn(db, task))))
+        throw new StoreError("conflict", "Ask about this merge request in Reviews.");
       const key = task.options.workflow === "conversation" ? requestId : undefined;
       if (key) {
         const prior = await db.query<{ text: string }>(
@@ -1246,6 +1312,7 @@ export class PgStore
           headSha: string | null;
           revision: string | null;
         }
+      | { kind: "review"; answer?: ReviewAnswer; usage?: ModelUsage }
       | { kind: "delta"; text: string }
       | { kind: "revision"; revision: RepositoryRevision; pin?: boolean; slug?: string }
       | { kind: "activity"; activity: RepositoryToolActivity }
@@ -1288,6 +1355,32 @@ export class PgStore
       }
       const state = parseState(task.state);
       const messageId = "answer-" + state.turn;
+      const review = await reviewTurn(db, task);
+      if (review || task.options.reviewOnly || update.kind === "review") {
+        if (!review || update.kind !== "review") conflict();
+        const { answer, usage } = update;
+        const error = answer ? null : "Could not finish the review. Refresh Reviews and try again.";
+        if (answer)
+          await db.query("UPDATE private_reviews SET answer=$3 WHERE task_id=$1 AND turn=$2", [
+            taskId,
+            state.turn,
+            answer,
+          ]);
+        await db.query(
+          `UPDATE tasks SET status=$2,error=$3,locked_by=NULL,lease_expires_at=NULL,
+          updated_at=now(),finished_at=now() WHERE id=$1`,
+          [taskId, answer ? "completed" : "failed", error],
+        );
+        if (answer)
+          await this.insertEvent(db, taskId, "task.completed", {
+            turn: state.turn,
+            messageId,
+            summary: "Private review available in Reviews.",
+            usage,
+          });
+        else await this.insertEvent(db, taskId, "task.failed", { error });
+        return true;
+      }
       if (update.kind === "draft") {
         await this.draftEvent(db, taskId, state.turn, update.phase, update.revision, {
           headSha: update.headSha,
@@ -1505,7 +1598,14 @@ export class PgStore
     warm: boolean,
     conversationLimit?: number,
     limits?: BoxLimits,
-  ): Promise<(Task & { execution?: ExecutionClaim; publication?: PublicationClaim }) | null> {
+  ): Promise<
+    | (Task & {
+        execution?: ExecutionClaim;
+        publication?: PublicationClaim;
+        privateReview?: ReviewRow | undefined;
+      })
+    | null
+  > {
     return this.tx(async (db) => {
       if (limits)
         await db.query("SELECT pg_advisory_xact_lock(726241, hashtext(current_schema()))");
@@ -1625,7 +1725,10 @@ export class PgStore
       });
       return {
         ...mapTask(task),
-        ...(conversationLimit !== undefined && { queueMs: Math.round(task.queue_ms) }),
+        ...(conversationLimit !== undefined && {
+          queueMs: Math.round(task.queue_ms),
+          privateReview: await reviewTurn(db, task),
+        }),
       };
     });
   }

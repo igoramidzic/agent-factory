@@ -38,6 +38,7 @@ import { runnerLogsUrl } from "./runner-logs";
 import type { RunnerApiOptions } from "./runner-api";
 import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
+import { createReviews } from "./reviews";
 import { createSuggestions } from "./suggestions";
 import { createWebApp } from "./web";
 
@@ -184,6 +185,13 @@ const suggestions =
       })
     : undefined;
 
+const reviews =
+  env.AF_GITLAB_ENABLED &&
+  env.AF_GITLAB_REVIEWS &&
+  env.AF_CONVERSATIONS_ENABLED &&
+  conversationToken
+    ? createReviews(store, env.AF_SCM_GITLAB_URL, conversationToken)
+    : undefined;
 const models = createModelRegistry(env);
 const app = await buildApp({
   conversationsEnabled: env.AF_CONVERSATIONS_ENABLED,
@@ -241,6 +249,7 @@ const app = await buildApp({
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),
   ...(suggestions && { suggestions }),
+  ...(reviews && { reviews }),
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),
@@ -368,6 +377,7 @@ const stopConversations = env.AF_CONVERSATIONS_ENABLED
       env,
       () => app.log.warn("Conversation processing failed"),
       conversationRepositories(store, env, conversationToken),
+      reviews,
     )
   : undefined;
 let stopping = false;

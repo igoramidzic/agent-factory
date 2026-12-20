@@ -116,6 +116,7 @@ export function toTaskDto(
     mine: task.requesterId === viewerId,
     title: task.title,
     workflow: task.options.workflow,
+    reviewOnly: task.options.reviewOnly,
     model: task.options.model,
     effort: task.options.effort,
     startSource,

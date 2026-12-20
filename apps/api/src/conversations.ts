@@ -1,3 +1,4 @@
+import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
   repositoryRevisionSchema,
@@ -7,7 +8,7 @@ import {
   type ModelRegistry,
   type Task,
 } from "@af/core";
-import type { PgStore } from "@af/db";
+import type { PgStore, ReviewRow } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
 
 const LEASE_MS = 30_000;
@@ -29,6 +30,7 @@ export async function startConversations(
   env: Settings,
   warn: () => void,
   repositories?: ConversationRepositories,
+  reviews?: Reviews,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
@@ -36,7 +38,7 @@ export async function startConversations(
   let scanning: Promise<void> | undefined;
   let requested = false;
 
-  async function execute(task: Task, worker: string) {
+  async function execute(task: Task & { privateReview?: ReviewRow | undefined }, worker: string) {
     const startedAt = Date.now();
     const cancel = new AbortController();
     const signal = AbortSignal.any([stop.signal, cancel.signal, AbortSignal.timeout(300_000)]);
@@ -57,6 +59,32 @@ export async function startConversations(
         .catch(() => cancel.abort());
     }, LEASE_MS / 3);
     try {
+      // Dispatch before loading any coding transcript, draft overlay or execution tools.
+      if (task.privateReview || task.options.reviewOnly) {
+        let result;
+        try {
+          if (!reviews || !task.privateReview) throw new Error("Review unavailable");
+          const team = !task.options.model && task.tlaId ? await store.getTla(task.tlaId) : null;
+          result = await reviews.answer(task.requesterId, task.privateReview, {
+            model: models.languageModel(
+              task.options.model ?? team?.settings.authorModel ?? env.AF_AUTHOR_MODEL,
+            ),
+            effort: task.options.effort ?? env.AF_MODEL_EFFORT,
+            contextBudget: env.AF_CONTEXT_BUDGET,
+            signal,
+          });
+        } catch {
+          if (!signal.aborted) warn();
+        }
+        await store.writeConversation(
+          task.id,
+          worker,
+          stop.signal.aborted
+            ? { kind: "shutdown" }
+            : { kind: "review", ...(!signal.aborted && result) },
+        );
+        return;
+      }
       // A failed read must leave the turn for bounded lease recovery. Completing it
       // with a stale cursor would requeue the same unread messages indefinitely.
       const state = parseState(task.state);

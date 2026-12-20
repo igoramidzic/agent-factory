@@ -2,7 +2,7 @@ import { ApiError } from "@af/client/browser";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { ChangesButton, ChangesPanel, type ChangesTarget } from "@/components/changes-panel";
 import { PublicationButton, publishing } from "@/components/publication";
@@ -37,7 +37,8 @@ export function TaskPage() {
 }
 
 function TaskDetail({ id }: { id: string }) {
-  const { client, user } = useSession();
+  const { client, user, reviewsAvailable } = useSession();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const now = useNow();
   const task = useTask(id);
@@ -241,6 +242,11 @@ function TaskDetail({ id }: { id: string }) {
     );
 
   const data = task.data;
+  if (data.reviewOnly)
+    return <Navigate replace to={`/reviews/${data.reviewOnly.project}/${data.reviewOnly.iid}`} />;
+  const published = changes.data?.draft?.published;
+  const reviewUrl =
+    reviewsAvailable && published?.base.provider === "gitlab" && published.link?.url;
   const timing = stageTiming(data, feed.events, now);
   const { mine } = data;
   const requester = data.requester?.displayName ?? "someone else";
@@ -325,6 +331,20 @@ function TaskDetail({ id }: { id: string }) {
         }
         changes={
           <>
+            {reviewUrl && (
+              <Button
+                variant="link"
+                size="sm"
+                onClick={() =>
+                  void client
+                    .openReview(reviewUrl)
+                    .then(({ project, iid }) => navigate(`/reviews/${project}/${iid}`))
+                    .catch((error) => toast.error(errorMessage(error)))
+                }
+              >
+                Review published MR
+              </Button>
+            )}
             {conversation && changed && (
               <button
                 type="button"

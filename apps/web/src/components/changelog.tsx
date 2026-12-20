@@ -200,7 +200,7 @@ function Detail({
   changelog: Changelog;
   onAction: (to: ChangelogTarget) => void;
 }) {
-  const { jiraDemo } = useSession();
+  const { jiraDemo, reviewsAvailable } = useSession();
   const { kind, date, icon: Icon, title, summary, points, Demo, action } = entry;
   const index = CHANGELOG.indexOf(entry);
   const newer = CHANGELOG[index - 1];
@@ -239,11 +239,13 @@ function Detail({
             </li>
           ))}
         </ul>
-        {action && (action.to !== "/jira" || jiraDemo) && (
-          <Button className="justify-self-start" onClick={() => onAction(action.to)}>
-            {action.label} <ArrowRightIcon data-icon="inline-end" />
-          </Button>
-        )}
+        {action &&
+          (action.to !== "/jira" || jiraDemo) &&
+          (action.to !== "/reviews" || reviewsAvailable) && (
+            <Button className="justify-self-start" onClick={() => onAction(action.to)}>
+              {action.label} <ArrowRightIcon data-icon="inline-end" />
+            </Button>
+          )}
       </div>
       <nav aria-label="Updates" className="mt-auto flex justify-between gap-2 border-t p-3">
         <Button

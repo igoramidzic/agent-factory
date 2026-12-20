@@ -26,6 +26,7 @@ import { SignIn } from "@/pages/sign-in";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
 
+const ReviewsPage = lazy(() => import("@/pages/reviews"));
 const JiraPage = lazy(() => import("@/pages/jira"));
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -70,6 +71,7 @@ function Signed({
             seesAllTasks: me.data.seesAllTasks,
             jiraDemo: me.data.jiraDemo,
             gitlabAvailable: me.data.gitlabAvailable,
+            reviewsAvailable: me.data.reviewsAvailable,
             suggestionsAvailable: me.data.suggestionsAvailable,
             ...clients,
             signOut: token
@@ -116,6 +118,14 @@ function Signed({
             />
           )}
           <Route element={<AppShell />}>
+            <Route
+              path="reviews/:project?/:iid?"
+              element={
+                <Suspense fallback={<LoaderIcon className="m-auto animate-spin" />}>
+                  <ReviewsPage />
+                </Suspense>
+              }
+            />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="tasks/practice" element={<PracticePage />} />
             <Route path="tasks/:id" element={<TaskPage />} />
