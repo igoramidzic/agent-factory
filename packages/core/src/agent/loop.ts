@@ -268,6 +268,8 @@ export interface ConversationOptions {
     checkpoint?: ExecutionCheckpoint;
   };
   repository?: RepositoryAccess;
+  /** Catalog key already available through the primary tools. */
+  primaryRepositoryName?: string;
   discovery?: RepositoryDiscovery;
   analyst?: CodebaseAnalyst | "disconnected";
   /** Untrusted display name for the selected repository, never a remote URL. */

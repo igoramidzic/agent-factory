@@ -108,6 +108,7 @@ export const pipelineStateSchema = z.object({
     })
     .optional(),
   intent: chatIntentSchema.optional(),
+  autoSelect: z.literal(true).optional(),
   implementationPlan: implementationPlanSchema.optional(),
   approvedPlanId: z.uuid().optional(),
   publicationRevision: z.uuid().optional(),

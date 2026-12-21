@@ -9,6 +9,7 @@ import {
   parseState,
   managedWorkspaces,
   runConversation,
+  selectRepository,
   type Env,
   gitlabProjectPathSchema,
   type ModelRegistry,
@@ -110,7 +111,7 @@ export async function startConversations(
       }
       // A failed read must leave the turn for bounded lease recovery. Completing it
       // with a stale cursor would requeue the same unread messages indefinitely.
-      const state = parseState(task.state);
+      let state = parseState(task.state);
       const { lastMessageSeq, turn } = state;
       const [history, allUpdates, team, context] = await Promise.all([
         store.loadTranscript(task.id, "author"),
@@ -135,6 +136,45 @@ export async function startConversations(
           if (!(await store.writeConversation(task.id, worker, update))) {
             cancel.abort();
             signal.throwIfAborted();
+          }
+        }
+        if (
+          state.autoSelect &&
+          !task.repoId &&
+          discovery &&
+          repositories &&
+          env.AF_CONVERSATION_EXECUTION &&
+          env.AF_CONVERSATION_EDITS &&
+          (turn === 1 ? updates.length === 0 : updates.length === 1 && !updates[0]?.steer)
+        ) {
+          // Only a current, direct message may choose a target. A failed lookup
+          // keeps the existing read-only discovery and confirmation flow.
+          const target = await selectRepository(
+            models.languageModel(task.options.model ?? env.AF_AUTHOR_MODEL),
+            turn === 1 ? task.prompt : updates[0]!.text,
+            discovery(task.requesterId, signal),
+            signal,
+          ).catch(() => undefined);
+          if (target) {
+            const access = repositories(
+              { ...task, tlaId: target.tlaId, repoId: target.id },
+              signal,
+            );
+            const snapshot = await access.open().catch(() => undefined);
+            signal.throwIfAborted();
+            if (snapshot) {
+              const selected = await store.selectConversationRepository(
+                task.id,
+                worker,
+                through,
+                target,
+                snapshot.revision,
+              );
+              if (selected) {
+                task = { ...task, ...selected };
+                state = parseState(selected.state);
+              }
+            }
           }
         }
         const enabled = !!task.repoId && !!env.AF_CONVERSATION_EXECUTION;
@@ -258,10 +298,12 @@ export async function startConversations(
                   ? repo.slug
                   : repo.tlaKey + "/" + repo.name,
             }),
-          ...(!task.repoId &&
-            discovery && {
+          ...(discovery &&
+            (!task.repoId || (repo && repository)) && {
               discovery: discovery(task.requesterId, signal),
+              primaryRepositoryName: repo ? repo.tlaKey + "/" + repo.name : undefined,
               canSelectTarget:
+                !task.repoId &&
                 !!env.AF_CONVERSATION_EXECUTION &&
                 !!env.AF_CONVERSATION_EDITS &&
                 updates.length <= (turn === 1 ? 0 : 1),

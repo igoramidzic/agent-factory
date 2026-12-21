@@ -24,6 +24,8 @@ The count tracks this visit. The setup chat remains in history, while unsaved ed
 
 ## Work across repositories
 
+You can ask about another repository without changing the environment. For example, “Compare the checkout form with the validation rules in shared-ui.” Chat can search your catalog and connected accounts and read committed files in up to five additional repositories per turn. The selected repositories stay pinned. Extra repositories are read-only and do not appear in the command checkout.
+
 In a new chat, open **Default environment** or the selected environment name. Search by environment or repository, then click a result or use the arrow keys and Enter. Press Escape to keep your current selection. **Manage environments** opens the full list for editing.
 
 1. Before sending, reopen the saved environment and select **Edit targets**. Under **Work in**, pick the primary repository. Under **Also edit**, check additional writable targets. Unchecked repositories provide read-only source context. Editing and execution must be enabled. The service rejects the whole launch if capacity or access checks fail.

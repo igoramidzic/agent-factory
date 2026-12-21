@@ -49,6 +49,8 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
     const path = "script.sh";
     const command = "grep -qx two script.sh && node --test example.test.cjs";
     const models = new ScriptedModel((_, __, request) => {
+      if (request.tools.some((t) => t.name === "select_repository"))
+        return [[{ tool: "select_repository", input: { name: "demo" } }]];
       if (request.tools.some((t) => t.name === "prepare_publication"))
         return [
           [
@@ -149,7 +151,7 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
       f.models,
     );
     onTestFinished(() => worker.close());
-    const work = async () => {
+    const work = async (expectedId = id) => {
       const claim = await vi.waitFor(
         async () => {
           const next = await store.claimWork("worker", 30000, worker.limits);
@@ -158,7 +160,7 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
         },
         { timeout: 10000 },
       );
-      expect(claim.id).toBe(id);
+      expect(claim.id).toBe(expectedId);
       expect((claim.execution ?? claim.publication)?.repo.id).toBe(repo.id);
       const signal = new AbortController().signal;
       if (claim.execution) await worker.run(claim.execution, signal);
@@ -211,6 +213,29 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
     await work();
     expect(remote("show", branch + ":" + path)).toBe("two\n");
     expect(remote("show", "main:" + path)).toBe("one\n");
+    // An explicit single target can run the same private edit and check
+    // without an attachment request, second user turn or publication.
+    const direct = await api.createConversation({
+      requestId: randomUUID(),
+      prompt: "In demo please replace one with two in script.sh and run tests.",
+      turn: { intent: "ask", autoSelect: true },
+    });
+    await work(direct.id);
+    await work(direct.id);
+    await vi.waitFor(
+      async () =>
+        expect(await api.getTask(direct.id)).toMatchObject({
+          repo: "demo",
+          turns: 1,
+          status: "completed",
+          chat: { scopeVersion: 1 },
+        }),
+      { timeout: 10000 },
+    );
+    const changes = await api.taskChanges(direct.id);
+    expect(changes.files[0]?.diff).toContain("+two");
+    expect(changes.draft?.checks).toMatchObject([{ result: { exitCode: 0 } }]);
+    expect(changes.draft?.publication).toBeFalsy();
     expect(warn).not.toHaveBeenCalled();
   },
   120000,

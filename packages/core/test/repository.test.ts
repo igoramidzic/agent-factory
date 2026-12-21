@@ -1105,6 +1105,55 @@ it("allows a normal streamed answer without listing repositories and hides selec
   expect(search).not.toHaveBeenCalled();
 });
 
+it("keeps discovery out of setup, review fixes and publication previews", async () => {
+  const { input } = fixture();
+  const { general } = explorer();
+  for (const scope of [
+    { setupEnvironment: "DEV/app" },
+    { reviewEvidence: "Review" },
+    { publicationRevision: crypto.randomUUID() },
+  ]) {
+    const repo = await open({ ...input, discovery: general.discovery, ...scope });
+    expect(repo.discovery).toBeUndefined();
+  }
+});
+
+it("keeps additional reads separate from a working draft and its edit tools", async () => {
+  const { input } = fixture();
+  const { general, access } = explorer();
+  const model = new ScriptedModel(() => [
+    [{ tool: "search_repositories", input: { query: "team" } }],
+    [{ tool: "other_read_file", input: { repository: "github/team/app0", path: "index.ts" } }],
+    [{ text: "It exports 42.\nAF_SOURCES: github/team/app0//index.ts:1" }],
+  ]);
+  const current = content(revision, crypto.randomUUID(), [
+    { path: "index.ts", mode: "100644", before: null, after: "draft only\n" },
+  ]);
+  const result = await runConversation({
+    ...general,
+    repository: input.repository,
+    intent: "edit",
+    execution: { turn: 1, enabled: true, receipts: [] },
+    drafts: { current, editable: true, recovery: false, diff: async () => [] },
+    model: model.languageModel("chat"),
+  });
+  const names = model.requests[0]!.tools.map((t) => t.name);
+  expect(names).toContain("edit_files");
+  expect(names).toContain("read_diff");
+  expect(names).not.toContain("propose_repository");
+  expect(names.filter((name) => name.startsWith("other_")).sort()).toEqual([
+    "other_list_files",
+    "other_read_file",
+    "other_read_instructions",
+    "other_search_code",
+    "other_search_files",
+  ]);
+  expect(access).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(model.requests.at(-1)!.messages.at(-1))).toContain("const answer = 42");
+  expect(result.citations[0]?.discovery?.slug).toBe("team/app0");
+  expect(result.citations[0]).not.toHaveProperty("draftRevision");
+});
+
 it("holds an exploratory answer until authorization is rechecked after inference", async () => {
   const { general, authorize } = explorer();
   const model = new ScriptedModel(() => [

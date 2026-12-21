@@ -14,6 +14,8 @@ import {
 import type { PgStore } from "@af/db";
 import { githubDirectory, githubProject, openGitHubRepository } from "@af/scm-git";
 import { createGitLabDirectory, openGitLabRepository, projectPath } from "@af/scm-gitlab";
+import type { createGitHubConnect } from "./github";
+import type { GitLabConnect } from "./gitlab";
 import { repositoryRequests, type ConversationRepositories } from "./repositories";
 
 const PAGE_SIZE = 20;
@@ -51,12 +53,16 @@ function safeIdentity(value: string) {
   return !!value && !sensitive.test(value) && !/[\p{Cc}\p{Cf}]|:\/\/[^/]*@|[?#]/u.test(value);
 }
 
-/** Per-turn, read-only exploration. Only the eventual user selection can register a project. */
+/** Browsing is read-only. Only a separately authorized selection may register a project. */
 export function conversationDiscovery(
   store: Pick<PgStore, "listReposForUser">,
   env: Env,
   repositories: ConversationRepositories,
   personalToken?: (userId: string) => Promise<string | null>,
+  connectors?: {
+    github?: Pick<ReturnType<typeof createGitHubConnect>, "add">;
+    gitlab?: Pick<GitLabConnect, "select">;
+  },
 ) {
   const github =
     env.AF_PROFILE === "local" && env.AF_AUTH_PROVIDER === "local" && env.AF_GITHUB_ENABLED;
@@ -151,8 +157,10 @@ export function conversationDiscovery(
           let afterId = 0;
           for (let page = 1; page <= 3; page++) {
             const batch = await directory.listProjects({
-              search: query,
-              scope: "member",
+              // Listing defaults to memberships. A named search also finds
+              // projects readable through inherited or internal visibility.
+              search: needle.split("/").at(-1) || query,
+              scope: needle ? "all" : "member",
               limit: 100,
               afterId,
             });
@@ -293,6 +301,33 @@ export function conversationDiscovery(
         },
       };
     }
-    return { search, access };
+    async function select(entry: DiscoveryRepository) {
+      const { provider, slug, ref } = entry;
+      if (entry.readOnly || (!ref && !offered.has(key(provider, slug)))) return;
+      if (provider === "github") {
+        if (!github) return;
+        const project = await githubDirectory.get(slug);
+        if (project.slug !== slug || !project.canPush || project.archived || !project.defaultBranch)
+          return;
+        if (!ref) await connectors?.github?.add(user, slug);
+      }
+      if (provider === "gitlab" && gitlab) {
+        if (!connectors?.gitlab) return;
+        await connectors.gitlab.select(user, slug);
+      }
+      const matches = (await catalog()).filter(
+        (r) => r.scmProvider === provider && r.slug === slug,
+      );
+      const [repo] = matches;
+      if (
+        matches.length !== 1 ||
+        !repo ||
+        repo.readOnly ||
+        (ref && (repo.name !== ref.repo || repo.tlaKey !== ref.tla))
+      )
+        return;
+      return repo;
+    }
+    return { search, access, select };
   };
 }

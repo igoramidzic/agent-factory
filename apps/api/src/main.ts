@@ -187,7 +187,11 @@ const reviews =
     : undefined;
 const models = createModelRegistry(env);
 const repositories = conversationRepositories(store, env, conversationToken);
-const discovery = conversationDiscovery(store, env, repositories, conversationToken);
+const github = env.AF_GITHUB_ENABLED ? createGitHubConnect(store) : undefined;
+const discovery = conversationDiscovery(store, env, repositories, conversationToken, {
+  github,
+  gitlab,
+});
 const app = await buildApp({
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
   executionEnabled: env.AF_CONVERSATION_EXECUTION,
@@ -241,7 +245,7 @@ const app = await buildApp({
     },
   }),
   gitlabEnabled: env.AF_GITLAB_ENABLED,
-  ...(env.AF_GITHUB_ENABLED && { github: createGitHubConnect(store) }),
+  ...(github && { github }),
   ...(gitlab && { gitlab }),
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),

@@ -1,4 +1,3 @@
-import { namedRepository } from "./named-repository";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -92,11 +91,6 @@ export function TaskComposer() {
         queryClient.setQueryData(["catalog"], current);
         throw new Error("That model is no longer available. Check the model and try again.");
       }
-      if (!repositories.length && !draft.environment) {
-        const choice = await namedRepository(client, prompt, current).catch(() => undefined);
-        if (choice?.ref) refs.push(choice.ref);
-        else if (choice) refs.push(...(await resolveRepositories(client, [choice])).refs);
-      }
       const [primary, ...contextRepos] = refs;
       const editRepos = contextRepos.filter((_, index) =>
         targets.includes(choiceName(repositories[index + 1]!)),
@@ -117,6 +111,7 @@ export function TaskComposer() {
         ...(draft.environment && { environment: draft.environment }),
         turn: {
           intent: primary && current.executionAvailable ? ("edit" as const) : ("ask" as const),
+          ...(!primary && current.autoSelectAvailable && { autoSelect: true as const }),
         },
       };
       const key = JSON.stringify(chat);

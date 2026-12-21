@@ -600,6 +600,63 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return accessible;
   }
 
+  /** Bind the current turn without replaying the user message or releasing its lease. */
+  async selectConversationRepository(
+    taskId: string,
+    worker: string,
+    through: number,
+    primary: Repo,
+    revision: RepositoryRevision,
+  ) {
+    return this.tx(async (db) => {
+      const { rows } = await db.query<TaskRow>(
+        `SELECT * FROM tasks WHERE id=$1 AND ${INFERENCE} AND status='running'
+         AND locked_by=$2 AND lease_expires_at > clock_timestamp() FOR UPDATE`,
+        [taskId, worker],
+      );
+      const task = rows[0];
+      if (
+        !task ||
+        task.cancel_requested ||
+        task.repo_id ||
+        task.options.reviewOnly ||
+        task.options.setupEnvironment ||
+        task.execution_id
+      )
+        return;
+      const state = parseState(task.state);
+      if (
+        !state.autoSelect ||
+        state.intent !== "ask" ||
+        state.attachment ||
+        state.baseSha ||
+        primary.scmProvider !== revision.provider
+      )
+        return;
+      const pending = await db.query(
+        "SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1",
+        [taskId, through],
+      );
+      if (pending.rowCount) return;
+      const [repo] = await this.checkSources(db, task.requester_id, [primary]);
+      if (!repo || repo.readOnly) return;
+      delete state.autoSelect;
+      state.intent = "edit";
+      state.baseBranch = revision.ref;
+      state.baseSha = revision.sha;
+      state.pinnedConversation = true;
+      state.pinnedSlug = repo.slug;
+      state.pinnedProvider = revision.provider;
+      const options = { ...task.options, scopeVersion: (task.options.scopeVersion ?? 0) + 1 };
+      const updated = await db.query<TaskRow>(
+        "UPDATE tasks SET tla_id=$2,repo_id=$3,state=$4,options=$5,updated_at=now() WHERE id=$1 RETURNING *",
+        [taskId, repo.tlaId, repo.id, toJson(state), toJson(options)],
+      );
+      await this.insertEvent(db, taskId, "task.status", { status: "running" });
+      return mapTask(updated.rows[0]!);
+    });
+  }
+
   async setChatRepositories(
     user: string,
     id: string,
@@ -678,6 +735,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
               input.prompt,
               ...(options.workflow ? [{ workflow: options.workflow }] : []),
               ...(input.state?.intent ? [input.state.intent, input.state.attachment] : []),
+              ...(input.state?.autoSelect ? [{ autoSelect: true }] : []),
               options.baseBranch,
               options.pullRequest,
               options.maxReviewRounds,
@@ -1306,6 +1364,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           state.reviewFix = { ...fix, turn: state.turn + 1 };
         }
         state.intent = turn?.intent ?? "ask";
+        state.autoSelect = turn?.autoSelect;
         state.approvedPlanId = turn?.approvedPlanId;
         state.publicationRevision = turn?.publicationRevision;
         state.attachment = turn?.attachment;
@@ -2251,7 +2310,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           taskId,
           success ? "completed" : "failed",
           error,
-          toJson({ ...state, lastMessageSeq: update.through }),
+          toJson({ ...state, autoSelect: undefined, lastMessageSeq: update.through }),
         ],
       );
       if (success)

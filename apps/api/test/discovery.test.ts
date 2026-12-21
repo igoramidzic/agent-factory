@@ -34,7 +34,11 @@ const githubSnapshot = {
   blob: async () => Buffer.from("data"),
 };
 
-function setup(env: Env, entries: Repo[] = []) {
+function setup(
+  env: Env,
+  entries: Repo[] = [],
+  connectors?: Parameters<typeof conversationDiscovery>[4],
+) {
   const listReposForUser = vi.fn(async (id: string) => (id === "owner" ? entries : []));
   const getAccessibleRepo = vi.fn(
     async (id: string, repo: string) =>
@@ -44,7 +48,7 @@ function setup(env: Env, entries: Repo[] = []) {
     user === "owner" ? "personal-token" : null,
   );
   const repositories = conversationRepositories({ getAccessibleRepo }, env, token);
-  const create = conversationDiscovery({ listReposForUser }, env, repositories, token);
+  const create = conversationDiscovery({ listReposForUser }, env, repositories, token, connectors);
   return { create, turn: create("owner", signal), token, getAccessibleRepo };
 }
 
@@ -162,7 +166,7 @@ it("never discovers with a shared GitLab token or cloud GitHub CLI and does not 
   expect(token).not.toHaveBeenCalled();
 });
 
-it("uses personal GitLab membership only, pages by project ID, and stops on credential revocation", async () => {
+it("lists GitLab memberships by default, pages by project ID, and stops on credential revocation", async () => {
   const { turn, token, create } = setup(cloud, [
     { ...saved, scmProvider: "git", slug: "https://gitlab.com/org/ledger.git" },
   ]);
@@ -238,4 +242,75 @@ it("bounds pages and output, removes sensitive descriptions and reports provider
   await expect(turn.search("token: abcdefghijk", 0)).rejects.toMatchObject({ code: "blocked" });
   await expect(turn.search("", 220)).rejects.toMatchObject({ code: "limit" });
   await expect(turn.search("", 0)).rejects.toMatchObject({ code: "limit" });
+});
+
+it("rechecks GitHub access before registering a discovered target and respects saved restrictions", async () => {
+  vi.spyOn(github.githubDirectory, "status").mockResolvedValue({
+    login: "owner",
+    projects: [project],
+  });
+  const get = vi
+    .spyOn(github.githubDirectory, "get")
+    .mockResolvedValueOnce({ ...project, canPush: false })
+    .mockResolvedValue(project);
+  const entries: Repo[] = [];
+  const repo = { ...saved, name: project.slug, slug: project.slug, readOnly: false };
+  const add = vi.fn(async () => {
+    entries.push(repo);
+    return { tla: repo.tlaKey, repo: repo.name };
+  });
+  const { turn } = setup(local, entries, { github: { add } });
+  const candidate = { provider: "github" as const, slug: project.slug };
+  expect(await turn.select!(candidate)).toBeUndefined();
+  expect(get).not.toHaveBeenCalled();
+  const entry = (await turn.search("web", 0)).repositories[0]!;
+  expect(await turn.select!(entry)).toBeUndefined();
+  expect(add).not.toHaveBeenCalled();
+  expect(await turn.select!(entry)).toEqual(repo);
+  expect(add).toHaveBeenCalledWith("owner", project.slug);
+  const savedEntry = (await turn.search("web", 0)).repositories[0]!;
+  repo.readOnly = true;
+  expect(await turn.select!(savedEntry)).toBeUndefined();
+});
+
+it("checks a saved GitLab target with the owner's connector and fails closed when unavailable", async () => {
+  const repo = { ...saved, scmProvider: "gitlab" as const, readOnly: false };
+  const select = vi.fn(async () => repo);
+  const entry = {
+    provider: "gitlab" as const,
+    slug: repo.slug,
+    ref: { tla: repo.tlaKey, repo: repo.name },
+  };
+  expect(await setup(cloud, [repo]).turn.select!(entry)).toBeUndefined();
+  const { turn } = setup(cloud, [repo], { gitlab: { select } });
+  expect(await turn.select!(entry)).toEqual(repo);
+  expect(select).toHaveBeenCalledWith("owner", repo.slug);
+});
+
+it("reads multiple named GitLab projects visible outside memberships with the personal token", async () => {
+  const { turn } = setup(cloud);
+  const get = vi.fn<typeof fetch>(async (target) => {
+    if (typeof target !== "string") throw new Error("Expected a URL");
+    const url = new URL(target);
+    if (url.pathname.endsWith("/projects")) {
+      const name = url.searchParams.get("search");
+      if (url.searchParams.has("membership") || url.searchParams.has("min_access_level"))
+        return Response.json([]);
+      return Response.json([
+        { id: 1, default_branch: "main", path_with_namespace: "services/" + name },
+      ]);
+    }
+    if (url.pathname.endsWith("/branches/main")) return Response.json({ commit: { id: sha } });
+    return Response.json({ default_branch: "main" });
+  });
+  vi.stubGlobal("fetch", get);
+  for (const name of ["services/ledger", "services/billing"]) {
+    const { repositories } = await turn.search(name, 0);
+    expect(repositories).toEqual([{ provider: "gitlab", slug: name, readOnly: true }]);
+    const [entry] = repositories;
+    expect((await turn.access(entry!).open()).revision.sha).toBe(sha);
+    expect(await turn.select!(entry!)).toBeUndefined();
+  }
+  for (const [, init] of get.mock.calls)
+    expect(init).toMatchObject({ headers: { Authorization: "Bearer personal-token" } });
 });

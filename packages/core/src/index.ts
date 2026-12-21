@@ -30,6 +30,7 @@ export * from "./catalog/resolver";
 export * from "./pipeline/pr-body";
 export * from "./pipeline/conventional";
 export * from "./pipeline/title";
+export * from "./agent/select-repository";
 export * from "./pipeline/orchestrator";
 export * from "./ports/repository";
 export * from "./ports/workspace";

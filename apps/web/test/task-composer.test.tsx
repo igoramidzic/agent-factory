@@ -36,6 +36,7 @@ function setup(
       ...(taskModels && { taskModels }),
       workspaceEnvironments,
       chatWorkspace: true,
+      autoSelectAvailable: true as const,
       chatModes: true,
       conversationsAvailable: true,
       executionAvailable: true,
@@ -229,12 +230,15 @@ it("returns to the recommended default from the model list", async () => {
   expect(readDraft(draft).pinned).toBeFalsy();
 });
 
-it("starts work immediately when a request names one writable repository", async () => {
+it.each([
+  "Add a unit test to ledger, where ever you think is best.",
+  "Add a unit test to a file you think deserves it iin ledger",
+])("delegates repository selection to the service for %s", async (text) => {
   const { user, input, client } = setup();
   await screen.findByRole("button", { name: "Send message" });
-  await user.type(input, "Add a unit test to ledger, where ever you think is best.{Enter}");
+  await user.type(input, text + "{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
-    expect.objectContaining({ tla: "FIN", repo: "ledger", turn: { intent: "edit" } }),
+    expect.objectContaining({ prompt: text, turn: { intent: "ask", autoSelect: true } }),
   );
 });

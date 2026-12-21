@@ -329,6 +329,12 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
+  const autoSelectAvailable = !!(
+    options.discovery &&
+    options.privateRepositories &&
+    options.executionEnabled &&
+    options.editingEnabled
+  );
   const imageModels = await chatImageModels(options.taskModels?.available ?? []);
   function checkTurn(turn: ChatTurn | undefined, model: string | undefined, repo: Repo | null) {
     if (!turn) return;
@@ -484,6 +490,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(state && {
         chat: {
           intent: state.intent,
+          ...(autoSelectAvailable && !task.repoId && { autoSelectAvailable: true as const }),
           models: options.taskModels,
           ref: state.baseBranch ?? task.options.baseBranch,
           planId: state.implementationPlan?.id,
@@ -556,6 +563,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       conversationsAvailable: true,
       chatModes: true,
       chatWorkspace: true,
+      ...(autoSelectAvailable && { autoSelectAvailable: true as const }),
       workspaceRoutes: [managedWorkspaceRoute],
       ...(options.privateRepositories && { workspaceEnvironments: true }),
       chatGitLabDiscovery: !!taskGitLab,

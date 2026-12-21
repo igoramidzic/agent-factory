@@ -24,9 +24,11 @@ export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
 export const chatTurnSchema = z
   .strictObject({
     intent: chatIntentSchema,
+    autoSelect: z.literal(true).optional(),
     approvedPlanId: z.uuid().optional(),
     attachment: chatAttachmentSchema.optional(),
   })
+  .refine((t) => !t.autoSelect || (t.intent === "ask" && !t.attachment))
   .refine((t) => !t.approvedPlanId || (t.intent === "edit" && !t.attachment));
 export type ChatTurn = z.infer<typeof chatTurnSchema>;
 

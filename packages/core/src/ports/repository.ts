@@ -1,3 +1,4 @@
+import type { Repo } from "../domain";
 import type { ConversationTiming, DiscoveryRepository, RepositoryRevision } from "../api-contract";
 
 /** No checkout, transport credentials, write methods or model-selected remote. */
@@ -40,6 +41,8 @@ export interface RepositoryDiscovery {
     more: boolean;
     warning?: string;
   }>;
+  /** Resolve an authorized target for a user who opted into private work. */
+  select?(entry: DiscoveryRepository): Promise<Repo | undefined>;
   access(repo: DiscoveryRepository, sha?: string): RepositoryAccess;
 }
 export type DiscoverRepositories = (user: string, signal: AbortSignal) => RepositoryDiscovery;

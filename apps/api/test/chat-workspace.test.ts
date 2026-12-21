@@ -41,6 +41,8 @@ it.skipIf(!hasTestDatabase)(
       gitlabEnabled: false,
     });
     const models = new ScriptedModel((_, __, request) => {
+      if (request.tools.some((t) => t.name === "select_repository"))
+        return [[{ tool: "select_repository", input: { name: "app" } }]];
       if (request.tools.some((t) => t.name === "context_1_read_file"))
         return [
           [
@@ -198,6 +200,35 @@ it.skipIf(!hasTestDatabase)(
       // Opt in to directory tools after first exercising a legacy worker.
       await stop();
       stop = await startConversations(store, models, env, warn, repositories, undefined, discovery);
+      const automatic = { ...ask, autoSelect: true } as const;
+      const prompt = "Please put a test wherever it belongs iin app";
+      const routed = await owner.createConversation({
+        requestId: newId(),
+        prompt,
+        turn: automatic,
+      });
+      await wait(routed.id);
+      expect(await owner.getTask(routed.id)).toMatchObject({
+        repo: "app",
+        turns: 1,
+        chat: { intent: "edit", scopeVersion: 1, edit: true },
+      });
+      expect(await store.getTask(routed.id)).toMatchObject({ state: { baseSha: primary.head } });
+      expect(models.requests.at(-1)?.tools.some((t) => t.name === "edit_files")).toBe(true);
+      const followup = await owner.createConversation({ requestId: newId(), prompt, turn: ask });
+      await wait(followup.id);
+      expect((await owner.getTask(followup.id)).repo).toBeNull();
+      await owner.sendMessage(followup.id, {
+        requestId: newId(),
+        text: "Ajoute un test dans app",
+        turn: automatic,
+      });
+      await wait(followup.id);
+      expect(await owner.getTask(followup.id)).toMatchObject({ repo: "app", turns: 2 });
+      const selectionRequest = models.requests
+        .filter((r) => r.tools.some((t) => t.name === "select_repository"))
+        .at(-1);
+      expect(JSON.stringify(selectionRequest?.messages)).not.toContain(prompt);
       const general = await owner.createConversation({
         requestId: newId(),
         prompt: "What does lib export?",

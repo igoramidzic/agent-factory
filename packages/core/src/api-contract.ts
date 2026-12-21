@@ -807,6 +807,7 @@ export const taskDetailSchema = taskSchema.extend({
       /** Present when this chat accepts model changes on follow-up turns. */
       models: taskModelsSchema.optional(),
       intent: chatIntentSchema.optional(),
+      autoSelectAvailable: z.literal(true).optional(),
       planId: z.uuid().optional(),
       repositories: z
         .array(chatRepositorySchema.extend({ slug: z.string(), sha: commitShaSchema.optional() }))
@@ -1133,6 +1134,7 @@ export const catalogResponseSchema = z.object({
   conversationsAvailable: z.boolean().optional(),
   chatModes: z.boolean().optional(),
   chatWorkspace: z.boolean().optional(),
+  autoSelectAvailable: z.literal(true).optional(),
   workspaceEnvironments: z.boolean().optional(),
   workspaceRoutes: z.array(workspaceRouteSchema).optional(),
   chatGitLabDiscovery: z.boolean().optional(),

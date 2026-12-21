@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
+import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
 
 const service = { tla: "DEV", repo: "service" };
@@ -24,7 +25,7 @@ afterEach(async () => {
   for (const fn of close.splice(0).reverse()) await fn();
 });
 
-async function setup(executionEnabled = true, maxActiveTasks?: number) {
+async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: string) {
   const db = await createTestDatabase();
   close.push(() => db.cleanup());
   const { store, pool } = db;
@@ -50,9 +51,12 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
           description: "",
           submission: "members",
           members: ["owner@example.com"],
-          repos: [backend, frontend].map((fixture, i) => ({
-            name: i ? web.repo : service.repo,
-            slug: fixture.path,
+          repos: [
+            { name: service.repo, slug: backend.path },
+            { name: web.repo, slug: frontend.path },
+            ...(extra ? [{ name: "shared", slug: extra }] : []),
+          ].map((repo, i) => ({
+            ...repo,
             aliases: [],
             description: "",
             readOnly: !i,
@@ -70,6 +74,7 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
     AF_GITHUB_ENABLED: "false",
   });
   const repositories = conversationRepositories(store, env);
+  const discovery = conversationDiscovery(store, env, repositories);
   const titleModel = vi.fn(async () => {
     throw new Error("Title model unavailable");
   });
@@ -80,6 +85,7 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
     maxActiveTasks,
     executionEnabled,
     editingEnabled: executionEnabled,
+    discovery,
     privateRepositories: repositories,
     gitlabEnabled: false,
     storeDraft: store.taskDraft.bind(store),
@@ -104,6 +110,7 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
     admin: await client("admin"),
     env,
     repositories,
+    discovery,
   };
 }
 
@@ -584,6 +591,67 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     expect((await owner.getTask(links[1]!.taskId)).environmentThreads).toEqual(links.slice(1));
     await expect(owner.createConversation(launch)).rejects.toMatchObject({ status: 409 });
     expect((await owner.listTasks()).tasks).toHaveLength(1);
+  });
+
+  it("reads a third repository without changing the saved environment or its two pins", async () => {
+    const shared = await createGitFixture({ "app.ts": "export const port = 9000;\n" });
+    close.push(() => shared.cleanup());
+    const { owner, admin, store, pool, env, repositories, discovery } = await setup(
+      true,
+      undefined,
+      shared.path,
+    );
+    const saved = await owner.saveEnvironment(template);
+    const chat = await owner.createConversation({
+      requestId: randomUUID(),
+      prompt: "Compare the ports with shared",
+      turn: { intent: "ask" },
+      environment: { id: saved.id, version: saved.version },
+      ...web,
+      contextRepos: [service],
+    });
+    const models = new ScriptedModel(() => [
+      [{ tool: "search_repositories", input: { query: "", offset: 0 } }],
+      [
+        { tool: "read_file", input: { path: "app.ts" } },
+        { tool: "context_1_read_file", input: { path: "server.ts" } },
+        { tool: "other_read_file", input: { repository: "DEV/shared", path: "app.ts" } },
+      ],
+      [
+        {
+          text: "They differ.\nAF_SOURCES: app.ts:1 DEV/service//server.ts:1 DEV/shared//app.ts:1",
+        },
+      ],
+    ]);
+    close.push(
+      await startConversations(store, models, env, vi.fn(), repositories, undefined, discovery),
+    );
+    await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("completed"), {
+      timeout: 5000,
+    });
+    const names = models.requests[0]!.tools.map((t) => t.name);
+    expect(names).toContain("search_repositories");
+    expect(names).not.toContain("propose_repository");
+    const page = JSON.stringify(models.requests[1]!.messages.at(-1));
+    expect(page).toContain("DEV/shared");
+    expect(page).not.toContain("DEV/service");
+    expect(page).not.toContain("DEV/web");
+    const result = (await listAllEvents(owner, chat.id)).findLast(
+      (e) => e.type === "task.completed",
+    )!;
+    expect(result.payload.citations).toMatchObject([
+      { sha: chat.chat!.repositories![0]!.sha },
+      { sha: chat.chat!.repositories![1]!.sha, repository: "DEV/service" },
+      { sha: shared.head, repository: "DEV/shared", discovery: { provider: "git" } },
+    ]);
+    expect(await owner.taskSource(chat.id, result.seq, 2)).toEqual({
+      lines: ["export const port = 9000;"],
+    });
+    await expect(admin.taskSource(chat.id, result.seq, 2)).rejects.toMatchObject({ status: 404 });
+    expect((await owner.getTask(chat.id)).chat?.repositories).toEqual(chat.chat?.repositories);
+    expect(await owner.environments()).toEqual([saved]);
+    await pool.query("UPDATE repos SET active=false WHERE name='shared'");
+    await expect(owner.taskSource(chat.id, result.seq, 2)).rejects.toMatchObject({ status: 404 });
   });
 
   it("pins both repos, uses the chosen target and supplies the original snapshot through publication", async () => {

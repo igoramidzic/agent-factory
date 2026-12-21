@@ -43,6 +43,7 @@ function existing(
   const repos = refs.map((ref) => ({ ...ref, slug: "team/" + ref.repo }));
   const chat = {
     intent: "ask" as const,
+    autoSelectAvailable: true as const,
     execute: count > 0,
     edit: count > 0,
     images: false,
@@ -138,7 +139,7 @@ it.each([0, 1, 2])(
       expect(sendMessage).toHaveBeenCalledWith(id, {
         text: "What changed?",
         requestId: expect.any(String) as string,
-        turn: { intent: count ? "edit" : "ask" },
+        turn: count ? { intent: "edit" } : { intent: "ask", autoSelect: true },
         ...(count ? { scopeVersion: count } : {}),
       }),
     );
@@ -361,134 +362,3 @@ it("opens buffered cross-repository citations before and after choosing a workin
   expect(taskSource).toHaveBeenCalledWith(id, 2, 1);
   expect(screen.getAllByText("I found the API.")).toHaveLength(1);
 });
-
-it("attaches a uniquely named GitHub repository before sending a follow-up once", async () => {
-  const slug = "team/kualia-oss";
-  const ref = { tla: "github", repo: slug };
-  const addGitHubRepo = vi.fn(async () => ref);
-  const { user, id, setChatRepositories, sendMessage } = existing(0, false, undefined, {
-    catalog: async () => ({ ...catalog, githubAvailable: true }),
-    githubStatus: async () => ({
-      login: "dev",
-      projects: [{ slug, defaultBranch: "main", archived: false, canPush: true, description: "" }],
-    }),
-    addGitHubRepo,
-  });
-  const text = "Add a unit test to kualia-oss, where ever you think is best.";
-  await user.type(
-    await screen.findByRole("textbox", { name: "Message the agents" }),
-    text + "{Enter}",
-  );
-  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-  expect(addGitHubRepo).toHaveBeenCalledWith(slug);
-  expect(setChatRepositories).toHaveBeenCalledWith(id, { version: 0, repositories: [ref] });
-  expect(sendMessage).toHaveBeenCalledWith(
-    id,
-    expect.objectContaining({ text, scopeVersion: 1, turn: { intent: "edit" } }),
-  );
-});
-
-it.each(["Add tests to api and ui", "What is in api?", "Add tests to api-v2"])(
-  "leaves discovery open for %s",
-  async (text) => {
-    const { user, setChatRepositories, sendMessage } = existing();
-    await user.type(
-      await screen.findByRole("textbox", { name: "Message the agents" }),
-      text + "{Enter}",
-    );
-    await waitFor(() =>
-      expect(sendMessage).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ text, turn: { intent: "ask" } }),
-      ),
-    );
-    expect(setChatRepositories).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["duplicate", "read-only", "unavailable", "saved read-only"])(
-  "keeps confirmation for a %s GitHub match",
-  async (reason) => {
-    const project = {
-      slug: "team/api",
-      defaultBranch: "main",
-      archived: false,
-      canPush: true,
-      description: "",
-    };
-    const addGitHubRepo = vi.fn(async () => refs[0]!);
-    const { user, setChatRepositories, sendMessage } = existing(0, false, undefined, {
-      catalog: async () => ({
-        ...catalog,
-        tlas:
-          reason === "saved read-only"
-            ? catalog.tlas.map((tla) => ({
-                ...tla,
-                repos: tla.repos.map((repo) => ({ ...repo, scmProvider: "github" })),
-              }))
-            : [],
-        githubAvailable: true,
-      }),
-      githubStatus: async () => {
-        if (reason === "unavailable") throw Error("offline");
-        return {
-          login: "dev",
-          projects:
-            reason === "duplicate"
-              ? [project, { ...project, slug: "other/api" }]
-              : [{ ...project, canPush: false }],
-        };
-      },
-      addGitHubRepo,
-    });
-    await user.type(
-      await screen.findByRole("textbox", { name: "Message the agents" }),
-      "Add tests to api{Enter}",
-    );
-    await waitFor(() =>
-      expect(sendMessage).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ turn: { intent: "ask" } }),
-      ),
-    );
-    expect(addGitHubRepo).not.toHaveBeenCalled();
-    expect(setChatRepositories).not.toHaveBeenCalled();
-  },
-);
-
-it.each([1, 50])(
-  "uses a unique GitLab match only on a complete page (%i results)",
-  async (count) => {
-    const gitlabStatus = vi.fn<AgentFactoryClient["gitlabStatus"]>(async () => ({
-      url: "https://gitlab.example",
-      hasToken: true,
-      account: null,
-      token: null,
-      problem: null,
-      warnings: [],
-      repos: [],
-      catalogPath: null,
-      projects: Array.from({ length: count }, (_, i) => ({
-        slug: i ? "team/api-" + i : "team/api",
-        description: "",
-        defaultBranch: "main",
-        role: "developer",
-        canPush: true,
-        archived: false,
-        state: "catalog" as const,
-        url: "https://gitlab.example/team/api",
-      })),
-    }));
-    const { user, setChatRepositories, sendMessage } = existing(0, false, undefined, {
-      catalog: async () => ({ ...catalog, chatGitLabDiscovery: true }),
-      gitlabStatus,
-    });
-    await user.type(
-      await screen.findByRole("textbox", { name: "Message the agents" }),
-      "Fix the bug in API.{Enter}",
-    );
-    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
-    expect(gitlabStatus).toHaveBeenCalledWith({ search: "api" });
-    expect(setChatRepositories).toHaveBeenCalledTimes(count === 1 ? 1 : 0);
-  },
-);

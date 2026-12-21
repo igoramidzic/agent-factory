@@ -158,39 +158,38 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     repositories.push(repository);
   }
   const discovery =
-    !input.repository && input.discovery
-      ? discoveryTools(
-          input.discovery,
-          !!input.canSelectTarget,
-          primary.activity,
-          async (name, entry, access) => {
-            const source = await sourceTools(
-              {
-                ...input,
-                repository: access,
-                onRevision: undefined,
-                previous: undefined,
-                drafts: undefined,
-                attachment: undefined,
-              },
-              firstRead,
-              budget,
-              evidence,
-              { name, prefix: "", discovery: entry },
-            );
-            if (source.revision) {
-              sources.push(source);
-              repositories.push(access);
-            }
-            return source;
-          },
-        )
+    input.discovery &&
+    !input.setupEnvironment &&
+    input.reviewEvidence === undefined &&
+    !input.publicationRevision &&
+    (!input.repository || primary.revision)
+      ? discoveryTools(input.discovery, input, primary.activity, async (name, entry, access) => {
+          const source = await sourceTools(
+            {
+              ...input,
+              repository: access,
+              onRevision: undefined,
+              previous: undefined,
+              drafts: undefined,
+              attachment: undefined,
+            },
+            firstRead,
+            budget,
+            evidence,
+            { name, prefix: "", discovery: entry },
+          );
+          if (source.revision) {
+            sources.push(source);
+            repositories.push(access);
+          }
+          return source;
+        })
       : undefined;
   return {
     ...primary,
     discovery,
     repositories,
-    tools: discovery?.tools ?? sources.flatMap((s) => s.tools),
+    tools: [...sources.flatMap((s) => s.tools), ...(discovery?.tools ?? [])],
     context: labels.length
       ? primary.context + "\nRead-only repositories\n" + labels.join("\n")
       : primary.context,
@@ -202,7 +201,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       for (const source of sources) source.checkReporting?.();
     },
     async checkAccess() {
-      if (!contexts.length && !input.setupEnvironment && !discovery) return;
+      if (!contexts.length && !input.setupEnvironment && !discovery?.used) return;
       input.signal.throwIfAborted();
       try {
         await Promise.all(repositories.map((r) => r.authorize()));
@@ -795,10 +794,13 @@ type OpenSource = Awaited<ReturnType<typeof sourceTools>>;
  * action can turn a suggestion into a pinned working repository. */
 function discoveryTools(
   directoryPort: RepositoryDiscovery,
-  canSelectTarget: boolean,
+  input: ConversationOptions,
   activity: OpenSource["activity"],
   open: (name: string, entry: DiscoveryRepository, access: RepositoryAccess) => Promise<OpenSource>,
 ) {
+  // Never reopen a pinned repository at its default branch or bypass its draft.
+  const pinned = new Set(input.contextRepositories?.map((source) => source.name));
+  if (input.primaryRepositoryName) pinned.add(input.primaryRepositoryName);
   const known = new Map<string, DiscoveryRepository>();
   const opened = new Map<string, Promise<OpenSource>>();
   const repository = z
@@ -830,6 +832,7 @@ function discoveryTools(
             const { ref, provider, slug, readOnly, description } = entry;
             const name = ref ? ref.tla + "/" + ref.repo : provider + "/" + slug;
             if (
+              pinned.has(name) ||
               name.length > 520 ||
               /[\p{Cc}\p{Cf}\x60:]/u.test(name) ||
               name.includes("//") ||
@@ -882,7 +885,7 @@ function discoveryTools(
     ["read_instructions", directory, "Read applicable AGENTS.md files."],
   ] as const) {
     tools.push({
-      name,
+      name: input.repository ? "other_" + name : name,
       description,
       schema: schema.extend({ repository }),
       describe: () => description,
@@ -899,7 +902,7 @@ function discoveryTools(
       },
     });
   }
-  if (canSelectTarget)
+  if (!input.repository && input.canSelectTarget)
     tools.push({
       name: "propose_repository",
       description:
