@@ -95,7 +95,7 @@ import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
-import { markSeen } from "@/lib/seen-results";
+import { markSeenInFront } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
@@ -277,7 +277,8 @@ function TaskDetail({ id }: { id: string }) {
   // Opening a finished task is looking at its result: it is no longer news on the list.
   const finishedAt = task.data?.mine && !live ? task.data.finishedAt : null;
   useEffect(() => {
-    if (finishedAt) markSeen(user.id, [{ id, finishedAt }]);
+    if (!finishedAt) return;
+    return markSeenInFront(user.id, { id, finishedAt });
   }, [user.id, id, finishedAt]);
   const saved = feed.activity.changes;
   const [panel, setPanel] = useChangesPanel(id);

@@ -83,8 +83,7 @@ it("lists recent chats newest first with what each needs, and marks the open one
   expect(screen.getByRole("menu")).toBeTruthy();
   await user.keyboard("{Escape}");
   list.getByRole("link", { name: "Pick a format, Needs your answer" });
-  // One chat needs the person: the list and the way to a new chat both say so.
-  expect(within(await chats()).getByRole("heading").textContent).toMatch(/Other chats.*1/);
+  // One chat needs the person, which the way to a new chat says too.
   const main = within(screen.getByRole("navigation", { name: "Main" }));
   const home = main.getByRole("link", { name: /^New chat/ });
   expect(home.getAttribute("aria-label")).toContain("1 needs you");
@@ -99,6 +98,40 @@ it("lists recent chats newest first with what each needs, and marks the open one
   expect(home.getAttribute("aria-current")).toBeNull();
   await user.click(home);
   await screen.findByRole("heading", { name: "New chat page" });
+});
+
+it("shows the most pressing dot on a header only while its chats are folded away", async () => {
+  const user = userEvent.setup();
+  const environment = {
+    id: "launch",
+    version: 1,
+    name: "Launch",
+    profile: "auto" as const,
+    repositories: [{ tla: "APP", repo: "menu" }],
+  };
+  workspace([
+    chat("Busy", { environment, status: "running", finishedAt: null }),
+    chat("Unread", { environment, finishedAt: "2099-01-01T00:00:00.000Z" }),
+    chat("Working elsewhere", { status: "running", finishedAt: null }),
+    chat("Question", { status: "awaiting_input", finishedAt: null }),
+  ]);
+  const list = within(await chats());
+  const folder = await list.findByRole("button", { name: "Launch" });
+  const dot = (header: HTMLElement) => header.querySelector("[data-slot=chat-dot]")?.className;
+  expect(dot(folder)).toBeUndefined();
+  await user.click(folder);
+  expect(list.getByRole("button", { name: "Launch, New result" })).toBe(folder);
+  expect(dot(folder)).toContain("bg-blue-500");
+
+  const section = list.getByRole("button", { name: "By environment" });
+  await user.click(section);
+  expect(dot(section)).toContain("bg-blue-500");
+
+  const other = list.getByRole("button", { name: "Other chats" });
+  await user.click(other);
+  expect(dot(other)).toContain("bg-yellow-500");
+  await user.click(other);
+  expect(dot(other)).toBeUndefined();
 });
 
 it("marks each chat with a dot: fading for work, then unread, question or failure", async () => {

@@ -83,6 +83,26 @@ export function markSeen(userId: string, tasks: readonly Finished[]): SeenResult
   );
 }
 
+/**
+ * Marks a result as looked at once its page is in front of the person. A chat left open in
+ * another tab or window would otherwise clear the mark everywhere, since tabs share it.
+ */
+export function markSeenInFront(userId: string, task: Finished): () => void {
+  const stop = () => {
+    window.removeEventListener("focus", look);
+    document.removeEventListener("visibilitychange", look);
+  };
+  const look = () => {
+    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+    stop();
+    markSeen(userId, [task]);
+  };
+  window.addEventListener("focus", look);
+  document.addEventListener("visibilitychange", look);
+  look();
+  return stop;
+}
+
 /** Makes a finished task news again until it is next opened, however old it is. */
 export function markUnread(userId: string, id: string): SeenResults {
   return remember(userId, [[id, UNREAD]]);

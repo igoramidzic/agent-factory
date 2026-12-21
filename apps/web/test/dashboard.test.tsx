@@ -62,7 +62,6 @@ it("opens new chat with the setup card already in place on a cold load", async (
 
 it.each([
   ["awaiting_input", "warning"],
-  ["completed", "success"],
   ["failed", "error"],
 ] as const)(
   "only toasts about other tasks when the open task becomes %s",
@@ -94,6 +93,25 @@ it.each([
     if (status === "awaiting_input") expect(document.title).toContain("(2)");
   },
 );
+
+it("does not toast about a task that is done", async () => {
+  const show = vi.spyOn(toast, "success");
+  const task = taskDetail({ status: "running", title: "Quiet task", finishedAt: null });
+  const update = deferred<void>();
+  dashboard({
+    listTasks: async () => ({ tasks: [task] }),
+    async *streamTaskUpdates() {
+      yield { kind: "sync" };
+      await update.promise;
+      const finishedAt = "2099-01-01T00:00:00.000Z";
+      yield { kind: "upsert", task: { ...task, status: "completed", finishedAt } };
+    },
+  });
+  await screen.findByRole("link", { name: "Quiet task, Working" });
+  update.resolve();
+  await screen.findByRole("link", { name: "Quiet task, New result" });
+  expect(show).not.toHaveBeenCalled();
+});
 
 it("waits for sync, applies a live request for input and reconciles deleted tasks after reconnect", async () => {
   const warning = vi.spyOn(toast, "warning");

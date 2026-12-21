@@ -233,7 +233,7 @@ it("folds environments one at a time, all at once or the whole section, re-sorts
   await user.click(await button("Launch"));
   const folded = await screen.findByRole("button", { name: /^Launch/ });
   expect(folded.getAttribute("aria-expanded")).toBe("false");
-  expect(folded.textContent).toMatch(/Launch.*1/);
+  expect(folded.textContent).toBe("Launch, Needs your answer");
 
   await user.click(await button("Sort and fold chats"));
   await user.click(await screen.findByRole("menuitem", { name: "Collapse all environments" }));
@@ -253,10 +253,12 @@ it("folds environments one at a time, all at once or the whole section, re-sorts
 
   view.unmount();
   page({ chats });
-  expect((await button("By environment")).getAttribute("aria-expanded")).toBe("false");
+  expect((await button("By environment, Needs your answer")).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
   await screen.findByRole("list", { name: "Other chats" });
   expect(titles()).toEqual(["Started last", "Started first"]);
-  await user.click(await button("By environment"));
+  await user.click(await button("By environment, Needs your answer"));
   await user.click(await button("Sort and fold chats"));
   await user.click(await screen.findByRole("menuitem", { name: "Expand all environments" }));
   expect(
@@ -404,7 +406,7 @@ it("loads older groups outside folded sections without duplicating active result
   await user.click(await button("By environment"));
   await user.click(older);
   await waitFor(() => expect(listTasks).toHaveBeenCalledTimes(2));
-  await user.click(await button("By environment"));
+  await user.click(await button("By environment, Working"));
   const billing = within(await screen.findByRole("list", { name: "Billing" }));
   await billing.findByRole("link", { name: /Long ago/ });
   expect(billing.getAllByRole("link", { name: /Working,/ })).toHaveLength(1);

@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import {
   chatState,
   lastActivity,
+  pressingState,
   readSidebarPrefs,
   saveSidebarPrefs,
   sidebarChats,
@@ -134,6 +135,14 @@ it("says what each chat needs, and counts a result as news until it is opened", 
       false,
     ),
   ).toBe("failed");
+});
+
+it("speaks for a folded group with its most pressing chat", () => {
+  const order = ["needs-you", "new-failure", "new-result", "working", "queued", "failed"] as const;
+  for (const [index, state] of order.entries())
+    expect(pressingState(["done", ...order.slice(index).toReversed()])).toBe(state);
+  expect(pressingState(["done", "cancelled"])).toBeUndefined();
+  expect(pressingState([])).toBeUndefined();
 });
 
 it("remembers the sidebar per person and deployment, and survives anything else in storage", () => {

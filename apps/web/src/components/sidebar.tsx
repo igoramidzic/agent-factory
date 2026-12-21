@@ -34,7 +34,6 @@ import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { useComposerEnvironmentId } from "@/components/composer-dock";
 import { LoadMore } from "@/components/load-more";
-import { NeedsYouCount } from "@/components/needs-you-count";
 import { TaskTitle } from "@/components/task-title";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,6 +62,7 @@ import {
   chatState,
   ENVIRONMENTS_SECTION,
   OTHER_SECTION,
+  pressingState,
   sidebarChats,
   type ChatGroup,
   type ChatSort,
@@ -86,9 +86,12 @@ const CHAT_ROW =
   "group/row flex min-w-0 items-center hover:bg-foreground/[0.06] has-[[aria-current]]:bg-foreground/[0.08] has-[[aria-current]]:shadow-[inset_2px_0_0_var(--foreground)]";
 /** A section's name, quieter than what it lists. */
 const HEADING = "text-[0.75rem] font-medium text-muted-foreground";
-/** Controls that show on a row only while it is pointed at or holds the focus. */
+/**
+ * Holds a control that shows on a row only while the row is pointed at or holds the focus. It
+ * takes no room until then, so a row's dot lines up with the others.
+ */
 const ON_HOVER =
-  "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100";
+  "flex w-0 shrink-0 items-center overflow-hidden opacity-0 group-hover/row:mr-0.5 group-hover/row:w-7 group-hover/row:opacity-100 group-focus-within/row:mr-0.5 group-focus-within/row:w-7 group-focus-within/row:opacity-100 has-[[data-state=open]]:mr-0.5 has-[[data-state=open]]:w-7 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:mr-0.5 [@media(hover:none)]:w-7 [@media(hover:none)]:opacity-100";
 
 /** Starts a row's text under its environment's name, past the icon in front of it. */
 const UNDER_NAME = "pl-7.5";
@@ -127,6 +130,17 @@ function ChatMark({ state }: { state: ChatState }) {
         className={cn("size-1.75 rounded-full motion-safe:transition-colors", dot)}
       />
     </span>
+  );
+}
+
+/** A folded group's dot, for the most pressing chat it hides. */
+function GroupMark({ state }: { state: ChatState | undefined }) {
+  if (!state) return null;
+  return (
+    <>
+      <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
+      <ChatMark state={state} />
+    </>
   );
 }
 
@@ -448,8 +462,8 @@ function EnvironmentFolder({
     group.tasks.slice(LISTED).some((task) => task.id === openId)
       ? group.tasks
       : group.tasks.slice(0, LISTED);
-  // A folded environment still says that something in it wants the person.
-  const waiting = group.tasks.filter((task) => states.get(task.id) === "needs-you").length;
+  // A folded environment still says what is going on in it.
+  const mark = folded ? pressingState(statesOf(group.tasks, states)) : undefined;
   const { name, saved } = group;
   const navigate = useNavigate();
   return (
@@ -468,20 +482,22 @@ function EnvironmentFolder({
         >
           <CloudIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{name}</span>
-          {folded && <NeedsYouCount count={waiting} />}
+          <GroupMark state={mark} />
         </button>
         {saved && catalog && environmentChoices(saved, catalog).every((repo) => repo.slug) && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className={cn("mr-0.5 cursor-pointer text-muted-foreground transition-none", ON_HOVER)}
-            aria-label={`New chat in ${name}`}
-            title={`New chat in ${name}`}
-            onClick={() => void navigate("/", { state: { newChatEnvironment: saved.id } })}
-          >
-            <SquarePenIcon aria-hidden="true" className="size-3.5" />
-          </Button>
+          <div className={ON_HOVER}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="cursor-pointer text-muted-foreground transition-none"
+              aria-label={`New chat in ${name}`}
+              title={`New chat in ${name}`}
+              onClick={() => void navigate("/", { state: { newChatEnvironment: saved.id } })}
+            >
+              <SquarePenIcon aria-hidden="true" className="size-3.5" />
+            </Button>
+          </div>
         )}
       </div>
       <Fold open={!folded}>
@@ -517,6 +533,9 @@ function EnvironmentFolder({
   );
 }
 
+const statesOf = (tasks: readonly TaskDto[], states: ReadonlyMap<string, ChatState>) =>
+  tasks.map((task) => states.get(task.id) ?? "done");
+
 /** A row's archive action, where the chat can be archived now. */
 const archiveFor = (task: TaskDto, onArchive: (task: TaskDto) => void) =>
   !isActive(task) ? () => onArchive(task) : undefined;
@@ -526,11 +545,14 @@ function SectionToggle({
   id,
   open,
   onFold,
+  state,
   children,
 }: {
   id: string;
   open: boolean;
   onFold: () => void;
+  /** The most pressing state among its chats, shown while they are folded away. */
+  state: ChatState | undefined;
   children: ReactNode;
 }) {
   return (
@@ -547,8 +569,9 @@ function SectionToggle({
         {children}
         <ChevronDownIcon
           aria-hidden="true"
-          className={cn("size-3 motion-safe:transition-transform", !open && "-rotate-90")}
+          className={cn("mr-auto size-3 motion-safe:transition-transform", !open && "-rotate-90")}
         />
+        {!open && <GroupMark state={state} />}
       </button>
     </h2>
   );
@@ -648,7 +671,7 @@ function ChatList({
       states.set(task.id, chatState(task, seen, task.id === openId));
     return states;
   }, [environments, other, seen, openId]);
-  const needsYou = other.filter((task) => states.get(task.id) === "needs-you").length;
+  const lead = (tasks: readonly TaskDto[]) => pressingState(statesOf(tasks, states));
   const archive = useArchive(openId);
   const { fetchNextPage } = query;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
@@ -664,7 +687,7 @@ function ChatList({
   const sectionOpen = !folded.includes(ENVIRONMENTS_SECTION);
   const otherOpen = !folded.includes(OTHER_SECTION);
   const options = (
-    <div className={cn("flex shrink-0 items-center pr-0.5", ON_HOVER)}>
+    <div className={ON_HOVER}>
       <ListOptions
         sort={sort}
         onSort={(sort) => onPrefs((prefs) => ({ ...prefs, sort }))}
@@ -693,6 +716,7 @@ function ChatList({
                 id="sidebar-environments"
                 open={sectionOpen}
                 onFold={() => fold(ENVIRONMENTS_SECTION)}
+                state={lead(environments.flatMap((group) => group.tasks))}
               >
                 By environment
               </SectionToggle>
@@ -719,9 +743,13 @@ function ChatList({
         )}
         <section aria-labelledby="sidebar-other">
           <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
-            <SectionToggle id="sidebar-other" open={otherOpen} onFold={() => fold(OTHER_SECTION)}>
+            <SectionToggle
+              id="sidebar-other"
+              open={otherOpen}
+              onFold={() => fold(OTHER_SECTION)}
+              state={lead(other)}
+            >
               Other chats
-              <NeedsYouCount count={needsYou} />
             </SectionToggle>
             {!environments.length && options}
           </div>

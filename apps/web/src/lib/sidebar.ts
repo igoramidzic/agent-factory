@@ -110,6 +110,23 @@ export function chatState(task: TaskDto, seen: SeenResults, open: boolean): Chat
   return unseen ? "new-result" : "done";
 }
 
+/** What a folded group says for the chats in it, the most pressing first. */
+const PRESSING: readonly ChatState[] = [
+  "needs-you",
+  "waiting",
+  "new-failure",
+  "new-result",
+  "working",
+  "queued",
+  "failed",
+];
+
+/** The state that speaks for all of these chats, or nothing where none is worth a glance. */
+export function pressingState(states: Iterable<ChatState>): ChatState | undefined {
+  const present = new Set(states);
+  return PRESSING.find((state) => present.has(state));
+}
+
 /** What the person chose for the sidebar, kept in this browser. */
 export interface SidebarPrefs {
   /** Closed all the way, where it would sit beside the page. */

@@ -17,6 +17,7 @@ import {
 /** The title the page was served with, before any count was put in front. */
 const BASE_TITLE = typeof document === "undefined" ? "Boxes" : document.title;
 
+/** Being done is quiet: the sidebar marks the chat unread. */
 function showToast(alert: TaskAlert, open: () => void) {
   const options = {
     description: alert.body,
@@ -26,8 +27,7 @@ function showToast(alert: TaskAlert, open: () => void) {
     classNames: { actionButton: "after:absolute after:inset-0 after:cursor-pointer" },
   };
   if (alert.status === "failed") toast.error(alert.title, options);
-  else if (alert.status === "awaiting_input") toast.warning(alert.title, options);
-  else toast.success(alert.title, options);
+  else toast.warning(alert.title, options);
 }
 
 function showNotification(alert: TaskAlert, open: () => void) {
@@ -48,8 +48,8 @@ function showNotification(alert: TaskAlert, open: () => void) {
 
 /**
  * Watches the person's own tasks while the app is open and tells them when one is done,
- * failed or needs their answer: a toast for other tasks in a visible tab, a browser notification
- * (if they turned them on) when the window isn't in front. Keeps the count of tasks that
+ * failed or needs their answer: a browser notification (if they turned them on) when the
+ * window isn't in front, and in a visible tab a toast for other tasks that failed or need them. Keeps the count of tasks that
  * need them in the page title. Mount once, in the shell.
  */
 export function useTaskNotifications() {
@@ -73,7 +73,12 @@ export function useTaskNotifications() {
     setUnread((ids) => unreadTaskIds(ids, alerts, onList, openTaskId));
     for (const alert of alerts) {
       const open = () => void navigateRef.current(`/c/${alert.id}`);
-      if (alert.id !== openTaskId && document.visibilityState === "visible") showToast(alert, open);
+      if (
+        alert.status !== "completed" &&
+        alert.id !== openTaskId &&
+        document.visibilityState === "visible"
+      )
+        showToast(alert, open);
       if (!document.hasFocus() && notifyEnabled()) showNotification(alert, open);
     }
   }, [tasks, onList, openTaskId]);
