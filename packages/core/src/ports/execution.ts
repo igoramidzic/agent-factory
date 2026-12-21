@@ -35,6 +35,8 @@ export interface ExecutionCheckpoint {
   edit?: Edits;
   proposal?: DraftContent;
   editAllowed?: boolean;
+  /** Pi steps already consumed this turn. Older checkpoints only recorded timings. */
+  steps?: number;
   headSha?: string;
   through: number;
   startedAt: number;

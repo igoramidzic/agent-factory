@@ -1,4 +1,4 @@
-import type { WorkspaceEnvironment } from "@af/core/api-contract";
+import { dependencyOptions, type DependencyAccess } from "@/lib/environments";
 import {
   Select,
   SelectContent,
@@ -6,8 +6,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-
-export type DependencyAccess = NonNullable<WorkspaceEnvironment["dependencyAccess"]>;
 
 export function EnvironmentAccess({
   value,
@@ -30,15 +28,16 @@ export function EnvironmentAccess({
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper">
-          <SelectItem value="offline">Offline only</SelectItem>
-          <SelectItem value="approved">Approved pnpm mirror</SelectItem>
+          {dependencyOptions.map(({ value, title }) => (
+            <SelectItem key={value} value={value}>
+              {title}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {value === "offline"
-          ? "Dependencies must be available in the image or checkout."
-          : "The runner can fetch a preapproved bundle for the lockfile if a mirror is configured."}{" "}
-        Commands always run offline.
+        {dependencyOptions.find((option) => option.value === value)?.detail} Commands always run
+        offline.
       </p>
     </div>
   );

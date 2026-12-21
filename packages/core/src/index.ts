@@ -33,6 +33,7 @@ export * from "./pipeline/orchestrator";
 export * from "./ports/repository";
 export * from "./ports/workspace";
 export * from "./ports/execution";
+export { allowsPublicDependencies } from "./pipeline/automatic-dependencies";
 export * from "./pipeline/execution";
 export * from "./pipeline/drafts";
 export * from "./ports/publication";

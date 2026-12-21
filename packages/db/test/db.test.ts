@@ -113,6 +113,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0033_workspace_route",
       "0034_remove_onboarding",
       "0035_side_chat_titles",
+      "0036_public_dependencies",
     ]);
   });
 
@@ -157,12 +158,13 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       const owner = await seedUser(existing, "upgrade-environments@example.com");
       const task = await seedTask(existing, owner.id);
       await pool.query(
-        "ALTER TABLE tasks DROP COLUMN environment; DROP TABLE workspace_environments; DELETE FROM schema_migrations WHERE version IN ('0030_workspace_environments', '0031_environment_instructions', '0032_environment_access')",
+        "ALTER TABLE tasks DROP COLUMN environment; DROP TABLE workspace_environments; DELETE FROM schema_migrations WHERE version IN ('0030_workspace_environments', '0031_environment_instructions', '0032_environment_access', '0036_public_dependencies')",
       );
       expect(await migrate(pool)).toEqual([
         "0030_workspace_environments",
         "0031_environment_instructions",
         "0032_environment_access",
+        "0036_public_dependencies",
       ]);
       expect(await store.getTask(task.id)).toEqual(task);
       expect(await store.environments(owner.id)).toEqual([]);
@@ -177,7 +179,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       const { store, pool } = existing;
       const owner = await seedUser(existing, "upgrade-access@example.com");
       await pool.query(
-        "ALTER TABLE workspace_environments DROP COLUMN dependency_access; DELETE FROM schema_migrations WHERE version='0032_environment_access'",
+        "ALTER TABLE workspace_environments DROP COLUMN dependency_access; DELETE FROM schema_migrations WHERE version IN ('0032_environment_access', '0036_public_dependencies')",
       );
       const repositories = [{ tla: "DEV", repo: "app" }];
       const { rows } = await pool.query<{ id: string }>(
@@ -185,7 +187,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
            VALUES ($1, 'Site', 'node', $2, 'original', 'Use pnpm') RETURNING id`,
         [owner.id, JSON.stringify(repositories)],
       );
-      expect(await migrate(pool)).toEqual(["0032_environment_access"]);
+      expect(await migrate(pool)).toEqual(["0032_environment_access", "0036_public_dependencies"]);
       expect(await store.environments(owner.id)).toEqual([
         {
           id: rows[0]!.id,
@@ -724,6 +726,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0033_workspace_route",
         "0034_remove_onboarding",
         "0035_side_chat_titles",
+        "0036_public_dependencies",
       ]);
     } finally {
       await fresh.cleanup();

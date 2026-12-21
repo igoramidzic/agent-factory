@@ -15,7 +15,7 @@ import {
 } from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { planVerification } from "./verify";
-import { automaticDownloads } from "./automatic-dependencies";
+import { allowsPublicDependencies, automaticDownloads } from "./automatic-dependencies";
 import { detectTestServices } from "./test-services";
 import { prepareServices, runPrivateSetup } from "./private-setup";
 import { shellQuote } from "./shell";
@@ -230,7 +230,9 @@ async function executeAttempt(
     stage = "setup";
     const bundle = proposal ? undefined : await deps.mirror?.(repo.id, signal);
     const registry =
-      proposal || environment || deps.mirror || repo.setup ? undefined : deps.registry;
+      !proposal && !deps.mirror && allowsPublicDependencies(repo, environment)
+        ? deps.registry
+        : undefined;
     const servicesEnabled = deps.automaticServices && !environment && !proposal;
     const inputs = [
       ...(servicesEnabled ? ["test-services-v1"] : []),

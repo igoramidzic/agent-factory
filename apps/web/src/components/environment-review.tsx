@@ -9,30 +9,17 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
+import { dependencyOptions, type DependencyAccess } from "@/lib/environments";
 
-type Access = "offline" | "approved";
 interface ReviewProps {
   step: 0 | 1;
-  access: Access;
+  access: DependencyAccess;
   repositories: { slug: string; sha?: string; inspected: boolean; primary: boolean }[];
-  onAccessChange: (value: Access) => void;
+  onAccessChange: (value: DependencyAccess) => void;
   onStepChange: (step: 0 | 1) => void;
   onClose: () => void;
   onComplete: (skip: boolean) => void;
 }
-
-const options = [
-  {
-    value: "offline",
-    title: "Offline only",
-    detail: "Use dependencies from the image or checkout.",
-  },
-  {
-    value: "approved",
-    title: "Approved pnpm mirror",
-    detail: "Let the runner fetch an approved bundle for this lockfile if a mirror is configured.",
-  },
-] as const;
 
 function AccessChoices({ access, onAccessChange }: Pick<ReviewProps, "access" | "onAccessChange">) {
   const id = useId();
@@ -40,7 +27,7 @@ function AccessChoices({ access, onAccessChange }: Pick<ReviewProps, "access" | 
     <div className="grid gap-3">
       <fieldset className="grid min-w-0 gap-1.5">
         <legend className="sr-only">Dependency access</legend>
-        {options.map(({ value, title, detail }) => (
+        {dependencyOptions.map(({ value, title, detail }) => (
           <label
             key={value}
             className="flex cursor-pointer items-start gap-2.5 border px-3 py-2 hover:bg-muted focus-within:ring-1 focus-within:ring-ring has-checked:border-foreground/60 has-checked:bg-muted/60"

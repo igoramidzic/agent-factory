@@ -1785,7 +1785,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
       expect(await store.loadTranscript(chat.id, "author")).toEqual(saved);
       expect(JSON.stringify(await owner.listEvents(chat.id))).not.toContain("sensitive detail");
-      expect(warning).toHaveBeenCalledTimes(1);
+      expect(warning.mock.calls).toEqual([[{ taskId: chat.id, reason: "unexpected_tool_call" }]]);
       await owner.deleteTask(chat.id);
     } finally {
       release();

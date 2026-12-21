@@ -107,8 +107,8 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
   };
 }
 
-it("accepts only approved or offline dependency policies and no user-defined hosts", () => {
-  for (const dependencyAccess of ["offline", "approved", undefined])
+it("accepts only supported dependency policies and no user-defined hosts", () => {
+  for (const dependencyAccess of ["offline", "approved", "public", undefined])
     expect(saveEnvironmentSchema.safeParse({ ...template, dependencyAccess }).success).toBe(true);
   for (const dependencyAccess of [null, "internet", "example.org", ["approved"]])
     expect(saveEnvironmentSchema.safeParse({ ...template, dependencyAccess }).success).toBe(false);
@@ -182,6 +182,14 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     });
     expect(unchanged.dependencyAccess).toBe("approved");
     expect((await owner.getTask(chat.id)).environment).toEqual(offline);
+    const enabled = await owner.saveEnvironment({ ...unchanged, dependencyAccess: "public" });
+    const next = await owner.createConversation({
+      ...conversation,
+      requestId: randomUUID(),
+      environment: { id: enabled.id, version: enabled.version },
+    });
+    expect(next.environment?.dependencyAccess).toBe("public");
+    expect((await owner.getTask(chat.id)).environment).toEqual(offline);
     const normal = await owner.createConversation({ ...conversation, requestId: randomUUID() });
     expect(normal.chat?.repositories).toHaveLength(2);
     for (const repo of normal.chat!.repositories!) expect(repo).not.toHaveProperty("sha");
@@ -225,7 +233,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       owner.saveEnvironment({ ...template, ...{ image: "untrusted" } }),
     ).rejects.toMatchObject({ status: 400 });
     const saved = await owner.saveEnvironment({ ...template, name: "  Website  " });
-    expect(saved).toEqual({ ...template, id: saved.id, version: 1 });
+    expect(saved).toEqual({ ...template, id: saved.id, version: 1, dependencyAccess: "public" });
     expect(await owner.environments()).toEqual([saved]);
     await expect(owner.saveEnvironment({ ...template, name: "website" })).rejects.toMatchObject({
       status: 409,

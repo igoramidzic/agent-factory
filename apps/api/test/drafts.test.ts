@@ -93,6 +93,14 @@ it.skipIf(!hasTestDatabase)(
       const read = { tool: "read_file", input: { path: "auth.ts", startLine: 1, endLine: 1 } };
       const models = new ScriptedModel((_, __, r) => {
         const prompt = promptOf(r);
+        if (r.system.startsWith("Classify user intent") && prompt.endsWith("Fix"))
+          return [
+            [{ text: "EDIT" }],
+            [read, { tool: "read_diff", input: { turn: null, path: null, offset: 0 } }],
+            [check],
+            ...Array.from({ length: 4 }, () => [read]),
+            [{ text: "Tests passed" }],
+          ];
         if (r.system.startsWith("Classify user intent"))
           return [
             [{ text: prompt.includes("Would") ? "DENY" : "EDIT" }],
@@ -106,7 +114,15 @@ it.skipIf(!hasTestDatabase)(
         if (prompt.endsWith("Check"))
           return [[check], [{ ...check, tool: "compare_base" }], [{ text: "Observed failure" }]];
         if (prompt.endsWith("Where")) return [[read], [{ text: "Look at auth.ts:1" }]];
-        return [[{ tool: "edit_files", input: { edits: [edit] } }], [{ text: "No edit." }]];
+        // Exercise a late edit after eight rounds of inspection, then verify the new draft.
+        const inspection = prompt.includes("Requester question\nFix")
+          ? Array.from({ length: 8 }, () => [read])
+          : [];
+        return [
+          ...inspection,
+          [{ tool: "edit_files", input: { edits: [edit] } }],
+          [{ text: "No edit." }],
+        ];
       });
       const warn = vi.fn();
       const start = () => startConversations(store, models, env, warn, repositories);
@@ -145,13 +161,13 @@ it.skipIf(!hasTestDatabase)(
         for (const phase of ["checkout", "setup"] as const)
           expect(await update({ phase })).toBe("ok");
         expect(await update({ phase: "running", actualSha: fixture.head })).toBe("ok");
-        const finish = (captured = work.proposal?.digest) =>
+        const finish = (captured = work.proposal?.digest, exitCode = work.edit ? 0 : 1) =>
           update({
             phase: "finish",
             captured,
             result: {
               durationMs: 1,
-              exitCode: work.edit ? 0 : 1,
+              exitCode,
               truncated: false,
               warm: false,
               actualSha: fixture.head,
@@ -225,11 +241,32 @@ it.skipIf(!hasTestDatabase)(
         { current: true, revision: one.id, result: { exitCode: 1 } },
       ]);
       edit = { ...edit, old_text: "false", new_text: "true" };
+      const beforeFix = models.requests.length;
       await send("Fix");
       const second = await claim();
+      expect(models.requests.length - beforeFix).toBe(10); // nine steps and the intent check
       await second.finish();
+      const recheck = await claim();
+      expect(models.requests.at(-1)!.tools).toContainEqual({ name: "run_command" });
+      expect(models.requests.at(-1)!.system).toContain("--project");
+      expect(recheck.work.operation).toEqual(check.input);
+      expect(recheck.work.draft?.id).toBe(second.work.proposal!.id);
+      await recheck.finish(undefined, 0);
       await wait();
+      // The same turn budget survives both handoffs, including the final tool-free reply.
+      expect(models.requests.at(-2)!.tools).toContainEqual({ name: "run_command" });
+      expect(models.requests.at(-1)!.tools).toEqual([]);
+      const completed = (await events()).findLast((e) => e.type === "task.completed")!;
+      const parsed = conversationEventSchema.parse(completed);
+      expect(parsed.payload).toMatchObject({ summary: "Tests passed" });
+      if (parsed.type !== "task.completed") throw Error("Missing completed event");
+      expect(parsed.payload.timing?.modelMs).toHaveLength(17);
       const two = (await view()).draft!;
+      expect(two.checks[0]).toMatchObject({
+        revision: two.current!.id,
+        current: true,
+        result: { exitCode: 0 },
+      });
       expect(two.current?.parent).toEqual(one.id);
       expect(two.checks[1]?.current).toBe(false);
       expect(two.latest[0]?.diff).toContain("-export const isValid = false");

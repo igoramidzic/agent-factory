@@ -1,6 +1,6 @@
 # A machine per task: runners
 
-For saved, multi-repository chat environments, follow [the deployment and rollback guide](saved-environments.md). Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) and update all queue readers before enabling this release. The job must support the pinned environment contract. The process idle timer below is independent of prepared workspace retention.
+For saved, multi-repository chat environments, follow [the deployment and rollback guide](saved-environments.md). Apply migrations through [0036](../packages/db/migrations/0036_public_dependencies.sql) and update all queue readers before enabling this release. The job must support the pinned environment contract. The process idle timer below is independent of prepared workspace retention.
 
 In [the one-container deployment](cloud-run.md) the service that shows the web app is also the machine every task runs on. It is sized for a task (2 CPUs, 4 GiB) and it is on all day, whether or not anyone has asked for anything.
 
@@ -220,7 +220,7 @@ See [events and timing](workspace-api.md#commands-in-a-private-chat) and the [br
 
 ### Public dependencies
 
-`AF_PUBLIC_DEPENDENCIES` defaults to `true` in the local profile and `false` in the cloud profile. It applies only to automatic setup for private commands and publication checks on Docker or Podman. A worker configured with `AF_SANDBOX_NETWORK=none` stays offline. Saved environments, a configured `AF_PNPM_MIRROR_POLICY`, explicit catalog `setup` (including `[]`) and plans from `.agent-factory.yml` exclude public downloads.
+`AF_PUBLIC_DEPENDENCIES` defaults to `true` in the local profile and `false` in the cloud profile. It applies only to automatic setup for private commands and publication checks on Docker or Podman. A worker configured with `AF_SANDBOX_NETWORK=none` stays offline. Only **Default environment** and saved environments set to **Public packages** allow this step. A configured `AF_PNPM_MIRROR_POLICY`, explicit catalog `setup` (including `[]`) and plans from `.agent-factory.yml` exclude public downloads.
 
 **Public registries can see package names and versions, including internal names.** For private dependencies or restricted projects, set `AF_PUBLIC_DEPENDENCIES=false` on all workers and restart them. A matching public package could be unrelated to your internal one. Supply approved packages offline instead.
 
@@ -230,7 +230,7 @@ The runner uses package manifests at the pinned base commit to plan downloads. D
 - pip downloads wheels from `pypi.org` and `files.pythonhosted.org` for simple requirements in `requirements.txt`, `requirements-dev.txt` or `pyproject.toml` project dependencies and dev/test extras.
 - NuGet uses `api.nuget.org` for literal `PackageReference` versions in simple .NET projects. The runner generates a temporary project for restore.
 
-The worker rejects redirects and nonpublic addresses. Each download step allows up to 5,000 requests and 512 MiB transferred, with a 96 MiB response limit and a 45-second upstream request timeout. The proxy closes before repository setup and tests. Unsupported inputs and failed downloads can still use offline packages. If setup fails or times out, the check stops and publication stays blocked.
+The worker rejects redirects and nonpublic addresses. The pnpm fetch step uses two concurrent requests to limit peak memory while processing large lockfiles. Each download step allows up to 5,000 requests and 512 MiB transferred, with a 96 MiB response limit and a 45-second upstream request timeout. The proxy closes before repository setup and tests. Unsupported inputs and failed downloads can still use offline packages. If setup fails or times out, the check stops and publication stays blocked.
 
 ### Automatic test services
 

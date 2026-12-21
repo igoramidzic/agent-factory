@@ -657,6 +657,50 @@ it("keeps general Ask turns tool-free and attachments out of saved history", asy
   ).rejects.toThrow();
 });
 
+it.each([
+  { steps: 10, timings: 14 },
+  { steps: undefined, timings: 11 },
+])(
+  "preserves the ordinary step limit on resume with $timings model timings",
+  async ({ steps, timings }) => {
+    const { input } = fixture();
+    const model = new ScriptedModel(() => [
+      [{ tool: "read_file", input: { path: "src/a.ts" } }],
+      [{ text: "No checks ran." }],
+    ]);
+    const answer = await runConversation({
+      ...input,
+      model: model.languageModel("chat"),
+      intent: "edit",
+      drafts: { editable: true, recovery: false, diff: async () => [] },
+      execution: {
+        turn: 1,
+        enabled: true,
+        receipts: [],
+        checkpoint: {
+          steps,
+          editAllowed: false,
+          startedAt: Date.now(),
+          through: 0,
+          usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+          citations: [],
+          timing: {
+            modelMs: Array.from({ length: timings }, () => 1),
+            firstReadMs: null,
+            firstTokenMs: null,
+            firstAnswerMs: null,
+          },
+        },
+      },
+    });
+    expect(model.requests[0]!.tools).toContainEqual({ name: "read_file" });
+    expect(model.requests[1]!.tools).toEqual([]);
+    expect(model.requests[1]!.system).toContain("No further tools are available");
+    expect(answer.text).toBe("No checks ran.");
+    expect(answer.timing.modelMs).toHaveLength(timings + 2);
+  },
+);
+
 it("asks for an explicit edit request when a follow-up only suggests finding a test", async () => {
   const { input } = fixture();
   const prompt = "Just anywhere. Find one place a unit test would be useful.";

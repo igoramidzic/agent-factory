@@ -31,7 +31,7 @@ import { checkoutSnapshot, privateSandbox } from "./execution";
 import { materialize } from "./materialize";
 import type { PipelineConfig } from "./orchestrator";
 import { planVerification, runChecks } from "./verify";
-import { automaticDownloads } from "./automatic-dependencies";
+import { allowsPublicDependencies, automaticDownloads } from "./automatic-dependencies";
 import { detectTestServices } from "./test-services";
 import { prepareServices, runPrivateSetup } from "./private-setup";
 
@@ -256,8 +256,7 @@ async function verify(
     if (
       deps.registry &&
       !deps.mirror &&
-      !claim.environment &&
-      !repo.setup &&
+      allowsPublicDependencies(repo, claim.environment) &&
       plan.source !== "repo-file"
     )
       packages = {

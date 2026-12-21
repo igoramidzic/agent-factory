@@ -1,6 +1,14 @@
+import type { WorkspaceEnvironment } from "../api-contract";
+import type { Repo } from "../domain";
 import { PACKAGE_ORIGIN, type Sandbox, type PackageDownload } from "../ports/sandbox";
 import { privatePnpmInstall } from "./verify";
 import { extraDownloads } from "./python-dotnet";
+
+// Missing access on a saved snapshot means legacy mirror-only access.
+// An explicit catalog setup (even an empty list) owns dependency preparation.
+export function allowsPublicDependencies(repo: Repo, environment?: WorkspaceEnvironment) {
+  return (!environment || environment.dependencyAccess === "public") && !repo.setup;
+}
 
 // Only the pinned checkout can seed public package requests. Prepare recipes
 // before edits are restored, and read the commit (not the overlay) when running
@@ -35,7 +43,11 @@ export async function automaticDownloads(box: Sandbox, setup: readonly string[])
           command: [
             scratch,
             manifest("pnpm-lock.yaml"),
-            "PNPM_CONFIG_STORE_DIR=/tmp/af-pnpm-store PNPM_CONFIG_OFFLINE=false PNPM_CONFIG_FETCH_RETRIES=0 PNPM_CONFIG_NETWORK_CONCURRENCY=8 pnpm fetch --ignore-pnpmfile" +
+            // Large metadata responses can exhaust small VMs. Limit concurrent
+            // requests and let glibc return large temporary allocations promptly.
+            "MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072 " +
+              "PNPM_CONFIG_STORE_DIR=/tmp/af-pnpm-store PNPM_CONFIG_OFFLINE=false " +
+              "PNPM_CONFIG_FETCH_RETRIES=0 PNPM_CONFIG_NETWORK_CONCURRENCY=2 pnpm fetch --ignore-pnpmfile" +
               flags,
           ].join(" && "),
           env: {

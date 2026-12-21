@@ -111,9 +111,10 @@ export const managedWorkspaceRoute = Object.freeze({
 } satisfies WorkspaceRoute);
 
 const environmentRefSchema = z.strictObject({ id: z.uuid(), version: z.int().positive() });
+export const defaultDependencyAccess = "public";
 export const workspaceEnvironmentSchema = environmentRefSchema.extend({
   /** Omission keeps the worker's approved dependency policy for existing environments. */
-  dependencyAccess: z.enum(["offline", "approved"]).optional(),
+  dependencyAccess: z.enum(["offline", "approved", "public"]).optional(),
   instructions: z.string().trim().min(1).max(2000).optional(),
   name: saveChatProjectSchema.shape.name,
   profile: z.enum(["auto", "node", "dotnet", "python", "universal"]),
@@ -399,7 +400,7 @@ export function setupExplanation(problem?: SetupFailure) {
       return (
         (problem.reason === "metadata" ? "Offline registry metadata" : "Offline package contents") +
         name +
-        " missing. Ask the runner operator to rebuild the image with the lockfile’s package store and registry metadata, then retry."
+        " missing. For public dependencies, choose Public packages in the environment and start a new chat. Otherwise ask the runner operator to provide the lockfile’s package store and registry metadata."
       );
     case "timeout":
       return "Dependency setup timed out. Check the offline image and the per-step setup limit before retrying.";
@@ -485,6 +486,10 @@ export const executionPayloadSchema = z
     ]),
   );
 export type ExecutionPayload = z.infer<typeof executionPayloadSchema>;
+export const conversationLimits = { steps: 12, afterEdit: 16, edits: 6, commands: 6 } as const;
+// Each handoff can reopen history and require up to two summary requests.
+// The independent edit decision runs at most once per turn.
+const maxClaims = 1 + conversationLimits.edits + conversationLimits.commands;
 const conversationTiming = z.object({
   afterExecutionMs: tokens.optional(),
   firstTokenMs: tokens.nullable(),
@@ -494,7 +499,10 @@ const conversationTiming = z.object({
   queueMs: tokens.optional(),
   totalMs: tokens.optional(),
   resolutionMs: tokens.optional(),
-  modelMs: z.array(tokens).max(14).optional(),
+  modelMs: z
+    .array(tokens)
+    .max(conversationLimits.afterEdit + 1 + 2 * maxClaims)
+    .optional(),
   repository: z
     .object({
       authorizationMs: tokens,

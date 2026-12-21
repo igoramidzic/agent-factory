@@ -1,3 +1,4 @@
+import { defaultDependencyAccess } from "@af/core/api-contract";
 import type { CatalogResponse, WorkspaceEnvironment } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -15,7 +16,7 @@ import { chatPickerContentClass, resolveRepositories } from "@/components/chat-r
 import { useNavigate } from "react-router";
 import { ChooseEnvironmentRepos } from "@/components/environment-chooser";
 import { applyTaskChange } from "@/lib/task-updates";
-import { EnvironmentAccess, type DependencyAccess } from "@/components/environment-access";
+import { EnvironmentAccess } from "@/components/environment-access";
 import { EnvironmentTargets } from "@/components/environment-targets";
 import { EnvironmentRepositories } from "@/components/environment-repositories";
 import { Button } from "@/components/ui/button";
@@ -54,6 +55,7 @@ import {
 import { environmentsKey, type useEnvironments } from "@/hooks/use-environments";
 import type { Draft, SelectedRepo } from "@/lib/drafts";
 import {
+  type DependencyAccess,
   choiceName,
   environmentChoices,
   profileLabel,
@@ -487,7 +489,9 @@ export function EnvironmentManager(
               profile: item?.profile ?? "auto",
               choices: item ? environmentChoices(item, catalog) : (manual ?? repositories),
               instructions: item?.instructions ?? "",
-              dependencyAccess: item ? (item.dependencyAccess ?? "approved") : "offline",
+              dependencyAccess: item
+                ? (item.dependencyAccess ?? "approved")
+                : defaultDependencyAccess,
             }}
             onSave={(values) => mutation.mutate(values)}
             onCancel={back}

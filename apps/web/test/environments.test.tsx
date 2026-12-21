@@ -157,7 +157,7 @@ it("saves selected repositories, switches target for this chat and submits the e
   expect(saveEnvironment).toHaveBeenCalledWith({
     name: "Checkout",
     profile: "python",
-    dependencyAccess: "offline",
+    dependencyAccess: "public",
     repositories: [refs[1], refs[0], refs[3], refs[4]],
   });
   expect(createConversation).not.toHaveBeenCalled();
@@ -276,6 +276,28 @@ it("requires a new default after removing the working repository and supports cl
   await screen.findByText("No repositories yet.");
   expect(screen.queryByRole("combobox", { name: "Default repository" })).toBeNull();
   expect((await button("Save and use")).hasAttribute("disabled")).toBe(true);
+});
+
+it("opts an existing mirror environment into public packages for future chats", async () => {
+  const { user, saveEnvironment } = setup([{ ...base, dependencyAccess: "approved" }]);
+  await user.click(await button("Default environment"));
+  await user.click(await button("Manage environments"));
+  await user.click(await button("Edit Checkout"));
+  const access = screen.getByRole("combobox", { name: "Dependency access" });
+  expect(access.textContent).toContain("Approved pnpm mirror");
+  await user.click(access);
+  await user.click(await option("Public packages"));
+  screen.getByText(/registries can see package names and versions/);
+  await user.click(await button("Save and use"));
+  await waitFor(() =>
+    expect(saveEnvironment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: base.id,
+        version: base.version,
+        dependencyAccess: "public",
+      }),
+    ),
+  );
 });
 
 it("updates and deletes the selected version, preserving the chat text", async () => {
@@ -738,7 +760,9 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
   await screen.findByText("abcde123");
   await user.click(await button("Close review"));
   await user.click(await button("Needs attention 2"));
-  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Offline only" }).checked).toBe(true);
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Public packages" }).checked).toBe(
+    true,
+  );
   await user.click(approved());
   await user.click(await button("Next review step"));
   await user.click(await button("Close review"));

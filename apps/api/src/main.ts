@@ -354,7 +354,7 @@ const stopConversations = await startConversations(
   store,
   models,
   env,
-  () => app.log.warn("Conversation processing failed"),
+  (failure) => app.log.warn(failure ?? {}, "Conversation processing failed"),
   repositories,
   reviews,
   discovery,

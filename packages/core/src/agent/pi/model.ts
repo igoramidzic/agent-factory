@@ -71,7 +71,7 @@ export async function request(
       if (error instanceof Error && getOverflowPatterns().some((re) => re.test(error.message))) {
         throw new ContextOverflow();
       }
-      throw new AgentError("no_result", "The model request failed.");
+      throw new AgentError("no_result", "The model request failed.", "model_request_failed");
     }
     if (
       onFirstOutput &&
@@ -102,7 +102,8 @@ export async function request(
   const reason = await result.finishReason;
   if (reason === "content-filter")
     throw new AgentError("refusal", "The model declined to continue.");
-  if (reason === "error") throw new AgentError("no_result", "The model request failed.");
+  if (reason === "error")
+    throw new AgentError("no_result", "The model request failed.", "model_request_failed");
   const totals = await result.totalUsage;
   const input = totals.inputTokens ?? 0;
   const output = totals.outputTokens ?? 0;
@@ -125,7 +126,11 @@ export async function request(
       if (part.type === "text") content.push({ type: "text", text: part.text });
       if (part.type !== "tool-call") continue;
       if (!tools || part.providerExecuted || ids.has(part.toolCallId)) {
-        throw new AgentError("no_result", "Unexpected or duplicate model tool call.");
+        throw new AgentError(
+          "no_result",
+          "Unexpected or duplicate model tool call.",
+          "unexpected_tool_call",
+        );
       }
       ids.add(part.toolCallId);
       // Bound side effects of any one model response, before dispatching the batch.

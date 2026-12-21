@@ -1,6 +1,7 @@
 import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
+  AgentError,
   repositoryRevisionSchema,
   setupExplanation,
   parseState,
@@ -31,7 +32,10 @@ export async function startConversations(
   store: PgStore,
   models: ModelRegistry,
   env: Settings,
-  warn: () => void,
+  warn: (failure?: {
+    taskId: string;
+    reason: AgentError["reason"] | NonNullable<AgentError["diagnostic"]> | "unknown";
+  }) => void,
   repositories?: ConversationRepositories,
   reviews?: Reviews,
   discovery?: DiscoverRepositories,
@@ -315,6 +319,7 @@ export async function startConversations(
             slug: repo.slug,
             checkpoint: {
               proposal: response.pending.proposal,
+              steps: response.steps,
               editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,
               through,
               startedAt: start,
@@ -351,9 +356,13 @@ export async function startConversations(
           });
           answer = { ...response, saveDraft: draft.id };
         } else answer = response;
-      } catch {
-        // Provider errors can contain private prompts and credentials.
-        if (!signal.aborted) warn();
+      } catch (error) {
+        // Only fixed codes are safe to log. Provider errors may contain prompts and credentials.
+        if (!signal.aborted)
+          warn({
+            taskId: task.id,
+            reason: error instanceof AgentError ? (error.diagnostic ?? error.reason) : "unknown",
+          });
       }
       await store.writeConversation(
         task.id,
@@ -378,7 +387,7 @@ export async function startConversations(
       const task = await store.claimConversation(worker, LEASE_MS, limit);
       if (!task) break;
       const job = execute(task, worker)
-        .catch(warn)
+        .catch(() => warn())
         .finally(() => {
           active.delete(job);
           wake();
@@ -394,7 +403,7 @@ export async function startConversations(
       return;
     }
     scanning = drain()
-      .catch(warn)
+      .catch(() => warn())
       .finally(() => {
         scanning = undefined;
         if (requested) wake();
@@ -407,7 +416,7 @@ export async function startConversations(
     recovering = store
       .recoverConversations(env.AF_WORKER_MAX_ATTEMPTS)
       .then(wake)
-      .catch(warn)
+      .catch(() => warn())
       .finally(() => {
         recovering = undefined;
       });

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { defaultDependencyAccess } from "@af/core/api-contract";
 import type { TaskDetailDto, WorkspaceEnvironment } from "@af/core/api-contract";
 import { SettingsIcon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
 import { useNavigate } from "react-router";
@@ -13,14 +14,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { EnvironmentAccess, type DependencyAccess } from "@/components/environment-access";
+import { EnvironmentAccess } from "@/components/environment-access";
 import { EnvironmentReview } from "@/components/environment-review";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNow } from "@/hooks/use-now";
 import { EnvironmentRepositories } from "@/components/environment-repositories";
 import { resolveRepositories } from "@/components/chat-repositories";
 import { environmentsKey } from "@/hooks/use-environments";
-import { choiceName, profileLabel, environmentChoices, targetFirst } from "@/lib/environments";
+import {
+  type DependencyAccess,
+  choiceName,
+  profileLabel,
+  environmentChoices,
+  targetFirst,
+} from "@/lib/environments";
 import { readDraft, saveDraft, draftKey, type SelectedRepo } from "@/lib/drafts";
 import { API_BASE_URL, useSession } from "@/lib/session";
 import { errorMessage, repoName } from "@/lib/format";
@@ -161,7 +168,7 @@ export function EnvironmentSetupActions({
   onEdit,
 }: SetupProps & { open: boolean; onEdit: () => void }) {
   const { repositories, choices } = setupRepositories(task, edits);
-  const access = edits.dependencyAccess ?? "offline";
+  const access = edits.dependencyAccess ?? defaultDependencyAccess;
   const [step, setStep] = useState<0 | 1>();
   // Changes from the card and the editor share the same unsaved value. Skip
   // discards a tentative radio choice without undoing a later editor change.
@@ -268,7 +275,7 @@ export function EnvironmentSetupPanel({
     staleTime: 60000,
   });
   const { originals, choices, target, repositories } = setupRepositories(task, edits);
-  const dependencyAccess = edits.dependencyAccess ?? "offline";
+  const dependencyAccess = edits.dependencyAccess ?? defaultDependencyAccess;
   const suggestion = setupSuggestion(answer);
   const profile = edits.profile ?? suggestion.profile;
   const instructions = edits.instructions ?? suggestion.instructions;

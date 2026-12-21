@@ -115,6 +115,7 @@ export class AgentError extends Error {
   constructor(
     readonly reason: "refusal" | "max_turns" | "no_result" | "aborted",
     message: string,
+    readonly diagnostic?: "unexpected_tool_call" | "model_request_failed" | "incomplete_answer",
   ) {
     super(message);
     this.name = "AgentError";

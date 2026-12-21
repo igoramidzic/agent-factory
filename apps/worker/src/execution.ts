@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  allowsPublicDependencies,
   managedWorkspaceRoute,
   privateIsolation,
   executeCommand,
@@ -69,8 +70,7 @@ export function executionWorker(
     env.AF_SANDBOX_NETWORK !== "none" &&
     sandboxes.id === "docker" &&
     !mirror &&
-    !claim.environment &&
-    !claim.repo.setup
+    allowsPublicDependencies(claim.repo, claim.environment)
       ? packageRegistry
       : undefined;
   const automaticServices = env.AF_AUTOMATIC_SERVICES && sandboxes.id === "docker";

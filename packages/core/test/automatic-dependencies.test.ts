@@ -21,6 +21,9 @@ it("uses the project's private test scripts and the pinned pnpm lock only", asyn
     expect(downloads).toHaveLength(1);
     expect(downloads[0]?.command).toContain("HEAD:pnpm-lock.yaml");
     expect(downloads[0]?.command).toContain("--ignore-pnpmfile --ignore-scripts");
+    expect(downloads[0]?.command).toContain("PNPM_CONFIG_NETWORK_CONCURRENCY=2 ");
+    expect(downloads[0]?.command).toContain("MALLOC_ARENA_MAX=2 ");
+    expect(downloads[0]?.env).not.toHaveProperty("MALLOC_ARENA_MAX");
     expect(downloads[0]?.env.PNPM_CONFIG_REGISTRY).toBe(PACKAGE_ORIGIN);
     expect(downloads[0]?.command).not.toContain("postinstall");
     await box.writeFile("pnpm-workspace.yaml", "registry: https://custom.invalid");

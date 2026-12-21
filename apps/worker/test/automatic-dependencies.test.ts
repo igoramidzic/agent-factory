@@ -15,9 +15,13 @@ import { response } from "./pnpm-mirror-fixture";
 const runtime = process.env.AF_TEST_SANDBOX_RUNTIME;
 const image = process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm";
 
-it.skipIf(!runtime).each([true, false])(
-  "prepares npm dependencies for an unsaved chat and reuses them offline (lockfile %s)",
-  async (locked) => {
+it.skipIf(!runtime).each([
+  { locked: true, saved: false },
+  { locked: false, saved: false },
+  { locked: true, saved: true },
+])(
+  "prepares npm dependencies and reuses them offline (lockfile $locked, saved $saved)",
+  async ({ locked, saved }) => {
     const dir = await mkdtemp(join(tmpdir(), "af-npm-"));
     onTestFinished(() => rm(dir, { recursive: true, force: true }));
     const name = "af-example-dependency";
@@ -88,6 +92,16 @@ it.skipIf(!runtime).each([true, false])(
     onTestFinished(() => cache.close());
     const sandboxes = createDockerSandboxProvider({ runtime, image, factoryId: randomUUID() });
     const taskId = randomUUID();
+    const environment = saved
+      ? {
+          id: randomUUID(),
+          name: "Node",
+          version: 1,
+          profile: "node" as const,
+          dependencyAccess: "public" as const,
+          repositories: [{ tla: "DEV", repo: "app" }],
+        }
+      : undefined;
     for (const warm of [false, true]) {
       const result = await executeCommand(
         {
@@ -101,6 +115,7 @@ it.skipIf(!runtime).each([true, false])(
         {
           id: randomUUID(),
           taskId,
+          environment,
           lease: randomUUID(),
           requesterId: "owner",
           toolCallId: randomUUID(),

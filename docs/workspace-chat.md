@@ -18,7 +18,7 @@ For a [saved setup or multiple edit targets](saved-environments.md#work-across-r
 
 Use the same text box for questions, planning and requests for changes. After selecting a working repository, ask directly to implement a change or run checks. These actions depend on your permissions and the tools enabled by the deployment. Review the draft in **Changes** before confirming publication.
 
-In **Default environment**, the runner may [download public dependencies](runners.md#public-dependencies) listed in the original commit before checks. Registries can see package names and versions. For private packages, choose a saved environment with **Offline only** before starting the chat. Tests run offline.
+In **Default environment** and saved environments with **Public packages**, the runner may [download public dependencies](runners.md#public-dependencies) listed in the original commit before checks. Registries can see package names and versions. For private packages, choose a saved environment with **Offline only** before starting the chat. Tests run offline.
 
 If the project declares PostgreSQL or Redis in Compose or CI, or its dependencies and test settings indicate a need, [supported workers](runners.md#automatic-test-services) start them automatically. The command card shows which services started. Tests can use `TEST_DATABASE_URL` or `DATABASE_URL` and `TEST_REDIS_URL` or `REDIS_URL`. Each command starts with empty stores. Ask for migrations and tests in the same command when a project needs a schema. Publication checks use separate stores for the base and draft.
 
@@ -52,7 +52,7 @@ The web composer accepts text only. API clients can still send a validated sourc
 
 ## Compatibility
 
-Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) for workspace routing. The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0036](../packages/db/migrations/0036_public_dependencies.sql) for workspace routing and package access. The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
 New chat requires saved environment support. If the API is incompatible, the composer keeps the unsent prompt and blocks submission. Existing background task integrations retain their API behavior.
 

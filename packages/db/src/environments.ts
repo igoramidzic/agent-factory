@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
   StoreError,
+  defaultDependencyAccess,
   repositoryRevisionSchema,
   type NewTask,
   type ChatSource,
@@ -101,7 +102,7 @@ export async function saveEnvironment(
     JSON.stringify(refs),
     binding(repos),
     request.instructions ?? null,
-    request.dependencyAccess ?? null,
+    request.dependencyAccess ?? (id ? null : defaultDependencyAccess),
   ];
   try {
     const { rows } = id
