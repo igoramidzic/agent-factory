@@ -119,6 +119,8 @@ it("only reads explicit job excerpts and reuses the exact chat request after a l
   expect(selected.getAttribute("aria-current")).toBe("true");
   expect(section().getByRole("link", { name: "prices" }).getAttribute("href")).toBe(job.url);
   expect(section().getByText("2s")).toBeTruthy();
+  // The linked job takes the focus once it is listed. Move on only after it has.
+  await waitFor(() => expect(document.activeElement).toBe(selected));
   button("View excerpt").focus();
   await user.keyboard("{Enter}");
   expect(reviewTrace).toHaveBeenCalledWith(pin, ref);
