@@ -167,9 +167,21 @@ Use this when another team owns the shared module. The address `module.<name>` s
 5. Point the service's `module` block at the local folder. For dev only, using the repository's existing per-environment pattern, set `launch_stage = "BETA"`, `sandbox_launcher = true`, `sandbox_templates = [{ name = "workspace", image = "<WORKSPACE_IMAGE>" }]` and `cpu_idle = false`. Every other environment keeps the defaults.
 6. Apply the environment settings from [Prepare the dev change](#prepare-the-dev-change), step 3. Skip its step 2.
 7. Check formatting with the tools available. Inspect the full diff and run `git diff --check`.
-8. Write the four inputs as a patch against the shared module, in a file outside both checkouts, with a short request the operator can send to its owners.
+8. Write the added inputs as a patch against the shared module, in a file outside both checkouts, with a short request the operator can send to its owners.
+9. Split the uncommitted edits into the three patches below, saved outside both checkouts. Leave the edits themselves in place. Build and check the patches in a disposable worktree of `<RESOURCES_FOLDER>` at the revision last applied to dev. If you cannot tell which revision that is, use the remote branch that deploys dev and say so.
 
-Report the files kept and removed, the diff of each kept file against the pinned tag, the values each environment passes, the module's owners and anything you could not check. State what the first plan must show: no changes in any environment except dev, and in dev an update in place to the service with no replacement.
+   | Patch                 | Contains                                                                                                                      |
+   | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+   | `1-module-copy.patch` | The trimmed module folder and the changed `source` line. No environment passes any of the added inputs                        |
+   | `2-dev-sandbox.patch` | The dev values from steps 5 and 6. Applies on top of the first patch                                                          |
+   | `3-other-edits.patch` | Every other uncommitted edit, such as earlier environment setting changes. Skip it if there are none. Explain each edit in it |
+
+10. Read the pipeline definitions of both repositories, including the shared templates they use where you can open them. Change nothing. Answer these.
+    - In `<RESOURCES_FOLDER>`, which event runs a plan and which runs an apply, for each environment? Does a push to a branch apply to dev without a manual step? Is there a way to get a plan alone, such as a merge request pipeline?
+    - Which command deploys a new application image to the service? A command that changes only the image should keep the sandbox settings. One that replaces the whole service definition, such as `gcloud run services replace`, removes them unless its file has them too.
+    - Does the application release now running in dev contain `packages/sandbox-cloud-run`? Snapshots that were never pushed are not in it.
+
+Report the files kept and removed, the diff of each kept file against the pinned tag, the full service definition diff, the contents of each patch, the module's owners, the answers from step 10 and anything you could not check. In the table of values per environment, compare against the revision last applied there and mark each value as unchanged or changed. Include `AF_SIGNUP`, `AF_SCM_GITLAB_MODE` and `AF_SANDBOX_ENV`.
 
 **CPU allocation.** If the dev service has CPU throttling on (`cpu_idle = true`), report it as a separate finding. Chat work continues after a response ends and needs CPU always allocated, with or without sandboxes.
 
@@ -197,6 +209,17 @@ Continue only when steps 1 to 5 found no blocker.
 
 Report the files changed, the before and after value of each setting, the schema findings and any blocked check. Omit registry addresses, project identifiers and secret values.
 
+### Apply in two steps
+
+For the operator. Get a plan without an apply first. If a push applies to dev by itself, do not push until there is a way to see the plan.
+
+1. Apply `1-module-copy.patch` alone. The plan must show no changes in every environment, dev included. Any change means the copy differs from the shared module or the environment had already drifted. Stop and find out which.
+2. Before the second patch, build and push the workspace image and replace `<WORKSPACE_IMAGE>`. Release an application version to dev that contains `packages/sandbox-cloud-run`. An older version does not accept `AF_SANDBOX_PROVIDER=cloud-run` and fails to start.
+3. Apply `2-dev-sandbox.patch`. The plan must show one update in place, to the dev service, and nothing added, destroyed or replaced. Only the launch stage, sandbox launcher, sandbox template, CPU allocation and the settings in the patch may change. Every other environment shows no changes.
+4. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that. Afterwards run one more plan and expect no changes. If it wants to undo the launch stage or execution environment, report it before the next apply.
+
+Review `3-other-edits.patch` as a change of its own.
+
 ### Operator checks in dev
 
 The operator applies the change and runs the checks under [Verify on the deployment](../cloud-run.md#verify-on-the-deployment). Report each result. Three decide what happens next.
@@ -209,7 +232,7 @@ To roll back, restore the previous dev settings and remove the launcher and temp
 
 ## Optional Jira plugin
 
-Include migrations through `0039_plugin_actions` in the deployment plan. Wire [the Terraform switch](../cloud-run.md#jira-plugin-mode) into the API service in the resources repository. Use `jira_plugin_mode = "demo"` only in an isolated test deployment. Connect the shared CODI board under **Settings → Plugins** and verify a confirmed comment on `CODI-101` through its issue link. Direct board commands can queue real tasks.
+Include migrations through `0040_environment_rust_go` in the deployment plan. Wire [the Terraform switch](../cloud-run.md#jira-plugin-mode) into the API service in the resources repository. Use `jira_plugin_mode = "demo"` only in an isolated test deployment. Connect the shared CODI board under **Settings → Plugins** and verify a confirmed comment on `CODI-101` through its issue link. Direct board commands can queue real tasks.
 
 The default `jira_plugin_mode = "cloud"` disables the demo board. For Jira Cloud, follow [plugin setup](../agent-integrations.md#jira-cloud-plugin) with secret references and register the callback under the existing web base path. Check that ingress forwards the browser callback and the signed-in plugin routes. Without credentials, verify that **Settings → Plugins** shows setup is required.
 
