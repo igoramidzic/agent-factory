@@ -10,6 +10,7 @@ import type {
   SandboxSpec,
 } from "@af/core";
 import { privateNetworkArgs, preparedCache, PREPARED, type PreparedPolicy } from "./prepared";
+import { SERVICE_PARENT, testServices } from "./services";
 import { defaultSpawn, run } from "./process";
 import type { RunResult, SpawnFn } from "./process";
 
@@ -179,15 +180,20 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     workdir: string,
     isolated: boolean,
     prepared?: { created: number } | { restored: string },
+    serviceLabels?: string[],
   ): Sandbox {
     const resolvePath = (path: string): string => posix.resolve(workdir, path);
     let destroyed: Promise<void> | undefined;
     let frozen = false;
+    const services =
+      serviceLabels && testServices(cli, removeContainer, runtime, name, serviceLabels);
 
     return {
       id: name,
       workdir,
+      ...(services && { startServices: services.startServices }),
       async freeze() {
+        await services?.close();
         const stopped = await cli(["kill", name], { timeoutMs: 15000 });
         if (stopped.exitCode !== 0) throw new SandboxRuntimeError("Could not freeze workspace");
         frozen = true;
@@ -206,6 +212,8 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         }),
 
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
+        if (execOptions.exchange && (!prepared || !("created" in prepared) || frozen || destroyed))
+          throw new SandboxRuntimeError("Input exchange requires a live private preparation.");
         const env = execOptions.env ?? {};
         const args = ["exec", "-i", "--workdir", resolvePath(execOptions.cwd ?? ".")];
         for (const key of Object.keys(env)) {
@@ -220,6 +228,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         const result = await cli(args, {
           env,
           stdin: execOptions.stdin,
+          exchange: execOptions.exchange,
           onOutput: execOptions.onOutput,
           maxOutputBytes,
           signal: execOptions.signal,
@@ -275,7 +284,9 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       },
 
       destroy(): Promise<void> {
-        destroyed ??= removeContainer(name);
+        destroyed ??= services
+          ? services.close().finally(() => removeContainer(name))
+          : removeContainer(name);
         return destroyed;
       },
     };
@@ -328,6 +339,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           key === CREATED_LABEL ||
           key === PREPARED ||
           key === SEED_LABEL ||
+          key === SERVICE_PARENT ||
           key.includes("=") ||
           key === ""
         )
@@ -389,6 +401,19 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         workdir,
         !!isolated,
         isolated === "prepare" ? { created } : undefined,
+        isolated
+          ? [
+              "--label",
+              factoryLabel(scope),
+              "--label",
+              CREATED_LABEL + "=" + created,
+              "--label",
+              "agent-factory.private=true",
+              ...["agent-factory.task", "agent-factory.worker"].flatMap((key) =>
+                spec.labels?.[key] ? ["--label", key + "=" + spec.labels[key]] : [],
+              ),
+            ]
+          : undefined,
       );
       // Writing a file is the test: the image's user has to be able to work there.
       const prepare = () =>
@@ -460,6 +485,8 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       const known = await listSandboxes({ ...scope, stats: false });
       const found = known.find((sandbox) => sandbox.id === id);
       if (!found) return false;
+      for (const child of known.filter((s) => s.labels[SERVICE_PARENT] === id))
+        await removeContainer(child.id);
       await removeContainer(found.id);
       return true;
     },
@@ -631,7 +658,9 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 
-  let removed = 0;
+  // Podman requires containers sharing a namespace to go before their owner.
+  const services: string[] = [];
+  const owners: string[] = [];
   for (const id of ids) {
     const inspected = await run(spawn, runtime, [
       "inspect",
@@ -649,6 +678,10 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     delete labels[CREATED_LABEL];
     const gone = await options.abandoned?.(labels, age);
     if (!(gone ?? age >= options.olderThanMs)) continue;
+    (labels[SERVICE_PARENT] ? services : owners).push(id);
+  }
+  let removed = 0;
+  for (const id of [...services, ...owners]) {
     const rm = await run(spawn, runtime, ["rm", "-f", "--volumes", id]);
     if (rm.exitCode === 0) removed++;
   }

@@ -23,6 +23,10 @@ The [web chat](pi-sdk.md#private-chat-in-the-api) needs API model access and [re
 
 Upgrade through migration `0033_workspace_route` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
 
+By default, the local worker can [fetch public dependencies](runners.md#public-dependencies) during automatic setup for private commands and publication checks in **Default environment**. Registries can see package names and versions. For private packages, set `AF_PUBLIC_DEPENDENCIES=false` before starting the worker and supply packages offline.
+
+The local worker also starts [private PostgreSQL and Redis instances](runners.md#automatic-test-services) when a default chat runs a command for a repository that needs them. The first run may pull the official images. These containers publish no ports and use fresh data for each command. Set `AF_AUTOMATIC_SERVICES=false` on the worker to disable them.
+
 For a dependency-free fixture set `setup: []`. Private checks have no host database or network. Read reports before a command exits and check passed and skipped counts. **Tests did not run** means preparation failed. Expand the command for recovery guidance and see **Changes → Check history** for timings. After replacing the image, ask to rerun the check on the saved draft.
 
 #### Build an offline pnpm image
@@ -222,7 +226,7 @@ Everything the laptop has to reach, and the setting for when it cannot:
 | Debian packages               | the image build             | Proxy variables in your shell (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`) are passed to the build. `AF_SANDBOX_BUILD_NETWORK=host` if the proxy listens on this machine. |
 | A TLS-inspecting proxy        | the build and every sandbox | Put the organisation's root certificates (`*.crt`, PEM) in `deploy/sandbox/certs/` and rebuild. They are trusted by the system, Node and git.                          |
 | The model API                 | the worker on the host      | Configure the approved provider, certificates and network route on the worker.                                                                                         |
-| Package registries            | setup and checks            | `AF_SANDBOX_ENV=HTTPS_PROXY,HTTP_PROXY,NO_PROXY` for a proxy and `AF_SANDBOX_FILES` for non-secret settings.                                                           |
+| Package registries            | background tasks            | `AF_SANDBOX_ENV=HTTPS_PROXY,HTTP_PROXY,NO_PROXY` for a proxy and `AF_SANDBOX_FILES` for non-secret settings.                                                           |
 | Your git remote               | the worker, on the host     | Nothing to set: it is your own `git`                                                                                                                                   |
 
 The default local sandbox includes Go and stable Rust with Cargo, rustup, rustfmt and Clippy. The build downloads missing toolchains from `go.dev`, `sh.rustup.rs` and `static.rust-lang.org`.

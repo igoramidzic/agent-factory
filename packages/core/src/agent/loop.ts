@@ -15,7 +15,7 @@ import type {
 } from "../api-contract";
 import type { DraftContent } from "../pipeline/drafts";
 import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
-import type { RepositoryAccess } from "../ports/repository";
+import type { RepositoryAccess, RepositoryDiscovery } from "../ports/repository";
 import type { AgentRole } from "../domain";
 import type { Effort } from "../ports/model";
 
@@ -265,6 +265,8 @@ export interface ConversationOptions {
     checkpoint?: ExecutionCheckpoint;
   };
   repository?: RepositoryAccess;
+  discovery?: RepositoryDiscovery;
+  canSelectTarget?: boolean;
   /** Pinned, read-only sources. Drafts and execution always target the primary. */
   contextRepositories?: { name: string; repository: RepositoryAccess }[];
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };

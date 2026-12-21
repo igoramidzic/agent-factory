@@ -42,6 +42,7 @@ import {
   deleteEnvironmentQuerySchema,
   setChatRepositoriesSchema,
   type CreateConversationRequest,
+  type DiscoverRepositories,
   type ChatSource,
   repositoryRevisionSchema,
   conversationEventSchema,
@@ -145,6 +146,7 @@ export interface AppOptions {
   publicationProviders?: string[];
   submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
+  discovery?: DiscoverRepositories;
   citedDraft?: PgStore["citedDraft"];
   storeDraft?: PgStore["taskDraft"];
   taskModels?: CatalogResponse["taskModels"];
@@ -1136,7 +1138,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(404, "not_found", "No such chat.");
         if (task.options.setupEnvironment)
           throw new HttpError(409, "conflict", "Start a new setup chat to change repositories.");
-        const { version, repositories } = parse(setChatRepositoriesSchema, request.body);
+        const { version, repositories, expected } = parse(setChatRepositoriesSchema, request.body);
         if (
           !TERMINAL_STATUSES.includes(task.status) ||
           (task.options.scopeVersion ?? 0) !== version
@@ -1159,8 +1161,29 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           task.options.contextRepos,
         );
         const revision = task.repoId ? undefined : await pin(user, primary);
+        if (
+          expected &&
+          (!revision ||
+            primary.readOnly ||
+            primary.slug !== expected.slug ||
+            primary.scmProvider !== expected.provider ||
+            (expected.sha && expected.sha !== revision.sha))
+        )
+          throw new HttpError(
+            409,
+            "conflict",
+            "The repository or revision changed. Check the latest code before continuing.",
+          );
         return detail(
-          await store.setChatRepositories(user, task.id, version, primary, context, revision),
+          await store.setChatRepositories(
+            user,
+            task.id,
+            version,
+            primary,
+            context,
+            revision,
+            expected?.turn,
+          ),
           request,
         );
       });
@@ -1296,7 +1319,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         if (
           task.options.workflow !== "conversation" ||
           !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute) ||
-          !task.repoId ||
           !options.privateRepositories
         )
           throw missing;
@@ -1307,11 +1329,26 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         if (answer?.type !== "task.completed") throw missing;
         const citation = answer.payload.citations?.[index];
         if (!citation) throw missing;
+        const signal = AbortSignal.timeout(15000);
+        reply.header("Cache-Control", "private, no-store");
+        // A discovery citation belongs to its answer, even after the owner
+        // has chosen a different project to work in.
+        if (citation.discovery) {
+          if (!options.discovery || citation.draftRevision) throw missing;
+          try {
+            const access = options
+              .discovery(task.requesterId, signal)
+              .access(citation.discovery, citation.sha);
+            return await readCitedFile(access, citation, signal);
+          } catch {
+            throw missing;
+          }
+        }
+        if (!task.repoId) throw missing;
         const context = task.options.contextRepos?.find(
           (r) => r.tla + "/" + r.repo === citation.repository,
         );
         if (citation.repository && (!context || citation.draftRevision)) throw missing;
-        const signal = AbortSignal.timeout(15000);
         try {
           const access = options.privateRepositories(
             {
@@ -1334,7 +1371,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           const draft = citation.draftRevision
             ? await options.citedDraft?.(task.id, citation.draftRevision)
             : undefined;
-          reply.header("Cache-Control", "private, no-store");
           return await readCitedFile(access, citation, signal, draft);
         } catch {
           throw missing;

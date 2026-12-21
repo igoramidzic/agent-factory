@@ -253,12 +253,14 @@ export function TaskView({
       </TaskSummary>
 
       <div className="flex min-h-0 flex-1">
-        {/* The conversation makes room for the details beside it only where its centred column
-            (max-w-3xl, 48rem) would run under them (w-68, 17rem): then just enough to clear them. */}
+        {/* The conversation ends where the details begin (w-80, 20rem), so its scroll bar stays
+            beside them instead of under them. Its centred column (max-w-3xl, 48rem) moves back
+            right by as much of that as the room allows, staying centred in the whole width until
+            it would run into the details, and then just clear of them. */}
         <div
           className={cn(
-            "flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
-            railOpen && "pr-[clamp(0px,calc(82rem-100%),17rem)]",
+            "@container flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
+            railOpen && "pr-80 [--rail-shift:clamp(0px,calc(100cqw-48rem),20rem)]",
           )}
         >
           <div
@@ -266,63 +268,65 @@ export function TaskView({
             data-slot="task-history"
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8"
           >
-            <div
-              data-slot="task-thread"
-              className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
-            >
-              {task.setupEnvironment && (
-                <div className="mx-auto grid max-w-md justify-items-center gap-3 py-5 text-center">
-                  <BrandMark className="size-12" />
-                  <h2 className="text-base font-medium">Environment setup</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Boxes inspects your repositories and suggests tools and checks. Review the
-                    settings before saving them for future chats.
-                  </p>
-                </div>
-              )}
-              <RequesterMessage
-                at={task.createdAt}
-                requester={
-                  task.startSource === "automatic"
-                    ? "MR automation"
-                    : task.startSource === "mcp"
-                      ? `${author} via MCP`
-                      : author
-                }
+            <div className="pl-(--rail-shift) transition-[padding] duration-300 ease-panel motion-reduce:transition-none">
+              <div
+                data-slot="task-thread"
+                className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
               >
-                <Request text={task.prompt} />
-              </RequesterMessage>
-              {error && (
-                <Alert variant="destructive">
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
-              )}
-              {loading ? (
-                <p role="status" className="text-xs text-muted-foreground">
-                  Loading activity…
-                </p>
-              ) : items.length === 0 && !error ? (
-                <p className="text-xs text-muted-foreground">No activity yet.</p>
-              ) : (
-                <OpenSource value={onSource ?? null}>
-                  <Timeline
-                    onSideChat={onSideChat}
-                    items={items}
-                    live={live && !context?.compacting}
-                    requester={mine ? undefined : requester}
-                  />
-                </OpenSource>
-              )}
-              {task.error &&
-                !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
+                {task.setupEnvironment && (
+                  <div className="mx-auto grid max-w-md justify-items-center gap-3 py-5 text-center">
+                    <BrandMark className="size-12" />
+                    <h2 className="text-base font-medium">Environment setup</h2>
+                    <p className="text-sm text-muted-foreground">
+                      Boxes inspects your repositories and suggests tools and checks. Review the
+                      settings before saving them for future chats.
+                    </p>
+                  </div>
+                )}
+                <RequesterMessage
+                  at={task.createdAt}
+                  requester={
+                    task.startSource === "automatic"
+                      ? "MR automation"
+                      : task.startSource === "mcp"
+                        ? `${author} via MCP`
+                        : author
+                  }
+                >
+                  <Request text={task.prompt} />
+                </RequesterMessage>
+                {error && (
                   <Alert variant="destructive">
-                    <AlertDescription className="whitespace-pre-wrap">
-                      {task.error}
-                    </AlertDescription>
+                    <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
-              {changes}
-              {question}
+                {loading ? (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    Loading activity…
+                  </p>
+                ) : items.length === 0 && !error ? (
+                  <p className="text-xs text-muted-foreground">No activity yet.</p>
+                ) : (
+                  <OpenSource value={onSource ?? null}>
+                    <Timeline
+                      onSideChat={onSideChat}
+                      items={items}
+                      live={live && !context?.compacting}
+                      requester={mine ? undefined : requester}
+                    />
+                  </OpenSource>
+                )}
+                {task.error &&
+                  !items.some((item) => item.kind === "outcome" && item.text === task.error) && (
+                    <Alert variant="destructive">
+                      <AlertDescription className="whitespace-pre-wrap">
+                        {task.error}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                {changes}
+                {question}
+              </div>
             </div>
           </div>
 
@@ -350,7 +354,9 @@ export function TaskView({
                 <ArrowDownIcon />
               </Button>
             )}
-            <div className="mx-auto w-full max-w-3xl">{children}</div>
+            <div className="pl-(--rail-shift) transition-[padding] duration-300 ease-panel motion-reduce:transition-none">
+              <div className="mx-auto w-full max-w-3xl">{children}</div>
+            </div>
           </div>
         </div>
         {wide && (
@@ -360,7 +366,7 @@ export function TaskView({
             aria-label="Chat details"
             inert={!railOpen}
             data-state={listed ? "open" : "closed"}
-            className="absolute right-0 max-h-[calc(100%-3.5rem)] w-68 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none"
+            className="absolute right-0 max-h-[calc(100%-3.5rem)] w-80 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none"
           >
             {!task.environment && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
             <TaskDetails task={task}>{details}</TaskDetails>

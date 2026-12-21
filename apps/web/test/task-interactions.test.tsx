@@ -74,7 +74,7 @@ it.each(["Enter", "Send message"])("keeps focus after the first message via %s",
       },
     },
   );
-  await user.click(await screen.findByRole("button", { name: "Environment" }));
+  await user.click(await screen.findByRole("button", { name: "Default environment" }));
   await user.click(await screen.findByRole("option", { name: "Launch" }));
   await user.type(await screen.findByRole("textbox", { name: "Message" }), "Hello");
   if (send === "Enter") await user.keyboard("{Enter}");

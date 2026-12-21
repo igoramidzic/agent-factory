@@ -71,9 +71,8 @@ export const mirrorNetwork = {
   },
 };
 
-async function download(raw: string, expected: string, signal: AbortSignal) {
-  const url = approvedUrl(raw);
-  const addresses = await mirrorNetwork.resolve(url.hostname, signal);
+export async function publicAddress(host: string, signal: AbortSignal) {
+  const addresses = await mirrorNetwork.resolve(host, signal);
   const local = new Set(
     Object.values(networkInterfaces()).flatMap((list) => list?.map((n) => n.address) ?? []),
   );
@@ -81,10 +80,16 @@ async function download(raw: string, expected: string, signal: AbortSignal) {
     addresses.length && addresses.every((ip) => isIPv4(ip) && !blocked.check(ip) && !local.has(ip)),
   );
   signal.throwIfAborted();
+  return addresses[0]!;
+}
+
+async function download(raw: string, expected: string, signal: AbortSignal) {
+  const url = approvedUrl(raw);
+  const address = await publicAddress(url.hostname, signal);
   // No second DNS lookup, shared agents, environment proxies, cookies or
   // redirects. TLS SNI and certificate verification use the original host.
   const response = await mirrorNetwork.request({
-    hostname: addresses[0],
+    hostname: address,
     family: 4,
     port: 443,
     servername: url.hostname,

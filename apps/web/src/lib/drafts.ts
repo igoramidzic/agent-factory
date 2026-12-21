@@ -58,8 +58,8 @@ export function readDraft(key: string): Draft {
           text: saved.text,
           repo,
           ...(contextRepos.length && { contextRepos }),
-          ...(repo &&
-            typeof saved.environment?.id === "string" &&
+          // A stale environment must still block sending, even if its primary was lost.
+          ...(typeof saved.environment?.id === "string" &&
             Number.isSafeInteger(saved.environment.version) && {
               environment: { id: saved.environment.id, version: saved.environment.version },
             }),

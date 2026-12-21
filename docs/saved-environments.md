@@ -1,10 +1,12 @@
 # Saved environments
 
-An environment is a private, reusable setup for one to five repositories. Choose a default repository, toolchain, dependency policy and notes. Boxes checks access and resolves the commits when a chat starts. PostgreSQL keeps the conversation and private draft. When a command needs files, an isolated runner prepares a clean checkout and runs the command in a temporary copy.
+**Default environment** lets you [start a chat and choose a repository later](workspace-chat.md#environments-and-repositories). It has no saved template, shared checkout or extra repository permissions.
+
+A saved environment is a private, reusable setup for one to five repositories. Choose a default repository, toolchain, dependency policy and notes. Boxes checks access and resolves the commits when a chat starts. PostgreSQL keeps the conversation and private draft. When a command needs files, an isolated runner prepares a clean checkout and runs the command in a temporary copy.
 
 ## Start with a project
 
-1. Open **Environment → Create environment**. Search by name or filter by account. Select the storefront, API and design system, for example. The picker keeps its size and shows a count. **Get started** opens a read-only setup chat. **Manual setup** opens the editor directly without a model call.
+1. Open **Default environment → Create environment** in a new chat. Search by name or filter by account. Select the storefront, API and design system, for example. The picker keeps its size and shows a count. **Get started** opens a read-only setup chat. **Manual setup** opens the editor directly without a model call.
 2. The setup agent reads the pinned repositories and proposes a project type and setup notes. Tell it about a required SDK, a subdirectory or an unusual test command. Check its recommendations against the project documentation. The setup chat cannot run commands, make edits or publish changes.
 3. Use **Edit environment** above the message box to show the environment panel. Choose a name and default working repository. Use **Automatic** for mixed languages or choose an explicit runtime. Your edits take precedence over later suggestions. **Use latest suggestions** replaces the edited profile and notes. Notes guide future chats. Keep secrets out of them.
 4. Choose **Needs attention** above the message box to review dependency access and repository commits. Review is optional. It never grants access to a running job.
@@ -12,7 +14,7 @@ An environment is a private, reusable setup for one to five repositories. Choose
 
 ## Review access and commits
 
-**Offline only** is the default for new environments in the UI. Use dependencies in the image or checkout. **Approved pnpm mirror** lets a configured runner fetch a reviewed package bundle for this repository and lockfile before setup. The runner enforces the setting for commands and publication checks. Existing templates with no setting keep their previous mirror behavior. Commands run offline in both modes. There is no arbitrary domain list, inbound SSH or preview server.
+**Offline only** is the default for new environments in the UI. Use dependencies in the image or checkout. **Approved pnpm mirror** lets a configured runner fetch a reviewed package bundle for this repository and lockfile before setup. The runner enforces the setting for commands and publication checks. Existing templates with no setting keep their previous mirror behavior. Commands run offline in both modes. Saved environments never use the [public downloads](runners.md#public-dependencies) available in **Default environment**. There is no arbitrary domain list, inbound SSH or preview server.
 
 Choose **Next** to accept the draft setting. **Skip** leaves the item pending and discards an unconfirmed radio choice. The forward arrow also confirms the setting. The back arrow returns to it. Close the card to return to chat. Check the short commit IDs and the primary label. Newly added repositories have no setup pin. To include them in the agent's inspection, start a new setup chat with the complete selection. **Finish review** returns to the editor. Changes to access, selection or default target bring the relevant item back for review.
 
@@ -20,9 +22,9 @@ The count tracks this visit. The setup chat remains in history, while unsaved ed
 
 ## Work across repositories
 
-In a new chat, open **Environment** or the selected environment name. Search by environment or repository, then click a result or use the arrow keys and Enter. Press Escape to keep your current selection. **Manage environments** opens the full list for editing, and **New environment** starts setup.
+In a new chat, open **Default environment** or the selected environment name. Search by environment or repository, then click a result or use the arrow keys and Enter. Press Escape to keep your current selection. **Manage environments** opens the full list for editing.
 
-1. Start a chat with the saved environment. Open **Work in** to pick the primary repository. Under **Also edit**, check additional writable targets. Unchecked repositories provide read-only source context. Editing and execution must be enabled. The service rejects the whole launch if capacity or access checks fail.
+1. Before sending, reopen the saved environment and select **Edit targets**. Under **Work in**, pick the primary repository. Under **Also edit**, check additional writable targets. Unchecked repositories provide read-only source context. Editing and execution must be enabled. The service rejects the whole launch if capacity or access checks fail.
 2. Send your message directly. When a command needs a checkout, the runner automatically prepares or restores it. A question that only reads source can skip the runner entirely. Check the command details for setup status and exit codes.
 3. To edit, send a prompt such as “Update the checkout form and API to accept a purchase order number. Keep the field optional and run the focused tests in each project.” Boxes opens one linked chat per edit target using the same starting revisions. Use the repository switcher in the header to move between them. Each has its own model usage, command history, draft, cancellation and approval.
 4. Inspect **Changes** and check results in each chat. Sibling chats read the original revisions. They cannot see each other's pending edits. Check the combined changes in integration CI or use approved packages and fixtures before merging.
@@ -125,9 +127,9 @@ The Docker adapter keeps up to four prepared workspaces by default in the local 
 | .NET         | `AF_ENVIRONMENT_DOTNET_IMAGE`                             | `localhost/af-environment-dotnet:v1` with .NET SDK 10                      |
 | Universal    | `AF_ENVIRONMENT_UNIVERSAL_IMAGE`                          | Operator's general image or `AF_SANDBOX_IMAGE`                             |
 
-The repository and team catalog image overrides come first. An unconfigured explicit profile falls back to the default image. A configured image that fails to start must be fixed by the operator. All images need Bash, core utilities, Git, Node 24 for draft materialization and a writable empty `/workspace`. Repositories cannot upload or choose arbitrary images through a saved profile.
+The repository and team catalog image overrides come first. Chats with no saved environment use Automatic for both commands and publication checks once you choose a working repository. An unconfigured explicit profile falls back to the default image. A configured image that fails to start must be fixed by the operator. All images need Bash, core utilities, Git, Node 24 for draft materialization and a writable empty `/workspace`. Repositories cannot upload or choose arbitrary images through a saved profile.
 
-A toolchain image supplies the runtime. A repository with external dependencies also needs an offline supply of its packages. For a dependency-free project, a trusted catalog can use `setup: []`. Otherwise use these approaches.
+A toolchain image supplies the runtime. For saved environments, provide the project's dependencies offline or through the approved pnpm mirror. For a dependency-free project, a trusted catalog can use `setup: []`. Otherwise use these approaches.
 
 - **Node.js** — Use the lockfile-specific `deploy/sandbox/pnpm-offline.Containerfile` recipe in `docs/local.md` or the approved pnpm bundle policy in `docs/runners.md`. For npm and Yarn provide the correct client and prepared offline cache. Never copy developer credential files. Require a reviewed setup for packages needing build scripts.
 - **Python** — Add approved wheels under `/opt/wheels` in a derived image. The private environment is in `.venv`. Run `.venv/bin/python -m pytest`. Projects using uv, Poetry, Ruff or custom backends need those tools and their offline dependencies in the image.

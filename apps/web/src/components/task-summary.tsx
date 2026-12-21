@@ -14,11 +14,12 @@ import {
   SettingsIcon,
   SquareIcon,
   UserIcon,
-  type LucideIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode, type Ref } from "react";
+import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { EnvironmentManager } from "@/components/environments";
+import { GithubIcon } from "@/components/github-icon";
+import { GitlabIcon } from "@/components/gitlab-icon";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { environmentChoices } from "@/lib/environments";
@@ -55,13 +56,29 @@ export function copyChatLink() {
   void copyText(window.location.origin + window.location.pathname, "Link");
 }
 
+/** A repository's host mark, from its catalog entry or else its address, or a plain repository. */
+export function repositoryIcon(provider: string | undefined, url: string | null) {
+  const host = /^https?:\/\/([^/:?#]+)/i.exec(url ?? "")?.[1]?.toLowerCase() ?? "";
+  if (provider === "github" || host === "github.com") return GithubIcon;
+  if (provider === "gitlab" || /(^|\.)gitlab\./.test(host)) return GitlabIcon;
+  return FolderGit2Icon;
+}
+
+function providerOf(
+  catalog: { tlas: { key: string; repos: { name: string; scmProvider?: string }[] }[] } | undefined,
+  tla: string | null,
+  repo: string | null,
+) {
+  return catalog?.tlas.find((t) => t.key === tla)?.repos.find((r) => r.name === repo)?.scmProvider;
+}
+
 /** One line of the chat's details: an icon for what it is, then its value. */
 function Fact({
   icon: Icon,
   label,
   children,
 }: {
-  icon: LucideIcon;
+  icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>;
   label: string;
   children: ReactNode;
 }) {
@@ -119,9 +136,10 @@ export function hasTaskDetails(task: TaskDto, extra?: ReactNode): boolean {
 function EnvironmentFacts({
   task,
   environment,
-  children,
+  repository,
 }: {
-  children: ReactNode;
+  /** The working repository's line, given its host from the catalog. */
+  repository: (provider: string | undefined) => ReactNode;
   task: TaskDto;
   environment: NonNullable<TaskDto["environment"]>;
 }) {
@@ -163,13 +181,18 @@ function EnvironmentFacts({
           </>
         )}
       </Fact>
-      {children}
+      {repository(providerOf(catalog.data, task.tla, task.repo))}
       {environment.repositories.map(({ tla, repo }, index) => {
         if (tla === task.tla && repo === task.repo) return null;
         const ref = { tla, repo, repoSlug: choices?.[index]?.slug ?? null };
+        const url = taskRepoUrl(ref);
         return (
-          <Fact key={tla + "/" + repo} icon={FolderGit2Icon} label="Repository">
-            <RepositoryLink fullPath label={taskTarget(ref) ?? repo} url={taskRepoUrl(ref)} />
+          <Fact
+            key={tla + "/" + repo}
+            icon={repositoryIcon(providerOf(catalog.data, tla, repo), url)}
+            label="Repository"
+          >
+            <RepositoryLink fullPath label={taskTarget(ref) ?? repo} url={url} />
           </Fact>
         );
       })}
@@ -183,11 +206,14 @@ function EnvironmentFacts({
  */
 export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactNode }) {
   const target = taskTarget(task);
-  const workingRepo = target && (
-    <Fact icon={FolderGit2Icon} label="Repository">
-      <RepositoryLink fullPath={!!task.environment} label={target} url={taskRepoUrl(task)} />
-    </Fact>
-  );
+  const url = taskRepoUrl(task);
+  // Outside an environment the address alone names the host: these facts also render signed out.
+  const workingRepo = (provider?: string) =>
+    target && (
+      <Fact icon={repositoryIcon(provider, url)} label="Repository">
+        <RepositoryLink fullPath={!!task.environment} label={target} url={url} />
+      </Fact>
+    );
   const place = !!task.environment || !!target || !task.mine;
   const branch =
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
@@ -198,11 +224,14 @@ export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactN
       {place && (
         <dl className="grid grid-cols-1 text-muted-foreground">
           {task.environment ? (
-            <EnvironmentFacts key={task.id} task={task} environment={task.environment}>
-              {workingRepo}
-            </EnvironmentFacts>
+            <EnvironmentFacts
+              key={task.id}
+              task={task}
+              environment={task.environment}
+              repository={workingRepo}
+            />
           ) : (
-            workingRepo
+            workingRepo()
           )}
           {!task.mine && (
             <Fact icon={UserIcon} label="Asked by">
@@ -243,7 +272,7 @@ export function TaskDetails({ task, children }: { task: TaskDto; children?: Reac
   return (
     <>
       {task.environment && (
-        <h2 className="mb-1.5 text-[0.625rem] font-medium text-muted-foreground/60">Environment</h2>
+        <h2 className="mb-2 font-medium text-muted-foreground/70">Environment</h2>
       )}
       <TaskFacts task={task}>{children}</TaskFacts>
     </>

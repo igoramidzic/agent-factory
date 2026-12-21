@@ -1,4 +1,5 @@
-import { LocalSandboxProvider } from "../src/testing";
+import * as services from "../src/pipeline/test-services";
+import { InMemoryStore, LocalSandboxProvider } from "../src/testing";
 import { setupExplanation } from "../src/api-contract";
 import { planVerification } from "../src/pipeline/verify";
 import { runPrivateSetup } from "../src/pipeline/private-setup";
@@ -74,6 +75,96 @@ it("evicts idle workspaces, hands them out once and destroys overflow", async ()
     expect(destroy).toHaveBeenCalledTimes(3);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("never replays a warm check after service startup, including a revoked mirror policy", async () => {
+  const sha = "a".repeat(40);
+  const detect = vi.spyOn(services, "detectTestServices").mockResolvedValue(["redis"]);
+  const launch = vi.fn(async () => ({ REDIS_URL: "redis://127.0.0.1:6379" }));
+  const exec = vi.fn(async (cmd: string) => ({
+    stdout: cmd.startsWith("realpath") ? "/workspace" : sha,
+    stderr: "",
+    exitCode: 0,
+    timedOut: false,
+  }));
+  const provider = {
+    id: "docker",
+    cleanup: async () => 0,
+    create: async (): Promise<Sandbox> => ({
+      id: "test",
+      workdir: "/workspace",
+      exec,
+      startServices: launch,
+      freeze: async () => {},
+      destroy: async () => {},
+      readFile: vi.fn(),
+      writeFile: vi.fn(),
+    }),
+  };
+  const scm = { getCloneAccess: async () => ({ snapshot: async () => new Uint8Array() }) };
+  const store = new InMemoryStore();
+  const repo = store.addRepo(store.addTla("DEV", "Dev"), "app", "app", {
+    setup: [],
+    scmProvider: "git",
+  });
+  const cache = new PreparedWorkspaces(2, 60000);
+  const events: string[] = [];
+  let revoked = false;
+  async function run(saved = false) {
+    events.length = 0;
+    return executeCommand(
+      {
+        image: "test",
+        setupTimeoutMs: 30000,
+        cache,
+        automaticServices: true,
+        authorize: async () => ({ scm: scm as unknown as ScmProvider, scope: "private" }),
+        sandboxes: provider,
+        mirror: async () =>
+          revoked ? undefined : { key: "approved", timeoutMs: 1, prepare: vi.fn() },
+      },
+      {
+        operation: { command: "npm test", cwd: ".", timeoutSeconds: 5 },
+        id: "execution",
+        taskId: "task",
+        lease: "lease",
+        toolCallId: "check",
+        requesterId: "owner",
+        repo,
+        revision: { sha, provider: "git", ref: "main" },
+        environment: saved
+          ? {
+              id: "saved",
+              version: 1,
+              profile: "auto",
+              name: "Saved",
+              repositories: [{ tla: "DEV", repo: "app" }],
+            }
+          : undefined,
+      },
+      async (event) => {
+        events.push(event.phase);
+      },
+      new AbortController().signal,
+    );
+  }
+  try {
+    expect((await run(true)).exitCode).toBe(0);
+    expect(detect).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    expect(await run()).toMatchObject({ exitCode: 0, services: ["redis"] });
+    launch.mockImplementationOnce(async () => {
+      revoked = true;
+      return { REDIS_URL: "redis://127.0.0.1:6379" };
+    });
+    expect(await run()).toMatchObject({ warm: true, failure: "setup", exitCode: null });
+    expect(events).toEqual(["reused", "services"]);
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(launch).toHaveBeenCalledTimes(2);
+  } finally {
+    detect.mockRestore();
+    await cache.close();
   }
 });
 

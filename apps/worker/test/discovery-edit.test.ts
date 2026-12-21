@@ -1,0 +1,191 @@
+import { randomUUID } from "node:crypto";
+import { buildApp } from "@af/api";
+import { createTokenAuth, generateToken, hashToken } from "@af/api/auth";
+import { conversationEventSchema, createClient, listAllEvents } from "@af/client/browser";
+import { createGitFixture, ScriptedModel } from "@af/core/testing";
+import { hasTestDatabase } from "@af/db/testing";
+import { expect, it, vi } from "vitest";
+import { startConversations } from "../../api/src/conversations";
+import { conversationDiscovery } from "../../api/src/discovery";
+import { conversationRepositories } from "../../api/src/repositories";
+import { executionWorker } from "../src/execution";
+import { createSandboxProvider } from "../src/providers";
+import { publicationFixture } from "./publication-fixture";
+
+it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
+  "compares repositories before selection, then edits, tests and publishes only the chosen repository in the same chat",
+  async ({ onTestFinished }) => {
+    const f = await publicationFixture();
+    onTestFinished(() => f.cleanup());
+    const { store, owner, repo, env, remote } = f;
+    env.AF_GITHUB_ENABLED = false;
+    const other = await createGitFixture({ "script.sh": "two\n" });
+    onTestFinished(() => other.cleanup());
+    await f.pool.query(
+      "INSERT INTO repos(tla_id,name,slug,scm_provider,read_only) VALUES ($1,'reference',$2,'git',true)",
+      [repo.tlaId, other.path],
+    );
+    const repositories = conversationRepositories(store, env);
+    const discovery = conversationDiscovery(store, env, repositories);
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      executionEnabled: true,
+      editingEnabled: true,
+      privateRepositories: repositories,
+      discovery,
+      storeDraft: store.taskDraft.bind(store),
+      submitPublication: store.submitPublication.bind(store),
+      publicationProviders: ["git"],
+    });
+    onTestFinished(() => app.close());
+    const token = generateToken();
+    await store.createApiToken({
+      userId: owner.id,
+      name: "discovery",
+      tokenHash: hashToken(token),
+    });
+    const api = createClient({ token, baseUrl: await app.listen({ host: "127.0.0.1", port: 0 }) });
+    const path = "script.sh";
+    const command = "grep -qx two script.sh && node --test example.test.cjs";
+    const models = new ScriptedModel((_, __, request) => {
+      if (request.system.startsWith("Classify user intent"))
+        return [
+          [{ text: "EDIT" }],
+          [{ tool: "run_command", input: { command, cwd: ".", timeoutSeconds: 30 } }],
+          [{ text: "Updated and tested." }],
+        ];
+      if (request.tools.some((t) => t.name === "edit_files"))
+        return [
+          [
+            {
+              tool: "edit_files",
+              input: { edits: [{ action: "replace", path, old_text: "one", new_text: "two" }] },
+            },
+          ],
+        ];
+      return [
+        [{ tool: "search_repositories", input: { query: "", offset: 0 } }],
+        ["DEV/reference", "DEV/demo"].map((repository) => ({
+          tool: "read_file",
+          input: { repository, path, startLine: 1, endLine: 1 },
+        })),
+        [{ tool: "propose_repository", input: { repository: "DEV/demo" } }],
+        [
+          {
+            text: "Demo has one and reference has two.\nAF_SOURCES: DEV/demo//script.sh:1 DEV/reference//script.sh:1",
+          },
+        ],
+      ];
+    });
+    const warn = vi.fn();
+    onTestFinished(
+      await startConversations(store, models, env, warn, repositories, undefined, discovery),
+    );
+    const prompt =
+      "Compare script.sh in demo and reference, then change demo to match reference and run tests.";
+    const { id } = await api.createConversation({ requestId: randomUUID(), prompt });
+    const wait = () =>
+      vi.waitFor(
+        async () => {
+          const chat = await api.getTask(id);
+          expect(chat.status).toBe("completed");
+          return chat;
+        },
+        { timeout: 10000 },
+      );
+    expect(await wait()).toMatchObject({
+      repo: null,
+      chat: { edit: false, execute: false, scopeVersion: 0 },
+    });
+    const events = await listAllEvents(api, id);
+    expect(events.some((e) => e.type === "execution")).toBe(false);
+    const answer = conversationEventSchema.parse(
+      events.findLast((e) => e.type === "task.completed"),
+    );
+    if (answer.type !== "task.completed") throw Error("Missing comparison");
+    const { workIn, continueRequest, turn, citations } = answer.payload;
+    expect(citations?.map((c) => c.sha).sort()).toEqual([f.sha, other.head].sort());
+    expect(continueRequest).toBe(prompt);
+    expect(workIn).toMatchObject({
+      provider: "git",
+      slug: f.path,
+      sha: f.sha,
+      ref: { tla: "DEV", repo: "demo" },
+    });
+    const { provider, slug, sha, ref } = workIn!;
+    const attached = await api.setChatRepositories(id, {
+      version: 0,
+      repositories: [ref!],
+      expected: { provider, slug, sha, turn },
+    });
+    expect(attached).toMatchObject({ id, repo: "demo", chat: { edit: true, scopeVersion: 1 } });
+    await api.sendMessage(id, {
+      requestId: randomUUID(),
+      scopeVersion: attached.chat!.scopeVersion,
+      text: continueRequest!,
+      turn: { intent: "edit" },
+    });
+    const worker = executionWorker(
+      env,
+      store,
+      "worker",
+      createSandboxProvider(env),
+      async () => null,
+      f.models,
+    );
+    onTestFinished(() => worker.close());
+    const work = async () => {
+      const claim = await vi.waitFor(
+        async () => {
+          const next = await store.claimWork("worker", 30000, worker.limits);
+          if (!next) throw Error("Waiting for workspace");
+          return next;
+        },
+        { timeout: 10000 },
+      );
+      expect(claim.id).toBe(id);
+      expect((claim.execution ?? claim.publication)?.repo.id).toBe(repo.id);
+      const signal = new AbortController().signal;
+      if (claim.execution) await worker.run(claim.execution, signal);
+      else await worker.publish(claim.publication!, signal);
+    };
+    await work();
+    await work();
+    expect((await wait()).turns).toBe(2);
+    const edit = models.requests.find((request) =>
+      request.tools.some((t) => t.name === "edit_files"),
+    );
+    expect(JSON.stringify(edit?.messages)).toContain("Demo has one and reference has two.");
+    const { files, draft } = await api.taskChanges(id);
+    expect(files).toMatchObject([{ path }]);
+    expect(files[0]?.diff).toContain("+two");
+    const revision = draft!.current!.id;
+    expect(draft?.checks).toMatchObject([
+      { current: true, revision, operation: { command }, result: { exitCode: 0 } },
+    ]);
+    const branch = "af/discovery";
+    await api.publication(id, {
+      action: "prepare",
+      requestId: randomUUID(),
+      revision,
+      branch,
+      message: "Match reference script",
+    });
+    await work();
+    const ready = (await api.taskChanges(id)).draft!.publication!;
+    expect(ready.phase, ready.issue).toBe("ready");
+    expect(remote("branch", "--list", branch)).toBe("");
+    await api.publication(id, {
+      action: "confirm",
+      requestId: randomUUID(),
+      id: ready.id,
+      approval: ready.approval!,
+    });
+    await work();
+    expect(remote("show", branch + ":" + path)).toBe("two\n");
+    expect(remote("show", "main:" + path)).toBe("one\n");
+    expect(warn).not.toHaveBeenCalled();
+  },
+  120000,
+);

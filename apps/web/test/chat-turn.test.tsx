@@ -270,7 +270,8 @@ it("keeps steering in the active mode, stops and resumes without an approval", a
 
 it("queues with Command Enter and keeps regular sends for steering", async () => {
   const { user, sendMessage } = setup({ status: "running" });
-  await screen.findByRole("button", { name: "Queue" });
+  await screen.findByRole("button", { name: "Stop task" });
+  expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
   await user.type(input(), "One{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(input()).toHaveProperty("value", ""));
   expect(sendMessage.mock.calls[0]?.[1]).toMatchObject({
@@ -278,8 +279,7 @@ it("queues with Command Enter and keeps regular sends for steering", async () =>
     queue: true,
     turn: { intent: "plan" },
   });
-  await user.type(input(), "Two");
-  await user.click(button("Queue"));
+  await user.type(input(), "Two{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(input()).toHaveProperty("value", ""));
   expect(sendMessage.mock.calls[1]?.[1]).toMatchObject({ text: "Two", queue: true });
   await user.type(input(), "Now{Enter}");
@@ -290,11 +290,11 @@ it("queues with Command Enter and keeps regular sends for steering", async () =>
 it("keeps the draft and retry key if queueing fails", async () => {
   const { user, sendMessage } = setup({ status: "running" });
   sendMessage.mockRejectedValueOnce(new Error("Offline"));
-  await screen.findByRole("button", { name: "Queue" });
+  await screen.findByRole("button", { name: "Stop task" });
   await user.type(input(), "Save this{Meta>}{Enter}{/Meta}");
   await screen.findByText("Offline");
   expect(input()).toHaveProperty("value", "Save this");
-  await user.click(button("Queue"));
+  await user.keyboard("{Meta>}{Enter}{/Meta}");
   await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
   expect(sendMessage.mock.calls[1]).toEqual(sendMessage.mock.calls[0]);
 });

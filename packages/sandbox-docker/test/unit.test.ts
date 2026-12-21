@@ -1,9 +1,9 @@
 import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import { PassThrough, type Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { cleanupOrphans, createDockerSandboxProvider, listSandboxes, parseSizeMb } from "../src";
 import type { ChildLike, SpawnFn } from "../src";
-import { TailBuffer } from "../src/process";
+import { defaultSpawn, run, TailBuffer } from "../src/process";
 
 interface Call {
   command: string;
@@ -183,6 +183,91 @@ async function newSandbox(
   if (script) h.setScript(script);
   return { ...h, sandbox };
 }
+
+describe("setup exchange", () => {
+  it("answers a real child in both directions, keeping only the requested output tail", async () => {
+    let input: Writable;
+    let output = "";
+    const script = 'process.stdout.write("ready"); process.stdin.pipe(process.stdout)';
+    const result = await run(defaultSpawn, process.execPath, ["-e", script], {
+      maxOutputBytes: 4,
+      timeoutMs: 3000,
+      exchange(stdin) {
+        input = stdin;
+      },
+      onOutput(stream, chunk) {
+        if (stream !== "stdout") return;
+        output += Buffer.from(chunk).toString();
+        if (output === "ready") input.write("hello");
+        if (output === "readyhello") input.end("done");
+      },
+    });
+    expect(result.exitCode).toBe(0);
+    expect(output).toBe("readyhellodone");
+    expect(result.stdout.toString()).toBe("done");
+  });
+
+  it("tolerates a child exiting without consuming a pending exchange write", async () => {
+    const result = await run(defaultSpawn, process.execPath, ["-e", "process.exit(7)"], {
+      exchange: (stdin) => stdin.end(Buffer.alloc(1024 * 1024)),
+      timeoutMs: 3000,
+    });
+    expect(result.exitCode).toBe(7);
+  });
+
+  it("rejects mixed input and non-preparation boxes before any exchange", async () => {
+    const { spawn, calls } = harness();
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
+    const box = await provider.create({});
+    const seed = await provider.create({ privateWorkspace: "prepare" });
+    const exchange = vi.fn();
+    await expect(box.exec("hello", { exchange })).rejects.toThrow(/preparation/);
+    await expect(seed.exec("hello", { exchange, stdin: "" })).rejects.toThrow(/stdin/);
+    await seed.freeze!();
+    await expect(seed.exec("hello", { exchange })).rejects.toThrow(/preparation/);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.args.includes("af-exec"))).toBe(false);
+  });
+
+  it.each(["timeout", "abort", "open", "output"])(
+    "closes exchange input and stops the container on %s",
+    async (failure) => {
+      const h = harness();
+      const seed = await createDockerSandboxProvider({ ...baseOptions, spawn: h.spawn }).create({
+        privateWorkspace: "prepare",
+      });
+      const cancel = new AbortController();
+      let process: FakeChild;
+      h.setScript((call, child) => {
+        if (call.args[0] === "kill") {
+          child.finish(0);
+          process.finish(137);
+        } else {
+          process = child;
+          child.stdout.write("ready");
+        }
+      });
+      const request = seed.exec("hello", {
+        signal: cancel.signal,
+        timeoutMs: failure === "timeout" ? 20 : 1000,
+        exchange() {
+          if (failure === "open") throw Error("bad setup");
+        },
+        onOutput() {
+          if (failure === "abort") cancel.abort();
+          if (failure === "output") throw Error("bad frame");
+        },
+      });
+      if (failure === "timeout")
+        await expect(request).resolves.toMatchObject({ exitCode: 124, timedOut: true });
+      else if (failure === "abort")
+        await expect(request).resolves.toMatchObject({ exitCode: 130, timedOut: false });
+      else await expect(request).rejects.toThrow(/exchange/);
+      expect(process!.stdin.destroyed).toBe(true);
+      expect(h.calls.filter((c) => c.args[0] === "kill")).toHaveLength(1);
+    },
+  );
+});
 
 describe("exec", () => {
   it("passes env by name only and the values through the process environment", async () => {
@@ -868,6 +953,154 @@ describe("persistent offline preparations", () => {
       "--volumes",
       "af-sbx-" + "2".repeat(16),
       "af-sbx-" + "3".repeat(16),
+    ]);
+  });
+});
+
+describe("private test services", () => {
+  const signal = new AbortController().signal;
+
+  it("only joins the private network, with bounded resources and fresh credentials", async () => {
+    const { calls, spawn } = harness();
+    const provider = createDockerSandboxProvider({
+      ...baseOptions,
+      spawn,
+      factoryId: "first",
+      network: "shared",
+      env: { DATABASE_URL: "real-db" },
+      volumes: ["shared:/shared"],
+    });
+    const ordinary = await provider.create({});
+    expect("startServices" in ordinary).toBe(false);
+    await ordinary.destroy();
+    const seed = await provider.create({
+      privateWorkspace: "prepare",
+      labels: {
+        "agent-factory.task": "task",
+        "agent-factory.worker": "worker",
+        "agent-factory.service-parent": "fake",
+      },
+    });
+    const env = await seed.startServices!(["postgres", "redis", "redis"], signal);
+    const runs = calls.filter((c) => c.args.includes("container:" + seed.id));
+    expect(runs).toHaveLength(2);
+    for (const { args } of runs) {
+      expect(args).toEqual(
+        expect.arrayContaining([
+          "--read-only",
+          "--tmpfs",
+          "--http-proxy=false",
+          "--cpus",
+          "--memory",
+          "--pids-limit",
+          "agent-factory=first",
+          "agent-factory.task=task",
+          "agent-factory.worker=worker",
+          "agent-factory.service-parent=" + seed.id,
+          "agent-factory.private=true",
+        ]),
+      );
+      expect(args[args.indexOf("--network") + 1]).toBe("container:" + seed.id);
+      expect(args[args.indexOf("--cap-drop") + 1]).toBe("ALL");
+      expect(args[args.indexOf("--security-opt") + 1]).toBe("no-new-privileges");
+      expect(args.join(" ")).not.toMatch(
+        /--volume|--mount|--publish|--privileged|\bshared\b|real-db|fake/,
+      );
+      expect(args.join(" ")).not.toContain(env.PGPASSWORD);
+    }
+    expect(runs[0]!.args).toContain("docker.io/library/postgres:17");
+    expect(runs[0]!.env.POSTGRES_PASSWORD).toBe(env.PGPASSWORD);
+    expect(runs[1]!.args).toContain("docker.io/library/redis:7-alpine");
+    expect(env.PGPASSWORD).toBeTruthy();
+    expect(env.TEST_DATABASE_URL).toBe(
+      "postgres://af:" + env.PGPASSWORD + "@127.0.0.1:5432/postgres",
+    );
+    expect(env.DATABASE_URL).toBe(env.TEST_DATABASE_URL);
+    expect(env.ConnectionStrings__DefaultConnection).toContain("Password=" + env.PGPASSWORD);
+    expect(env.TEST_REDIS_URL).toBe(env.REDIS_URL);
+    expect(env.ConnectionStrings__Redis).toBe("127.0.0.1:6379");
+    expect(env.TEST_REDIS_CONNECTION_STRING).toBe(env.ConnectionStrings__Redis);
+    expect(env.TEST_POSTGRESQL_URL).toBe(env.DATABASE_URL);
+    expect(env.TEST_PGHOST).toBe(env.POSTGRES_HOST);
+    expect(env.TEST_REDIS_PORT).toBe(env.REDIS_PORT);
+    expect(calls.some((c) => c.args.at(-1)?.includes("SELECT 1"))).toBe(true);
+    expect(calls.some((c) => c.args.at(-1)?.includes("PONG"))).toBe(true);
+    await seed.freeze!();
+    await expect(seed.startServices!(["postgres"], signal)).rejects.toThrow(/fresh private/);
+    expect(calls.slice(-3).map((c) => c.args[0])).toEqual(["rm", "rm", "kill"]);
+    await seed.destroy();
+    const next = await provider.create({ privateWorkspace: "prepare" });
+    expect((await next.startServices!(["postgres"], signal)).PGPASSWORD).not.toBe(env.PGPASSWORD);
+    await next.destroy();
+  });
+
+  it.each(["startup", "readiness", "cancellation"])(
+    "cleans both children on a partial %s failure",
+    async (failure) => {
+      const stop = new AbortController();
+      const { calls, spawn } = harness(({ args }, child) => {
+        const redis = args.some((a) => a.endsWith("-redis"));
+        if (redis && args[0] === "run" && failure === "startup") return child.finish(1);
+        if (redis && args[0] === "exec") {
+          if (failure === "cancellation") stop.abort();
+          return child.finish(1);
+        }
+        child.finish(0);
+      });
+      const box = await createDockerSandboxProvider({ ...baseOptions, spawn }).create({
+        privateWorkspace: "prepare",
+      });
+      await expect(box.startServices!(["postgres", "redis"], stop.signal)).rejects.toThrow(
+        failure === "startup"
+          ? /start redis/
+          : failure === "readiness"
+            ? /did not become ready/
+            : /abort/i,
+      );
+      const removed = () => calls.filter((c) => c.args[0] === "rm").map((c) => c.args);
+      expect(removed()).toEqual(
+        ["postgres", "redis"].map((service) => ["rm", "-f", "--volumes", box.id + "-" + service]),
+      );
+      await Promise.all([box.destroy(), box.destroy()]);
+      expect(removed()).toHaveLength(3);
+      expect(removed().at(-1)?.at(-1)).toBe(box.id);
+    },
+  );
+
+  it("rejects arbitrary services and refuses a destroyed sandbox", async () => {
+    const { calls, spawn } = harness();
+    const provider = createDockerSandboxProvider({ ...baseOptions, spawn });
+    const box = await provider.create({ privateWorkspace: "prepare" });
+    await expect(box.startServices!(["custom" as never], signal)).rejects.toThrow(/Unsupported/);
+    await box.destroy();
+    await expect(box.startServices!(["redis"], signal)).rejects.toThrow(/fresh private/);
+    expect(calls.filter((c) => c.args[0] === "run")).toHaveLength(1);
+  });
+
+  it("sweeps dependent containers before their owner, preserving active leases", async () => {
+    const { calls, spawn } = harness(({ args }, child) => {
+      if (args[0] === "ps") return child.finish(0, "parent\npostgres\nlive\nredis\n");
+      if (args[0] === "inspect")
+        return child.finish(
+          0,
+          JSON.stringify({
+            "agent-factory.task": args.at(-1) === "live" ? "keep" : "gone",
+            ...(args.at(-1) === "parent" ? {} : { "agent-factory.service-parent": "parent" }),
+          }),
+        );
+      child.finish(0);
+    });
+    expect(
+      await cleanupOrphans({
+        spawn,
+        olderThanMs: 0,
+        abandoned: (labels) => labels["agent-factory.task"] === "gone",
+      }),
+    ).toBe(3);
+    expect(calls.filter((c) => c.args[0] === "rm").map((c) => c.args.at(-1))).toEqual([
+      "postgres",
+      "redis",
+      "parent",
     ]);
   });
 });

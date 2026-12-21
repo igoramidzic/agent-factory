@@ -18,6 +18,7 @@ import { openGitRepository, openGitHubRepository, resolveRemoteUrl } from "@af/s
 import { openGitLabRepository } from "@af/scm-gitlab";
 import { createScmRegistry, pipelineConfig } from "./providers";
 import { environmentImage } from "./environment-image";
+import { packageRegistry } from "./package-registry";
 import { createPnpmMirror } from "./pnpm-mirror";
 import { workspaceWorker, type WorkspaceExecutor } from "./workspaces";
 
@@ -63,6 +64,16 @@ export function executionWorker(
   // Omit the reader itself so offline runs also skip policy reads and rechecks.
   const mirrorFor = (claim: ExecutionClaim | PublicationClaim) =>
     claim.environment?.dependencyAccess === "offline" ? undefined : mirror;
+  const registryFor = (claim: ExecutionClaim | PublicationClaim) =>
+    env.AF_PUBLIC_DEPENDENCIES &&
+    env.AF_SANDBOX_NETWORK !== "none" &&
+    sandboxes.id === "docker" &&
+    !mirror &&
+    !claim.environment &&
+    !claim.repo.setup
+      ? packageRegistry
+      : undefined;
+  const automaticServices = env.AF_AUTOMATIC_SERVICES && sandboxes.id === "docker";
   const cache = new PreparedWorkspaces(
     Math.min(env.AF_RUNNER_MAX_WARM, env.AF_RUNNER_MAX),
     env.AF_RUNNER_IDLE_SECONDS * 1000,
@@ -80,38 +91,35 @@ export function executionWorker(
       )
         throw Error("Publication unavailable");
       let credential: string | undefined;
+      // Image detection reads the same pinned repository under the same
+      // connector and credential checks as the subsequent publication.
+      async function authorize() {
+        if (action.base.provider === "gitlab" && env.AF_GITLAB_ENABLED) {
+          const token = env.AF_GITLAB_SIGNIN
+            ? await personal({ taskId: action.taskId, lease, requesterId: action.actor })
+            : env.GITLAB_TOKEN;
+          if (!token || (credential && credential !== token)) throw Error("Access unavailable");
+          credential = token;
+        }
+        return createScmRegistry(env, { gitlabToken: credential }).get(action.base.provider);
+      }
       await publishDraft(
         {
           models,
           mirror: mirrorFor(claim),
+          registry: registryFor(claim),
+          automaticServices,
           sandboxes,
           config: pipelineConfig(env),
           resolveImage: (signal) =>
             environmentImage(env, claim.environment?.profile, async () => {
-              const token =
-                action.base.provider === "gitlab" && env.AF_GITLAB_SIGNIN && env.AF_GITLAB_ENABLED
-                  ? await personal({ taskId: action.taskId, lease, requesterId: action.actor })
-                  : undefined;
-              const snapshot = await open(claim.repo, action.base, signal, token ?? undefined);
+              await authorize();
+              const snapshot = await open(claim.repo, action.base, signal, credential);
               if (snapshot.revision.sha !== action.base.sha) throw Error("Access changed");
               return snapshot;
             }),
           update: (change) => store.publicationUpdate!(action.taskId, workerId, lease, change),
-          async authorize() {
-            let token;
-            if (
-              action.base.provider === "gitlab" &&
-              env.AF_GITLAB_ENABLED &&
-              env.AF_GITLAB_SIGNIN
-            ) {
-              token = await personal({ taskId: action.taskId, lease, requesterId: action.actor });
-              if (!token || (credential && credential !== token)) throw Error("Access unavailable");
-              credential = token;
-            }
-            return createScmRegistry(env, token ? { gitlabToken: token } : {}).get(
-              action.base.provider,
-            );
-          },
+          authorize,
         },
         claim,
         stop,
@@ -188,6 +196,8 @@ export function executionWorker(
           {
             cache,
             mirror: mirrorFor(claim),
+            registry: registryFor(claim),
+            automaticServices,
             sandboxes,
             image: env.AF_SANDBOX_IMAGE,
             deadline,

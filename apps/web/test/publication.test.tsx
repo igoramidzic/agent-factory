@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { type Draft, type Publication, type PublicationAction } from "@af/core/api-contract";
+import {
+  type Draft,
+  type Publication,
+  type PublicationAction,
+  type PublicationOffer,
+} from "@af/core/api-contract";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { PublicationButton, publishing } from "../src/components/publication";
+import { PublishButton, publishing } from "../src/components/publication";
 import { renderPage } from "./render";
 
 const id = crypto.randomUUID();
@@ -67,7 +72,7 @@ const ready: Publication = {
 };
 const user = () => userEvent.setup();
 const button = (name: string) => screen.getByRole("button", { name });
-function show(action?: Publication, overrides: Partial<Draft> = {}) {
+function show(action?: Publication, overrides: Partial<Draft> = {}, offer?: PublicationOffer) {
   const publication = vi.fn(async (_id: string, _body: PublicationAction) => ({
     baseBranch: "main",
     baseSha: sha,
@@ -75,10 +80,11 @@ function show(action?: Publication, overrides: Partial<Draft> = {}) {
     files: [],
   }));
   const page = renderPage(
-    <PublicationButton
+    <PublishButton
       draft={{ ...draft, publication: action, ...overrides }}
       hasChanges
       busy={false}
+      offer={offer}
     />,
     { client: { publication } },
   );
@@ -87,7 +93,7 @@ function show(action?: Publication, overrides: Partial<Draft> = {}) {
 it("prepares the exact public text privately and surfaces failures", async () => {
   const u = user();
   const { publication } = show();
-  await u.click(button("Publish"));
+  await u.click(button("Create PR"));
   const branch = screen.getByLabelText<HTMLInputElement>("Source branch").value;
   expect(branch).toMatch(/^agent-factory\/[a-f0-9-]{12}$/);
   expect(branch).not.toContain(id.slice(0, 12));
@@ -109,14 +115,14 @@ it("prepares the exact public text privately and surfaces failures", async () =>
 it("requires explicit confirmation on each opening and cancels without submitting a write", async () => {
   const u = user();
   const { publication } = show(ready);
-  await u.click(button("Publish"));
+  await u.click(button("Confirm"));
   screen.getByText("full patch");
   screen.getByText("Public description");
   expect(button("Confirm publication").hasAttribute("disabled")).toBe(true);
   await u.click(screen.getByRole("checkbox"));
   await u.keyboard("{Escape}");
   expect(publication).not.toHaveBeenCalled();
-  await u.click(button("Publish"));
+  await u.click(button("Confirm"));
   expect(button("Confirm publication").hasAttribute("disabled")).toBe(true);
   await u.click(button("Cancel preview"));
   await waitFor(() =>
@@ -136,7 +142,7 @@ it.each(["ready", "missing", "uncertain", "pushing"] as const)(
     const a = { ...ready, phase, pushed: phase === "missing", issue: "Check activity" };
     const { publication } = show(a);
     const active = publishing(a);
-    await u.click(button(active ? "Publishing" : phase === "ready" ? "Publish" : "Recovery"));
+    await u.click(button(active ? "Publishing" : phase === "ready" ? "Confirm" : "Recovery"));
     screen.getByText("Check activity");
     const action =
       phase === "ready"
@@ -168,6 +174,75 @@ it("hides the entry on disabled deployments and never confirms an older revision
   expect(screen.queryByRole("button")).toBeNull();
   disabled.unmount();
   show({ ...ready, revision: crypto.randomUUID() });
-  await user().click(button("Publish"));
+  await user().click(button("Create PR"));
   expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+const offer: PublicationOffer = {
+  revision,
+  digest: "hash",
+  message: "Rename the auth flag",
+  request: { title: "Rename the auth flag", body: "Renames the flag. Tests pass." },
+};
+it("starts checks on the agent's text in one click without publishing anything", async () => {
+  const u = user();
+  const { publication } = show(undefined, {}, offer);
+  await u.click(button("Create PR"));
+  await waitFor(() =>
+    expect(publication).toHaveBeenCalledWith(id, {
+      action: "prepare",
+      requestId: expect.any(String) as string,
+      revision,
+      branch: expect.stringMatching(/^agent-factory\/[a-f0-9-]{12}$/) as string,
+      message: offer.message,
+      request: offer.request,
+    }),
+  );
+  expect(publication).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Confirm publication")).toBeNull();
+});
+it("opens the agent's text for editing first from the menu, and ignores a stale offer", async () => {
+  const u = user();
+  const { publication, unmount } = show(undefined, {}, offer);
+  await u.click(button("More publishing options"));
+  await u.click(await screen.findByRole("menuitem", { name: "Edit details first" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Commit message").value).toBe(offer.message);
+  expect(screen.getByLabelText<HTMLInputElement>("Draft pull request title").value).toBe(
+    offer.request.title,
+  );
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Public description").value).toBe(
+    offer.request.body,
+  );
+  expect(publication).not.toHaveBeenCalled();
+  unmount();
+
+  // An offer for other content opens an empty form instead of preparing it.
+  const stale = show(undefined, {}, { ...offer, digest: "other" });
+  await u.click(button("Create PR"));
+  expect(screen.getByLabelText<HTMLInputElement>("Commit message").value).toBe("");
+  expect(stale.publication).not.toHaveBeenCalled();
+});
+it("commits to the open request after the first publication, and names each host's step", async () => {
+  const u = user();
+  const published = {
+    ...ready,
+    phase: "published" as const,
+    link: { number: 7, url: "https://example.org/pr/7" },
+  };
+  const { publication, unmount } = show(undefined, { published }, offer);
+  expect(button("Commit").title).toBe("Push a commit to #7");
+  await u.click(button("Commit"));
+  await waitFor(() =>
+    expect(publication).toHaveBeenCalledWith(
+      id,
+      expect.objectContaining({ action: "prepare", branch: "change", message: offer.message }),
+    ),
+  );
+  expect(publication.mock.calls[0]![1]).not.toHaveProperty("request");
+  unmount();
+  const gitlab = show(undefined, { base: { ...base, provider: "gitlab" } });
+  button("Create MR");
+  gitlab.unmount();
+  show(undefined, { base: { ...base, provider: "git" } });
+  button("Push branch");
 });

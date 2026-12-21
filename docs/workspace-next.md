@@ -1,6 +1,6 @@
 # Web workspace handoff
 
-**Workspace v1 is on upstream `main`.** The [follow-up](#chat-projects-and-optional-repositories) adds general chat, multiple repositories and sidebar projects. [Hosted rollout and verification](workspace-v1.md#8-roll-out-and-verify) remain pending. No following assignment has been selected.
+**Workspace v1 is on upstream `main`.** [Default chat, discovery, dependency setup and test services](#default-chat-and-repository-discovery) are delivered locally on top of [chat projects and optional repositories](#chat-projects-and-optional-repositories). [Hosted rollout and verification](workspace-v1.md#8-roll-out-and-verify) remain pending. No following assignment has been selected.
 
 | What you want                                                     | What to ask Codex                                                                       |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -88,6 +88,28 @@ Verification against `a473236` used Node 24, PostgreSQL, local Git, process test
 
 Apply [migration 0033](../packages/db/migrations/0033_workspace_route.sql) and upgrade conversation readers together. The new controls use the catalog capability. Older clients still submit repository-backed work. See the [test record](workspace-v1.md#start-a-chat-without-a-repository). Hosted rollout and live provider checks remain pending.
 
+### Default chat and repository discovery
+
+**Default environment PRs 1 and 2 · Delivered locally · Uncommitted on `92b1647`**
+
+[New chat](workspace-chat.md#environments-and-repositories) accepts a prompt without a saved environment. The [read-only directory](../apps/api/src/discovery.ts) searches authorized repositories on demand. A turn can inspect up to five. Sources open at their cited commits before and after [selecting a working repository](workspace-api.md#confirming-a-suggested-repository). A confirmed continuation sends the original request into the same chat. Publication keeps its separate confirmation. The default uses the runner's existing [automatic image selection](saved-environments.md#tools-and-dependencies). PR 3 adds public package downloads. PR 4 adds PostgreSQL and Redis.
+
+The [end-to-end test](../apps/worker/test/discovery-edit.test.ts) compared two Git repositories, edited one private draft, ran a test and confirmed a branch push to a disposable local remote. Browser checks with scripted Pi at 360 and 1440 pixels covered the same-chat transition, source previews and reload. Live GitHub discovery and a pinned manifest read passed. GitLab used fixtures. Live model behavior and hosted publication remain unverified.
+
+`pnpm check`, `pnpm build` and `pnpm test:coverage` passed with Node 24. The coverage run included PostgreSQL, process and Podman integrations, with 1,554 tests passed and five optional offline pnpm and mirror tests skipped for missing fixtures. V8 measured 94.06% line coverage and 96.18% of changed executable lines (302 of 314). The build kept its existing bundle size warning.
+
+**Default environment PR 3 · Automatic dependency setup · Delivered locally · Uncommitted on `92b1647`**
+
+Default chats can now [prepare public packages](runners.md#public-dependencies) for the first test or build and for publication checks. The [runner](../apps/worker/src/package-registry.ts) limits requests to public package endpoints and uses the [pinned base](../packages/core/src/pipeline/automatic-dependencies.ts). The download channel closes before project setup and testing. Local Docker and Podman workers enable this by default. Cloud deployments must opt in. Saved environments and explicitly configured setup keep their prior behavior. The [Podman regression test](../apps/worker/test/automatic-dependencies.test.ts) exercises installation, disabled install hooks, offline test execution and warm reuse.
+
+Node 24 checks, build and coverage passed. With PostgreSQL, process and Podman integrations, 1,609 tests passed across 163 files. Five optional offline pnpm and mirror tests lacked their separate image and bundle fixtures. V8 measured 94.17% overall line coverage and 98.88% of changed executable lines for this step (354 of 358). Live registry trials passed in fresh offline test copies for npm, pnpm, Python and .NET. A larger pnpm workspace installed successfully and passed its Node tests. Its Vitest suite exceeded the available memory. That run predated automatic services. The worker still does not increase command memory. Hosted operation remains unverified.
+
+**Default environment PR 4 · Automatic test services · Delivered locally · Uncommitted on `e1d85eb`**
+
+The [runner](runners.md#automatic-test-services) detects PostgreSQL and Redis from the pinned base for default chats. Fixed service images keep repository commands, mounts and credentials out of the container runtime. The [command tests](../apps/worker/test/execution.test.ts) cover fresh services on warm copies and failure before launch. The [publication test](../apps/worker/test/publication.test.ts) checks isolated base and draft stores and invalidates confirmation after a policy change. Live Podman trials installed public Node.js, Python and .NET dependencies and ran tests with both services. The Node.js test created a table and wrote a Redis key twice, starting empty on both cold and warm runs. A browser trial with scripted Pi followed the same chat from discovery to a draft, service startup and a passing command, then reloaded its saved result on a narrow screen. Service startup is local by default. Other databases and custom image versions remain unsupported.
+
+Node 24 static checks and the web, CLI, MCP and macOS builds passed. The database and process run passed 1,507 tests with 92.5% line coverage and 41 optional integrations skipped. The coverage run with real Podman integrations passed 1,542 tests. The draft API test timed out and the task summary changed during verification. Both files passed on a serial rerun (18 tests). Five optional offline pnpm and mirror tests lacked separate fixtures. V8 measured 93.86% line coverage overall and 98.68% on the changed test service lines (224 of 227). Docker and hosted deployments remain unverified.
+
 ## How to keep this current
 
 Before starting an implementation, compare the active brief with the checkout. If the work has already landed, reconcile the record before selecting anything new. If the brief is partial, continue from the remaining acceptance cases. New user decisions take priority over the recorded order.
@@ -113,4 +135,4 @@ Use this compact format for each new entry in the delivery record. Include the r
 
 ## Next PR
 
-**PR 7 delivered.** The additional [chat and project work](#chat-projects-and-optional-repositories) follows v1. See the [offline check results](workspace-v1.md#dependency-setup-and-sandbox-internet-access) and [v1 delivery record](#workspace-v1). The scope was expanded to complete v1 implementation in this checkout. [Target rollout](workspace-v1.md#8-roll-out-and-verify) remains unverified. No following PR has been selected.
+**PR 7 delivered.** The [default chat, discovery, automatic dependency and test service follow-up](#default-chat-and-repository-discovery) is delivered locally. See the [offline check results](workspace-v1.md#dependency-setup-and-sandbox-internet-access) and [v1 delivery record](#workspace-v1). The scope was expanded to complete v1 implementation in this checkout. [Target rollout](workspace-v1.md#8-roll-out-and-verify) remains unverified. No following PR has been selected.

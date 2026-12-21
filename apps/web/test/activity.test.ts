@@ -44,6 +44,19 @@ it("replays private file activity separately from checks on the base", () => {
     { edits: files },
     { baseline: true, edits: undefined },
   ]);
+  const services = event("execution", {
+    ...baseline.payload,
+    phase: "services",
+    services: ["postgres", "redis"],
+  });
+  expect(summarize([requested, queued, baseline, services])).toMatchObject({
+    step: "execution.services",
+    stepStartedAt: services.createdAt,
+  });
+  expect(buildTimeline([requested, queued, baseline, services])).toMatchObject([
+    { edits: files },
+    { baseline: true, phase: "services", startingServices: ["postgres", "redis"] },
+  ]);
 });
 
 describe("summarize", () => {

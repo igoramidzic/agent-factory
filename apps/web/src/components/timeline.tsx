@@ -31,7 +31,13 @@ import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/l
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
 import { cn } from "@/lib/utils";
-import { CommandProgress, commandLabel, CheckTiming, SetupIssue } from "./command-progress";
+import {
+  CommandProgress,
+  commandLabel,
+  CheckTiming,
+  SetupIssue,
+  setupStatus,
+} from "./command-progress";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
 import { ModelChange } from "@/components/model-change";
 
@@ -146,7 +152,7 @@ function Command({ item }: { item: CommandItem }) {
         checkout: "Checkout failed",
         restore: "Could not restore draft",
         edit: "Edit failed",
-        setup: "Tests did not run",
+        setup: setupStatus(result?.setupFailure),
         infrastructure: "Box failed",
         timeout: "Timed out",
         start: "Could not start",
@@ -186,7 +192,10 @@ function Command({ item }: { item: CommandItem }) {
                 ? "Edit · " + item.edits.map((e) => e.path).join(", ")
                 : (item.baseline ? "Base · " : "") + operation.command}
             </span>
-            <span role="status" className={cn("shrink-0", !result && "shimmer")}>
+            <span
+              role="status"
+              className={cn("max-w-[60%] shrink-0 text-right", !result && "shimmer")}
+            >
               {status}
             </span>
             {!!result?.durationMs && !failure && (
@@ -800,7 +809,7 @@ export const Timeline = memo(function Timeline({
     <ol aria-label="Activity" className="animate-reveal">
       {entries.map((item, index) => (
         <Item
-          key={item.seq}
+          key={item.kind + "-" + item.seq}
           onSideChat={onSideChat}
           item={item}
           previous={entries[index - 1]}

@@ -118,7 +118,7 @@ it("lets a chat start with light thinking even when only one model is listed", a
 });
 
 async function chooseEnvironment(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Environment" }));
+  await user.click(await screen.findByRole("button", { name: "Default environment" }));
   await user.click(await screen.findByRole("option", { name: "Finance" }));
 }
 
@@ -135,9 +135,9 @@ it("preserves unsent text on an incompatible server without falling back to a ta
   expect(client.createConversation).not.toHaveBeenCalled();
 });
 
-it("requires an environment and retries a failed chat with the same request ID", async () => {
+it("selects a saved environment and retries a failed chat with the same request ID", async () => {
   const { client, user, input } = setup();
-  await user.type(input, "Try this{Enter}");
+  await user.type(input, "Try this");
   expect(client.createConversation).not.toHaveBeenCalled();
   await chooseEnvironment(user);
   client.createConversation.mockRejectedValueOnce(new Error("Try later"));

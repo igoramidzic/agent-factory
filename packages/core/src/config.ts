@@ -139,6 +139,8 @@ export const PROFILES = {
     AF_SANDBOX_RUNTIME: "podman",
     AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
     AF_PREPARED_CACHE_MAX: "4",
+    AF_PUBLIC_DEPENDENCIES: "true",
+    AF_AUTOMATIC_SERVICES: "true",
   },
 } as const satisfies Record<string, Record<string, string>>;
 export type Profile = keyof typeof PROFILES;
@@ -344,6 +346,8 @@ export const envSchema = z.object({
     .optional(),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_PNPM_MIRROR_POLICY: z.string().optional(),
+  AF_PUBLIC_DEPENDENCIES: flag(false),
+  AF_AUTOMATIC_SERVICES: flag(false),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
   /**

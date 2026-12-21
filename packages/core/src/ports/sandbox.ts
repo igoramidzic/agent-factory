@@ -1,9 +1,10 @@
 /**
  * Sandbox port: an isolated, ephemeral machine where untrusted, model-directed
- * commands run. Five operations are enough for OCI containers, E2B, GKE Agent
- * Sandbox and Cloud Run sandboxes alike.
+ * commands run. Optional capabilities depend on the sandbox provider.
  * Every adapter runs the shared contract tests in `@af/core/testing/sandbox-contract`.
  */
+
+import type { Writable } from "node:stream";
 
 export interface ExecOptions {
   onOutput?: (stream: "stdout" | "stderr", chunk: Uint8Array) => void;
@@ -12,6 +13,8 @@ export interface ExecOptions {
   env?: Record<string, string>;
   timeoutMs?: number;
   stdin?: string | Uint8Array;
+  /** Private preparation only. The caller drives and closes the input stream. */
+  exchange?: (stdin: Writable) => void;
   signal?: AbortSignal;
 }
 
@@ -22,6 +25,8 @@ export interface ExecResult {
   timedOut: boolean;
 }
 
+export type TestService = "postgres" | "redis";
+
 export interface Sandbox {
   readonly id: string;
   /** Absolute path inside the sandbox where the repository is checked out. */
@@ -31,6 +36,11 @@ export interface Sandbox {
   /** Paths are absolute, or relative to `workdir`. */
   readFile(path: string): Promise<Uint8Array>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  /** Start isolated loopback services. This box owns their lifetime and data. */
+  startServices?(
+    services: readonly TestService[],
+    signal: AbortSignal,
+  ): Promise<Record<string, string>>;
   /** Stop command groups before retaining a process workspace between turns. */
   quiesce?(): void;
   /** Freeze a private setup volume before copying it into disposable commands. */
@@ -78,6 +88,24 @@ export interface SandboxInfo {
   cpuPercent: number | null;
   memUsedMb: number | null;
   memLimitMb: number | null;
+}
+
+export const PACKAGE_ORIGIN = "http://127.0.0.1:4873";
+export interface PackageDownload {
+  family: "npm" | "python" | "dotnet";
+  /** A fixed fetch command in a scratch directory, never a repository script. */
+  command: string;
+  /** Cache locations for the subsequent offline install. */
+  env: Record<string, string>;
+}
+export interface PackageRegistry {
+  key: string;
+  prepare(
+    box: Sandbox,
+    download: PackageDownload,
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<"ready" | "failed" | "timeout">;
 }
 
 /** A worker-local policy for authenticated, immutable pnpm cache bundles.

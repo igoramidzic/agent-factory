@@ -1,4 +1,4 @@
-import type { QueuedMessageAction } from "@af/core/api-contract";
+import type { PublicationOffer, QueuedMessageAction } from "@af/core/api-contract";
 import { SideChats } from "./side-chats";
 import {
   environmentLaunches,
@@ -72,6 +72,7 @@ import {
   type RepositoryToolActivity,
   type RepositoryRevision,
   type FileCitation,
+  type DiscoveryRepository,
   type ConversationTiming,
   type NewInputRequest,
   type NewTask,
@@ -606,6 +607,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     primary: Repo,
     contextRepos: ChatSource[],
     revision?: RepositoryRevision,
+    expectedTurn?: number,
   ) {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, id);
@@ -630,6 +632,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         throw new StoreError("conflict", "The working repository cannot change.");
       await this.checkSources(db, user, [primary, ...contextRepos]);
       const state = parseState(task.state);
+      if (expectedTurn !== undefined && state.turn !== expectedTurn)
+        throw new StoreError("conflict", "The chat changed. Review the latest request.");
       if (!task.repo_id && revision) {
         state.baseBranch = revision.ref;
         state.baseSha = revision.sha;
@@ -1856,6 +1860,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           checkout: ["provisioning", "reused"],
           setup: ["checkout", "setup"],
           copying: ["checkout", "setup"],
+          services: ["checkout", "setup", "reused"],
           reused: ["provisioning"],
           running: ["checkout", "setup", "reused"],
         };
@@ -1864,9 +1869,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           (update.phase === "running" && update.actualSha !== row.revision.sha)
         )
           return "lost" as const;
-        // Keep copying transient. The durable row stays in checkout/setup
-        // until the launch fence, including on installations at 0026.
-        if (row.phase === "setup" || row.phase === "checkout") {
+        // Copying and service startup are transient. Preserve the pre-launch
+        // state so cancellation or interruption cannot imply the command ran.
+        if (row.phase === "setup" || row.phase === "checkout" || row.phase === "reused") {
           const previous = (
             await db.query<{ payload: ExecutionPayload }>(
               `SELECT payload FROM task_events WHERE task_id=$1 AND type='execution'
@@ -1875,7 +1880,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
             )
           ).rows[0]?.payload;
           const last = previous?.phase === "setup" ? previous.progress : undefined;
-          if (update.phase === "setup") {
+          if (update.phase === "services") {
+            if (
+              row.checkpoint.proposal ||
+              (previous?.phase !== "copying" && previous?.phase !== "reused")
+            )
+              return "lost" as const;
+          } else if (update.phase === "setup") {
             const next = update.progress;
             if (
               previous?.phase === "checkout"
@@ -1885,11 +1896,12 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
               return "lost" as const;
           } else if (
             (last && last.step !== last.total) ||
-            (previous?.phase === "copying" && update.phase !== "running")
+            ((previous?.phase === "copying" || previous?.phase === "services") &&
+              update.phase !== "running")
           )
             return "lost" as const;
         }
-        if (update.phase !== "copying")
+        if (update.phase !== "copying" && update.phase !== "services")
           await db.query("UPDATE conversation_executions SET phase=$2 WHERE id=$1", [
             row.id,
             update.phase,
@@ -1929,6 +1941,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           saveDraft?: string;
           implementationPlan?: ImplementationPlan;
           promptSuggestion?: string;
+          publicationOffer?: PublicationOffer;
+          workIn?: DiscoveryRepository;
+          continueRequest?: string;
           messages: unknown;
           text: string;
           usage: ModelUsage;
@@ -2173,6 +2188,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           persistenceMs: Date.now() - start,
         });
       } else await this.interruptedDraft(db, taskId);
+      let publicationOffer: PublicationOffer | undefined;
+      if (update.kind === "complete" && update.publicationOffer) {
+        // An offer stands only for the draft this turn leaves current.
+        const offer = update.publicationOffer;
+        const { current, partial } = await versions(db, taskId);
+        if (!partial && current?.id === offer.revision && current.digest === offer.digest)
+          publicationOffer = offer;
+      }
       const success = update.kind === "complete";
       const error = success ? null : "Could not finish the answer. Please try again.";
       if (success) await this.saveTranscript(taskId, "author", update.messages, db);
@@ -2192,11 +2215,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           messageId,
           summary: update.text,
           promptSuggestion: update.promptSuggestion,
+          workIn: update.workIn,
+          continueRequest: update.continueRequest,
           usage: update.usage,
           revision: update.revision,
           citations: update.citations,
           timing: update.timing,
           implementationPlan: update.implementationPlan,
+          publicationOffer,
         });
       else await this.insertEvent(db, taskId, "task.failed", { error });
       // Ordered against postMessage by the same row lock. Never strand a late steering message.

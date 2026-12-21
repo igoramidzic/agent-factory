@@ -219,6 +219,7 @@ export interface TaskStore extends PipelineStore {
     primary: Repo,
     contextRepos: ChatSource[],
     revision?: RepositoryRevision,
+    expectedTurn?: number,
   ): Promise<Task>;
   /** Inserts the task as `queued` in phase `resolve` and appends `task.created`. */
   createTask(input: NewTask): Promise<Task & { replayed?: boolean }>;

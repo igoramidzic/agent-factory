@@ -10,14 +10,20 @@ import {
   type Sandbox,
   type SandboxProvider,
   type PnpmMirror,
+  type PackageRegistry,
+  type TestService,
 } from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { planVerification } from "./verify";
-import { runPrivateSetup } from "./private-setup";
+import { automaticDownloads } from "./automatic-dependencies";
+import { detectTestServices } from "./test-services";
+import { prepareServices, runPrivateSetup } from "./private-setup";
 import { shellQuote } from "./shell";
 
 import { materialize } from "./materialize";
 
+// A warm seed carries a plan, never a running service or its data.
+const servicePlans = new WeakMap<Sandbox, TestService[]>();
 const preparedTree = new WeakMap<Sandbox, string>();
 type Send = (update: ExecutionUpdate) => Promise<void>;
 const now = () => Date.now();
@@ -155,6 +161,8 @@ export interface ExecutionDeps {
   deadline?: number;
   cache: PreparedWorkspaces;
   mirror?: PnpmMirror;
+  registry?: PackageRegistry;
+  automaticServices?: boolean;
   /** Verify provider access before checkout and before starting, including warm hits. */
   authorize: () => Promise<{ scm: ScmProvider; scope: string; image?: string }>;
 }
@@ -170,6 +178,8 @@ export async function executeCommand(
   if (
     result.warm &&
     !signal.aborted &&
+    !result.services &&
+    result.setupFailure?.reason !== "service" &&
     (result.failure === "restore" || result.failure === "setup")
   ) {
     const cold = await executeAttempt(deps, claim, send, signal, false);
@@ -219,8 +229,12 @@ async function executeAttempt(
     const image = repo.sandboxImage ?? selected ?? deps.image;
     stage = "setup";
     const bundle = proposal ? undefined : await deps.mirror?.(repo.id, signal);
+    const registry =
+      proposal || environment || deps.mirror || repo.setup ? undefined : deps.registry;
+    const servicesEnabled = deps.automaticServices && !environment && !proposal;
     const inputs = [
-      "offline-v1",
+      ...(servicesEnabled ? ["test-services-v1"] : []),
+      registry?.key ?? "offline-v1",
       environment?.id,
       environment?.version,
       environment?.profile,
@@ -276,9 +290,14 @@ async function executeAttempt(
       result.actualSha = sha;
       result.timing.checkoutMs = elapsed(checkout);
       stage = "setup";
-      const setup = proposal
-        ? []
-        : (repo.setup ?? (await planVerification(guarded, repo, "private")).setup);
+      const plan =
+        !proposal && !repo.setup ? await planVerification(guarded, repo, "private") : undefined;
+      if (servicesEnabled) servicePlans.set(seed, await detectTestServices(guarded, signal));
+      const setup = proposal ? [] : (repo.setup ?? plan?.setup ?? []);
+      const packages =
+        registry && plan?.source !== "repo-file"
+          ? { registry, downloads: await automaticDownloads(guarded, setup), signal }
+          : undefined;
       if (draft && !proposal) {
         stage = "restore";
         await send({ phase: "progress", step: "restoring" });
@@ -294,11 +313,15 @@ async function executeAttempt(
             guarded,
             setup,
             deps.setupTimeoutMs,
-            async (step, timeoutMs, total) => {
-              await send({ phase: "setup", progress: { step, total, timeoutMs } });
+            async (step, timeoutMs, total, registry) => {
+              await send({
+                phase: "setup",
+                progress: { step, total, timeoutMs, ...(registry && { registry }) },
+              });
             },
             deps.deadline,
             bundle,
+            packages,
           );
           if (result.setupFailure) throw new Error("Setup failed");
         } finally {
@@ -383,6 +406,20 @@ async function executeAttempt(
       path.includes("\n")
     )
       throw new Error("Invalid directory");
+    const services = servicePlans.get(seed) ?? [];
+    let env: Record<string, string> = {};
+    if (services.length) {
+      stage = "infrastructure";
+      await send({ phase: "services", services });
+      const started = await prepareServices(box, services, signal);
+      if (started.failure) {
+        stage = "setup";
+        result.setupFailure = started.failure;
+        throw new Error("Service startup failed");
+      }
+      env = started.env;
+      result.services = services;
+    }
     stage = "access";
     if ((await deps.authorize()).scope !== scope) throw new Error("Access changed");
     stage = "setup";
@@ -400,7 +437,7 @@ async function executeAttempt(
         cwd: path,
         signal,
         timeoutMs: op.timeoutSeconds * 1000,
-        env: { CI: "true" },
+        env: { ...env, CI: "true" },
         onOutput: (stream, chunk) => log.push(stream, chunk),
       });
       result.durationMs = elapsed(start);
@@ -430,6 +467,7 @@ async function executeAttempt(
     const release = now();
     await box?.destroy().catch(() => {
       result.failure = "infrastructure";
+      delete result.setupFailure;
     });
     if (seed) {
       if (result.failure || signal.aborted) await seed.destroy().catch(() => undefined);
@@ -456,7 +494,12 @@ export function privateSandbox(setupBox: Sandbox, signal: AbortSignal): Sandbox 
       if (read.exitCode !== 0) throw new Error("Cannot read setup metadata");
       return Buffer.from(read.stdout);
     },
-    exec: (cmd, options) => setupBox.exec(cmd, { timeoutMs: 30000, ...options, signal }),
+    exec: (cmd, options) =>
+      setupBox.exec(cmd, {
+        timeoutMs: 30000,
+        ...options,
+        signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
+      }),
   };
 }
 export async function checkoutSnapshot(guarded: Sandbox, sha: string, bytes: Uint8Array) {

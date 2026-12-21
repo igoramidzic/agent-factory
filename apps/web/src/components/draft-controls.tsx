@@ -1,7 +1,7 @@
 import type { Draft, DraftAction } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { CheckTiming, SetupIssue } from "./command-progress";
+import { CheckTiming, SetupIssue, setupStatus } from "./command-progress";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
@@ -63,7 +63,7 @@ export function DraftControls({
         <strong>{current ? "Saved · " + current.id.slice(0, 8) : "No completed draft"}</strong>
         <span className="text-muted-foreground">
           {latest[0]?.result.failure === "setup"
-            ? "Tests did not run"
+            ? setupStatus(latest[0].result.setupFailure)
             : failed
               ? "Failing or incomplete checks"
               : latest.length
@@ -108,7 +108,7 @@ export function DraftControls({
               <summary className="cursor-pointer">
                 {c.baseline ? "Base comparison" : c.current ? "Current" : "Stale"} ·{" "}
                 {c.result.failure === "setup"
-                  ? "Tests did not run"
+                  ? setupStatus(c.result.setupFailure)
                   : (c.result.failure ?? "Exit " + c.result.exitCode)}{" "}
                 · {c.operation.command}
               </summary>

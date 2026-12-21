@@ -43,6 +43,7 @@ export {
   type ConversationPayloads,
   type ConversationTiming,
   type FileCitation,
+  type DiscoveryRepository,
   type RepositoryRevision,
   type RepositoryTool,
   type RepositoryToolActivity,

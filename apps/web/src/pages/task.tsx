@@ -1,6 +1,7 @@
 import {
   implementationPlanSchema,
   promptSuggestionSchema,
+  publicationOfferSchema,
   type ChatTurn,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
@@ -36,8 +37,9 @@ import {
   useParams,
 } from "react-router";
 import { toast } from "sonner";
+import { ChatRepositoryAction, useAttachRepository } from "@/components/chat-repository-action";
 import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
-import { PublicationButton, publishing } from "@/components/publication";
+import { PublishButton, currentOffer, publishVerb, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
@@ -88,7 +90,7 @@ import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { buildTimeline, stageTiming } from "@/lib/activity";
-import { errorMessage } from "@/lib/format";
+import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import { markSeen } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
@@ -107,6 +109,7 @@ function TaskDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const now = useNow();
   const task = useTask(id);
+  const attach = useAttachRepository(id);
   const feed = useTaskEvents(id);
   const conversation = task.data?.workflow === "conversation";
   // The detail stream can outrun the shared list snapshot, particularly after
@@ -252,6 +255,7 @@ function TaskDetail({ id }: { id: string }) {
     },
     onSuccess: (task, input) => {
       retry.current = null;
+      attach.reset();
       clearMessage();
       if (typeof input === "string" || !input.queue) jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
@@ -557,7 +561,12 @@ function TaskDetail({ id }: { id: string }) {
   const cancelled = data.status === "cancelled";
   const text = message.trim();
   const canSend =
-    !cancelling && !waiting && !send.isPending && !selection?.unavailable && (!!text || cancelled);
+    !attach.isPending &&
+    !cancelling &&
+    !waiting &&
+    !send.isPending &&
+    !selection?.unavailable &&
+    (!!text || cancelled);
   const queue =
     live && !waiting && !cancelling && !locked
       ? () => {
@@ -587,6 +596,31 @@ function TaskDetail({ id }: { id: string }) {
     !feed.activity.queuedMessages.length
       ? promptSuggestionSchema.safeParse(transition.payload.promptSuggestion).data
       : undefined;
+  // The agent offers to publish once it judges the work ready. The offer stands for the
+  // saved draft it describes, under the latest answer, until publication starts or the draft changes.
+  const publishDraft = mine && conversation && !changes.error ? changes.data?.draft : undefined;
+  const hasChanges = !!changes.data?.files.length;
+  const completed = conversation
+    ? feed.events.findLast((e) => e.type === "task.completed")
+    : undefined;
+  const offer =
+    publishDraft &&
+    publishDraft.publishable &&
+    completed?.payload.turn === data.turns &&
+    data.status === "completed" &&
+    !isSetup &&
+    !unanswered &&
+    !feed.activity.queuedMessages.length
+      ? currentOffer(
+          publishDraft,
+          publicationOfferSchema.safeParse(completed.payload.publicationOffer).data,
+        )
+      : undefined;
+  // Once publication starts, its progress shows in the same place whichever button began it.
+  const inFlight =
+    !!publication &&
+    (locked ||
+      (publication.phase === "ready" && publication.revision === publishDraft?.current?.id));
   let placeholder = conversation
     ? "Send a message…"
     : live
@@ -682,7 +716,7 @@ function TaskDetail({ id }: { id: string }) {
             blocked={
               waiting
                 ? "Answer the main chat’s question first."
-                : cancelling || locked || send.isPending
+                : cancelling || locked || send.isPending || attach.isPending
                   ? "Wait for the main chat to be ready."
                   : undefined
             }
@@ -746,28 +780,52 @@ function TaskDetail({ id }: { id: string }) {
             {data.environmentThreads && (
               <ThreadSwitcher threads={data.environmentThreads} id={data.id} />
             )}
-            {changed && conversation && mine && !changes.error && changes.data?.draft && (
-              <PublicationButton
-                draft={changes.data.draft}
-                busy={live}
-                hasChanges={!!changes.data.files.length}
-              />
-            )}
           </>
         }
         details={
           (changed || !conversation) && (
             <>
-              {changed && (
-                <button
-                  type="button"
-                  onClick={openChanges}
-                  className="flex h-8 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
-                  Changes
-                  {counts && counts.files > 0 && <LineCounts {...counts} />}
-                </button>
+              {changed && publishDraft ? (
+                // Like the environment above it: a heading, then the draft with what to do next.
+                <section aria-label="Changes" className="w-full pt-1">
+                  <h2 className="mb-1 font-medium text-muted-foreground/70">Changes</h2>
+                  <div className="flex min-h-9 w-full min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={openChanges}
+                      title="View changes"
+                      className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
+                      <span className="min-w-0 truncate">
+                        {counts?.files
+                          ? counts.files + (counts.files === 1 ? " file" : " files")
+                          : "View changes"}
+                      </span>
+                      {counts && counts.files > 0 && <LineCounts {...counts} />}
+                    </button>
+                    <PublishButton
+                      variant="secondary"
+                      draft={publishDraft}
+                      busy={live}
+                      hasChanges={hasChanges}
+                      offer={offer}
+                      onViewChanges={openChanges}
+                    />
+                  </div>
+                </section>
+              ) : (
+                changed && (
+                  <button
+                    type="button"
+                    onClick={openChanges}
+                    className="flex h-8 cursor-pointer items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <FileDiffIcon aria-hidden="true" className="size-4 shrink-0" />
+                    Changes
+                    {counts && counts.files > 0 && <LineCounts {...counts} />}
+                  </button>
+                )
               )}
               {!conversation && (
                 <TaskContainers
@@ -781,6 +839,36 @@ function TaskDetail({ id }: { id: string }) {
         }
         changes={
           <>
+            {mine &&
+              conversation &&
+              ended &&
+              !isSetup &&
+              !data.repo &&
+              !unanswered &&
+              chat?.repositories?.length === 0 &&
+              chat.scopeVersion !== undefined &&
+              !feed.activity.queuedMessages.length && (
+                <ChatRepositoryAction
+                  key={data.turns}
+                  event={data.status === "completed" ? transition : undefined}
+                  version={chat.scopeVersion}
+                  turn={data.turns}
+                  attach={attach}
+                  disabled={send.isPending || locked || archive.isPending}
+                />
+              )}
+            {mine &&
+              conversation &&
+              !data.environment &&
+              data.repo &&
+              !!chat?.scopeVersion &&
+              ended &&
+              !transition?.payload.revision && (
+                <p role="status" className="text-xs text-muted-foreground wrap-anywhere">
+                  Working in {taskTarget(data)}
+                  {!chat.edit && " · Read-only"}
+                </p>
+              )}
             {plan && plan.turn === data.turns && chat?.edit && !changes.data?.draft?.partial && (
               <div className="py-2">
                 <Button
@@ -796,6 +884,28 @@ function TaskDetail({ id }: { id: string }) {
                 >
                   Implement this plan
                 </Button>
+              </div>
+            )}
+            {publishDraft && (offer || inFlight) && (
+              <div
+                role="group"
+                aria-label="Publish"
+                className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2"
+              >
+                <PublishButton
+                  variant="default"
+                  draft={publishDraft}
+                  busy={live}
+                  hasChanges={hasChanges}
+                  offer={offer}
+                  onViewChanges={openChanges}
+                />
+                {offer && !inFlight && (
+                  <span className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+                    {publishDraft.published ? offer.message : offer.request.title} ·{" "}
+                    {publishVerb(publishDraft).hint}
+                  </span>
+                )}
               </div>
             )}
             {reviewUrl && (
@@ -980,12 +1090,8 @@ function TaskDetail({ id }: { id: string }) {
                         }}
                       />
                     )}
-                    {queue && (
-                      <QueueButton
-                        onQueue={queue}
-                        disabled={!canSend}
-                        primary={!!queueNext && !!text}
-                      />
+                    {queue && queueNext && text && (
+                      <QueueButton onQueue={queue} disabled={!canSend} primary />
                     )}
                     {(!queueNext || !text) && (
                       <ComposerAction
@@ -1000,6 +1106,11 @@ function TaskDetail({ id }: { id: string }) {
                   </div>
                 }
               />
+            )}
+            {attach.error && (
+              <p role="alert" className="mt-1.5 text-xs text-negative">
+                {errorMessage(attach.error)}
+              </p>
             )}
             {send.error && !staleConflict && (
               <p role="alert" className="mt-1.5 text-xs text-negative">

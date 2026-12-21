@@ -27,6 +27,7 @@ export const STEP_LABEL: Record<string, string> = {
   "execution.setup": "Preparing dependencies",
   "execution.copying": "Copying workspace",
   "execution.reused": "Reusing prepared workspace",
+  "execution.services": "Starting test services",
   "execution.running": "Running command",
   "execution.completed": "Reading results",
   "execution.failed": "Reading results",

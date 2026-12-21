@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { useRef, useState } from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { cn } from "cn";
 
@@ -12,7 +13,25 @@ import {
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group";
 import { SearchIcon, CheckIcon } from "lucide-react";
 
-function Command({ className, ...props }: React.ComponentProps<typeof CommandPrimitive>) {
+const navigationKeys = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
+
+/**
+ * cmdk highlights the first item on its own. Unless a caller controls the
+ * value, nothing is highlighted until the user moves with the keyboard or the
+ * pointer.
+ */
+function Command({
+  className,
+  value,
+  defaultValue,
+  onValueChange,
+  onKeyDown,
+  onPointerMove,
+  ...props
+}: React.ComponentProps<typeof CommandPrimitive>) {
+  const controlled = value !== undefined || defaultValue !== undefined;
+  const [active, setActive] = useState("");
+  const moving = useRef(false);
   return (
     <CommandPrimitive
       data-slot="command"
@@ -20,6 +39,28 @@ function Command({ className, ...props }: React.ComponentProps<typeof CommandPri
         "flex size-full flex-col overflow-hidden rounded-none bg-popover text-popover-foreground",
         className,
       )}
+      value={controlled ? value : active}
+      defaultValue={defaultValue}
+      onValueChange={(next) => {
+        if (!controlled) {
+          if (!moving.current) return;
+          setActive(next);
+        }
+        onValueChange?.(next);
+      }}
+      onKeyDown={(event) => {
+        const vim = event.ctrlKey && "njpk".includes(event.key);
+        moving.current = navigationKeys.has(event.key) || vim;
+        onKeyDown?.(event);
+        moving.current = false;
+      }}
+      onPointerMove={(event) => {
+        moving.current = true;
+        onPointerMove?.(event);
+      }}
+      onPointerLeave={() => {
+        moving.current = false;
+      }}
       {...props}
     />
   );

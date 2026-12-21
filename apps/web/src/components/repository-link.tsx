@@ -17,7 +17,7 @@ export function RepositoryLink({
   const short = fullPath ? label : shorten(label);
   const text = (
     <span
-      className={compact ? "truncate" : "min-w-0 wrap-anywhere text-foreground"}
+      className={compact ? "truncate" : "min-w-0 wrap-anywhere"}
       title={short === label ? undefined : label}
     >
       {short}

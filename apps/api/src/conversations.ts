@@ -8,6 +8,7 @@ import {
   runConversation,
   type Env,
   type ModelRegistry,
+  type DiscoverRepositories,
   type Task,
 } from "@af/core";
 import type { PgStore, ReviewRow } from "@af/db";
@@ -33,6 +34,7 @@ export async function startConversations(
   warn: () => void,
   repositories?: ConversationRepositories,
   reviews?: Reviews,
+  discovery?: DiscoverRepositories,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
@@ -228,6 +230,14 @@ export async function startConversations(
         )
           throw Error("Setup requires read-only source access");
         const response = await runConversation({
+          ...(!task.repoId &&
+            discovery && {
+              discovery: discovery(task.requesterId, signal),
+              canSelectTarget:
+                !!env.AF_CONVERSATION_EXECUTION &&
+                !!env.AF_CONVERSATION_EDITS &&
+                updates.length <= (turn === 1 ? 0 : 1),
+            }),
           environmentInstructions: task.environment?.instructions,
           ...(task.options.setupEnvironment &&
             repo && {

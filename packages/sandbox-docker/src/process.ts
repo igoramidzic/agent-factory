@@ -52,6 +52,8 @@ export interface RunOptions {
   onOutput?: (stream: "stdout" | "stderr", chunk: Uint8Array) => void;
   env?: Record<string, string>;
   stdin?: string | Uint8Array;
+  /** Own the pipe until end or interruption. The caller handles framing and backpressure. */
+  exchange?: (stdin: Writable) => void;
   maxOutputBytes?: number;
   signal?: AbortSignal;
   /** Called once if the process is being cut short (timeout or abort), before it is killed. */
@@ -70,15 +72,19 @@ export interface RunResult {
 /** Grace for the in-container kill to take effect before the local client is killed. */
 const KILL_GRACE_MS = 3000;
 
-/** Rejects only when the process cannot be started; a non-zero exit is a result. */
+/** Rejects startup and exchange failures. A non-zero exit is a result. */
 export function run(
   spawn: SpawnFn,
   command: string,
   args: readonly string[],
   options: RunOptions = {},
 ): Promise<RunResult> {
-  const cap = options.maxOutputBytes ?? Number.POSITIVE_INFINITY;
+  const cap =
+    options.maxOutputBytes ?? (options.exchange ? 10 * 1024 * 1024 : Number.POSITIVE_INFINITY);
+  const timeout = options.timeoutMs ?? (options.exchange ? 30000 : undefined);
   return new Promise((resolve, reject) => {
+    if (options.exchange && options.stdin !== undefined)
+      throw new TypeError("Provide either stdin or exchange.");
     if (options.signal?.aborted) {
       resolve({
         exitCode: 130,
@@ -92,15 +98,7 @@ export function run(
     const child = spawn(command, args, { ...process.env, ...options.env });
     const out = new TailBuffer(cap);
     const err = new TailBuffer(cap);
-    child.stdout?.on("data", (chunk: Buffer) => {
-      out.push(chunk);
-      options.onOutput?.("stdout", chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      err.push(chunk);
-      options.onOutput?.("stderr", chunk);
-    });
-
+    let exchangeError: Error | undefined;
     let timedOut = false;
     let aborted = false;
     let settled = false;
@@ -111,11 +109,13 @@ export function run(
       if (timer) clearTimeout(timer);
       if (graceTimer) clearTimeout(graceTimer);
       options.signal?.removeEventListener("abort", onAbort);
+      if (options.exchange) child.stdin?.destroy();
     };
     const finish = (code: number | null): void => {
       if (settled) return;
       settled = true;
       cleanup();
+      if (exchangeError) return reject(exchangeError);
       resolve({
         exitCode: timedOut ? 124 : aborted ? 130 : (code ?? 1),
         stdout: out.toBuffer(),
@@ -125,12 +125,14 @@ export function run(
       });
     };
     const interrupt = (): void => {
+      if (options.exchange) child.stdin?.destroy();
       // Killing the local client alone would leave the command running in the container,
       // so the caller's hook kills the in-container tree first.
       const hook = options.onInterrupt
         ? options.onInterrupt().catch(() => undefined)
         : Promise.resolve();
       void hook.then(() => {
+        if (settled) return;
         graceTimer = setTimeout(() => {
           child.kill("SIGKILL");
           // If the client ignores the kill, stop waiting for it.
@@ -140,8 +142,14 @@ export function run(
       });
     };
     function onAbort(): void {
-      if (settled || timedOut || aborted) return;
+      if (settled || timedOut || aborted || exchangeError) return;
       aborted = true;
+      interrupt();
+    }
+
+    function failExchange(cause: unknown) {
+      if (settled || timedOut || aborted || exchangeError) return;
+      exchangeError = new Error("Setup exchange failed", { cause });
       interrupt();
     }
 
@@ -154,25 +162,38 @@ export function run(
     child.on("close", (code: number | null) => finish(code));
 
     options.signal?.addEventListener("abort", onAbort, { once: true });
-    if (options.timeoutMs !== undefined) {
+    if (timeout !== undefined) {
       timer = setTimeout(() => {
-        if (settled || aborted) return;
+        if (settled || aborted || exchangeError) return;
         timedOut = true;
         interrupt();
-      }, options.timeoutMs);
+      }, timeout);
+    }
+
+    for (const stream of ["stdout", "stderr"] as const) {
+      child[stream]?.on("data", (chunk: Buffer) => {
+        (stream === "stdout" ? out : err).push(chunk);
+        if (!options.exchange) return options.onOutput?.(stream, chunk);
+        if (settled || timedOut || aborted || exchangeError) return;
+        try {
+          options.onOutput?.(stream, chunk);
+        } catch (cause) {
+          failExchange(cause);
+        }
+      });
     }
 
     const stdin = child.stdin;
-    if (stdin) {
-      // EPIPE is expected when the command exits without reading its input.
-      stdin.on("error", () => undefined);
-      if (options.stdin === undefined) stdin.end();
-      else
-        stdin.end(
-          typeof options.stdin === "string"
-            ? Buffer.from(options.stdin)
-            : Buffer.from(options.stdin),
-        );
-    }
+    // EPIPE is expected when the command exits without reading its input.
+    stdin?.on("error", () => undefined);
+    if (options.exchange) {
+      try {
+        if (!stdin) throw new Error("Missing stdin");
+        options.exchange(stdin);
+      } catch (cause) {
+        failExchange(cause);
+      }
+    } else if (options.stdin === undefined) stdin?.end();
+    else stdin?.end(options.stdin);
   });
 }

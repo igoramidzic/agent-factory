@@ -7,6 +7,7 @@ import { expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
+import { conversationDiscovery } from "../src/discovery";
 import { conversationRepositories } from "../src/repositories";
 
 const newId = () => crypto.randomUUID();
@@ -29,7 +30,9 @@ it.skipIf(!hasTestDatabase)(
       AF_GITHUB_ENABLED: "false",
     });
     const repositories = vi.fn(conversationRepositories(store, env));
+    const discovery = conversationDiscovery(store, env, repositories);
     const app = await buildApp({
+      discovery,
       store,
       auth: createTokenAuth(store),
       executionEnabled: true,
@@ -45,6 +48,17 @@ it.skipIf(!hasTestDatabase)(
             { tool: "context_1_read_file", input: { path: "index.ts", startLine: 1, endLine: 1 } },
           ],
           [{ text: "Compare index.ts:1 with DEV/lib//index.ts:1." }],
+        ];
+      if (request.tools.some((t) => t.name === "search_repositories"))
+        return [
+          [{ tool: "search_repositories", input: { query: "lib", offset: 0 } }],
+          [
+            {
+              tool: "read_file",
+              input: { repository: "DEV/lib", path: "index.ts", startLine: 1, endLine: 1 },
+            },
+          ],
+          [{ text: "The library exports lib.\nAF_SOURCES: DEV/lib//index.ts:1" }],
         ];
       return [[{ text: "Ask about the launch." }]];
     });
@@ -181,7 +195,37 @@ it.skipIf(!hasTestDatabase)(
       await expect(
         owner.setChatRepositories(id, { version: 0, repositories: [ref, ref] }),
       ).rejects.toMatchObject({ status: 400 });
-      const attached = await owner.setChatRepositories(id, selection);
+      // Opt in to directory tools after first exercising a legacy worker.
+      await stop();
+      stop = await startConversations(store, models, env, warn, repositories, undefined, discovery);
+      const general = await owner.createConversation({
+        requestId: newId(),
+        prompt: "What does lib export?",
+      });
+      await wait(general.id);
+      const preview = (await listAllEvents(owner, general.id)).findLast(
+        (e) => e.type === "task.completed",
+      )!;
+      const original = { lines: ["export const lib = 2;"] };
+      expect(await owner.taskSource(general.id, preview.seq, 0)).toEqual(original);
+      await expect(admin.taskSource(general.id, preview.seq, 0)).rejects.toMatchObject({
+        status: 404,
+      });
+      expect((await owner.getTask(general.id)).repo).toBeNull();
+      const expected = { provider: "git" as const, slug: primary.path, sha: primary.head, turn: 2 };
+      for (const stale of [
+        { slug: lib.path },
+        { provider: "github" as const },
+        { sha: "0".repeat(40) },
+        { turn: 1 },
+      ]) {
+        await expect(
+          owner.setChatRepositories(id, { ...selection, expected: { ...expected, ...stale } }),
+        ).rejects.toMatchObject({ status: 409 });
+      }
+      expect((await owner.getTask(id)).repo).toBeNull();
+      await owner.setChatRepositories(general.id, { version: 0, repositories: [ref] });
+      const attached = await owner.setChatRepositories(id, { ...selection, expected });
       expect(attached).toMatchObject({
         id,
         repo: "app",
@@ -199,6 +243,9 @@ it.skipIf(!hasTestDatabase)(
       const follow = { requestId: newId(), text: "Compare the two files", turn: ask };
       await expect(owner.sendMessage(id, follow)).rejects.toMatchObject({ status: 409 });
       const nextSha = await commitToFixture(lib, { "index.ts": "export const lib = 3;\n" });
+      // The citation belongs to the discovery answer, independent of the
+      // current working repository and the library's new HEAD.
+      expect(await owner.taskSource(general.id, preview.seq, 0)).toEqual(original);
       await owner.sendMessage(id, { ...follow, scopeVersion: 1 });
       await wait(id);
       expect(JSON.stringify(models.requests.at(-1)?.messages)).toContain("Help me think");
@@ -243,6 +290,9 @@ it.skipIf(!hasTestDatabase)(
       expect(warn).not.toHaveBeenCalled();
       const before = models.requests.length;
       await pool.query("UPDATE repos SET active=false WHERE name='lib'");
+      await expect(owner.taskSource(general.id, preview.seq, 0)).rejects.toMatchObject({
+        status: 404,
+      });
       await owner.sendMessage(both.id, { requestId: newId(), text: "What changed?", turn: ask });
       await wait(both.id, "failed");
       expect(models.requests).toHaveLength(before);

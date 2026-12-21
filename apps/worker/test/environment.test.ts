@@ -3,10 +3,12 @@ import { createTokenAuth, generateToken, hashToken } from "@af/api/auth";
 import { createSecretRunnerAuth } from "@af/api/runner-auth";
 import { buildApp } from "@af/api";
 import { createClient } from "@af/client/browser";
+import * as core from "@af/core";
 import { loadEnv, managedWorkspaceRoute, type RepositorySnapshot } from "@af/core";
+import { ScriptedModel } from "@af/core/testing";
 import { appliedMigrations } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { startConversations } from "../../api/src/conversations";
 import { conversationRepositories } from "../../api/src/repositories";
 import { environmentImage } from "../src/environment-image";
@@ -30,7 +32,8 @@ it("selects only configured images from the pinned root, including mixed and inc
     entries: paths.map((path) => ({ path, id: "", mode: "100644" })),
   }));
   const open = async () => ({ tree }) as unknown as RepositorySnapshot;
-  expect(await environmentImage(env, undefined, open)).toBe("fallback");
+  const fallback = loadEnv({ AF_SANDBOX_IMAGE: "fallback" });
+  expect(await environmentImage(fallback, undefined, open)).toBe("fallback");
   expect(await environmentImage(env, "python", open)).toBe("python");
   expect(tree).not.toHaveBeenCalled();
   for (const [path, image] of [
@@ -40,9 +43,11 @@ it("selects only configured images from the pinned root, including mixed and inc
     ["other", "all"],
   ] as const) {
     paths[0] = path;
+    expect(await environmentImage(env, undefined, open)).toBe(image);
     expect(await environmentImage(env, "auto", open)).toBe(image);
   }
   paths.splice(0, 1, "package.json", "global.json");
+  expect(await environmentImage(env, undefined, open)).toBe("all");
   expect(await environmentImage(env, "auto", open)).toBe("all");
   tree.mockResolvedValueOnce({
     truncated: true,
@@ -54,9 +59,98 @@ it("selects only configured images from the pinned root, including mixed and inc
   );
 });
 
+it.each([true, false])(
+  "uses the pinned toolchain for commands and publication without a saved environment (personal sign-in %s)",
+  async (signin) => {
+    const revision = { provider: "gitlab", ref: "main", sha: "a".repeat(40) } as const;
+    const repo = { slug: "group/project" };
+    const taskId = "task";
+    const lease = "lease";
+    const requesterId = "owner";
+    const personal = vi.fn(async (): Promise<string | null> => "personal-test-token");
+    const env = loadEnv({
+      AF_PROFILE: "cloud",
+      AF_GITLAB_ENABLED: "true",
+      AF_GITLAB_SIGNIN: String(signin),
+      GITLAB_TOKEN: "service-test-token",
+      AF_SCM_GITLAB_URL: "https://gitlab.example.com",
+      AF_CONVERSATION_EXECUTION: "true",
+      AF_CONVERSATION_EDITS: "true",
+      AF_CONVERSATION_PUBLICATION: "true",
+      AF_ENVIRONMENT_PYTHON_IMAGE: "python",
+    });
+    const fetch = vi.fn(async (url: string) =>
+      Response.json(
+        url.includes("/tree?")
+          ? [{ path: "pyproject.toml", id: "b".repeat(40), mode: "100644" }]
+          : { id: revision.sha },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    vi.spyOn(core, "executeCommand").mockImplementation(async (deps) => {
+      expect((await deps.authorize()).image).toBe("python");
+      return {
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        truncated: false,
+        warm: false,
+        durationMs: 1,
+        timing: {},
+      };
+    });
+    vi.spyOn(core, "publishDraft").mockImplementation(async (deps, _, signal) => {
+      expect(await deps.resolveImage!(signal)).toBe("python");
+      await deps.authorize();
+    });
+    const worker = executionWorker(
+      env,
+      { executionUpdate: vi.fn(), publicationUpdate: vi.fn() } as unknown as core.RunnerStore,
+      "worker",
+      { id: "docker", create: vi.fn(), cleanup: vi.fn() },
+      personal,
+      new ScriptedModel(() => []),
+    );
+    onTestFinished(() => worker.close());
+    const signal = new AbortController().signal;
+    const publish = () =>
+      worker.publish(
+        {
+          repo,
+          lease,
+          action: { taskId, actor: requesterId, base: revision, phase: "preparing" },
+        } as core.PublicationClaim,
+        signal,
+      );
+    await worker.run({ repo, taskId, requesterId, revision, lease } as core.ExecutionClaim, signal);
+    await publish();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    for (const n of [2, 4]) {
+      expect(fetch).toHaveBeenNthCalledWith(
+        n,
+        expect.stringContaining("/tree?ref=" + revision.sha),
+        expect.objectContaining({
+          headers: {
+            Authorization: "Bearer " + (signin ? "personal-test-token" : "service-test-token"),
+          },
+        }),
+      );
+    }
+    if (signin) {
+      personal.mockResolvedValueOnce(null);
+      await expect(publish()).rejects.toThrow(/access|credential/i);
+      expect(fetch).toHaveBeenCalledTimes(4);
+    } else expect(personal).not.toHaveBeenCalled();
+  },
+);
+
 it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
   "prepares an environment across remote worker replacements, invalidates changes, then verifies and publishes to a disposable bare repo",
-  async ({ onTestFinished }) => {
+  async () => {
     const f = await publicationFixture();
     const { env, store, pool, models, owner, repo, remote } = f;
     onTestFinished(() => f.cleanup());

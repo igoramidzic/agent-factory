@@ -472,6 +472,7 @@ export type CommandItem = Base & {
   phaseAt?: string;
   draftStep?: "restoring" | "editing" | "capturing";
   progress?: Extract<ExecutionPayload, { phase: "setup" }>["progress"];
+  startingServices?: ExecutionResult["services"];
   setupMs?: number;
   restoreMs?: number;
   output: string;
@@ -701,12 +702,15 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         } else {
           const item = commands.get(data.executionId);
           if (!item || item.result) break;
-          if (data.phase === "output") item.output += data.text;
-          else if ("result" in data) {
-            item.phase = data.phase;
+          if (data.phase === "output") {
+            item.output += data.text;
+            break;
+          }
+          item.phase = data.phase;
+          item.startingServices = data.phase === "services" ? data.services : undefined;
+          if ("result" in data) {
             item.result = data.result;
           } else {
-            item.phase = data.phase;
             item.phaseAt = event.createdAt;
             item.draftStep = undefined;
             item.progress = data.phase === "setup" ? data.progress : undefined;
@@ -908,10 +912,25 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       }
       case "task.completed": {
         const summary = str(p, "summary", "message", "reason");
+        const completed = conversationEventSchema.safeParse(event).data;
+        const payload = completed?.type === "task.completed" ? completed.payload : undefined;
+        // Cross-repository reads can hold the entire answer until access is rechecked.
+        // In that case the completion is the first and only message for this turn.
+        if (payload && answer?.id !== payload.messageId) {
+          answer = {
+            id: payload.messageId,
+            item: {
+              ...base,
+              kind: "message",
+              role: "author",
+              conversation: true,
+              text: payload.summary,
+            },
+          };
+          items.push(answer.item);
+        }
         if (answer && p["messageId"] === answer.id) {
           if (summary) answer.item.text = summary;
-          const completed = conversationEventSchema.safeParse(event).data;
-          const payload = completed?.type === "task.completed" ? completed.payload : undefined;
           answer.item.completion = {
             ...base,
             id: answer.id,

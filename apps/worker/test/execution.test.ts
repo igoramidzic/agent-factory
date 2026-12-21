@@ -23,6 +23,7 @@ import { createSandboxProvider } from "../src/providers";
 import { executionWorker } from "../src/execution";
 import { Dispatcher } from "../src/dispatcher";
 import { Worker } from "../src/worker";
+import { serviceFiles } from "./service-fixture";
 import { publicationFixture } from "./publication-fixture";
 import { hasMirrorImages, mirrorFixture } from "./pnpm-mirror-fixture";
 
@@ -142,6 +143,68 @@ async function fixture(provider = "git" as "git" | "gitlab", files: Record<strin
 }
 
 describe.skipIf(!hasTestDatabase)("private executions", () => {
+  it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
+    "starts fresh private services on cold and warm runs and never launches after startup fails",
+    async () => {
+      const { queue, results, git, store, task, pool } = await fixture("git", serviceFiles);
+      await pool.query("UPDATE repos SET setup=NULL");
+      const env = loadEnv({
+        AF_PROFILE: "local",
+        AF_DB_SCHEMA: "t" + randomUUID().replaceAll("-", ""),
+        AF_DATA_DIR: join(git.path, ".scratch"),
+        AF_SANDBOX_IMAGE: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
+        AF_SANDBOX_RUNTIME: process.env.AF_TEST_SANDBOX_RUNTIME,
+        AF_RUNNER_MAX_WARM: "1",
+      });
+      const boxes = createSandboxProvider(env);
+      const worker = executionWorker(env, store, "runner", boxes, async () => null);
+      cleanup.push(() => worker.close());
+      const services = ["postgres", "redis"];
+      for (const phase of ["checkout", "reused", "failed"]) {
+        await queue("node --test services.test.cjs");
+        const claim = (await store.claimWork("runner", 30000, worker.limits))!.execution!;
+        if (phase === "failed") {
+          const create = boxes.create.bind(boxes);
+          vi.spyOn(boxes, "create").mockImplementationOnce(async (spec) => ({
+            ...(await create(spec)),
+            async startServices() {
+              throw Error("private runtime details");
+            },
+          }));
+        }
+        await worker.run(claim, new AbortController().signal);
+        const result = (await results()).at(-1)!;
+        const events = (await store.listEvents(task.id, 0, 100)).filter(
+          (e) => e.payload.executionId === claim.id,
+        );
+        const phases = events.map((e) => e.payload.phase);
+        expect(events.find((e) => e.payload.phase === "services")?.payload.services).toEqual(
+          services,
+        );
+        expect(JSON.stringify([events, result])).not.toMatch(
+          /private runtime details|postgres:\/\//,
+        );
+        if (phase === "failed") {
+          expect(phases).not.toContain("running");
+          expect(phases).not.toContain("checkout");
+          expect(result).toMatchObject({
+            warm: true,
+            failure: "setup",
+            setupFailure: { reason: "service", services },
+            exitCode: null,
+            durationMs: null,
+          });
+        } else {
+          expect(phases).toContain(phase);
+          expect(phases.indexOf("services")).toBeLessThan(phases.indexOf("running"));
+          expect(result).toMatchObject({ warm: phase === "reused", exitCode: 0, services });
+          expect(result.stdout).toContain("fresh databases");
+        }
+      }
+      expect(await boxes.list!()).toHaveLength(0);
+    },
+    120000,
+  );
   it.skipIf(
     !process.env.AF_TEST_SANDBOX_RUNTIME ||
       !process.env.AF_TEST_PNPM_FIXTURE ||
@@ -526,6 +589,12 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
     expect(await update({ phase: "running", actualSha: git.head })).toBe("lost");
     expect(await update({ phase: "checkout" })).toBe("ok");
     expect(await update({ phase: "setup" })).toBe("ok");
+    const starting: ExecutionUpdate = { phase: "services", services: ["redis"] };
+    expect(await update(starting)).toBe("lost");
+    expect(await update({ phase: "copying" })).toBe("ok");
+    expect(await update(starting)).toBe("ok");
+    expect(await update(starting)).toBe("lost");
+    expect(await update({ phase: "copying" })).toBe("lost");
     expect(await update({ phase: "running", actualSha: "a".repeat(40) })).toBe("lost");
     expect(await update({ phase: "running", actualSha: git.head })).toBe("ok");
     const chunk = { phase: "output", stream: "stdout", batch: 1, text: "evidence" } as const;

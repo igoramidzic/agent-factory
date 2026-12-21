@@ -53,20 +53,26 @@ While a turn is active, send `queue: true` to select settings for the next turn.
 
 ### Projects and repository selection
 
-When `catalog.chatWorkspace` is true, omit `repo`, `tla`, `baseBranch` and `contextRepos` for a general Ask. No catalog entries are required. The API never infers a repository from message text. Legacy `POST /tasks` still requires a repository. The web picker uses saved entries when `chatGitLabDiscovery` is false.
+When `catalog.chatWorkspace` is true, omit `environment`, `repo`, `tla`, `baseBranch` and `contextRepos` for a [default environment](workspace-chat.md#environments-and-repositories) chat. It starts in Ask even with an empty catalog. Repository searches and file reads leave `detail.chat.repositories` empty. Legacy `POST /tasks` still requires a repository.
 
-| Client method                                        | Route under `/v1`                     | Effect                                                                                                      |
-| ---------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `chatProjects()`                                     | GET `/chat-projects`                  | List the requester's projects as `{ projects: [{ id, name }] }`.                                            |
-| `saveChatProject({ name, id? })`                     | POST `/chat-projects`                 | Create or rename a folder. Names are trimmed, 1–80 characters and unique per owner ignoring case.           |
-| `deleteChatProject(id)`                              | DELETE `/chat-projects/:id`           | Unfile the chats and delete their folder.                                                                   |
-| `setChatRepositories(id, { version, repositories })` | PUT `/conversations/:id/repositories` | Save one to five distinct catalog selections as ordered `{ tla, repo }` pairs. Returns updated task detail. |
+| Client method                                                   | Route under `/v1`                     | Effect                                                                                                      |
+| --------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `chatProjects()`                                                | GET `/chat-projects`                  | List the requester's projects as `{ projects: [{ id, name }] }`.                                            |
+| `saveChatProject({ name, id? })`                                | POST `/chat-projects`                 | Create or rename a folder. Names are trimmed, 1–80 characters and unique per owner ignoring case.           |
+| `deleteChatProject(id)`                                         | DELETE `/chat-projects/:id`           | Unfile the chats and delete their folder.                                                                   |
+| `setChatRepositories(id, { version, repositories, expected? })` | PUT `/conversations/:id/repositories` | Save one to five distinct catalog selections as ordered `{ tla, repo }` pairs. Returns updated task detail. |
 
-An optional `projectId` remains fixed at creation. Project data and API operations remain available for compatibility. The web app honors existing project links and groups history by the environment's stable ID. It only offers repository selection before sending the first message. API clients can update repositories between turns.
+An optional `projectId` remains fixed at creation. Project data and API operations remain available for compatibility. The web app honors existing project links and groups history by the environment's stable ID. The browser and API both support attaching the first working repository between turns.
 
 Use `detail.chat.repositories` for the ordered selection with slugs. Send the latest `detail.chat.scopeVersion` as `version` when changing repositories and as `scopeVersion` on messages. Version zero is implicit for unchanged chats. A stale update returns 409. Reload and confirm the selection before sending a new request. Reuse the original version and request ID to retry a submitted turn.
 
 Attaching the first repository requires an idle conversation and pins its commit. Additional sources retain their selected commits until removed. Only the first repository can receive changes, including fixes initiated in Reviews. A scope change clears the current plan approval target (`detail.chat.planId`). Older clients and servers without the capability use the single-repository flow.
+
+#### Confirming a suggested repository
+
+The latest `task.completed` event can include `workIn` or citations with `discovery`. Offer only writable targets from the current turn. After confirmation, resolve its catalog `ref`. For an unsaved project, use `addGitHubRepo(slug)` or `setGitLabRepo(slug, true)` and refresh the catalog. Pass `expected: { provider, slug, sha, turn }` with the first attachment, using the suggested identity, inspected commit and completion turn. A changed target, commit or turn returns 409. Reload and review before retrying.
+
+If the requester chooses **Work in … and continue**, check that the returned detail still allows `chat.edit` and matches the original turn. Send `continueRequest` as a separate Edit follow-up with a fresh request ID and the new `chat.scopeVersion`. If steering or conflicting suggestions make the target ambiguous, the server omits the continuation. Attaching alone sends no message and grants no publication approval.
 
 ### Workspace routing
 
@@ -172,8 +178,17 @@ type RepositoryRevision = {
   ref: string;
   sha: string;
 };
+type DiscoveryRepository = {
+  provider: "git" | "github" | "gitlab";
+  slug: string;
+  sha?: string;
+  ref?: { tla: string; repo: string };
+  readOnly?: boolean;
+  description?: string;
+};
 type FileCitation = {
-  repository?: string; // secondary source, e.g. DEV/lib
+  repository?: string; // secondary or discovered source
+  discovery?: DiscoveryRepository;
   draftRevision?: string;
   path: string;
   startLine: number;
@@ -181,6 +196,8 @@ type FileCitation = {
   sha: string;
 };
 type RepositoryTool =
+  | "search_repositories"
+  | "propose_repository"
   | "resolve_revision"
   | "list_files"
   | "read_file"
@@ -228,6 +245,8 @@ type ConversationPayloads = {
     messageId: string;
     summary: string;
     promptSuggestion?: string;
+    workIn?: DiscoveryRepository;
+    continueRequest?: string;
     usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number };
     revision?: RepositoryRevision;
     citations?: FileCitation[];
@@ -242,6 +261,7 @@ type ConversationPayloads = {
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
 - Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
 - When present, `task.completed.promptSuggestion` is a short follow-up generated with the answer. Show it as plain text in an empty composer for that turn only. Accepting it fills an editable draft. Sending still requires a separate user action.
+- Use `client.taskSource(id, seq, index)` with the completion event sequence and citation index. The server rechecks access to the cited repository and commit, even after a different working repository is attached.
 - Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Additional sources use `DEV/lib//src/auth.ts:12` and their own SHA. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. The final summary normalizes supported abbreviations. A verified range must be covered without gaps by inspected lines at that SHA. Overlapping citations can share one structured entry. Unsupported references may remain in prose. A verified location does not validate the claim. Treat every string as untrusted. Repository tool activity omits raw output, search terms and credentials. Private execution events carry bounded terminal text.
 - Timing values are milliseconds from the start of the service attempt to the first streamed model output (including tool calls), first successful tree or file read, and first nonblank text in the final answer step. Null means unobserved. Queue and network delivery time are separate.
 
@@ -261,10 +281,16 @@ Check `catalog.executionAvailable === true` before advertising checks. Older cat
 
 ```ts
 type ExecutionCommand = { command: string; cwd: string; timeoutSeconds: number };
+type TestService = "postgres" | "redis";
 type ExecutionResult = {
+  services?: TestService[];
   exitCode: number | null;
   durationMs: number | null;
-  setupFailure?: { reason: "metadata" | "package" | "timeout" | "failed"; dependency?: string };
+  setupFailure?: {
+    reason: "metadata" | "package" | "timeout" | "failed" | "registry" | "service";
+    services?: TestService[];
+    dependency?: string;
+  };
   stdout: string;
   stderr: string;
   truncated: boolean;
@@ -307,13 +333,26 @@ type ExecutionPayload = {
   | { phase: "requested"; operation: ExecutionCommand; headSha?: string; requestedMs: number }
   | { phase: "provisioning"; queueMs: number }
   | { phase: "queued" | "checkout" | "reused" | "released" | "continuing" }
-  | { phase: "setup"; progress?: { step: number; total: number; timeoutMs: number } }
+  | {
+      phase: "setup";
+      progress?: {
+        step: number;
+        total: number;
+        timeoutMs: number;
+        registry?: "npm" | "python" | "dotnet";
+      };
+    }
   | { phase: "copying"; setupMs?: number; restoreMs?: number }
+  | { phase: "services"; services: TestService[] }
   | { phase: "running"; actualSha: string }
   | { phase: "output"; stream: "stdout" | "stderr"; text: string }
   | { phase: "completed" | "failed" | "cancelled" | "expired"; result: ExecutionResult }
 );
 ```
+
+The optional `services` phase follows `copying` or `reused`. It lists the [test services](runners.md#automatic-test-services) starting for this command. The result lists ready services. A startup failure carries `failure: "setup"`, `setupFailure.reason: "service"` and the requested service names. No command ran. Connection settings and container logs stay on the worker.
+
+The optional setup registry identifies a public package download in progress. A registry failure means both the download and offline installation failed. The test command never started. See [runner policies](runners.md#public-dependencies) for supported manifests and registry access.
 
 For example, these are three selected `execution` payloads from a single turn, with intermediate phases omitted.
 
@@ -373,7 +412,7 @@ For example, these are three selected `execution` payloads from a single turn, w
 ]
 ```
 
-- Group by task and execution UUID. Apply each `seq` once and retain the command across subsequent `task.status` events for the same answer. A cold claim goes through `provisioning`, `checkout`, optional draft restoration and setup, then `copying`. The setup clock starts at each setup event’s `createdAt`. Steps count from one. Each gets `AF_VERIFY_TIMEOUT_SECONDS` bounded by the remaining 20-minute allocation. Older events omit progress. Cold edits and empty plans skip setup. The command clock and its own limit start at `running`. Output never resets the clock. A setup failure has no command output, exit or duration. Only a reason and optionally a validated locked package name survive. The shared `setupExplanation` formats guidance. Publication distinguishes base and candidate in its blocking issue. A warm claim uses `reused`. Compare the observed branch `headSha` with `revision.sha`. Only the verified pin goes into `running`.
+- Group by task and execution UUID. Apply each `seq` once and retain the command across subsequent `task.status` events for the same answer. A cold claim goes through `provisioning`, `checkout`, optional draft restoration and setup, then `copying`. The setup clock starts at each setup event’s `createdAt`. Steps count from one. Each gets `AF_VERIFY_TIMEOUT_SECONDS` bounded by the remaining 20-minute allocation. Older events omit progress. Cold edits and empty plans skip setup. The command clock and its own limit start at `running`. Output never resets the clock. A setup failure has no command output, exit or duration. Only a reason and optionally a validated locked package name or service list survive. The shared `setupExplanation` formats guidance. Publication distinguishes base and candidate in its blocking issue. A warm claim uses `reused`. Compare the observed branch `headSha` with `revision.sha`. Only the verified pin goes into `running`.
 - Render output as plain text. Each command streams up to 32 batches of 4,096 characters. Its result holds up to 8,192 characters per stream. Use it as a summary, never append it to the same output twice. A completed command with exit 1 is evidence for Pi. Only `task.completed` finishes the answer. `released` ends the allocation, even if a stopped setup volume survives. `continuing` marks the service resuming.
 - `client.cancel(id)` sends `POST /v1/tasks/:id/cancel`. Stop queued work immediately or wait for the active worker to stop. Resume by sending another message. An expired queue wait has no command result. For `uncertain`, the command may have run. A null exit code conveys no observed exit. A null duration means no command time was observed. Treat legacy zero placeholders on failed preparation, lost or cancelled work as unknown. Captured output can be partial. Never retry on reconnect.
 - `requestedMs` starts at the first service claim. Provisioning `queueMs` starts at the box handoff. Result timings measure preparation, first output since command start and cleanup independently. `afterExecutionMs` measures from the persisted result to the first nonblank final response text. `totalMs` includes box waits and continuation. Timings omit stages that were skipped.
@@ -620,7 +659,7 @@ Wait for a completed, nonempty revision and resolve any partial edit. Use a new 
 }
 ```
 
-Message and title take 1–180 characters on one line. Body takes 1–8,000. The preview includes the action UUID in the commit trailer and request description, plus the draft title prefix for GitLab. Use only developer-supplied public fields. Preparing replaces an earlier idle preview. Changing the text or draft requires another preparation.
+Message and title take 1–180 characters on one line. Body takes 1–8,000. The preview includes the action UUID in the commit trailer and request description, plus the draft title prefix for GitLab. Use only public fields the developer wrote or chose from an [offer](#offered-by-the-agent). Preparing replaces an earlier idle preview. Changing the text or draft requires another preparation.
 
 Wait for `preparing` to become `ready`, `blocked` or `stopped`. Show the actual public payload, actor, repository, source and target, expected heads, base, revision, digest, commit and [evidence](../packages/core/src/api-contract.ts). A null `sourceHead` requires a new branch. `evidence.diff` is the complete reviewed patch. The Changes panel can have abbreviated hunks. Evidence also includes author identity, provider account, tree, policy fingerprint, base and draft check results, reviewer, findings and separate preparation, verification and review times in milliseconds. Never infer consent from a message, a passed check or a stream event.
 
@@ -636,6 +675,12 @@ Only after explicit confirmation copy the current action ID and its server-issue
 ```
 
 The normal sequence is `queued → pushing → pushed → creating → published`. Plain git and follow-up commits skip creation. A follow-up uses the same source and original target. A linked open same-repository request receives the commit without changing its title, body, reviewers or draft status.
+
+### Offered by the agent
+
+When an editing turn ends at a point the agent judges ready to publish, or the requester asks to publish, the final `task.completed` payload can include `publicationOffer: { revision, digest, message, request: { title, body } }`. The server keeps it only when `revision` and `digest` match the draft that the turn leaves current. Show it as a publish action only for the latest turn, while `draft.current` still has that ID and digest and `draft.publishable` is true. Send `request` only for the first hosted publication. The web app labels the action Create PR, Create MR, Push branch or Commit to match.
+
+The text is a suggestion drafted by the model from private context. Send it in `prepare` only when the requester chooses to, and keep the full preview and separate confirmation. An offer never authorizes a push. Older clients can ignore it.
 
 ### Recovery and replay
 

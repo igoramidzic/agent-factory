@@ -1,7 +1,12 @@
 import { overlay, type DraftContent } from "../pipeline/drafts";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
-import type { FileCitation, RepositoryTool, RepositoryToolActivity } from "../api-contract";
+import type {
+  DiscoveryRepository,
+  FileCitation,
+  RepositoryTool,
+  RepositoryToolActivity,
+} from "../api-contract";
 import { repositoryRevisionSchema, repositoryRefSchema } from "../api-contract";
 import {
   MAX_FILE_BYTES,
@@ -9,6 +14,7 @@ import {
   RepositoryError,
   type RepositorySnapshot,
   type RepositoryAccess,
+  type RepositoryDiscovery,
 } from "../ports/repository";
 import type { AgentTool, ConversationOptions, ToolOutput } from "./loop";
 
@@ -90,6 +96,7 @@ interface ReadBudget {
   discoveryLeft: number;
 }
 interface Source {
+  discovery?: DiscoveryRepository;
   name: string;
   prefix: string;
 }
@@ -150,9 +157,40 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
     sources.push(source);
     repositories.push(repository);
   }
+  const discovery =
+    !input.repository && input.discovery
+      ? discoveryTools(
+          input.discovery,
+          !!input.canSelectTarget,
+          primary.activity,
+          async (name, entry, access) => {
+            const source = await sourceTools(
+              {
+                ...input,
+                repository: access,
+                onRevision: undefined,
+                previous: undefined,
+                drafts: undefined,
+                attachment: undefined,
+              },
+              firstRead,
+              budget,
+              evidence,
+              { name, prefix: "", discovery: entry },
+            );
+            if (source.revision) {
+              sources.push(source);
+              repositories.push(access);
+            }
+            return source;
+          },
+        )
+      : undefined;
   return {
     ...primary,
-    tools: sources.flatMap((s) => s.tools),
+    discovery,
+    repositories,
+    tools: discovery?.tools ?? sources.flatMap((s) => s.tools),
     context: labels.length
       ? primary.context + "\nRead-only repositories\n" + labels.join("\n")
       : primary.context,
@@ -164,7 +202,7 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       for (const source of sources) source.checkReporting?.();
     },
     async checkAccess() {
-      if (!contexts.length && !input.setupEnvironment) return;
+      if (!contexts.length && !input.setupEnvironment && !discovery) return;
       input.signal.throwIfAborted();
       try {
         await Promise.all(repositories.map((r) => r.authorize()));
@@ -238,6 +276,7 @@ async function sourceTools(
       if (content.length > budget.remaining) throw new RepositoryError("limit");
       for (const range of ranges) {
         if (source) range.repository = source.name;
+        if (source?.discovery) range.discovery = { ...source.discovery, sha: range.sha };
         evidence.push(range);
       }
       budget.remaining -= content.length;
@@ -260,6 +299,9 @@ async function sourceTools(
     });
     return { content, isError: !!error };
   }
+  function checkReporting() {
+    if (reportError) throw reportError;
+  }
   const resolved =
     repository &&
     (await activity("resolve_revision", "Resolve repository revision", async () => {
@@ -271,7 +313,8 @@ async function sourceTools(
       return JSON.stringify(revision);
     }));
   const revision = snapshot?.revision;
-  if (!revision) return { tools, evidence, context: resolved?.content, revision };
+  if (!revision)
+    return { tools, evidence, activity, checkReporting, context: resolved?.content, revision };
   await input.onRevision?.(revision);
 
   const index = repositoryIndex(snapshot!, repository!, signal, firstRead, safePath, decode);
@@ -732,13 +775,152 @@ async function sourceTools(
   );
   return {
     tools,
+    activity,
     revision,
     evidence,
     base,
     knownPaths: paths.map((e) => e.path),
     context: context.join("\n"),
-    checkReporting() {
-      if (reportError) throw reportError;
+    checkReporting,
+  };
+}
+
+type OpenSource = Awaited<ReturnType<typeof sourceTools>>;
+
+/** A directory hit is a turn-local read handle. Only an explicit client
+ * action can turn a suggestion into a pinned working repository. */
+function discoveryTools(
+  directoryPort: RepositoryDiscovery,
+  canSelectTarget: boolean,
+  activity: OpenSource["activity"],
+  open: (name: string, entry: DiscoveryRepository, access: RepositoryAccess) => Promise<OpenSource>,
+) {
+  const known = new Map<string, DiscoveryRepository>();
+  const opened = new Map<string, Promise<OpenSource>>();
+  const repository = z
+    .string()
+    .min(1)
+    .max(520)
+    .describe("Exact repository key from search_repositories in this turn.");
+  let searches = 0;
+  let proposed: DiscoveryRepository | undefined;
+  const proposals = new Set<string>();
+  const tools: AgentTool[] = [
+    {
+      name: "search_repositories",
+      description:
+        "Find accessible repositories by name or description. Empty query lists candidates. Start with offset 0, use nextOffset to page. Results are metadata only.",
+      schema: z.strictObject({
+        query: z.string().trim().max(128),
+        offset: z.int().min(0).max(200).default(0),
+      }),
+      describe: () => "Find repositories",
+      run: ({ query, offset }: { query: string; offset: number }) =>
+        activity("search_repositories", "Find repositories", async () => {
+          if (++searches > 6) throw new RepositoryError("limit");
+          if (sensitive.test(query) || /[\p{Cc}\p{Cf}]/u.test(query))
+            throw new RepositoryError("blocked");
+          const page = await directoryPort.search(query, offset);
+          const repositories = [];
+          for (const entry of page.repositories) {
+            const { ref, provider, slug, readOnly, description } = entry;
+            const name = ref ? ref.tla + "/" + ref.repo : provider + "/" + slug;
+            if (
+              name.length > 520 ||
+              /[\p{Cc}\p{Cf}\x60:]/u.test(name) ||
+              name.includes("//") ||
+              sensitive.test(name) ||
+              sensitive.test(slug)
+            )
+              continue;
+            const existing = known.get(name);
+            if (existing && (existing.provider !== provider || existing.slug !== slug))
+              throw new RepositoryError("unavailable");
+            known.set(name, { ref, provider, slug, readOnly });
+            repositories.push({
+              repository: name,
+              provider,
+              slug: provider === "git" ? undefined : slug,
+              readOnly: !!readOnly,
+              description:
+                description && !sensitive.test(description) ? description.slice(0, 160) : undefined,
+            });
+          }
+          return JSON.stringify({
+            repositories,
+            warning: page.warning,
+            more: page.more,
+            nextOffset: page.more && offset < 200 ? offset + 20 : undefined,
+          });
+        }),
+    },
+  ];
+  function resolve(name: string) {
+    const entry = known.get(name);
+    if (!entry) return;
+    const pending = opened.get(name);
+    if (pending) return pending;
+    if (opened.size >= 5) return;
+    const access = directoryPort.access(entry);
+    const source = open(name, entry, access);
+    opened.set(name, source);
+    return source;
+  }
+  for (const [name, schema, description] of [
+    ["read_file", range, "Read up to 200 numbered lines. Use null for default bounds."],
+    ["list_files", directory, "List files and child directories."],
+    ["search_files", search, "Find files by path substring."],
+    [
+      "search_code",
+      search,
+      "Search literal text in a file or up to eight likely files under a directory. Coverage can be partial.",
+    ],
+    ["read_instructions", directory, "Read applicable AGENTS.md files."],
+  ] as const) {
+    tools.push({
+      name,
+      description,
+      schema: schema.extend({ repository }),
+      describe: () => description,
+      async run({ repository, ...args }: { repository: string }) {
+        const source = await resolve(repository);
+        const tool = source?.tools.find((t) => t.name === name);
+        if (!tool)
+          return {
+            isError: true,
+            content:
+              "Unavailable repository. Use an exact result from search_repositories. Inspect at most five repositories per turn.",
+          };
+        return tool.run(tool.schema.parse(args));
+      },
+    });
+  }
+  if (canSelectTarget)
+    tools.push({
+      name: "propose_repository",
+      description:
+        "Offer the owner one writable repository for a requested change. Does not attach, edit or run anything. Ask for clarification if ambiguous.",
+      schema: z.strictObject({ repository }),
+      describe: () => "Suggest working repository",
+      run: ({ repository }: { repository: string }) =>
+        activity("propose_repository", "Suggest working repository", async () => {
+          const entry = known.get(repository);
+          proposals.add(repository);
+          if (!entry || entry.readOnly || proposals.size > 1 || proposed)
+            throw new RepositoryError("unavailable");
+          const source = await resolve(repository);
+          if (!source?.revision) throw new RepositoryError("unavailable");
+          proposed = { ...entry, sha: source.revision.sha };
+          return "The user can confirm this repository to continue their request in this chat. No changes yet.";
+        }),
+    });
+  return {
+    tools,
+    get used() {
+      return searches > 0;
+    },
+    get workIn() {
+      return proposals.size === 1 ? proposed : undefined;
     },
   };
 }

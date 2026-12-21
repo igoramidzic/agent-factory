@@ -124,6 +124,7 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
         result: {
           durationMs: 12,
           warm: true,
+          services: ["redis" as const],
           exitCode: 1,
           stdout: "",
           stderr: "failure",
@@ -152,14 +153,17 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
       draftAction,
     },
   );
-  await user.click(await toggle());
+  // Wait for the draft to load before opening its check history. The details
+  // button changes while the initial request is in flight.
+  await user.click(await screen.findByRole("button", { name: /Review partial work/ }));
   await panel();
   expect(await screen.findByText(/Branch moved/)).toBeTruthy();
   await user.click(screen.getByText("Check history (2)"));
   await user.click(screen.getByText(/Current · Tests did not run/));
   expect(screen.getByText(/Offline package contents for vitest missing/)).toBeTruthy();
   expect(screen.getByText("Restore 81ms · Setup 281ms")).toBeTruthy();
-  expect(screen.getByText(/Stale · Exit 1/)).toBeTruthy();
+  await user.click(screen.getByText(/Stale · Exit 1/));
+  expect(screen.getByText(/Started Redis/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Last edit" }));
   expect(screen.getAllByText("latest.ts").length).toBeGreaterThan(0);
   await user.click(screen.getByRole("button", { name: "Partial" }));

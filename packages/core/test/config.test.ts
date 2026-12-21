@@ -57,8 +57,29 @@ describe("profiles", () => {
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "docker",
       AF_SANDBOX_IMAGE: "node:24-bookworm",
+      AF_PUBLIC_DEPENDENCIES: false,
+      AF_AUTOMATIC_SERVICES: false,
     });
     expect(PROFILES.cloud).toEqual({});
+  });
+
+  it("lets workers explicitly disable or opt into automatic public package downloads", () => {
+    expect(
+      loadEnv({ AF_PROFILE: "local", AF_PUBLIC_DEPENDENCIES: "false" }).AF_PUBLIC_DEPENDENCIES,
+    ).toBe(false);
+    expect(
+      loadEnv({ AF_PROFILE: "cloud", AF_PUBLIC_DEPENDENCIES: "true" }).AF_PUBLIC_DEPENDENCIES,
+    ).toBe(true);
+  });
+
+  it("allows test services to be enabled independently of package downloads", () => {
+    expect(
+      loadEnv({ AF_PROFILE: "local", AF_AUTOMATIC_SERVICES: "false" }).AF_AUTOMATIC_SERVICES,
+    ).toBe(false);
+    expect(loadEnv({ AF_PROFILE: "cloud", AF_AUTOMATIC_SERVICES: "true" })).toMatchObject({
+      AF_AUTOMATIC_SERVICES: true,
+      AF_PUBLIC_DEPENDENCIES: false,
+    });
   });
 
   it("the local profile uses Podman with no sign-in", () => {
@@ -70,6 +91,8 @@ describe("profiles", () => {
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "podman",
       AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
+      AF_PUBLIC_DEPENDENCIES: true,
+      AF_AUTOMATIC_SERVICES: true,
     });
   });
 

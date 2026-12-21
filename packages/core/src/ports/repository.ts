@@ -1,4 +1,4 @@
-import type { ConversationTiming, RepositoryRevision } from "../api-contract";
+import type { ConversationTiming, DiscoveryRepository, RepositoryRevision } from "../api-contract";
 
 /** No checkout, transport credentials, write methods or model-selected remote. */
 export interface RepositorySnapshot {
@@ -29,6 +29,20 @@ export interface RepositoryAccess {
   /** Recheck the requester's current catalog permissions before each tool. */
   authorize(): Promise<void>;
 }
+
+/** A private, per-turn directory. Reads use server-resolved results or persisted citations. */
+export interface RepositoryDiscovery {
+  search(
+    query: string,
+    offset: number,
+  ): Promise<{
+    repositories: DiscoveryRepository[];
+    more: boolean;
+    warning?: string;
+  }>;
+  access(repo: DiscoveryRepository, sha?: string): RepositoryAccess;
+}
+export type DiscoverRepositories = (user: string, signal: AbortSignal) => RepositoryDiscovery;
 
 /** Only fixed, public errors can cross the repository boundary. */
 export const readErrors = {

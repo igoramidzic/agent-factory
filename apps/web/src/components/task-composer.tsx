@@ -59,7 +59,6 @@ export function TaskComposer() {
   const environments = useEnvironments(environmentSupport, draft.environment, repositories);
   const unavailable =
     !environmentSupport ||
-    !draft.environment ||
     !!environments.problem ||
     (targets.length > 0 && (!catalog.data?.editingAvailable || !catalog.data.executionAvailable));
 

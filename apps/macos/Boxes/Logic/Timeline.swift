@@ -145,6 +145,7 @@ enum Steps {
     "execution.checkout": "Checking out the repository",
     "execution.setup": "Preparing dependencies",
     "execution.copying": "Copying workspace",
+    "execution.services": "Starting test services",
     "execution.reused": "Reusing prepared workspace",
     "execution.running": "Running command",
     "execution.completed": "Reading results",

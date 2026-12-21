@@ -1,15 +1,15 @@
 import { spawnSync } from "node:child_process";
 import type { Env, RepositorySnapshot, WorkspaceEnvironment } from "@af/core";
 
-/** Automatic selection never reads scripts or draft-controlled manifests. Ambiguous
- * roots and partial directory listings use the deployment's general toolchain. */
+/** Chats without a saved profile use the same automatic selection as saved ones.
+ * Only pinned root filenames inform detection. Mixed or partial trees use the
+ * deployment's general toolchain. */
 export async function environmentImage(
   env: Env,
-  profile: WorkspaceEnvironment["profile"] | undefined,
+  profile: WorkspaceEnvironment["profile"] = "auto",
   open: () => Promise<RepositorySnapshot>,
 ): Promise<string> {
   const fallback = env.AF_SANDBOX_IMAGE;
-  if (!profile) return fallback;
   const images = {
     node: env.AF_ENVIRONMENT_NODE_IMAGE,
     dotnet: env.AF_ENVIRONMENT_DOTNET_IMAGE,

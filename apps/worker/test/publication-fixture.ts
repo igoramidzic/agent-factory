@@ -10,9 +10,11 @@ import { createTestDatabase } from "@af/db/testing";
 export async function publicationFixture(
   provider: RepositoryRevision["provider"] = "git",
   offline = false,
+  files: Record<string, string> = {},
 ) {
   const dir = offline && process.env.AF_TEST_PNPM_FIXTURE;
   const git = await createGitFixture({
+    ...files,
     ...(dir && {
       "package.json": await readFile(join(dir, "package.json"), "utf8"),
       "pnpm-lock.yaml": await readFile(join(dir, "pnpm-lock.yaml"), "utf8"),

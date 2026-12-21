@@ -4,15 +4,23 @@ Open **New chat** and type a question or request at the bottom of the screen. Pr
 
 ## Environments and repositories
 
-Open **Environment** above the message box. Search by environment name or repository and choose a result with the mouse or the arrow keys and Enter. **Create environment** opens guided setup. **Manage environments** opens the full editor. See [working across repositories](saved-environments.md#work-across-repositories) for choosing multiple edit targets.
+Leave **Default environment** selected and ask a question such as “Which repository calculates delivery fees?” You can also chat without mentioning code. Boxes can search your catalog and connected repositories, then inspect committed files in up to five repositories per turn. Search results can be partial. Browsing starts no box and leaves your working repository unset.
 
-The environment picker disappears after the first message. Start another chat to change the selection. Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
+Once the reply finishes, select **Work in** beside a suggested repository or use **Choose repository** to find one and confirm it. **Work in … and continue** also sends your last request again to start work. **Work in** alone lets you write the next message. The working repository stays fixed for that chat. Start a new chat to switch.
+
+Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
+
+For a [saved setup or multiple edit targets](saved-environments.md#work-across-repositories), open **Default environment** before sending your first message. Search by environment or repository, or select **Create environment**.
 
 **By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
 
 ## Sending a message
 
-Use the same text box for questions, planning and requests for changes. General conversations use only your messages. In a repository chat, the assistant can inspect authorized code and use the tools enabled by the deployment. Ask directly to implement a change or run checks. Editing requires an explicit request. Review the draft in **Changes** before confirming publication.
+Use the same text box for questions, planning and requests for changes. After selecting a working repository, ask directly to implement a change or run checks. These actions depend on your permissions and the tools enabled by the deployment. Review the draft in **Changes** before confirming publication.
+
+In **Default environment**, the runner may [download public dependencies](runners.md#public-dependencies) listed in the original commit before checks. Registries can see package names and versions. For private packages, choose a saved environment with **Offline only** before starting the chat. Tests run offline.
+
+If the project declares PostgreSQL or Redis in Compose or CI, or its dependencies and test settings indicate a need, [supported workers](runners.md#automatic-test-services) start them automatically. The command card shows which services started. Tests can use `TEST_DATABASE_URL` or `DATABASE_URL` and `TEST_REDIS_URL` or `REDIS_URL`. Each command starts with empty stores. Ask for migrations and tests in the same command when a project needs a schema. Publication checks use separate stores for the base and draft.
 
 When a reply finishes, the empty message box may suggest a short follow-up. Press **Tab** to insert it, then edit it or press Enter to send. Clearing the box brings the suggestion back. Press Escape while the box is empty to dismiss it.
 

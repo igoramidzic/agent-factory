@@ -1,5 +1,6 @@
 import { it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
+import type { Writable } from "node:stream";
 import { describeSandboxContract } from "@af/core/testing/sandbox-contract";
 import { createDockerSandboxProvider } from "../src";
 import { planVerification, runChecks, runSetup, type Repo } from "@af/core";
@@ -17,6 +18,41 @@ describeSandboxContract("container runtime", {
       memory: "1g",
     }),
 });
+
+it.skipIf(!runtime)(
+  "exchanges data only during offline preparation",
+  async ({ onTestFinished }) => {
+    const provider = createDockerSandboxProvider({
+      runtime,
+      factoryId: randomUUID(),
+      image: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
+    });
+    const seed = await provider.create({ privateWorkspace: "prepare" });
+    onTestFinished(() => seed.destroy());
+    let input: Writable;
+    let output = "";
+    const result = await seed.exec(
+      'test ! -e /sys/class/net/eth0 && echo ready && read -r reply && echo "$reply"',
+      {
+        timeoutMs: 10000,
+        exchange(stdin) {
+          input = stdin;
+        },
+        onOutput(stream, bytes) {
+          if (stream !== "stdout") return;
+          output += Buffer.from(bytes).toString();
+          if (output === "ready\n") input.end("answer\n");
+        },
+      },
+    );
+    expect(result).toMatchObject({ exitCode: 0, stdout: "ready\nanswer\n" });
+    await seed.freeze!();
+    const copy = await provider.create({ privateWorkspace: { seed: seed.id } });
+    onTestFinished(() => copy.destroy());
+    await expect(copy.exec("hello", { exchange: () => {} })).rejects.toThrow(/preparation/);
+  },
+  30000,
+);
 
 it.skipIf(!runtime || !process.env.AF_TEST_PNPM_IMAGE)(
   "finds the image user's offline metadata and contents in both fresh volumes",
@@ -184,3 +220,35 @@ for (const [language, image] of [
     120_000,
   );
 }
+
+it.skipIf(!runtime)(
+  "gives a private command its own PostgreSQL and Redis on loopback and removes them with it",
+  async ({ onTestFinished }) => {
+    const provider = createDockerSandboxProvider({
+      runtime,
+      factoryId: randomUUID(),
+      image: process.env.AF_TEST_SANDBOX_IMAGE ?? "docker.io/library/node:24-bookworm",
+    });
+    const seed = await provider.create({ privateWorkspace: "prepare" });
+    onTestFinished(() => seed.destroy());
+    await seed.freeze!();
+    const box = await provider.create({ privateWorkspace: { seed: seed.id } });
+    onTestFinished(() => box.destroy());
+    const env = await box.startServices!(["postgres", "redis"], new AbortController().signal);
+    const result = await box.exec(
+      `test ! -e /sys/class/net/eth0 &&
+       (exec 3<>/dev/tcp/$PGHOST/$PGPORT) &&
+       exec 4<>/dev/tcp/$REDIS_HOST/$REDIS_PORT &&
+       printf 'PING\\r\\n' >&4 && read -r response <&4 && echo "$response"`,
+      { env, timeoutMs: 5000 },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("+PONG");
+    expect(
+      (await provider.list!()).filter((s) => s.labels["agent-factory.service-parent"] === box.id),
+    ).toHaveLength(2);
+    await box.destroy();
+    expect((await provider.list!()).map((s) => s.id)).toEqual([seed.id]);
+  },
+  330000,
+);

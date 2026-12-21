@@ -109,7 +109,7 @@ it("keeps the new chat clear of history and activity, including inside a project
     expect(html).toContain("Old result");
     const page = pageOf(html);
     expect(page).toContain("Start a chat");
-    expect(page).toContain('aria-label="Environment"');
+    expect(page).toContain('aria-label="Default environment"');
     expect(page).not.toContain("Choose repository");
     expect(page).not.toMatch(
       /Earlier|Old result|In progress|Suggested from|New results|New in Boxes/,

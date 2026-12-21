@@ -497,12 +497,16 @@ export function EnvironmentManager(
   );
 }
 
+const defaultEnvironment = "Default environment";
+
 function EnvironmentOptions({
+  isDefault,
   manager,
   catalog,
   choose,
   disabled,
 }: {
+  isDefault: boolean;
   manager: Manager;
   catalog: CatalogResponse;
   choose: Choose;
@@ -511,6 +515,8 @@ function EnvironmentOptions({
   const [search, setSearch] = useState("");
   const { list } = manager;
   const results = filterEnvironments(list.data, search);
+  const showDefault = defaultEnvironment.toLowerCase().includes(search.trim().toLowerCase());
+  const showEmpty = !results.length && !(search.trim() && showDefault);
   return (
     <Command
       shouldFilter={false}
@@ -525,28 +531,29 @@ function EnvironmentOptions({
         onValueChange={setSearch}
       />
       <CommandList>
-        {list.error ? (
-          <div role="alert" className="flex items-center justify-between gap-2 p-2 text-xs">
-            Could not load environments.
-            <Button type="button" variant="outline" size="sm" onClick={() => void list.refetch()}>
-              Retry
-            </Button>
-          </div>
-        ) : !results.length ? (
-          <div role="status" className="py-6 text-center text-xs text-muted-foreground">
-            {list.isPending
-              ? "Loading environments…"
-              : search.trim()
-                ? "No matching environments."
-                : "No saved environments yet."}
-          </div>
-        ) : (
-          <CommandGroup>
-            {results.map((env) => {
+        <CommandGroup>
+          {showDefault && (
+            <CommandItem
+              value="default"
+              aria-label={defaultEnvironment}
+              aria-checked={isDefault}
+              data-checked={isDefault}
+              disabled={disabled}
+              onSelect={() => {
+                if (!isDefault) choose([]);
+                manager.setPicking(false);
+              }}
+            >
+              <CloudIcon />
+              <span>{defaultEnvironment}</span>
+            </CommandItem>
+          )}
+          {!list.error &&
+            !showEmpty &&
+            results.map((env) => {
               const choices = environmentChoices(env, catalog);
               const unavailable = choices.some((entry) => !entry.slug);
               const checked = manager.selected?.id === env.id && !manager.problem;
-              const details = choices.map(choiceName).join(", ");
               return (
                 <CommandItem
                   key={env.id}
@@ -561,21 +568,30 @@ function EnvironmentOptions({
                   }}
                 >
                   <CloudIcon />
-                  <span
-                    className="flex min-w-0 flex-1 items-center gap-1.5"
-                    title={env.name + " · " + details}
-                  >
-                    <span className="min-w-0 truncate">{env.name}</span>
-                    {unavailable ? (
-                      <span className="text-destructive">Repository unavailable</span>
-                    ) : (
-                      <span className="max-w-1/2 truncate text-muted-foreground">{details}</span>
-                    )}
+                  <span className="min-w-0 flex-1 truncate" title={env.name}>
+                    {env.name}
                   </span>
                 </CommandItem>
               );
             })}
-          </CommandGroup>
+        </CommandGroup>
+        {list.error ? (
+          <div role="alert" className="flex items-center justify-between gap-2 p-2 text-xs">
+            Could not load environments.
+            <Button type="button" variant="outline" size="sm" onClick={() => void list.refetch()}>
+              Retry
+            </Button>
+          </div>
+        ) : (
+          showEmpty && (
+            <div role="status" className="py-6 text-center text-xs text-muted-foreground">
+              {list.isPending
+                ? "Loading environments…"
+                : search.trim()
+                  ? "No matching environments."
+                  : "No saved environments yet."}
+            </div>
+          )
         )}
       </CommandList>
     </Command>
@@ -603,8 +619,14 @@ export function EnvironmentPicker({
   choose: Choose;
   disabled: boolean;
 }) {
-  const label = selection ? (manager.selected?.name ?? "Choose environment") : "Environment";
-  const actionClass = "w-full justify-start gap-3 font-normal";
+  const isDefault = !selection && !repositories.length;
+  const label = selection
+    ? (manager.selected?.name ?? "Choose environment")
+    : repositories.length
+      ? repositories.map(choiceName).join(", ")
+      : defaultEnvironment;
+  const actionClass =
+    "h-auto w-full justify-start gap-3 rounded-none px-2.5 py-2.5 text-xs font-normal [&_svg:not([class*='size-'])]:size-4 [&>svg]:text-muted-foreground";
   const openingDialog = useRef(false);
   function openDialog(view: "manage" | "create") {
     openingDialog.current = true;
@@ -644,6 +666,7 @@ export function EnvironmentPicker({
         }}
       >
         <EnvironmentOptions
+          isDefault={isDefault}
           manager={manager}
           catalog={catalog}
           choose={choose}

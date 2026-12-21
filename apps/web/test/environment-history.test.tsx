@@ -112,7 +112,7 @@ it("uses current names across versions while keeping setup, direct, legacy and g
   expect(chats[0]!.environment).toEqual(first);
   expect(projects).not.toHaveBeenCalled();
   expect(environments).toHaveBeenCalledTimes(1);
-  await user.click(await button("Environment"));
+  await user.click(await button("Default environment"));
   await screen.findByRole("option", { name: "Store" });
   expect(environments).toHaveBeenCalledTimes(1);
   await user.keyboard("{Escape}");
@@ -175,7 +175,7 @@ it("highlights the environment chosen in the composer and restores it with the d
   const { user, view } = page({ chats });
   const home = screen.getByRole("link", { name: /^New chat/ });
   expect(home.getAttribute("aria-current")).toBe("page");
-  await user.click(await button("Environment"));
+  await user.click(await button("Default environment"));
   await user.click(await screen.findByRole("option", { name: "Launch" }));
   expect((await button("Launch")).getAttribute("aria-current")).toBe("page");
   expect(home.hasAttribute("aria-current")).toBe(false);
@@ -299,7 +299,7 @@ it("preserves an explicit legacy link and draft, but new chats never inherit a h
     route: "/?project=legacy&ref=main",
     chats: [chat("Past", { projectId: "legacy" })],
   });
-  await button("Environment");
+  await button("Default environment");
   await screen.findByRole("link", { name: /Past/ });
   expect(projects).not.toHaveBeenCalled();
   expect(environments).not.toHaveBeenCalled();
@@ -309,7 +309,7 @@ it("preserves an explicit legacy link and draft, but new chats never inherit a h
   const prompt = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
   await user.type(prompt, "Keep this draft");
   expect(screen.queryByRole("link", { name: "Environments" })).toBeNull();
-  await user.click(await button("Environment"));
+  await user.click(await button("Default environment"));
   await user.click(await button("Manage environments"));
   await screen.findByRole("dialog", { name: "Environments" });
   expect(location()).toContain("project=legacy");
@@ -342,7 +342,7 @@ it("updates group names after a rename and falls back to the launch name after d
     },
   });
   const manage = async () => {
-    await user.click(screen.getByRole("button", { name: /^Environment(,|$)/ }));
+    await user.click(screen.getByRole("button", { name: /^(Environment,|Default environment$)/ }));
     await user.click(await button("Manage environments"));
   };
   await screen.findByRole("list", { name: first.name });

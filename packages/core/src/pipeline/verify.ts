@@ -12,6 +12,17 @@ import type { CheckReport } from "../review/prompts";
 import { shellQuote, tail } from "./shell";
 import type { VerifyPlan } from "./state";
 
+export const privatePnpmInstall = "pnpm install --frozen-lockfile --ignore-scripts --offline";
+export function privateDotnetRestore(prefetched = false) {
+  const restore = prefetched ? "dotnet restore --source /tmp/af-nuget" : "dotnet restore";
+  return (
+    "if test -d /opt/nuget; then " +
+    restore +
+    ' --source /opt/nuget --packages "$PWD/.af-nuget"; else ' +
+    restore +
+    ' --packages "$PWD/.af-nuget"; fi'
+  );
+}
 export const REPO_CONFIG_FILE = ".agent-factory.yml";
 
 const repoFileSchema = z.object({
@@ -134,7 +145,7 @@ async function detect(
     if (manager === "pnpm") {
       setup.push(
         mode === "private"
-          ? "pnpm install --frozen-lockfile --ignore-scripts --offline"
+          ? privatePnpmInstall
           : "(command -v pnpm >/dev/null 2>&1 || corepack enable pnpm >/dev/null 2>&1 || npm install -g pnpm) && pnpm install --frozen-lockfile",
       );
     } else if (manager === "yarn") {
@@ -154,9 +165,19 @@ async function detect(
           : command,
       );
     }
-    for (const name of ["lint", "typecheck", "test"]) {
+    const checks = ["lint", "typecheck", "test"];
+    if (
+      offline &&
+      (typeof scripts.test !== "string" ||
+        !scripts.test ||
+        scripts.test.includes("no test specified"))
+    ) {
+      if (scripts["test:ci"]) checks.push("test:ci");
+      else if (scripts.check) checks.push("check");
+    }
+    for (const name of checks) {
       const script = scripts[name];
-      if (!script || script.includes("no test specified")) continue;
+      if (typeof script !== "string" || !script || script.includes("no test specified")) continue;
       verify.push(`${manager} run ${name}`);
     }
   }
@@ -179,11 +200,7 @@ async function detect(
   if (dotnet.stdout.trim() !== "" || dotnet.exitCode === 0) {
     // .NET writes absolute package paths to obj/project.assets.json. Keep
     // restored packages in the same volume as the prepared checkout.
-    setup.push(
-      offline
-        ? 'if test -d /opt/nuget; then dotnet restore --source /opt/nuget --packages "$PWD/.af-nuget"; else dotnet restore --packages "$PWD/.af-nuget"; fi'
-        : "dotnet restore",
-    );
+    setup.push(offline ? privateDotnetRestore() : "dotnet restore");
     verify.push("dotnet build --no-restore", "dotnet test --no-build");
   }
 
@@ -329,11 +346,14 @@ export async function runChecks(
   commands: readonly string[],
   baseline: readonly CheckReport[] | null,
   timeoutMs: number,
-  options: { parallel?: boolean } = {},
+  options: { parallel?: boolean; env?: Record<string, string> } = {},
 ): Promise<(CheckReport & { durationMs: number })[]> {
   const run = async (command: string): Promise<CheckReport & { durationMs: number }> => {
     const started = Date.now();
-    const result = await sandbox.exec(command, { timeoutMs, env: NON_INTERACTIVE_ENV });
+    const result = await sandbox.exec(command, {
+      timeoutMs,
+      env: { ...options.env, ...NON_INTERACTIVE_ENV },
+    });
     const passed = result.exitCode === 0 && !result.timedOut;
     const base = baseline?.find((check) => check.command === command);
     return {

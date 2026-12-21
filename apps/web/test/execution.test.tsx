@@ -94,7 +94,7 @@ it("replays the active step and changes the clock and limit only at launch", asy
   const log = events(
     { phase: "checkout" },
     { phase: "restoring", revision: crypto.randomUUID() },
-    { phase: "setup", progress: { step: 1, total: 2, timeoutMs: 900000 } },
+    { phase: "setup", progress: { step: 1, total: 2, timeoutMs: 900000, registry: "npm" } },
     { phase: "setup", progress: { step: 2, total: 2, timeoutMs: 900000 } },
     { phase: "copying", restoreMs: 212, setupMs: 1111 },
     { phase: "running", actualSha: sha },
@@ -115,6 +115,7 @@ it("replays the active step and changes the clock and limit only at launch", asy
     return text;
   };
   expect(await display(3)).toContain("Restoring draft");
+  expect(await display(4)).toContain("Downloading Node.js packages");
   const setup = await display(5);
   expect(setup).toContain("Preparing dependencies");
   expect(setup).toContain("Step 2 of 2");
@@ -147,4 +148,52 @@ it("explains a setup miss without displaying a command duration, limit or output
   expect(view.container.textContent).toContain("Restore 212ms · Setup 453ms");
   expect(view.container.textContent).not.toMatch(/Exit|30s limit|Command 0/);
   expect(screen.queryByLabelText("Command output")).toBeNull();
+});
+
+it("shows fresh service startup on a reused workspace and records the services that started", async () => {
+  const services = ["postgres", "redis"];
+  const log = events(
+    { phase: "reused" },
+    { phase: "services", services },
+    { phase: "running", actualSha: sha },
+    { phase: "completed", result: { ...result, services } },
+  );
+  const user = userEvent.setup();
+  const live = renderPage(<Timeline items={buildTimeline(log.slice(0, 3))} />);
+  await user.click(
+    screen.getByRole("button", { name: /pnpm test.*Starting PostgreSQL and Redis/ }),
+  );
+  expect(live.container.textContent).not.toMatch(/limit|Started PostgreSQL/);
+  live.unmount();
+  const running = renderPage(<Timeline items={buildTimeline(log.slice(0, 4))} />);
+  expect(screen.getByRole("status").textContent).toBe("Running command");
+  running.unmount();
+  const complete = renderPage(<Timeline items={buildTimeline(log)} />);
+  await user.click(screen.getByRole("button", { name: /pnpm test.*Exit 1/ }));
+  expect(screen.getByText(/Started PostgreSQL and Redis/)).toBeTruthy();
+  expect(complete.container.textContent).not.toContain("Starting PostgreSQL");
+});
+
+it("reports the service that failed to start without claiming dependencies failed or tests ran", async () => {
+  const log = events(
+    { phase: "copying", setupMs: 83 },
+    { phase: "services", services: ["postgres", "redis"] },
+    {
+      phase: "failed",
+      result: {
+        ...result,
+        warm: false,
+        durationMs: null,
+        exitCode: null,
+        stderr: "",
+        failure: "setup",
+        setupFailure: { reason: "service", services: ["redis"] },
+        timing: { setupMs: 83 },
+      },
+    },
+  );
+  const view = renderPage(<Timeline items={buildTimeline(log)} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /Service startup failed/ }));
+  expect(screen.getByText(/Could not start Redis/)).toBeTruthy();
+  expect(view.container.textContent).not.toMatch(/Dependency setup|PostgreSQL|Exit|30s limit/);
 });

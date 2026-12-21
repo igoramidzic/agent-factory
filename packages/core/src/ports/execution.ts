@@ -6,6 +6,7 @@ import {
   executionOutputSchema,
   setupProgressSchema,
   copyingSchema,
+  serviceProgressSchema,
   executionResultSchema,
   commitShaSchema,
   type ExecutionCommand,
@@ -62,6 +63,7 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
   z.object({ phase: z.enum(["heartbeat", "checkout", "reused"]) }),
   setupProgressSchema,
   copyingSchema,
+  serviceProgressSchema,
   z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
   executionOutputSchema.extend({
     phase: z.literal("output"),

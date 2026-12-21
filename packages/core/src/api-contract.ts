@@ -79,7 +79,21 @@ const chatRepositorySchema = z.strictObject({
   tla: z.string().trim().min(1),
   repo: createTaskRequestSchema.shape.repo,
 });
+export const commitShaSchema = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/);
+const repositoryIdentity = z.object({
+  provider: z.enum(["git", "github", "gitlab"]),
+  slug: z.string().min(1),
+  sha: commitShaSchema.optional(),
+});
+const discoveryRepositorySchema = repositoryIdentity.extend({
+  ref: chatRepositorySchema.optional(),
+  readOnly: z.boolean().optional(),
+  description: z.string().optional(),
+});
+export type DiscoveryRepository = z.infer<typeof discoveryRepositorySchema>;
+
 export const setChatRepositoriesSchema = z.strictObject({
+  expected: repositoryIdentity.extend({ turn: z.int().positive() }).strict().optional(),
   version: z.int().nonnegative(),
   repositories: z.array(chatRepositorySchema).min(1).max(5),
 });
@@ -265,7 +279,6 @@ export const eventSchema = z.object({
 });
 export type EventDto = z.infer<typeof eventSchema>;
 
-export const commitShaSchema = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/);
 export const repositoryRevisionSchema = z.object({
   provider: z.enum(["git", "github", "gitlab"]),
   ref: repositoryRefSchema,
@@ -275,6 +288,7 @@ export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
 export const fileCitationSchema = z
   .object({
     repository: z.string().optional(),
+    discovery: discoveryRepositorySchema.optional(),
     path: z.string().min(1),
     draftRevision: z.uuid().optional(),
     startLine: z.number().int().positive(),
@@ -284,6 +298,8 @@ export const fileCitationSchema = z
   .refine((c) => c.endLine >= c.startLine);
 export type FileCitation = z.infer<typeof fileCitationSchema>;
 const repositoryTool = z.enum([
+  "search_repositories",
+  "propose_repository",
   "resolve_revision",
   "list_files",
   "read_file",
@@ -324,6 +340,7 @@ export const setupProgressSchema = z.object({
     .object({
       step: z.int().positive(),
       total: z.int().positive(),
+      registry: z.enum(["npm", "python", "dotnet"]).optional(),
       timeoutMs: z.int().positive(),
     })
     .refine((p) => p.step <= p.total)
@@ -334,8 +351,21 @@ export const copyingSchema = z.object({
   setupMs: tokens.optional(),
   restoreMs: tokens.optional(),
 });
+const testServices = z
+  .array(z.enum(["postgres", "redis"]))
+  .min(1)
+  .max(2)
+  .refine((names) => new Set(names).size === names.length);
+export function serviceNames(services: z.infer<typeof testServices>): string {
+  return services.map((s) => (s === "postgres" ? "PostgreSQL" : "Redis")).join(" and ");
+}
+export const serviceProgressSchema = z.object({
+  phase: z.literal("services"),
+  services: testServices,
+});
 export const setupFailureSchema = z.object({
-  reason: z.enum(["metadata", "package", "timeout", "failed"]),
+  reason: z.enum(["metadata", "package", "timeout", "failed", "registry", "service"]),
+  services: testServices.optional(),
   dependency: z
     .string()
     .max(128)
@@ -354,6 +384,16 @@ export type SetupFailure = z.infer<typeof setupFailureSchema>;
 export function setupExplanation(problem?: SetupFailure) {
   const name = problem?.dependency ? " for " + problem.dependency : "";
   switch (problem?.reason) {
+    case "service": {
+      const names = problem.services ? serviceNames(problem.services) : "the test services";
+      return (
+        "Could not start " +
+        names +
+        ". Check the runner’s container images and available memory, then retry."
+      );
+    }
+    case "registry":
+      return "Automatic package download and offline installation failed. Check the project's dependency versions and public registry access. Private packages need a prepared image or approved mirror.";
     case "metadata":
     case "package":
       return (
@@ -372,6 +412,7 @@ export const executionResultSchema = z.object({
   exitCode: z.number().int().nullable(),
   durationMs: tokens.nullable(),
   setupFailure: setupFailureSchema.optional(),
+  services: testServices.optional(),
   stdout: z.string().max(8192),
   stderr: z.string().max(8192),
   truncated: z.boolean(),
@@ -434,6 +475,7 @@ export const executionPayloadSchema = z
       }),
       setupProgressSchema,
       copyingSchema,
+      serviceProgressSchema,
       z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
       executionOutputSchema.extend({ phase: z.literal("output") }),
       z.object({
@@ -485,6 +527,17 @@ const requestText = z.strictObject({
     .max(8000)
     .refine((s) => !s.includes("\0") && !/\p{Cs}/u.test(s)),
 });
+/** Public text the agent drafted when it judged a saved draft ready to
+ * publish. The chat offers it as a button bound to that exact revision and
+ * content. Preparing and confirming stay separate actions of the requester. */
+export const publicationOfferSchema = z.strictObject({
+  revision: z.uuid(),
+  digest: z.string().min(1),
+  message: publicLine,
+  /** Used only when publishing opens a new pull or merge request. */
+  request: requestText.extend({ body: requestText.shape.body.max(4000) }),
+});
+export type PublicationOffer = z.infer<typeof publicationOfferSchema>;
 export const publicationActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("prepare"),
@@ -634,11 +687,14 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       turn: tokens,
       summary: z.string(),
       promptSuggestion: promptSuggestionSchema.optional(),
+      workIn: discoveryRepositorySchema.optional(),
+      continueRequest: z.string().min(1).max(20000).optional(),
       usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens }),
       revision: repositoryRevisionSchema.optional(),
       citations: z.array(fileCitationSchema).optional(),
       timing: conversationTiming.optional(),
       implementationPlan: implementationPlanSchema.optional(),
+      publicationOffer: publicationOfferSchema.optional(),
     }),
   }),
 ]);

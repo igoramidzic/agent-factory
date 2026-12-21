@@ -18,6 +18,8 @@ import {
   type Sandbox,
   type PnpmBundle,
   type PnpmMirror,
+  type PackageRegistry,
+  type TestService,
 } from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { StoreError } from "../ports/store";
@@ -29,7 +31,9 @@ import { checkoutSnapshot, privateSandbox } from "./execution";
 import { materialize } from "./materialize";
 import type { PipelineConfig } from "./orchestrator";
 import { planVerification, runChecks } from "./verify";
-import { runPrivateSetup } from "./private-setup";
+import { automaticDownloads } from "./automatic-dependencies";
+import { detectTestServices } from "./test-services";
+import { prepareServices, runPrivateSetup } from "./private-setup";
 
 export function validatePublicText(a: Publication, draft: DraftContent) {
   const text = [
@@ -59,6 +63,8 @@ interface Deps {
   models: ModelRegistry;
   sandboxes: SandboxProvider;
   mirror?: PnpmMirror;
+  registry?: PackageRegistry;
+  automaticServices?: boolean;
   resolveImage?: (signal: AbortSignal) => Promise<string>;
   authorize: () => Promise<ScmProvider>;
   update: (change: PublicationUpdate) => Promise<boolean>;
@@ -188,6 +194,8 @@ async function verify(
       await box.destroy();
     }
   }
+  let services: TestService[] = [];
+  let packages: Parameters<typeof runPrivateSetup>[6];
   const run = async (
     box: Sandbox,
     plan: Awaited<ReturnType<typeof planVerification>>,
@@ -215,6 +223,7 @@ async function verify(
       undefined,
       undefined,
       bundle,
+      packages,
     );
     if (failure)
       throw new Refusal("infrastructure", { target: baseline ? "candidate" : "base", failure });
@@ -224,7 +233,15 @@ async function verify(
     );
     requireState(clean.exitCode === 0, "incomplete");
     if (baseline) await materialize(box, a.base, draft, signal, "verify");
-    const reports = await runChecks(box, plan.verify, baseline, config.verifyTimeoutMs);
+    const started = await prepareServices(box, services, signal);
+    if (started.failure)
+      throw new Refusal("infrastructure", {
+        target: baseline ? "candidate" : "base",
+        failure: started.failure,
+      });
+    const reports = await runChecks(box, plan.verify, baseline, config.verifyTimeoutMs, {
+      env: started.env,
+    });
     const stillClean = await box.exec(
       `test "$(git write-tree)" = "$(git rev-parse ${tree})" && git diff --quiet --`,
     );
@@ -233,6 +250,21 @@ async function verify(
   };
   const { plan, baseline } = await isolated(false, async (box) => {
     const plan = await planVerification(box, repo, "private");
+    // Resolve only on the pristine base. Both sides must see the same service plan.
+    if (deps.automaticServices && !claim.environment)
+      services = await detectTestServices(box, signal);
+    if (
+      deps.registry &&
+      !deps.mirror &&
+      !claim.environment &&
+      !repo.setup &&
+      plan.source !== "repo-file"
+    )
+      packages = {
+        registry: deps.registry,
+        downloads: await automaticDownloads(box, plan.setup),
+        signal,
+      };
     return { plan, baseline: await run(box, plan, null) };
   });
   const reports = await isolated(true, (box) => run(box, plan, baseline));
@@ -317,6 +349,8 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
           deps.config.reviewerMaxTurns,
           deps.config.contextBudget,
           ...(bundle ? [bundle.key] : []),
+          ...(deps.registry ? [deps.registry.key] : []),
+          ...(deps.automaticServices && !claim.environment ? ["test-services-v1"] : []),
         ]),
       )
       .digest("hex");

@@ -18,6 +18,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { executionWorker } from "../src/execution";
 import { createSandboxProvider, createScmRegistry, pipelineConfig } from "../src/providers";
 import { RemoteStore } from "../src/remote-store";
+import { serviceFiles } from "./service-fixture";
 import { publicationFixture } from "./publication-fixture";
 import { hasMirrorImages, mirrorFixture } from "./pnpm-mirror-fixture";
 
@@ -54,8 +55,12 @@ const evidence: PublicationEvidence = {
   findings: [],
   timing: { prepare: 1, verify: 2, review: 3 },
 };
-async function setup(provider: "git" | "github" | "gitlab" = "git", offline = false) {
-  const f = await publicationFixture(provider, offline);
+async function setup(
+  provider: "git" | "github" | "gitlab" = "git",
+  offline = false,
+  files: Record<string, string> = {},
+) {
+  const f = await publicationFixture(provider, offline, files);
   cleanup.push(() => f.cleanup());
   const { store, owner, pool } = f;
   const { id, draft } = await f.chat();
@@ -131,6 +136,37 @@ async function setup(provider: "git" | "github" | "gitlab" = "git", offline = fa
   };
 }
 describe.skipIf(!hasTestDatabase)("private publication", () => {
+  it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME)(
+    "checks base and candidate against separate services and binds confirmation to service policy",
+    async () => {
+      const { runner, claim, env, models, remote, draft, submit, view, pool } = await setup(
+        "git",
+        false,
+        serviceFiles,
+      );
+      await pool.query("UPDATE repos SET verify=$1", [
+        JSON.stringify(["node --test services.test.cjs"]),
+      ]);
+      const boxes = createSandboxProvider(env);
+      async function run() {
+        const worker = executionWorker(env, runner, "runner", boxes, async () => null, models);
+        cleanup.push(() => worker.close());
+        await worker.publish(await claim(), new AbortController().signal);
+        expect(await boxes.list!()).toHaveLength(0);
+        return view();
+      }
+      await submit(prepare(draft.id));
+      const a = await run();
+      expect(a.phase, a.issue).toBe("ready");
+      expect(a.evidence?.checks).toMatchObject([{ base: "passed", outcome: "passed" }]);
+      expect(JSON.stringify(a)).not.toContain("postgres://");
+      await submit(confirm(a));
+      env.AF_AUTOMATIC_SERVICES = false;
+      expect((await run()).issue).toContain("policy");
+      expect(remote("branch", "--list", branch)).toBe("");
+    },
+    120000,
+  );
   it.skipIf(!hasMirrorImages)(
     "pins mirror policy across remote verification and confirmation",
     async () => {

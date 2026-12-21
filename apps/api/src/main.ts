@@ -29,6 +29,7 @@ import { parseAllowList } from "./allow-list";
 import { createSideChats } from "./side-chats";
 import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
+import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
 import { syncCatalogFile, titleOptions } from "./bootstrap";
@@ -183,11 +184,14 @@ const reviews =
       })
     : undefined;
 const models = createModelRegistry(env);
+const repositories = conversationRepositories(store, env, conversationToken);
+const discovery = conversationDiscovery(store, env, repositories, conversationToken);
 const app = await buildApp({
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
   executionEnabled: env.AF_CONVERSATION_EXECUTION,
   editingEnabled: env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
-  privateRepositories: conversationRepositories(store, env, conversationToken),
+  privateRepositories: repositories,
+  discovery,
   requests: taskRequests(store, env, conversationToken),
   storeDraft: store.taskDraft.bind(store),
   citedDraft: store.citedDraft.bind(store),
@@ -351,8 +355,9 @@ const stopConversations = await startConversations(
   models,
   env,
   () => app.log.warn("Conversation processing failed"),
-  conversationRepositories(store, env, conversationToken),
+  repositories,
   reviews,
+  discovery,
 );
 let stopping = false;
 const shutdown = async () => {

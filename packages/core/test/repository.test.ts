@@ -52,6 +52,9 @@ async function open(input: ConversationOptions) {
 }
 
 it("holds back partial source metadata across chunks", () => {
+  expect(splitSources("Answer ", false).text).toBe("Answer");
+  expect(splitSources("Answer 1", false).text).toBe("Answer 1");
+  expect(splitSources("Answer ", true).text).toBe("Answer ");
   const tail = "\nAF_SOURCES: src/a.ts:4";
   for (let i = 0; i <= tail.length; i++)
     expect(splitSources("Done." + tail.slice(0, i), false).text).toBe("Done.");
@@ -872,4 +875,167 @@ it("takes steering between repository tool calls and saves it with the response"
   expect(takeSteering).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(model.requests[1]?.messages)).toContain("Focus on sign-in");
   expect(answer.messages).toContainEqual({ role: "user", content: "Focus on sign-in" });
+});
+
+function explorer() {
+  const { input, events, authorize } = fixture({
+    "index.ts": "const answer = 42;",
+    ".env": "secret",
+  });
+  const access = vi.fn(() => input.repository!);
+  const projects = Array.from({ length: 6 }, (_, i) => ({
+    provider: "github" as const,
+    slug: "team/app" + i,
+    readOnly: i === 1,
+    description: i === 0 ? "Bearer neverexpose1234567" : "app",
+  }));
+  const search = vi.fn(async () => ({ repositories: projects, more: true }));
+  const general: ConversationOptions = {
+    ...input,
+    repository: undefined,
+    canSelectTarget: true,
+    discovery: { search, access },
+    intent: "ask",
+  };
+  return { general, authorize, events, search, access, projects };
+}
+
+it("discovers repositories lazily and keeps exact source pointers out of general chat history", async () => {
+  const { general, access, authorize, search } = explorer();
+  const chunks = vi.fn(async () => {});
+  const model = new ScriptedModel(() => [
+    [{ tool: "search_repositories", input: { query: "team" } }],
+    ["github/team/app0", "github/team/app1"].map((repository) => ({
+      tool: "read_file",
+      input: { repository, path: "index.ts", startLine: 1, endLine: 1 },
+    })),
+    [{ tool: "propose_repository", input: { repository: "github/team/app0" } }],
+    [
+      {
+        text: "Both use 42.\nAF_SOURCES: github/team/app1//index.ts:1 github/team/app0//index.ts:1",
+      },
+    ],
+  ]);
+  const answer = await runConversation({
+    ...general,
+    prompt: "Change app0",
+    model: model.languageModel("chat"),
+    onText: chunks,
+  });
+  expect(model.requests[0]?.tools.map((t) => t.name).sort()).toEqual([
+    "list_files",
+    "propose_repository",
+    "read_file",
+    "read_instructions",
+    "search_code",
+    "search_files",
+    "search_repositories",
+  ]);
+  expect(search).toHaveBeenCalledWith("team", 0);
+  expect(JSON.stringify(model.requests[1]?.messages)).not.toContain("neverexpose");
+  expect(access).toHaveBeenCalledTimes(2);
+  expect(authorize).toHaveBeenCalled();
+  expect(chunks).not.toHaveBeenCalled();
+  expect(answer).toMatchObject({
+    text: "Both use 42.",
+    workIn: { provider: "github", slug: "team/app0", sha },
+    continueRequest: "Change app0",
+    citations: [
+      { discovery: { slug: "team/app1", sha, readOnly: true } },
+      { discovery: { slug: "team/app0", sha } },
+    ],
+  });
+  expect(answer.messages).toEqual([
+    { role: "user", content: "Change app0" },
+    { role: "assistant", content: "Both use 42." },
+  ]);
+  expect(answer.revision).toBeUndefined();
+});
+
+it.each(["steered", "conflicting"])(
+  "drops the continuation when a choice is %s",
+  async (scenario) => {
+    const { general } = explorer();
+    const model = new ScriptedModel(() => [
+      [{ tool: "search_repositories", input: { query: "" } }],
+      (scenario === "conflicting" ? [0, 2] : [0]).map((id) => ({
+        tool: "propose_repository",
+        input: { repository: "github/team/app" + id },
+      })),
+      [{ text: "Please choose a repository." }],
+    ]);
+    const answer = await runConversation({
+      ...general,
+      model: model.languageModel("chat"),
+      prompt: "Change app0",
+      takeSteering: async () =>
+        scenario === "steered" && model.requests.length === 2 ? "Actually, use app2." : undefined,
+    });
+    expect(answer.text).toBe("Please choose a repository.");
+    expect(answer).not.toHaveProperty("workIn");
+    expect(answer).not.toHaveProperty("continueRequest");
+  },
+);
+
+it("limits exploration to returned handles, safe files and a bounded number of projects", async () => {
+  const { general, search, access } = explorer();
+  const repo = await open(general);
+  const target = { repository: "github/team/app0" };
+  expect((await repo.run("list_files", target)).isError).toBe(true);
+  expect((await repo.run("search_repositories", { query: "ghp_1234567890abc" })).isError).toBe(
+    true,
+  );
+  expect(search).not.toHaveBeenCalled();
+  const page = await repo.run("search_repositories", { query: "", offset: 20 });
+  expect(JSON.parse(page.content)).toMatchObject({ more: true, nextOffset: 40 });
+  expect(access).not.toHaveBeenCalled();
+  expect((await repo.run("propose_repository", { repository: "github/team/app1" })).isError).toBe(
+    true,
+  );
+  expect((await repo.run("read_file", { ...target, path: ".env" })).isError).toBe(true);
+  expect(
+    (await repo.run("search_code", { ...target, path: "index.ts", query: "answer" })).content,
+  ).toContain("42");
+  for (let i = 1; i < 5; i++)
+    expect((await repo.run("list_files", { repository: "github/team/app" + i })).content).toContain(
+      "index.ts",
+    );
+  expect((await repo.run("list_files", { repository: "github/team/app5" })).isError).toBe(true);
+  expect(access).toHaveBeenCalledTimes(5);
+  for (let i = 0; i < 4; i++) await repo.run("search_repositories", { query: "" });
+  expect((await repo.run("search_repositories", { query: "" })).isError).toBe(true);
+});
+
+it("allows a normal streamed answer without listing repositories and hides selection when disabled", async () => {
+  const { general, access, search } = explorer();
+  const chunks = vi.fn(async () => {});
+  const model = new ScriptedModel(() => [[{ text: "Four." }]]);
+  await runConversation({
+    ...general,
+    canSelectTarget: false,
+    onText: chunks,
+    model: model.languageModel("chat"),
+    prompt: "What is two plus two?",
+  });
+  expect(model.requests[0]?.tools.some((t) => t.name === "propose_repository")).toBe(false);
+  expect(chunks).toHaveBeenCalledWith("Four.");
+  expect(access).not.toHaveBeenCalled();
+  expect(search).not.toHaveBeenCalled();
+});
+
+it("holds an exploratory answer until authorization is rechecked after inference", async () => {
+  const { general, authorize } = explorer();
+  const model = new ScriptedModel(() => [
+    [{ tool: "search_repositories", input: { query: "" } }],
+    [{ tool: "read_file", input: { repository: "github/team/app0", path: "index.ts" } }],
+    [{ text: "No longer accessible." }],
+  ]);
+  authorize.mockImplementation(async () => {
+    if (model.requests.length === 3) throw new Error("Revoked");
+  });
+  const onText = vi.fn(async () => {});
+  await expect(
+    runConversation({ ...general, onText, model: model.languageModel("chat") }),
+  ).rejects.toThrow(readErrors.unavailable);
+  expect(onText).not.toHaveBeenCalled();
 });
