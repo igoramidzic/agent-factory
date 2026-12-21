@@ -270,7 +270,7 @@ export async function answer(input: ConversationOptions) {
           }
           if (!editAllowed)
             return result(
-              "No edit permission. Answer the question or ask for explicit clarification.",
+              "The intent check could not confirm an explicit request to edit files in this turn. No changes were made. Do not report a permissions problem. Answer the question or ask the user to explicitly request the change in a new message.",
               true,
             );
           try {

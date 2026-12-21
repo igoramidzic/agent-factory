@@ -1,7 +1,7 @@
 import { splitSources } from "../src/agent/citations";
 import { expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
-import { ScriptedModel } from "../src/testing";
+import { promptOf, ScriptedModel } from "../src/testing";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
 import { citedAnswer, repositoryTools } from "../src/agent/repository";
 import { MAX_FILE_BYTES, readErrors, type RepositorySnapshot } from "../src/ports/repository";
@@ -652,6 +652,37 @@ it("keeps general Ask turns tool-free and attachments out of saved history", asy
       attachment: { kind: "source", path: "file", startLine: 1 },
     }),
   ).rejects.toThrow();
+});
+
+it("asks for an explicit edit request when a follow-up only suggests finding a test", async () => {
+  const { input } = fixture();
+  const prompt = "Just anywhere. Find one place a unit test would be useful.";
+  const edit = { action: "create", path: "a.test.ts", old_text: null, new_text: "test()" };
+  const model = new ScriptedModel((_, __, request) =>
+    request.system.startsWith("Classify user intent")
+      ? [[{ text: "DENY" }], [{ text: "Should I add that test now?" }]]
+      : [[{ tool: "edit_files", input: { edits: [edit] } }]],
+  );
+  const answer = await runConversation({
+    ...input,
+    history: [
+      { role: "user", content: "Add a unit test here." },
+      { role: "assistant", content: "Which file?" },
+    ],
+    prompt,
+    intent: "edit",
+    execution: { turn: 2, enabled: true, receipts: [] },
+    drafts: { editable: true, recovery: false, diff: async () => [] },
+    model: model.languageModel("chat"),
+  });
+  expect(answer.pending).toBeUndefined();
+  const decision = model.requests[1]!;
+  expect(decision.tools).toEqual([]);
+  expect(decision.messages).toHaveLength(1);
+  expect(promptOf(decision)).toBe(prompt);
+  const feedback = JSON.stringify(model.requests[2]!.messages.at(-1));
+  expect(feedback).toContain("explicitly request the change");
+  expect(feedback).not.toContain("No edit permission");
 });
 
 const secondSha = "d".repeat(40);
