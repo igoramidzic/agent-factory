@@ -109,6 +109,7 @@
 .mint,
 .github-light,
 .lavender,
+.mario,
 .nord,
 .dracula,
 .gruvbox,
@@ -198,6 +199,26 @@
   --warning: #905912;
   --info: #325fb0;
   --selection: #fbd9e6;
+}
+
+/* Sky blue surfaces, cap red actions, overall blue, pipe green and coin gold. */
+.mario {
+  --background: #e6f2ff;
+  --foreground: #1d2340;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --primary: #d0201c;
+  --primary-foreground: #ffffff;
+  --muted: #d7e9fb;
+  --muted-foreground: #4a5678;
+  --accent: #fde7a0;
+  --border: #c4daf1;
+  --input: #9fbde0;
+  --positive: #1b7a2c;
+  --negative: #b02a1f;
+  --warning: #8a5a00;
+  --info: #1f4db8;
+  --selection: #ffe08a;
 }
 
 .nord {
