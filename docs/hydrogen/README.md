@@ -142,10 +142,32 @@ Do this when step 1 found a company module that exposes no `launch_stage`, `sand
 1. Skip the provider schema command when `terraform` is unavailable. The `google-beta` provider lists `sandbox_launcher` on the service container from 7.43.0 and sandbox templates on the service from 7.45.0. Report the pinned version against those. The first Terraform plan in the pipeline confirms it.
 2. Read the module's source at the pinned tag. List every resource it creates, with its type and name, and every input the dev service passes. Include service accounts, IAM bindings, secrets access and connectors.
 3. Report whether the module offers any pass-through, such as a free-form annotations or template override input. Sandboxes need container and template fields, so annotations alone do not help.
-4. Write a draft of the dev service as a direct `google_cloud_run_v2_service` resource in a new file outside both checkouts. Reproduce every setting the module applies today. Add `launch_stage = "BETA"`, `sandbox_launcher = true` on the API container, one sandbox template named `workspace` with image `<WORKSPACE_IMAGE>`, CPU always allocated (`cpu_idle = false`) and the second-generation execution environment. Add a `moved` block for each resource the module created, so Terraform keeps the running service instead of replacing it. Scope the draft to dev.
-5. List what the draft could not reproduce and every resource a plan might still destroy or recreate.
+4. Do not replace the module with a direct resource where one root configuration serves several environments. The module's address would change in every environment, and a plan could destroy and recreate their services.
 
-Report the draft's path, the module's resource list and the open risks. The operator decides between this draft and a change to the company module.
+Report the module's resource list and pass-through findings. Then continue with the local copy below.
+
+### Use a local copy of the module
+
+This keeps the address `module.<name>` unchanged, so no state moves and no other environment changes. Edit `<RESOURCES_FOLDER>` and leave the edits uncommitted. A push can apply to dev, so push nothing.
+
+1. Copy the company module's source at the pinned tag into a folder in `<RESOURCES_FOLDER>`, such as `modules/cloud_run_service`. Copy every file unchanged. Record the tag in a comment at the top of its `main.tf`.
+2. Add four optional inputs to the copy. Each default must reproduce today's behavior exactly.
+
+   | Input               | Default | Effect when set                                                            |
+   | ------------------- | ------- | -------------------------------------------------------------------------- |
+   | `launch_stage`      | `null`  | Sets `launch_stage` on the service                                         |
+   | `sandbox_launcher`  | `false` | Sets `sandbox_launcher` on the API container                               |
+   | `sandbox_templates` | `[]`    | A list of `{ name, image }`. Adds one sandbox template per entry           |
+   | `cpu_idle`          | `true`  | Skip this input if the module already has one. `false` keeps CPU allocated |
+
+   Use `dynamic` blocks or `null` values so that the defaults add nothing to the resource.
+
+3. Point the service's `module` block at the local folder. Change nothing else in that block yet. With the defaults, every environment must plan with no changes. State this expectation in the report so the operator checks it on the first plan.
+4. For dev only, using the repository's existing per-environment pattern, set `launch_stage = "BETA"`, `sandbox_launcher = true`, `sandbox_templates = [{ name = "workspace", image = "<WORKSPACE_IMAGE>" }]` and `cpu_idle = false`. Then apply the environment settings from [Prepare the dev change](#prepare-the-dev-change), step 3. Skip its step 2.
+5. Check formatting with the tools available. Inspect the full diff and run `git diff --check`.
+6. Write the same four inputs as a patch against the company module's own repository, in a file outside both checkouts. The operator can propose it there and return to the shared module later.
+
+Report the files changed, the diff of the module copy against the pinned tag, the values each environment passes and anything you could not check. Delete the earlier direct-resource draft and say so.
 
 **CPU allocation.** If the dev service has CPU throttling on (`cpu_idle = true`), report it as a separate finding. Chat work continues after a response ends and needs CPU always allocated, with or without sandboxes.
 
