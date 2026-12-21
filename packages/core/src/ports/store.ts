@@ -277,6 +277,8 @@ export interface TaskStore extends PipelineStore {
    * still working is not archived (StoreError "conflict"): it would go on out of sight.
    */
   setArchived(taskId: string, archived: boolean): Promise<Task>;
+  /** The person's own name for a task, in any state. It keeps its place in the lists. */
+  renameTask(taskId: string, title: string): Promise<Task>;
   /**
    * Remove a task and everything kept for it: events, questions, transcripts and
    * its checkpoint. A running task is not removed (StoreError "conflict"): a worker

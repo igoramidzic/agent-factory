@@ -621,8 +621,18 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
         expect(await status(person.releaseWorkspace(task.id, new Date().toISOString()))).toBe(404);
         expect(await status(person.deleteTask(task.id))).toBe(404);
         expect(await status(person.setArchived(task.id, true))).toBe(404);
+        expect(await status(person.renameTask(task.id, "Mine now"))).toBe(404);
       }
       await owner.deleteTask(newer.id);
+      // A task can be renamed while it works, without moving in the lists.
+      const before = await owner.getTask(task.id);
+      expect(await owner.renameTask(task.id, "  Ledger   export ")).toMatchObject({
+        title: "Ledger export",
+        updatedAt: before.updatedAt,
+      });
+      expect((await owner.getTask(task.id)).title).toBe("Ledger export");
+      for (const title of [" ", "x".repeat(201)])
+        expect(await status(owner.renameTask(task.id, title))).toBe(400);
       // Work in progress stays in sight. Once stopped, its owner can put it away.
       expect(await status(owner.setArchived(task.id, true))).toBe(409);
       expect((await owner.cancel(task.id)).status).toBe("cancelled");

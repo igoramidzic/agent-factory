@@ -237,6 +237,7 @@ export interface AgentFactoryClient {
   cancel(id: string): Promise<TaskDetailDto>;
   /** Puts a stopped task away, out of the lists, or brings it back. 409 while it works. */
   setArchived(id: string, archived: boolean): Promise<TaskDetailDto>;
+  renameTask(id: string, title: string): Promise<TaskDetailDto>;
   /** Removes a stopped (or not yet started) task and its history. 409 while it runs. */
   deleteTask(id: string): Promise<void>;
   /** Repositories visible to the local worker's GitHub CLI account. */
@@ -506,6 +507,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     cancel: (taskId) => request("POST", ROUTES.cancel(taskId), taskDetailSchema, { body: {} }),
     setArchived: (taskId, archived) =>
       request("POST", ROUTES.archive(taskId), taskDetailSchema, { body: { archived } }),
+    renameTask: (taskId, title) =>
+      request("POST", ROUTES.title(taskId), taskDetailSchema, { body: { title } }),
     deleteTask: async (taskId) => {
       await request("DELETE", ROUTES.task(taskId), z.object({ ok: z.literal(true) }));
     },

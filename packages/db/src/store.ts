@@ -1585,6 +1585,17 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  async renameTask(taskId: string, title: string): Promise<Task> {
+    // Naming updated_at fires the live update trigger. Its value stays, so that a rename
+    // does not count as activity.
+    const { rows } = await this.pool.query<TaskRow>(
+      "UPDATE tasks SET title = $2, updated_at = updated_at WHERE id = $1 RETURNING *",
+      [taskId, title],
+    );
+    if (!rows[0]) throw new StoreError("not_found", `task ${taskId} not found`);
+    return mapTask(rows[0]);
+  }
+
   async deleteTask(taskId: string): Promise<void> {
     await this.tx(async (db) => {
       // Take the submission lock first so simultaneous sibling deletions and

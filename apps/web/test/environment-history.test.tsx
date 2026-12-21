@@ -291,7 +291,7 @@ it.each(["deleted", "offline"] as const)(
     await user.click(row);
     expect(location()).toBe("/c/Old");
     expect(row.getAttribute("aria-current")).toBe("page");
-    expect(list.getByRole("button", { name: "Archive Old" })).toBeTruthy();
+    expect(list.getByRole("button", { name: "Options for Old" })).toBeTruthy();
     await user.click(screen.getByRole("link", { name: /^New chat/ }));
     expect(location()).toBe("/");
   },

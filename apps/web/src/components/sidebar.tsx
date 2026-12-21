@@ -1,8 +1,11 @@
-import type { CatalogResponse, TaskDto } from "@af/core/api-contract";
+import { TASK_TITLE_LIMIT, type CatalogResponse, type TaskDto } from "@af/core/api-contract";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
   CloudIcon,
+  EllipsisIcon,
+  EyeIcon,
+  PencilIcon,
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronsDownUpIcon,
@@ -14,7 +17,16 @@ import {
   XIcon,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Link, NavLink, useMatch, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useEnvironmentList } from "@/hooks/use-environments";
@@ -32,13 +44,14 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAllTasks } from "@/hooks/use-tasks";
-import { readSeenResults } from "@/lib/seen-results";
+import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
 import { environmentChoices } from "@/lib/environments";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -117,8 +130,8 @@ function ChatMark({ state }: { state: ChatState }) {
   );
 }
 
-/** How wide the archive button opens on a row, which the title makes room for. */
-const ARCHIVE_WIDTH = 24;
+/** How wide the options button opens on a row, which the title makes room for. */
+const OPTIONS_WIDTH = 24;
 /** Pixels a scrolling title moves each second. */
 const SCROLL_SPEED = 32;
 
@@ -129,26 +142,18 @@ const CHAT_FADE = 24;
  * A chat's title fades out at its end instead of being cut off. While its row is pointed at, a
  * title that does not fit scrolls to its end and back.
  */
-function ChatTitle({
-  title,
-  hovered,
-  archivable,
-}: {
-  title: string;
-  hovered: boolean;
-  archivable: boolean;
-}) {
+function ChatTitle({ title, hovered }: { title: string; hovered: boolean }) {
   const clip = useRef<HTMLSpanElement>(null);
   const [duration, setDuration] = useState<number>();
   useLayoutEffect(() => {
     const box = clip.current;
     if (!hovered || !box || reducedMotion()) return setDuration(undefined);
-    // Measured before the archive button opens, so its width is counted in.
-    const room = box.clientWidth - (archivable ? ARCHIVE_WIDTH : 0) - CHAT_FADE;
+    // Measured before the options button opens, so its width is counted in.
+    const room = box.clientWidth - OPTIONS_WIDTH - CHAT_FADE;
     const hidden = box.scrollWidth - room;
     // The moving takes 70% of each pass, the rest is a pause at either end.
     setDuration(box.scrollWidth > room ? Math.max(2.5, hidden / SCROLL_SPEED / 0.7) : undefined);
-  }, [hovered, archivable, title]);
+  }, [hovered, title]);
   return (
     <span ref={clip} className="chat-title min-w-0 flex-1">
       <span
@@ -158,6 +163,125 @@ function ChatTitle({
         <TaskTitle title={title} className="block whitespace-nowrap" />
       </span>
     </span>
+  );
+}
+
+/** Takes the title's place in its row. Enter or leaving it saves, Escape does not. */
+function RenameInput({ title, onDone }: { title: string; onDone: (title?: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  // Closing the box after Enter or Escape can blur it too, which must not count again.
+  const done = useRef(false);
+  useLayoutEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const next = input.current?.value.replace(/\s+/g, " ").trim();
+    onDone(save && next && next !== title ? next : undefined);
+  };
+  return (
+    <input
+      ref={input}
+      aria-label={`Rename ${title}`}
+      autoComplete="off"
+      data-1p-ignore
+      data-lpignore="true"
+      defaultValue={title}
+      maxLength={TASK_TITLE_LIMIT}
+      className="h-6 min-w-0 flex-1 bg-background px-1 text-[0.8125rem] ring-1 ring-ring outline-none ring-inset"
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        // Enter and Escape belong to the input method while it is composing.
+        if (event.nativeEvent.isComposing) return;
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        event.preventDefault();
+        finish(event.key === "Enter");
+      }}
+    />
+  );
+}
+
+/** What can be done with a chat from its row. The letters work while the menu is open. */
+function ChatOptions({
+  title,
+  unread,
+  onRename,
+  onUnread,
+  onArchive,
+}: {
+  title: string;
+  unread: boolean;
+  onRename: () => void;
+  onUnread: ((unread: boolean) => void) | undefined;
+  onArchive: (() => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  // The rename box takes the focus the menu would otherwise hand back to its button.
+  const renaming = useRef(false);
+  const rename = () => {
+    renaming.current = true;
+    onRename();
+  };
+  const toggleUnread = onUnread && (() => onUnread(!unread));
+  const shortcuts: Record<string, (() => void) | undefined> = {
+    r: rename,
+    u: toggleUnread,
+    a: onArchive,
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (!Object.hasOwn(shortcuts, key)) return;
+    // Instead of the menu's own jump to the item starting with this letter.
+    event.preventDefault();
+    const run = shortcuts[key];
+    if (!run || event.repeat) return;
+    setOpen(false);
+    run();
+  };
+  return (
+    <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Options for ${title}`}
+          title="Options"
+          className={cn(
+            "grid h-6 w-0 shrink-0 cursor-pointer place-items-center overflow-hidden text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-focus-within/row:mr-1 group-focus-within/row:w-6 group-focus-within/row:opacity-100 data-[state=open]:mr-1 data-[state=open]:w-6 data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
+          )}
+        >
+          <EllipsisIcon aria-hidden="true" className="size-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        className="w-48"
+        onKeyDown={onKeyDown}
+        onCloseAutoFocus={(event) => {
+          if (renaming.current) event.preventDefault();
+        }}
+      >
+        <DropdownMenuItem aria-keyshortcuts="R" onSelect={rename}>
+          <PencilIcon />
+          Rename
+          <DropdownMenuShortcut aria-hidden="true">R</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem aria-keyshortcuts="U" disabled={!toggleUnread} onSelect={toggleUnread}>
+          <EyeIcon />
+          {unread ? "Mark as read" : "Mark as unread"}
+          <DropdownMenuShortcut aria-hidden="true">U</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem aria-keyshortcuts="A" disabled={!onArchive} onSelect={onArchive}>
+          <ArchiveIcon />
+          Archive
+          <DropdownMenuShortcut aria-hidden="true">A</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -175,42 +299,75 @@ function ChatRow({
   nested?: boolean;
   onArchive?: (() => void) | undefined;
 }) {
-  const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
+  const { client, user } = useSession();
+  const queryClient = useQueryClient();
+  const unread = state === "new-result" || state === "new-failure";
+  const loud = state === "needs-you" || unread;
   const [hovered, setHovered] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  // Shown until the list has the new title, so the old one never flashes back.
+  const [renamed, setRenamed] = useState<string>();
+  useEffect(() => setRenamed(undefined), [task.title]);
+  const title = renamed ?? task.title;
+  const rename = useMutation({
+    mutationFn: (title: string) => client.renameTask(task.id, title),
+    onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
+    onError: (error) => {
+      setRenamed(undefined);
+      toast.error(errorMessage(error));
+    },
+  });
+  // Only a finished result can be read or not: the other states speak for themselves.
+  const readable = task.mine && task.finishedAt && ["completed", "failed"].includes(task.status);
   return (
     <li
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      className={CHAT_ROW}
+      className={cn(CHAT_ROW, "has-[[data-state=open]]:bg-foreground/[0.06]")}
     >
-      <Link
-        to={`/c/${task.id}`}
-        title={task.title}
-        aria-current={open ? "page" : undefined}
-        className={cn(
-          ITEM,
-          "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
-          loud ? "font-medium text-foreground" : "text-foreground/80",
-          nested && UNDER_NAME,
-        )}
-      >
-        <ChatTitle key={task.id} title={task.title} hovered={hovered} archivable={!!onArchive} />
-        <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-        <ChatMark state={state} />
-      </Link>
-      {onArchive && (
-        <button
-          type="button"
-          aria-label={`Archive ${task.title}`}
-          title="Archive"
-          className={cn(
-            "grid h-6 w-0 shrink-0 cursor-pointer place-items-center overflow-hidden text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-focus-within/row:mr-1 group-focus-within/row:w-6 group-focus-within/row:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
-          )}
-          onClick={onArchive}
-        >
-          <ArchiveIcon aria-hidden="true" className="size-3.5" />
-        </button>
+      {renaming ? (
+        <div className={cn("flex h-8 min-w-0 flex-1 items-center px-1", nested && "pl-6.5")}>
+          <RenameInput
+            title={title}
+            onDone={(next) => {
+              setRenaming(false);
+              if (!next) return;
+              setRenamed(next);
+              rename.mutate(next);
+            }}
+          />
+        </div>
+      ) : (
+        <>
+          <Link
+            to={`/c/${task.id}`}
+            title={title}
+            aria-current={open ? "page" : undefined}
+            className={cn(
+              ITEM,
+              "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
+              loud ? "font-medium text-foreground" : "text-foreground/80",
+              nested && UNDER_NAME,
+            )}
+            // The open chat's page does not load again, so it would stay unread.
+            onClick={() => open && unread && markSeen(user.id, [task])}
+          >
+            <ChatTitle key={task.id} title={title} hovered={hovered} />
+            <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
+            <ChatMark state={state} />
+          </Link>
+          <ChatOptions
+            title={title}
+            unread={unread}
+            onRename={() => setRenaming(true)}
+            onUnread={
+              readable
+                ? (unread) => (unread ? markUnread(user.id, task.id) : markSeen(user.id, [task]))
+                : undefined
+            }
+            onArchive={onArchive}
+          />
+        </>
       )}
     </li>
   );
@@ -484,8 +641,7 @@ function ChatList({
     () => sidebarChats(tasks, saved.data, sort),
     [tasks, saved.data, sort],
   );
-  // Read again when another chat is opened: the one left behind has been looked at.
-  const seen = useMemo(() => readSeenResults(user.id), [user.id, openId]);
+  const seen = useSeenResults(user.id);
   const states = useMemo(() => {
     const states = new Map<string, ChatState>();
     for (const task of [...environments.flatMap((group) => group.tasks), ...other])

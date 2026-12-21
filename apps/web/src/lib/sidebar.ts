@@ -1,5 +1,5 @@
 import type { TaskDto, WorkspaceEnvironment } from "@af/core/api-contract";
-import { isNewResult, type SeenResults } from "@/lib/seen-results";
+import { isMarkedUnread, isNewResult, type SeenResults } from "@/lib/seen-results";
 import { displayStatus } from "@/lib/task-list";
 
 /** Chat history for one environment, including launches from older versions. */
@@ -98,13 +98,13 @@ export const CHAT_STATE_LABEL: Record<ChatState, string> = {
   done: "Done",
 };
 
-/** `open`: the chat on screen, whose result the person is reading right now. */
+/** `open`: the chat on screen, whose result is being read right now unless marked unread since. */
 export function chatState(task: TaskDto, seen: SeenResults, open: boolean): ChatState {
   const status = displayStatus(task);
   if (status === "awaiting_input") return task.mine ? "needs-you" : "waiting";
   if (status === "running") return "working";
   if (status === "queued") return "queued";
-  const unseen = !open && isNewResult(task, seen);
+  const unseen = (!open || isMarkedUnread(task.id, seen)) && isNewResult(task, seen);
   if (status === "failed") return unseen ? "new-failure" : "failed";
   if (status === "cancelled") return "cancelled";
   return unseen ? "new-result" : "done";

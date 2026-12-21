@@ -50,6 +50,32 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     expect((await db.store.getTask(task.id))?.title).toBe("Fix retries");
   });
 
+  it("keeps a person's title over a late generated one and announces the rename", async () => {
+    const user = await seedUser(db, "renames@example.com");
+    const task = await db.store.createTask({
+      requesterId: user.id,
+      prompt: "Help",
+      title: "Help",
+      options: {},
+      state: { ...initialState(), hasOpeningTitle: true },
+    });
+    const listener = await db.pool.connect();
+    try {
+      const heard: string[] = [];
+      listener.on("notification", (message) => heard.push(message.payload ?? ""));
+      await listener.query("LISTEN af_tasks");
+      const renamed = await db.store.renameTask(task.id, "My name");
+      expect(renamed).toMatchObject({ title: "My name", updatedAt: task.updatedAt });
+      await waitFor(() => heard.some((payload) => payload.includes(task.id)));
+    } finally {
+      listener.release(true);
+    }
+    await db.store.finishOpeningTitle(task.id, "Help", "Generated");
+    expect((await db.store.getTask(task.id))?.title).toBe("My name");
+    await db.store.deleteTask(task.id);
+    await expect(db.store.renameTask(task.id, "Gone")).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("ignores a late opening title after archiving or starting another chat turn", async () => {
     const user = await seedUser(db, "chat-titles@example.com");
     const chat = await db.store.createTask({

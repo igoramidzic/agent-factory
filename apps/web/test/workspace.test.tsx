@@ -72,12 +72,16 @@ it("lists recent chats newest first with what each needs, and marks the open one
   expect(
     list.getAllByRole("link").map((link) => link.getAttribute("aria-label") ?? link.title),
   ).toEqual(["Export entries", "Pick a format", "How does auth work?", "Old docs fix"]);
-  // A row's only control archives it, and a chat still at work has none.
-  expect(
-    list
-      .getAllByRole("button", { name: /^Archive/ })
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual(["Archive How does auth work?", "Archive Old docs fix"]);
+  // Every chat has options, but one still at work cannot be archived or marked.
+  await user.click(list.getByRole("button", { name: "Options for Export entries" }));
+  const disabled = (name: string) =>
+    screen.getByRole("menuitem", { name }).getAttribute("aria-disabled");
+  expect(disabled("Rename")).toBeNull();
+  expect(disabled("Mark as unread")).toBe("true");
+  expect(disabled("Archive")).toBe("true");
+  await user.keyboard("a");
+  expect(screen.getByRole("menu")).toBeTruthy();
+  await user.keyboard("{Escape}");
   list.getByRole("link", { name: "Pick a format, Needs your answer" });
   // One chat needs the person: the list and the way to a new chat both say so.
   expect(within(await chats()).getByRole("heading").textContent).toMatch(/Other chats.*1/);
@@ -151,11 +155,98 @@ it("archives a chat from its row and leaves its page", async () => {
     "/c/Fix login",
   );
   const list = within(await chats());
-  await user.click(await list.findByRole("button", { name: "Archive Fix login" }));
+  await user.click(await list.findByRole("button", { name: "Options for Fix login" }));
+  await user.click(screen.getByRole("menuitem", { name: "Archive" }));
   expect(setArchived).toHaveBeenCalledWith("Fix login", true);
   // The open chat was the one archived: the person lands on a new chat.
   await screen.findByRole("heading", { name: "New chat page" });
   await waitFor(() => expect(list.queryByRole("link", { name: /^Fix login/ })).toBeNull());
+});
+
+it("archives with a letter while the menu is open, and not otherwise", async () => {
+  const user = userEvent.setup();
+  const setArchived = vi.fn(async (id: string) => taskDetail({ id, archivedAt: at(4) }));
+  workspace([chat("Fix login")], { setArchived });
+  const options = await screen.findByRole("button", { name: "Options for Fix login" });
+  options.focus();
+  await user.keyboard("a");
+  expect(setArchived).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  await user.keyboard("a");
+  expect(setArchived).toHaveBeenCalledExactlyOnceWith("Fix login", true);
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("renames a chat in its row", async () => {
+  const user = userEvent.setup();
+  const row = chat("a", { title: "Fix login" });
+  const renameTask = vi.fn(async (id: string, title: string) => taskDetail({ ...row, id, title }));
+  workspace([row], { renameTask });
+  const list = within(await chats());
+  const start = async (name: string) => {
+    await user.click(await list.findByRole("button", { name: `Options for ${name}` }));
+    await user.keyboard("r");
+    return list.getByRole<HTMLInputElement>("textbox", { name: `Rename ${name}` });
+  };
+  const box = await start("Fix login");
+  // Past the moment the closing menu would hand the focus back.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(document.activeElement).toBe(box);
+  expect(box.value.slice(box.selectionStart!, box.selectionEnd!)).toBe("Fix login");
+  // The letters of the menu are only text here.
+  await user.keyboard("  Repair  auth {Enter}");
+  expect(renameTask).toHaveBeenCalledExactlyOnceWith("a", "Repair auth");
+  await list.findByRole("link", { name: "Repair auth, Done" });
+  expect(list.queryByRole("textbox")).toBeNull();
+
+  // Escape, no change and nothing at all leave the title alone. Clicking away saves.
+  await start("Repair auth");
+  await user.keyboard("Nope{Escape}");
+  await start("Repair auth");
+  await user.keyboard("{Enter}");
+  await user.clear(await start("Repair auth"));
+  await user.keyboard("{Enter}");
+  expect(renameTask).toHaveBeenCalledOnce();
+  await start("Repair auth");
+  await user.keyboard("Sign-in");
+  await user.click(document.body);
+  expect(renameTask).toHaveBeenLastCalledWith("a", "Sign-in");
+  await list.findByRole("link", { name: "Sign-in, Done" });
+});
+
+it("puts the old title back when a rename fails", async () => {
+  const user = userEvent.setup();
+  let fail = (_: Error) => {};
+  workspace([chat("Fix login")], {
+    renameTask: () => new Promise((_, reject) => (fail = reject)),
+  });
+  const list = within(await chats());
+  await user.click(await list.findByRole("button", { name: "Options for Fix login" }));
+  await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+  await user.keyboard("Other{Enter}");
+  await list.findByRole("link", { name: "Other, Done" });
+  await waitFor(() => {
+    fail(new ApiError(500, "internal", "Down"));
+    expect(list.getByRole("link", { name: "Fix login, Done" })).toBeTruthy();
+  });
+});
+
+it("marks an old chat unread and read again, even the open one", async () => {
+  const user = userEvent.setup();
+  workspace([chat("Fix login")], {}, "/c/Fix login");
+  const list = within(await chats());
+  const mark = async (item: string) => {
+    await user.click(await list.findByRole("button", { name: "Options for Fix login" }));
+    screen.getByRole("menuitem", { name: item });
+    await user.keyboard("u");
+  };
+  await mark("Mark as unread");
+  await list.findByRole("link", { name: "Fix login, New result" });
+  await mark("Mark as read");
+  await list.findByRole("link", { name: "Fix login, Done" });
+  await mark("Mark as unread");
+  await user.click(await list.findByRole("link", { name: "Fix login, New result" }));
+  await list.findByRole("link", { name: "Fix login, Done" });
 });
 
 it("folds Other chats away and remembers it", async () => {

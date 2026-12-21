@@ -56,6 +56,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     releaseWorkspace: vi.fn(() => Promise.resolve(makeTask())),
     cancel: vi.fn(() => Promise.resolve(makeTask({ status: "cancelled" }))),
     setArchived: vi.fn(),
+    renameTask: vi.fn(),
     deleteTask: vi.fn(() => Promise.resolve()),
     listRunners: vi.fn(() =>
       Promise.resolve({

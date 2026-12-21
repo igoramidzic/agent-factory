@@ -1049,6 +1049,15 @@ export const workspaceWindowSchema = z.object({ expiresAt: z.iso.datetime() });
 /** A follow-up message on a task that has stopped. Starts a new turn. */
 export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() });
 
+/** Longer than any title the factory gives a task itself. */
+export const TASK_TITLE_LIMIT = 200;
+export const renameTaskRequestSchema = z.strictObject({
+  title: z
+    .string()
+    .transform((title) => title.replace(/\s+/g, " ").trim())
+    .pipe(z.string().min(1, "Give a title.").max(TASK_TITLE_LIMIT)),
+});
+
 /** Only a new turn can change the model or thinking effort. */
 const messageTurnSchema = chatTurnSchema.safeExtend({
   /** Prepare this exact revision. Only an explicit creation action may also push. */
@@ -1717,6 +1726,7 @@ export const ROUTES = {
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,
   archive: (id: string) => `/tasks/${encodeURIComponent(id)}/archive`,
+  title: (id: string) => `/tasks/${encodeURIComponent(id)}/title`,
   authGitlab: "/auth/gitlab",
   authGitlabOAuth: "/auth/gitlab/oauth",
   authOidc: "/auth/oidc",

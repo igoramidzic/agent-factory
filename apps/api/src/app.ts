@@ -76,6 +76,7 @@ import {
   replyRequestSchema,
   workspaceWindowSchema,
   archiveTaskRequestSchema,
+  renameTaskRequestSchema,
   sideChatQuerySchema,
   sideQuestionSchema,
   sendMessageRequestSchema,
@@ -1780,6 +1781,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const task = await ownTask(request);
         const { archived } = parse(archiveTaskRequestSchema, request.body);
         return detail(await store.setArchived(task.id, archived), request);
+      });
+
+      api.post("/tasks/:id/title", async (request) => {
+        const task = await ownTask(request);
+        const { title } = parse(renameTaskRequestSchema, request.body);
+        return detail(await store.renameTask(task.id, title), request);
       });
 
       api.delete("/tasks/:id", async (request) => {
