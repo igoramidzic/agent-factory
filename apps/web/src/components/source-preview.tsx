@@ -109,7 +109,7 @@ export function AnswerSources({ seq, citations }: { seq: number; citations: File
           onClick={() => open(file)}
           className="flex min-w-0 items-start gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <FileTextIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+          <FileTextIcon aria-hidden="true" className="h-lh w-3.5 shrink-0" />
           <span className="break-all">{file.label}</span>
         </button>
       ))}
@@ -227,7 +227,7 @@ function SourceText({ lines, source }: { lines: string[]; source: Source }) {
         ref={pane}
         tabIndex={0}
         aria-label={source.label}
-        className="relative min-h-0 flex-1 overflow-auto py-3 pr-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap focus-visible:ring-1 focus-visible:ring-inset [&>span]:block [&>span]:pl-3.5"
+        className="panel-scroll relative min-h-0 flex-1 overflow-auto pt-3 pr-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap focus-visible:ring-1 focus-visible:ring-inset [&>span]:block [&>span]:pl-3.5"
       >
         {parts}
       </pre>

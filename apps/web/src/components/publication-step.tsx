@@ -1,8 +1,8 @@
 import type { Publication, PublicationEvent } from "@af/core/api-contract";
-import { ArrowUpFromLineIcon } from "lucide-react";
-import type { TimelineItem } from "@/lib/activity";
-import { useNow } from "@/hooks/use-now";
-import { formatElapsed } from "@/lib/format";
+import { createContext, useContext } from "react";
+import { ArrowRightIcon, GitPullRequestIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { isGitLabRequest } from "@/lib/format";
 
 export const status: Record<Publication["phase"], string> = {
   preparing: "Preparing publication…",
@@ -19,94 +19,59 @@ export const status: Record<Publication["phase"], string> = {
   stopped: "Publication stopped",
   published: "Published",
 };
-const operationLabel = {
-  "pull-request": "Create PR",
-  "merge-request": "Create MR",
-  push: "Push branch",
-  commit: "Commit and push",
+const activeLabel = {
+  "pull-request": "Creating PR…",
+  "merge-request": "Creating MR…",
+  push: "Pushing branch…",
+  commit: "Pushing commit…",
 };
 
-function stepLabel({ phase, progress }: PublicationEvent) {
-  if (phase !== "preparing") return status[phase];
-  switch (progress?.step) {
-    case "building":
-      return "Building the candidate commit";
-    case "setup":
-      return "Preparing the " + progress.target + " environment";
-    case "check":
+export type RequestLink = NonNullable<PublicationEvent["link"]>;
+export const OpenRequest = createContext<((link: RequestLink) => void) | undefined>(undefined);
+
+export function PublicationStep({ receipt }: { receipt: PublicationEvent }) {
+  const open = useContext(OpenRequest);
+  const { operation, phase, link } = receipt;
+  if (phase === "published" && link) {
+    const mr = operation === "merge-request" || isGitLabRequest(link.url);
+    const label = (mr ? "MR !" : "PR #") + link.number;
+    if (open)
       return (
-        "Running " +
-        progress.target +
-        " check " +
-        progress.index +
-        " of " +
-        progress.total +
-        (progress.kind ? " · " + progress.kind : "")
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-fit gap-2"
+          aria-label={label + " Open in panel"}
+          onClick={() => open(link)}
+        >
+          <GitPullRequestIcon aria-hidden="true" />
+          {label}
+          <span className="ml-1 border-l border-input pl-2 text-xs font-normal text-muted-foreground">
+            Open in panel
+          </span>
+          <ArrowRightIcon aria-hidden="true" className="text-muted-foreground" />
+        </Button>
       );
-    case "review":
-      return "Running independent review";
-    case "rechecking":
-      return "Rechecking the destination";
-    default:
-      return "Preparing publication";
+    return (
+      <a
+        className="w-fit text-sm font-medium underline underline-offset-4"
+        href={link.url}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {label}
+      </a>
+    );
   }
-}
-
-function Elapsed({ at }: { at: string }) {
-  const now = useNow();
-  return (
-    <span className="tabular-nums text-muted-foreground">
-      {formatElapsed(now - Date.parse(at))}
-    </span>
-  );
-}
-
-export function PublicationStep({
-  item,
-}: {
-  item: Extract<TimelineItem, { kind: "publication" }>;
-}) {
-  const { receipt, at, steps } = item;
   const active = publishing(receipt);
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <ArrowUpFromLineIcon className="size-4 text-muted-foreground" />
-        {receipt.operation && (
-          <span className="font-medium">{operationLabel[receipt.operation]}</span>
-        )}
-        <span role="status" className={active ? "shimmer" : "text-muted-foreground"}>
-          {stepLabel(receipt)}
-        </span>
-        {active && <Elapsed at={at} />}
-        {receipt.link && (
-          <a className="underline" href={receipt.link.url} target="_blank" rel="noreferrer">
-            Request #{receipt.link.number}
-          </a>
-        )}
-      </div>
-      <div className="pl-6 text-xs wrap-anywhere text-muted-foreground">
-        {receipt.repository} · {receipt.branch} → {receipt.target}
-        {receipt.pushed && " · pushed " + receipt.commit?.slice(0, 12)}
-        {steps.length > 0 && (
-          <details className="mt-1">
-            <summary className="w-fit cursor-pointer hover:text-foreground">
-              Publication history
-            </summary>
-            <ol className="mt-1 grid gap-1">
-              {steps.map((previous, i) => (
-                <li key={i} className="flex justify-between gap-3">
-                  <span>{stepLabel(previous.receipt)}</span>
-                  <span className="shrink-0 tabular-nums">
-                    {formatElapsed(Date.parse(steps[i + 1]?.at ?? at) - Date.parse(previous.at))}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </details>
-        )}
-      </div>
-    </>
+    <span
+      role="status"
+      className={active ? "shimmer w-fit text-xs" : "text-xs text-muted-foreground"}
+    >
+      {active ? (operation ? activeLabel[operation] : "Publishing…") : status[phase]}
+    </span>
   );
 }
 

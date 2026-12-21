@@ -104,3 +104,34 @@ it("shows live and replayed Codebase Analyst activity without the tool payload",
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByText(/private question|private output|ask_codebase_analyst/)).toBeNull();
 });
+
+it.each([
+  [60, "1m 00s"],
+  [352, "5m 52s"],
+  [3600, "1h 00m 00s"],
+  [3723, "1h 02m 03s"],
+] as const)("formats %i seconds of chat work", (seconds, label) => {
+  const base = { taskId: "t", createdAt: new Date(0).toISOString() };
+  const items = buildTimeline([
+    {
+      ...base,
+      seq: 1,
+      type: "agent.tool",
+      payload: { role: "author", messageId: "m", tool: "read_file", summary: "Read" },
+    },
+    {
+      ...base,
+      seq: 2,
+      createdAt: new Date(seconds * 1000).toISOString(),
+      type: "task.completed",
+      payload: {
+        turn: 1,
+        messageId: "m",
+        summary: "Done",
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      },
+    },
+  ]);
+  renderPage(<Timeline items={items} />);
+  screen.getByRole("button", { name: "Worked for " + label });
+});

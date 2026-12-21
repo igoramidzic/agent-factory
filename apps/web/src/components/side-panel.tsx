@@ -213,7 +213,7 @@ export function NewTab({
     "hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring",
   );
   return (
-    <div className="flex h-full overflow-y-auto p-6">
+    <div className="panel-scroll flex h-full overflow-y-auto px-6 pt-6">
       <div className="m-auto grid w-full max-w-72 gap-6">
         <div>
           <h2 id="panel-tools" className="mb-2 px-3 font-medium text-muted-foreground">

@@ -477,6 +477,11 @@
 }
 
 @layer components {
+  /* Let readers scroll the last line away from the bottom edge of the panel. */
+  .panel-scroll {
+    padding-bottom: clamp(5rem, 20dvh, 14rem);
+  }
+
   /* A sidebar chat's title fades out over its last 24px instead of being cut off. */
   .chat-title {
     container-type: inline-size;

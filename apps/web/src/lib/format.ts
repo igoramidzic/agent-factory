@@ -35,7 +35,11 @@ export function formatDuration(ms: number): string {
 
 /** For a time that counts up on screen: whole seconds from 0s, without racing through milliseconds. */
 export function formatElapsed(ms: number): string {
-  return ms < 1000 ? "0s" : formatDuration(ms);
+  if (ms < 1000) return "0s";
+  const duration = formatDuration(ms);
+  return Number.isFinite(ms) && ms >= 3600000
+    ? duration + " " + String(Math.floor(ms / 1000) % 60).padStart(2, "0") + "s"
+    : duration;
 }
 
 export function formatMemory(mb: number): string {

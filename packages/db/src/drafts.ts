@@ -206,6 +206,28 @@ export async function draftChecks(
   }));
 }
 
+// Each push starts a fresh draft. Compare the first known content of each path
+// with its final content, including any edits since the last push.
+async function allChanges(db: DB, taskId: string, saved?: DraftContent) {
+  const { rows } = await db.query<Row>(
+    `SELECT d.* FROM private_publications p
+     JOIN private_drafts d ON d.task_id=p.task_id AND d.id=(p.receipt->>'revision')::uuid
+     WHERE p.task_id=$1 AND p.receipt->>'phase'='published'
+     ORDER BY p.seq`,
+    [taskId],
+  );
+  const files = new Map<string, DraftContent["files"][number]>();
+  function apply(revision: DraftContent) {
+    for (const file of revision.files) {
+      const original = files.get(file.path);
+      files.set(file.path, original ? { ...file, before: original.before } : file);
+    }
+  }
+  for (const row of rows) apply(validateContent(row.base, row));
+  if (saved) apply(saved);
+  return draftDiff([...files.values()]);
+}
+
 export async function projectDraft(
   db: DB,
   task: TaskRow,
@@ -227,6 +249,9 @@ export async function projectDraft(
   );
   const checks = await draftChecks(db, task, baseSha, saved);
   const show = partial && (partial.turn !== turn || !["running", "queued"].includes(task.status));
+  // An in-flight checkpoint is visible immediately, but cannot be published or restored.
+  const preview = partial && !show ? validateContent(partial.base, partial) : undefined;
+  const published = history.rows.some((r) => r.action === "published");
   result.draft = {
     editable: !repo.readOnly,
     id: task.id,
@@ -237,6 +262,9 @@ export async function projectDraft(
       ...metadata(r),
       ...(r.base.sha !== baseSha && { historical: true }),
     })),
+    allChanges: published
+      ? await allChanges(db, task.id, preview ?? saved)
+      : preview && draftDiff(preview.files),
     latest: draftDiff(saved?.files ?? [], parent?.files),
     partial: show
       ? {

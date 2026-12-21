@@ -79,7 +79,7 @@ it("opens a cited file once, highlights only the cited passages and handles unav
     },
   });
   const work = await screen.findByRole("button", {
-    name: "Worked for 12 seconds",
+    name: "Worked for 12s",
     expanded: false,
   });
   expect(screen.queryByText("Files inspected")).toBeNull();

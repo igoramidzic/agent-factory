@@ -124,7 +124,7 @@ function Disclosure({
   return (
     <Collapsible>
       <CollapsibleTrigger className={cn("w-full items-start gap-2", className)}>
-        <ChevronRightIcon className="mt-px size-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
+        <ChevronRightIcon className="h-lh w-3.5 shrink-0 text-muted-foreground motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
         {summary}
       </CollapsibleTrigger>
       <CollapsibleContent className="pl-5">{children}</CollapsibleContent>
@@ -192,7 +192,7 @@ function Command({ item }: { item: CommandItem }) {
           <>
             <Icon
               className={cn(
-                "size-4 shrink-0",
+                "h-lh w-4 shrink-0",
                 result && (failure || result.exitCode !== 0 ? "text-negative" : "text-positive"),
               )}
             />
@@ -367,9 +367,9 @@ function Checks({ checks }: { checks: CheckResult[] }) {
             summary={
               <>
                 {check.passed ? (
-                  <CircleCheckIcon className="size-3.5 shrink-0 text-positive" />
+                  <CircleCheckIcon className="h-lh w-3.5 shrink-0 text-positive" />
                 ) : (
-                  <CircleXIcon className="size-3.5 shrink-0 text-negative" />
+                  <CircleXIcon className="h-lh w-3.5 shrink-0 text-negative" />
                 )}
                 <span className="sr-only">{check.passed ? "Passed" : "Failed"}</span>
                 <code className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap">
@@ -505,9 +505,7 @@ function Item({
           <Collapsible>
             <CollapsibleTrigger className="items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground">
               Worked for{" "}
-              {item.kind === "chatWork"
-                ? item.seconds + " second" + (item.seconds === 1 ? "" : "s")
-                : formatElapsed(item.durationMs)}
+              {formatElapsed(item.kind === "chatWork" ? item.seconds * 1000 : item.durationMs)}
               <ChevronRightIcon className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
             </CollapsibleTrigger>
             <CollapsibleContent>
@@ -733,13 +731,12 @@ function Item({
         </Row>
       );
     }
-    case "publication": {
+    case "publication":
       return (
-        <Row at={at}>
-          <PublicationStep item={item} />
+        <Row at={undefined}>
+          <PublicationStep receipt={item.receipt} />
         </Row>
       );
-    }
     case "branch":
       return (
         <Row at={at}>

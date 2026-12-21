@@ -11,6 +11,7 @@ import {
   TaskSummary,
   type PanelToggle,
 } from "@/components/task-summary";
+import { OpenRequest, type RequestLink } from "./publication-step";
 import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -176,6 +177,7 @@ export function TaskView({
   onCancel,
   onSource,
   onSideChat,
+  onRequest,
   onLatest,
   onPreviewReady,
   history,
@@ -187,6 +189,7 @@ export function TaskView({
   question,
   children,
 }: {
+  onRequest?: ((link: RequestLink) => void) | undefined;
   onSideChat?: ((id: string) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto & { setupEnvironment?: boolean; historyOnly?: boolean };
@@ -314,12 +317,14 @@ export function TaskView({
                   <OpenSource value={onSource ?? null}>
                     <PluginPreviewReady value={onPreviewReady}>
                       <RevealGrew value={onPreviewReady}>
-                        <Timeline
-                          onSideChat={onSideChat}
-                          items={items}
-                          live={live && !context?.compacting}
-                          requester={mine ? undefined : requester}
-                        />
+                        <OpenRequest value={onRequest}>
+                          <Timeline
+                            onSideChat={onSideChat}
+                            items={items}
+                            live={live && !context?.compacting}
+                            requester={mine ? undefined : requester}
+                          />
+                        </OpenRequest>
                       </RevealGrew>
                     </PluginPreviewReady>
                   </OpenSource>

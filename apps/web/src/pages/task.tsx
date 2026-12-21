@@ -45,6 +45,8 @@ import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput, QuestionForm } from "@/components/pending-input";
+import { RequestDetail } from "@/components/request-detail";
+import type { RequestLink } from "@/components/publication-step";
 import { REQUEST_WORDS, RequestsPanel } from "@/components/requests-panel";
 import { SideChat, useSideChat } from "@/components/side-chat";
 import {
@@ -319,9 +321,15 @@ function TaskDetail({ id }: { id: string }) {
         (e) =>
           (e.type === "publication" && !e.payload.progress) ||
           (e.type === "draft" &&
-            ["saved", "partial", "restored", "discarded", "conflict", "failed"].includes(
-              String(e.payload.phase),
-            )),
+            [
+              "checkpoint",
+              "saved",
+              "partial",
+              "restored",
+              "discarded",
+              "conflict",
+              "failed",
+            ].includes(String(e.payload.phase))),
       )
     : undefined;
   const changes = useTaskChanges(
@@ -338,7 +346,9 @@ function TaskDetail({ id }: { id: string }) {
   const publishingNow = publishing(publication);
   const locked =
     publishingNow || publication?.phase === "uncertain" || publication?.phase === "missing";
-  const counts = saved ?? (changes.data && countChanges(changes.data.files));
+  const counts = changes.data?.draft?.allChanges
+    ? countChanges(changes.data.draft.allChanges)
+    : (saved ?? (changes.data && countChanges(changes.data.files)));
   const changed =
     !!changes.data?.draft?.published?.link ||
     Boolean(draftEvent) ||
@@ -393,6 +403,16 @@ function TaskDetail({ id }: { id: string }) {
     },
   );
   const openTab = panelTabs.open;
+  const [request, setRequest] = useState<RequestLink>();
+  const openRequest = useCallback(
+    (link: RequestLink) => {
+      setSource(undefined);
+      setRequest(link);
+      openTab("requests");
+      setPanel("open");
+    },
+    [openTab, setPanel],
+  );
   const openSideChat = useCallback(
     (chatId: string) => {
       setSource(undefined);
@@ -442,6 +462,7 @@ function TaskDetail({ id }: { id: string }) {
         if (!isSetup) panelTabs.select(tabId);
       }}
       onCloseTab={(tabId) => {
+        if (tabId === "requests") setRequest(undefined);
         if (tabId === "source") {
           // A source opened on its own leaves no tab behind. It stays on screen while the
           // panel slides away, so the panel never empties as it closes.
@@ -740,7 +761,17 @@ function TaskDetail({ id }: { id: string }) {
             onChat={(chatId) => panelTabs.pick(tab.id, "side-chat", chatId)}
           />
         ) : tab?.tool === "requests" && requestsProvider ? (
-          <RequestsPanel taskId={id} provider={requestsProvider} />
+          request ? (
+            <RequestDetail
+              key={request.number}
+              taskId={id}
+              provider={requestsProvider}
+              summary={request}
+              onBack={() => setRequest(undefined)}
+            />
+          ) : (
+            <RequestsPanel taskId={id} provider={requestsProvider} />
+          )
         ) : tab?.tool === "side-chat" ? (
           <SideChat
             key={tab.id}
@@ -765,6 +796,7 @@ function TaskDetail({ id }: { id: string }) {
       )}
     >
       <TaskView
+        onRequest={requestsProvider ? openRequest : undefined}
         onSideChat={sideChatAvailable ? openSideChat : undefined}
         onSource={(file) => {
           setSource(file);
@@ -977,25 +1009,6 @@ function TaskDetail({ id }: { id: string }) {
               >
                 Review published MR
               </Button>
-            )}
-            {conversation && changed && (
-              <button
-                type="button"
-                onClick={openChanges}
-                className="mb-2 text-xs font-medium text-muted-foreground underline-offset-4 hover:underline"
-              >
-                {changes.error
-                  ? "Draft unavailable"
-                  : changes.data?.draft?.partial
-                    ? "Interrupted · Review partial work"
-                    : changes.data?.draft?.current
-                      ? changes.data.files.length
-                        ? "Draft · " + changes.data.draft.current.id.slice(0, 8)
-                        : "No unpublished changes"
-                      : draftEvent?.payload.phase === "conflict"
-                        ? "Branch changed"
-                        : "View changes"}
-              </button>
             )}
             {listsFiles && (
               <EditedFiles

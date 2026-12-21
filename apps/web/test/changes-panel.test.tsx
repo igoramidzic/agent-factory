@@ -174,21 +174,10 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
       draftAction,
     },
   );
-  // Wait for the draft to load before opening its check history. The details
-  // button changes while the initial request is in flight.
-  await user.click(await screen.findByRole("button", { name: /Review partial work/ }));
+  await user.click(await screen.findByTitle("View changes"));
   await panel();
   expect(await screen.findByText(/Branch moved/)).toBeTruthy();
-  await user.click(screen.getByText("Check history (3)"));
-  await user.click(screen.getByText(/Stale · Out of memory/));
-  expect(screen.getByText(/fewer workers/)).toBeTruthy();
-  await user.click(screen.getByText(/Current · Tests did not run/));
-  expect(screen.getByText(/Dependencies for vitest could not be installed/)).toBeTruthy();
-  expect(screen.getByText("Restore 81ms · Setup 281ms")).toBeTruthy();
-  await user.click(screen.getByText(/Stale · Exit 1/));
-  expect(screen.getByText(/Started Redis/)).toBeTruthy();
-  await user.click(screen.getByText("Changes not saved to the draft"));
-  expect(screen.getByText("image.png")).toBeTruthy();
+  expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
   await user.click(screen.getByRole("button", { name: "Last edit" }));
   expect(screen.getAllByText("latest.ts").length).toBeGreaterThan(0);
   await user.click(screen.getByRole("button", { name: "Partial" }));
@@ -204,7 +193,10 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
       expectedPartial: partial.id,
     }),
   );
-  await user.click(await screen.findByText("Revision history (2)"));
+  await user.click(
+    await screen.findByRole("button", { name: "Revision history", expanded: false }),
+  );
+  expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
   await user.selectOptions(screen.getByRole("combobox", { name: "Earlier revision" }), id);
   await user.click(screen.getByRole("button", { name: "Restore" }));
   expect(draftAction).toHaveBeenLastCalledWith(

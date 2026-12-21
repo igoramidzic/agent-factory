@@ -259,7 +259,7 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
         role="tabpanel"
         aria-label={`${STATE_LABELS[state]} ${words.some}${scope === "chat" ? " of this chat" : ""}`}
         aria-busy={list.isPending}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="panel-scroll min-h-0 flex-1 overflow-y-auto"
       >
         <div
           // A new list mounts afresh and fades in; the one it replaces fades out in place.

@@ -1,34 +1,30 @@
 import type { Draft, DraftAction } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { HistoryIcon } from "lucide-react";
 import { useState } from "react";
-import {
-  CheckTiming,
-  DraftWarning,
-  SetupIssue,
-  setupStatus,
-  UncertainIssue,
-  uncertainStatus,
-} from "./command-progress";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
 
-export type DraftView = "All changes" | "Last edit" | "Partial";
+export type DraftView = "All changes" | "Unpublished" | "Last edit" | "Partial";
 export function DraftControls({
   draft,
   view,
   onView,
   busy,
+  unpublished,
 }: {
   draft: Draft;
   view: DraftView;
   onView: (value: DraftView) => void;
   busy: boolean;
+  unpublished: boolean;
 }) {
   const { client } = useSession();
   const cache = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
   const [target, setTarget] = useState("");
-  const { id, current, partial, history, checks, headSha, base } = draft;
+  const { id, current, partial, history, headSha, base } = draft;
   const change = useMutation({
     mutationFn: (body: DraftAction) => client.draftAction(id, body),
     onSuccess: (changes) => {
@@ -62,21 +58,42 @@ export function DraftControls({
       {label}
     </Button>
   );
-  const latest = checks.filter((c) => c.current);
-  const failed = latest.some((c) => c.result.failure || c.result.exitCode !== 0);
+  const views: DraftView[] = ["All changes"];
+  if (draft.allChanges && unpublished) views.push("Unpublished");
+  if (draft.latest.length) views.push("Last edit");
+  if (partial) views.push("Partial");
+  const recovery =
+    draft.editable !== false && !partial && current && current.action !== "published";
+  if (views.length === 1 && !recovery && headSha === base.sha && !change.error) return null;
   return (
-    <div className="grid max-h-[42%] shrink-0 gap-2 overflow-auto border-b border-input px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2" role="status">
-        <strong>{current ? "Saved · " + current.id.slice(0, 8) : "No completed draft"}</strong>
-        <span className="text-muted-foreground">
-          {latest[0]?.result.failure === "setup"
-            ? setupStatus(latest[0].result.setupFailure)
-            : failed
-              ? "Failing or incomplete checks"
-              : latest.length
-                ? "Commands exited 0 · review output"
-                : "No current checks"}
-        </span>
+    <div className="grid max-h-[42%] shrink-0 gap-2 overflow-auto border-b border-input px-3 py-1.5">
+      <div role="group" aria-label="Compare changes" className="flex flex-wrap items-center gap-1">
+        {views.length > 1 &&
+          views.map((name) => (
+            <Button
+              key={name}
+              type="button"
+              size="sm"
+              variant={view === name ? "secondary" : "ghost"}
+              aria-pressed={view === name}
+              onClick={() => onView(name)}
+            >
+              {name}
+            </Button>
+          ))}
+        {recovery && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto text-muted-foreground"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <HistoryIcon />
+            Revision history
+          </Button>
+        )}
       </div>
       {headSha !== base.sha && (
         <p role="alert">
@@ -90,83 +107,32 @@ export function DraftControls({
           edits as a new revision.
         </p>
       )}
-      <div role="group" aria-label="Compare changes" className="flex flex-wrap gap-1">
-        {(["All changes", "Last edit", "Partial"] as const).map(
-          (name) =>
-            (name !== "Partial" || partial) && (
-              <Button
-                key={name}
-                type="button"
-                size="sm"
-                variant={view === name ? "secondary" : "ghost"}
-                aria-pressed={view === name}
-                onClick={() => onView(name)}
-              >
-                {name}
-              </Button>
-            ),
-        )}
-      </div>
-      {checks.length > 0 && (
-        <details>
-          <summary className="cursor-pointer">Check history ({checks.length})</summary>
-          {checks.map((c) => (
-            <details className="mt-1 ml-2 wrap-anywhere" key={c.id}>
-              <summary className="cursor-pointer">
-                {c.baseline ? "Base comparison" : c.current ? "Current" : "Stale"} ·{" "}
-                {c.result.failure === "setup"
-                  ? setupStatus(c.result.setupFailure)
-                  : c.result.failure === "uncertain"
-                    ? uncertainStatus(c.result)
-                    : (c.result.failure ?? "Exit " + c.result.exitCode)}{" "}
-                · {c.operation.command}
-              </summary>
-              <p>
-                {c.revision?.slice(0, 8) ?? "Base"} · {c.operation.cwd}
-              </p>
-              <CheckTiming result={c.result} timing={c.result.timing} />
-              <DraftWarning changes={c.result.changes} />
-              {c.result.failure === "setup" && <SetupIssue failure={c.result.setupFailure} />}
-              {c.result.failure === "uncertain" && <UncertainIssue result={c.result} />}
-              {(c.result.stdout || c.result.stderr) && (
-                <pre className="whitespace-pre-wrap">
-                  {c.result.stdout + "\n" + c.result.stderr}
-                </pre>
-              )}
-            </details>
-          ))}
-        </details>
-      )}
-      {draft.editable === false ? (
-        <p>Editing and recovery actions are unavailable. You can still inspect saved changes.</p>
-      ) : partial ? (
+      {partial && draft.editable !== false && (
         <div className="flex flex-wrap gap-1">
           {action("Resume partial work", "resume")}
           {action("Discard partial work", "drop")}
         </div>
-      ) : (
-        <details>
-          <summary className="cursor-pointer">Revision history ({history.length})</summary>
-          <div className="mt-2 flex flex-wrap gap-1">
-            <select
-              aria-label="Earlier revision"
-              className="max-w-full truncate rounded border bg-background p-1"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-            >
-              <option value="">Earlier revision</option>
-              {history.slice(1).map((r) => (
-                <option key={r.id} value={r.id} disabled={r.historical}>
-                  {r.historical ? "Earlier base · " : ""}
-                  Turn {r.turn} · {r.action} · {r.id.slice(0, 8)}
-                </option>
-              ))}
-            </select>
-            {action("Restore", "restore", !target)}
-            {action("Undo last edit", "undo")}
-            {action("Discard all", "discard")}
-          </div>
-        </details>
+      )}
+      {expanded && recovery && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          <select
+            aria-label="Earlier revision"
+            className="max-w-full truncate rounded border bg-background p-1"
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+          >
+            <option value="">Earlier revision</option>
+            {history.slice(1).map((r) => (
+              <option key={r.id} value={r.id} disabled={r.historical}>
+                {r.historical ? "Earlier base · " : ""}
+                Turn {r.turn} · {r.action} · {r.id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+          {action("Restore", "restore", !target)}
+          {action("Undo last edit", "undo")}
+          {action("Discard all", "discard")}
+        </div>
       )}
       {change.error && (
         <p role="alert" className="text-negative">

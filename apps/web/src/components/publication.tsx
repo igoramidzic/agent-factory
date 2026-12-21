@@ -36,6 +36,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { publishing, status } from "./publication-step";
 import { errorMessage, formatDuration } from "@/lib/format";
+import { publicationPrompts } from "@/lib/activity";
 import { useSession } from "@/lib/session";
 
 export { publishing } from "./publication-step";
@@ -373,13 +374,7 @@ export function PublishButton({
   };
   const publish = () => {
     if ((show && !retryHosted) || disabled || !current) return openDialog(false);
-    const prompt = published
-      ? "Commit and push the current changes to the existing branch."
-      : base.provider === "git"
-        ? "Push the current changes to a new branch."
-        : base.provider === "github"
-          ? "Create a pull request for the current changes."
-          : "Create a merge request for the current changes.";
+    const prompt = publicationPrompts[published ? "commit" : base.provider];
     onPrompt(prompt, current.id);
   };
   const event = (action: "stop" | "reconcile") =>

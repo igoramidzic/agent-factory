@@ -352,3 +352,65 @@ it("offers no requests tab where the repository's host cannot list them", async 
   expect(screen.queryByRole("button", { name: /requests/i })).toBeNull();
   expect(taskRequests).not.toHaveBeenCalled();
 });
+
+it.each(["github", "gitlab"] as const)(
+  "opens the published %s request directly from chat",
+  async (provider) => {
+    const github = provider === "github";
+    const task = taskDetail({
+      requestsProvider: provider,
+      workflow: "conversation",
+      status: "completed",
+    });
+    const link = { number: 14, url: github ? "https://github.com/me/demo/pull/14" : item(14).url };
+    const taskRequest = vi
+      .fn<AgentFactoryClient["taskRequest"]>()
+      .mockResolvedValue(detail({ ...link, provider }));
+    const taskRequests = vi
+      .fn<AgentFactoryClient["taskRequests"]>()
+      .mockResolvedValue(page([], { provider }));
+    const user = await open(task, {
+      taskRequest,
+      taskRequests,
+      listEvents: async () => ({
+        events: [
+          {
+            type: "publication",
+            seq: 1,
+            taskId: task.id,
+            createdAt: task.createdAt,
+            payload: {
+              id: crypto.randomUUID(),
+              revision: crypto.randomUUID(),
+              actor: "me",
+              branch: "topic",
+              target: "main",
+              repository: "app",
+              pushed: true,
+              phase: "published",
+              operation: github ? "pull-request" : "merge-request",
+              link,
+            },
+          },
+        ],
+      }),
+      taskChanges: async () => ({ branch: "topic", baseBranch: "main", baseSha: null, files: [] }),
+    });
+    const label = github ? "PR #14" : "MR !14";
+    await user.click(screen.getByRole("button", { name: label + " Open in panel" }));
+    const view = await screen.findByRole("article", {
+      name: (github ? "#" : "!") + "14 Round totals",
+    });
+    expect(taskRequest).toHaveBeenCalledWith(task.id, 14);
+    expect(taskRequests).not.toHaveBeenCalled();
+    expect(
+      within(view)
+        .getByRole("link", { name: /Open .* in Git/ })
+        .getAttribute("href"),
+    ).toBe(link.url);
+    await user.click(
+      within(view).getByRole("button", { name: github ? "Pull requests" : "Merge requests" }),
+    );
+    await waitFor(() => expect(taskRequests).toHaveBeenCalled());
+  },
+);

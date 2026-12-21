@@ -308,7 +308,26 @@ function Tree({
 
 /** What the changes are measured against, then where they are: `main → codi-boxes/fix`. */
 function Against({ changes }: { changes: TaskChanges }) {
-  const { branch, baseBranch, baseSha } = changes;
+  const { branch, baseBranch, baseSha, draft } = changes;
+  if (draft?.published) {
+    const { target, branch } = draft.published;
+    return (
+      <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        {target !== branch && (
+          <>
+            <code className="truncate" title={target}>
+              {target}
+            </code>
+            <ArrowRightIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          </>
+        )}
+        <code className="truncate text-foreground" title={branch}>
+          {branch}
+        </code>
+      </p>
+    );
+  }
   if (!baseBranch) return null;
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-[0.8125rem]">
@@ -407,7 +426,10 @@ function Files({
           </div>
         </nav>
       )}
-      <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+      <div
+        ref={scroller}
+        className="panel-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+      >
         <DiffScroller value={virtualize ? scroller : null}>
           {ordered.map((file, index) => (
             <FileSection
@@ -449,7 +471,13 @@ export function ChangesPanel({
 }) {
   const [view, setView] = useState<DraftView>("All changes");
   const draft = source?.draft;
-  const selected = view === "Partial" && !draft?.partial ? "All changes" : view;
+  const unpublished = !busy && !!source?.files.length;
+  const selected =
+    (view === "Partial" && !draft?.partial) ||
+    (view === "Last edit" && !draft?.latest.length) ||
+    (view === "Unpublished" && (!unpublished || !draft?.allChanges))
+      ? "All changes"
+      : view;
   const changes =
     draft && source
       ? {
@@ -459,7 +487,9 @@ export function ChangesPanel({
               ? draft.latest
               : selected === "Partial"
                 ? draft.partial!.files
-                : source.files,
+                : selected === "Unpublished"
+                  ? source.files
+                  : (draft.allChanges ?? source.files),
         }
       : source;
   const panel = useRef<HTMLElement>(null);
@@ -549,9 +579,17 @@ export function ChangesPanel({
           )}
         </div>
       </header>
-      {draft && <DraftControls draft={draft} view={selected} onView={setView} busy={!!busy} />}
+      {draft && (
+        <DraftControls
+          unpublished={unpublished}
+          draft={draft}
+          view={selected}
+          onView={setView}
+          busy={!!busy}
+        />
+      )}
       {changes && !changes.files.length && (
-        <p className="p-4 text-muted-foreground">No unpublished changes in this view.</p>
+        <p className="p-4 text-muted-foreground">No changes in this view.</p>
       )}
       {error && (
         <Alert variant="destructive" className="m-4 w-auto">

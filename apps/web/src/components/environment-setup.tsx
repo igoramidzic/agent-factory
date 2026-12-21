@@ -238,7 +238,7 @@ export function EnvironmentSetupPanel({
       aria-label="Environment settings"
       className="flex h-full min-w-0 flex-col bg-background text-sm"
     >
-      <div className="grid min-h-0 flex-1 content-start grid-cols-1 gap-5 overflow-y-auto p-5">
+      <div className="panel-scroll grid min-h-0 flex-1 content-start grid-cols-1 gap-5 overflow-y-auto px-5 pt-5">
         <label className="grid gap-2 font-medium">
           Environment name
           <Input

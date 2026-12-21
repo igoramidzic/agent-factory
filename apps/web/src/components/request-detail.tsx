@@ -53,7 +53,7 @@ export function RequestDetail({
 }: {
   taskId: string;
   provider: RepositoryRequestDetail["provider"];
-  summary: RepositoryRequest;
+  summary: RepositoryRequest | Pick<RepositoryRequest, "number" | "url">;
   onBack: () => void;
 }) {
   const { client } = useSession();
@@ -64,14 +64,14 @@ export function RequestDetail({
     queryFn: () => client.taskRequest(taskId, summary.number),
     staleTime: 30_000,
   });
-  const item = detail.data ?? summary;
+  const item = detail.data ?? ("state" in summary ? summary : undefined);
   const full = detail.data;
-  const state = STATES[item.state === "open" && item.draft ? "draft" : item.state];
-  const checks = item.checks && CHECKS[item.checks];
+  const state = item && STATES[item.state === "open" && item.draft ? "draft" : item.state];
+  const checks = item?.checks && CHECKS[item.checks];
   const description = full ? commentText(full.description) : "";
   return (
     <article
-      aria-label={`${words.sign}${item.number} ${item.title}`}
+      aria-label={`${words.sign}${summary.number} ${item?.title ?? ""}`.trim()}
       className="flex h-full flex-col text-sm"
     >
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-input pr-2 pl-1">
@@ -81,66 +81,68 @@ export function RequestDetail({
         </Button>
         <Button asChild variant="ghost" size="icon-sm" className="ml-auto text-muted-foreground">
           <a
-            href={item.url}
+            href={item?.url ?? summary.url}
             target="_blank"
             rel="noreferrer"
-            aria-label={`Open ${words.sign}${item.number} in ${words.host}`}
+            aria-label={`Open ${words.sign}${summary.number} in ${words.host}`}
             title={`Open in ${words.host}`}
           >
             <ExternalLinkIcon />
           </a>
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <header className="flex flex-col gap-2 px-3 py-3">
-          <h2 className="text-base font-medium wrap-anywhere">{item.title}</h2>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className={cn("flex items-center gap-1 px-1.5 py-0.5 font-medium", state.chip)}>
-              <state.icon aria-hidden="true" className="size-3.5" />
-              {state.label}
-            </span>
-            <span className="wrap-anywhere">
-              {words.sign}
-              {item.number} · {item.author ?? "Someone"}{" "}
-              {provider === "gitlab" ? "requested to merge" : "wants to merge"}{" "}
-              <code className="bg-muted px-1 py-px font-mono text-[0.6875rem]">
-                {item.sourceBranch}
-              </code>{" "}
-              into{" "}
-              <code className="bg-muted px-1 py-px font-mono text-[0.6875rem]">
-                {item.targetBranch}
-              </code>{" "}
-              {formatAge(item.createdAt, now)}
-            </span>
-          </div>
-          {full && full.files !== null && (
-            <p className="text-xs text-muted-foreground tabular-nums">
-              <span className="text-positive">+{full.additions ?? 0}</span>{" "}
-              <span className="text-negative">−{full.deletions ?? 0}</span> ·{" "}
-              {full.files === 1 ? "1 file" : `${full.files} files`} changed · updated{" "}
-              {formatAge(full.updatedAt, now)}
-            </p>
-          )}
-          {item.labels.length > 0 && (
-            <div className="flex flex-wrap gap-1 text-xs text-muted-foreground">
-              {item.labels.map((label) => (
-                <span
-                  key={label.name}
-                  className="flex max-w-40 items-center gap-1 border border-input px-1.5 py-0.5"
-                >
-                  {label.color && (
-                    <span
-                      aria-hidden="true"
-                      className="size-2 shrink-0"
-                      style={{ backgroundColor: label.color }}
-                    />
-                  )}
-                  <span className="truncate">{label.name}</span>
-                </span>
-              ))}
+      <div className="panel-scroll min-h-0 flex-1 overflow-y-auto">
+        {item && state && (
+          <header className="flex flex-col gap-2 px-3 py-3">
+            <h2 className="text-base font-medium wrap-anywhere">{item.title}</h2>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <span className={cn("flex items-center gap-1 px-1.5 py-0.5 font-medium", state.chip)}>
+                <state.icon aria-hidden="true" className="size-3.5" />
+                {state.label}
+              </span>
+              <span className="wrap-anywhere">
+                {words.sign}
+                {item.number} · {item.author ?? "Someone"}{" "}
+                {provider === "gitlab" ? "requested to merge" : "wants to merge"}{" "}
+                <code className="bg-muted px-1 py-px font-mono text-[0.6875rem]">
+                  {item.sourceBranch}
+                </code>{" "}
+                into{" "}
+                <code className="bg-muted px-1 py-px font-mono text-[0.6875rem]">
+                  {item.targetBranch}
+                </code>{" "}
+                {formatAge(item.createdAt, now)}
+              </span>
             </div>
-          )}
-        </header>
+            {full && full.files !== null && (
+              <p className="text-xs text-muted-foreground tabular-nums">
+                <span className="text-positive">+{full.additions ?? 0}</span>{" "}
+                <span className="text-negative">−{full.deletions ?? 0}</span> ·{" "}
+                {full.files === 1 ? "1 file" : `${full.files} files`} changed · updated{" "}
+                {formatAge(full.updatedAt, now)}
+              </p>
+            )}
+            {item.labels.length > 0 && (
+              <div className="flex flex-wrap gap-1 text-xs text-muted-foreground">
+                {item.labels.map((label) => (
+                  <span
+                    key={label.name}
+                    className="flex max-w-40 items-center gap-1 border border-input px-1.5 py-0.5"
+                  >
+                    {label.color && (
+                      <span
+                        aria-hidden="true"
+                        className="size-2 shrink-0"
+                        style={{ backgroundColor: label.color }}
+                      />
+                    )}
+                    <span className="truncate">{label.name}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </header>
+        )}
         {detail.isPending ? (
           <div aria-busy="true" className="flex flex-col gap-2 border-t border-input px-3 py-3">
             <Skeleton className="h-3 w-full" />

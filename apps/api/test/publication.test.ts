@@ -522,7 +522,15 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       expect(await run()).toMatchObject({ phase: "published", link: { number: 1 } });
       expect([creates, pushes]).toEqual([1, 1]);
       expect(JSON.stringify(request)).not.toMatch(/Private rationale|credential/);
+      const published = await api.taskChanges(id);
+      expect(published.files).toEqual([]);
+      expect(published.draft?.allChanges?.find((f) => f.path === "note")?.diff).toContain("+hello");
       const next = await save(id, true);
+      const edited = await api.taskChanges(id);
+      expect(edited.files).toHaveLength(1);
+      const note = edited.draft?.allChanges?.find((f) => f.path === "note");
+      expect(note?.deletions).toBe(0);
+      expect(note?.diff).toContain("+next");
       await submit(prepare(next.id));
       const second = await run();
       expect(second.phase).toBe("ready");
@@ -530,6 +538,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       await submit(confirm(second));
       expect(await run()).toMatchObject({ phase: "published", link: { number: 1 } });
       expect([creates, pushes]).toEqual([1, 2]);
+      expect((await api.taskChanges(id)).draft?.allChanges).toEqual(edited.draft?.allChanges);
       expect(remote("rev-parse", branch + "^").trim()).toBe(a.commit);
       const events = (await api.listEvents(id)).events.filter((e) => e.type === "publication");
       expect(events.filter((e) => e.payload.progress).map((e) => e.payload.progress)).toEqual([

@@ -1463,3 +1463,37 @@ it("withholds credentials and limits public fetch attempts even on failure", asy
   expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain("limit reached");
   expect(JSON.stringify(model.requests)).not.toContain("internal details");
 });
+
+it.each([true, false])(
+  "never streams a premature PR claim when preparing publication (tool called: %s)",
+  async (called) => {
+    const { input } = fixture();
+    const current = content(revision, crypto.randomUUID(), [
+      { path: "src/a.ts", before: "old", after: "new", mode: "100644" },
+    ]);
+    const claim = { text: "The pull request is ready." };
+    const tool = {
+      tool: "prepare_publication",
+      input: { message: "Update auth", title: "Update auth", body: "Update the flag." },
+    };
+    const model = new ScriptedModel(() => (called ? [[claim, tool], [claim]] : [[claim]]));
+    const onText = vi.fn(async () => {});
+    const answer = await runConversation({
+      ...input,
+      model: model.languageModel("chat"),
+      prompt: "Create a pull request.",
+      publicationRevision: current.id,
+      drafts: { current, editable: true, recovery: false, diff: async () => [] },
+      onText,
+    });
+    expect(onText).not.toHaveBeenCalled();
+    expect(answer.text).toBe(
+      called
+        ? "I prepared the publication text."
+        : "I couldn’t prepare the publication text. Nothing was published.",
+    );
+    if (answer.pending) throw Error("Unexpected pending execution");
+    expect(answer.publicationOffer?.revision).toBe(called ? current.id : undefined);
+    expect(model.requests).toHaveLength(1);
+  },
+);

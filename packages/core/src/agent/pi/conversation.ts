@@ -166,6 +166,7 @@ export async function answer(input: ConversationOptions) {
   // inference. Expose only a successfully completed answer.
   const stream = () =>
     freeform &&
+    !input.publicationRevision &&
     !input.reviewEvidence &&
     !input.contextRepositories?.length &&
     !repo.discovery?.used &&
@@ -637,7 +638,8 @@ export async function answer(input: ConversationOptions) {
       convertToLlm: () => [],
       toolExecution: "parallel",
       finishTurn({ toolResults }) {
-        if (pending || implementationPlan || !toolResults.length) return { action: "end" };
+        if (pending || implementationPlan || (prepare && publicationOffer) || !toolResults.length)
+          return { action: "end" };
         messages.push({
           role: "tool",
           content: toolResults.map((t) => ({
@@ -785,6 +787,16 @@ export async function answer(input: ConversationOptions) {
       section("Tests", plan.tests),
       section("Open questions", plan.questions),
     ].join("\n\n");
+    timing.firstAnswerMs = elapsed();
+  }
+  // The worker can only start after this turn commits. Never stream or persist
+  // model claims about a request that the provider has not created yet.
+  if (prepare && !steered) {
+    text = publicationOffer
+      ? "I prepared the publication text."
+      : "I couldn’t prepare the publication text. Nothing was published.";
+    sources = undefined;
+    promptSuggestion = undefined;
     timing.firstAnswerMs = elapsed();
   }
   // Validate source metadata against the same evidence as explicit file mentions.

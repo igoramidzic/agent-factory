@@ -250,6 +250,10 @@ it.skipIf(!hasTestDatabase)(
       expect(models.requests.at(-1)!.system).toContain("--project");
       expect(recheck.work.operation).toEqual(check.input);
       expect(recheck.work.draft?.id).toBe(second.work.proposal!.id);
+      const checking = await view();
+      expect(checking.draft?.allChanges?.[0]?.diff).toContain("+export const isValid = true");
+      expect(checking.draft?.current?.id).toBe(one.id);
+      expect(checking.draft?.partial).toBeNull();
       await recheck.finish(undefined, 0);
       await wait();
       // The same turn budget survives both handoffs, including the final tool-free reply.

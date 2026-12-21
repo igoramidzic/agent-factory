@@ -482,7 +482,7 @@ export type TimelineItem =
   | (Base & {
       kind: "publication";
       receipt: PublicationEvent;
-      steps: { at: string; receipt: PublicationEvent }[];
+      startedAt: string;
     })
   | CommandItem
   | (Base &
@@ -667,10 +667,9 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         if (receipt) {
           const prior = items.at(-1);
           if (prior?.kind === "publication" && prior.receipt.id === receipt.id) {
-            prior.steps.push({ at: prior.at, receipt: prior.receipt });
             prior.receipt = receipt;
             prior.at = base.at;
-          } else items.push({ ...base, kind: "publication", receipt, steps: [] });
+          } else items.push({ ...base, kind: "publication", receipt, startedAt: base.at });
         }
         break;
       }
@@ -1030,6 +1029,13 @@ export function updatePreview(text: string): string | undefined {
   return sentence?.[0] ?? lead;
 }
 
+export const publicationPrompts = {
+  commit: "Commit and push the current changes to the existing branch.",
+  git: "Push the current changes to a new branch.",
+  github: "Create a pull request for the current changes.",
+  gitlab: "Create a merge request for the current changes.",
+};
+
 /** Fold routine activity in the conversation only. Container logs keep the individual events. */
 export function threadEntries(items: readonly TimelineItem[]) {
   const entries: ThreadEntry[] = [];
@@ -1046,6 +1052,31 @@ export function threadEntries(items: readonly TimelineItem[]) {
   let workStart = 0;
   for (const [index, item] of items.entries()) {
     if (item.kind === "tool" && item.messageId && finished.has(item.messageId)) continue;
+    // Older publication turns included a model-written preview before the worker
+    // started. Keep the tool calls, but let the actual receipt answer the request.
+    if (item.kind === "publication") {
+      const reply = entries.at(-1);
+      const work = entries.at(-2);
+      const request = entries.at(work?.kind === "chatWork" ? -3 : -2);
+      if (
+        reply?.kind === "message" &&
+        reply.completion &&
+        request?.kind === "user" &&
+        Object.values(publicationPrompts).includes(request.text)
+      ) {
+        entries.pop();
+        if (work?.kind === "chatWork") {
+          work.seconds += Math.max(
+            0,
+            Math.round((Date.parse(item.at) - Date.parse(item.startedAt)) / 1000),
+          );
+        }
+      }
+      entries.push(item);
+      workStart = entries.length;
+      agentStart = undefined;
+      continue;
+    }
     if (item.kind === "message" && item.completion) {
       const { seq, at, totalMs, citations, id } = item.completion;
       const tools = finished.get(id)!;
@@ -1068,7 +1099,6 @@ export function threadEntries(items: readonly TimelineItem[]) {
     if (
       index <= lastOutcome &&
       ((item.kind === "message" && item.conversation) ||
-        item.kind === "publication" ||
         item.kind === "execution" ||
         item.kind === "outcome" ||
         item.kind === "user" ||

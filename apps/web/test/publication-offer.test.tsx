@@ -181,19 +181,54 @@ it.each([
     createdAt: task.createdAt,
     updatedAt: task.createdAt,
     link,
+    operation: provider === "github" ? ("pull-request" as const) : ("merge-request" as const),
   };
-  open([saved, finished(2)], {
-    taskChanges: async () => ({
-      ...changes,
-      files: [],
-      draft: { ...draft, base, publication: published, published },
-    }),
-  });
+  open(
+    [
+      saved,
+      event(6, "user.message", {
+        text:
+          provider === "github"
+            ? "Create a pull request for the current changes."
+            : "Create a merge request for the current changes.",
+      }),
+      event(7, "agent.tool", {
+        role: "author",
+        messageId: "m2",
+        tool: "read_file",
+        summary: "Read file",
+      }),
+      finished(2, { summary: "The request is ready." }),
+      event(21, "publication", { ...published, phase: "preparing" }),
+      {
+        ...event(22, "publication", published),
+        createdAt: new Date(Date.parse(task.createdAt) + 12000).toISOString(),
+      },
+    ],
+    {
+      taskChanges: async () => ({
+        ...changes,
+        files: [],
+        draft: { ...draft, base, publication: published, published, allChanges: changes.files },
+      }),
+    },
+  );
   const sidebar = within(await screen.findByRole("region", { name: "Changes" }));
   expect((await sidebar.findByRole("link", { name: new RegExp(label) })).getAttribute("href")).toBe(
     link.url,
   );
   expect(sidebar.queryByRole("button", { name: "Published" })).toBeNull();
+  expect(screen.queryByText("No unpublished changes")).toBeNull();
+  const user = userEvent.setup();
+  expect(screen.queryByText("The request is ready.")).toBeNull();
+  expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(link.url);
+  await user.click(screen.getByRole("button", { name: "Worked for 13s", expanded: false }));
+  await user.click(screen.getByRole("button", { name: "Used 1 tool", expanded: false }));
+  expect(screen.queryByText("Preparing publication")).toBeNull();
+  await user.click(sidebar.getByTitle("View changes"));
+  const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
+  await panel.findByText("new");
+  expect(panel.queryByText(/Saved ·/)).toBeNull();
 });
 
 it("shows the current tool step in chat and explains blocked checks without a dialog", async () => {
@@ -232,14 +267,11 @@ it("shows the current tool step in chat and explains blocked checks without a di
       taskChanges: async () => ({ ...changes, draft: { ...draft, publication: action } }),
     },
   );
-  await screen.findByText("Running draft check 2 of 3 · typecheck");
-  screen.getByText("Create PR");
+  await screen.findByText("Creating PR…");
+  expect(screen.queryByText(/Running draft check/)).toBeNull();
   await screen.findByRole("button", { name: "Details" });
   expect(screen.queryByRole("button", { name: "Stop publication" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
-  await userEvent.setup().click(screen.getByText("Publication history"));
-  screen.getByText("Building the candidate commit");
-  screen.getByText("Preparing the draft environment");
   expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
   await userEvent.setup().click(screen.getByRole("button", { name: "Stop task" }));
   await waitFor(() => expect(cancel).toHaveBeenCalledWith(task.id));
@@ -286,7 +318,7 @@ it("shows the current tool step in chat and explains blocked checks without a di
     },
   );
   await screen.findByText("pnpm run typecheck");
-  screen.getByText("Rechecking the destination");
+  expect(screen.queryByText("Rechecking the destination")).toBeNull();
   screen.getByText(/Failed on both the base and draft/);
   screen.getByText("pnpm run test");
   screen.getByText(/Infrastructure problem/);
@@ -325,4 +357,20 @@ it("keeps the offer to the turn and draft it describes", async () => {
   open([saved, finished(1), finished(2, { publicationOffer: { ...offer, digest: "older" } })]);
   await screen.findByRole("region", { name: "Changes" });
   expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
+});
+
+it("opens the first checkpoint in Changes while the turn is still running", async () => {
+  open([event(1, "draft", { phase: "checkpoint", revision, turn: 2, messageId: "m2" })], {
+    getTask: async () => ({ ...task, status: "running" }),
+    taskChanges: async () => ({
+      ...changes,
+      files: [],
+      draft: { ...draft, current: null, allChanges: changes.files },
+    }),
+  });
+  const sidebar = within(await screen.findByRole("region", { name: "Changes" }));
+  await userEvent.setup().click(await sidebar.findByTitle("View changes"));
+  const panel = within(await screen.findByRole("complementary", { name: "Changes" }));
+  await panel.findByText("new");
+  expect(screen.queryByText(/Draft ·/)).toBeNull();
 });
