@@ -702,6 +702,8 @@ export type EnvironmentThread = z.infer<typeof environmentThreadSchema>;
 
 export const taskDetailSchema = taskSchema.extend({
   sideChatAvailable: z.literal(true).optional(),
+  /** The host whose pull or merge requests can be listed for the task's repository. */
+  requestsProvider: z.enum(["github", "gitlab"]).optional(),
   setupEnvironment: z.boolean().optional(),
   environmentThreads: z.array(environmentThreadSchema).max(5).optional(),
   chat: z
@@ -1488,6 +1490,9 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    Each SSE message: `id: <seq>`, `event: <type>`, `data: <EventDto JSON>`.
  *                                    A `: ping` comment is sent every 15 s.
  *   POST /tasks/:id/reply         -> TaskDetailDto        body: ReplyRequest
+ *   GET  /tasks/:id/requests      -> RepositoryRequests   query: state, cursor. The pull or merge
+ *                                    requests of the task's repository, newest update first.
+ *                                    404 where the task has no repository whose host lists them.
  *   GET  /tasks/:id/side-chats    -> SideChatHistory (optional chatId, defaults to most recent)
  *   POST /tasks/:id/side-chats    -> SideTurn            body: SideQuestion
  *   POST /tasks/:id/messages      -> TaskDetailDto        body: SendMessageRequest. On a task
@@ -1565,6 +1570,7 @@ export const ROUTES = {
   draft: (id: string) => `/tasks/${encodeURIComponent(id)}/draft`,
   source: (id: string) => `/tasks/${encodeURIComponent(id)}/source`,
   changes: (id: string) => `/tasks/${encodeURIComponent(id)}/changes`,
+  requests: (id: string) => `/tasks/${encodeURIComponent(id)}/requests`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   queuedMessage: (id: string) => `/tasks/${encodeURIComponent(id)}/messages/queue`,
@@ -1656,3 +1662,4 @@ export const jiraCommand =
   /^@Codi-Integration\b[:,]?\s+(?:please\s+)?(?:implement|start|kick off|build|fix|run)\b/i;
 
 export * from "./review-contract";
+export * from "./request-contract";

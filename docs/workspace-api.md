@@ -714,6 +714,12 @@ await client.fixReview({
 
 Retry the same selection, pin and request ID on a lost acknowledgement. The [service](../apps/api/src/reviews.ts) checks personal identity, project, current pin and selected evidence. The [task lock](../packages/db/src/store.ts) validates the original requester, writable repository, last published commit, branch, target and MR. Changed selections and partial drafts block a new edit. The service stores references and a digest for the turn, checks again before and after inference and supplies the bounded selection as untrusted model context. Review evidence stays out of the request, event replay and persisted model inputs. Generated answers and edits can reflect that evidence. A completed edit uses [Changes](#inspect-changes) and the same explicit [publication gates](#publish-a-private-draft). No reply, resolution or pipeline restart is implicit.
 
+## Repository requests
+
+`GET /tasks/:id/requests` lists the pull requests (GitHub) or merge requests (GitLab) of the task's repository for the task's requester, most recently updated first. `state` is `open` (default), `merged`, `closed` or `all`. Each page holds up to 20 rows, the count behind every state and `next`, the host's cursor for the following page. Pass it back as `cursor`. The task detail names the host in `requestsProvider` when the list is available. The web panel uses it to offer a **Pull requests** or **Merge requests** tab beside the chat.
+
+Reads follow the rules of [repository reads](pi-sdk.md#repository-reads): GitHub through the local machine's CLI session, GitLab with the caller's own token wherever people sign in with GitLab and the configured token otherwise. Repository access is checked on every page. Links outside the configured host are dropped. The route answers 404 for plain git and disabled hosts, 409 `gitlab_disconnected` without a personal token and 502 `requests_unavailable` when the host does not answer. It changes nothing on the host.
+
 ## Example replay
 
 ```json

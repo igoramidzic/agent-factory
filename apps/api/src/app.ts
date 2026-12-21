@@ -5,6 +5,8 @@
 
 import {
   reviewListQuery,
+  repositoryRequestsQuery,
+  type RepositoryRequests,
   reviewLinkSchema,
   reviewDetailQuery,
   reviewPinSchema,
@@ -122,6 +124,7 @@ import type { ConversationRepositories } from "./repositories";
 import type { GitLabConnect } from "./gitlab";
 import type { GitLabSignIn } from "./gitlab-signin";
 import type { Reviews } from "./reviews";
+import type { TaskRequests } from "./requests";
 import type { createSideChats } from "./side-chats";
 import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
@@ -164,6 +167,8 @@ export interface AppOptions {
   gitlab?: GitLabConnect;
   suggestions?: Suggestions;
   reviews?: Reviews;
+  /** Lists a repository's pull or merge requests. Absent: the route answers 404. */
+  requests?: TaskRequests;
   /** Instance used for project links, independent of the viewer's connection. */
   gitlabUrl?: string;
   /** Signing in with a GitLab access token of one's own. */
@@ -358,7 +363,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const reviews =
     options.gitlabEnabled && options.conversationsEnabled ? options.reviews : undefined;
   const github = auth.id === "local" ? options.github : undefined;
-  const enabledRepo = (repo: Repo) =>
+  const enabledRepo = (repo: Pick<Repo, "scmProvider">) =>
     repo.scmProvider === "github"
       ? !!github
       : repo.scmProvider !== "gitlab" || options.gitlabEnabled !== false;
@@ -445,6 +450,17 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   };
 
   const sideChats = options.conversationsEnabled ? options.sideChats : undefined;
+  /** Only the requester is told: listing reads with their access to the repository. */
+  const requestsProvider = (
+    task: Task,
+    viewerId: string,
+    repo: Pick<Repo, "scmProvider"> | null,
+  ) => {
+    if (!options.requests || !repo || task.requesterId !== viewerId || !enabledRepo(repo))
+      return undefined;
+    const provider = options.requests.provider(repo);
+    return provider && { requestsProvider: provider };
+  };
   const projectDetail = async (
     task: Task,
     viewerId: string,
@@ -464,6 +480,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(sideChats &&
         !task.options.reviewOnly &&
         task.requesterId === viewerId && { sideChatAvailable: true as const }),
+      ...requestsProvider(task, viewerId, info.repo),
       ...(task.requesterId === viewerId &&
         task.options.setupEnvironment && { setupEnvironment: true }),
       ...(task.requesterId === viewerId &&
@@ -1394,6 +1411,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         } catch {
           throw missing;
         }
+      });
+
+      api.get("/tasks/:id/requests", async (request, reply): Promise<RepositoryRequests> => {
+        const task = await ownTask(request);
+        const repo = task.repoId ? await store.getRepo(task.repoId) : null;
+        if (!requestsProvider(task, task.requesterId, repo))
+          throw new HttpError(404, "not_found", "This repository lists no requests here.");
+        reply.header("Cache-Control", "private, no-store");
+        return options.requests!.list(
+          task,
+          parse(repositoryRequestsQuery, request.query),
+          AbortSignal.timeout(15000),
+        );
       });
 
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {

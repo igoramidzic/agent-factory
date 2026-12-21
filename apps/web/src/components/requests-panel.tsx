@@ -1,0 +1,350 @@
+import {
+  REQUEST_STATES,
+  type RepositoryRequest,
+  type RepositoryRequests,
+  type RequestState,
+} from "@af/core/api-contract";
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import {
+  ChevronsRightIcon,
+  CircleCheckIcon,
+  CircleDotIcon,
+  CirclePauseIcon,
+  CircleSlashIcon,
+  CircleXIcon,
+  CogIcon,
+  ExternalLinkIcon,
+  GitBranchIcon,
+  GitPullRequestIcon,
+  MessageSquareIcon,
+  RefreshCwIcon,
+  CheckIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useState } from "react";
+import { LoadMore } from "@/components/load-more";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useNow } from "@/hooks/use-now";
+import { errorMessage, formatAge } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
+
+type Provider = RepositoryRequests["provider"];
+
+/** Each host's own words for the same thing, so the list reads the way it does there. */
+export const REQUEST_WORDS = {
+  github: {
+    many: "Pull requests",
+    some: "pull requests",
+    host: "GitHub",
+    sign: "#",
+    runs: "Checks",
+  },
+  gitlab: {
+    many: "Merge requests",
+    some: "merge requests",
+    host: "GitLab",
+    sign: "!",
+    runs: "Pipeline",
+  },
+} as const satisfies Record<Provider, Record<string, string>>;
+
+const STATE_LABELS: Record<RequestState, string> = {
+  open: "Open",
+  merged: "Merged",
+  closed: "Closed",
+  all: "All",
+};
+
+/** Never told by colour alone: each state of a pipeline has its own icon and word. */
+const CHECKS: Record<
+  NonNullable<RepositoryRequest["checks"]>,
+  { label: string; icon: LucideIcon; tone: string }
+> = {
+  passed: { label: "passed", icon: CircleCheckIcon, tone: "text-positive" },
+  failed: { label: "failed", icon: CircleXIcon, tone: "text-negative" },
+  running: { label: "running", icon: CircleDotIcon, tone: "text-info" },
+  pending: { label: "pending", icon: CirclePauseIcon, tone: "text-warning" },
+  canceled: { label: "canceled", icon: CircleSlashIcon, tone: "text-muted-foreground" },
+  skipped: { label: "skipped", icon: ChevronsRightIcon, tone: "text-muted-foreground" },
+  manual: { label: "waiting for a manual action", icon: CogIcon, tone: "text-muted-foreground" },
+};
+
+type Pages = InfiniteData<RepositoryRequests, string | undefined>;
+const listKey = (taskId: string) => ["task-requests", taskId] as const;
+
+function useTaskRequests(taskId: string, state: RequestState) {
+  const { client } = useSession();
+  return useInfiniteQuery({
+    queryKey: [...listKey(taskId), state],
+    queryFn: ({ pageParam }) => client.taskRequests(taskId, state, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * The pull or merge requests of the chat's repository, laid out the way GitLab lists
+ * them: a tab per state with its count, then one row per request.
+ */
+export function RequestsPanel({
+  taskId,
+  provider,
+  current,
+}: {
+  taskId: string;
+  provider: Provider;
+  /** The request this chat opened, when it has one. */
+  current?: string;
+}) {
+  const words = REQUEST_WORDS[provider];
+  const [state, setState] = useState<RequestState>("open");
+  const list = useTaskRequests(taskId, state);
+  const queryClient = useQueryClient();
+  const now = useNow(30_000);
+  const pages = list.data?.pages;
+  // Counts arrive with every page. Until this state's own, show another tab's.
+  const loaded =
+    pages?.[0] ??
+    queryClient
+      .getQueriesData<Pages>({ queryKey: listKey(taskId) })
+      .map(([, data]) => data?.pages[0])
+      .find((page) => page !== undefined);
+  const items = pages?.flatMap((page) => page.items) ?? [];
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: listKey(taskId) });
+  const panelId = `requests-${taskId}`;
+  return (
+    <div className="flex h-full flex-col text-sm">
+      <div className="flex shrink-0 items-end gap-2 border-b border-input pr-2 pl-3">
+        <div
+          role="tablist"
+          aria-label={`${words.many} by state`}
+          className="flex min-w-0 flex-1 gap-4 overflow-x-auto"
+        >
+          {REQUEST_STATES.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={state === id}
+              aria-controls={panelId}
+              onClick={() => setState(id)}
+              className={cn(
+                "-mb-px flex h-10 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent text-muted-foreground outline-none",
+                "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                state === id && "border-foreground font-medium text-foreground",
+              )}
+            >
+              {STATE_LABELS[id]}{" "}
+              {loaded && (
+                <span className="bg-muted px-1.5 py-0.5 text-xs leading-none font-normal text-muted-foreground tabular-nums">
+                  {loaded.counts[id]}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div className="flex h-10 shrink-0 items-center gap-1 text-muted-foreground">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Refresh ${words.some}`}
+            title="Refresh"
+            disabled={list.isFetching}
+            onClick={refresh}
+          >
+            <RefreshCwIcon className={cn(list.isFetching && "animate-spin")} />
+          </Button>
+          {loaded && (
+            <Button asChild variant="ghost" size="icon-sm">
+              <a
+                href={loaded.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open ${words.some} in ${words.host}`}
+                title={`Open in ${words.host}`}
+              >
+                <ExternalLinkIcon />
+              </a>
+            </Button>
+          )}
+        </div>
+      </div>
+      <div
+        id={panelId}
+        role="tabpanel"
+        aria-label={`${STATE_LABELS[state]} ${words.some}`}
+        aria-busy={list.isPending}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        {list.isPending ? (
+          <ul aria-hidden="true">
+            {[0, 1, 2].map((row) => (
+              <li key={row} className="flex flex-col gap-2 border-b border-input px-3 py-3">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-3 w-1/2" />
+              </li>
+            ))}
+          </ul>
+        ) : list.isError && !pages ? (
+          <div className="p-3">
+            <Alert variant="destructive">
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                {errorMessage(list.error)}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void list.refetch()}
+                >
+                  Retry
+                </Button>
+              </AlertDescription>
+            </Alert>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-6 py-12 text-center text-muted-foreground">
+            <GitPullRequestIcon aria-hidden="true" className="size-5" />
+            <p>
+              {state === "all"
+                ? `This repository has no ${words.some} yet.`
+                : `There are no ${STATE_LABELS[state].toLowerCase()} ${words.some}.`}
+            </p>
+          </div>
+        ) : (
+          <>
+            <ul>
+              {items.map((item) => (
+                <RequestRow
+                  key={item.number}
+                  item={item}
+                  provider={provider}
+                  now={now}
+                  listed={state}
+                  current={item.url === current}
+                />
+              ))}
+            </ul>
+            {list.isFetchNextPageError && (
+              <p role="alert" className="px-3 py-2 text-negative">
+                {errorMessage(list.error)}
+              </p>
+            )}
+            <LoadMore
+              more={list.hasNextPage && !list.isFetchNextPageError}
+              loading={list.isFetchingNextPage}
+              onLoad={() => void list.fetchNextPage()}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RequestRow({
+  item,
+  provider,
+  now,
+  listed,
+  current,
+}: {
+  item: RepositoryRequest;
+  provider: Provider;
+  now: number;
+  listed: RequestState;
+  current: boolean;
+}) {
+  const words = REQUEST_WORDS[provider];
+  const checks = item.checks && CHECKS[item.checks];
+  // GitLab keeps "Draft:" in the title itself. Say it once.
+  const draft = item.draft && !/^\s*(\[draft\]|draft:)/i.test(item.title);
+  return (
+    <li className="flex flex-col gap-1.5 border-b border-input px-3 py-2.5 @md:flex-row @md:gap-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium wrap-anywhere text-foreground outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          {draft && <span className="text-muted-foreground">Draft: </span>}
+          {item.title}
+        </a>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>
+            {words.sign}
+            {item.number} · created {formatAge(item.createdAt, now)}
+            {item.author && ` by ${item.author}`}
+          </span>
+          <span
+            title={`${item.sourceBranch} into ${item.targetBranch}`}
+            className="flex max-w-40 items-center gap-1 bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem]"
+          >
+            <GitBranchIcon aria-hidden="true" className="size-3 shrink-0" />
+            <span className="sr-only">Target branch</span>
+            <span className="truncate">{item.targetBranch}</span>
+          </span>
+          {current && (
+            <span className="border border-input px-1.5 py-0.5 text-foreground">This chat</span>
+          )}
+          {item.labels.map((label) => (
+            <span
+              key={label.name}
+              className="flex max-w-40 items-center gap-1 border border-input px-1.5 py-0.5"
+            >
+              {label.color && (
+                <span
+                  aria-hidden="true"
+                  className="size-2 shrink-0"
+                  style={{ backgroundColor: label.color }}
+                />
+              )}
+              <span className="truncate">{label.name}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-row items-center justify-between gap-3 text-xs text-muted-foreground @md:flex-col @md:items-end @md:justify-start @md:gap-1">
+        <div className="flex items-center gap-3">
+          {listed !== "open" && item.state !== "open" && (
+            <span className="font-medium text-foreground uppercase">
+              {item.state === "merged" ? "Merged" : "Closed"}
+            </span>
+          )}
+          {checks && (
+            <span
+              role="img"
+              aria-label={`${words.runs} ${checks.label}`}
+              title={`${words.runs}: ${checks.label}`}
+              className={checks.tone}
+            >
+              <checks.icon aria-hidden="true" className="size-4" />
+            </span>
+          )}
+          {item.approved && (
+            <span className="flex items-center gap-1 text-positive">
+              <CheckIcon aria-hidden="true" className="size-3.5" />
+              Approved
+            </span>
+          )}
+          {item.comments > 0 && (
+            <span
+              className="flex items-center gap-1"
+              title={`${item.comments} ${item.comments === 1 ? "comment" : "comments"}`}
+            >
+              <MessageSquareIcon aria-hidden="true" className="size-3.5" />
+              <span className="sr-only">Comments</span>
+              {item.comments}
+            </span>
+          )}
+        </div>
+        <span>updated {formatAge(item.updatedAt, now)}</span>
+      </div>
+    </li>
+  );
+}

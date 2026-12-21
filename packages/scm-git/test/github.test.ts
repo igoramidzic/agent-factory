@@ -226,3 +226,93 @@ it("checks the publishing account and sends just the confirmed draft fields", as
     .mockReturnValueOnce({ full_name: slug, permissions: { push: false } });
   await expect(adapter.identity()).rejects.toThrow();
 });
+
+it("lists pull requests with a count per state in one read-only query", async () => {
+  const { listGitHubRequests } = await import("../src");
+  const node = {
+    number: 7,
+    title: "Round totals",
+    url: "https://github.com/me/demo/pull/7",
+    isDraft: true,
+    state: "OPEN",
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-02T00:00:00Z",
+    headRefName: "work/round",
+    baseRefName: "main",
+    author: { login: "ada" },
+    labels: {
+      nodes: [
+        { name: "bug", color: "D73A4A" },
+        { name: "odd", color: "red" },
+      ],
+    },
+    totalCommentsCount: 3,
+    reviewDecision: "APPROVED",
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE" } } }] },
+  };
+  const repository = {
+    url: "https://github.com/me/demo",
+    open: { totalCount: 1 },
+    merged: { totalCount: 2 },
+    closed: { totalCount: 3 },
+    all: { totalCount: 6 },
+    pullRequests: {
+      pageInfo: { hasNextPage: true, endCursor: "next" },
+      nodes: [
+        node,
+        { ...node, number: 6, state: "MERGED", author: null, labels: null, commits: { nodes: [] } },
+        { ...node, number: 5, state: "CLOSED", totalCommentsCount: null, reviewDecision: null },
+      ],
+    },
+  };
+  run.mockReturnValueOnce({ data: { repository } });
+  const signal = new AbortController().signal;
+  const list = await listGitHubRequests(slug, { state: "open", cursor: "page" }, signal);
+  expect(list).toMatchObject({
+    provider: "github",
+    url: "https://github.com/me/demo/pulls",
+    counts: { open: 1, merged: 2, closed: 3, all: 6 },
+    next: "next",
+  });
+  expect(list.items).toEqual([
+    {
+      number: 7,
+      title: "Round totals",
+      url: node.url,
+      state: "open",
+      draft: true,
+      author: "ada",
+      sourceBranch: "work/round",
+      targetBranch: "main",
+      createdAt: node.createdAt,
+      updatedAt: node.updatedAt,
+      labels: [{ name: "bug", color: "#D73A4A" }, { name: "odd" }],
+      comments: 3,
+      approved: true,
+      checks: "failed",
+    },
+    expect.objectContaining({ number: 6, state: "merged", author: null, labels: [], checks: null }),
+    expect.objectContaining({ number: 5, state: "closed", comments: 0, approved: false }),
+  ]);
+  const [binary, args, body] = run.mock.calls[0]!;
+  expect(binary).toBe("gh");
+  expect(args).toEqual(expect.arrayContaining(["graphql", "--input", "-"]));
+  expect(body).toMatchObject({
+    variables: { owner: "me", name: "demo", states: ["OPEN"], after: "page" },
+  });
+  expect((body as { query: string }).query).toMatch(/^query\(/);
+  expect((body as { query: string }).query).not.toMatch(/mutation/);
+
+  run.mockReturnValueOnce({
+    data: { repository: { ...repository, pullRequests: { pageInfo: {}, nodes: [] } } },
+  });
+  expect(await listGitHubRequests(slug, { state: "all" }, signal)).toMatchObject({ next: null });
+  expect(run.mock.calls[1]![2]).toMatchObject({ variables: { states: null, after: null } });
+  run.mockReturnValueOnce({ data: { repository: null } }).mockReturnValueOnce(403);
+  await expect(listGitHubRequests(slug, { state: "open" }, signal)).rejects.toThrow(/did not list/);
+  await expect(listGitHubRequests(slug, { state: "open" }, signal)).rejects.toThrow(/403/);
+  await expect(
+    listGitHubRequests("https://example.org/x/y", { state: "open" }, signal),
+  ).rejects.toThrow(/GitHub/);
+  expect(run).toHaveBeenCalledTimes(4);
+});

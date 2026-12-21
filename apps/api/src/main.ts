@@ -40,6 +40,7 @@ import type { RunnerApiOptions } from "./runner-api";
 import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
+import { taskRequests } from "./requests";
 import { createSuggestions } from "./suggestions";
 import { createWebApp } from "./web";
 
@@ -207,6 +208,7 @@ const app = await buildApp({
   editingEnabled:
     env.AF_CONVERSATIONS_ENABLED && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
   privateRepositories: conversationRepositories(store, env, conversationToken),
+  requests: taskRequests(store, env, conversationToken),
   storeDraft: store.taskDraft.bind(store),
   citedDraft: store.citedDraft.bind(store),
   submitPublication: store.submitPublication.bind(store),

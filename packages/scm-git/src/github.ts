@@ -1,5 +1,11 @@
 import { execFile } from "node:child_process";
-import type { PullRequestInfo, ScmProvider } from "@af/core";
+import {
+  REQUEST_PAGE_SIZE,
+  type PullRequestInfo,
+  type RepositoryRequests,
+  type RepositoryRequestsQuery,
+  type ScmProvider,
+} from "@af/core";
 import { createGitScm, type GitScmOptions } from "./git";
 
 export function githubProject(slug: string): string {
@@ -80,6 +86,129 @@ function request(
 
 export const githubRead = (path: string, signal: AbortSignal) =>
   request(path, "GET", undefined, false, signal);
+
+const REQUESTS = `query($owner: String!, $name: String!, $states: [PullRequestState!], $after: String) {
+  repository(owner: $owner, name: $name) {
+    url
+    open: pullRequests(states: OPEN) { totalCount }
+    merged: pullRequests(states: MERGED) { totalCount }
+    closed: pullRequests(states: CLOSED) { totalCount }
+    all: pullRequests { totalCount }
+    pullRequests(states: $states, first: ${REQUEST_PAGE_SIZE}, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title url isDraft state createdAt updatedAt headRefName baseRefName
+        author { login }
+        labels(first: 8) { nodes { name color } }
+        totalCommentsCount reviewDecision
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}`;
+
+interface Counted {
+  totalCount: number;
+}
+interface RequestsReply {
+  data?: {
+    repository: {
+      url: string;
+      open: Counted;
+      merged: Counted;
+      closed: Counted;
+      all: Counted;
+      pullRequests: {
+        pageInfo: { hasNextPage: boolean; endCursor: string | null };
+        nodes: {
+          number: number;
+          title: string;
+          url: string;
+          isDraft: boolean;
+          state: "OPEN" | "CLOSED" | "MERGED";
+          createdAt: string;
+          updatedAt: string;
+          headRefName: string;
+          baseRefName: string;
+          author: { login: string } | null;
+          labels: { nodes: { name: string; color: string }[] } | null;
+          totalCommentsCount: number | null;
+          reviewDecision: string | null;
+          commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+        }[];
+      };
+    } | null;
+  };
+}
+
+const CHECKS = {
+  SUCCESS: "passed",
+  FAILURE: "failed",
+  ERROR: "failed",
+  PENDING: "running",
+  EXPECTED: "pending",
+} as const;
+
+/**
+ * A repository's pull requests with the count behind each state, in one query through
+ * the authenticated CLI. GraphQL travels as a POST. The document is a query and changes nothing.
+ */
+export async function listGitHubRequests(
+  slug: string,
+  { state, cursor }: RepositoryRequestsQuery,
+  signal: AbortSignal,
+): Promise<RepositoryRequests> {
+  const [owner, name] = githubProject(slug).split("/");
+  const reply = (await request(
+    "graphql",
+    "POST",
+    {
+      query: REQUESTS,
+      variables: {
+        owner,
+        name,
+        states: state === "all" ? null : [state.toUpperCase()],
+        after: cursor ?? null,
+      },
+    },
+    false,
+    signal,
+  )) as RequestsReply;
+  const repo = reply.data?.repository;
+  if (!repo) throw new Error("GitHub did not list the pull requests.");
+  const page = repo.pullRequests;
+  return {
+    provider: "github",
+    url: repo.url + "/pulls",
+    counts: {
+      open: repo.open.totalCount,
+      merged: repo.merged.totalCount,
+      closed: repo.closed.totalCount,
+      all: repo.all.totalCount,
+    },
+    items: page.nodes.map((pr) => ({
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      state: pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed",
+      draft: pr.isDraft,
+      author: pr.author?.login ?? null,
+      sourceBranch: pr.headRefName,
+      targetBranch: pr.baseRefName,
+      createdAt: pr.createdAt,
+      updatedAt: pr.updatedAt,
+      labels: (pr.labels?.nodes ?? []).map((label) => ({
+        name: label.name,
+        ...(/^[0-9a-f]{6}$/i.test(label.color) && { color: "#" + label.color }),
+      })),
+      comments: pr.totalCommentsCount ?? 0,
+      approved: pr.reviewDecision === "APPROVED",
+      checks:
+        CHECKS[pr.commits.nodes[0]?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ?? null,
+    })),
+    next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
+  };
+}
 
 export function createGitHubScm(
   options: Pick<GitScmOptions, "dataDir" | "mode" | "author">,

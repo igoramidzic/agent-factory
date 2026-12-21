@@ -11,6 +11,7 @@ import {
   ArrowLeftIcon,
   CloudIcon,
   FileDiffIcon,
+  GitPullRequestIcon,
   FileTextIcon,
   LinkIcon,
   MessageCircleIcon,
@@ -41,6 +42,7 @@ import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput, QuestionForm } from "@/components/pending-input";
+import { REQUEST_WORDS, RequestsPanel } from "@/components/requests-panel";
 import { SideChat, useSideChat } from "@/components/side-chat";
 import {
   NEW_TAB_ICON,
@@ -268,12 +270,26 @@ function TaskDetail({ id }: { id: string }) {
     task.data.sideChatAvailable &&
     !task.data.setupEnvironment
   );
+  const requestsProvider = task.data?.mine ? task.data.requestsProvider : undefined;
   const panelTabs = usePanelTabs(
     id,
-    (t) => t.tool !== "side-chat" || sideChatAvailable,
+    (t) =>
+      (t.tool !== "side-chat" || sideChatAvailable) &&
+      (t.tool !== "requests" || !!requestsProvider),
     panel !== "closed",
   );
-  const panelTools = PANEL_TOOLS.filter((t) => t.id !== "side-chat" || sideChatAvailable);
+  // The repository's tab is named the way its host names them.
+  const panelTools = PANEL_TOOLS.filter(
+    (t) => (t.id !== "side-chat" || sideChatAvailable) && (t.id !== "requests" || requestsProvider),
+  ).map((t) =>
+    t.id === "requests" && requestsProvider
+      ? {
+          ...t,
+          label: REQUEST_WORDS[requestsProvider].many,
+          hint: `Browse the repository's ${REQUEST_WORDS[requestsProvider].some}`,
+        }
+      : t,
+  );
   const [source, setSource] = useState<Source>();
   const tab = source ? undefined : panelTabs.active;
   const viewing = panel !== "closed" && tab?.tool === "changes";
@@ -380,7 +396,13 @@ function TaskDetail({ id }: { id: string }) {
             ? { id: t.id, label: chatTitle(t.id), icon: MessageCircleIcon }
             : t.tool === "changes"
               ? { id: t.id, label: "Changes", icon: FileDiffIcon }
-              : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
+              : t.tool === "requests" && requestsProvider
+                ? {
+                    id: t.id,
+                    label: REQUEST_WORDS[requestsProvider].many,
+                    icon: GitPullRequestIcon,
+                  }
+                : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
         );
   if (source) tabs.push({ id: "source", label: source.label, icon: FileTextIcon });
 
@@ -650,6 +672,12 @@ function TaskDetail({ id }: { id: string }) {
             chats={sideChatAvailable ? side.chats : undefined}
             onTool={(tool) => panelTabs.pick(tab.id, tool)}
             onChat={(chatId) => panelTabs.pick(tab.id, "side-chat", chatId)}
+          />
+        ) : tab?.tool === "requests" && requestsProvider ? (
+          <RequestsPanel
+            taskId={id}
+            provider={requestsProvider}
+            current={data.result?.kind === "pull_request" ? data.result.url : undefined}
           />
         ) : tab?.tool === "side-chat" ? (
           <SideChat

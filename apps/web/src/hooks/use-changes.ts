@@ -43,18 +43,24 @@ const tabKey = (taskId: string) => `agent-factory.panel-tabs:${taskId}`;
  * A tab in a task's panel. A side chat's tab is that chat, so each side chat has its own.
  * A tab with no tool yet is a new tab, which lists what it can become.
  */
-export type PanelTab = { id: string; tool: "changes" | "side-chat" | null };
+export type PanelTab = { id: string; tool: "changes" | "side-chat" | "requests" | null };
 /** `closed` is the last tab, kept on screen while the panel slides away. */
 type Tabs = { tabs: PanelTab[]; active: string | null; closed?: string };
 const CHANGES: PanelTab = { id: "changes", tool: "changes" };
+const REQUESTS: PanelTab = { id: "requests", tool: "requests" };
 type Tool = NonNullable<PanelTab["tool"]>;
-/** Changes has one tab. Every side chat has its own. */
+/** Changes and requests have one tab each. Every side chat has its own. */
 const tabFor = (tool: Tool, chatId?: string): PanelTab =>
-  tool === "changes" ? CHANGES : { id: chatId ?? crypto.randomUUID(), tool };
+  tool === "changes"
+    ? CHANGES
+    : tool === "requests"
+      ? REQUESTS
+      : { id: chatId ?? crypto.randomUUID(), tool };
 const isTab = (tab: unknown): tab is PanelTab => {
   const t = tab as PanelTab | null;
   return (
-    typeof t?.id === "string" && (t.tool === null || t.tool === "changes" || t.tool === "side-chat")
+    typeof t?.id === "string" &&
+    (t.tool === null || t.tool === "changes" || t.tool === "side-chat" || t.tool === "requests")
   );
 };
 
@@ -128,7 +134,7 @@ export function usePanelTabs(
     tabs,
     active,
     select: useCallback((id: string) => update((s) => ({ ...s, active: id })), [update]),
-    /** Opens the changes, or a side chat in its own tab. */
+    /** Opens the changes or the requests, or a side chat in its own tab. */
     open: useCallback((tool: Tool, chatId?: string) => show(tabFor(tool, chatId)), [show]),
     /** Opens a new tab, or shows the one already open. */
     add: useCallback(

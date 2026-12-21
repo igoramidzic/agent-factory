@@ -30,6 +30,9 @@ import {
   type SideQuestion,
   type SideTurn,
   reviewListSchema,
+  repositoryRequestsSchema,
+  type RepositoryRequests,
+  type RequestState,
   reviewKeySchema,
   reviewDetailSchema,
   reviewDiffSchema,
@@ -205,6 +208,8 @@ export interface AgentFactoryClient {
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
+  /** The pull or merge requests of the task's repository, most recently updated first. */
+  taskRequests(id: string, state?: RequestState, cursor?: string): Promise<RepositoryRequests>;
   sideChats(id: string, chatId?: string): Promise<SideChatHistory>;
   askSideChat(id: string, question: SideQuestion): Promise<SideTurn>;
   publication(id: string, body: PublicationAction): Promise<TaskChanges>;
@@ -474,6 +479,10 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     taskSource: (id, seq, index) =>
       request("GET", ROUTES.source(id), citedFileSchema, { query: { seq, index } }),
     taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
+    taskRequests: (taskId, state, cursor) =>
+      request("GET", ROUTES.requests(taskId), repositoryRequestsSchema, {
+        query: { state, cursor },
+      }),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
     sideChats: (id, chatId) =>
       request("GET", ROUTES.sideChats(id), sideChatHistorySchema, { query: { chatId } }),
