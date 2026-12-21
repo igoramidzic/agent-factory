@@ -204,7 +204,7 @@ function RenameInput({ title, onDone }: { title: string; onDone: (title?: string
       data-lpignore="true"
       defaultValue={title}
       maxLength={TASK_TITLE_LIMIT}
-      className="h-6 min-w-0 flex-1 bg-background px-1 text-[0.8125rem] ring-1 ring-ring outline-none ring-inset"
+      className="h-full min-w-0 flex-1 bg-transparent p-0 outline-none"
       onBlur={() => finish(true)}
       onKeyDown={(event) => {
         // Enter and Escape belong to the input method while it is composing.
@@ -337,10 +337,26 @@ function ChatRow({
     <li
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      className={cn(CHAT_ROW, "has-[[data-state=open]]:bg-foreground/[0.06]")}
+      className={cn(
+        CHAT_ROW,
+        "has-[[data-state=open]]:bg-foreground/[0.06]",
+        // The link that marks the open chat is away while its title is edited.
+        renaming &&
+          (open
+            ? "bg-foreground/[0.08] shadow-[inset_2px_0_0_var(--foreground)]"
+            : "bg-foreground/[0.06]"),
+      )}
     >
       {renaming ? (
-        <div className={cn("flex h-8 min-w-0 flex-1 items-center px-1", nested && "pl-6.5")}>
+        <div
+          className={cn(
+            ITEM,
+            "cursor-text text-[0.8125rem] hover:bg-transparent",
+            (loud || open) && "font-medium",
+            loud ? "text-foreground" : "text-foreground/80",
+            nested && UNDER_NAME,
+          )}
+        >
           <RenameInput
             title={title}
             onDone={(next) => {
