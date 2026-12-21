@@ -44,15 +44,29 @@ Each active workspace uses memory for its checkout and installed dependencies. A
 
 ### Set up the service
 
-1. Build an image for workspaces and push it to a registry the service can pull from. It needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`, plus the toolchains of the repositories. [The sandbox image](../deploy/sandbox/Containerfile) has them. The image's user must be able to create `/workspace`, directly or with passwordless `sudo`.
-2. Enable the sandbox launcher on the API container and declare the image as a template. In service YAML, set `sandboxLauncher: true` on the container and add an entry with `name` and `image` under `spec.template.spec.sandboxes.templates`. In Terraform, set `sandbox_launcher = true` on the container. Both need the `BETA` launch stage. With `gcloud`, use `gcloud beta run services update <SERVICE> --sandbox-launcher`.
-3. Configure the service.
+1. Build the five [toolchain images](../deploy/profiles/Containerfile) and a universal image, such as [the sandbox image](../deploy/sandbox/Containerfile), and push them to a registry the service can pull from. Every image needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`. The service uses Node in each workspace to apply and capture edits. The image's user must be able to create `/workspace`, directly or with passwordless `sudo`.
+2. Enable the sandbox launcher on the API container. In service YAML, set `sandboxLauncher: true` on the container. In Terraform, set `sandbox_launcher = true`. Both need the `BETA` launch stage. With `gcloud`, use `gcloud beta run services update <SERVICE> --sandbox-launcher`.
+3. Declare six templates under `spec.template.spec.sandboxes.templates`, each with a `name` and an `image`. The names are fixed.
+
+   | Template    | Used for                                                                           |
+   | ----------- | ---------------------------------------------------------------------------------- |
+   | `node`      | A Node.js toolchain, chosen or detected                                            |
+   | `python`    | A Python toolchain, chosen or detected                                             |
+   | `dotnet`    | A .NET toolchain, chosen or detected                                               |
+   | `rust`      | A Rust toolchain, chosen or detected                                               |
+   | `go`        | A Go toolchain, chosen or detected                                                 |
+   | `universal` | Mixed or unrecognized repositories, and repositories with a catalog `sandboxImage` |
+
+4. Configure the service.
 
    ```dotenv
    AF_SANDBOX_PROVIDER=cloud-run
-   AF_SANDBOX_CLOUD_RUN_TEMPLATE=<TEMPLATE_NAME>
    # AF_SANDBOX_CLOUD_RUN_EGRESS=true
    ```
+
+A chat's toolchain is chosen the [usual way](environments.md#how-the-environment-is-chosen), from the environment or by detection, and starts the template of that name. A missing template fails the chat's first command. To run every chat in one template instead, declare only that template and set `AF_SANDBOX_CLOUD_RUN_TEMPLATE=<TEMPLATE_NAME>`.
+
+A template holds only what its image holds. A Python script fails in `node`, `dotnet`, `rust` or `go` unless those images include Python. Add the tools chats commonly reach for, such as Python, to every image, or choose **Automatic** so mixed repositories get `universal`.
 
 `AF_CHAT_SHELL` defaults to on with this provider and needs no `AF_DEPLOYMENT_ENV`. The first command fails with a message about the sandbox launcher when the `sandbox` program is missing from the container. `AF_SANDBOX_FILES` and `AF_SANDBOX_VOLUMES` are refused. Put certificates and tools in the template's image. `AF_SANDBOX_ENV` still applies to every command.
 

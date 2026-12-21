@@ -2,6 +2,11 @@
 # digest-pinned bases from an approved registry, for the runner architecture.
 ARG NODE_BASE=docker.io/library/node:24-bookworm
 ARG DOTNET_BASE=mcr.microsoft.com/dotnet/sdk:10.0
+ARG RUST_BASE=docker.io/library/rust:1-bookworm
+ARG GO_BASE=docker.io/library/golang:1-bookworm
+FROM ${RUST_BASE} AS rust-toolchain
+RUN rustup component add rustfmt clippy
+FROM ${GO_BASE} AS go-toolchain
 FROM ${NODE_BASE} AS shared
 RUN mkdir -p /workspace && chown node:node /workspace
 WORKDIR /workspace
@@ -28,3 +33,20 @@ RUN mkdir -p /workspace /opt/nuget && chown app:app /workspace
 WORKDIR /workspace
 USER app
 RUN git --version && bash --version && node --version && dotnet --version && test -w /workspace
+
+# The toolchain is the base's. Crates and modules a chat downloads go to its own home.
+FROM shared AS rust
+COPY --from=rust-toolchain /usr/local/cargo /usr/local/cargo
+COPY --from=rust-toolchain /usr/local/rustup /usr/local/rustup
+ENV RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
+# A login shell resets PATH: repeat it there.
+RUN echo 'export PATH=/usr/local/cargo/bin:$PATH' > /etc/profile.d/rust.sh
+USER node
+RUN cargo --version && cargo fmt --version && cargo clippy --version && test -w /workspace
+
+FROM shared AS go
+COPY --from=go-toolchain /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH
+RUN echo 'export PATH=/usr/local/go/bin:$PATH' > /etc/profile.d/go.sh
+USER node
+RUN go version && test -w /workspace

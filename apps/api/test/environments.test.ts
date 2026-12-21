@@ -332,6 +332,8 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
   it.each([
     ["python", "warm", "Reused a prepared workspace"],
     ["dotnet", "cold", "Prepared a fresh workspace"],
+    ["rust", "warm", "Reused a prepared workspace"],
+    ["go", "cold", "Prepared a fresh workspace"],
     ["node", "setup", "Setup failed."],
     ["auto", "nonzero", "Preparation failed."],
   ] as const)(
@@ -371,7 +373,11 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
           ? "python3 --version"
           : profile === "dotnet"
             ? "dotnet --version"
-            : "node --version",
+            : profile === "rust"
+              ? "cargo --version"
+              : profile === "go"
+                ? "go version"
+                : "node --version",
       );
       expect(models.requests).toHaveLength(0);
       // Clear service state while the isolated worker owns the execution.

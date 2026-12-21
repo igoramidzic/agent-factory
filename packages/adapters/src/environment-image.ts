@@ -1,6 +1,19 @@
 import { spawnSync } from "node:child_process";
 import type { Env, RepositorySnapshot, WorkspaceEnvironment } from "@af/core";
 
+/**
+ * Cloud Run starts a sandbox from a template the service declares, not from an
+ * image. A deployment declares one template per toolchain under these names.
+ */
+export const CLOUD_RUN_TEMPLATES = {
+  node: "node",
+  dotnet: "dotnet",
+  python: "python",
+  rust: "rust",
+  go: "go",
+  universal: "universal",
+} as const;
+
 /** Chats without a saved profile use the same automatic selection as saved ones.
  * Only pinned root filenames inform detection. Mixed or partial trees use the
  * deployment's general toolchain. */
@@ -9,24 +22,31 @@ export async function environmentImage(
   profile: WorkspaceEnvironment["profile"] = "auto",
   open: () => Promise<RepositorySnapshot>,
 ): Promise<string> {
-  const fallback = env.AF_SANDBOX_IMAGE;
-  const images = {
-    node: env.AF_ENVIRONMENT_NODE_IMAGE,
-    dotnet: env.AF_ENVIRONMENT_DOTNET_IMAGE,
-    python: env.AF_ENVIRONMENT_PYTHON_IMAGE,
-    universal: env.AF_ENVIRONMENT_UNIVERSAL_IMAGE,
-  };
+  const cloudRun = env.AF_SANDBOX_PROVIDER === "cloud-run";
+  const fallback = cloudRun ? CLOUD_RUN_TEMPLATES.universal : env.AF_SANDBOX_IMAGE;
+  const images: Record<keyof typeof CLOUD_RUN_TEMPLATES, string | undefined> = cloudRun
+    ? CLOUD_RUN_TEMPLATES
+    : {
+        node: env.AF_ENVIRONMENT_NODE_IMAGE,
+        dotnet: env.AF_ENVIRONMENT_DOTNET_IMAGE,
+        python: env.AF_ENVIRONMENT_PYTHON_IMAGE,
+        rust: env.AF_ENVIRONMENT_RUST_IMAGE,
+        go: env.AF_ENVIRONMENT_GO_IMAGE,
+        universal: env.AF_ENVIRONMENT_UNIVERSAL_IMAGE,
+      };
   if (profile !== "auto") return images[profile] ?? fallback;
   if (!Object.values(images).some(Boolean)) return fallback;
   const { entries, truncated } = await (await open()).tree("", false);
   const roots = entries.filter((f) => /^100(644|755)$/.test(f.mode)).map((f) => f.path);
-  const matches = (["node", "dotnet", "python"] as const).filter((family) =>
+  const matches = (["node", "dotnet", "python", "rust", "go"] as const).filter((family) =>
     roots.some((path) =>
       ({
         node: /^package\.json$/,
         dotnet: /^(?:global\.json|.+\.(?:slnx?|[cf]sproj|vbproj))$/i,
         python:
           /^(?:pyproject\.toml|uv\.lock|setup\.py|requirements(?:-dev)?\.txt|poetry\.lock|Pipfile)$/,
+        rust: /^Cargo\.toml$/,
+        go: /^go\.(?:mod|work)$/,
       })[family].test(path),
     ),
   );
@@ -45,7 +65,7 @@ export function discoverLocalImages(
     }).stdout?.trim(),
 ) {
   if (env.AF_PROFILE !== "local" || env.AF_SANDBOX_PROVIDER !== "docker") return;
-  for (const profile of ["NODE", "PYTHON", "DOTNET"] as const) {
+  for (const profile of ["NODE", "PYTHON", "DOTNET", "RUST", "GO"] as const) {
     const key = `AF_ENVIRONMENT_${profile}_IMAGE` as const;
     if (env[key]) continue;
     const id = inspect(`localhost/af-environment-${profile.toLowerCase()}:v1`);

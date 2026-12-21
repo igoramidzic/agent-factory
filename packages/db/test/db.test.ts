@@ -117,6 +117,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0037_analyst_sessions",
       "0038_plugin_connections",
       "0039_plugin_actions",
+      "0040_environment_rust_go",
     ]);
   });
 
@@ -704,6 +705,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0037_analyst_sessions",
         "0038_plugin_connections",
         "0039_plugin_actions",
+        "0040_environment_rust_go",
       ]);
     } finally {
       await fresh.cleanup();

@@ -27,6 +27,8 @@ export const profileLabel: Record<WorkspaceEnvironment["profile"], string> = {
   node: "Node.js",
   dotnet: ".NET",
   python: "Python",
+  rust: "Rust",
+  go: "Go",
   universal: "Universal",
 };
 

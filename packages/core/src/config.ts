@@ -191,7 +191,11 @@ export const envSchema = z.object({
    * service deployed with the sandbox launcher.
    */
   AF_SANDBOX_PROVIDER: z.enum(["docker", "process", "cloud-run"]).default("docker"),
-  /** With `cloud-run`: the sandbox template every sandbox starts from, by name. */
+  /**
+   * With `cloud-run`: one sandbox template for every sandbox, by name. Unset:
+   * the chat's toolchain picks the template named `node`, `python`, `dotnet`,
+   * `rust`, `go` or `universal`, and the service must declare all six.
+   */
   AF_SANDBOX_CLOUD_RUN_TEMPLATE: z.string().min(1).optional(),
   /**
    * With `cloud-run`: whether sandboxes get outbound network. It is all or
@@ -348,6 +352,8 @@ export const envSchema = z.object({
   AF_ENVIRONMENT_NODE_IMAGE: z.string().min(1).optional(),
   AF_ENVIRONMENT_PYTHON_IMAGE: z.string().min(1).optional(),
   AF_ENVIRONMENT_DOTNET_IMAGE: z.string().min(1).optional(),
+  AF_ENVIRONMENT_RUST_IMAGE: z.string().min(1).optional(),
+  AF_ENVIRONMENT_GO_IMAGE: z.string().min(1).optional(),
   AF_ENVIRONMENT_UNIVERSAL_IMAGE: z.string().min(1).optional(),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
   AF_SANDBOX_MEMORY: z.string().default("3g"),

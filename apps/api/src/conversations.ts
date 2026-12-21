@@ -225,6 +225,8 @@ export async function startConversations(
               node: "",
               python: " && python3 --version",
               dotnet: " && dotnet --version",
+              rust: " && cargo --version",
+              go: " && go version",
               universal: "",
             }[task.environment.profile];
             await record({ kind: "revision", revision, pin: true, slug: repo.slug });

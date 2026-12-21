@@ -45,7 +45,7 @@ const setupAdvice = [
   "Recommend Automatic for separate repositories with different stacks, Universal for mixed toolchains in one project, or the best single matching profile. Never invent a profile.",
   "Keep the visible reply short: two or three plain sentences naming each stack and why the profile fits, then any blocking question. No headings, lists, tables, citations or command walkthroughs. Put commands in the setup notes line only.",
   "Immediately before the final profile line, write one plain text line beginning with 'Setup notes: ' and up to 1200 characters of reusable guidance, including relevant build and test commands. No credentials or requests for credentials.",
-  "Finish each reply with exactly one plain text line in this format, replacing the example value with Automatic, Node.js, Python, .NET or Universal. No Markdown formatting on this line. Example: Recommended profile: Automatic",
+  "Finish each reply with exactly one plain text line in this format, replacing the example value with Automatic, Node.js, Python, .NET, Rust, Go or Universal. No Markdown formatting on this line. Example: Recommended profile: Automatic",
 ].join(" ");
 const generalChat =
   "Answer the user's question directly. Use the conversation and supplied attachments. No repository is selected. Do not assume a codebase, claim to inspect files or perform actions. If essential context is missing, ask for it. Never reveal credentials.";

@@ -77,6 +77,8 @@ struct WorkspaceEnvironment: Codable, Equatable, Identifiable, Sendable {
     case "node": "Node.js"
     case "dotnet": ".NET"
     case "python": "Python"
+    case "rust": "Rust"
+    case "go": "Go"
     case "universal": "Universal"
     default: profile
     }

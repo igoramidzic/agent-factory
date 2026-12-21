@@ -106,6 +106,25 @@ describe("create", () => {
     expect(Date.now() - saved.createdAt).toBeLessThan(60_000);
   });
 
+  it("starts the template declared for the image a chat asks for", async () => {
+    const { spawn, calls } = harness();
+    const provider = createCloudRunSandboxProvider({
+      template: "universal",
+      templates: { "registry.example/python:3.13": "python" },
+      root,
+      spawn,
+    });
+    expect(provider.ignoresImages).toBe(false);
+    await provider.create({ image: "registry.example/python:3.13" });
+    await provider.create({ image: "registry.example/unlisted:1" });
+    await provider.create({});
+    const started = calls.filter((call) => call.args[0] === "run").map((call) => call.args[3]);
+    expect(started).toEqual(["--template=python", "--template=universal", "--template=universal"]);
+    expect(() =>
+      createCloudRunSandboxProvider({ template: "t", templates: { img: "--x" }, root, spawn }),
+    ).toThrow(/Invalid sandbox template name "--x"/);
+  });
+
   it("allows outbound network only when configured", async () => {
     const { spawn, calls } = harness();
     await createCloudRunSandboxProvider({ template: "t", egress: true, root, spawn }).create({});

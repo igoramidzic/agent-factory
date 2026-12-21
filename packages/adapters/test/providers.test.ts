@@ -54,11 +54,12 @@ describe("service configuration", () => {
     });
   });
 
-  it("builds the Cloud Run provider only from a named template, without host files", () => {
+  it("builds the Cloud Run provider with a template per toolchain, or the one named", () => {
     const cloudRun = { AF_SANDBOX_PROVIDER: "cloud-run" };
-    expect(() => createSandboxProvider(loadEnv(cloudRun), {})).toThrow(
-      /AF_SANDBOX_CLOUD_RUN_TEMPLATE/,
-    );
+    expect(createSandboxProvider(loadEnv(cloudRun), {})).toMatchObject({
+      id: "cloud-run",
+      ignoresImages: false,
+    });
     const named = { ...cloudRun, AF_SANDBOX_CLOUD_RUN_TEMPLATE: "workspace" };
     expect(createSandboxProvider(loadEnv(named), {})).toMatchObject({
       id: "cloud-run",

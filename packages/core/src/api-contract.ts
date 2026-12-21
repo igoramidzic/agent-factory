@@ -224,7 +224,7 @@ export const workspaceEnvironmentSchema = environmentRefSchema.extend({
   dependencyAccess: z.enum(["offline", "approved", "public"]).optional(),
   instructions: z.string().trim().min(1).max(2000).optional(),
   name: saveChatProjectSchema.shape.name,
-  profile: z.enum(["auto", "node", "dotnet", "python", "universal"]),
+  profile: z.enum(["auto", "node", "dotnet", "python", "rust", "go", "universal"]),
   repositories: setChatRepositoriesSchema.shape.repositories.refine(
     (repos) =>
       new Set(repos.map(({ tla, repo }) => JSON.stringify([tla, repo]))).size === repos.length,

@@ -54,7 +54,7 @@ The service removes idle checkouts after `AF_CHAT_WORKSPACE_IDLE_MINUTES` (defau
 
 ## Local setup
 
-Use Node 24, the pinned pnpm version and a running Podman machine. From a configured checkout, build all three approved profiles once, or append individual names such as `node python`.
+Use Node 24, the pinned pnpm version and a running Podman machine. From a configured checkout, build all five approved profiles once, or append individual names such as `node python`.
 
 ```sh
 pnpm install --frozen-lockfile

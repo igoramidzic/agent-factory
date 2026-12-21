@@ -10,7 +10,9 @@ For Docker and Podman, the service chooses the image before running repository c
 2. A specific environment profile uses the matching operator image, or `AF_SANDBOX_IMAGE` when that profile has no configured image.
 3. **Automatic** considers regular filenames in the pinned root. A single recognized family selects its configured image. Mixed, unknown or truncated trees use the universal image. Missing automatic choices fall back to the universal image, then `AF_SANDBOX_IMAGE`.
 
-The [selector](../packages/adapters/src/environment-image.ts) recognizes Node.js (`package.json`), Python (for example `pyproject.toml` and `requirements.txt`) and .NET (for example `global.json`, project files and solutions). Operators can configure `AF_ENVIRONMENT_NODE_IMAGE`, `AF_ENVIRONMENT_PYTHON_IMAGE`, `AF_ENVIRONMENT_DOTNET_IMAGE` and `AF_ENVIRONMENT_UNIVERSAL_IMAGE`. Local profile builds are [discovered at startup](saved-environments.md#local-setup).
+The [selector](../packages/adapters/src/environment-image.ts) recognizes Node.js (`package.json`), Python (for example `pyproject.toml` and `requirements.txt`) .NET (for example `global.json`, project files and solutions), Rust (`Cargo.toml`) and Go (`go.mod` or `go.work`). Operators can configure `AF_ENVIRONMENT_NODE_IMAGE`, `AF_ENVIRONMENT_PYTHON_IMAGE`, `AF_ENVIRONMENT_DOTNET_IMAGE`, `AF_ENVIRONMENT_RUST_IMAGE`, `AF_ENVIRONMENT_GO_IMAGE` and `AF_ENVIRONMENT_UNIVERSAL_IMAGE`. Local profile builds are [discovered at startup](saved-environments.md#local-setup).
+
+With [Cloud Run sandboxes](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes) the same choice selects a sandbox template named `node`, `python`, `dotnet`, `rust`, `go` or `universal`. The image settings above have no effect. A repository with a catalog `sandboxImage` runs in `universal`.
 
 The [development process shell](cloud-run.md#temporary-dev-shell-commands) uses tools installed in the service. Image settings have no effect there.
 

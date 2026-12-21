@@ -16,6 +16,7 @@ import {
   type ScmRegistry,
 } from "@af/core";
 import { createCloudRunSandboxProvider } from "@af/sandbox-cloud-run";
+import { CLOUD_RUN_TEMPLATES } from "./environment-image";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createProcessSandboxProvider } from "@af/sandbox-process";
 import { createGitScm, createGitHubScm } from "@af/scm-git";
@@ -180,13 +181,13 @@ export function createSandboxProvider(
           "AF_SANDBOX_FILES and AF_SANDBOX_VOLUMES are not used with AF_SANDBOX_PROVIDER=cloud-run. Put what a sandbox needs in the sandbox template's image.",
         );
       }
-      if (!env.AF_SANDBOX_CLOUD_RUN_TEMPLATE) {
-        throw new Error(
-          "AF_SANDBOX_PROVIDER=cloud-run needs AF_SANDBOX_CLOUD_RUN_TEMPLATE: the name of a sandbox template in the service's configuration. See docs/cloud-run.md.",
-        );
-      }
+      // One template for everything when the operator names it. Otherwise the
+      // toolchain chosen for a chat names its template, and any other image
+      // (a repository's own, say) gets the universal one.
+      const single = env.AF_SANDBOX_CLOUD_RUN_TEMPLATE;
       return createCloudRunSandboxProvider({
-        template: env.AF_SANDBOX_CLOUD_RUN_TEMPLATE,
+        template: single ?? CLOUD_RUN_TEMPLATES.universal,
+        templates: single ? {} : CLOUD_RUN_TEMPLATES,
         egress: env.AF_SANDBOX_CLOUD_RUN_EGRESS,
         root: join(resolveDataDir(env), "cloud-run-sandboxes"),
         env: sandboxEnv,

@@ -36,6 +36,11 @@ export const CLOUD_RUN_SANDBOX_BIN = "/usr/local/gcp/bin/sandbox";
 export type CloudRunSandboxOptions = {
   /** The sandbox template, by the name it has in the service's configuration. */
   template: string;
+  /**
+   * Templates by the image a sandbox is asked for, for deployments that declare
+   * one template per toolchain. An image that is not listed gets `template`.
+   */
+  templates?: Readonly<Record<string, string>>;
   /** Start sandboxes with outbound network. Off: no network at all. */
   egress?: boolean;
   /** Where this provider records the sandboxes it made: a directory on this instance. */
@@ -127,8 +132,10 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
   const workdir = posix.resolve("/", options.workdir ?? "/workspace");
   const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
   const sandboxEnv = options.env ?? {};
-  if (!TEMPLATE_NAME.test(options.template)) {
-    throw new CloudRunSandboxError(`Invalid sandbox template name "${options.template}".`);
+  const templates = new Map(Object.entries(options.templates ?? {}));
+  for (const name of [options.template, ...templates.values()]) {
+    if (!TEMPLATE_NAME.test(name))
+      throw new CloudRunSandboxError(`Invalid sandbox template name "${name}".`);
   }
   for (const key of Object.keys(sandboxEnv)) {
     if (!ENV_NAME.test(key))
@@ -280,11 +287,13 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
 
   return {
     id: "cloud-run",
-    // The image is the template's, fixed when the service was deployed.
-    ignoresImages: true,
+    // Images are fixed when the service is deployed. Without a template per
+    // image, every sandbox runs the one template's.
+    ignoresImages: templates.size === 0,
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const id = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+      const template = templates.get(spec.image ?? "") ?? options.template;
       const meta: Meta = { createdAt: Date.now(), labels: { ...spec.labels } };
       // Recorded first: the CLI cannot list sandboxes, so one that was started
       // and then forgotten could never be found again.
@@ -297,7 +306,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         "run",
         "--detach",
         "--stdin=false",
-        `--template=${options.template}`,
+        `--template=${template}`,
         "--write",
         "--workdir=/",
         ...(options.egress ? ["--allow-egress"] : []),
@@ -317,7 +326,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         },
       );
       if (started.exitCode !== 0) {
-        return fail(`sandbox run failed for template ${options.template}: ${describe(started)}`);
+        return fail(`sandbox run failed for template ${template}: ${describe(started)}`);
       }
       const prepared = await inside(id, ["/bin/sh", "-c", PREPARE, "af-prepare", workdir], {
         signal: spec.signal,

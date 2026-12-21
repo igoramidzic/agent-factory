@@ -9,6 +9,8 @@ const env = loadEnv({
   AF_ENVIRONMENT_NODE_IMAGE: "node",
   AF_ENVIRONMENT_PYTHON_IMAGE: "python",
   AF_ENVIRONMENT_DOTNET_IMAGE: "sdk",
+  AF_ENVIRONMENT_RUST_IMAGE: "cargo",
+  AF_ENVIRONMENT_GO_IMAGE: "golang",
 });
 const open = (paths: string[], truncated = false) =>
   vi.fn(async () => ({
@@ -23,6 +25,8 @@ it.each([
   ["node", ["package.json"]],
   ["python", ["uv.lock"]],
   ["sdk", ["demo.csproj"]],
+  ["cargo", ["Cargo.toml"]],
+  ["golang", ["go.mod", "go.sum"]],
   ["all", ["uv.lock", "package.json"]],
   ["all", ["README.md"]],
 ] as const)("selects %s from pinned root names", async (expected, files) => {
@@ -35,6 +39,20 @@ it("handles partial trees and explicit profiles", async () => {
   expect(await environmentImage(loadEnv({}), "auto", read)).toBe(loadEnv({}).AF_SANDBOX_IMAGE);
   expect(read).toHaveBeenCalledOnce();
 });
+it("names a Cloud Run template per toolchain, whatever images are configured", async () => {
+  const cloudRun = loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_ENVIRONMENT_NODE_IMAGE: "img" });
+  expect(await environmentImage(cloudRun, "auto", open(["package.json"]))).toBe("node");
+  expect(await environmentImage(cloudRun, "auto", open(["uv.lock"]))).toBe("python");
+  expect(await environmentImage(cloudRun, "auto", open(["a.csproj", "uv.lock"]))).toBe("universal");
+  expect(await environmentImage(cloudRun, "auto", open(["Cargo.toml", "Cargo.lock"]))).toBe("rust");
+  expect(await environmentImage(cloudRun, "auto", open(["go.work"]))).toBe("go");
+  expect(await environmentImage(cloudRun, "auto", open(["go.mod", "package.json"]))).toBe(
+    "universal",
+  );
+  expect(await environmentImage(cloudRun, "go", open([]))).toBe("go");
+  expect(await environmentImage(cloudRun, "dotnet", open([]))).toBe("dotnet");
+  expect(await environmentImage(cloudRun, "universal", open([]))).toBe("universal");
+});
 it("discovers local installed images only, leaving explicit choices intact", () => {
   const inspect = vi.fn((tag: string) => (tag.includes("python") ? "b".repeat(64) : "unknown"));
   const local = loadEnv({ AF_PROFILE: "local", AF_ENVIRONMENT_NODE_IMAGE: "custom" });
@@ -43,5 +61,5 @@ it("discovers local installed images only, leaving explicit choices intact", () 
   expect(local.AF_ENVIRONMENT_PYTHON_IMAGE).toBe("b".repeat(64));
   expect(local.AF_ENVIRONMENT_DOTNET_IMAGE).toBeUndefined();
   discoverLocalImages(loadEnv({}), inspect);
-  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(inspect).toHaveBeenCalledTimes(4);
 });

@@ -110,7 +110,7 @@ Check `catalog.workspaceEnvironments === true` before showing [saved environment
 | `saveEnvironment({ name, profile, repositories, instructions?, id?, version? })` | POST `/environments`                 | The saved environment and its new version. Omit both ID and version to create. Include both to replace. |
 | `deleteEnvironment(id, version)`                                                 | DELETE `/environments/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. Existing chats keep their settings.       |
 
-Names are trimmed, unique per requester ignoring case, and limited to 80 characters. Valid profiles are `auto`, `node`, `dotnet`, `python` and `universal`. The service validates access to each repository on save and again at launch. Use catalog names and TLA keys. The contract rejects custom images, clone URLs in place of unknown catalog entries, credentials and setup scripts.
+Names are trimmed, unique per requester ignoring case, and limited to 80 characters. Valid profiles are `auto`, `node`, `dotnet`, `python`, `rust`, `go` and `universal`. The service validates access to each repository on save and again at launch. Use catalog names and TLA keys. The contract rejects custom images, clone URLs in place of unknown catalog entries, credentials and setup scripts.
 
 Omit `dependencyAccess`. The legacy field can appear on older templates. It no longer controls downloads or command access. Network policy applies to the whole workspace. See [repository setup](environments.md).
 
