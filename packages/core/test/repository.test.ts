@@ -1,3 +1,4 @@
+import type { ExecutionReceipt } from "../src/ports/execution";
 import { conversationLimits } from "../src/api-contract";
 import { AnalystAccessError } from "../src/ports/analyst";
 import { splitSources } from "../src/agent/citations";
@@ -724,6 +725,50 @@ it.each([
     expect(answer.timing.modelMs).toHaveLength(timings + 2);
   },
 );
+
+it("requires a successful lookup before repeating a missing executable in the same turn", async () => {
+  const { input } = fixture();
+  const operation = { command: "x", cwd: ".", timeoutSeconds: 30 };
+  const run = { tool: "run_command", input: operation };
+  const probe = { tool: "run_command", input: { ...operation, command: "command -v x" } };
+  const model = new ScriptedModel(() => [[run], [run], [probe], [run], [probe], [run]]);
+  const receipts: ExecutionReceipt[] = [];
+  const resume = () =>
+    runConversation({
+      ...input,
+      model: model.languageModel("chat"),
+      execution: { turn: 1, enabled: true, receipts },
+    });
+  const first = await resume();
+  expect(first.pending?.operation).toEqual(operation);
+  const result = {
+    exitCode: 127,
+    durationMs: 100,
+    timing: {},
+    stdout: "",
+    stderr: "bash: line 1: x: command not found\n",
+    warm: true,
+    truncated: false,
+  };
+  receipts.push({
+    ...first.pending!,
+    turn: 1,
+    completedAt: Date.now(),
+    result: { ...result, failure: "start" },
+  });
+  for (const exitCode of [1, 0]) {
+    const lookup = await resume();
+    expect(lookup.pending?.operation).toEqual(probe.input);
+    expect(JSON.stringify(model.requests.at(-1)?.messages)).toContain("already failed");
+    receipts.push({
+      ...lookup.pending!,
+      turn: 1,
+      completedAt: Date.now(),
+      result: { ...result, exitCode, stderr: "", stdout: exitCode ? "" : "/usr/bin/x" },
+    });
+  }
+  expect((await resume()).pending?.operation).toEqual(operation);
+});
 
 it("explains a confirmed memory kill without offering to repeat an uncertain command", async () => {
   const { input } = fixture();

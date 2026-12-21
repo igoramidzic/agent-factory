@@ -449,7 +449,7 @@ export async function answer(input: ConversationOptions) {
             schema: commandSchema,
             description: baseline
               ? "Repeat a failed draft check from this turn with identical arguments against the clean pinned base for comparison. Use only when that check also applies to the base."
-              : "Run one shell command in this conversation's checkout of the pinned commit with the draft applied. The checkout stays between commands and can reach the network. Supply cwd relative to the repository (use . for root), timeoutSeconds 1–600. Use one call at a time. Preserve exit status: run tests directly without piping or echoing the status. Output is bounded automatically.",
+              : "Run one shell command in this conversation's checkout of the pinned commit with the draft applied. The checkout stays between commands and can reach the network. Supply cwd relative to the repository (use . for root), timeoutSeconds 1–600. Use one call at a time. Never send placeholder commands. Preserve exit status: run tests directly without piping or echoing the status. Output is bounded automatically.",
           },
           async (toolCallId, args) => {
             const operation = commandSchema.parse(args);
@@ -488,6 +488,30 @@ export async function answer(input: ConversationOptions) {
                 "Duplicate or invalid execution request. Use the available evidence.",
                 true,
               );
+            // Only infer a missing executable for a bare name. A script can
+            // itself exit 127 when one of its dependencies is missing.
+            const { command, cwd } = operation;
+            if (!baseline && /^[a-zA-Z0-9_][\w.-]*$/.test(command)) {
+              const probe = "command -v " + command;
+              const previous = calls.findLast(
+                (c) =>
+                  !c.baseline &&
+                  !c.edit &&
+                  c.operation.cwd === cwd &&
+                  (c.operation.command === command ||
+                    (c.operation.command === probe && c.result.exitCode === 0)),
+              );
+              if (
+                previous?.result.exitCode === 127 &&
+                previous.result.stderr.includes(": " + command + ": command not found")
+              )
+                return result(
+                  "This command already failed because the executable was missing. Correct the command or verify availability with " +
+                    probe +
+                    " before retrying.",
+                  true,
+                );
+            }
             pending = { operation, toolCallId, revision, ...scope, ...(baseline && { baseline }) };
             return result("Pending");
           },
