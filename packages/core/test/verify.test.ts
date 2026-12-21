@@ -1,6 +1,54 @@
 import { describe, expect, it } from "vitest";
-import type { ExecResult, Sandbox } from "../src";
-import { runChecks } from "../src/pipeline/verify";
+import type { ExecResult, Repo, Sandbox } from "../src";
+import { planVerification, REPO_CONFIG_FILE, runChecks } from "../src/pipeline/verify";
+import { LocalSandboxProvider } from "../src/testing";
+
+/** A checkout with a pnpm project whose own scripts lint and test. */
+async function withProject(run: (box: Sandbox) => Promise<void>) {
+  const box = await new LocalSandboxProvider().create();
+  try {
+    await box.writeFile(
+      "package.json",
+      JSON.stringify({ scripts: { lint: "eslint .", test: "vitest run" } }),
+    );
+    await box.writeFile("pnpm-lock.yaml", "lockfileVersion: '9.0'");
+    await run(box);
+  } finally {
+    await box.destroy();
+  }
+}
+
+describe("planVerification", () => {
+  it("lets catalog commands override the repository's own file", async () => {
+    await withProject(async (box) => {
+      await box.writeFile(REPO_CONFIG_FILE, "verify:\n  - 'true'\n");
+      const plan = await planVerification(box, { verify: ["make ci"] } as Repo);
+      expect(plan.source).toBe("catalog");
+      expect(plan.verify).toEqual(["make ci"]);
+      expect(plan.setup.at(-1)).toContain("pnpm install --frozen-lockfile");
+    });
+  });
+
+  it("uses the repository file when the catalog sets nothing", async () => {
+    await withProject(async (box) => {
+      await box.writeFile(REPO_CONFIG_FILE, "verify:\n  - pnpm run ci\n");
+      const plan = await planVerification(box, {} as Repo);
+      expect(plan).toMatchObject({ source: "repo-file", verify: ["pnpm run ci"] });
+      expect(plan.setup.at(-1)).toContain("pnpm install --frozen-lockfile");
+    });
+  });
+
+  it("detects the project's checks when the repository file is invalid", async () => {
+    await withProject(async (box) => {
+      await box.writeFile(REPO_CONFIG_FILE, "verify: 'true'\n");
+      const plan = await planVerification(box, {} as Repo);
+      expect(plan).toMatchObject({
+        source: "detected",
+        verify: ["pnpm run lint", "pnpm run test"],
+      });
+    });
+  });
+});
 
 /** A sandbox whose commands take a while and fail when `fails` says so. */
 function fakeSandbox(fails: (command: string, running: number) => boolean) {
