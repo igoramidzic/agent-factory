@@ -135,51 +135,39 @@ Hydrogen, first [identify the source](#identify-the-source) and [update the loca
 4. Report how the service reaches the network: direct VPC egress or a connector, the egress setting and which internal ranges are reachable. Report whether an outbound proxy is configured on the API.
 5. Report which registry holds the service's image and how it is built and promoted there. The same image serves as the workspace.
 
-### Prepare the first plan
+### Prepare the sandbox plan
 
-Do this when the trimmed module copy, `1-module-copy.patch` and `2-dev-sandbox.patch` exist. It prepares local branches and commits only. Push nothing, open no merge request and start no pipeline.
+Do this after the operator has the plans of `<PLAN_BASE_BRANCH>` and `<PLAN_MODULE_BRANCH>`, found no difference between them, and deployed the new application release to dev. The operator gives you `<WORKSPACE_IMAGE>`. Stop and ask for it if it is missing. Push nothing, open no merge request and start no pipeline.
 
 **Pipeline risk.** In `<RESOURCES_FOLDER>` a push to any branch except the default one applies to dev, and opening a merge request against the default branch applies to the next environment. The pipeline applies whenever its apply variable (`<APPLY_VARIABLE>`) has any value, `false` included. Only an empty value gives a plan alone.
 
-1. Read the shared pipeline templates again. Report every place that sets `<APPLY_VARIABLE>`, including `rules:variables` and `workflow:rules:variables`. Confirm that an empty value in this repository's `.gitlab-ci.yml` is not overridden for a pipeline started from the web page with the dev environment selected. If you cannot confirm it, say so.
-2. In a disposable worktree of `<RESOURCES_FOLDER>`, create two local branches from the revision last applied to dev. Use names that show they are temporary. Leave the uncommitted edits in the main checkout alone.
+1. Replace `<WORKSPACE_IMAGE>` in `2-dev-sandbox.patch` with the image reference. Change nothing else in it.
+2. In a disposable worktree, create the local branch `<PLAN_SANDBOX_BRANCH>` from `<PLAN_MODULE_BRANCH>` and commit the patch there. Keep `<APPLY_VARIABLE>` empty. Do not write `[skip ci]` in the commit message.
+3. Confirm that no placeholder is left in the Terraform files and run `git diff --check`.
 
-   | Branch                 | Contains                                                                |
-   | ---------------------- | ----------------------------------------------------------------------- |
-   | `<PLAN_BASE_BRANCH>`   | The applied revision, with `<APPLY_VARIABLE>` empty in `.gitlab-ci.yml` |
-   | `<PLAN_MODULE_BRANCH>` | The same, plus `1-module-copy.patch`                                    |
-
-3. In `1-module-copy.patch`, remove the trailing space that `git diff --check` flagged. The pipeline checks Terraform formatting.
-4. Do not write `[skip ci]` in a commit message. It would also stop the pipeline the operator starts.
-5. Compare the module's newest tag with the pinned one. Report whether it offers any of the added inputs and what else changed.
-
-Then prepare the workspace image. It is the service's own image, so no second build is needed.
-
-6. [Update the local snapshot](#update-the-local-snapshot). Confirm the merged company `Dockerfile` creates `/workspace` for the image's user and has `unset NODE_ENV` in `/etc/profile.d/af-toolchains.sh`. Report any conflict with company edits.
-7. Report where the operator finds the full image reference of a dev release, and whether the registry deletes old images. Prefer a digest or a tag that never moves.
-
-Report the branch names and commits, the diff of each branch against the applied revision, the answers above and anything you could not check.
+Report the commit and the full diff against `<PLAN_MODULE_BRANCH>`.
 
 ### Plan, then apply
 
 For the operator. Never open a merge request from the temporary branches or merge them.
 
-1. Push each temporary branch without starting a pipeline.
+1. In the resources repository's CI/CD settings on GitLab, check the project variables and the inherited group variables. `<APPLY_VARIABLE>` must not be there. Either one overrides the empty value in `.gitlab-ci.yml`. If it is there, stop.
+2. Push the temporary branches without starting a pipeline.
 
    ```sh
    git push -o ci.skip origin <PLAN_BASE_BRANCH> <PLAN_MODULE_BRANCH>
    ```
 
-2. On GitLab's **Run pipeline** page, select `<PLAN_BASE_BRANCH>`, choose the dev environment and leave `<APPLY_VARIABLE>` empty. Run this branch first. It holds what dev already has, so it also tests that nothing is applied. If the log shows an apply, stop.
-3. Do the same with `<PLAN_MODULE_BRANCH>`. Its plan must match the first one. Ideally both show no changes. A difference that appears in both was there before, such as a revision name set by an application deployment. Anything that appears only in the second comes from the module copy. Stop and report it.
-4. Deploy an application release to dev that contains `packages/sandbox-cloud-run` and the `Dockerfile` change from step 6 above. Confirm that dev runs it. An older release does not accept `AF_SANDBOX_PROVIDER=cloud-run` and fails to start.
-5. Replace `<WORKSPACE_IMAGE>` in `2-dev-sandbox.patch` with that release's image reference. Add the patch to a third temporary branch and get its plan the same way. Beyond what the first plan showed, it must show one update in place to the dev service, and nothing added, destroyed or replaced. Expect only these changes.
+3. On GitLab's **Run pipeline** page, select `<PLAN_BASE_BRANCH>`, set the environment variable to dev explicitly and enter nothing for `<APPLY_VARIABLE>`. Run this branch first and wait for it to finish. It holds what dev already has, so it also tests that nothing is applied. The apply job's log must say that it skipped the apply. If not, stop.
+4. Do the same with `<PLAN_MODULE_BRANCH>`. Its plan must match the first one. Ideally both show no changes. A difference that appears in both was there before, such as a revision name set by an application deployment. Anything that appears only in the second comes from the module copy. Stop and report it.
+5. Deploy an application release to dev that contains `packages/sandbox-cloud-run` and a `Dockerfile` that creates `/workspace`. Confirm that dev runs it. An older release does not accept `AF_SANDBOX_PROVIDER=cloud-run` and fails to start.
+6. Read the image reference from the running Cloud Run revision, with its digest. Do not take it from the build log: the build can push to a different registry than the one Cloud Run pulls from. Have Hydrogen [prepare the sandbox plan](#prepare-the-sandbox-plan) with it, push that branch with `-o ci.skip` and get its plan the same way. Beyond what the first plan showed, it must show one update in place to the dev service, and nothing added, destroyed or replaced. Expect only these changes.
    - The launch stage, sandbox launcher, sandbox template and CPU allocation.
    - `AF_SANDBOX_PROVIDER` from `process` to `cloud-run`, `AF_SANDBOX_CLOUD_RUN_TEMPLATE` added and `AF_CHAT_SHELL` removed.
-6. Commit both patches to the working branch, without the change to `<APPLY_VARIABLE>`, and push. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
-7. Get one more plan. If it wants to undo the launch stage or execution environment, report it before the next apply.
-8. Deploy the application once more and confirm the service still has its launcher and template. A deployment that replaces the whole service definition would remove them.
-9. Delete the temporary branches.
+7. Commit both patches to the working branch, without the change to `<APPLY_VARIABLE>`, and push. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
+8. Get one more plan. If it wants to undo the launch stage or execution environment, report it before the next apply.
+9. Deploy the application once more and confirm the service still has its launcher and template. A deployment that replaces the whole service definition would remove them.
+10. Delete the temporary branches.
 
 A push of another branch by anyone also applies that branch to dev and can undo this change. Agree on who pushes while testing. The other environments get their own plans before any merge request, compared in the same way.
 
