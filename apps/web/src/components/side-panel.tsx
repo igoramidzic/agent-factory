@@ -103,6 +103,16 @@ export function SidePanel({
             return (
               <div
                 key={id}
+                // A middle click closes a tab, as it does in browsers and editors.
+                onMouseDown={(event) => {
+                  // Keeps the middle button from starting autoscroll.
+                  if (event.button === 1) event.preventDefault();
+                }}
+                onAuxClick={(event) => {
+                  if (event.button !== 1) return;
+                  event.preventDefault();
+                  onCloseTab(id);
+                }}
                 className={cn(
                   "group flex h-8 w-44 shrink-0 items-center pr-1",
                   selected ? "bg-muted" : "text-muted-foreground hover:bg-muted/60",
