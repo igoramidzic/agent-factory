@@ -1,5 +1,6 @@
 import { useTheme } from "next-themes";
 import { useMatch } from "react-router";
+import { EnvironmentSettings } from "@/components/environment-settings";
 import { Page } from "@/components/layout/page";
 import { Plugins } from "@/components/plugins";
 import { ThemeSwatch } from "@/components/themes";
@@ -48,12 +49,13 @@ function General() {
 /** One settings page. Its siblings are listed in the sidebar. */
 export function SettingsPage() {
   const plugins = useMatch("/settings/plugins");
+  const environments = useMatch("/settings/environments");
   return (
     <Page className="max-w-3xl grid-cols-1 gap-5 text-sm md:py-14">
       <h1 className="border-b pb-3 text-xl font-semibold tracking-tight">
-        {plugins ? "Plugins" : "General"}
+        {plugins ? "Plugins" : environments ? "Environments" : "General"}
       </h1>
-      {plugins ? <Plugins /> : <General />}
+      {plugins ? <Plugins /> : environments ? <EnvironmentSettings /> : <General />}
     </Page>
   );
 }

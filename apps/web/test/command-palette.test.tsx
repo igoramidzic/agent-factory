@@ -154,10 +154,21 @@ it.each([
   ["containers", "Go to boxes", "/containers"],
   ["jira", "Go to Jira", "/jira"],
   ["settings", "Manage plugins", "/settings/plugins"],
+  ["environments", "Manage environments", "/settings/environments"],
+  ["general", "General settings", "/settings"],
 ])("finds %s from the palette", async (term, label, path) => {
   const { user } = setup("/c/123", null, true);
   await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
   await user.keyboard(term);
   await user.click(await screen.findByRole("option", { name: label }));
   await screen.findByText(path);
+});
+
+it("opens general settings first when searching for settings", async () => {
+  const { user } = setup("/c/123", null, true);
+  await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
+  await user.keyboard("settings");
+  await screen.findByRole("option", { name: "General settings" });
+  await user.keyboard("{Enter}");
+  await screen.findByText("/settings");
 });

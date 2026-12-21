@@ -192,6 +192,8 @@ export function EnvironmentManager(
   } & (
     | { manager: Manager; repositories: SelectedRepo[]; choose: Choose }
     | { edit: WorkspaceEnvironment; list: Manager["list"]; onClose: () => void }
+    // Only the new environment's setup, away from the composer, as in settings.
+    | { create: true; list: Manager["list"]; onClose: () => void }
   ),
 ) {
   const { catalog, trigger } = props;
@@ -209,7 +211,7 @@ export function EnvironmentManager(
   const [change, setChange] = useState<Change | undefined>(
     "edit" in props
       ? { action: "edit", item: props.edit }
-      : manager?.create
+      : manager?.create || "create" in props
         ? { action: "create" }
         : undefined,
   );
@@ -287,7 +289,7 @@ export function EnvironmentManager(
     }
   }
   const back = () => {
-    if ("edit" in props || manager?.create) return close();
+    if ("edit" in props || "create" in props || manager?.create) return close();
     setManual(undefined);
     start.reset();
     mutation.reset();
@@ -352,7 +354,7 @@ export function EnvironmentManager(
                 their changes will stay available.
               </>
             ) : "edit" in props ? (
-              "Changes apply to future chats. This chat keeps its original environment."
+              "Changes apply to future chats. Existing chats keep their original environment."
             ) : change ? (
               "Each chat gets its own workspace. Commands can reuse installed packages until that workspace expires."
             ) : (
@@ -473,7 +475,13 @@ export function EnvironmentManager(
           </DialogFooter>
         ) : (
           <EnvironmentEditor
-            saveLabel={"edit" in props ? "Save changes" : "Save and use"}
+            saveLabel={
+              "edit" in props
+                ? "Save changes"
+                : "create" in props
+                  ? "Save environment"
+                  : "Save and use"
+            }
             catalog={catalog}
             disabled={mutation.isPending}
             initial={{

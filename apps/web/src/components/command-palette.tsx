@@ -5,6 +5,7 @@ import {
   ArrowUpIcon,
   ChevronRightIcon,
   BoxIcon,
+  CloudIcon,
   Columns3Icon,
   CornerDownLeftIcon,
   PackageOpenIcon,
@@ -13,6 +14,7 @@ import {
   PlugIcon,
   PuzzleIcon,
   SearchIcon,
+  SettingsIcon,
   XIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -119,6 +121,18 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
       run: () => go("/containers"),
     },
     ...(jiraDemo ? [{ label: "Go to Jira", icon: Columns3Icon, run: () => go("/jira") }] : []),
+    {
+      label: "General settings",
+      keywords: ["preferences", "account"],
+      icon: SettingsIcon,
+      run: () => go("/settings"),
+    },
+    {
+      label: "Manage environments",
+      keywords: ["settings", "repositories", "toolchains", "setups"],
+      icon: CloudIcon,
+      run: () => go("/settings/environments"),
+    },
     {
       label: "Manage plugins",
       keywords: ["settings", "jira", "apps", "integrations"],
