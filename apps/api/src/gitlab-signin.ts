@@ -46,6 +46,8 @@ export interface GitLabSignInOptions {
   /** For tests: the directory a token gives. */
   directoryFor?: (token: string) => GitLabDirectory;
   now?: () => number;
+  /** Told when GitLab does not renew someone's token. */
+  onRefreshError?: (error: unknown) => void;
 }
 
 /** The OAuth scope asked for: the API, which also covers reading the person's own user. */
@@ -56,6 +58,11 @@ export interface GitLabSignIn {
   /** Null when no OAuth application is configured. */
   oauthConfig(): GitLabOAuthConfig | null;
   signInWithCode(input: GitLabOAuthLoginRequest): Promise<GitLabLoginResponse>;
+  /**
+   * This person's GitLab token, refreshed when it is about to expire. Everything
+   * that acts for them goes through here. Null when they must sign in again.
+   */
+  tokenForUser: (userId: string) => Promise<string | null>;
   /** GitLab as this person's stored token sees it. Null when they have none that opens. */
   directoryForUser(userId: string): Promise<GitLabDirectory | null>;
 }
@@ -183,6 +190,16 @@ export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
     };
   }
 
+  const tokenForUser = (userId: string) =>
+    currentGitLabToken({
+      store,
+      secrets,
+      userId,
+      oauth: oauthClient,
+      ...(options.now && { now: options.now }),
+      ...(options.onRefreshError && { onRefreshError: options.onRefreshError }),
+    });
+
   return {
     signIn: (gitlabToken) => signInWith({ accessToken: gitlabToken }, true),
 
@@ -206,14 +223,10 @@ export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
       return signInWith(credentials, false);
     },
 
+    tokenForUser,
+
     async directoryForUser(userId) {
-      const token = await currentGitLabToken({
-        store,
-        secrets,
-        userId,
-        oauth: oauthClient,
-        ...(options.now && { now: options.now }),
-      });
+      const token = await tokenForUser(userId);
       return token ? directoryFor(token) : null;
     },
   };

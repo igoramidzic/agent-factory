@@ -1,14 +1,16 @@
-import { createSecretBox } from "@af/core";
+import { randomUUID } from "node:crypto";
+import { createSecretBox, loadEnv } from "@af/core";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import { resolveSecretKey } from "@af/db";
 import { ScmError, type GitLabDirectory } from "@af/scm-gitlab";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { parseAllowList } from "../src/allow-list";
 import { buildApp } from "../src/app";
 import { createTokenAuth } from "../src/auth";
 import { createGitLabConnect } from "../src/gitlab";
 import { createGitLabSignIn, openGitLabToken } from "../src/gitlab-signin";
+import { conversationRepositories } from "../src/repositories";
 
 /** GitLab as three tokens see it: a good one, one without the api scope, and anything else. */
 function directoryFor(token: string): GitLabDirectory {
@@ -21,6 +23,7 @@ function directoryFor(token: string): GitLabDirectory {
     "glpat-new-igor": { id: "8", login: "igor", scopes: ["api"] },
     "oauth-igor-1": { id: "7", login: "igor", scopes: [] },
     "oauth-igor-2": { id: "7", login: "igor", scopes: [] },
+    "oauth-igor-3": { id: "7", login: "igor", scopes: [] },
   };
   const account = known[token];
   const refuse = () => Promise.reject(new ScmError("401 Unauthorized", 401));
@@ -216,6 +219,11 @@ describe.skipIf(!hasTestDatabase)("signing in through GitLab's OAuth", () => {
       store: db.store,
       auth: createTokenAuth(db.store),
       gitlabSignIn,
+      privateRepositories: conversationRepositories(
+        db.store,
+        loadEnv({ AF_GITLAB_SIGNIN: "true", AF_SCM_GITLAB_URL: "https://gitlab.example.test" }),
+        gitlabSignIn.tokenForUser,
+      ),
       gitlab: createGitLabConnect({
         url: "https://gitlab.example.test",
         directory: (userId) => gitlabSignIn.directoryForUser(userId),
@@ -264,6 +272,69 @@ describe.skipIf(!hasTestDatabase)("signing in through GitLab's OAuth", () => {
       "group/oauth-igor-2",
     );
     expect(tokenRequests.at(-1)?.get("refresh_token")).toBe("refresh-1");
+  });
+
+  it("starts a chat from a saved environment after GitLab's token runs out", async () => {
+    const signedIn = await app.inject({
+      method: "POST",
+      url: "/v1/auth/gitlab/oauth",
+      payload: { code: "good-code", codeVerifier: verifier, redirectUri: "https://af.test/x/" },
+    });
+    const { token, user } = signedIn.json<{ token: string; user: { id: string } }>();
+    const headers = { authorization: `Bearer ${token}` };
+    await db.store.syncWorkspace({
+      userId: user.id,
+      provider: "gitlab",
+      key: "gitlab",
+      name: "GitLab",
+      repos: () =>
+        ["api", "web", "docs"].map((name) => ({
+          name,
+          slug: "group/" + name,
+          description: "",
+          defaultBranch: "main",
+        })),
+    });
+    // GitLab accepts only the token it issued last.
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) =>
+      new Headers(init?.headers).get("authorization") === `Bearer oauth-igor-${issued}`
+        ? Response.json({ commit: { id: "a".repeat(40) } })
+        : new Response(null, { status: 401 }),
+    );
+    try {
+      const catalog = await app.inject({ method: "GET", url: "/v1/catalog", headers });
+      const tla = catalog.json<{ tlas: { key: string }[] }>().tlas[0]!.key;
+      const [api, web, docs] = ["api", "web", "docs"].map((repo) => ({ tla, repo }));
+      const saved = await app.inject({
+        method: "POST",
+        url: "/v1/environments",
+        headers,
+        payload: { name: "Everything", profile: "node", repositories: [api, web, docs] },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      const { id, version } = saved.json<{ id: string; version: number }>();
+      const refreshes = () => tokenRequests.filter((body) => body.has("refresh_token")).length;
+      const before = refreshes();
+
+      // Nobody opens the repository picker in between, which would refresh the token too.
+      now += 3 * 60 * 60_000;
+      const chat = await app.inject({
+        method: "POST",
+        url: "/v1/conversations",
+        headers,
+        payload: {
+          requestId: randomUUID(),
+          prompt: "What do these do?",
+          ...api,
+          contextRepos: [web, docs],
+          environment: { id, version },
+        },
+      });
+      expect(chat.statusCode, chat.body).toBe(201);
+      expect(refreshes()).toBe(before + 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says so when GitLab refuses the code", async () => {

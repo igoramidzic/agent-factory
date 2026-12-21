@@ -49,6 +49,7 @@ import {
   type CreateConversationRequest,
   type DiscoverRepositories,
   type ChatSource,
+  RepositoryError,
   repositoryRevisionSchema,
   conversationEventSchema,
   readCitedFile,
@@ -671,8 +672,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const revision = repositoryRevisionSchema.parse((await access.open()).revision);
       await access.authorize();
       if (revision.provider === repo.scmProvider) return revision;
-    } catch {
-      // Provider errors can include private URLs and tokens.
+      app.log.warn({ repoId: repo.id, reason: "provider changed" }, "could not open a repository");
+    } catch (error) {
+      // Provider errors can include private URLs and tokens: log only what kind it was.
+      const reason =
+        error instanceof RepositoryError
+          ? error.code
+          : error instanceof Error
+            ? error.name
+            : "unknown";
+      app.log.warn({ repoId: repo.id, reason }, "could not open a repository");
     }
     throw new HttpError(
       409,

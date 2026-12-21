@@ -137,6 +137,28 @@ describe("GitLab OAuth", () => {
     expect([a, b]).toEqual(["access-1", "access-1"]);
   });
 
+  it("refreshes once for concurrent readers, even when saving the new pair is slow", async () => {
+    const gitlab = fakeGitLab();
+    const { store } = memoryStore({
+      accessToken: "access-0",
+      refreshToken: "refresh-0",
+      expiresAt: NOW - 1,
+    });
+    const save = store.saveScmAccount;
+    store.saveScmAccount = async (input) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return save(input);
+    };
+    const oauth = { url: "https://gitlab.example.test", clientId: "app-id", fetch: gitlab.fetch };
+    const read = () => currentGitLabToken({ store, secrets, userId: "u1", oauth, now: () => NOW });
+    expect(await Promise.all([read(), read(), read()])).toEqual([
+      "access-1",
+      "access-1",
+      "access-1",
+    ]);
+    expect(gitlab.requests).toHaveLength(1);
+  });
+
   it("gives nothing for an expired token it cannot refresh: the person signs in again", async () => {
     const gitlab = fakeGitLab();
     const { store } = memoryStore({
@@ -161,6 +183,8 @@ describe("GitLab OAuth", () => {
 
   it("uses a personal access token as stored, with no OAuth application", async () => {
     const { store } = memoryStore({ accessToken: "glpat-x" });
-    expect(await currentGitLabToken({ store, secrets, userId: "u1" })).toBe("glpat-x");
+    expect(await currentGitLabToken({ store, secrets, userId: "u1", oauth: undefined })).toBe(
+      "glpat-x",
+    );
   });
 });

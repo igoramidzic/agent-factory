@@ -136,8 +136,11 @@ export interface CurrentGitLabTokenOptions {
   store: Pick<AccountStore, "getScmAccountForUser" | "saveScmAccount">;
   secrets: SecretBox;
   userId: string;
-  /** Without it, tokens are used as stored and never refreshed. */
-  oauth?: GitLabOAuthClient | undefined;
+  /**
+   * Undefined where no OAuth application is configured: tokens are then used as
+   * stored. Required, so that no caller leaves out refreshing by accident.
+   */
+  oauth: GitLabOAuthClient | undefined;
   /**
    * Refresh when the token has less than this left. The worker asks for more than
    * the API does, so that a task starts with a token that outlasts it.
@@ -147,6 +150,9 @@ export interface CurrentGitLabTokenOptions {
   /** Told when a refresh fails; the token may still be usable. */
   onRefreshError?: (error: unknown) => void;
 }
+
+/** Refreshes under way in this process, by refresh token. GitLab accepts each one once. */
+const refreshing = new Map<string, Promise<string>>();
 
 /**
  * The person's GitLab token, refreshed first when it is about to expire. Null
@@ -168,12 +174,10 @@ export async function currentGitLabToken(
     return expired(credentials, now()) ? null : credentials.accessToken;
   }
 
-  try {
-    const refreshed = await refreshGitLabCredentials(
-      options.oauth,
-      credentials.refreshToken,
-      now(),
-    );
+  const { oauth } = options;
+  const { refreshToken } = credentials;
+  const refresh = async () => {
+    const refreshed = await refreshGitLabCredentials(oauth, refreshToken, now());
     await store.saveScmAccount({
       userId,
       provider: "gitlab",
@@ -182,9 +186,19 @@ export async function currentGitLabToken(
       credentials: sealGitLabCredentials(secrets, refreshed),
     });
     return refreshed.accessToken;
+  };
+
+  try {
+    // Reading several repositories at once asks for the token several times: share one refresh.
+    let pending = refreshing.get(refreshToken);
+    if (!pending) {
+      pending = refresh().finally(() => refreshing.delete(refreshToken));
+      refreshing.set(refreshToken, pending);
+    }
+    return await pending;
   } catch (error) {
     options.onRefreshError?.(error);
-    // The API and the worker can refresh at the same moment, and only one of them
+    // Two processes can refresh at the same moment, and only one of them
     // wins: the other finds the winner's tokens stored.
     const again = await store.getScmAccountForUser(userId, "gitlab");
     const stored = openGitLabCredentials(secrets, again?.credentials);

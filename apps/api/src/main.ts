@@ -16,7 +16,7 @@ import {
 import { PgStore, createPool, migrate, poolOptions, resolveSecretKey } from "@af/db";
 import { createModelRegistry } from "@af/models";
 import { readGitIdentity } from "@af/scm-git";
-import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
+import { createGitLabDirectory } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
 import { createSideChats } from "./side-chats";
 import { abandonedChatOwner, startChatWork } from "./chat-work";
@@ -91,14 +91,19 @@ const secret = needsSecrets ? await resolveSecretKey(pool, env.AF_SECRET_KEY) : 
 const secrets = secret && createSecretBox(secret.key);
 const { board: jiraDemo, plugin: jira } = configureJira(env, pool, secrets);
 if (env.AF_GITLAB_SIGNIN && secrets) {
-  conversationToken = (userId) => currentGitLabToken({ store, secrets, userId });
   gitlabSignIn = createGitLabSignIn({
     url: env.AF_SCM_GITLAB_URL,
     store,
     secrets,
     signup: { mode: env.AF_SIGNUP, allow: parseAllowList(env.AF_SIGNUP_ALLOW) },
     ...(env.AF_GITLAB_OAUTH_CLIENT_ID && { oauth: { clientId: env.AF_GITLAB_OAUTH_CLIENT_ID } }),
+    onRefreshError: (error) =>
+      app.log.warn(
+        `GitLab did not renew a sign-in: ${error instanceof Error ? error.message : String(error)}`,
+      ),
   });
+  // Chats renew the token as the repository picker does: GitLab's last two hours.
+  conversationToken = gitlabSignIn.tokenForUser;
 }
 // A company identity provider says who people are; the factory's own GitLab token
 // does the rest, so everyone picks from what that token reaches.

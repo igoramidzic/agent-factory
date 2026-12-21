@@ -292,7 +292,7 @@ export async function reviewFixture(
   const reviews = createReviews(
     store,
     instance,
-    (userId) => currentGitLabToken({ userId, store, secrets }),
+    (userId) => currentGitLabToken({ userId, store, secrets, oauth: undefined }),
     transport,
     options,
   );
