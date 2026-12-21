@@ -249,8 +249,8 @@ export async function projectDraft(
   );
   const checks = await draftChecks(db, task, baseSha, saved);
   const show = partial && (partial.turn !== turn || !["running", "queued"].includes(task.status));
-  // An in-flight checkpoint is visible immediately, but cannot be published or restored.
-  const preview = partial && !show ? validateContent(partial.base, partial) : undefined;
+  // Unfinished edits, in flight or interrupted, are visible but cannot be published or restored.
+  const preview = partial ? validateContent(partial.base, partial) : undefined;
   const published = history.rows.some((r) => r.action === "published");
   result.draft = {
     editable: !repo.readOnly,
@@ -266,12 +266,13 @@ export async function projectDraft(
       ? await allChanges(db, task.id, preview ?? saved)
       : preview && draftDiff(preview.files),
     latest: draftDiff(saved?.files ?? [], parent?.files),
-    partial: show
-      ? {
-          revision: metadata(partial),
-          files: draftDiff(validateContent(partial.base, partial).files, saved?.files),
-        }
-      : null,
+    partial:
+      show && preview
+        ? {
+            revision: metadata(partial),
+            files: draftDiff(preview.files, saved?.files),
+          }
+        : null,
     checks,
   };
   return result;

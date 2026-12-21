@@ -284,6 +284,9 @@ it.skipIf(!hasTestDatabase)(
         await wait("cancelled");
         const data = (await view()).draft!;
         expect(data.partial?.files[0]?.diff).toContain("validate");
+        // Current changes compare the interrupted work with the base, not the last saved edit.
+        expect(data.allChanges?.[0]?.diff).toContain("-export const valid = false");
+        expect(data.allChanges?.[0]?.diff).toContain("+export const validate = true");
         expect(data.current?.id).toBe(two.current?.id);
         stop = await start();
         return data.partial!.revision.id;

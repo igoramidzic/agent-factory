@@ -71,7 +71,7 @@ const panel = () => screen.findByRole("complementary", { name: "Changes" });
 const toggle = () => screen.findByRole("button", { name: /^Changes/ });
 const hide = () => screen.getByRole("button", { name: "Hide panel" });
 
-it("reviews saved, latest and interrupted work and confirms a revision-fenced recovery", async () => {
+it("shows only the current changes and confirms before resuming interrupted work", async () => {
   const user = userEvent.setup();
   const id = crypto.randomUUID();
   const current = {
@@ -92,6 +92,7 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
     history: [current],
     partial: { revision: partial, files: [file("unfinished.ts")] },
     latest: [file("latest.ts")],
+    allChanges: [file("accumulated.ts"), file("unfinished.ts")],
     checks: [
       {
         id: crypto.randomUUID(),
@@ -160,6 +161,7 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
     draft: {
       ...state,
       partial: null,
+      allChanges: undefined,
       history: [{ ...current, id: partial.id }, current],
       current: { ...current, id: partial.id },
     },
@@ -178,10 +180,12 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
   await panel();
   expect(await screen.findByText(/Branch moved/)).toBeTruthy();
   expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
-  await user.click(screen.getByRole("button", { name: "Last edit" }));
-  expect(screen.getAllByText("latest.ts").length).toBeGreaterThan(0);
-  await user.click(screen.getByRole("button", { name: "Partial" }));
+  // One view: everything edited so far, unfinished work included.
+  expect(screen.getAllByText("accumulated.ts").length).toBeGreaterThan(0);
   expect(screen.getAllByText("unfinished.ts").length).toBeGreaterThan(0);
+  expect(screen.queryByText("latest.ts")).toBeNull();
+  for (const name of ["All changes", "Last edit", "Partial", "Revision history"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Discard partial work" }));
   expect(draftAction).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "Resume partial work" }));
@@ -193,16 +197,9 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
       expectedPartial: partial.id,
     }),
   );
-  await user.click(
-    await screen.findByRole("button", { name: "Revision history", expanded: false }),
-  );
-  expect((await panel()).textContent).not.toMatch(/checks|check history|stale|node --test/i);
-  await user.selectOptions(screen.getByRole("combobox", { name: "Earlier revision" }), id);
-  await user.click(screen.getByRole("button", { name: "Restore" }));
-  expect(draftAction).toHaveBeenLastCalledWith(
-    running.id,
-    expect.objectContaining({ action: "restore", expectedRevision: partial.id, target: id }),
-  );
+  await waitFor(() => expect(screen.getAllByText("resumed.ts").length).toBeGreaterThan(0));
+  expect(screen.queryByRole("button", { name: "Resume partial work" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Revision history" })).toBeNull();
   confirm.mockRestore();
 });
 it("remembers a manually opened panel only for that task", async () => {
@@ -310,7 +307,7 @@ it("fills the window and comes back with Escape", async () => {
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
 });
 
-it("opens the explorer on request, jumps to files and says what they are compared with", async () => {
+it("lists the files in a sidebar, jumps to files and says what they are compared with", async () => {
   const user = userEvent.setup();
   open(taskDetail({ status: "completed" }), {
     taskChanges: async () =>
@@ -338,9 +335,7 @@ it("opens the explorer on request, jumps to files and says what they are compare
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
 
-  // The explorer waits to be asked for, and has no search.
-  expect(region.queryByRole("navigation", { name: "Changed files" })).toBeNull();
-  await user.click(region.getByRole("button", { name: "File explorer" }));
+  // The files are there from the start, without a search.
   expect(region.queryByRole("searchbox")).toBeNull();
 
   // Long ones start folded. Choosing one in the explorer unfolds it.
@@ -359,6 +354,18 @@ it("opens the explorer on request, jumps to files and says what they are compare
 
   await user.click(region.getByRole("button", { name: "File explorer" }));
   expect(region.queryByRole("navigation")).toBeNull();
+});
+
+it("leaves a phone to the diffs until the files are asked for", async () => {
+  const user = userEvent.setup();
+  open(taskDetail({ status: "completed" }), { wide: false });
+  await user.click(await screen.findByRole("button", { name: "Chat details" }));
+  await user.click(await toggle());
+  const region = within(await panel());
+  await region.findByText("new src/a.ts");
+  expect(region.queryByRole("navigation", { name: "Changed files" })).toBeNull();
+  await user.click(region.getByRole("button", { name: "File explorer" }));
+  region.getByRole("navigation", { name: "Changed files" });
 });
 
 it("ends a finished conversation with the files it edited, each opening its diff", async () => {

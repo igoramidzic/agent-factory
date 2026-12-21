@@ -1163,7 +1163,7 @@ export const draftSchema = z.object({
   headSha: commitShaSchema.nullable(),
   current: draftRevisionSchema.nullable(),
   history: z.array(draftRevisionSchema),
-  // Net edits including pushed revisions and live checkpoints. TaskChanges.files stays publishable.
+  // Net edits including pushed revisions and unfinished checkpoints. TaskChanges.files stays publishable.
   allChanges: z.array(fileDiffSchema).optional(),
   latest: z.array(fileDiffSchema),
   partial: z.object({ revision: draftRevisionSchema, files: z.array(fileDiffSchema) }).nullable(),

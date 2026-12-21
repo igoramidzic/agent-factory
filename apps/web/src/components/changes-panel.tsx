@@ -1,4 +1,4 @@
-import { DraftControls, type DraftView } from "./draft-controls";
+import { DraftControls } from "./draft-controls";
 import type { FileDiff, TaskChanges } from "@af/core/api-contract";
 import {
   ArrowRightIcon,
@@ -409,11 +409,11 @@ function Files({
   }, [files]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row-reverse">
+    <div className="flex min-h-0 flex-1 flex-row-reverse">
       {showTree && (
         <nav
           aria-label="Changed files"
-          className="flex max-h-[35%] shrink-0 flex-col border-b border-input bg-card @2xl:max-h-none @2xl:w-64 @2xl:border-b-0 @2xl:border-l"
+          className="flex w-36 shrink-0 flex-col border-l border-input bg-card @lg:w-48 @2xl:w-64"
         >
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
             <Tree
@@ -469,31 +469,12 @@ export function ChangesPanel({
   /** Absent inside the side panel, which has its own controls for this and for Escape. */
   onClose?: (() => void) | undefined;
 }) {
-  const [view, setView] = useState<DraftView>("All changes");
   const draft = source?.draft;
-  const unpublished = !busy && !!source?.files.length;
-  const selected =
-    (view === "Partial" && !draft?.partial) ||
-    (view === "Last edit" && !draft?.latest.length) ||
-    (view === "Unpublished" && (!unpublished || !draft?.allChanges))
-      ? "All changes"
-      : view;
-  const changes =
-    draft && source
-      ? {
-          ...source,
-          files:
-            selected === "Last edit"
-              ? draft.latest
-              : selected === "Partial"
-                ? draft.partial!.files
-                : selected === "Unpublished"
-                  ? source.files
-                  : (draft.allChanges ?? source.files),
-        }
-      : source;
+  // Everything edited so far, including what has been published or is still being written.
+  const changes = source && { ...source, files: draft?.allChanges ?? source.files };
   const panel = useRef<HTMLElement>(null);
-  const [showTree, setShowTree] = useState(false);
+  // A phone has no room for the files beside their diffs until someone asks for them.
+  const [showTree, setShowTree] = useState(() => window.matchMedia("(min-width: 40rem)").matches);
   const counts = changes && countChanges(changes.files);
   // Escape steps back, unless a menu or dialog took it, or someone is writing a message.
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
@@ -579,25 +560,15 @@ export function ChangesPanel({
           )}
         </div>
       </header>
-      {draft && (
-        <DraftControls
-          unpublished={unpublished}
-          draft={draft}
-          view={selected}
-          onView={setView}
-          busy={!!busy}
-        />
-      )}
-      {changes && !changes.files.length && (
-        <p className="p-4 text-muted-foreground">No changes in this view.</p>
-      )}
+      {draft && <DraftControls draft={draft} busy={!!busy} />}
+      {changes && !changes.files.length && <p className="p-4 text-muted-foreground">No changes.</p>}
       {error && (
         <Alert variant="destructive" className="m-4 w-auto">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
       {changes && changes.files.length > 0 && (
-        <Files key={selected} files={changes.files} showTree={showTree} target={target} />
+        <Files files={changes.files} showTree={showTree} target={target} />
       )}
       {!changes && !error && (
         <p role="status" className="px-4 py-10 text-center text-muted-foreground">
