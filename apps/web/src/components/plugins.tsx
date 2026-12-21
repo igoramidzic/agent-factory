@@ -11,6 +11,7 @@ import {
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
+import { MentionChip } from "@/components/mention-chip";
 import { JiraLogo } from "@/components/jira-logo";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,7 @@ export function JiraExample({ demo = false }: { demo?: boolean }) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       <p>
-        <span className="font-medium text-info">@Jira</span> {question}
+        <MentionChip plugin="jira" /> {question}
       </p>
       <Button
         size="icon-sm"

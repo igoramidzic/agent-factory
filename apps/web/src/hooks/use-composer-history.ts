@@ -15,9 +15,9 @@ export function useComposerHistory(value: string, scope: string) {
     if (ref.current?.current.text !== value) ref.current = null;
   }, [value]);
 
-  function record(next: string, before: number | null, after: number | null) {
+  function record(next: string, before: number | null, after: number | null, hasChip: boolean) {
     if (next === value) return;
-    if (!ref.current && !value.includes('@"') && !next.includes('@"')) return;
+    if (!ref.current && !hasChip) return;
     const previous = { text: value, caret: before ?? value.length };
     const history = (ref.current ??= {
       undo: [],

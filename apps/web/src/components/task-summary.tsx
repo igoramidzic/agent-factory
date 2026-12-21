@@ -1,4 +1,4 @@
-import type { AgentContext, TaskDto } from "@af/core/api-contract";
+import type { AgentContext, CatalogResponse, TaskDto } from "@af/core/api-contract";
 import {
   CloudIcon,
   CopyIcon,
@@ -22,7 +22,6 @@ import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
-import { environmentChoices } from "@/lib/environments";
 import { ContextMeter } from "@/components/context-meter";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
@@ -63,12 +62,12 @@ export function repositoryIcon(provider: string | undefined, url: string | null)
   return FolderGit2Icon;
 }
 
-function providerOf(
-  catalog: { tlas: { key: string; repos: { name: string; scmProvider?: string }[] }[] } | undefined,
+function catalogRepo(
+  catalog: CatalogResponse | undefined,
   tla: string | null,
   repo: string | null,
 ) {
-  return catalog?.tlas.find((t) => t.key === tla)?.repos.find((r) => r.name === repo)?.scmProvider;
+  return catalog?.tlas.find((t) => t.key === tla)?.repos.find((r) => r.name === repo);
 }
 
 /** One line of the chat's details: an icon for what it is, then its value. */
@@ -150,7 +149,6 @@ function EnvironmentFacts({
     list.data?.find((entry) => entry.id === environment.id);
   const trigger = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
-  const choices = catalog.data && environmentChoices(environment, catalog.data);
   return (
     <>
       <Fact icon={CloudIcon} label="Environment">
@@ -180,15 +178,16 @@ function EnvironmentFacts({
           </>
         )}
       </Fact>
-      {repository(providerOf(catalog.data, task.tla, task.repo))}
-      {environment.repositories.map(({ tla, repo }, index) => {
+      {repository(catalogRepo(catalog.data, task.tla, task.repo)?.scmProvider)}
+      {environment.repositories.map(({ tla, repo }) => {
         if (tla === task.tla && repo === task.repo) return null;
-        const ref = { tla, repo, repoSlug: choices?.[index]?.slug ?? null };
+        const entry = catalogRepo(catalog.data, tla, repo);
+        const ref = { tla, repo, repoSlug: entry?.slug ?? null, repoUrl: entry?.repoUrl };
         const url = taskRepoUrl(ref);
         return (
           <Fact
             key={tla + "/" + repo}
-            icon={repositoryIcon(providerOf(catalog.data, tla, repo), url)}
+            icon={repositoryIcon(entry?.scmProvider, url)}
             label="Repository"
           >
             <RepositoryLink fullPath label={taskTarget(ref) ?? repo} url={url} />

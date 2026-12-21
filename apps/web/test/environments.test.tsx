@@ -51,6 +51,7 @@ const catalog = {
         name,
         description: "",
         slug: "team/" + name,
+        repoUrl: "https://example.org/code/team/" + name,
         aliases: [],
       })),
     },
@@ -387,7 +388,9 @@ it("lists launch repositories with the working link first and edits the latest s
   await screen.findByText("team/api");
   expect(details.textContent).toMatch(/Checkout.*team\/ui.*team\/api/);
   expect(details.textContent).not.toContain("Node.js · v1");
-  expect(details.querySelectorAll("a")).toHaveLength(1);
+  expect(within(details).getByRole("link", { name: "team/api" }).getAttribute("href")).toBe(
+    "https://example.org/code/team/api",
+  );
   expect(details.querySelector("a")?.href).toBe(task.repoUrl);
   const gear = await button("Edit environment");
   await user.click(gear);
@@ -415,7 +418,7 @@ it("keeps unavailable launch repositories visible without offering edits", async
     { client: { catalog: async () => catalog, environments: async () => [] } },
   );
   await screen.findByText("team/api");
-  screen.getByText("DEV/old");
+  expect(screen.getByText("DEV/old").closest("a")).toBeNull();
   expect(screen.queryByRole("button", { name: "Edit environment" })).toBeNull();
 });
 

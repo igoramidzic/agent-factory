@@ -108,6 +108,48 @@ it("filters @ paths in place, inserts multiple references and sends only the fin
   expect(client.createConversation).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
 });
 
+it("keeps an inserted file intact when typing directly before its icon", async () => {
+  const { user, input } = setup();
+  await chooseEnvironment(user);
+  await user.type(input, "@vali");
+  await screen.findByRole("option", { name: /validation.ts/ });
+  await user.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  window.getSelection()!.collapse(editor, 0);
+  await user.keyboard("a");
+  expect(within(editor).getByTitle("src/validation.ts").textContent).toBe("validation.ts");
+  await user.keyboard("udit ");
+  expect(readDraft(draft).text).toBe('audit @"src/validation.ts" ');
+  expect(editor.textContent).toBe("audit validation.ts ");
+});
+
+it("discards the browser's placeholder break after deleting text before a file", async () => {
+  localStorage.setItem(draft, JSON.stringify({ text: 'a@"app/Dockerfile" ' }));
+  setup();
+  const chip = await screen.findByTitle("app/Dockerfile");
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  chip.previousSibling!.replaceWith(document.createElement("br"));
+  window.getSelection()!.collapse(editor, 0);
+  fireEvent.input(editor, { inputType: "deleteContentBackward" });
+  expect(editor.querySelector("br")).toBeNull();
+  expect(readDraft(draft).text).toBe('@"app/Dockerfile" ');
+});
+
+it("keeps intentional newlines and accepts typing on the line before a chip", async () => {
+  localStorage.setItem(draft, JSON.stringify({ text: 'Read\n@"app/Dockerfile" ' }));
+  const { user } = setup();
+  await screen.findByTitle("app/Dockerfile");
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  window.getSelection()!.collapse(editor, 1);
+  fireEvent(
+    editor,
+    new InputEvent("beforeinput", { inputType: "insertText", data: "a", cancelable: true }),
+  );
+  expect(readDraft(draft).text).toBe('Read\na@"app/Dockerfile" ');
+  await user.keyboard("{Backspace}next");
+  expect(readDraft(draft).text).toBe('Read\nnext@"app/Dockerfile" ');
+});
+
 it("removes one selected file and its space per Backspace and keeps typing at that position", async () => {
   const { user, input, client } = setup();
   await chooseEnvironment(user);

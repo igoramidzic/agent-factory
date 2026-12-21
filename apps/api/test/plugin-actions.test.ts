@@ -9,9 +9,25 @@ import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
 
 it("only recognizes stand-alone Jira mentions", () => {
-  for (const text of ["@Jira", "look up @jira, please", "(@JIRA)", "@jira: test", "@Jira."])
+  for (const text of [
+    "@Jira",
+    "look up @jira, please",
+    "(@JIRA)",
+    "@jira: test",
+    "@Jira.",
+    "abc@[Jira]xyz",
+    'Check @"notes @Jira file.md" with @Jira DEV-1',
+  ])
     expect(mentionsJira(text)).toBe(true);
-  for (const text of ["me@jira", "@jira.ts", "@jira/foo", "@jira-cloud", "@jira2", '@"Jira"'])
+  for (const text of [
+    "me@jira",
+    "@jira.ts",
+    "@jira/foo",
+    "@jira-cloud",
+    "@jira2",
+    '@"Jira"',
+    'Check @"notes @Jira file.md"',
+  ])
     expect(mentionsJira(text)).toBe(false);
 });
 

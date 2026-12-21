@@ -114,12 +114,13 @@ export function ComposerForm({
   const own = useRef<ComposerField | null>(null);
   const suggestions = useComposerSuggestions(
     own,
-    disabled || readOnly ? undefined : commands,
-    disabled || readOnly ? undefined : files,
+    commands,
+    files,
     value,
     onChange,
     JSON.stringify([files && "task" in files ? files.task?.taskId : name, focusKey]),
-    !!plugins && !disabled && !readOnly,
+    !!plugins,
+    !disabled && !readOnly,
   );
   const hint = !value && !disabled && !readOnly ? suggestion : undefined;
   useEffect(() => {
@@ -141,7 +142,6 @@ export function ComposerForm({
       <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
         <ComposerInput
           input={own}
-          files={!!files}
           aria-label={label}
           aria-describedby={describedBy}
           aria-description={

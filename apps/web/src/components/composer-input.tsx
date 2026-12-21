@@ -1,4 +1,5 @@
-import { SquareTerminalIcon } from "lucide-react";
+import { isPluginStart, isPluginEnd, pluginIds, type ComposerMention } from "@af/core/api-contract";
+import { MentionChip } from "@/components/mention-chip";
 import {
   useCallback,
   useLayoutEffect,
@@ -13,13 +14,9 @@ import { cn } from "@/lib/utils";
 export type ComposerField = HTMLTextAreaElement | HTMLDivElement;
 export const promptLimit = 20000;
 
-// Explicitly quoted paths round-trip through saved drafts and the message queue.
-// An unfinished @query, an email or a plain @name stays editable.
-const fileToken = /(?<![^\s(])@"((?:[^"\\\r\n]|\\["\\])+)"/g;
-
 function textOf(node: Node): string {
   if (node instanceof Text) return node.data.replaceAll("\u00a0", " ");
-  if (node instanceof HTMLElement && node.dataset.file) return node.dataset.file;
+  if (node instanceof HTMLElement && node.dataset.mention) return node.dataset.mention;
   if (node instanceof HTMLBRElement) return "\n";
   return Array.from(node.childNodes, textOf).join("");
 }
@@ -66,7 +63,7 @@ export function focusAt(input: ComposerField, offset = promptLimit) {
 interface Props extends AriaAttributes {
   input: RefObject<ComposerField | null>;
   value: string;
-  files: boolean;
+  tokens: ComposerMention[];
   className: string;
   disabled: boolean;
   readOnly: boolean;
@@ -80,7 +77,7 @@ interface Props extends AriaAttributes {
 export function ComposerInput({
   input,
   value,
-  files,
+  tokens,
   className,
   disabled,
   readOnly,
@@ -90,9 +87,8 @@ export function ComposerInput({
   onEdit,
   ...props
 }: Props) {
-  const template = useRef<HTMLSpanElement>(null);
+  const templates = useRef<HTMLSpanElement>(null);
   const restore = useRef<number | null>(null);
-  const tokens = files ? Array.from(value.matchAll(fileToken)) : [];
   const rich = tokens.length > 0;
 
   // Leave ordinary typing and composition to the browser. Only rebuild on an
@@ -100,24 +96,32 @@ export function ComposerInput({
   useLayoutEffect(() => {
     const field = input.current;
     if (!field) return;
-    if (
-      field instanceof HTMLDivElement &&
-      template.current &&
-      (textOf(field) !== value || field.querySelectorAll("[data-file]").length !== tokens.length)
-    ) {
-      const nodes: (string | Node)[] = [];
-      let offset = 0;
-      for (const token of tokens) {
-        if (token.index > offset) nodes.push(value.slice(offset, token.index));
-        const chip = template.current.cloneNode(true) as HTMLSpanElement;
-        chip.dataset.file = token[0];
-        chip.title = token[1]!.replace(/\\(["\\])/g, "$1");
-        chip.lastElementChild!.textContent = chip.title.split("/").at(-1)!;
-        nodes.push(chip);
-        offset = token.index + token[0].length;
+    if (field instanceof HTMLDivElement && templates.current) {
+      const sameText = textOf(field) === value;
+      const chips = field.querySelectorAll<HTMLElement>("[data-mention]");
+      if (
+        !sameText ||
+        chips.length !== tokens.length ||
+        tokens.some((token, i) => chips[i]?.dataset.mention !== token.raw)
+      ) {
+        if (sameText) restore.current ??= selection(field)?.[0] ?? null;
+        const nodes: (string | Node)[] = [];
+        let offset = 0;
+        for (const token of tokens) {
+          if (token.index > offset) nodes.push(value.slice(offset, token.index));
+          const selector = '[data-chip="' + (token.plugin ?? "file") + '"]';
+          const chip = templates.current.querySelector(selector)!.cloneNode(true) as HTMLElement;
+          chip.dataset.mention = token.raw;
+          if (!token.plugin) {
+            chip.title = token.title;
+            chip.lastElementChild!.textContent = token.title.split("/").at(-1)!;
+          }
+          nodes.push(chip);
+          offset = token.index + token.raw.length;
+        }
+        if (offset < value.length) nodes.push(value.slice(offset));
+        field.replaceChildren(...nodes);
       }
-      if (offset < value.length) nodes.push(value.slice(offset));
-      field.replaceChildren(...nodes);
     }
     if (restore.current !== null) {
       focusAt(field, restore.current);
@@ -145,15 +149,43 @@ export function ComposerInput({
     ref: bind,
     onSelect: () => input.current && onCaret(caret(input.current)),
   };
+  function edit(next: string, position: number | null) {
+    // Preserve selected plugins without adding visible spaces. Work backwards
+    // so changing one token's encoding leaves the earlier offsets valid.
+    if (position !== null) {
+      const delta = next.length - value.length;
+      const oldEnd = position - delta;
+      for (const token of tokens.toReversed()) {
+        if (!token.plugin) continue;
+        const start = token.index >= oldEnd ? token.index + delta : token.index;
+        const end = start + token.raw.length;
+        if ((start !== position && end > position) || !next.startsWith(token.raw, start)) continue;
+        const name = token.raw.startsWith("@[") ? token.raw.slice(2, -1) : token.raw.slice(1);
+        const raw =
+          isPluginStart(next, start) && isPluginEnd(next, end) ? "@" + name : "@[" + name + "]";
+        if (raw === token.raw) continue;
+        next = next.slice(0, start) + raw + next.slice(end);
+        if (end <= position) position += raw.length - token.raw.length;
+        restore.current = position;
+      }
+    }
+    if (next.length > promptLimit || readOnly || disabled) {
+      restore.current = position;
+      onEdit(value, position);
+      return;
+    }
+    onEdit(next, position);
+  }
+
   function replace(start: number, end: number, text: string) {
     if (disabled || readOnly) return;
     const next = value.slice(0, start) + text + value.slice(end);
     if (next.length > promptLimit) return;
     restore.current = start + text.length;
-    onEdit(next, restore.current);
+    edit(next, restore.current);
   }
 
-  function deleteFile(backward: boolean) {
+  function deleteMention(backward: boolean) {
     const range = input.current && selection(input.current);
     if (!range) return false;
     const [position, endPosition] = range;
@@ -162,8 +194,18 @@ export function ComposerInput({
       return true;
     }
     for (const token of tokens) {
-      const end = token.index + token[0].length;
+      const end = token.index + token.raw.length;
       const after = end + Number(value[end] === " ");
+      // Deleting the last character on this line can move the native caret
+      // above the chip. Keep it at the beginning of the same line instead.
+      if (
+        backward &&
+        position === token.index &&
+        (position === 1 || value[position - 2] === "\n")
+      ) {
+        replace(position - 1, position, "");
+        return true;
+      }
       if (backward ? position === after || position === end : position === token.index) {
         replace(token.index, after, "");
         return true;
@@ -178,8 +220,23 @@ export function ComposerInput({
     if (!(field instanceof HTMLDivElement) || disabled || readOnly) return;
     function beforeInput(event: InputEvent) {
       if (!event.cancelable || event.isComposing) return;
-      if (event.inputType === "deleteContentBackward" && deleteFile(true)) event.preventDefault();
-      if (event.inputType === "deleteContentForward" && deleteFile(false)) event.preventDefault();
+      // At the start of a line Chromium can skip an inline chip and lose
+      // the first keystroke. Insert at the actual selection in that case.
+      if (event.inputType === "insertText" && event.data && input.current) {
+        const position = caret(input.current);
+        if (
+          position !== null &&
+          value[position - 1] === "\n" &&
+          tokens.some((token) => token.index === position)
+        ) {
+          event.preventDefault();
+          replace(position, position, event.data);
+        }
+      }
+      if (event.inputType === "deleteContentBackward" && deleteMention(true))
+        event.preventDefault();
+      if (event.inputType === "deleteContentForward" && deleteMention(false))
+        event.preventDefault();
     }
     field.addEventListener("beforeinput", beforeInput);
     return () => field.removeEventListener("beforeinput", beforeInput);
@@ -197,25 +254,17 @@ export function ComposerInput({
         readOnly={readOnly}
         placeholder={placeholder}
         onKeyDown={onKeyDown}
-        onChange={({ currentTarget }) => {
-          const position = caret(currentTarget);
-          if (files && currentTarget.value.match(fileToken)) restore.current = position;
-          onEdit(currentTarget.value, position);
-        }}
+        onChange={({ currentTarget }) => onEdit(currentTarget.value, caret(currentTarget))}
       />
     );
 
   return (
     <>
-      <span hidden>
-        <span
-          ref={template}
-          contentEditable={false}
-          className="inline-flex max-w-full items-baseline gap-1 align-baseline font-medium text-info"
-        >
-          <SquareTerminalIcon className="size-3.5 shrink-0 self-center" />
-          <span className="truncate" />
-        </span>
+      <span hidden ref={templates}>
+        <MentionChip />
+        {pluginIds.map((id) => (
+          <MentionChip key={id} plugin={id} />
+        ))}
       </span>
       <div
         {...shared}
@@ -241,21 +290,18 @@ export function ComposerInput({
             if (range) replace(...range, "\n");
           } else if (
             (event.key === "Backspace" || event.key === "Delete") &&
-            deleteFile(event.key === "Backspace")
+            deleteMention(event.key === "Backspace")
           ) {
             event.preventDefault();
           }
         }}
-        onInput={({ currentTarget }) => {
-          const next = textOf(currentTarget);
-          const position = caret(currentTarget);
-          if (next.length > promptLimit || readOnly || disabled) {
-            restore.current = position;
-            onEdit(value, position);
-            return;
+        onInput={({ currentTarget, nativeEvent }) => {
+          // Chromium inserts a placeholder <br> when deleting the last character
+          // before a non-editable chip. Intentional newlines are text nodes.
+          if (nativeEvent.inputType?.startsWith("delete")) {
+            currentTarget.querySelectorAll("br").forEach((br) => br.remove());
           }
-          if (!next.match(fileToken)) restore.current = position;
-          onEdit(next, position);
+          edit(textOf(currentTarget), caret(currentTarget));
         }}
         onPaste={(event) => {
           event.preventDefault();

@@ -5,6 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { expect, it, vi } from "vitest";
+import { ComposerDock } from "../src/components/composer-dock";
+import { draftKey, readDraft } from "../src/lib/drafts";
+import { QueueEditor } from "../src/components/message-queue";
 import { Markdown } from "../src/components/markdown";
 import { PluginActions } from "../src/components/plugin-actions";
 import { TaskComposer } from "../src/components/task-composer";
@@ -26,13 +29,27 @@ function setup(connected = true, route = "/", demo = false) {
     plugins: vi.fn(async () => ({ plugins: [jira] })),
     createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
   };
-  renderPage(<TaskComposer />, { route, client });
+  renderPage(
+    <ComposerDock>
+      <TaskComposer />
+    </ComposerDock>,
+    { route, client },
+  );
   return {
     client,
     user: userEvent.setup(),
     input: screen.getByRole("textbox", { name: "Message" }),
   };
 }
+const message = () => screen.getByRole("textbox", { name: "Message" });
+const draft = draftKey("", "me");
+
+function expectJiraChip() {
+  const chip = within(message()).getByText("Jira").closest('[contenteditable="false"]');
+  expect(chip?.querySelector("svg path[fill]")).toBeTruthy();
+  expect(message().textContent).not.toContain("@Jira");
+}
+
 it("inserts Jira at the caret and preserves a mixed-case request without a repository", async () => {
   const { user, input, client } = setup();
   await user.type(input, "Check dev@jira.test and ");
@@ -40,7 +57,9 @@ it("inserts Jira at the caret and preserves a mixed-case request without a repos
   await user.keyboard("@jI");
   await screen.findByRole("option", { name: /Jira Search and update issues/ });
   await user.keyboard("{Tab}DEV-1");
-  expect(input).toHaveProperty("value", "Check dev@jira.test and @Jira DEV-1");
+  expectJiraChip();
+  expect(message().textContent).toBe("Check dev@jira.test and Jira DEV-1");
+  expect(document.activeElement).toBe(message());
   expect(screen.queryByRole("link", { name: "Jira" })).toBeNull();
   await user.keyboard("{Enter}");
   await vi.waitFor(() =>
@@ -53,15 +72,143 @@ it("points disconnected mentions to plugin settings", async () => {
   const { user, input } = setup(false);
   await user.type(input, "@");
   await user.click(await screen.findByRole("option", { name: /Jira Connect in Settings/ }));
-  expect(input).toHaveProperty("value", "@Jira ");
+  expectJiraChip();
+  expect(readDraft(draft).text).toBe("@Jira ");
   expect(screen.getByRole("link", { name: "Connect Jira" }).getAttribute("href")).toBe(
     "/settings/plugins",
   );
 });
 it("prefills an empty draft from the plugin page", async () => {
-  const { input, client } = setup(true, "/?plugin=jira");
-  expect(input).toHaveProperty("value", "@Jira ");
+  const { client } = setup(true, "/?plugin=jira");
   await vi.waitFor(() => expect(client.plugins).toHaveBeenCalled());
+  expectJiraChip();
+  expect(readDraft(draft).text).toBe("@Jira ");
+  expect(screen.queryByRole("link", { name: "Jira" })).toBeNull();
+});
+
+it.each(["Control", "Meta"])(
+  "removes a Jira chip in one keystroke and restores it with %s+Z",
+  async (modifier) => {
+    const { user, input } = setup();
+    await user.type(input, "Check @ji");
+    await user.click(await screen.findByRole("option", { name: /Jira Search/ }));
+    expectJiraChip();
+    await user.keyboard("{Backspace}");
+    expect(message()).toHaveProperty("value", "Check ");
+    await user.keyboard("{" + modifier + ">}z{/" + modifier + "}DEV-42");
+    expectJiraChip();
+    expect(message().textContent).toBe("Check Jira DEV-42");
+    expect(readDraft(draft).text).toBe("Check @Jira DEV-42");
+  },
+);
+
+it("keeps a selected Jira chip active when typing directly before its logo", async () => {
+  const { user, input, client } = setup();
+  await user.type(input, "@ji");
+  await user.click(await screen.findByRole("option", { name: /Jira Search/ }));
+  window.getSelection()!.collapse(message(), 0);
+  await user.keyboard("a");
+  expectJiraChip();
+  expect(message().textContent).toBe("aJira ");
+  await user.keyboard("sk ");
+  expect(message().textContent).toBe("ask Jira ");
+  expect(readDraft(draft).text).toBe("ask @Jira ");
+  await user.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(client.createConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "ask @Jira" }),
+    ),
+  );
+});
+
+it("preserves a Jira chip when pasting before it or typing immediately after it", async () => {
+  const { user } = setup(true, "/?plugin=jira");
+  window.getSelection()!.collapse(message(), 0);
+  await user.paste("Check");
+  expectJiraChip();
+  expect(message().textContent).toBe("CheckJira ");
+  await user.keyboard("{Control>}z{/Control}");
+  expectJiraChip();
+  expect(readDraft(draft).text).toBe("@Jira ");
+  window.getSelection()!.collapse(message(), 1);
+  await user.keyboard("DEV-3");
+  expectJiraChip();
+  expect(message().textContent).toBe("JiraDEV-3 ");
+});
+
+it("allows adjacent text on both sides of the same plugin and restores it on undo", async () => {
+  const { user } = setup(true, "/?plugin=jira");
+  window.getSelection()!.collapse(message(), 0);
+  await user.keyboard("abc");
+  window.getSelection()!.collapse(message(), 2);
+  await user.keyboard("xyz");
+  expect(message().textContent).toBe("abcJiraxyz ");
+  expectJiraChip();
+  window.getSelection()!.collapse(message(), 1);
+  await user.keyboard("{Delete}");
+  expect(message()).toHaveProperty("value", "abcxyz ");
+  await user.keyboard("{Meta>}z{/Meta}");
+  expectJiraChip();
+  expect(message().textContent).toBe("abcJiraxyz ");
+});
+
+it("keeps file queries editable and recognizes a finished Jira mention typed by hand", async () => {
+  const { user, input } = setup();
+  await user.type(input, "Look at @jira.ts and @jIrA ");
+  expectJiraChip();
+  await user.keyboard("DEV-1");
+  expect(message().textContent).toBe("Look at @jira.ts and Jira DEV-1");
+  expect(readDraft(draft).text).toBe("Look at @jira.ts and @jIrA DEV-1");
+});
+
+it("restores file and Jira chips together and copies their original prompt text", async () => {
+  const text = 'Compare @"src/Jira.ts" with @Jira DEV-8';
+  localStorage.setItem(draft, JSON.stringify({ text }));
+  const { user } = setup();
+  await screen.findByTitle("src/Jira.ts");
+  expectJiraChip();
+  expect(message().textContent).toBe("Compare Jira.ts with Jira DEV-8");
+  await user.keyboard("{Control>}a{/Control}");
+  expect((await user.copy())?.getData("text/plain")).toBe(text);
+});
+
+it("keeps plugin text inside quoted file paths separate from real mentions", async () => {
+  localStorage.setItem(
+    draft,
+    JSON.stringify({ text: 'Check @"notes @Jira file.md" and @Jira DEV-9' }),
+  );
+  setup();
+  await screen.findByTitle("notes @Jira file.md");
+  expect(within(message()).getAllByText("Jira")).toHaveLength(1);
+  expect(message().textContent).toBe("Check notes @Jira file.md and Jira DEV-9");
+});
+
+it("edits an existing queued Jira mention and saves the plain prompt", async () => {
+  const user = userEvent.setup();
+  const entry = { seq: 4, text: "Check @Jira DEV-3" };
+  const onAction = vi.fn();
+  renderPage(
+    <QueueEditor
+      plugins
+      message={entry}
+      messages={[entry]}
+      onAction={onAction}
+      onCancel={vi.fn()}
+    />,
+    {
+      client: {
+        plugins: async () => ({ plugins: [{ id: "jira", configured: true, connected: true }] }),
+      },
+    },
+  );
+  const box = screen.getByRole("textbox", { name: "Message the agents" });
+  expect(within(box).getByText("Jira").closest('[contenteditable="false"]')).toBeTruthy();
+  await user.keyboard(" please{Enter}");
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    action: "edit",
+    seq: 4,
+    text: "Check @Jira DEV-3 please",
+  });
 });
 
 function renderProposals() {
@@ -151,7 +298,8 @@ it("labels the demo in the menu without a second badge after connecting", async 
   await user.click(
     await screen.findByRole("option", { name: /Jira demo Search and update issues/ }),
   );
-  expect(input).toHaveProperty("value", "@Jira ");
+  expectJiraChip();
+  expect(readDraft(draft).text).toBe("@Jira ");
   expect(screen.queryByRole("link", { name: /Jira demo/ })).toBeNull();
 });
 

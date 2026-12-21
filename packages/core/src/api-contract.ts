@@ -66,17 +66,50 @@ export const pluginDecisionSchema = z.strictObject({
 });
 export type PluginDecision = z.infer<typeof pluginDecisionSchema>;
 
-/** Only stand-alone mentions activate a plugin. File paths and email addresses remain text. */
 export const pluginCatalog = {
   jira: {
     name: "Jira",
     description: "Search and update issues",
-    mention: /(?:^|[\s(])@jira(?=$|\s|[),!?:;]|\.(?=$|\s))/i,
   },
-} satisfies Record<PluginId, { name: string; description: string; mention: RegExp }>;
+} satisfies Record<PluginId, { name: string; description: string }>;
+
+export interface ComposerMention {
+  index: number;
+  raw: string;
+  title: string;
+  plugin?: PluginId;
+}
+
+// Consume a quoted file as a unit so an @ inside its path cannot activate a plugin.
+// Adjacent text needs an explicit @[Jira] boundary. Bare names must stand alone
+// so emails and file searches like @jira.ts never activate a plugin.
+const mentionPattern = /@"((?:[^"\\\r\n]|\\["\\])+)"|@\[([\w-]+)\]|@([\w-]+)/g;
+
+export function isPluginStart(text: string, index: number) {
+  return index === 0 || /[\s(]/.test(text[index - 1]!);
+}
+
+export function isPluginEnd(text: string, end: number) {
+  return /^(?:$|[\s),!?:;]|\.(?:$|\s))/.test(text.slice(end, end + 2));
+}
+
+export function composerMentions(text: string): ComposerMention[] {
+  const tokens: ComposerMention[] = [];
+  for (const match of text.matchAll(mentionPattern)) {
+    const [raw, path, explicit, name] = match;
+    const index = match.index;
+    if (path) {
+      tokens.push({ index, raw, title: path.replace(/\\(["\\])/g, "$1") });
+    } else if (explicit || (isPluginStart(text, index) && isPluginEnd(text, index + raw.length))) {
+      const plugin = pluginIds.find((id) => id === (explicit ?? name)?.toLowerCase());
+      if (plugin) tokens.push({ index, raw, title: pluginCatalog[plugin].name, plugin });
+    }
+  }
+  return tokens;
+}
 
 export function mentionsJira(text: string) {
-  return pluginCatalog.jira.mention.test(text);
+  return composerMentions(text).some((token) => token.plugin === "jira");
 }
 
 /** A project on the configured instance. Never accept an arbitrary clone URL or a numeric ID. */
@@ -1250,6 +1283,7 @@ export const catalogResponseSchema = z.object({
           aliases: z.array(z.string()),
           readOnly: z.boolean().optional(),
           scmProvider: z.string().optional(),
+          repoUrl: z.string().url().nullable().optional(),
         }),
       ),
     }),

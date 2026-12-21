@@ -13,9 +13,10 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { pluginCatalog, pluginIds, type PluginId } from "@af/core/api-contract";
+import { composerMentions, pluginCatalog, pluginIds, type PluginId } from "@af/core/api-contract";
 import { Link } from "react-router";
-import { JiraLogo } from "@/components/jira-logo";
+import { PluginIcon, pluginColors } from "@/components/mention-chip";
+import { cn } from "@/lib/utils";
 import { usePlugins } from "@/hooks/use-plugins";
 import { focusAt, promptLimit, type ComposerField } from "@/components/composer-input";
 import { Button } from "@/components/ui/button";
@@ -34,13 +35,6 @@ interface PluginSuggestion extends FileSuggestion {
   plugin: PluginId;
 }
 
-const icons = { jira: JiraLogo };
-
-function PluginIcon({ id, className }: { id: PluginId; className: string }) {
-  const Icon = icons[id];
-  return <Icon brand className={className} />;
-}
-
 type Suggestion = SlashCommand | FileSuggestion | PluginSuggestion;
 
 // A file can have the same name as a plugin.
@@ -55,6 +49,7 @@ export function useComposerSuggestions(
   onChange: (value: string) => void,
   historyScope: string,
   plugins: boolean,
+  editable: boolean,
 ) {
   const id = useId();
   const history = useComposerHistory(value, historyScope);
@@ -64,14 +59,23 @@ export function useComposerSuggestions(
   const [caret, setCaret] = useState<number | null>(null);
   const restore = useRef<number | null>(null);
   const mention =
-    (files || plugins) && caret !== null && highlight !== null
+    editable && (files || plugins) && caret !== null && highlight !== null
       ? mentionAt(value, caret)
       : undefined;
   const fileResults = useFileSuggestions(files, mention?.query);
-  const used = plugins ? pluginIds.filter((id) => pluginCatalog[id].mention.test(value)) : [];
+  // Keep a matching @query editable until the user selects it or finishes typing.
+  function visibleMentions(text: string, editing?: number) {
+    return files || plugins
+      ? composerMentions(text).filter((token) =>
+          token.plugin ? plugins && token.index !== editing : !!files,
+        )
+      : [];
+  }
+  const tokens = visibleMentions(value, mention?.start);
+  const used = new Set(tokens.map((token) => token.plugin).filter(Boolean));
   const candidates =
     plugins && mention ? pluginIds.filter((id) => id.startsWith(mention.query.toLowerCase())) : [];
-  const directory = usePlugins(!!(candidates.length || used.length));
+  const directory = usePlugins(!!(candidates.length || used.size));
   const statuses = directory.data?.plugins ?? [];
   const choices: PluginSuggestion[] = statuses
     .filter((item) => candidates.includes(item.id))
@@ -95,7 +99,7 @@ export function useComposerSuggestions(
   const suggestions = groups.length > 0;
   const matches = suggestions
     ? groups.flatMap((group) => group.matches)
-    : commands && highlight !== null
+    : editable && commands && highlight !== null
       ? matchSlashCommands(commands, value)
       : [];
   const available = matches.filter((item) => !("disabled" in item && item.disabled));
@@ -134,14 +138,14 @@ export function useComposerSuggestions(
     const next = before + after;
     if (next.length > promptLimit) return;
     restore.current = before.length + (!command.repository && after.startsWith(" ") ? 1 : 0);
-    history.record(next, caret, restore.current);
+    history.record(next, caret, restore.current, !command.repository || tokens.length > 0);
     setCaret(restore.current);
     setHighlight(command.repository ? "" : null);
     onChange(next);
   }
 
   function handleKey(event: KeyboardEvent<ComposerField>) {
-    if (files) {
+    if (editable && (files || plugins)) {
       const previous = history.navigate(event);
       if (previous) {
         restore.current = previous.caret;
@@ -170,7 +174,8 @@ export function useComposerSuggestions(
   function trackCaret(next: number | null) {
     if (next !== caret) {
       setCaret(next);
-      setHighlight("");
+      const atChip = tokens.some((token) => token.index + token.raw.length === next);
+      setHighlight(atChip ? null : "");
     }
   }
 
@@ -204,7 +209,14 @@ export function useComposerSuggestions(
               <FileIcon className="size-4 shrink-0 text-muted-foreground" />
             )}
             <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2">
-              <span className="truncate sm:max-w-[60%] sm:shrink-0">{command.title}</span>
+              <span
+                className={cn(
+                  "truncate sm:max-w-[60%] sm:shrink-0",
+                  "plugin" in command && pluginColors[command.plugin],
+                )}
+              >
+                {command.title}
+              </span>
               <span className="truncate text-muted-foreground">{command.label}</span>
             </span>
           </>
@@ -227,20 +239,34 @@ export function useComposerSuggestions(
     run,
     handleKey,
     inputProps: {
-      "aria-autocomplete": commands || files || plugins ? ("list" as const) : undefined,
+      tokens,
+      "aria-autocomplete":
+        editable && (commands || files || plugins) ? ("list" as const) : undefined,
       "aria-controls": open ? id : undefined,
       "aria-activedescendant": active ? id + matches.indexOf(active) : undefined,
       onCaret: trackCaret,
       onFocus: () => setHighlight(""),
       onEdit: (text: string, position: number | null) => {
-        if (files) history.record(text, caret, position);
-        trackCaret(position);
-        setHighlight("");
+        const editing = position === null ? undefined : mentionAt(text, position)?.start;
+        const atChip = tokens.some(
+          (token) =>
+            token.plugin && token.index === editing && text.startsWith(token.raw, token.index),
+        );
+        if (files || plugins) {
+          history.record(
+            text,
+            caret,
+            position,
+            tokens.length > 0 || visibleMentions(text, editing).length > 0,
+          );
+        }
+        setCaret(position);
+        setHighlight(atChip ? null : "");
         onChange(text);
       },
     },
     pluginBadge: statuses
-      .filter((item) => used.includes(item.id) && !item.connected)
+      .filter((item) => used.has(item.id) && !item.connected)
       .map(({ id, demo }) => (
         <Link
           key={id}
@@ -249,8 +275,10 @@ export function useComposerSuggestions(
           title="Open plugin settings"
         >
           <PluginIcon id={id} className="size-3.5" />
-          Connect {pluginCatalog[id].name}
-          {demo && " demo"}
+          <span>
+            Connect <span className={pluginColors[id]}>{pluginCatalog[id].name}</span>
+            {demo && " demo"}
+          </span>
         </Link>
       )),
     menu: open && (

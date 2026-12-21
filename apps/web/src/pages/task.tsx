@@ -995,6 +995,7 @@ function TaskDetail({ id }: { id: string }) {
           <QueueEditor
             message={editing}
             files={files}
+            plugins={conversation && !isSetup}
             messages={feed.activity.queuedMessages}
             busy={queuedAction.isPending}
             onCancel={() => setEditing(undefined)}

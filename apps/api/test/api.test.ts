@@ -273,6 +273,7 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       name: "ledger",
       slug: "acme/ledger",
       aliases: ["books"],
+      repoUrl: "https://gitlab.example.test/code/acme/ledger",
     });
   });
 

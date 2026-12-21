@@ -1,4 +1,4 @@
-import type { RepositoryFilesQuery } from "@af/core/api-contract";
+import { pluginIds, type RepositoryFilesQuery } from "@af/core/api-contract";
 import { useQueries } from "@tanstack/react-query";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { repoRefLabel } from "@/lib/environments";
@@ -13,6 +13,11 @@ export function mentionAt(value: string, caret: number) {
   const match = /(?:^|[\s(])@([^\s@"]*)$/u.exec(value.slice(0, caret));
   if (!match) return;
   const query = match[1]!;
+  if (
+    query.startsWith("[") &&
+    pluginIds.some((id) => query.toLowerCase().startsWith("[" + id + "]"))
+  )
+    return;
   return { start: caret - query.length - 1, end: caret, query };
 }
 

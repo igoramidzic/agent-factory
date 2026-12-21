@@ -137,7 +137,15 @@ import type { createAnalyst } from "./analyst";
 import type { OidcSignIn } from "./oidc-signin";
 import { generateMcpToken, hashToken } from "./auth";
 import { HttpError, publicError } from "./errors";
-import { taskActivity, NameLookup, toMcpTokenDto, toEventDto, toInputDto, toTaskDto } from "./dto";
+import {
+  repositoryUrl,
+  taskActivity,
+  NameLookup,
+  toMcpTokenDto,
+  toEventDto,
+  toInputDto,
+  toTaskDto,
+} from "./dto";
 import { EventHub } from "./events";
 import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
 import type { createGitHubConnect } from "./github";
@@ -617,7 +625,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
               description: repo.description,
               aliases: repo.aliases,
               ...(options.editingEnabled && repo.readOnly && { readOnly: true }),
-              ...(github && { scmProvider: repo.scmProvider }),
+              scmProvider: repo.scmProvider,
+              repoUrl: repositoryUrl(repo, options.gitlabUrl),
             })),
         }))
         .filter((tla) => !search || tla.repos.length),

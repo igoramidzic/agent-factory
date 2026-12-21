@@ -59,6 +59,7 @@ export type QueueEntry = { seq: number; text: string };
 export function QueueEditor({
   message,
   files,
+  plugins = false,
   messages,
   busy,
   onCancel,
@@ -67,6 +68,7 @@ export function QueueEditor({
 }: {
   message: QueueEntry;
   files?: FileScope;
+  plugins?: boolean;
   messages: QueueEntry[];
   busy?: boolean;
   onCancel: () => void;
@@ -88,6 +90,7 @@ export function QueueEditor({
       placeholder="Edit queued message…"
       value={value}
       files={files}
+      plugins={plugins}
       focusKey={message.seq}
       onChange={setValue}
       readOnly={!!busy}
