@@ -22,7 +22,7 @@ function setup(
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
   workspaceEnvironments = true,
   executionAvailable = true,
-  devProcessCommands = false,
+  unisolatedCommands = false,
 ) {
   const environment = {
     id: crypto.randomUUID(),
@@ -47,7 +47,7 @@ function setup(
       chatModes: true,
       conversationsAvailable: true,
       executionAvailable,
-      ...(devProcessCommands && { devProcessCommands: true as const }),
+      ...(unisolatedCommands && { unisolatedCommands: true as const }),
       editingAvailable: true,
     })),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
@@ -68,9 +68,18 @@ function setup(
   };
 }
 
-it("warns about shared shell access in dev", async () => {
+it("says when chat commands run inside the service", async () => {
   setup(undefined, true, true, true);
-  await screen.findByText(/Dev shell commands share the job/);
+  await screen.findByText(
+    "Commands run inside the service and can access its files, credentials and network. Only use trusted code.",
+  );
+});
+
+it("shows no command notice when chats run commands in their own container", async () => {
+  const { client } = setup();
+  await vi.waitFor(() => expect(client.catalog).toHaveBeenCalled());
+  await screen.findByRole("group", { name: "Chat setup" });
+  expect(screen.queryByText(/run inside the service/)).toBeNull();
 });
 
 it("requests an edit turn when a saved environment supports drafts without commands", async () => {

@@ -64,6 +64,28 @@ export function CheckTiming({
   ) : null;
 }
 
+/** Saving a shell edit can fail independently of the command's exit code. */
+export function DraftWarning({ changes }: { changes: ExecutionResult["changes"] }) {
+  if (!changes?.unsaved.length && !changes?.incomplete) return null;
+  return (
+    <div className="min-w-0 text-xs wrap-anywhere text-warning">
+      {changes.incomplete && (
+        <p>Some workspace changes may be missing. Check the draft before publishing.</p>
+      )}
+      {changes.unsaved.length > 0 && (
+        <details>
+          <summary className="w-fit cursor-pointer">Changes not saved to the draft</summary>
+          <ul className="mt-1 grid gap-1 pl-4 font-mono text-foreground">
+            {changes.unsaved.map((path, index) => (
+              <li key={index}>{path}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function uncertainStatus(result: ExecutionResult) {
   return result.oomKilled ? "Out of memory" : "Outcome unknown";
 }

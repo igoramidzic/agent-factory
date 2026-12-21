@@ -10,10 +10,10 @@ Open a merge request in Reviews. The number beside a note links to `/reviews/<pr
 
 ### Enable and roll back
 
-1. Apply [migration 0027](../packages/db/migrations/0027_discussion_actions.sql) after 0026. Keep the flags off while updating all replicas. Start with [personal Reviews](cloud-run.md#read-only-gitlab-reviews) and check read access first.
-2. Use `AF_GITLAB_DISCUSSIONS=true` on the API only where `AF_SCM_GITLAB_MODE=read-write` and personal GitLab credentials allow API writes. The switch defaults to false. Changing the SCM mode can enable other workflows. Check those workflows before changing an existing read-only deployment.
+1. Apply all [migrations](../packages/db/migrations), including [discussion actions](../packages/db/migrations/0027_discussion_actions.sql). Configure [personal Reviews](cloud-run.md#read-only-gitlab-reviews).
+2. `AF_GITLAB_REVIEWS=true` and `AF_SCM_GITLAB_MODE=read-write` enable eligible human actions. The same write policy can allow GitLab publication.
 3. The developer needs a writable GitLab project in their accessible catalog plus Reporter or higher project or group access. Resolution also requires Developer or higher access or authorship of the MR. GitLab remains the final authority. A protected branch does not prevent a reviewer from replying. Forks, closed MRs, archived projects and missing revision pins are ineligible. Projects outside the catalog remain readable under the personal Reviews policy.
-4. To stop new mutations, turn off `AF_GITLAB_DISCUSSIONS` across the API. Leave the migration in place. An already dispatched request may finish. Authenticated status checks remain available through the client while Reviews is enabled. Turning off Reviews also stops those reads.
+4. To stop writes while retaining read access, use `AF_SCM_GITLAB_MODE=read-only`. To stop review access entirely disable `AF_GITLAB_REVIEWS`. Check pending action receipts before disabling the feature. Keep the migration in place.
 
 ### Requests and recovery
 
@@ -35,7 +35,7 @@ The [receipt store](../packages/db/src/discussion-actions.ts) records the reques
 
 ## Fix selected discussions in chat
 
-Enable `AF_GITLAB_REVIEW_FIXES` independently of human discussion writes on an installation with conversation execution, editing and isolated runners. Select one to eight open threads in a merge request published from your own linked chat. **Fix in chat** sends only the selected thread IDs and versions alongside the task, request ID and MR pin. The service fetches those threads again with personal credentials. Duplicates, changed or inaccessible notes, closed threads, outdated anchors and over 24,000 characters of serialized evidence fail the selection as a whole. Review and publish the resulting draft separately. Publication does not reply or resolve a discussion.
+With Reviews enabled and GitLab publication available, eligible chats can prepare fixes. Select one to eight open threads in a merge request published from your own linked chat. **Fix in chat** sends only the selected thread IDs and versions alongside the task, request ID and MR pin. The service fetches those threads again with personal credentials. Duplicates, changed or inaccessible notes, closed threads, outdated anchors and over 24,000 characters of serialized evidence fail the selection as a whole. Review and publish the resulting draft separately. Publication does not reply or resolve a discussion.
 
 ## Verification
 

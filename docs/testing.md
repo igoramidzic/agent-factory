@@ -6,7 +6,7 @@ Run commands from the repository root with Node 24 and the pnpm version in `pack
 
 | Goal                                   | Command                                                                                                                 |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Reproduce one regression               | `pnpm test packages/core/test/pipeline.test.ts -t "follow-up"`                                                          |
+| Reproduce one regression               | `pnpm test packages/core/test/drafts.test.ts -t "replays"`                                                              |
 | Check one workspace                    | `pnpm --filter @af/web test`                                                                                            |
 | Check the repository                   | `pnpm check`                                                                                                            |
 | Check formatting, lint and types alone | `pnpm check:static`                                                                                                     |
@@ -35,58 +35,30 @@ This example runs the full suite on a machine with Podman. The subshell uses a r
 )
 ```
 
-- Without a database, `pnpm test` skips the store, API, worker and end-to-end database suites. `REQUIRE_DB_TESTS=1` turns a missing URL into an explicit failure. Coverage thresholds always apply.
+- Without a database, `pnpm test` skips the store, API and end-to-end database suites. `REQUIRE_DB_TESTS=1` turns a missing URL into an explicit failure. Coverage thresholds always apply.
 - `AF_TEST_SANDBOX_PROCESS=1` runs the shared [sandbox contract](../packages/core/src/testing/sandbox-contract.ts) directly on a POSIX host in a temporary directory. Run only trusted test code on your machine.
-- `AF_TEST_SANDBOX_RUNTIME=podman` or `docker` runs the same contract in temporary containers. It includes a 75-second command and uses `docker.io/library/node:24-bookworm` unless `AF_TEST_SANDBOX_IMAGE` is set. The [service tests](runners.md#automatic-test-services) also need `docker.io/library/postgres:17` and `docker.io/library/redis:7-alpine`. The runtime can pull these images on first use. Each run gets a unique factory label. Keep cleanup scoped to fixtures created by that run.
+- `AF_TEST_SANDBOX_RUNTIME=podman` or `docker` runs the same contract in temporary containers. It includes a 75-second command and uses `docker.io/library/node:24-bookworm` unless `AF_TEST_SANDBOX_IMAGE` is set. Keep cleanup scoped to fixtures created by that run.
 
-For private editing use the same disposable server and sandbox settings. `pnpm test packages/core/test/drafts.test.ts apps/api/test/drafts.test.ts apps/worker/test/execution.test.ts apps/web/test/changes-panel.test.tsx` exercises overlay validation, migration, authorization, cancellation and recovery, remote claims, real checkout and the panel. Use the full unfiltered run for coverage. The [browser trial](workspace-v1.md#verified-private-drafts) records separate live-model observations. Keep live tests on a dedicated schema and ports with private execution only.
+Test [private edits](workspace-chat.md) with `pnpm test packages/core/test/drafts.test.ts apps/api/test/drafts.test.ts apps/api/test/chat-work.test.ts apps/web/test/changes-panel.test.tsx`. The end-to-end test uses a temporary Git repository, real PostgreSQL and trusted scripted commands running on the host. Verify checkout reuse, restoration, the approval boundary and actual branch contents.
 
-For [explicit publication](workspace-v1.md#verified-publication), use the same database and container settings with `pnpm test apps/worker/test/publication.test.ts apps/worker/test/remote-store.test.ts apps/web/test/publication.test.tsx apps/web/test/activity.test.ts packages/core/test/publication.test.ts packages/scm-git/test/github.test.ts packages/scm-gitlab/test/gitlab.test.ts`. The worker suite uses temporary bare repositories, a scripted independent reviewer and simulated hosted requests. Inspect actual refs, parent and tree, provider call counts and the persisted event sequence. Keep all write tests on disposable fixtures.
+Test [publication](workspace-api.md#publish-a-private-draft) with `pnpm test apps/api/test/publication.test.ts apps/web/test/publication.test.tsx packages/core/test/publication.test.ts`. The API suite uses disposable bare repositories and simulated hosted requests. Inspect refs, parent commits, provider call counts and the persisted event sequence. Keep write tests on disposable fixtures.
 
 For [private GitLab reviews](workspace-api.md#private-gitlab-reviews), use the disposable database with `pnpm test apps/api/test/reviews.test.ts apps/web/test/reviews.test.tsx packages/scm-gitlab/test/gitlab.test.ts packages/db/test/db.test.ts packages/core/test/pi.test.ts apps/web/test/changelog.test.tsx`. The [two-account fixture](../apps/api/test/review-fixture.ts) uses a controlled GitLab fetch transport, real HTTP clients and scripted Pi. The [trial record](workspace-v1.md#verified-gitlab-reviews) separates local timings from live deployment checks.
 
-### Offline private checks
+### Public pages and workspace images
 
-For the optional real pnpm suite use [the image build](local.md#build-an-offline-pnpm-image) with an isolated fixture containing `{"private":true,"packageManager":"pnpm@12.4.1","devDependencies":{"vitest":"5.1.2"},"scripts":{"postinstall":"exit 91","test":"vitest run"}}` as `package.json`. Generate `pnpm-lock.yaml` once with `pnpm install --lockfile-only --ignore-scripts` using that version. Keep both files. Name the prepared image `$AF_TEST_PNPM_IMAGE:ready` and build two disposable variants. Run on the same platform as the builder with the integration settings above.
-
-```sh
-export AF_TEST_PNPM_FIXTURE="$PROJECT" AF_TEST_PNPM_IMAGE=localhost/af-offline-fixture
-for omit in cache store; do
-  printf 'FROM %s:ready\nRUN mv /home/node/pnpm-%s /home/node/disabled\n' "$AF_TEST_PNPM_IMAGE" "$omit" |
-    podman build --network none -t "$AF_TEST_PNPM_IMAGE:no-$omit" -f - "$AF_TEST_PNPM_FIXTURE"
-done
-export AF_TEST_PNPM_BUNDLE="$PROJECT/cache.tar.gz"
-podman run --rm --network none "$AF_TEST_PNPM_IMAGE:ready" tar -C /home/node -czf - pnpm-store pnpm-cache > "$AF_TEST_PNPM_BUNDLE"
-AF_TEST_TIMINGS=1 pnpm test apps/worker/test/execution.test.ts apps/worker/test/publication.test.ts packages/sandbox-docker/test/integration.test.ts --silent=false
-```
-
-The failing lifecycle script detects an unexpected install in the command copy. The fixture also verifies a real assertion failure, successful fix, reuse, replacement, lockfile invalidation, publication verification and independent setup failures. The [approved mirror](runners.md#optional-approved-pnpm-downloads) trial uses the bundle with simulated DNS and HTTPS responses. It verifies warm revocation and rejects confirmation after policy changes. No dependency downloads occur inside the boxes.
-
-### Saved environment images
-
-Build the [profile images](saved-environments.md) once. With the disposable test database and runtime settings above, run the offline project checks and cache tests.
-
-```sh
-pnpm environments:build
-export AF_TEST_SANDBOX_RUNTIME=podman AF_TEST_ENVIRONMENT_IMAGES=1
-export AF_TEST_NODE_IMAGE=localhost/af-environment-node:v1
-export AF_TEST_PYTHON_IMAGE=localhost/af-environment-python:v1
-export AF_TEST_DOTNET_IMAGE=localhost/af-environment-dotnet:v1
-pnpm test apps/worker/test/profile-images.test.ts apps/worker/test/environment.test.ts packages/sandbox-docker/test/integration.test.ts
-```
-
-The local tests cover real container execution. The Cloud Run CLI, object storage and GitLab publication tests use simulated services. See the [acceptance checks](saved-environments.md#acceptance-and-rollback) for a separate staging rollout.
+Use `pnpm test apps/api/test/web-fetch.test.ts packages/core/test/repository.test.ts` for public web request policy and model tool behavior. These tests use controlled responses. For [profile selection](saved-environments.md#local-setup), run `pnpm test packages/adapters/test/environment-image.test.ts`. Test an actual image separately with `AF_TEST_SANDBOX_IMAGE` and `AF_TEST_SANDBOX_RUNTIME`.
 
 ## Decide what to test
 
 Start with the smallest real boundary that would expose a broken change. For a fix, run the regression against the original behavior and check that it fails for the expected reason. Keep the test when the fix lands.
 
-| Change                          | Evidence to preserve                                                                                                                                                                                                                                                                               |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Domain rule or agent protocol   | Use a table of valid, invalid and boundary inputs. Include incomplete model output. Test decisions and persisted state with scripted agents.                                                                                                                                                       |
-| Queue, migration, API or worker | Exercise the real PostgreSQL store. Check ownership, cross-user denial and retries. Use the [end-to-end suite](../apps/worker/test/e2e.test.ts) for behavior crossing components.                                                                                                                  |
-| External provider               | Fake the remote boundary. Use local Git repositories, throwaway directories and the shared contracts to check effects. Never depend on public repositories staying online.                                                                                                                         |
-| Web or terminal interaction     | Drive the real control. Check the visible result and outbound request, including cancellation and recovery. See [task creation](../apps/web/test/task-composer.test.tsx) and [terminal input](../apps/cli/test/prompt.test.ts). Use a real browser for layout, rendering or browser-specific APIs. |
+| Change                             | Evidence to preserve                                                                                                                                                                                                                                                                               |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Domain rule or agent protocol      | Use a table of valid, invalid and boundary inputs. Include incomplete model output. Test decisions and persisted state with scripted agents.                                                                                                                                                       |
+| Queue, migration, API or chat work | Exercise the real PostgreSQL store. Check ownership, cross-user denial and retries. Use the [end-to-end suite](../apps/api/test/chat-work.test.ts) for behavior crossing components.                                                                                                               |
+| External provider                  | Fake the remote boundary. Use local Git repositories, throwaway directories and the shared contracts to check effects. Never depend on public repositories staying online.                                                                                                                         |
+| Web or terminal interaction        | Drive the real control. Check the visible result and outbound request, including cancellation and recovery. See [task creation](../apps/web/test/task-composer.test.tsx) and [terminal input](../apps/cli/test/prompt.test.ts). Use a real browser for layout, rendering or browser-specific APIs. |
 
 Prefer controlled promises, fake clocks and observable conditions over fixed waits. Restore environment changes and close resources on failure. Never put credentials, developer state or a shared destructive cleanup in a fixture.
 

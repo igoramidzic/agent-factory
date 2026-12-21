@@ -6,15 +6,9 @@ For a merge request published from your own coding chat, **Fix in chat** can bri
 
 ## Enable and roll back
 
-Start with [personal GitLab Reviews](cloud-run.md#read-only-gitlab-reviews). Deploy compatible API and conversation workers together before enabling job requests. CI extends the existing review pin JSON with an optional job reference and needs no additional migration. These switches default to false.
+Configure [personal GitLab Reviews](cloud-run.md#read-only-gitlab-reviews) with `AF_GITLAB_REVIEWS=true`. This includes job enumeration, on-demand trace excerpts and diagnosis. Confirm that filtered job evidence may reach the configured model before enabling Reviews. No separate CI or trace switches remain.
 
-| API setting              | Enables                                                                                                                                        |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AF_GITLAB_CI`           | Read current pipeline and jobs with personal GitLab credentials.                                                                               |
-| `AF_GITLAB_CI_TRACES`    | With CI enabled, allow explicit excerpt requests and diagnoses.                                                                                |
-| `AF_GITLAB_REVIEW_FIXES` | With execution, editing and isolated runners enabled, allow eligible linked chats to request a draft. Job fixes also require both CI switches. |
-
-Turn off traces to stop new excerpts and diagnoses while keeping job links and ordinary chat. Disable CI to stop job enumeration. In-flight requests may complete. Disabling review fixes also stops fixes from [selected discussions](workspace-discussions.md). No CI feature retries, cancels or modifies GitLab jobs. The existing security pipeline detector is independent.
+Eligible chats with GitLab publication access can request a draft fix. Set `AF_SCM_GITLAB_MODE=read-only` to disable GitLab writes and these fixes. Turn off `AF_GITLAB_REVIEWS` to stop new review and CI requests. In-flight requests may finish.
 
 ## Evidence and access
 

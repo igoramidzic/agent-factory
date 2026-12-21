@@ -1,71 +1,11 @@
-import {
-  ArrowRightIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  GitCommitHorizontalIcon,
-  ShieldCheckIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { GitCommitHorizontalIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
-import { dependencyOptions, type DependencyAccess } from "@/lib/environments";
 
 interface ReviewProps {
-  step: 0 | 1;
-  access: DependencyAccess;
   repositories: { slug: string; sha?: string; inspected: boolean; primary: boolean }[];
-  onAccessChange: (value: DependencyAccess) => void;
-  onStepChange: (step: 0 | 1) => void;
   onClose: () => void;
   onComplete: (skip: boolean) => void;
-}
-
-function AccessChoices({ access, onAccessChange }: Pick<ReviewProps, "access" | "onAccessChange">) {
-  const id = useId();
-  return (
-    <div className="grid gap-3">
-      <fieldset className="grid min-w-0 gap-1.5">
-        <legend className="sr-only">Dependency access</legend>
-        {dependencyOptions.map(({ value, title, detail }) => (
-          <label
-            key={value}
-            className="flex cursor-pointer items-start gap-2.5 border px-3 py-2 hover:bg-muted focus-within:ring-1 focus-within:ring-ring has-checked:border-foreground/60 has-checked:bg-muted/60"
-          >
-            <input
-              type="radio"
-              name={id}
-              value={value}
-              checked={access === value}
-              aria-labelledby={id + value}
-              aria-describedby={id + value + "-detail"}
-              onChange={() => onAccessChange(value)}
-              onKeyDown={(event) => {
-                // The review may be mounted inside the chat form.
-                if (event.key === "Enter") event.preventDefault();
-              }}
-              className="mt-0.5 size-3.5 shrink-0 accent-primary"
-            />
-            <span className="grid gap-0.5">
-              <span id={id + value} className="font-medium">
-                {title}
-              </span>
-              <span id={id + value + "-detail"} className="text-muted-foreground">
-                {detail}
-              </span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <div className="flex items-start gap-2 text-muted-foreground">
-        <ShieldCheckIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-        <p>
-          Isolated commands run offline. Shared dev jobs have network access, so choosing Offline
-          only disables their shell commands. This choice applies to future chats.
-        </p>
-      </div>
-    </div>
-  );
 }
 
 function RepositoryPins({ repositories }: Pick<ReviewProps, "repositories">) {
@@ -115,23 +55,10 @@ function RepositoryPins({ repositories }: Pick<ReviewProps, "repositories">) {
   );
 }
 
-export function EnvironmentReview({
-  step,
-  access,
-  repositories,
-  onAccessChange,
-  onStepChange,
-  onClose,
-  onComplete,
-}: ReviewProps) {
+export function EnvironmentReview({ repositories, onClose, onComplete }: ReviewProps) {
   const id = useId();
   const content = useRef<HTMLDivElement>(null);
-  const previous = useRef(step);
-  useEffect(() => {
-    // The navigation arrow just used becomes disabled on the new step.
-    if (previous.current !== step) content.current?.focus({ preventScroll: true });
-    previous.current = step;
-  }, [step]);
+  useEffect(() => content.current?.focus({ preventScroll: true }), []);
   return (
     <section
       aria-labelledby={id}
@@ -139,30 +66,9 @@ export function EnvironmentReview({
     >
       <header className="flex shrink-0 items-center justify-between gap-1 px-3 pt-2.5 sm:px-4">
         <h3 id={id} aria-live="polite" className="text-sm font-medium">
-          {step === 0 ? "Review dependency access" : "Review repositories"}
+          Review repositories
         </h3>
         <div className="flex shrink-0 items-center gap-0.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Previous review step"
-            disabled={step === 0}
-            onClick={() => onStepChange(0)}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="text-muted-foreground tabular-nums">{step + 1} of 2</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Next review step"
-            disabled={step === 1}
-            onClick={() => onStepChange(1)}
-          >
-            <ChevronRightIcon />
-          </Button>
           <Button
             type="button"
             variant="ghost"
@@ -175,31 +81,20 @@ export function EnvironmentReview({
         </div>
       </header>
       <div
-        key={step}
         ref={content}
         tabIndex={0}
         role="group"
         aria-labelledby={id}
         className="min-h-16 overflow-y-auto overscroll-contain px-3 py-3 focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-4"
       >
-        {step === 0 ? (
-          <AccessChoices access={access} onAccessChange={onAccessChange} />
-        ) : (
-          <RepositoryPins repositories={repositories} />
-        )}
+        <RepositoryPins repositories={repositories} />
       </div>
       <footer className="flex shrink-0 items-center justify-end gap-2 px-3 pb-3 sm:px-4">
         <Button type="button" variant="ghost" onClick={() => onComplete(true)}>
           Skip
         </Button>
         <Button type="button" onClick={() => onComplete(false)}>
-          {step === 0 ? (
-            <>
-              Next <ArrowRightIcon data-icon="inline-end" />
-            </>
-          ) : (
-            "Finish review"
-          )}
+          Finish review
         </Button>
       </footer>
     </section>

@@ -24,8 +24,6 @@ it.skipIf(!hasTestDatabase)(
     const lib = await createGitFixture({ "index.ts": "export const lib = 2;\n" });
     const env = loadEnv({
       AF_PROFILE: "local",
-      AF_CONVERSATION_EXECUTION: "true",
-      AF_CONVERSATION_EDITS: "true",
       AF_GITLAB_ENABLED: "false",
       AF_GITHUB_ENABLED: "false",
     });
@@ -35,8 +33,7 @@ it.skipIf(!hasTestDatabase)(
       discovery,
       store,
       auth: createTokenAuth(store),
-      executionEnabled: true,
-      editingEnabled: true,
+      chat: { shell: true, unisolated: false, web: true, publishes: [] },
       privateRepositories: repositories,
       gitlabEnabled: false,
     });

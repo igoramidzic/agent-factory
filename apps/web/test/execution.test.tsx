@@ -205,7 +205,7 @@ it("explains a setup miss without displaying a command duration, limit or output
   );
   const view = renderPage(<Timeline items={buildTimeline(log)} />);
   await userEvent.setup().click(screen.getByRole("button", { name: /Tests did not run/ }));
-  expect(screen.getByText(/Offline registry metadata for vitest missing/)).toBeTruthy();
+  expect(screen.getByText(/Dependencies for vitest could not be installed/)).toBeTruthy();
   expect(view.container.textContent).toContain("Restore 212ms · Setup 453ms");
   expect(view.container.textContent).not.toMatch(/Exit|30s limit|Command 0/);
   expect(screen.queryByLabelText("Command output")).toBeNull();
@@ -257,4 +257,49 @@ it("reports the service that failed to start without claiming dependencies faile
   await userEvent.setup().click(screen.getByRole("button", { name: /Service startup failed/ }));
   expect(screen.getByText(/Could not start Redis/)).toBeTruthy();
   expect(view.container.textContent).not.toMatch(/Dependency setup|PostgreSQL|Exit|30s limit/);
+});
+
+it("warns about unsaved shell changes even when a successful command is collapsed", async () => {
+  const log = events({
+    phase: "completed",
+    result: {
+      ...result,
+      exitCode: 0,
+      changes: { saved: 1, unsaved: ["assets/preview <img>.png", "notes.bin"] },
+    },
+  });
+  renderPage(<Timeline items={buildTimeline(log)} />);
+  const command = screen.getByRole("button", { name: /pnpm test.*Exit 0/ });
+  expect(command.getAttribute("aria-expanded")).toBe("false");
+  const warning = screen.getByText("Changes not saved to the draft");
+  await userEvent.setup().click(warning);
+  expect(screen.getByText("assets/preview <img>.png")).toBeTruthy();
+  expect(screen.getByText("notes.bin")).toBeTruthy();
+  expect(screen.queryByRole("img")).toBeNull();
+});
+it("warns when the workspace could not be fully inspected even without individual filenames", () => {
+  renderPage(
+    <Timeline
+      items={buildTimeline(
+        events({
+          phase: "completed",
+          result: { ...result, exitCode: 0, changes: { saved: 1, unsaved: [], incomplete: true } },
+        }),
+      )}
+    />,
+  );
+  expect(screen.getByText(/Check the draft before publishing/)).toBeTruthy();
+});
+it("does not warn for fully saved shell changes", () => {
+  renderPage(
+    <Timeline
+      items={buildTimeline(
+        events({
+          phase: "completed",
+          result: { ...result, exitCode: 0, changes: { saved: 1, unsaved: [] } },
+        }),
+      )}
+    />,
+  );
+  expect(screen.queryByText(/not saved to the draft|Check the draft before publishing/)).toBeNull();
 });

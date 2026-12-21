@@ -43,8 +43,6 @@ it.skipIf(!hasTestDatabase)(
     });
     const env = loadEnv({
       AF_PROFILE: "local",
-      AF_CONVERSATION_EXECUTION: "true",
-      AF_CONVERSATION_EDITS: "true",
       AF_GITHUB_ENABLED: "false",
       AF_GITLAB_ENABLED: "false",
     });
@@ -54,8 +52,7 @@ it.skipIf(!hasTestDatabase)(
       taskModels: { available: [model, "unknown"], default: model },
       store,
       auth: createTokenAuth(store),
-      executionEnabled: true,
-      editingEnabled: true,
+      chat: { shell: true, unisolated: false, web: true, publishes: [] },
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
     });
@@ -106,6 +103,8 @@ it.skipIf(!hasTestDatabase)(
         other = await client("two");
       expect(await owner.catalog()).toMatchObject({ chatModes: true, imageModels: [model] });
       const box = await owner.createTask({ repo: "sample", prompt: "busy" });
+      // Simulate an outstanding task from the previous release.
+      await pool.query("UPDATE tasks SET options=options-'workflow' WHERE id=$1", [box.id]);
       expect((await store.claimNextTask("only-box", 120000))?.id).toBe(box.id);
       const warn = vi.fn();
       let version = 0;
@@ -294,8 +293,7 @@ it.skipIf(!hasTestDatabase)(
       const worker = requestId();
       const execution = await vi.waitFor(
         async () => {
-          const work = (await store.claimWork(worker, 30000, { max: 2, perUser: 2, drafts: true }))
-            ?.execution;
+          const work = (await store.claimWork(worker, 30000, { max: 2, perUser: 2 }))?.execution;
           if (!work) throw Error("Waiting for approved edit");
           return work;
         },

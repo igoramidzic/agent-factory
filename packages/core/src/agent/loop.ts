@@ -19,6 +19,7 @@ import type { RepositoryAccess, RepositoryDiscovery } from "../ports/repository"
 import type { AgentRole } from "../domain";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
+import type { WebFetch } from "./web";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -258,8 +259,8 @@ export interface ConversationOptions {
   onContext?: (context: AgentContext) => Promise<void>;
   drafts?: {
     editable: boolean;
-    /** GitLab tree edits and optional confirmed publication. Command access is separate. */
-    gitlabOnly?: { publication: boolean };
+    /** False when this deployment cannot push for the repository's provider. */
+    publishable?: boolean;
     recovery: boolean;
     current?: DraftContent;
     diff: (turn: number | null) => Promise<FileDiff[]>;
@@ -276,6 +277,8 @@ export interface ConversationOptions {
   discovery?: RepositoryDiscovery;
   jira?: JiraPlugin | "disconnected";
   analyst?: CodebaseAnalyst | "disconnected";
+  /** Reads public web pages. Absent: the chat has no web access. */
+  web?: WebFetch;
   /** Untrusted display name for the selected repository, never a remote URL. */
   analystRepository?: string;
   canSelectTarget?: boolean;

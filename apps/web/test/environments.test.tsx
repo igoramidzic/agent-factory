@@ -134,6 +134,8 @@ it("saves selected repositories, switches target for this chat and submits the e
   await screen.findByText("No saved environments yet.");
   await user.click(await button("New environment"));
   await user.click(await button("Manual setup"));
+  expect(screen.getByText(/reuse installed packages until that workspace expires/)).toBeTruthy();
+  expect(screen.queryByText(/enabled runners|48 hours/i)).toBeNull();
   await user.type(screen.getByRole("textbox", { name: "Environment name" }), "Checkout");
   await user.click(screen.getByRole("combobox", { name: "Project type" }));
   await user.click(await option("Python"));
@@ -158,7 +160,6 @@ it("saves selected repositories, switches target for this chat and submits the e
   expect(saveEnvironment).toHaveBeenCalledWith({
     name: "Checkout",
     profile: "python",
-    dependencyAccess: "public",
     repositories: [refs[1], refs[0], refs[3], refs[4]],
   });
   expect(createConversation).not.toHaveBeenCalled();
@@ -279,23 +280,20 @@ it("requires a new default after removing the working repository and supports cl
   expect((await button("Save and use")).hasAttribute("disabled")).toBe(true);
 });
 
-it("opts an existing mirror environment into public packages for future chats", async () => {
+it("omits obsolete dependency settings when updating an older environment", async () => {
   const { user, saveEnvironment } = setup([{ ...base, dependencyAccess: "approved" }]);
   await user.click(await button("Default environment"));
   await user.click(await button("Manage environments"));
   await user.click(await button("Edit Checkout"));
-  const access = screen.getByRole("combobox", { name: "Dependency access" });
-  expect(access.textContent).toContain("Approved pnpm mirror");
-  await user.click(access);
-  await user.click(await option("Public packages"));
-  screen.getByText(/registries can see package names and versions/);
+  expect(screen.queryByRole("combobox", { name: "Dependency access" })).toBeNull();
   await user.click(await button("Save and use"));
+  await waitFor(() => expect(saveEnvironment).toHaveBeenCalledTimes(1));
+  expect(saveEnvironment.mock.calls[0]![0]).not.toHaveProperty("dependencyAccess");
   await waitFor(() =>
     expect(saveEnvironment).toHaveBeenCalledWith(
       expect.objectContaining({
         id: base.id,
         version: base.version,
-        dependencyAccess: "public",
       }),
     ),
   );
@@ -320,7 +318,6 @@ it("updates and deletes the selected version, preserving the chat text", async (
   expect(saveEnvironment).toHaveBeenCalledWith({
     ...base,
     name: "Billing",
-    dependencyAccess: "approved",
     repositories: refs.slice(0, 3),
   });
   await user.click(await button("Delete Billing"));
@@ -756,18 +753,9 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
   const notes = await screen.findByDisplayValue("Run pytest.");
   await user.type(notes, " Use fixtures.");
   await user.click(await button("Hide panel"));
-  await user.click(await button("Needs attention 2"));
-  const approved = () => screen.getByRole("radio", { name: "Approved pnpm mirror" });
-  await user.click(approved());
-  await user.click(await button("Skip"));
+  await user.click(await button("Needs attention 1"));
   await screen.findByText("abcde123");
-  await user.click(await button("Close review"));
-  await user.click(await button("Needs attention 2"));
-  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Public packages" }).checked).toBe(
-    true,
-  );
-  await user.click(approved());
-  await user.click(await button("Next review step"));
+  expect(screen.queryByRole("radio")).toBeNull();
   await user.click(await button("Close review"));
   await user.click(await button("Needs attention 1"));
   await user.click(await button("Finish review"));
@@ -794,7 +782,6 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
     name: "api",
     profile: "python",
     instructions: "Run pytest. Use fixtures.",
-    dependencyAccess: "approved",
     repositories: refs.slice(0, 2),
   });
   expect(readDraft(key).environment).toEqual({ id, version: 1 });

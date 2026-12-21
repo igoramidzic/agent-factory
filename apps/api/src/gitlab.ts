@@ -19,7 +19,6 @@ import { projectPath, ScmError, type GitLabDirectory, type GitLabProject } from 
 import { HttpError } from "./errors";
 
 export interface GitLabConnectOptions {
-  devReadableGitLab?: boolean;
   /** The instance, for saying where the factory looks even when it has no token. */
   url: string;
   /**
@@ -106,7 +105,9 @@ function blockedReason(project: GitLabProject) {
 
 export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnect {
   const { store } = options;
-  const readable = options.devReadableGitLab && typeof options.directory === "function";
+  // With their own token, a person can chat about every project they can read.
+  // One they cannot push to stays read-only.
+  const readable = typeof options.directory === "function";
   const directoryFor = async (userId: string): Promise<GitLabDirectory | null> =>
     typeof options.directory === "function" ? options.directory(userId) : options.directory;
 

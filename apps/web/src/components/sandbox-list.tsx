@@ -139,8 +139,10 @@ export function SandboxList({
             <DialogTitle>Kill this box?</DialogTitle>
             <DialogDescription>
               {running
-                ? `"${target.task?.title}" is still running in it and will be cancelled. Work it has not published is lost; send the task a message afterwards to start it again.`
-                : `${target?.id} is removed with ${runtime}. Nothing is running in it for a task.`}
+                ? `The current turn in "${target.task?.title}" will be cancelled.`
+                : `${target?.id} will be removed from ${runtime}.`}{" "}
+              Saved drafts stay available. Installed packages and unsaved workspace changes will be
+              lost.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

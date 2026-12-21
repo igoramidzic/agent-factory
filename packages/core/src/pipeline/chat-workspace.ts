@@ -7,7 +7,6 @@ import {
   type WorkspaceProvider,
   type WorkspaceRepositories,
 } from "../ports/workspace";
-import { allowsDevProcessCommand, type DevProcessRepos } from "../ports/execution";
 import { validateContent } from "./drafts";
 import { initialState, parseState } from "./state";
 
@@ -16,11 +15,10 @@ import { initialState, parseState } from "./state";
 export function managedWorkspaces(ports: {
   repositories?: WorkspaceRepositories;
   workingDraft(task: Task): Promise<WorkspaceDraft>;
-  execution: boolean;
-  editing: boolean;
-  gitlabDraftsOnly?: boolean;
-  devProcessRepos?: DevProcessRepos;
-  publication?: boolean;
+  /** Whether chats run shell commands here. Reading and editing need no shell. */
+  shell: boolean;
+  /** Whether this deployment can push for a provider. */
+  publishes(provider: string): boolean;
 }): WorkspaceProvider {
   return {
     async open(task, context, signal) {
@@ -33,21 +31,8 @@ export function managedWorkspaces(ports: {
         !!task.repoId &&
         !task.options.setupEnvironment &&
         (!state.intent || state.intent === "edit");
-      const gitlabOnly = ports.gitlabDraftsOnly || !!ports.devProcessRepos;
-      const execute =
-        work &&
-        ports.execution &&
-        !ports.gitlabDraftsOnly &&
-        (!draft || ports.editing) &&
-        (!ports.devProcessRepos ||
-          allowsDevProcessCommand(ports.devProcessRepos, repo, task.environment));
-      const editable =
-        work &&
-        ports.editing &&
-        !!repo &&
-        !repo.readOnly &&
-        !recovery &&
-        (execute || (gitlabOnly && repo.scmProvider === "gitlab"));
+      const execute = work && ports.shell && !!repo;
+      const editable = work && !!repo && !repo.readOnly && !recovery;
       const access = task.repoId ? ports.repositories?.(task, signal) : undefined;
       let opened: RepositoryRevision | undefined;
       const matches = (revision: RepositoryRevision) =>
@@ -124,7 +109,7 @@ export function managedWorkspaces(ports: {
             editable,
             recovery,
             diff,
-            ...(gitlabOnly && { gitlabOnly: { publication: !!ports.publication } }),
+            publishable: !!repo && !repo.readOnly && ports.publishes(repo.scmProvider),
           },
           execution: { ...context, turn: state.turn, enabled: execute },
         },

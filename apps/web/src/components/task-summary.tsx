@@ -311,7 +311,7 @@ export function TaskSummary({
   panel,
   children,
 }: {
-  task: TaskDto;
+  task: TaskDto & { historyOnly?: boolean };
   timing: StageTiming;
   step: string | undefined;
   context?: AgentContext;
@@ -357,7 +357,7 @@ export function TaskSummary({
     </Button>
   );
   const doing =
-    active && !cancelling && !loading && task.status !== "awaiting_input"
+    active && !task.historyOnly && !cancelling && !loading && task.status !== "awaiting_input"
       ? meter?.compacting
         ? "compacting"
         : nowDoing(task, step)

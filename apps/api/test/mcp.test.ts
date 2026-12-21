@@ -117,7 +117,6 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
       prompt,
       repo: "books",
       base_branch: "develop",
-      max_review_rounds: 2,
       requesterId: eve.user.id,
     };
     const start = () => agent.callTool({ name: "submit_task", arguments: args });
@@ -132,13 +131,10 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     expect(retry.structuredContent).toMatchObject({ task: { id: task.id } });
     expect(await db.store.getTask(task.id)).toMatchObject({
       requesterId: ada.user.id,
-      options: { baseBranch: "develop", maxReviewRounds: 2, startSource: "mcp" },
+      options: { baseBranch: "develop", workflow: "conversation", startSource: "mcp" },
     });
     expect((await ada.api.listTasks()).tasks).toMatchObject([{ id: task.id, startSource: "mcp" }]);
-    expect((await ada.api.listEvents(task.id)).events.map((e) => e.type)).toEqual([
-      "task.created",
-      "repo.resolved",
-    ]);
+    expect((await ada.api.listEvents(task.id)).events.map((e) => e.type)).toEqual(["task.created"]);
     expect(
       (await agent.callTool({ name: "get_task", arguments: { task_id: task.id } }))
         .structuredContent,
@@ -159,7 +155,6 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
       prompt,
       repo: "PAY/ledger",
       baseBranch: "develop",
-      maxReviewRounds: 2,
     };
     const replay = await app.inject({
       method: "POST",
@@ -169,7 +164,9 @@ describe.skipIf(!hasTestDatabase)("agent connections", () => {
     });
     expect(replay.statusCode).toBe(200);
     expect(replay.json()).toMatchObject({ id: task.id, startSource: "mcp" });
-    await expect(ada.api.createTask({ ...apiBody, pr: 12 })).rejects.toMatchObject({ status: 409 });
+    await expect(ada.api.createTask({ ...apiBody, baseBranch: "other" })).rejects.toMatchObject({
+      status: 409,
+    });
     const manual = await eve.api.createTask(apiBody);
     expect(manual.id).not.toBe(task.id);
     expect(manual.startSource).toBe("manual");

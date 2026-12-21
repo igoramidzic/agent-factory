@@ -267,3 +267,22 @@ it("commits to the open request after the first publication, and names each host
   await u.click(button("Push branch"));
   expect(git.onPrompt).toHaveBeenCalledWith("Push the current changes to a new branch.", revision);
 });
+
+it("previews a plain Git push without offering another run of checks or independent review", async () => {
+  const u = user();
+  const { publication } = show(undefined, { base: { ...base, provider: "git" } });
+  await u.click(button("More publishing options"));
+  await u.click(await screen.findByRole("menuitem", { name: "Edit details first" }));
+  const form = within(screen.getByRole("dialog"));
+  expect(form.getByText(/Nothing is sent until you confirm/)).toBeTruthy();
+  expect(form.queryByText(/independent review|run checks/i)).toBeNull();
+  await u.type(form.getByLabelText("Commit message"), "Update");
+  await u.click(form.getByRole("button", { name: "Preview push" }));
+  await waitFor(() => expect(publication).toHaveBeenCalledOnce());
+  expect(publication.mock.calls[0]?.[1]).toMatchObject({
+    action: "prepare",
+    message: "Update",
+    revision,
+  });
+  expect(publication.mock.calls[0]?.[1]).not.toHaveProperty("createRequest");
+});

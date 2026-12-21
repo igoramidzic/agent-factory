@@ -346,3 +346,35 @@ it("titles a new side chat's tab with its first question at once, then with its 
   answer({ ...proposal, kind: "answer", text: "Three times." });
   await waitFor(() => expect(tabs()).toEqual([["Explain retry limits", "true"]]));
 });
+
+it("keeps side questions available without offering to forward them to a read-only task", async () => {
+  const user = userEvent.setup();
+  const chatId = crypto.randomUUID();
+  open({
+    getTask: async () =>
+      taskDetail({ historyOnly: true, sideChatAvailable: true, status: "completed" }),
+    sideChats: async () => ({
+      chats: [{ id: chatId, title: "Previous question" }],
+      turns: [
+        proposal,
+        { ...proposal, kind: "answer", id: crypto.randomUUID(), text: "An answer" },
+      ],
+    }),
+    listEvents: async () => ({
+      events: [
+        {
+          taskId: task.id,
+          seq: 1,
+          type: "user.message",
+          payload: { text: proposal.text, sideChatId: chatId },
+          createdAt: task.createdAt,
+        },
+      ],
+    }),
+  });
+  await user.click(await screen.findByRole("button", { name: "From side chat" }));
+  await input();
+  expect(history().getByText(proposal.text)).toBeTruthy();
+  expect(history().getByText("An answer")).toBeTruthy();
+  expect(history().queryByRole("button", { name: /main chat|Review request/ })).toBeNull();
+});

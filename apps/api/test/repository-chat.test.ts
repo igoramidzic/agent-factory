@@ -104,6 +104,8 @@ it.skipIf(!hasTestDatabase)(
       const owner = await client("one");
       const admin = await client("two");
       const box = await owner.createTask({ repo: "ledger", prompt: "busy" });
+      // Simulate an outstanding task from the previous release.
+      await db.pool.query("UPDATE tasks SET options=options-'workflow' WHERE id=$1", [box.id]);
       expect((await store.claimNextTask("only-box", 120000))?.id).toEqual(box.id);
       const env = loadEnv({ AF_PROFILE: "local", AF_GITHUB_ENABLED: "false" });
       const models = new ScriptedModel((_, turn) => {
@@ -266,8 +268,7 @@ it.skipIf(!hasTestDatabase)(
       await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
       expect(git("status", "--porcelain")).toEqual(before);
       expect(git("rev-parse", "HEAD")).toEqual(sha);
-      // Advance the same branch. Old answers stay visible, but the old
-      // inspected range cannot support a new citation at the new SHA.
+      // Advance the same branch. The workspace stays on its original revision.
       await writeFile(join(root, auth), "changed\n");
       git("add", auth);
       git(
@@ -284,20 +285,16 @@ it.skipIf(!hasTestDatabase)(
       await owner.sendMessage(chat.id, { text: "Is the previous location still valid?" });
       await consume("task.completed");
       const latest = JSON.stringify(models.requests.at(-1)?.messages);
-      expect(latest).toContain("Revision changed");
-      expect(latest).not.toContain("verifyBearer");
-      expect(events.at(-1)?.payload).toMatchObject({ revision: { sha: moved }, citations: [] });
+      expect(latest).not.toContain("Revision changed");
+      expect(latest).not.toContain(moved);
+      expect(events.at(-1)?.payload).toMatchObject({ revision: { sha } });
       // A catalog revocation must win over a warm cache and old task ownership.
       await db.pool.query("DELETE FROM tla_members");
+      const count = models.requests.length;
       await owner.sendMessage(chat.id, { text: "Check again" });
-      await consume("task.completed");
-      expect(models.requests.at(-1)?.tools).toEqual([]);
-      expect(JSON.stringify(models.requests.at(-1))).not.toContain("Nested guidance");
-      expect(events.at(-1)?.payload).toMatchObject({
-        citations: [],
-        timing: { firstReadMs: null },
-      });
-      expect(warn).not.toHaveBeenCalled();
+      await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
+      expect(models.requests).toHaveLength(count);
+      expect(warn).toHaveBeenCalledWith({ taskId: chat.id, reason: "unknown" });
       await store.updateTask(box.id, { status: "completed" });
     } finally {
       await stop?.();

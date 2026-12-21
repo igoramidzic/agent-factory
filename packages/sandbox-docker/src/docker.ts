@@ -9,8 +9,6 @@ import type {
   SandboxProvider,
   SandboxSpec,
 } from "@af/core";
-import { privateNetworkArgs, preparedCache, PREPARED, type PreparedPolicy } from "./prepared";
-import { SERVICE_PARENT, testServices } from "./services";
 import { defaultSpawn, run } from "./process";
 import type { RunResult, SpawnFn } from "./process";
 
@@ -46,8 +44,6 @@ export type DockerSandboxOptions = RuntimeOptions & {
    * Named volumes in `name:/path/in/container` form. Task code can read and write their contents.
    */
   volumes?: readonly string[];
-  /** Optional immutable, same-daemon, private environment preparations. */
-  preparedCache?: PreparedPolicy;
   /** Per-stream cap kept in memory; the tail is kept. */
   maxOutputBytes?: number;
 };
@@ -63,7 +59,6 @@ const NAME_PREFIX = "af-sbx-";
 const FACTORY_LABEL = "agent-factory";
 const factoryLabel = ({ factoryId = "1" }: RuntimeOptions) => `${FACTORY_LABEL}=${factoryId}`;
 const CREATED_LABEL = "agent-factory.created-at";
-const SEED_LABEL = "agent-factory.seed-v1";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // The command runs in its own session (setsid) so that, on timeout, the whole process group
@@ -132,88 +127,15 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
     throw new SandboxRuntimeError(`${runtime} rm failed for ${name}: ${message}`);
   }
 
-  const cache =
-    options.preparedCache &&
-    preparedCache(cli, options.factoryId ?? "1", options.preparedCache, runtime, defaultWorkdir);
-
-  // Keep the same absolute project path during setup and execution. Virtual
-  // environments, NuGet assets and other tools record it at install time.
-  // Remap only this factory's stopped seed workdir into /af-seed for copying.
-  async function seedVolume(id: string, signal?: AbortSignal): Promise<string> {
-    if (/^af-sbx-[a-f0-9]{16}$/.test(id)) {
-      const inspected = await cli(
-        [
-          "inspect",
-          "--format",
-          "{{.State.Running}}{{println}}{{json .Config.Labels}}{{println}}{{json .Mounts}}",
-          id,
-        ],
-        { timeoutMs: 15000, signal },
-      );
-      const [running, raw, mounts] = text(inspected.stdout).split("\n");
-      const labels = parseLabels(raw ?? "");
-      const factory = options.factoryId ?? "1";
-      if (
-        inspected.exitCode === 0 &&
-        running === "false" &&
-        (labels[SEED_LABEL] === factory || labels[PREPARED] === factory)
-      ) {
-        const volumes: unknown = JSON.parse(mounts ?? "null");
-        if (Array.isArray(volumes))
-          for (const entry of volumes) {
-            const { Name, Destination, Type } = asRecord(entry);
-            if (
-              Destination === defaultWorkdir &&
-              Type === "volume" &&
-              typeof Name === "string" &&
-              /^[a-f0-9]{64}$/.test(Name)
-            )
-              return Name;
-          }
-      }
-    }
-    throw new SandboxRuntimeError("Invalid workspace");
-  }
-
-  function makeSandbox(
-    name: string,
-    workdir: string,
-    isolated: boolean,
-    prepared?: { created: number } | { restored: string },
-    serviceLabels?: string[],
-  ): Sandbox {
+  function makeSandbox(name: string, workdir: string): Sandbox {
     const resolvePath = (path: string): string => posix.resolve(workdir, path);
     let destroyed: Promise<void> | undefined;
-    let frozen = false;
-    const services =
-      serviceLabels && testServices(cli, removeContainer, runtime, name, serviceLabels);
 
     return {
       id: name,
       workdir,
-      ...(services && { startServices: services.startServices }),
-      async freeze() {
-        await services?.close();
-        const stopped = await cli(["kill", name], { timeoutMs: 15000 });
-        if (stopped.exitCode !== 0) throw new SandboxRuntimeError("Could not freeze workspace");
-        frozen = true;
-      },
-      ...(prepared &&
-        cache?.enabled && {
-          async retainPrepared(key: string) {
-            if (destroyed) return false;
-            if ("restored" in prepared) return key === prepared.restored;
-            if (!frozen || !(await cache.save(name, key, prepared.created).catch(() => false)))
-              return false;
-            destroyed = removeContainer(name);
-            await destroyed;
-            return true;
-          },
-        }),
 
       async exec(command: string, execOptions: ExecOptions = {}): Promise<ExecResult> {
-        if (execOptions.exchange && (!prepared || !("created" in prepared) || frozen || destroyed))
-          throw new SandboxRuntimeError("Input exchange requires a live private preparation.");
         const env = execOptions.env ?? {};
         const args = ["exec", "-i", "--workdir", resolvePath(execOptions.cwd ?? ".")];
         for (const key of Object.keys(env)) {
@@ -228,36 +150,15 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         const result = await cli(args, {
           env,
           stdin: execOptions.stdin,
-          exchange: execOptions.exchange,
           onOutput: execOptions.onOutput,
           maxOutputBytes,
           signal: execOptions.signal,
           timeoutMs: execOptions.timeoutMs,
           onInterrupt: async () => {
-            if (isolated) {
-              await cli(["kill", name], { timeoutMs: 5000 });
-              return;
-            }
             await cli(["exec", name, "bash", "-c", KILL_TREE, "af-kill", pidFile]);
           },
         });
-        // SIGKILL can surface as 137 through a shell or 9 through setsid -w.
-        // Neither exit code alone confirms that the kernel ran out of memory.
-        // Only disposable command copies run a single user operation. Read their
-        // own cgroup directly, outside the login shell and the command's streams.
-        let oomKilled = false;
-        if (isolated && !prepared && (result.exitCode === 137 || result.exitCode === 9)) {
-          const events = await cli(
-            ["exec", name, "/bin/cat", "/proc/self/cgroup", "/sys/fs/cgroup/memory.events"],
-            { timeoutMs: 3000, maxOutputBytes: 4096, signal: execOptions.signal },
-          ).catch(() => undefined);
-          if (events?.exitCode === 0) {
-            const counters = text(events.stdout);
-            oomKilled = counters.startsWith("0::/\n") && /^oom_kill [1-9]\d*$/m.test(counters);
-          }
-        }
         return {
-          ...(oomKilled && { oomKilled: true as const }),
           exitCode: result.exitCode,
           stdout: text(result.stdout),
           stderr: text(result.stderr),
@@ -300,9 +201,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       },
 
       destroy(): Promise<void> {
-        destroyed ??= services
-          ? services.close().finally(() => removeContainer(name))
-          : removeContainer(name);
+        destroyed ??= removeContainer(name);
         return destroyed;
       },
     };
@@ -311,54 +210,12 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
   return {
     id: "docker",
 
-    ...(cache?.enabled && {
-      async restorePrepared(key: string, image: string, signal?: AbortSignal) {
-        const id = await cache.find(key, image, signal).catch(() => undefined);
-        return id ? makeSandbox(id, defaultWorkdir, true, { restored: key }) : undefined;
-      },
-    }),
-
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const name = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;
-      const isolated = spec.privateWorkspace;
       const workdir = defaultWorkdir;
-      const args = ["run", "-d", ...(isolated === "prepare" ? [] : ["--rm"]), "--name", name];
-      if (isolated) {
-        args.push(...privateNetworkArgs(runtime));
-        // Suppress tool bootstrapping in both preparation and command copies.
-        args.push(
-          "--env",
-          "COREPACK_ENABLE_NETWORK=0",
-          "--env",
-          "PNPM_CONFIG_PM_ON_FAIL=error",
-          "--env",
-          "npm_config_manage_package_manager_versions=false",
-          "--env",
-          "PNPM_CONFIG_OFFLINE=true",
-          "--env",
-          "PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false",
-          "--env",
-          "npm_config_verify_deps_before_run=false",
-          "--entrypoint",
-          "sleep",
-        );
-        if (isolated === "prepare")
-          args.push("--label", SEED_LABEL + "=" + (options.factoryId ?? "1"));
-        else {
-          const volume = await seedVolume(isolated.seed, spec.signal);
-          args.push("--volume", volume + ":/af-seed:ro,nocopy");
-        }
-      }
+      const args = ["run", "-d", "--rm", "--name", name];
       for (const [key, value] of Object.entries(spec.labels ?? {})) {
-        if (
-          key === FACTORY_LABEL ||
-          key === CREATED_LABEL ||
-          key === PREPARED ||
-          key === SEED_LABEL ||
-          key === SERVICE_PARENT ||
-          key.includes("=") ||
-          key === ""
-        )
+        if (key === FACTORY_LABEL || key === CREATED_LABEL || key.includes("=") || key === "")
           continue;
         args.push("--label", `${key}=${value}`);
       }
@@ -370,7 +227,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         `${CREATED_LABEL}=${created}`,
         "--init",
         "--network",
-        isolated ? "none" : (options.network ?? "bridge"),
+        options.network ?? "bridge",
         "--pids-limit",
         String(options.pidsLimit ?? 1024),
         // No capabilities, no privilege escalation, and no mount of anything on the
@@ -380,17 +237,14 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
         "--security-opt",
         "no-new-privileges",
       );
-      if (!isolated) for (const volume of volumes) args.push("--volume", volume);
+      for (const volume of volumes) args.push("--volume", volume);
       // The workdir is a volume of the container's own, made by the runtime and
       // removed with the container. An image that runs as someone other than root
       // could not create a directory at the top of its filesystem itself.
-      if (
-        isolated ||
-        !volumes.some((volume) => posix.resolve("/", volume.split(":")[1] ?? "") === workdir)
-      ) {
+      if (!volumes.some((volume) => posix.resolve("/", volume.split(":")[1] ?? "") === workdir)) {
         args.push("--volume", workdir);
       }
-      const containerEnv = isolated ? {} : (options.env ?? {});
+      const containerEnv = options.env ?? {};
       for (const key of Object.keys(containerEnv)) {
         if (!ENV_NAME.test(key))
           throw new SandboxRuntimeError(`Invalid environment variable name "${key}".`);
@@ -401,36 +255,16 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       if (options.cpus) args.push("--cpus", options.cpus);
       // No --workdir here: podman refuses to start when it does not exist yet, unlike docker.
       // Every exec passes its own --workdir, and the directory is created right after start.
-      args.push(spec.image ?? options.image, ...(isolated ? [] : ["sleep"]), "infinity");
+      args.push(spec.image ?? options.image, "sleep", "infinity");
 
-      const started = await cli(args, {
-        env: containerEnv,
-        ...(isolated && { timeoutMs: 120000, signal: spec.signal }),
-      });
+      const started = await cli(args, { env: containerEnv, signal: spec.signal });
       if (started.exitCode !== 0) {
-        if (isolated) await removeContainer(name).catch(() => undefined);
+        // A stopped start may still have made the container.
+        if (started.aborted) await removeContainer(name).catch(() => undefined);
         throw new SandboxRuntimeError(`${runtime} run failed: ${describe(started)}`);
       }
 
-      const sandbox = makeSandbox(
-        name,
-        workdir,
-        !!isolated,
-        isolated === "prepare" ? { created } : undefined,
-        isolated
-          ? [
-              "--label",
-              factoryLabel(scope),
-              "--label",
-              CREATED_LABEL + "=" + created,
-              "--label",
-              "agent-factory.private=true",
-              ...["agent-factory.task", "agent-factory.worker"].flatMap((key) =>
-                spec.labels?.[key] ? ["--label", key + "=" + spec.labels[key]] : [],
-              ),
-            ]
-          : undefined,
-      );
+      const sandbox = makeSandbox(name, workdir);
       // Writing a file is the test: the image's user has to be able to work there.
       const prepare = () =>
         cli(
@@ -443,7 +277,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
             "af-prepare",
             workdir,
           ],
-          isolated ? { signal: spec.signal, timeoutMs: 15000 } : {},
+          { signal: spec.signal },
         );
       let prepared = await prepare();
       if (prepared.exitCode !== 0) {
@@ -468,7 +302,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           `Could not prepare ${workdir} in ${name}: ${describe(prepared)}. The image's user cannot write there; check which user the sandbox image (AF_SANDBOX_IMAGE) runs as.`,
         );
       }
-      for (const file of isolated ? [] : (options.files ?? [])) {
+      for (const file of options.files ?? []) {
         const target = posix.resolve("/", file.target);
         const made = await cli(["exec", name, "mkdir", "-p", "--", posix.dirname(target)]);
         const copied =
@@ -478,15 +312,6 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
           throw new SandboxRuntimeError(
             `Could not copy ${file.source} to ${target} in the sandbox: ${describe(copied)}`,
           );
-        }
-      }
-      if (typeof isolated === "object") {
-        const copy = await sandbox
-          .exec("cp -a /af-seed/. .", { timeoutMs: 90000, signal: spec.signal })
-          .catch(() => null);
-        if (copy?.exitCode !== 0) {
-          await sandbox.destroy();
-          throw new SandboxRuntimeError("Could not restore workspace");
         }
       }
       return sandbox;
@@ -501,15 +326,12 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
       const known = await listSandboxes({ ...scope, stats: false });
       const found = known.find((sandbox) => sandbox.id === id);
       if (!found) return false;
-      for (const child of known.filter((s) => s.labels[SERVICE_PARENT] === id))
-        await removeContainer(child.id);
       await removeContainer(found.id);
       return true;
     },
 
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
-      const orphans = await cleanupOrphans({ ...scope, olderThanMs, abandoned });
-      return orphans + (cache ? await cache.cleanup() : 0);
+      return cleanupOrphans({ ...scope, olderThanMs, abandoned });
     },
   };
 }
@@ -674,9 +496,7 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
 
-  // Podman requires containers sharing a namespace to go before their owner.
-  const services: string[] = [];
-  const owners: string[] = [];
+  let removed = 0;
   for (const id of ids) {
     const inspected = await run(spawn, runtime, [
       "inspect",
@@ -694,10 +514,6 @@ export async function cleanupOrphans(options: CleanupOrphansOptions): Promise<nu
     delete labels[CREATED_LABEL];
     const gone = await options.abandoned?.(labels, age);
     if (!(gone ?? age >= options.olderThanMs)) continue;
-    (labels[SERVICE_PARENT] ? services : owners).push(id);
-  }
-  let removed = 0;
-  for (const id of [...services, ...owners]) {
     const rm = await run(spawn, runtime, ["rm", "-f", "--volumes", id]);
     if (rm.exitCode === 0) removed++;
   }

@@ -166,8 +166,6 @@ it.skipIf(!hasTestDatabase)(
     const extra = await createGitFixture({ "requirements.txt": "pytest==8.1\n" });
     const env = loadEnv({
       AF_PROFILE: "local",
-      AF_CONVERSATION_EXECUTION: "true",
-      AF_CONVERSATION_EDITS: "true",
       AF_GITHUB_ENABLED: "false",
       AF_GITLAB_ENABLED: "false",
     });
@@ -179,8 +177,7 @@ it.skipIf(!hasTestDatabase)(
       store,
       titleModel,
       auth: createTokenAuth(store),
-      executionEnabled: true,
-      editingEnabled: true,
+      chat: { shell: true, unisolated: false, web: true, publishes: [] },
       privateRepositories: repositories,
       gitlabEnabled: false,
       storeDraft: store.taskDraft.bind(store),

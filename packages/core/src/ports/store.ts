@@ -181,8 +181,6 @@ export interface QueueSnapshot {
   queued: {
     id: string;
     queuedAt: Date;
-    workspaceRoute?: WorkspaceRoute;
-    execution?: boolean;
     warm?: boolean;
     granted?: boolean;
     pending?: boolean;
@@ -293,13 +291,7 @@ export interface TaskStore extends PipelineStore {
   /** Only the dispatcher can allocate a running slot to an idle runner. */
   grantWarmTask(taskId: string, maxRunners?: number): Promise<boolean>;
   /** Reserve a slot before contacting the launcher. Only the winner gets a token. */
-  reserveRunnerStart(
-    taskId: string,
-    maxRunners: number,
-    holdMs: number,
-    perUser?: number,
-    workspaceRoutes?: WorkspaceRoute[],
-  ): Promise<string | null>;
+  reserveRunnerStart(taskId: string, maxRunners: number, holdMs: number): Promise<string | null>;
   /** Wait for arrival or back off after a failed start, only for this reservation. */
   finishRunnerStart(taskId: string, token: string, started: boolean, waitMs: number): Promise<void>;
   /** Extend only the current idle window, once per observed deadline. */
@@ -329,7 +321,7 @@ export interface TaskStore extends PipelineStore {
    */
   recoverExpired(maxAttempts: number): Promise<number>;
   /** At most `limit` queued tasks, and the number running. Claims nothing. */
-  queueSnapshot(limit: number, workspaceRoutes?: WorkspaceRoute[]): Promise<QueueSnapshot>;
+  queueSnapshot(limit: number): Promise<QueueSnapshot>;
 
   /** Latest row activity for the given, already authorized tasks. */
   listTaskActivity(ids: string[]): Promise<TaskEvent[]>;

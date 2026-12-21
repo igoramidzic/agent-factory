@@ -79,7 +79,7 @@ import {
 } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
-import { ComposerAction } from "@/components/chat-composer";
+import { ComposerAction, ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
@@ -185,7 +185,7 @@ function TaskDetail({ id }: { id: string }) {
       ? chatChoice(chat.models, task.data, feed.activity.queuedMessages, draft)
       : undefined;
 
-  useWorkspaceExtension(task.data);
+  useWorkspaceExtension(task.data?.historyOnly ? undefined : task.data);
   const cancel = useMutation({
     mutationFn: () => client.cancel(id),
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
@@ -567,6 +567,7 @@ function TaskDetail({ id }: { id: string }) {
     reviewsAvailable && published?.base.provider === "gitlab" && published.link?.url;
   const timing = stageTiming(data, feed.events, now);
   const { mine } = data;
+  const canReply = mine && !data.historyOnly;
   const files = {
     repositories:
       chat?.repositories ?? (data.tla && data.repo ? [{ tla: data.tla, repo: data.repo }] : []),
@@ -744,6 +745,7 @@ function TaskDetail({ id }: { id: string }) {
           <SideChat
             key={tab.id}
             chat={side}
+            historyOnly={data.historyOnly}
             blocked={
               waiting
                 ? "Answer the main chat’s question first."
@@ -1008,10 +1010,16 @@ function TaskDetail({ id }: { id: string }) {
         }
         question={
           pendingInput &&
-          !mine && (
+          (!mine || data.historyOnly) && (
             <Card>
               <CardHeader>
-                <CardTitle>Waiting for {requester}&apos;s answer</CardTitle>
+                <CardTitle>
+                  {data.historyOnly ? (
+                    "Unanswered question"
+                  ) : (
+                    <>Waiting for {requester}&apos;s answer</>
+                  )}
+                </CardTitle>
               </CardHeader>
               <CardContent>
                 <Markdown text={pendingInput.question} />
@@ -1020,7 +1028,36 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
       >
-        {editing && mine && (
+        {mine && data.historyOnly && (
+          <>
+            {feed.activity.queuedMessages.length > 0 && (
+              <MessageQueue
+                messages={feed.activity.queuedMessages}
+                busy={queuedAction.isPending || cancelling}
+                waiting
+                onAction={queuedAction.mutate}
+              />
+            )}
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span>This task is read-only.</span>
+              <Link className="underline underline-offset-4 hover:text-foreground" to="/">
+                Start a new chat
+              </Link>
+              {live && !waiting && (
+                <Button
+                  className="ml-auto"
+                  size="sm"
+                  variant="outline"
+                  disabled={cancelling}
+                  onClick={() => cancel.mutate()}
+                >
+                  <SquareIcon data-icon="inline-start" /> Stop task
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+        {editing && canReply && (
           <QueueEditor
             message={editing}
             files={files}
@@ -1031,7 +1068,7 @@ function TaskDetail({ id }: { id: string }) {
             onAction={queuedAction.mutate}
           />
         )}
-        {!editing && pendingInput && mine && feed.activity.queuedMessages.length > 0 && (
+        {!editing && pendingInput && canReply && feed.activity.queuedMessages.length > 0 && (
           <div className="mx-3 border border-input text-xs">
             <MessageQueue
               messages={feed.activity.queuedMessages}
@@ -1042,7 +1079,7 @@ function TaskDetail({ id }: { id: string }) {
             />
           </div>
         )}
-        {!editing && pendingInput && mine && (
+        {!editing && pendingInput && canReply && (
           <PendingInput
             key={pendingInput.id}
             taskId={data.id}
@@ -1051,7 +1088,7 @@ function TaskDetail({ id }: { id: string }) {
             questions={data.clarificationQuestions}
           />
         )}
-        {!editing && mine && !pendingInput && (
+        {!editing && canReply && !pendingInput && (
           <>
             {selection?.unavailable ? (
               <p role="alert" className="mb-2 text-xs text-negative">
@@ -1066,10 +1103,10 @@ function TaskDetail({ id }: { id: string }) {
                 </div>
               )
             )}
-            {chat?.devProcessCommands && (
-              <p className="mb-2 text-xs text-muted-foreground">
-                Dev shell commands share the job’s identity and network. Only use trusted code.
-              </p>
+            {chat?.unisolatedCommands && (
+              <div className="mb-2">
+                <ServiceCommandWarning />
+              </div>
             )}
             {isSetup && (
               <EnvironmentSetupActions

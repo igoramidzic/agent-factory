@@ -4,6 +4,15 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
+export function ServiceCommandWarning() {
+  return (
+    <p className="text-xs text-warning">
+      Commands run inside the service and can access its files, credentials and network. Only use
+      trusted code.
+    </p>
+  );
+}
+
 export function ComposerForm({ children, onSend }: { children: ReactNode; onSend: () => void }) {
   return (
     <form

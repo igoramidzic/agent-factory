@@ -31,10 +31,7 @@ export async function reviewFixture(
     AF_GITLAB_ENABLED: "true",
     AF_GITLAB_SIGNIN: "true",
     AF_GITLAB_REVIEWS: "true",
-    AF_CONVERSATION_EXECUTION: "true",
-    AF_CONVERSATION_EDITS: "true",
     AF_SCM_GITLAB_MODE: options.discussionActions ? "read-write" : "read-only",
-    AF_GITLAB_DISCUSSIONS: String(!!options.discussionActions),
     GITLAB_TOKEN: "service-sentinel",
   });
   const secrets = createSecretBox("test-only");
@@ -316,8 +313,9 @@ export async function reviewFixture(
   const app = await buildApp({
     store,
     auth: createTokenAuth(store),
-    executionEnabled: options.fixes,
-    editingEnabled: options.fixes,
+    ...(options.fixes && {
+      chat: { shell: true, unisolated: false, web: true, publishes: [] },
+    }),
     ...(options.fixes && {
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),

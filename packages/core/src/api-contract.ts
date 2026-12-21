@@ -119,27 +119,6 @@ export const gitlabProjectPathSchema = z
   .regex(/^[\w.-]+(?:\/[\w.-]+)+$/)
   .refine((path) => !path.split("/").some((part) => part === "." || part === ".."));
 
-export const createTaskRequestSchema = z.object({
-  /** Stable for retries of one submission. Scoped to the signed-in user. */
-  requestId: z.uuid().optional(),
-  /** Client attribution for display only. Never used to grant access. */
-  via: z.literal("mcp").optional(),
-  /** Exact catalog model ID for both the author and reviewer. */
-  model: z.string().min(1).optional(),
-  /** Thinking effort for both roles. Omit for the deployment default. */
-  effort: z.enum(EFFORTS).optional(),
-  prompt: z.string().trim().min(1).max(20_000),
-  /** Use the TLA key to disambiguate a repository name. */
-  tla: z.string().trim().min(1).optional(),
-  /** A catalog selection, or gitlab:group/subgroup/project for a live GitLab lookup. */
-  repo: z.string().trim().min(1),
-  baseBranch: z.string().trim().min(1).optional(),
-  maxReviewRounds: z.number().int().min(1).max(10).optional(),
-  /** Work on this existing pull request (its branch is updated; no new PR is opened). */
-  pr: z.number().int().positive().optional(),
-});
-export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
-
 /** Accept only a simple branch name or a full SHA. No git revision expressions. */
 export const repositoryRefSchema = z
   .string()
@@ -158,6 +137,24 @@ export const repositoryRefSchema = z
           !part.includes(".."),
       ),
   );
+
+export const createTaskRequestSchema = z.strictObject({
+  /** Stable for retries of one submission. Scoped to the signed-in user. */
+  requestId: z.uuid().optional(),
+  /** Client attribution for display only. Never used to grant access. */
+  via: z.literal("mcp").optional(),
+  /** Exact catalog model ID for the chat. */
+  model: z.string().min(1).optional(),
+  /** Thinking effort for the chat. Omit for the deployment default. */
+  effort: z.enum(EFFORTS).optional(),
+  prompt: z.string().trim().min(1).max(20_000),
+  /** Use the TLA key to disambiguate a repository name. */
+  tla: z.string().trim().min(1).optional(),
+  /** A catalog selection, or gitlab:group/subgroup/project for a live GitLab lookup. */
+  repo: z.string().trim().min(1),
+  baseBranch: repositoryRefSchema.optional(),
+});
+export type CreateTaskRequest = z.infer<typeof createTaskRequestSchema>;
 
 export const chatProjectSchema = z.strictObject({ id: z.uuid(), name: z.string() });
 export type ChatProject = z.infer<typeof chatProjectSchema>;
@@ -222,9 +219,8 @@ export const managedWorkspaceRoute = Object.freeze({
 } satisfies WorkspaceRoute);
 
 const environmentRefSchema = z.strictObject({ id: z.uuid(), version: z.int().positive() });
-export const defaultDependencyAccess = "public";
 export const workspaceEnvironmentSchema = environmentRefSchema.extend({
-  /** Omission keeps the worker's approved dependency policy for existing environments. */
+  /** Saved by older versions and kept readable. Chat workspaces always reach the network. */
   dependencyAccess: z.enum(["offline", "approved", "public"]).optional(),
   instructions: z.string().trim().min(1).max(2000).optional(),
   name: saveChatProjectSchema.shape.name,
@@ -410,6 +406,7 @@ export const fileCitationSchema = z
   .refine((c) => c.endLine >= c.startLine);
 export type FileCitation = z.infer<typeof fileCitationSchema>;
 const repositoryTool = z.enum([
+  "web_fetch",
   "ask_codebase_analyst",
   "jira_read",
   "jira_propose",
@@ -495,31 +492,30 @@ export const setupFailureSchema = z.object({
 });
 export type SetupFailure = z.infer<typeof setupFailureSchema>;
 
-/** Only fixed recovery guidance and a validated package identifier cross the runner boundary. */
+/**
+ * Explains a setup failure that an older chat recorded. Commands now install what
+ * they need in the chat's own workspace, so no new result carries one.
+ */
 export function setupExplanation(problem?: SetupFailure) {
-  const name = problem?.dependency ? " for " + problem.dependency : "";
   switch (problem?.reason) {
-    case "service": {
-      const names = problem.services ? serviceNames(problem.services) : "the test services";
+    case "service":
       return (
         "Could not start " +
-        names +
-        ". Check the runner’s container images and available memory, then retry."
+        (problem.services ? serviceNames(problem.services) : "the test services") +
+        ". Run the command again."
       );
-    }
+    case "timeout":
+      return "Dependency setup timed out. Run the command again.";
     case "registry":
-      return "Automatic package download and offline installation failed. Check the project's dependency versions and public registry access. Private packages need a prepared image or approved mirror.";
     case "metadata":
     case "package":
       return (
-        (problem.reason === "metadata" ? "Offline registry metadata" : "Offline package contents") +
-        name +
-        " missing. For public dependencies, choose Public packages in the environment and start a new chat. Otherwise ask the runner operator to provide the lockfile’s package store and registry metadata."
+        "Dependencies" +
+        (problem.dependency ? " for " + problem.dependency : "") +
+        " could not be installed. Run the command again."
       );
-    case "timeout":
-      return "Dependency setup timed out. Check the offline image and the per-step setup limit before retrying.";
     default:
-      return "Dependency setup failed. Check the runner image, pinned tools and setup commands before retrying.";
+      return "Dependency setup failed. Run the command again.";
   }
 }
 
@@ -527,6 +523,7 @@ export const memoryKillExplanation =
   "The runner ran out of memory and stopped a process in this box. The command result is unknown. Use fewer workers, select a single test project or give the runner more memory before trying again.";
 
 export const executionResultSchema = z.object({
+  // oomKilled, setupFailure and services are only in results that older chats saved.
   oomKilled: z.literal(true).optional(),
   exitCode: z.number().int().nullable(),
   durationMs: tokens.nullable(),
@@ -552,6 +549,15 @@ export const executionResultSchema = z.object({
     .optional(),
   actualSha: commitShaSchema.optional(),
   warm: z.boolean(),
+  /** Files the command left changed: how many the draft now holds, and paths it cannot hold. */
+  changes: z
+    .object({
+      saved: z.int().min(0).max(80),
+      unsaved: z.array(z.string().max(480)).max(20),
+      /** The shell ran, but the workspace could not be captured. */
+      incomplete: z.literal(true).optional(),
+    })
+    .optional(),
   timing: z.object({
     provisionMs: tokens.optional(),
     checkoutMs: tokens.optional(),
@@ -604,7 +610,7 @@ export const executionPayloadSchema = z
     ]),
   );
 export type ExecutionPayload = z.infer<typeof executionPayloadSchema>;
-export const conversationLimits = { steps: 12, afterEdit: 16, edits: 6, commands: 6 } as const;
+export const conversationLimits = { steps: 32, afterEdit: 36, edits: 12, commands: 20 } as const;
 // Each handoff can reopen history and require up to two summary requests.
 // The independent edit decision runs at most once per turn.
 const maxClaims = 1 + conversationLimits.edits + conversationLimits.commands;
@@ -913,6 +919,8 @@ const environmentThreadSchema = chatRepositorySchema.extend({ taskId: z.uuid() }
 export type EnvironmentThread = z.infer<typeof environmentThreadSchema>;
 
 export const taskDetailSchema = taskSchema.extend({
+  /** Historical background tasks have no executor for follow-up turns. */
+  historyOnly: z.literal(true).optional(),
   sideChatAvailable: z.literal(true).optional(),
   /** The host whose pull or merge requests can be listed for the task's repository. */
   requestsProvider: z.enum(["github", "gitlab"]).optional(),
@@ -931,7 +939,8 @@ export const taskDetailSchema = taskSchema.extend({
       scopeVersion: z.int().nonnegative().optional(),
       ref: z.string().optional(),
       execute: z.boolean(),
-      devProcessCommands: z.literal(true).optional(),
+      /** Commands run beside the service itself, not in a container of their own. */
+      unisolatedCommands: z.literal(true).optional(),
       edit: z.boolean(),
       images: z.boolean(),
     })
@@ -1258,8 +1267,10 @@ export const catalogResponseSchema = z.object({
   chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
-  devProcessCommands: z.literal(true).optional(),
-  devReadableGitLab: z.literal(true).optional(),
+  /** Chat commands run beside the service itself, not in a container of their own. */
+  unisolatedCommands: z.literal(true).optional(),
+  /** A chat can open any GitLab project its person can read. Without push access it stays read-only. */
+  readOnlyChats: z.literal(true).optional(),
   publicationAvailable: z.boolean().optional(),
   editingAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),

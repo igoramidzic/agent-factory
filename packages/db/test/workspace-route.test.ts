@@ -51,7 +51,7 @@ describe.skipIf(!hasTestDatabase)("conversation workspace routing", () => {
     }
   });
 
-  it("uses the pinned route through dispatch, worker claim and lease checks", async () => {
+  it("uses the pinned route through the service's claim and lease checks, away from runners", async () => {
     const db = await createTestDatabase();
     try {
       const { store, pool } = db;
@@ -90,24 +90,14 @@ describe.skipIf(!hasTestDatabase)("conversation workspace routing", () => {
           },
         }),
       ).toBe(true);
-      const queued = [{ id: chat.id, execution: true, workspaceRoute: route }];
-      for (const routes of [[route], undefined])
-        expect((await store.queueSnapshot(1, routes)).queued).toMatchObject(queued);
-      for (const workspaceRoutes of [[], [unknownRoute]]) {
-        expect((await store.queueSnapshot(1, workspaceRoutes)).queued).toEqual([]);
-        expect(await store.reserveRunnerStart(chat.id, 2, 60000, 2, workspaceRoutes)).toBeNull();
-        expect(await store.claimWork("other", 60000, { ...limits, workspaceRoutes })).toBeNull();
-      }
+      // The command is the service's own work: runners neither see nor reserve it.
+      expect(await store.queueSnapshot(1)).toEqual({ queued: [], running: 0 });
+      expect(await store.reserveRunnerStart(chat.id, 2, 60000)).toBeNull();
       const box = await seedTask(db, user.id);
-      expect((await store.queueSnapshot(1, [])).queued).toMatchObject([{ id: box.id }]);
-      expect((await store.claimWork("public", 60000, { ...limits, workspaceRoutes: [] }))?.id).toBe(
-        box.id,
-      );
-      expect(await store.reserveRunnerStart(chat.id, 2, 60000, 2, [route])).toBeTruthy();
-      expect(await store.claimWork("other", 60000, { ...limits, workspaceRoutes: [] })).toBeNull();
-      const execution = (
-        await store.claimWork("managed", 60000, { ...limits, workspaceRoutes: [route] })
-      )?.execution;
+      expect((await store.queueSnapshot(1)).queued).toMatchObject([{ id: box.id }]);
+      expect((await store.claimNextTask("public", 60000))?.id).toBe(box.id);
+      expect(await store.claimNextTask("other", 60000)).toBeNull();
+      const execution = (await store.claimWork("managed", 60000, limits))?.execution;
       expect(execution).toMatchObject({ taskId: chat.id, workspaceRoute: route, revision });
       const lease = execution!.lease;
       expect(await store.holdsLease(chat.id, "managed")).toBe(true);
@@ -140,7 +130,7 @@ describe.skipIf(!hasTestDatabase)("conversation workspace routing", () => {
       await pool.query("UPDATE tasks SET publication_id=gen_random_uuid() WHERE id=$1", [chat.id]);
       expect((await store.queueSnapshot(1)).queued).toEqual([]);
       expect(await store.reserveRunnerStart(chat.id, 1, 60000)).toBeNull();
-      expect(await store.claimWork("old", 60000, { ...limits, publication: true })).toBeNull();
+      expect(await store.claimWork("old", 60000, limits)).toBeNull();
       expect(
         await store.publicationUpdate(chat.id, "old", randomUUID(), { phase: "heartbeat" }),
       ).toBe(false);

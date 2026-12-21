@@ -18,8 +18,6 @@ it.skipIf(!hasTestDatabase)(
     const fixture = await createGitFixture({ "auth.ts": "export const valid = false;\n" });
     const env = loadEnv({
       AF_PROFILE: "local",
-      AF_CONVERSATION_EXECUTION: "true",
-      AF_CONVERSATION_EDITS: "true",
       AF_GITHUB_ENABLED: "false",
       AF_GITLAB_ENABLED: "false",
     });
@@ -27,8 +25,7 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      executionEnabled: true,
-      editingEnabled: true,
+      chat: { shell: true, unisolated: false, web: true, publishes: [] },
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
       citedDraft: store.citedDraft.bind(store),
@@ -113,8 +110,7 @@ it.skipIf(!hasTestDatabase)(
       const worker = requestId();
       const work = await vi.waitFor(
         async () => {
-          const c = (await store.claimWork(worker, 30000, { max: 1, perUser: 1, drafts: true }))
-            ?.execution;
+          const c = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.execution;
           if (!c) throw Error("Waiting for the edit");
           return c;
         },

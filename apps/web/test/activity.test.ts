@@ -557,6 +557,25 @@ describe("chat activity", () => {
       if (group?.kind !== "tools") throw new Error("Expected grouped tools");
       return toolLabel(group.tools, active);
     };
+    const page = { role: "author", tool: "web_fetch", toolCallId: "page" };
+    const fetchPage = event("agent.tool", { ...page, phase: "started" });
+    expect(label(true, fetchPage)).toBe("Reading the web");
+    expect(
+      label(false, fetchPage, event("agent.tool", { ...page, phase: "finished", isError: false })),
+    ).toBe("Read a web page");
+    expect(
+      label(false, fetchPage, event("agent.tool", { ...page, phase: "finished", isError: true })),
+    ).toBe("Couldn’t read the page");
+    const second = { ...page, toolCallId: "other-page" };
+    expect(
+      label(
+        false,
+        fetchPage,
+        event("agent.tool", { ...page, phase: "finished", isError: true }),
+        event("agent.tool", { ...second, phase: "started" }),
+        event("agent.tool", { ...second, phase: "finished", isError: false }),
+      ),
+    ).toBe("Read 1 of 2 web pages");
     expect(label(true, started, read)).toBe("Asking Codebase Analyst and reading fee.ts");
     expect(label(false, started, finished)).toBe("Asked Codebase Analyst");
     expect(label(false, started, failed)).toBe("Couldn’t ask Codebase Analyst");

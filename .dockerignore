@@ -10,3 +10,7 @@ deploy/sandbox/certs
 **/.turbo
 *.pem
 **/coverage
+
+# Never include other checkouts or local agent state in a service image.
+.claude
+.codex

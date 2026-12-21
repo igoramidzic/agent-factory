@@ -93,6 +93,7 @@ it("falls back to local sandboxes and removes the selected container, not someon
   await user.click(mine.getByRole("button", { name: "Kill box" }));
   const confirm = within(screen.getByRole("dialog", { name: "Kill this box?" }));
   expect(confirm.getByText(/will be cancelled/)).toBeDefined();
+  expect(confirm.getByText(/Saved drafts stay available/)).toBeDefined();
   expect(removeSandbox).not.toHaveBeenCalled();
   await user.click(confirm.getByRole("button", { name: "Kill" }));
   await screen.findByText(/1 box in podman/);

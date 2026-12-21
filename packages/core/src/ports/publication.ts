@@ -3,7 +3,6 @@ import { z } from "zod";
 import {
   publicationProgressSchema,
   publicationEvidenceSchema,
-  setupFailureSchema,
   type Publication,
 } from "../api-contract";
 import type { Repo, Effort } from "../domain";
@@ -32,9 +31,6 @@ export const publicationUpdateSchema = z.discriminatedUnion("phase", [
   }),
   z.object({
     phase: z.literal("halt"),
-    setup: z
-      .object({ target: z.enum(["base", "candidate"]), failure: setupFailureSchema })
-      .optional(),
     issue: z.enum([
       "conflict",
       "access",

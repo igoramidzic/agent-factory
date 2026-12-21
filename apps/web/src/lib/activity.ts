@@ -1216,9 +1216,13 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
     else groups.set(key, [tool]);
   }
   if (groups.size > 2 && !active) return `Used ${tools.length} tools`;
-  const labels = [...groups]
-    .slice(0, 2)
-    .map(([kind, group]) => actionLabel(kind, group[0]!, group.length, active));
+  const labels = [...groups].slice(0, 2).map(([kind, group]) => {
+    if (kind === "web_fetch" && !active && group.length > 1) {
+      const read = group.filter((page) => page.result && !page.result.failed).length;
+      if (read < group.length) return `Read ${read} of ${group.length} web pages`;
+    }
+    return actionLabel(kind, group[0]!, group.length, active);
+  });
   const [first, second] = labels;
   if (!second) return first ?? "";
   const more = groups.size > 2 ? ` +${groups.size - 2} more` : "";
@@ -1227,6 +1231,14 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
 
 function actionLabel(kind: string, first: ToolItem, count: number, active: boolean): string {
   switch (kind) {
+    case "web_fetch":
+      return active
+        ? "Reading the web"
+        : first.result?.failed
+          ? "Couldn’t read the page"
+          : count === 1
+            ? "Read a web page"
+            : "Read " + count + " web pages";
     case "jira_read":
       return active ? "Reading Jira" : first.result?.failed ? "Couldn’t read Jira" : "Read Jira";
     case "jira_propose":

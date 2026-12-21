@@ -9,7 +9,6 @@ import {
   publicationEventSchema,
   publicationSchema,
   publicationUpdateSchema,
-  setupExplanation,
   StoreError,
   validateContent,
   validatePublicText,
@@ -294,8 +293,8 @@ export class Publications {
     const row = (await latest(this.db, this.task.id))!;
     await this.halt(row.receipt, "interrupted");
   }
-  private async halt(a: Publication, issue: keyof typeof issues, detail?: string) {
-    a.issue = detail ?? issues[issue];
+  private async halt(a: Publication, issue: keyof typeof issues) {
+    a.issue = issues[issue];
     if (a.pushed && a.request && !a.attempted) {
       a.phase = "missing";
       a.issue =
@@ -324,13 +323,7 @@ export class Publications {
       return false;
     const a = row.receipt;
     if (u.phase === "halt") {
-      const detail =
-        a.phase === "preparing" && u.setup && u.issue === "infrastructure"
-          ? (u.setup.target === "base" ? "Base" : "Candidate") +
-            " checks did not run. " +
-            setupExplanation(u.setup.failure)
-          : undefined;
-      await this.halt(a, u.issue, detail);
+      await this.halt(a, u.issue);
       return true;
     }
     let current;
@@ -352,7 +345,7 @@ export class Publications {
       // Only the store can attest to commands run on this exact saved revision.
       // Keep the command output private and separate from the public payload.
       delete e.chatChecks;
-      if (e.policy === hostCiPolicy && a.base.provider !== "git") {
+      if (e.policy === hostCiPolicy) {
         const checks = await draftChecks(this.db, task, a.base.sha, current.draft);
         e.chatChecks = checks
           .filter((check) => check.current)
@@ -366,7 +359,7 @@ export class Publications {
       a.evidence = e;
       a.repository = e.repository;
       a.commit = e.commit;
-      if (publicationReady(a.base.provider, e)) {
+      if (publicationReady(e)) {
         a.phase = "ready";
         a.approval = randomUUID();
         if (a.createRequest && a.request) {

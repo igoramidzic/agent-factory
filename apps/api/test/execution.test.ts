@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createClient, listAllEvents, conversationEventSchema } from "@af/client/browser";
-import { PRIVATE_LABEL, TASK_LABEL, loadEnv, type ExecutionUpdate } from "@af/core";
+import { CHAT_LABEL, TASK_LABEL, loadEnv, type ExecutionUpdate } from "@af/core";
 import { createGitFixture, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -23,7 +23,7 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      executionEnabled: true,
+      chat: { shell: true, unisolated: false, web: false, publishes: [] },
       maxActiveTasks: 1,
       sandboxes: {
         runtime: "podman",
@@ -33,7 +33,7 @@ it.skipIf(!hasTestDatabase)(
             {
               id: "seed",
               image: "node",
-              labels: { [PRIVATE_LABEL]: "true", [TASK_LABEL]: taskId },
+              labels: { [CHAT_LABEL]: "true", [TASK_LABEL]: taskId },
               status: "running",
               createdAt: null,
               cpuPercent: null,
@@ -90,7 +90,7 @@ it.skipIf(!hasTestDatabase)(
       expect((await owner.catalog()).executionAvailable).toBe(true);
       const env = loadEnv({
         AF_PROFILE: "local",
-        AF_CONVERSATION_EXECUTION: "false",
+        AF_CHAT_SHELL: "false",
         AF_CONVERSATION_MAX: "1",
         AF_GITLAB_ENABLED: "false",
         AF_GITHUB_ENABLED: "false",
@@ -122,8 +122,7 @@ it.skipIf(!hasTestDatabase)(
           baseBranch: "main",
           requestId: crypto.randomUUID(),
         });
-      const busy = await other.createTask({ repo: "sample", prompt: "busy" });
-      await store.claimNextTask("busy", 90000);
+
       const chat = await create("Where is auth?");
       taskId = chat.id;
       async function wait(id: string, state: string) {
@@ -135,7 +134,7 @@ it.skipIf(!hasTestDatabase)(
       // Upgrade a chat that was created by the repository-only service.
       expect(models.requests[0]?.tools.some((t) => t.name === "run_command")).toBe(false);
       await stop();
-      env.AF_CONVERSATION_EXECUTION = true;
+      env.AF_CHAT_SHELL = true;
       stop = await start();
       await writeFile(join(fixture.path, "auth.ts"), "changed");
       execFileSync("git", ["commit", "-am", "advance"], { cwd: fixture.path });
@@ -146,10 +145,14 @@ it.skipIf(!hasTestDatabase)(
       const pending = () =>
         vi.waitFor(
           async () =>
-            expect((await store.queueSnapshot(1)).queued[0]).toMatchObject({
-              id: chat.id,
-              execution: true,
-            }),
+            expect(
+              (
+                await pool.query(
+                  "SELECT id FROM tasks WHERE id=$1 AND status='queued' AND execution_id IS NOT NULL",
+                  [chat.id],
+                )
+              ).rows,
+            ).toEqual([{ id: chat.id }]),
           { timeout: 5000 },
         );
       await pending();
@@ -157,7 +160,8 @@ it.skipIf(!hasTestDatabase)(
       await expect(other.removeSandbox("seed")).rejects.toMatchObject({ status: 404 });
       await expect(other.taskChanges(chat.id)).rejects.toMatchObject({ status: 404 });
       expect(remove).not.toHaveBeenCalled();
-      expect(await store.claimWork("full", 30000, limits)).toBeNull();
+      expect((await store.queueSnapshot(1)).queued).toEqual([]);
+      expect(await store.claimWork("full", 30000, { ...limits, max: 0 })).toBeNull();
       const question = await create("What command would I run?");
       await wait(question.id, "completed");
       expect((await listAllEvents(owner, question.id)).some((e) => e.type === "execution")).toBe(
@@ -173,7 +177,7 @@ it.skipIf(!hasTestDatabase)(
       await pending();
       await stop();
       stop = undefined;
-      await store.updateTask(busy.id, { status: "completed" });
+
       const claim = (await store.claimWork("runner", 30000, limits))!.execution!;
       expect(claim.revision.sha).toEqual(fixture.head);
       const update = (u: ExecutionUpdate) =>
@@ -319,7 +323,9 @@ it.skipIf(!hasTestDatabase)(
       });
       expect(await listAllEvents(owner, chat.id)).toEqual([...before, ...after]);
       const evidence = JSON.stringify(models.requests.at(-1)?.messages);
-      expect(evidence).toContain("Tests did not run. Offline registry metadata for vitest missing");
+      expect(evidence).toContain(
+        "Tests did not run. Dependencies for vitest could not be installed",
+      );
       expect(JSON.stringify([after, evidence, warn.mock.calls])).not.toContain("secret-marker");
       expect(warn).not.toHaveBeenCalled();
     } finally {

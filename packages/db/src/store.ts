@@ -32,13 +32,11 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import {
   StoreError,
-  allowsDevProcessCommand,
   type BoxLimits,
   type ExecutionCheckpoint,
   type JiraProposals,
   type ExecutionRequest,
   type ExecutionResult,
-  type ExecutionPayload,
   type ExecutionReceipt,
   type ExecutionUpdate,
   type WorkClaim,
@@ -65,7 +63,6 @@ import {
   type ChatProject,
   type EnvironmentThread,
   type WorkspaceEnvironment,
-  type WorkspaceRoute,
   managedWorkspaceRoute,
   supportsWorkspaceRoute,
   type SaveEnvironmentRequest,
@@ -154,12 +151,11 @@ const BOX = "options->>'workflow' IS DISTINCT FROM 'conversation'";
 // contain destinations this process cannot run. Public box work stays independent.
 const MANAGED = `workspace_route = '{"target":"managed","strategy":"isolated"}'::jsonb`;
 const INFERENCE = `(${SERVICE} AND ${MANAGED} AND execution_id IS NULL AND publication_id IS NULL)`;
-const RUNNABLE = `(${BOX} OR (${MANAGED} AND (execution_id IS NOT NULL OR publication_id IS NOT NULL)))`;
-const runnableFor = (routes?: WorkspaceRoute[]) =>
-  supportsWorkspaceRoute(routes, managedWorkspaceRoute) ? RUNNABLE : BOX;
+// A command, an edit or a publication a chat queued. The service runs these itself.
+const CHAT_WORK = `(${MANAGED} AND (execution_id IS NOT NULL OR publication_id IS NOT NULL))`;
 const SLOT_USED =
   "(" +
-  RUNNABLE +
+  BOX +
   " AND (status='running' OR (status='queued' AND (dispatch_until>now() OR (warm_granted AND warm_until>now())))))";
 const failedExecution = (failure: ExecutionResult["failure"]): ExecutionResult => ({
   failure,
@@ -1928,13 +1924,31 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         if (row.checkpoint.proposal && !result.failure) {
           if (update.captured !== row.checkpoint.proposal.digest || result.exitCode !== 0)
             return "lost" as const;
+        }
+        // An edit saves what the model proposed. A command saves what it left in
+        // the checkout, on the same terms: a writable repository and an unmoved branch.
+        const left =
+          allowed &&
+          !allowed.readOnly &&
+          row.phase === "running" &&
+          !row.checkpoint.edit &&
+          !row.checkpoint.baseline &&
+          row.checkpoint.headSha === row.revision.sha &&
+          (!result.failure || result.failure === "timeout")
+            ? update.draft
+            : undefined;
+        const saved = result.failure ? left : (row.checkpoint.proposal ?? left);
+        if (saved) {
           const start = Date.now();
-          await checkpointDraft(db, row, row.checkpoint.proposal);
-          await this.draftEvent(db, taskId, row.turn, "checkpoint", row.checkpoint.proposal.id, {
+          await checkpointDraft(db, row, saved);
+          await this.draftEvent(db, taskId, row.turn, "checkpoint", saved.id, {
             executionId: row.id,
             toolCallId: row.tool_call_id,
             persistenceMs: Date.now() - start,
           });
+        } else if (update.draft) {
+          // Nothing was saved, so the receipt must not say that anything was.
+          delete result.changes;
         }
         await this.closeExecution(db, row, result);
       } else if (update.phase === "progress") {
@@ -1960,11 +1974,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           stream: update.stream,
         });
       } else {
+        // A new workspace is checked out and set up. A kept one goes straight to the command.
         const valid = {
-          checkout: ["provisioning", "reused"],
+          checkout: ["provisioning"],
           setup: ["checkout", "setup"],
-          copying: ["checkout", "setup"],
-          services: ["checkout", "setup", "reused"],
           reused: ["provisioning"],
           running: ["checkout", "setup", "reused"],
         };
@@ -1973,43 +1986,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           (update.phase === "running" && update.actualSha !== row.revision.sha)
         )
           return "lost" as const;
-        // Copying and service startup are transient. Preserve the pre-launch
-        // state so cancellation or interruption cannot imply the command ran.
-        if (row.phase === "setup" || row.phase === "checkout" || row.phase === "reused") {
-          const previous = (
-            await db.query<{ payload: ExecutionPayload }>(
-              `SELECT payload FROM task_events WHERE task_id=$1 AND type='execution'
-              AND payload->>'executionId'=$2 ORDER BY seq DESC LIMIT 1`,
-              [taskId, row.id],
-            )
-          ).rows[0]?.payload;
-          const last = previous?.phase === "setup" ? previous.progress : undefined;
-          if (update.phase === "services") {
-            if (
-              row.checkpoint.proposal ||
-              (previous?.phase !== "copying" && previous?.phase !== "reused")
-            )
-              return "lost" as const;
-          } else if (update.phase === "setup") {
-            const next = update.progress;
-            if (
-              previous?.phase === "checkout"
-                ? next && next.step !== 1
-                : !last || !next || next.total !== last.total || next.step !== last.step + 1
-            )
-              return "lost" as const;
-          } else if (
-            (last && last.step !== last.total) ||
-            ((previous?.phase === "copying" || previous?.phase === "services") &&
-              update.phase !== "running")
-          )
-            return "lost" as const;
-        }
-        if (update.phase !== "copying" && update.phase !== "services")
-          await db.query("UPDATE conversation_executions SET phase=$2 WHERE id=$1", [
-            row.id,
-            update.phase,
-          ]);
+        await db.query("UPDATE conversation_executions SET phase=$2 WHERE id=$1", [
+          row.id,
+          update.phase,
+        ]);
         await this.insertEvent(db, taskId, "execution", { ...id, ...update });
       }
       return "ok" as const;
@@ -2425,29 +2405,15 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
            -- FOR UPDATE would count as taken and skip. A runner started for that
            -- very task would then take another or find the queue empty and leave.
            SELECT id AS candidate, queued_at AS submitted FROM tasks
-           WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? runnableFor(limits.workspaceRoutes) : conversationLimit === undefined ? BOX : INFERENCE}
-             ${
-               limits?.gitlabDraftsOnly
-                 ? `AND (execution_id IS NULL OR EXISTS (
-                 SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id
-                   AND e.revision->>'provider'='gitlab' AND e.checkpoint?'edit' AND e.checkpoint?'proposal'
-                   AND e.checkpoint->>'editAllowed'='true' AND NOT e.checkpoint?'baseline'))
-               AND (publication_id IS NULL OR EXISTS (
-                 SELECT 1 FROM private_publications p WHERE p.id=tasks.publication_id
-                   AND p.receipt#>>'{base,provider}'='gitlab'))`
-                 : ""
-             }
-             ${limits && !limits.environments ? "AND environment IS NULL" : ""}
-             ${limits && !limits.publication ? (limits.publicationRecovery ? "AND (publication_id IS NULL OR EXISTS (SELECT 1 FROM private_publications p WHERE p.id=tasks.publication_id AND p.receipt->>'phase'='reconciling'))" : "AND publication_id IS NULL") : ""}
-             ${limits && !limits.drafts ? "AND NOT EXISTS (SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id AND (e.checkpoint?'edit' OR e.checkpoint?'draftRevision'))" : ""}
+           WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? CHAT_WORK : conversationLimit === undefined ? BOX : INFERENCE}
              AND (warm_until IS NULL OR warm_until <= now())
              ${
                limits
-                 ? `AND (dispatch_until>now() OR (SELECT count(*) FROM tasks WHERE ${SLOT_USED})<$4)
-              AND (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND b.status='running' AND (b.execution_id IS NOT NULL OR b.publication_id IS NOT NULL OR b.options->>'workflow' IS DISTINCT FROM 'conversation'))<$5`
+                 ? `AND (SELECT count(*) FROM tasks b WHERE b.status='running' AND ${CHAT_WORK})<$4
+              AND (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND b.status='running' AND ${CHAT_WORK})<$5`
                  : ""
              }
-           ORDER BY ${limits ? "coalesce(dispatch_until>now(),false) DESC, queued_at" : conversationLimit === undefined ? "created_at" : "queued_at"}, id
+           ORDER BY ${limits || conversationLimit !== undefined ? "queued_at" : "created_at"}, id
            FOR NO KEY UPDATE SKIP LOCKED
            LIMIT 1
          ) pending WHERE tasks.id = pending.candidate
@@ -2471,13 +2437,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         );
         const row = result.rows[0]!;
         const repo = await this.executionRepo(db, row);
-        if (
-          !repo ||
-          (limits?.devProcessRepos &&
-            !row.checkpoint.edit &&
-            (!row.checkpoint.devProcessCommand ||
-              !allowsDevProcessCommand(limits.devProcessRepos, repo, task.environment)))
-        ) {
+        if (!repo) {
           await this.closeExecution(db, row, failedExecution("access"));
           return null;
         }
@@ -2514,7 +2474,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
                   digest: row.checkpoint.digest,
                   draftRevision: row.checkpoint.draftRevision,
                 }),
-            ...(row.checkpoint.devProcessCommand && { devProcessCommand: true as const }),
+            // A draft is saved against the branch head it was made on, as for an edit.
+            ...(!row.checkpoint.baseline &&
+              !row.checkpoint.edit &&
+              !repo.readOnly &&
+              row.checkpoint.headSha === row.revision.sha && { capture: true as const }),
             proposal: row.checkpoint.proposal,
             edit: row.checkpoint.edit,
             toolCallId: row.tool_call_id,
@@ -2581,19 +2545,16 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     taskId: string,
     maxRunners: number,
     holdMs: number,
-    perUser?: number,
-    workspaceRoutes?: WorkspaceRoute[],
   ): Promise<string | null> {
     return this.withRunnerSlot(maxRunners, async (db) => {
       const { rows } = await db.query<{ dispatch_id: string }>(
         `UPDATE tasks SET dispatch_id = gen_random_uuid(),
            dispatch_until = now() + $2::double precision * interval '1 millisecond'
-         WHERE id = $1 AND ${runnableFor(workspaceRoutes)} AND status = 'queued' AND NOT cancel_requested
+         WHERE id = $1 AND ${BOX} AND status = 'queued' AND NOT cancel_requested
            AND (warm_until IS NULL OR warm_until <= now())
            AND (dispatch_until IS NULL OR dispatch_until <= now())
-           AND ($3::int IS NULL OR (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND ${SLOT_USED})<$3)
          RETURNING dispatch_id`,
-        [taskId, holdMs, perUser],
+        [taskId, holdMs],
       );
       return rows[0]?.dispatch_id ?? null;
     });
@@ -2609,7 +2570,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     await this.pool.query(
       `UPDATE tasks SET dispatch_until = now() + $4::double precision * interval '1 millisecond',
          dispatch_id = CASE WHEN $3 THEN dispatch_id END
-       WHERE id = $1 AND dispatch_id = $2 AND status = 'queued' AND (${BOX} OR ${MANAGED})`,
+       WHERE id = $1 AND dispatch_id = $2 AND status = 'queued' AND ${BOX}`,
       [taskId, token, started, waitMs],
     );
   }
@@ -2777,13 +2738,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     );
   }
 
-  async queueSnapshot(limit: number, workspaceRoutes?: WorkspaceRoute[]): Promise<QueueSnapshot> {
+  async queueSnapshot(limit: number): Promise<QueueSnapshot> {
     // One statement, so one snapshot: read apart, a claim landing in between would
     // be in neither the queue nor the count, and the dispatcher would start a runner too many.
     const { rows } = await this.pool.query<{
       running: string;
-      execution: boolean;
-      workspace_route: WorkspaceRoute;
       id: string | null;
       queued_at: Date | null;
       pending: boolean | null;
@@ -2791,13 +2750,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       warm: boolean | null;
       warm_granted: boolean;
     }>(
-      `SELECT r.running, q.execution, q.workspace_route, q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
-       FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running' AND ${RUNNABLE}) r
+      `SELECT r.running, q.id, q.queued_at, q.warm, q.warm_granted, q.pending, q.retry
+       FROM (SELECT count(*) AS running FROM tasks WHERE status = 'running' AND ${BOX}) r
        LEFT JOIN LATERAL (
-         SELECT id, workspace_route, (execution_id IS NOT NULL OR publication_id IS NOT NULL) AS execution, queued_at, created_at, warm_granted, warm_until > now() AS warm,
+         SELECT id, queued_at, created_at, warm_granted, warm_until > now() AS warm,
            dispatch_until > now() AS pending, dispatch_id IS NOT NULL AND dispatch_until <= now() AS retry
          FROM tasks
-         WHERE status = 'queued' AND NOT cancel_requested AND ${runnableFor(workspaceRoutes)}
+         WHERE status = 'queued' AND NOT cancel_requested AND ${BOX}
          ORDER BY queued_at, id LIMIT $1
        ) q ON true
        ORDER BY q.queued_at, q.id`,
@@ -2810,7 +2769,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
               {
                 id: row.id,
                 queuedAt: row.queued_at,
-                ...(row.execution && { execution: true, workspaceRoute: row.workspace_route }),
                 ...(row.pending && { pending: true }),
                 ...(row.retry && { retry: true }),
                 ...(row.warm && { warm: true, granted: row.warm_granted }),
@@ -2835,7 +2793,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       const { rows } = await db.query<TaskRow>(
         // A running task with no lease at all has no worker either: treat it the same.
         `SELECT * FROM tasks
-         WHERE (status = 'running' AND ${conversation ? `(${SERVICE} AND ${MANAGED})` : RUNNABLE} AND (lease_expires_at IS NULL OR lease_expires_at < now()))
+         WHERE (status = 'running' AND ${conversation ? `(${SERVICE} AND ${MANAGED})` : BOX} AND (lease_expires_at IS NULL OR lease_expires_at < now()))
          OR (${MANAGED} AND (execution_id IS NOT NULL OR publication_id IS NOT NULL) AND status='queued' AND queued_at < now()-interval '30 minutes')
          ORDER BY created_at FOR UPDATE SKIP LOCKED`,
       );

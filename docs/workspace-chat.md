@@ -1,5 +1,7 @@
 # Coding in chat
 
+The API runs the conversation as soon as you send a message. You can ask a question without selecting a repository. The web app, CLI, MCP server and Jira intake use the same conversation service. A separate worker, dispatcher and per-task job are no longer required.
+
 Open **New chat** and type a question or request at the bottom of the screen. Press Enter to send or Shift+Enter for another line. Find past chats in the sidebar or search for them with ⌘K or Ctrl+K.
 
 ## Environments and repositories
@@ -45,10 +47,6 @@ The search can reach beyond your selected repositories, subject to the Analyst s
 
 Use the same text box for questions, planning and requests for changes. After selecting a working repository, ask directly to implement a change or run checks. These actions depend on your permissions and the tools enabled by the deployment. Review the draft in **Changes** before confirming publication.
 
-In **Default environment** and saved environments with **Public packages**, the runner may [download public dependencies](runners.md#public-dependencies) listed in the original commit before checks. Registries can see package names and versions. For private packages, choose a saved environment with **Offline only** before starting the chat. Tests run offline.
-
-If the project declares PostgreSQL or Redis in Compose or CI, or its dependencies and test settings indicate a need, [supported workers](runners.md#automatic-test-services) start them automatically. The command card shows which services started. Tests can use `TEST_DATABASE_URL` or `DATABASE_URL` and `TEST_REDIS_URL` or `REDIS_URL`. Each command starts with empty stores. Ask for migrations and tests in the same command when a project needs a schema. Plain Git publication checks use separate stores for the base and draft. GitHub and GitLab previews reuse results from matching chat commands. Repository CI can run additional checks after the push.
-
 When a reply finishes, the empty message box may suggest a short follow-up. Press **Tab** to insert it, then edit it or press Enter to send. Clearing the box brings the suggestion back. Press Escape while the box is empty to dismiss it.
 
 Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
@@ -85,10 +83,54 @@ Use **Default** to slide through recommended combinations of model and thinking 
 
 The web composer accepts text only. API clients can still send a validated source range, excerpt or reviewed screenshot on compatible models. The service clears the attachment after the turn ends. An answer may discuss supplied information. Review it before sharing.
 
+## Read, edit and run commands
+
+- Repository reads use the code host or a local Git repository. The working revision stays pinned to a commit across turns. A plain Git catalog entry must resolve to an absolute local path or a `file://` URL. Use the GitHub connector locally or the GitLab connector for hosted repositories.
+- Edits are replayed against the pinned revision and saved privately in PostgreSQL. Review the diff under **Changes**. A read-only repository permits inspection and, when enabled, commands. It does not receive draft edits or publication.
+- The first command creates a checkout, runs setup once and applies the saved draft. Setup errors appear in command output so the agent can diagnose them. Subsequent commands in the same workspace reuse installed dependencies and build output. Network access follows the configured container network. Setup and packages can execute code.
+- After a command, eligible text changes become part of the draft. The limits are 80 files, 256 KiB per file and 2 MiB for the serialized changes. Ignored files, binaries, generated directories and unsupported paths may stay only in the checkout. Review any unsaved paths and incomplete capture warnings. When a file can no longer be saved, its earlier saved version remains in the draft.
+- Closing or losing a workspace discards its temporary files. The next command restores the pinned commit and saved draft in a fresh checkout. A restart or another service replica can also cause a fresh checkout. A lost command with an unknown outcome is reported to the chat. Check for side effects before retrying.
+
+## Choose the deployment settings
+
+| Setting                          | Default                            | Effect                                                                                                                                                       |
+| -------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `AF_SANDBOX_PROVIDER`            | `docker`                           | Uses Docker or Podman via `AF_SANDBOX_RUNTIME`. The single-container deployment uses `process`.                                                              |
+| `AF_CHAT_SHELL`                  | On for `docker`, off for `process` | Controls commands. Reading, editing and publication work without a shell.                                                                                    |
+| `AF_CHAT_WEB`                    | `true`                             | Offers public page retrieval for ordinary chat turns.                                                                                                        |
+| `AF_CHAT_WORKSPACES`             | 8                                  | Caps retained checkouts per service and concurrent queued chat operations.                                                                                   |
+| `AF_CHAT_WORKSPACE_IDLE_MINUTES` | 30                                 | Removes idle checkouts. The least recently used idle checkout can be removed sooner when capacity is full.                                                   |
+| `AF_CONVERSATION_MAX`            | 8                                  | Caps simultaneous model turns across replicas.                                                                                                               |
+| `AF_USER_MAX_ACTIVE_TASKS`       | 5                                  | Limits active work per user.                                                                                                                                 |
+| `AF_VERIFY_TIMEOUT_SECONDS`      | 900                                | Bounds each setup step.                                                                                                                                      |
+| `AF_WORKER_MAX_ATTEMPTS`         | 3                                  | Limits recovery attempts for interrupted turns.                                                                                                              |
+| `AF_GITLAB_REVIEWS`              | `false`                            | Enables personal GitLab Reviews, discussions, CI status and on-demand traces. Discussion writes require write mode. Fixes require GitLab publication access. |
+
+**Process commands are for trusted development only.** They run with the service's filesystem, network and identity. Code from any readable repository, including setup scripts and dependencies, can reach service credentials and data. Enabling them requires both `AF_CHAT_SHELL=true` and `AF_DEPLOYMENT_ENV=dev`. Keep this mode off on shared or production services. For container workspaces, restrict egress and avoid credentials, sensitive files and shared writable volumes.
+
+The web tool reads HTTP or HTTPS text content, checks each redirect and connects to vetted public addresses. It accepts up to eight calls per turn, waits up to 15 seconds per call and retains at most 1 MiB of response data and 12,000 characters of text. It refuses environment-proxied requests because the proxy could resolve the destination differently. Use `AF_CHAT_WEB=false` where direct egress is unavailable or disallowed. This setting controls the page tool only. Shell network access has its own policy.
+
+## Publish deliberately
+
+A chat can suggest publication. The requester starts it. Check the diff, target, title and public description before choosing **Create PR** or **Create MR**. These actions push and create the request after preparation. A plain Git push requires preview and confirmation. Follow-up commits reuse the published branch. When a write outcome is uncertain, reconcile with the code host before taking another action.
+
+The preview records checks already run on that exact draft. It does not run a second verification or independent review. Configure required checks on the code host. CI can run after the branch is pushed.
+
+- Plain Git and the local GitHub CLI use `AF_SCM_GIT_MODE`. GitHub also requires single-user local auth and `AF_GITHUB_ENABLED=true`.
+- GitLab uses `AF_SCM_GITLAB_MODE`. Publication requires the enabled GitLab connector without a Git URL template override. Personal sign-in uses the requester's own token.
+- Both modes default to `read-write`. Choose `read-only` for each provider where publication is not approved. A repository's own read-only setting still applies.
+
+## Upgrade
+
+1. Pause intake, let legacy jobs finish and reconcile any uncertain writes. Retain the database, including old task history. Legacy background tasks can be viewed after the upgrade. Start a new chat for follow-up work.
+2. Review the provider write modes and shell defaults before switching. Remove retired conversation, runner, dependency and GitLab feature settings from all overlays. The service lists incompatible settings at startup. See the [cloud example](../.env.example), [local example](../.env.local.example) and [migration guide](runners.md).
+3. Apply database migrations, then roll out matching API and web builds. Start only the API service. Give it CPU time outside requests. Stop scheduling separate agents for CLI, MCP or Jira submissions and remove any requests for automatic review rounds or existing pull request targets.
+4. Verify repository access, a private draft, a second command and a restored draft with a trusted fixture. Check the publication preview without approving a write. For rollback, drain work again and restore matching images and settings together.
+
 ## Compatibility
 
-Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0037](../packages/db/migrations/0037_analyst_sessions.sql) for workspace routing, package access and Analyst sessions. The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy the web app and API together and apply [all migrations](../packages/db/migrations). The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
-New chat requires saved environment support. If the API is incompatible, the composer keeps the unsent prompt and blocks submission. Existing background task integrations retain their API behavior.
+New chat requires saved environment support. If the API is incompatible, the composer keeps the unsent prompt and blocks submission.
 
 [Project and repository test](../apps/api/test/chat-workspace.test.ts) · [PostgreSQL test](../apps/api/test/chat-turn.test.ts) · [Repository and plan tests](../packages/core/test/repository.test.ts) · [Chat controls](../apps/web/test/chat-turn.test.tsx) · [Navigation](../apps/web/test/workspace.test.tsx) · [Scroll restoration](../apps/web/test/follow-latest.test.tsx)

@@ -200,7 +200,7 @@ run(
 run(
   "gates job reads and trace requests separately and handles cancellation before the trace",
   async () => {
-    expect(loadEnv({})).toMatchObject({ AF_GITLAB_CI: false, AF_GITLAB_CI_TRACES: false });
+    expect(loadEnv({}).AF_GITLAB_REVIEWS).toBe(false);
     const options = { ci: false, traces: true };
     const f = await reviewFixture(undefined, options);
     const { client } = f.reader;

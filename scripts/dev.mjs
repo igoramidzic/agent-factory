@@ -9,9 +9,9 @@
  *   3. PostgreSQL        in a container (af-postgres), unless DATABASE_URL already answers
  *   4. sandbox image     local toolchains built from deploy/sandbox/Containerfile
  *                        the first time
- *   5. API, worker, web  started together; the web app opens in the browser
+ *   5. API and web  started together; the web app opens in the browser
  *
- * Both profiles run Pi in the worker. The local profile defaults to Podman,
+ * Both profiles run Pi in the API. The local profile defaults to Podman,
  * plain git and loopback access without sign-in.
  *
  * Ctrl-C stops the three programs; tasks in flight go back in the queue and carry
@@ -62,7 +62,7 @@ if (process.env.AF_PROFILE === "cloud") {
   ensureFile(
     ".env",
     ".env.local.example",
-    "the local profile. Configure model access for the worker.",
+    "the local profile. Configure model access for the API.",
   );
 }
 // Variables already in the environment win over the file.
@@ -414,10 +414,11 @@ const createdCatalog =
 
 const runtime = pickRuntime();
 say(
-  `Profile ${profile}: Pi in the worker, sandboxes in ${sandboxProvider === "docker" ? runtime : sandboxProvider}.`,
+  `Profile ${profile}: Pi in the API, sandboxes in ${sandboxProvider === "docker" ? runtime : sandboxProvider}.`,
 );
 await ensurePostgres(runtime);
-if (sandboxProvider === "docker") ensureImage(runtime);
+if (sandboxProvider === "docker" && !["false", "0"].includes(setting("AF_CHAT_SHELL", "true")))
+  ensureImage(runtime);
 
 const apiPort = Number(setting("AF_API_PORT", "8080"));
 const shared = { AF_SANDBOX_RUNTIME: runtime };
@@ -435,7 +436,6 @@ if (!(await waitForApi(apiPort))) {
     await shutdown(1);
   }
 } else {
-  start("worker", "32", "apps/worker", [tsx, "src/main.ts"], shared);
   let opened = false;
   start(
     "web",

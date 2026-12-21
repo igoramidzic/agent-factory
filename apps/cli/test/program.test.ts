@@ -135,30 +135,40 @@ describe("task reporting", () => {
   });
 });
 
-describe("af submit --pr", () => {
+describe("af submit", () => {
   it("requires a repository even when the prompt names one", async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     await expect(run("submit", "Fix PAY/ledger", "--no-watch")).rejects.toThrow(/--repo/);
     expect(fake.createTask).not.toHaveBeenCalled();
   });
 
-  it("parses the pull request number and passes it on the request", async () => {
+  it("submits a private chat against the selected base", async () => {
     vi.spyOn(console, "log").mockImplementation(() => undefined);
-    await run("submit", "fix", "the", "bug", "--repo", "PAY/ledger", "--pr", "42", "--no-watch");
+    await run(
+      "submit",
+      "fix",
+      "the",
+      "bug",
+      "--repo",
+      "PAY/ledger",
+      "--base",
+      "release",
+      "--no-watch",
+    );
     expect(fake.createTask).toHaveBeenCalledWith({
       prompt: "fix the bug",
       repo: "PAY/ledger",
-      pr: 42,
+      baseBranch: "release",
     });
   });
 
-  it("rejects a non-positive or non-numeric --pr", async () => {
+  it("rejects retired background task options", async () => {
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     await expect(
-      run("submit", "x", "--repo", "PAY/ledger", "--pr", "0", "--no-watch"),
+      run("submit", "x", "--repo", "PAY/ledger", "--pr", "42", "--no-watch"),
     ).rejects.toThrow();
     await expect(
-      run("submit", "x", "--repo", "PAY/ledger", "--pr", "abc", "--no-watch"),
+      run("submit", "x", "--repo", "PAY/ledger", "--max-rounds", "2", "--no-watch"),
     ).rejects.toThrow();
     expect(fake.createTask).not.toHaveBeenCalled();
   });

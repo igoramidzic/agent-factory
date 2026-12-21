@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
   StoreError,
-  defaultDependencyAccess,
   repositoryRevisionSchema,
   type NewTask,
   type ChatSource,
@@ -13,11 +12,10 @@ import {
 
 type Db = Pick<pg.Pool, "query">;
 
-const columns = `id, name, version, profile, repositories, instructions, dependency_access AS "dependencyAccess"`;
+const columns = `id, name, version, profile, repositories, instructions`;
 
 function clean<T extends WorkspaceEnvironment>(row: T): T {
   if (row.instructions === null) delete row.instructions;
-  if (row.dependencyAccess === null) delete row.dependencyAccess;
   return row;
 }
 
@@ -102,20 +100,18 @@ export async function saveEnvironment(
     JSON.stringify(refs),
     binding(repos),
     request.instructions ?? null,
-    request.dependencyAccess ?? (id ? null : defaultDependencyAccess),
   ];
   try {
     const { rows } = id
       ? await db.query<WorkspaceEnvironment>(
           `UPDATE workspace_environments
-        SET name=$2, profile=$3, repositories=$4, binding=$5, instructions=$6,
-            dependency_access=COALESCE($7, dependency_access), version=version+1
-        WHERE requester_id=$1 AND id=$8 RETURNING ${columns}`,
+        SET name=$2, profile=$3, repositories=$4, binding=$5, instructions=$6, version=version+1
+        WHERE requester_id=$1 AND id=$7 RETURNING ${columns}`,
           [...values, id],
         )
       : await db.query<WorkspaceEnvironment>(
-          `INSERT INTO workspace_environments (requester_id,name,profile,repositories,binding,instructions,dependency_access)
-        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING ${columns}`,
+          `INSERT INTO workspace_environments (requester_id,name,profile,repositories,binding,instructions)
+        VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${columns}`,
           values,
         );
     return clean(rows[0]!);

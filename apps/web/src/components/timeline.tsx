@@ -5,6 +5,7 @@ import { AnswerSources, CitedAnswer } from "./source-preview";
 import {
   MessageCircleIcon,
   NetworkIcon,
+  GlobeIcon,
   BanIcon,
   BoxIcon,
   SquareTerminalIcon,
@@ -39,6 +40,7 @@ import {
   CommandProgress,
   commandLabel,
   CheckTiming,
+  DraftWarning,
   SetupIssue,
   setupStatus,
   uncertainStatus,
@@ -235,11 +237,23 @@ function Command({ item }: { item: CommandItem }) {
           {(tail || item.output) && <Terminal text={tail || item.output} />}
         </div>
       </Disclosure>
+      <DraftWarning changes={result?.changes} />
     </Row>
   );
 }
 function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
   const result = item.result;
+  if (item.name === "web_fetch") {
+    const running = live && !result;
+    const host = /^Fetch ([^\s/?#@]+)$/.exec(item.summary)?.[1];
+    return (
+      <ActivityLine
+        icon={GlobeIcon}
+        label={[toolLabel([item], running), host].filter(Boolean).join(" · ")}
+        live={running}
+      />
+    );
+  }
   if (item.name === "jira_read" || item.name === "jira_propose") {
     const running = live && !result;
     return <ActivityLine icon={JiraLogo} label={toolLabel([item], running)} live={running} />;
@@ -322,7 +336,7 @@ function ToolRun({
 }) {
   if (
     tools.length === 1 &&
-    ["ask_codebase_analyst", "jira_read", "jira_propose"].includes(tools[0]!.name)
+    ["web_fetch", "ask_codebase_analyst", "jira_read", "jira_propose"].includes(tools[0]!.name)
   )
     return <ToolLine item={tools[0]!} live={live} />;
   const running = live ? tools.filter((tool) => !tool.result) : [];

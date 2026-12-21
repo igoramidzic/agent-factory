@@ -5,9 +5,9 @@
 version: 1
 
 defaults:
-  # git: fetch and push with this machine's own git credentials; tasks end with a branch.
+  # git: read a local repository and optionally publish a branch.
   # github: the picker discovers repositories through the local gh login.
-  #         For catalog entries with automatic pull requests, use owner/repo or
+  #         For catalog entries with pull requests, use owner/repo or
   #         https://github.com/owner/repo.git as the slug.
   # gitlab: the same, plus merge requests, with AF_GITLAB_ENABLED=true and GITLAB_TOKEN. Slugs are
   #         then project paths (my-group/payments-api) or clone URLs.
@@ -21,32 +21,28 @@ tlas:
   - key: KEY # exactly three upper-case letters; groups repositories by team
     name: My team
     description: Repositories I work on
-    # Optional per-TLA overrides:
-    # maxReviewRounds: 4
     # authorModel: vertex:gemini-3-pro
-    # reviewerModel: vertex:gemini-3-pro
     # With GITLAB_TOKEN in .env you do not have to list repositories here: pick them
     # in the repository picker on Tasks. It also shows the repositories listed here.
     repos: []
     # repos:
     #   - name: payments-api # how you refer to it in a task: "KEY/payments-api"
-    #     # What goes into AF_SCM_GIT_URL_TEMPLATE (git@gitlab.example.com:{slug}.git) ...
-    #     slug: my-group/payments-api
+    #     # A path to a local repository, or use AF_SCM_GIT_URL_TEMPLATE to map names to paths.
+    #     slug: /srv/repositories/payments-api.git
     #     description: REST API for payments
     #     aliases: [payments]
     #     # Optional. Without these the factory reads .agent-factory.yml from the
     #     # repository, and failing that detects the toolchain (package.json scripts,
     #     # go, cargo, ...).
     #     setup: ["npm ci"]
-    #     verify: ["npm run lint", "npm test"]
     #
     #   - name: docs
-    #     # ... or a full clone URL, or a path to a repository on this machine.
-    #     slug: https://gitlab.example.com/my-group/docs.git
+    #     # Paths can also point to a local checkout.
+    #     slug: /srv/repositories/docs
     #     description: Team documentation
     #     defaultBranch: develop
     #
     #   - name: vendor-sdk
     #     slug: ~/code/vendor-sdk
-    #     description: A local checkout; tasks end with a patch
+    #     description: A local checkout for reference
     #     readOnly: true # the factory never pushes here

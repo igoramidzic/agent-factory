@@ -135,7 +135,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
   // Commands in flight, by sandbox: destroying a sandbox stops what runs in it.
   const running = new Map<string, Set<number>>();
 
-  function makeSandbox(id: string, dir: string, privateJob: boolean): Sandbox {
+  function makeSandbox(id: string, dir: string, ownHome: boolean): Sandbox {
     const workdir = join(dir, "workspace");
     const resolvePath = (path: string): string => resolve(workdir, path);
     const pids = new Set<number>();
@@ -160,7 +160,8 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
           ...baseEnv(),
           ...sandboxEnv,
           ...extra,
-          ...(privateJob && {
+          // Its own home and temp directory, so tools' caches and settings stay with the sandbox.
+          ...(ownHome && {
             HOME: join(dir, "home"),
             TMPDIR: join(dir, "tmp"),
             GIT_CONFIG_NOSYSTEM: "1",
@@ -257,7 +258,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
       try {
         await mkdir(join(dir, "workspace"), { recursive: true });
         await writeFile(join(dir, META_FILE), JSON.stringify(meta));
-        if (spec.privateWorkspace) {
+        if (spec.ownHome) {
           await mkdir(join(dir, "home"), { mode: 0o700 });
           await mkdir(join(dir, "tmp"), { mode: 0o700 });
         }
@@ -272,7 +273,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
           cause: error,
         });
       }
-      return makeSandbox(id, dir, !!spec.privateWorkspace);
+      return makeSandbox(id, dir, !!spec.ownHome);
     },
 
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {
@@ -285,7 +286,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         const meta = await readMeta(dir);
         // A directory without a usable timestamp cannot be proven young, so it is treated as old.
         const age = meta && meta.createdAt > 0 ? Date.now() - meta.createdAt : Infinity;
-        const gone = meta ? await abandoned?.(meta.labels, age) : undefined;
+        const gone = await abandoned?.(meta?.labels ?? {}, age);
         if (!(gone ?? age >= olderThanMs)) continue;
         // Commands this process started there are stopped; those of a worker that
         // died went with its machine, or are beyond reach here.

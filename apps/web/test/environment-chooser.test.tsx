@@ -46,7 +46,7 @@ const checkbox = (name: string) => screen.getByRole<HTMLInputElement>("checkbox"
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
 it.for([false, true])(
-  "allows read-only GitLab selection only in readable dev mode (%s)",
+  "allows read-only GitLab selection only when read-only chats are on (%s)",
   async (enabled) => {
     const onStart = vi.fn();
     renderPage(
@@ -56,8 +56,8 @@ it.for([false, true])(
             catalog={{
               ...catalog,
               chatGitLabDiscovery: true,
-              devProcessCommands: true,
-              devReadableGitLab: enabled || undefined,
+              unisolatedCommands: true,
+              readOnlyChats: enabled || undefined,
             }}
             initial={[]}
             busy={false}

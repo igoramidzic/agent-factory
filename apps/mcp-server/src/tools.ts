@@ -220,7 +220,7 @@ export function createIntakeTools(
       name: "submit_task",
       title: "Submit a coding task",
       description:
-        "Start a background coding task only when the user asks. The worker can push code and open or update a pull request. Returns the task ID immediately. " +
+        "Start a private coding chat only when the user asks. The user controls publication in Agent Factory. Returns the task ID immediately. " +
         (loadEvents
           ? "Follow with get_task or wait_for_task. If awaiting_input, show the human the question and relay their answer with reply_to_task. "
           : "Follow with get_task. If awaiting_input, ask the user to respond in Agent Factory. ") +
@@ -250,22 +250,7 @@ export function createIntakeTools(
           .string()
           .optional()
           .describe(
-            "Starting branch and target for a new pull request. Set this when the user asks to branch off a named branch. Omit when unsure.",
-          ),
-        max_review_rounds: z
-          .number()
-          .int()
-          .min(1)
-          .max(10)
-          .optional()
-          .describe("Cap on author/reviewer rounds."),
-        pr: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe(
-            "Number of an existing pull request to work on: its branch is updated and no new PR is opened. Optional.",
+            "Starting branch for the chat. Set this when the user asks to branch off a named branch. Omit when unsure.",
           ),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
@@ -288,8 +273,6 @@ export function createIntakeTools(
           prompt: args.prompt,
           ...target,
           ...(args.base_branch ? { baseBranch: args.base_branch } : {}),
-          ...(args.max_review_rounds ? { maxReviewRounds: args.max_review_rounds } : {}),
-          ...(args.pr ? { pr: args.pr } : {}),
         });
         const lines = [
           `Task submitted: ${task.id}`,

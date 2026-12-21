@@ -1111,3 +1111,37 @@ it("keeps an open panel in place while the task loads, so nothing shifts when it
     sessionStorage.removeItem(`agent-factory.changes-panel:${running.id}`);
   }
 });
+
+it("allows stopping and removing queued messages on a historical task without offering edits", async () => {
+  const user = userEvent.setup();
+  const actOnQueuedMessage = vi.fn(async () => taskDetail({ historyOnly: true }));
+  const cancel = vi.fn(async () => taskDetail({ historyOnly: true }));
+  openTask(
+    { ...running, historyOnly: true },
+    {
+      actOnQueuedMessage,
+      cancel,
+      listEvents: async () => ({
+        events: [
+          {
+            type: "message.queued",
+            seq: 1,
+            taskId: running.id,
+            createdAt: running.createdAt,
+            payload: { text: "Old request" },
+          },
+        ],
+      }),
+    },
+  );
+  const queued = within(await screen.findByRole("list", { name: "Queued messages" }));
+  expect(queued.queryByRole("button", { name: /Steer|Message options/ })).toBeNull();
+  await user.click(queued.getByRole("button", { name: "Remove from queue: Old request" }));
+  await waitFor(() =>
+    expect(actOnQueuedMessage).toHaveBeenCalledWith(running.id, { action: "remove", seq: 1 }),
+  );
+  await user.click(screen.getByRole("button", { name: "Stop task" }));
+  await waitFor(() => expect(cancel).toHaveBeenCalledWith(running.id));
+  expect(screen.queryByRole("textbox", { name: "Message the agents" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Start a new chat" }).getAttribute("href")).toBe("/");
+});

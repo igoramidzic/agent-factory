@@ -145,6 +145,7 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
           durationMs: 12,
           warm: true,
           services: ["redis" as const],
+          changes: { saved: 1, unsaved: ["image.png"] },
           exitCode: 1,
           stdout: "",
           stderr: "failure",
@@ -182,10 +183,12 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
   await user.click(screen.getByText(/Stale · Out of memory/));
   expect(screen.getByText(/fewer workers/)).toBeTruthy();
   await user.click(screen.getByText(/Current · Tests did not run/));
-  expect(screen.getByText(/Offline package contents for vitest missing/)).toBeTruthy();
+  expect(screen.getByText(/Dependencies for vitest could not be installed/)).toBeTruthy();
   expect(screen.getByText("Restore 81ms · Setup 281ms")).toBeTruthy();
   await user.click(screen.getByText(/Stale · Exit 1/));
   expect(screen.getByText(/Started Redis/)).toBeTruthy();
+  await user.click(screen.getByText("Changes not saved to the draft"));
+  expect(screen.getByText("image.png")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Last edit" }));
   expect(screen.getAllByText("latest.ts").length).toBeGreaterThan(0);
   await user.click(screen.getByRole("button", { name: "Partial" }));

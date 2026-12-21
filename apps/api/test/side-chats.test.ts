@@ -172,40 +172,64 @@ it.skipIf(!hasTestDatabase)(
       expect(JSON.stringify(after)).not.toContain(answer.text);
       expect(JSON.stringify(after)).not.toContain(input.question);
 
-      // Only the confirmed text joins the owner's background task history.
-      const background = await store.createTask({
+      // Only the confirmed text joins the owner's completed conversation.
+      const completedChat = await store.createTask({
         requesterId: before!.requesterId,
         prompt: "Review retries",
         title: "Retries",
-        options: {},
+        options: { workflow: "conversation" },
       });
-      await store.updateTask(background.id, { status: "completed" });
-      expect(await owner.sideChats(background.id)).toMatchObject({
+      await store.updateTask(completedChat.id, { status: "completed" });
+      expect(await owner.sideChats(completedChat.id)).toMatchObject({
         models: taskModels,
         mainModel: env.AF_AUTHOR_MODEL,
       });
-      await expect(other.getTask(background.id)).rejects.toMatchObject({ status: 404 });
-      await expect(other.sideChats(background.id)).rejects.toMatchObject({ status: 404 });
-      await expect(other.askSideChat(background.id, input)).rejects.toMatchObject({ status: 404 });
+      await expect(other.getTask(completedChat.id)).rejects.toMatchObject({ status: 404 });
+      await expect(other.sideChats(completedChat.id)).rejects.toMatchObject({ status: 404 });
+      await expect(other.askSideChat(completedChat.id, input)).rejects.toMatchObject({
+        status: 404,
+      });
       await expect(
-        owner.sendMessage(background.id, { ...send, turn: undefined }),
+        owner.sendMessage(completedChat.id, { ...send, turn: undefined }),
       ).rejects.toMatchObject({ status: 409 });
-      const answerForTask = await owner.askSideChat(background.id, input);
+      const answerForTask = await owner.askSideChat(completedChat.id, input);
       expect(models.requests.at(-1)?.model).toBe(env.AF_AUTHOR_MODEL);
       const share = {
         sideChatId: chatId,
         requestId: answerForTask.id,
         text: answerForTask.question,
       };
-      expect((await owner.sendMessage(background.id, share)).status).toBe("queued");
-      await owner.sendMessage(background.id, share);
-      await expect(other.listEvents(background.id)).rejects.toMatchObject({ status: 404 });
-      const visible = await listAllEvents(owner, background.id);
+      expect((await owner.sendMessage(completedChat.id, share)).status).toBe("queued");
+      await owner.sendMessage(completedChat.id, share);
+      await expect(other.listEvents(completedChat.id)).rejects.toMatchObject({ status: 404 });
+      const visible = await listAllEvents(owner, completedChat.id);
       expect(visible.filter((e) => e.type === "user.message")).toMatchObject([
         { payload: { text: input.question, sideChatId: chatId } },
       ]);
       expect(JSON.stringify(visible)).not.toContain(answerForTask.text);
-      await expect(other.sideChats(background.id, chatId)).rejects.toMatchObject({ status: 404 });
+      await expect(other.sideChats(completedChat.id, chatId)).rejects.toMatchObject({
+        status: 404,
+      });
+
+      // Side questions still work on old tasks, but sharing must not reopen one.
+      const legacy = await store.createTask({
+        requesterId: before!.requesterId,
+        prompt: "Old task",
+        title: "Previous run",
+        options: {},
+      });
+      await store.updateTask(legacy.id, { status: "completed" });
+      const comment = await owner.askSideChat(legacy.id, input);
+      await expect(
+        owner.sendMessage(legacy.id, {
+          sideChatId: chatId,
+          requestId: comment.id,
+          text: comment.question,
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect((await owner.sideChats(legacy.id, chatId)).turns).toEqual([comment]);
+      expect(comment.sent).toBe(false);
+      expect((await owner.getTask(legacy.id)).status).toBe("completed");
     } finally {
       await app.close();
       await db.cleanup();

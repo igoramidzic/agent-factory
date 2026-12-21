@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
   CheckTiming,
+  DraftWarning,
   SetupIssue,
   setupStatus,
   UncertainIssue,
@@ -124,6 +125,7 @@ export function DraftControls({
                 {c.revision?.slice(0, 8) ?? "Base"} · {c.operation.cwd}
               </p>
               <CheckTiming result={c.result} timing={c.result.timing} />
+              <DraftWarning changes={c.result.changes} />
               {c.result.failure === "setup" && <SetupIssue failure={c.result.setupFailure} />}
               {c.result.failure === "uncertain" && <UncertainIssue result={c.result} />}
               {(c.result.stdout || c.result.stderr) && (

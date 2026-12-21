@@ -7,7 +7,7 @@ import {
   conversationEventSchema,
   type DraftAction,
 } from "@af/client/browser";
-import { loadEnv, type ExecutionUpdate } from "@af/core";
+import { conversationLimits, loadEnv, type ExecutionUpdate } from "@af/core";
 import { createGitFixture, ScriptedModel, promptOf } from "@af/core/testing";
 import { syncCatalog, migrate } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -25,8 +25,6 @@ it.skipIf(!hasTestDatabase)(
     const fixture = await createGitFixture({ "auth.ts": "export const valid = false;\n" });
     const env = loadEnv({
       AF_PROFILE: "local",
-      AF_CONVERSATION_EXECUTION: "true",
-      AF_CONVERSATION_EDITS: "true",
       AF_GITHUB_ENABLED: "false",
       AF_GITLAB_ENABLED: "false",
     });
@@ -34,8 +32,7 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      executionEnabled: true,
-      editingEnabled: true,
+      chat: { shell: true, unisolated: false, web: true, publishes: [] },
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
       citedDraft: store.citedDraft.bind(store),
@@ -98,7 +95,7 @@ it.skipIf(!hasTestDatabase)(
             [{ text: "EDIT" }],
             [read, { tool: "read_diff", input: { turn: null, path: null, offset: 0 } }],
             [check],
-            ...Array.from({ length: 4 }, () => [read]),
+            ...Array.from({ length: conversationLimits.afterEdit - 24 }, () => [read]),
             [{ text: "Tests passed" }],
           ];
         if (r.system.startsWith("Classify user intent"))
@@ -114,9 +111,9 @@ it.skipIf(!hasTestDatabase)(
         if (prompt.endsWith("Check"))
           return [[check], [{ ...check, tool: "compare_base" }], [{ text: "Observed failure" }]];
         if (prompt.endsWith("Where")) return [[read], [{ text: "Look at auth.ts:1" }]];
-        // Exercise a late edit after eight rounds of inspection, then verify the new draft.
+        // Exercise a late edit after twenty rounds of inspection, then verify the new draft.
         const inspection = prompt.includes("Requester question\nFix")
-          ? Array.from({ length: 8 }, () => [read])
+          ? Array.from({ length: 20 }, () => [read])
           : [];
         return [
           ...inspection,
@@ -149,8 +146,7 @@ it.skipIf(!hasTestDatabase)(
         const worker = requestId();
         const work = await vi.waitFor(
           async () => {
-            const c = (await store.claimWork(worker, 30000, { max: 1, perUser: 1, drafts: true }))
-              ?.execution;
+            const c = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.execution;
             if (!c) throw Error("Waiting for private operation");
             return c;
           },
@@ -247,7 +243,7 @@ it.skipIf(!hasTestDatabase)(
       const beforeFix = models.requests.length;
       await send("Fix");
       const second = await claim();
-      expect(models.requests.length - beforeFix).toBe(10); // nine steps and the intent check
+      expect(models.requests.length - beforeFix).toBe(22); // twenty-one steps and the intent check
       await second.finish();
       const recheck = await claim();
       expect(models.requests.at(-1)!.tools).toContainEqual({ name: "run_command" });
@@ -263,7 +259,7 @@ it.skipIf(!hasTestDatabase)(
       const parsed = conversationEventSchema.parse(completed);
       expect(parsed.payload).toMatchObject({ summary: "Tests passed" });
       if (parsed.type !== "task.completed") throw Error("Missing completed event");
-      expect(parsed.payload.timing?.modelMs).toHaveLength(17);
+      expect(parsed.payload.timing?.modelMs).toHaveLength(conversationLimits.afterEdit + 1);
       const two = (await view()).draft!;
       expect(two.checks[0]).toMatchObject({
         revision: two.current!.id,

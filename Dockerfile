@@ -1,8 +1,6 @@
-# The whole factory as one container on one port: the API, the web app it serves,
-# and the worker, with tasks running as processes inside this same container
-# (AF_SANDBOX_PROVIDER=process). For a platform that runs one container per
-# service and has no container runtime to give the worker: Cloud Run and the
-# like. See docs/cloud-run.md.
+# The API serves the web app and runs chat work on one port.
+# The process provider defaults to no shell. Development deployments may
+# explicitly allow commands in the service container. See docs/cloud-run.md.
 #
 # Nothing about any one organisation is in this file. What a deployment has to
 # change is marked SITE.
@@ -15,7 +13,7 @@ FROM ${BASE_IMAGE}
 ENV APP_HOME=/app
 WORKDIR $APP_HOME
 
-# git and bash: the pipeline's own needs. procps and util-linux: stopping a command
+# git and bash: repository access and workspace commands. procps and util-linux: stopping a command
 # with everything it started.
 RUN apt-get update && \
     apt-get upgrade -y && \
@@ -23,7 +21,7 @@ RUN apt-get update && \
       bash ca-certificates curl git jq procps ripgrep util-linux && \
     rm -rf /var/lib/apt/lists/*
 
-# What tasks need beyond Node: they run inside this container, so a tool that is not
+# Tools for optional dev commands. A tool that is not
 # here is "command not found" for the agent. Python with pip and venv, and a compiler
 # for the npm and Python packages that build native code. libicu: .NET needs it.
 RUN apt-get update && \
@@ -123,7 +121,7 @@ RUN export RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 && \
       --network-concurrency=2 --store-dir="$store" && \
     pnpm --filter @af/web build && \
     rm -rf node_modules apps/*/node_modules packages/*/node_modules && \
-    pnpm --filter . --filter-prod @af/api... --filter-prod @af/worker... \
+    pnpm --filter . --filter-prod @af/api... \
       install --frozen-lockfile --prod --ignore-scripts --network-concurrency=2 --store-dir="$store" && \
     rm -rf "$store"
 
@@ -136,8 +134,7 @@ ENV NODE_ENV=production \
     AF_SANDBOX_PROVIDER=process \
     AF_WEB_DIR=apps/web/dist \
     AF_DATA_DIR=/tmp/agent-factory \
-    AF_CONFIG_PATH=deploy/cloud-run/factory.yaml \
-    AF_WORKER_CONCURRENCY=1
+    AF_CONFIG_PATH=deploy/cloud-run/factory.yaml
 
 # SITE 4: the proxy this container reaches the outside through, if there is one.
 # Uncomment and fill in. NO_PROXY must keep the metadata server and internal hosts direct.

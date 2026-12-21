@@ -1,6 +1,8 @@
 # Chat API
 
-Use the existing client from `@af/client/browser`. Check `(await client.catalog()).conversationsAvailable === true`. Only the requester can read the conversation. A conversation is a task with `workflow === "conversation"`. Never fall back to creating a background task.
+Use `@af/client/browser`. Check `(await client.catalog()).conversationsAvailable === true`. Only the requester can read a conversation. A conversation is a task with `workflow === "conversation"`. New clients should use `POST /v1/conversations`. Existing clients can submit `POST /v1/tasks` with a writable repository. Both create chats. The strict task schema rejects `pr` and `maxReviewRounds`.
+
+When task detail contains `historyOnly: true`, show the saved history and invite the requester to start a new chat. Sending follow-ups or replying to old background tasks returns 409.
 
 ```ts
 type CreateConversationRequest = {
@@ -102,15 +104,15 @@ The owner's conversation detail includes the resolved route. Use the chat ID as 
 
 Check `catalog.workspaceEnvironments === true` before showing [saved environments](saved-environments.md). Each requester can save a project type and one to five distinct catalog repositories, ordered with the default working repository first. A chat folder (`projectId`) is independent.
 
-| Client method                                                                                       | Route under `/v1`                    | Result                                                                                                  |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `environments()`                                                                                    | GET `/environments`                  | The requester's `WorkspaceEnvironment[]`, sorted by name.                                               |
-| `saveEnvironment({ name, profile, repositories, dependencyAccess?, instructions?, id?, version? })` | POST `/environments`                 | The saved environment and its new version. Omit both ID and version to create. Include both to replace. |
-| `deleteEnvironment(id, version)`                                                                    | DELETE `/environments/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. Existing chats keep their settings.       |
+| Client method                                                                    | Route under `/v1`                    | Result                                                                                                  |
+| -------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `environments()`                                                                 | GET `/environments`                  | The requester's `WorkspaceEnvironment[]`, sorted by name.                                               |
+| `saveEnvironment({ name, profile, repositories, instructions?, id?, version? })` | POST `/environments`                 | The saved environment and its new version. Omit both ID and version to create. Include both to replace. |
+| `deleteEnvironment(id, version)`                                                 | DELETE `/environments/:id?version=N` | The HTTP response is `{ ok: true }`. The client returns void. Existing chats keep their settings.       |
 
 Names are trimmed, unique per requester ignoring case, and limited to 80 characters. Valid profiles are `auto`, `node`, `dotnet`, `python` and `universal`. The service validates access to each repository on save and again at launch. Use catalog names and TLA keys. The contract rejects custom images, clone URLs in place of unknown catalog entries, credentials and setup scripts.
 
-After migration [0036](../packages/db/migrations/0036_public_dependencies.sql), creating an environment defaults to `dependencyAccess: "public"`. This permits [public package downloads](runners.md#public-dependencies) during automatic setup when the worker allows them. Set `"offline"` to skip all downloads or `"approved"` to allow only the operator's pnpm mirror. Omitting the field on update retains the current policy. Older records without a setting retain mirror-only access. Clients cannot supply hostnames or mirror URLs. Commands stay offline.
+Omit `dependencyAccess`. The legacy field can appear on older templates. It no longer controls downloads or command access. Network policy applies to the whole workspace. See [repository setup](environments.md).
 
 To review the repositories before saving, start a private, read-only setup chat with the exact prompt below. Omit `environment`, `prepareEnvironment`, `baseBranch`, `editRepos` and `turn`. The model can inspect the selected revisions and answer follow-up questions. Setup cannot change repositories, execute commands, create drafts or save a template. Review any proposed instructions before saving them as agent guidance (1–2,000 trimmed characters).
 
@@ -132,7 +134,6 @@ Both setup chats and saved-environment chats show the requester each actual pinn
 const environment = await client.saveEnvironment({
   name: "Checkout",
   profile: "node",
-  dependencyAccess: "offline",
   instructions: "Use the local checkout fixtures for tests.",
   repositories: [
     { tla: "WEB", repo: "checkout" },
@@ -154,7 +155,7 @@ Send exactly the saved set at launch. Choose any one as the working repository b
 
 The server saves a copy of the launch template in `detail.environment`. Use `detail.chat.repositories` for the actual working order and any later chat-specific changes. Template updates affect future launches. An inaccessible template returns 404. Inaccessible catalog entries return 403. A stale version, duplicate name, changed repository identity or unavailable checkout returns 409. Refresh the environment list and catalog, review the selection and save again if needed. Reuse the same request ID only to retry the original launch.
 
-For a toolchain check, require `catalog.executionAvailable === true` and `catalog.devProcessCommands !== true`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. The first turn uses the isolated execution queue without a model call. Check the `execution` result for setup failures and the command exit code. The final `task.completed` event carries a summary even when preparation fails. Send normal follow-ups in that chat. A setup check never approves edits or publication.
+To check a toolchain without a model call, require `catalog.executionAvailable === true`. Show the [development warning](#commands-in-a-private-chat) for `catalog.unisolatedCommands`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. Check `execution` output and the command exit code. Send normal follow-ups in that chat. A setup check never approves edits or publication.
 
 #### One prompt across several repositories
 
@@ -214,6 +215,10 @@ type FileCitation = {
   sha: string;
 };
 type RepositoryTool =
+  | "web_fetch"
+  | "ask_codebase_analyst"
+  | "jira_read"
+  | "jira_propose"
   | "search_repositories"
   | "propose_repository"
   | "resolve_revision"
@@ -295,7 +300,7 @@ Both shared client entry points re-export `ConversationTiming` and parse these a
 
 ## Commands in a private chat
 
-When `catalog.devProcessCommands === true`, show the [shared dev job warning](cloud-run.md#temporary-dev-shell-commands). Use the task's `chat.execute` and `chat.devProcessCommands` to check availability for that specific project and environment. When `catalog.devReadableGitLab === true`, the chat picker can select personal GitLab results with a default branch even without push access. Check `chat.edit` separately. The catalog never includes specific dev project lists. Dev commands share the job identity and network. Edits and publication keep their usual checks.
+Show a [shared process warning](cloud-run.md#temporary-dev-shell-commands) when `catalog.unisolatedCommands === true`. Use `chat.execute` and `chat.unisolatedCommands` on the task for the current chat. When `catalog.readOnlyChats === true`, the chat picker can select personal GitLab results with a default branch even without push access. Check `chat.edit` separately. Commands in process mode share the API identity and network.
 
 Check `catalog.executionAvailable === true` before advertising checks. Older catalogs omit this optional boolean. Send a natural language message as usual. Only a service-side Pi call can enqueue a command. There is no public shell or artifact endpoint. Both client entry points export the execution types and `executionPayloadSchema`. CLI and MCP continue to consume the existing task and event envelopes. Clients that ignore unknown event types can still render the answer.
 
@@ -328,6 +333,7 @@ type ExecutionResult = {
     | "expired";
   actualSha?: string;
   warm: boolean;
+  changes?: { saved: number; unsaved: string[]; incomplete?: true };
   timing: {
     provisionMs?: number;
     checkoutMs?: number;
@@ -370,9 +376,7 @@ type ExecutionPayload = {
 );
 ```
 
-The optional `services` phase follows `copying` or `reused`. It lists the [test services](runners.md#automatic-test-services) starting for this command. The result lists ready services. A startup failure carries `failure: "setup"`, `setupFailure.reason: "service"` and the requested service names. No command ran. Connection settings and container logs stay on the worker.
-
-The optional setup registry identifies a public package download in progress. A registry failure means both the download and offline installation failed. The test command never started. See [runner policies](runners.md#public-dependencies) for supported manifests and registry access.
+Older event streams may contain `copying`, `services` or registry setup progress. Preserve those for replay. Current chats reuse a checkout. `result.changes` reports the number of files in the saved draft and up to 20 unsaved paths. If `changes.incomplete` is set the command ran but changes could not be captured. Refresh Changes after an edit or command that updates the draft.
 
 For example, these are three selected `execution` payloads from a single turn, with intermediate phases omitted.
 
@@ -432,15 +436,15 @@ For example, these are three selected `execution` payloads from a single turn, w
 ]
 ```
 
-- Group by task and execution UUID. Apply each `seq` once and retain the command across subsequent `task.status` events for the same answer. A cold claim goes through `provisioning`, `checkout`, optional draft restoration and setup, then `copying`. The setup clock starts at each setup event’s `createdAt`. Steps count from one. Each gets `AF_VERIFY_TIMEOUT_SECONDS` bounded by the remaining 20-minute allocation. Older events omit progress. Cold edits and empty plans skip setup. The command clock and its own limit start at `running`. Output never resets the clock. A setup failure has no command output, exit or duration. Only a reason and optionally a validated locked package name or service list survive. The shared `setupExplanation` formats guidance. Publication distinguishes base and candidate in its blocking issue. A warm claim uses `reused`. Compare the observed branch `headSha` with `revision.sha`. Only the verified pin goes into `running`.
-- Render output as plain text. Each command streams up to 32 batches of 4,096 characters. Its result holds up to 8,192 characters per stream. Use it as a summary, never append it to the same output twice. A completed command with exit 1 is evidence for Pi. Only `task.completed` finishes the answer. `released` ends the allocation, even if a stopped setup volume survives. `continuing` marks the service resuming.
-- `client.cancel(id)` sends `POST /v1/tasks/:id/cancel`. Stop queued work immediately or wait for the active worker to stop. Resume by sending another message. An expired queue wait has no command result. For `uncertain`, the command may have run. Optional `result.oomKilled: true` means the kernel recorded a memory kill inside the command box. Use `memoryKillExplanation` for guidance. Exit 137 alone does not establish a memory kill. A null exit code conveys no observed exit. A null duration means no command time was observed. Treat legacy zero placeholders on failed preparation, lost or cancelled work as unknown. Captured output can be partial. Never retry on reconnect.
+- Group by task and execution UUID. Apply each `seq` once and retain commands across `task.status` events for the same answer. A new workspace goes through `provisioning`, `checkout` and optional `setup`. A warm workspace uses `reused`. Setup gets `AF_VERIFY_TIMEOUT_SECONDS` per step within the 20-minute allocation. A nonzero setup exit adds context to the first command's stderr. The command timeout starts at `running`. Compare `headSha` to `revision.sha` before attributing results to the branch head.
+- Render output as plain text. Each command streams up to 32 batches of 4,096 characters. Its result holds up to 8,192 characters per stream. Use it as a summary, never append it to the same output twice. A completed command with exit 1 is evidence for Pi. Only `task.completed` finishes the answer. `released` ends that operation. Its checkout may still be available. `continuing` marks the service resuming.
+- `client.cancel(id)` sends `POST /v1/tasks/:id/cancel`. Stop queued work immediately or wait for the active command to stop. Resume by sending another message. An expired queue wait has no command result. For `uncertain`, the command may have run. Optional `result.oomKilled: true` means the kernel recorded a memory kill inside the command box. Use `memoryKillExplanation` for guidance. Exit 137 alone does not establish a memory kill. A null exit code conveys no observed exit. A null duration means no command time was observed. Treat legacy zero placeholders on failed preparation, lost or cancelled work as unknown. Captured output can be partial. Never retry on reconnect.
 - `requestedMs` starts at the first service claim. Provisioning `queueMs` starts at the box handoff. Result timings measure preparation, first output since command start and cleanup independently. `afterExecutionMs` measures from the persisted result to the first nonblank final response text. `totalMs` includes box waits and continuation. Timings omit stages that were skipped.
-- The existing authenticated `POST /internal/runner/call` adds `claimWork`, `executionUpdate` and `executionToken`. See the [RPC schemas](../packages/core/src/runner-contract.ts) and [claim and update types](../packages/core/src/ports/execution.ts). Only the assigned worker and current lease may report or request the scoped GitLab credential. The browser never receives a lease.
+- The API handles [claims and updates](../packages/core/src/ports/execution.ts) internally. Clients never receive leases or repository credentials.
 
 ## Private drafts
 
-The shared [schemas](../packages/core/src/api-contract.ts) and both client entry points add the following types. `CatalogResponse.editingAvailable?: boolean` enables private editing independently of command execution. For [GitLab draft jobs](cloud-run.md#gitlab-draft-jobs), send `intent: "edit"` when a working repository is selected and editing is available, even if `executionAvailable` is absent. On later turns check `chat.edit` separately from `chat.execute`. Repository entries can include `readOnly?: boolean`. Only the server can grant editing. Use the usual conversation messages. There is no public file-write endpoint. A citation with `draftRevision` refers to unpublished lines at that UUID over `sha`. Never link those lines to a provider URL.
+The shared [schemas](../packages/core/src/api-contract.ts) and both client entry points add the following types. `CatalogResponse.editingAvailable?: boolean` enables private editing independently of command execution. For [GitLab drafts](cloud-run.md#gitlab-drafts-and-publication), send `intent: "edit"` when a working repository is selected and editing is available, even if `executionAvailable` is absent. On later turns check `chat.edit` separately from `chat.execute`. Repository entries can include `readOnly?: boolean`. Only the server can grant editing. Use the usual conversation messages. There is no public file-write endpoint. A citation with `draftRevision` refers to unpublished lines at that UUID over `sha`. Never link those lines to a provider URL.
 
 ```ts
 type FileDiff = {
@@ -655,7 +659,7 @@ Use the existing SSE cursor and `conversationEventSchema`. Pair a `draft` reques
 }
 ```
 
-A checkpoint or saving event is provisional. Only saved, restored and discarded events reflect committed transitions. Refetch changes after these, a partial, failure, conflict or terminal turn. Invalidate old checks on stale. On reconnect apply each sequence once and refetch after a gap. Never resubmit an edit from a stream event. The shared client handles transport for web, CLI and MCP. Existing task consumers can ignore the new event and optional fields. No runner credentials or file bodies travel in draft activity.
+A checkpoint or saving event is provisional. Only saved, restored and discarded events reflect committed transitions. Refetch changes after these, a partial, failure, conflict or terminal turn. Invalidate old checks on stale. On reconnect apply each sequence once and refetch after a gap. Never resubmit an edit from a stream event. The shared client handles transport for web, CLI and MCP. Existing task consumers can ignore the new event and optional fields. No service credentials or file bodies travel in draft activity.
 
 ## Publish a private draft
 
@@ -663,7 +667,7 @@ Use `client.publication(id, body)` for `POST /v1/tasks/:id/publication`. The req
 
 ### Prepare and confirm
 
-Wait for a completed, nonempty revision and resolve any partial edit. Use a new branch for the first publication. Set `request` only for the first hosted publication. This example prepares a preview. To create a ready PR or MR in one step, include `createRequest: true` with the request. After verification the server queues the push directly. Omit the flag for preview and confirmation.
+Wait for a completed, nonempty revision and resolve any partial edit. Use a new branch for the first publication. Set `request` only for the first hosted publication. This example prepares a preview. To create a ready PR or MR in one step, include `createRequest: true` with the request. After preparation the server queues the push directly. Omit the flag for preview and confirmation.
 
 ```json
 {
@@ -683,9 +687,9 @@ Message and title take 1–180 characters on one line. Body takes 1–8,000. The
 
 Wait for `preparing` to become `ready`, `blocked` or `stopped`. Show the actual public payload, actor, repository, source and target, expected heads, base, revision, digest, commit and [evidence](../packages/core/src/api-contract.ts). A null `sourceHead` requires a new branch. `evidence.diff` is the complete proposed patch. The Changes panel can have abbreviated hunks. Evidence includes author identity, provider account, tree, policy and separate preparation, verification and review times in milliseconds. Never infer consent from a message, a passed check or a stream event.
 
-GitHub and GitLab previews use `policy: "host-ci-v1"`. The server fills `evidence.chatChecks` from recent commands in this chat that match the base SHA, saved revision ID and digest. Each entry has `command`, `cwd`, `exitCode` and an optional `failure`. Command output stays in the chat. An empty list means no matching results. Failed or missing checks remain visible and allow confirmation. The repository’s CI configuration determines which checks run after the push. Never report these results as CI success.
+All new previews use `policy: "host-ci-v1"`. The server fills `evidence.chatChecks` from recent commands in this chat that match the base SHA, saved revision ID and digest. Each entry has `command`, `cwd`, `exitCode` and an optional `failure`. Command output stays in the chat. An empty list means no matching results. Failed or missing checks remain visible and allow confirmation. The repository’s CI configuration determines which checks run after the push. Never report these results as CI success.
 
-Plain Git previews and older receipts use `evidence.checks`, reviewer and findings. Plain Git requires successful base and draft verification under the local policy and a passing independent review.
+Older receipts may include `evidence.checks`, reviewer and findings. Preserve these fields for display. Plain Git still requires explicit confirmation of the prepared branch push.
 
 Only after explicit confirmation copy the current action ID and its server-issued approval UUID into a new request.
 

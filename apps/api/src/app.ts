@@ -4,8 +4,7 @@
  */
 
 import {
-  allowsDevProcessCommand,
-  type DevProcessRepos,
+  type ChatCapabilities,
   reviewListQuery,
   repositoryRequestsQuery,
   requestNumberSchema,
@@ -36,8 +35,8 @@ import {
   gitlabProjectPathSchema,
   tokenUsageQuery,
   createMcpTokenSchema,
+  CHAT_LABEL,
   TASK_LABEL,
-  PRIVATE_LABEL,
   TASK_STATUSES,
   createTaskRequestSchema,
   createConversationSchema,
@@ -149,7 +148,6 @@ import {
   toTaskDto,
 } from "./dto";
 import { EventHub } from "./events";
-import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
 import type { createGitHubConnect } from "./github";
 import { registerJiraDemo } from "./jira";
 import type { JiraPlugin } from "./plugins";
@@ -166,11 +164,8 @@ export interface AppOptions {
     Pick<PgStore, "workingDraft" | "pluginActions">;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
-  executionEnabled?: boolean;
-  editingEnabled?: boolean;
-  gitlabDraftsOnly?: boolean;
-  devProcessRepos?: DevProcessRepos;
-  publicationProviders?: string[];
+  /** What chats can do here. Absent: they only read. */
+  chat?: ChatCapabilities;
   submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
   discovery?: DiscoverRepositories;
@@ -202,8 +197,6 @@ export interface AppOptions {
   analyst?: ReturnType<typeof createAnalyst>;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
-  /** For runners that have no database to reach: see AF_RUNNER_API. Absent: no such routes. */
-  runners?: RunnerApiOptions;
   /**
    * Tasks run on machines of their own: how many at once, how long one may take to
    * start, and what this machine is using. Absent: the route that lists them answers 404.
@@ -268,6 +261,17 @@ function runnerState(runner: RunnerRecord, startGraceMs: number): RunnerDto["sta
 }
 
 const ACTIVE: readonly string[] = ["queued", "running", "awaiting_input"];
+
+// An earlier release stored tasks for a separate worker. The chat service
+// cannot resume those checkpoints or deliver messages to that queue.
+function requireConversation(task: Task) {
+  if (task.options.workflow !== "conversation")
+    throw new HttpError(
+      409,
+      "conflict",
+      "This task is available for history only. Start a new chat to continue.",
+    );
+}
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -355,21 +359,10 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
-  const gitlabOnly = options.gitlabDraftsOnly || !!options.devProcessRepos;
-  const hasWorkspace = options.executionEnabled || options.gitlabDraftsOnly;
-  const editable = (repo: { scmProvider: string; readOnly?: boolean } | null | undefined) =>
-    !!(
-      repo &&
-      !repo.readOnly &&
-      options.editingEnabled &&
-      (gitlabOnly ? repo.scmProvider === "gitlab" : options.executionEnabled)
-    );
-  const autoSelectAvailable = !!(
-    options.discovery &&
-    options.privateRepositories &&
-    hasWorkspace &&
-    options.editingEnabled
-  );
+  const { chat } = options;
+  const editable = (repo: { readOnly?: boolean } | null | undefined) =>
+    !!(chat && repo && !repo.readOnly);
+  const autoSelectAvailable = !!(options.discovery && options.privateRepositories && chat);
   const imageModels = await chatImageModels(options.taskModels?.available ?? []);
   function checkTurn(turn: ChatTurn | undefined, model: string | undefined, repo: Repo | null) {
     if (!turn) return;
@@ -377,7 +370,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       throw new HttpError(400, "invalid_request", "Select a repository for this action.");
     if (repo && !enabledRepo(repo))
       throw new HttpError(403, "forbidden", "Repository access is unavailable.");
-    if (turn.intent === "edit" && (!hasWorkspace || (turn.approvedPlanId && !editable(repo))))
+    if (turn.intent === "edit" && (!chat || (turn.approvedPlanId && !editable(repo))))
       throw new HttpError(
         409,
         "conflict",
@@ -473,7 +466,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   app.get("/health", () => ({ ok: true }));
-  if (options.runners) await registerRunnerApi(app, store, options.runners);
 
   /** Unowned task IDs are indistinguishable from missing ones, including for admins. */
   const ownTask = async (request: FastifyRequest): Promise<Task> => {
@@ -508,15 +500,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       task.options.workflow === "conversation" && !task.options.reviewOnly
         ? parseState(task.state)
         : undefined;
-    const execute =
-      !task.options.setupEnvironment &&
-      !!info.repo &&
-      !!options.executionEnabled &&
-      (!options.devProcessRepos ||
-        allowsDevProcessCommand(options.devProcessRepos, info.repo, task.environment));
+    const execute = !task.options.setupEnvironment && !!info.repo && !!chat?.shell;
     const showPins =
       task.requesterId === viewerId && (task.options.setupEnvironment || !!task.environment);
     return {
+      ...(task.options.workflow !== "conversation" && { historyOnly: true as const }),
       ...(sideChats &&
         !task.options.reviewOnly &&
         task.requesterId === viewerId && { sideChatAvailable: true as const }),
@@ -556,7 +544,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
                 ]
               : [],
           execute,
-          ...(execute && options.devProcessRepos && { devProcessCommands: true as const }),
+          ...(execute && chat?.unisolated && { unisolatedCommands: true as const }),
           edit: !task.options.setupEnvironment && editable(info.repo),
           images: !task.options.setupEnvironment && imageModels.includes(task.options.model ?? ""),
         },
@@ -606,15 +594,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(options.privateRepositories && { workspaceEnvironments: true }),
       chatGitLabDiscovery: !!taskGitLab,
       imageModels,
-      ...(hasWorkspace && {
-        ...(options.executionEnabled && { executionAvailable: true }),
-        ...(options.devProcessRepos && { devProcessCommands: true as const }),
-        ...(options.devProcessRepos === "gitlab:readable" && { devReadableGitLab: true as const }),
-        ...(options.editingEnabled && { editingAvailable: true }),
-        ...(options.editingEnabled &&
-          options.publicationProviders?.length &&
-          options.submitPublication && { publicationAvailable: true }),
+      ...(chat && {
+        ...(chat.shell && { executionAvailable: true }),
+        ...(chat.unisolated && { unisolatedCommands: true as const }),
+        editingAvailable: true,
+        ...(chat.publishes.length && options.submitPublication && { publicationAvailable: true }),
       }),
+      ...(taskGitLab?.perUser && { readOnlyChats: true as const }),
       ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
@@ -636,7 +622,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
               slug: repo.slug,
               description: repo.description,
               aliases: repo.aliases,
-              ...(options.editingEnabled && !editable(repo) && { readOnly: true }),
+              ...(chat && !editable(repo) && { readOnly: true }),
               scmProvider: repo.scmProvider,
               repoUrl: repositoryUrl(repo, options.gitlabUrl),
             })),
@@ -725,7 +711,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   }
 
   async function submit(principal: Principal, input: unknown, conversation = false) {
-    // Never strip a chat mode and accidentally queue work that can publish.
+    // Keep the compatibility endpoint explicit about unsupported chat fields.
     if (
       !conversation &&
       input &&
@@ -743,15 +729,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const body: Submission = conversation
       ? parse(createConversationSchema, input)
       : parse(createTaskRequestSchema, input);
-    if (body.editRepos && (!hasWorkspace || !options.editingEnabled))
+    if (body.editRepos && !chat)
       throw new HttpError(
         409,
         "conflict",
         "Editing multiple repositories requires private editing.",
       );
     if (body.setupEnvironment) body.turn = { intent: "ask" };
-    if (body.prepareEnvironment && (!options.executionEnabled || options.devProcessRepos)) {
-      throw new HttpError(409, "conflict", "Environment preparation requires isolated execution.");
+    if (body.prepareEnvironment && !chat?.shell) {
+      throw new HttpError(409, "conflict", "Environment preparation needs chat commands.");
     }
     if (body.model && !options.taskModels?.available.includes(body.model)) {
       throw new HttpError(400, "invalid_request", "Choose an available task model.");
@@ -760,7 +746,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (!conversation) throw new HttpError(400, "invalid_request", "Choose a repository.");
       body.turn ??= { intent: "ask" };
       checkTurn(body.turn, body.model ?? options.taskModels?.default, null);
-      return queueTask(principal, body, undefined, undefined, true);
+      return queueTask(principal, body, undefined);
     }
     let repo;
     if (/^gitlab:/i.test(body.repo)) {
@@ -796,7 +782,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       );
     }
     checkTurn(body.turn, body.model ?? options.taskModels?.default, repo);
-    return queueTask(principal, body, repo, undefined, conversation);
+    return queueTask(principal, body, repo);
   }
 
   async function queueTask(
@@ -804,7 +790,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     body: Submission,
     repo: Repo | undefined,
     jira?: { comment: string; key: string },
-    conversation = false,
   ) {
     if (repo && !enabledRepo(repo))
       throw new HttpError(403, "provider_disabled", "Repository provider is disabled.");
@@ -832,10 +817,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
       projectId: body.projectId,
-      ...(conversation && {
-        workspaceRoute: body.workspaceRoute ?? managedWorkspaceRoute,
-        analystSessionId: principal.analystSessionId,
-      }),
+      workspaceRoute: body.workspaceRoute ?? managedWorkspaceRoute,
+      analystSessionId: principal.analystSessionId,
       environment: body.environment,
       ...(targets && { editRepoIds: targets.map((target) => target.id) }),
       requestId: body.requestId,
@@ -846,7 +829,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         body.setupEnvironment && repo
           ? ("Set up " + repo.name).slice(0, 120)
           : taskTitle(body.prompt, ticket) || ticket || body.prompt.slice(0, 120),
-      // Reserve the name before the queue wakes a runner, even on a fast local worker.
       state: {
         ...initialState(),
         ticket,
@@ -862,7 +844,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           }),
       },
       options: {
-        ...(conversation && { workflow: "conversation" }),
+        workflow: "conversation",
         ...(body.prepareEnvironment && { prepareEnvironment: true }),
         ...(body.setupEnvironment && { setupEnvironment: true }),
         ...(contextRepos && { contextRepos }),
@@ -871,8 +853,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...(body.effort && { effort: body.effort }),
         ...(body.via && { startSource: body.via }),
         ...(body.baseBranch !== undefined && { baseBranch: body.baseBranch }),
-        ...(body.maxReviewRounds !== undefined && { maxReviewRounds: body.maxReviewRounds }),
-        ...(body.pr !== undefined && { pullRequest: body.pr }),
       },
     });
     // Setup, preparation and linked edits have explicit environment or repository labels.
@@ -1203,8 +1183,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             const workspace = managedWorkspaces({
               repositories,
               workingDraft: (task) => store.workingDraft(task),
-              execution: false,
-              editing: false,
+              shell: false,
+              publishes: () => false,
             });
             const { tools, repo } = await workspace.open(task, { receipts: [] }, signal);
             if (!repo || !enabledRepo(repo)) throw unavailable;
@@ -1276,8 +1256,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             return reviews.trace(principalOf(request).userId, pin, ref);
           });
           routes.post(ROUTES.reviewFix, (request) => {
-            if (!options.editingEnabled || !options.executionEnabled)
-              throw new HttpError(409, "editing_disabled", "Editing is unavailable.");
+            if (!chat) throw new HttpError(409, "editing_disabled", "Editing is unavailable.");
             return reviews.fix(principalOf(request).userId, parse(reviewFixSchema, request.body));
           });
           routes.post(ROUTES.reviewAsk, (request) => {
@@ -1457,11 +1436,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute) ||
           !options.privateRepositories ||
           !options.storeDraft ||
-          (action && (!options.editingEnabled || task.options.setupEnvironment))
+          (action && (!chat || task.options.setupEnvironment))
         )
           throw new HttpError(409, "conflict", "Drafts are unavailable.");
-        if (action && gitlabOnly && parseState(task.state).pinnedProvider !== "gitlab")
-          throw new HttpError(409, "conflict", "Only GitLab drafts are enabled.");
         const access = options.privateRepositories(task, AbortSignal.timeout(15000));
         const { baseSha, baseBranch } = parseState(task.state);
         let head: string | null = null;
@@ -1476,17 +1453,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(403, "forbidden", "Repository access unavailable.");
         }
         const changes = await options.storeDraft(task.id, task.requesterId, head, action);
-        if (
-          changes.draft &&
-          (!options.editingEnabled || (gitlabOnly && changes.draft.base.provider !== "gitlab"))
-        )
-          changes.draft.editable = false;
+        if (changes.draft && !chat) changes.draft.editable = false;
         if (
           changes.draft?.editable &&
-          hasWorkspace &&
-          options.editingEnabled &&
           options.submitPublication &&
-          options.publicationProviders?.includes(changes.draft.base.provider)
+          chat?.publishes.includes(changes.draft.base.provider)
         )
           changes.draft.publishable = true;
         return changes;
@@ -1690,6 +1661,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
       api.post("/tasks/:id/reply", async (request) => {
         const task = await ownTask(request);
+        requireConversation(task);
         const body = parse(replyRequestSchema, request.body);
         const pending = await store.getPendingInput(task.id);
         if (!pending) throw new HttpError(409, "conflict", "This task is not waiting for input.");
@@ -1718,6 +1690,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // turn in progress unless explicitly queued for the next turn.
       api.post("/tasks/:id/messages", async (request) => {
         const task = await ownTask(request);
+        requireConversation(task);
         const body = parse(sendMessageRequestSchema, request.body);
         if (body.sideChatId && !sideChats)
           throw new HttpError(409, "conflict", "Side chats are disabled.");
@@ -1739,7 +1712,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         }
         // The store checks again under a lock, against the task as it is then.
         if (body.turn) {
-          if (task.options.workflow !== "conversation" || !body.requestId)
+          if (!body.requestId)
             throw new HttpError(400, "invalid_request", "Choose a chat and include a request ID.");
           if (body.turn.model && !options.taskModels?.available.includes(body.turn.model))
             throw new HttpError(400, "invalid_request", "Choose an available chat model.");
@@ -1753,9 +1726,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             body.turn.publicationRevision &&
             (!repo ||
               repo.readOnly ||
-              !options.editingEnabled ||
               !options.submitPublication ||
-              !options.publicationProviders?.includes(repo.scmProvider) ||
+              !chat?.publishes.includes(repo.scmProvider) ||
               !options.storeDraft ||
               !options.privateRepositories ||
               task.options.setupEnvironment ||
@@ -1780,6 +1752,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages/queue", async (request) => {
         const task = await ownTask(request);
         const input = parse(queuedMessageActionSchema, request.body);
+        if (input.action !== "remove") requireConversation(task);
         return detail(
           await store.actOnQueuedMessage(task.id, input, principalOf(request).analystSessionId),
           request,
@@ -1995,13 +1968,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
         const visible: { info: (typeof listed)[number]; task: Task | null }[] = [];
         for (const info of listed) {
-          if (info.labels[PRIVATE_LABEL] === "true") continue;
           const taskId = info.labels[TASK_LABEL];
           const task =
             taskId && idParams.safeParse({ id: taskId }).success
               ? await store.getTaskForUser(taskId, principal.userId)
               : null;
-          if (task || principal.isAdmin) visible.push({ info, task });
+          if (task || (principal.isAdmin && !info.labels[CHAT_LABEL])) visible.push({ info, task });
         }
         return { runtime: sandboxes.runtime, visible };
       };

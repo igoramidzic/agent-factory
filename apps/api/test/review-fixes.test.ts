@@ -168,11 +168,7 @@ it.skipIf(!hasTestDatabase).each(["discussions", "job"] as const)(
       stop = await start();
       const work = await vi.waitFor(
         async () => {
-          const claim = await store.claimWork("runner", 30000, {
-            drafts: true,
-            max: 1,
-            perUser: 1,
-          });
+          const claim = await store.claimWork("runner", 30000, { max: 1, perUser: 1 });
           if (!claim?.execution) throw Error("Waiting for selected edit");
           return claim.execution;
         },

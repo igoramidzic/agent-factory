@@ -159,7 +159,7 @@ describe.skipIf(!hasTestDatabase)("personal GitLab discussion actions", () => {
     expect(writes()).toHaveLength(1);
   });
   it("keeps read-only review available by default", async () => {
-    expect(loadEnv({}).AF_GITLAB_DISCUSSIONS).toBe(false);
+    expect(loadEnv({}).AF_GITLAB_REVIEWS).toBe(false);
     const { detail, send, writes, author, state } = await setup(false);
     const current = await detail();
     expect(current.discussionActions).toBeUndefined();

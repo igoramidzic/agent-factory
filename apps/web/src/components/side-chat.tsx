@@ -197,9 +197,11 @@ export function useSideChat(
 
 export function SideChat({
   chat,
+  historyOnly,
   blocked,
 }: {
   chat: ReturnType<typeof useSideChat>;
+  historyOnly?: boolean | undefined;
   blocked: string | undefined;
 }) {
   const { history, chatId, turns, pending, busy } = chat;
@@ -237,7 +239,9 @@ export function SideChat({
             <MessageCircleIcon className="mb-1 size-5 text-muted-foreground" />
             <h3 className="font-medium">Ask a question on the side</h3>
             <p className="text-muted-foreground">
-              Uses the main chat’s context. Only requests you confirm go back to the main chat.
+              {historyOnly
+                ? "Ask about this task without changing its history."
+                : "Uses the main chat’s context. Only requests you confirm go back to the main chat."}
             </p>
           </div>
         )}
@@ -255,6 +259,8 @@ export function SideChat({
                   Sent to main chat
                 </span>
               </div>
+            ) : historyOnly ? (
+              turn.kind === "request" && <p className="whitespace-pre-wrap">{turn.text}</p>
             ) : chat.reviewing(turn) ? (
               <SideRequest
                 text={preview(turn)}

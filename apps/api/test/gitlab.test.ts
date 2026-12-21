@@ -127,7 +127,7 @@ describe("the GitLab connection", () => {
     expect(store.synced).toHaveLength(0);
   });
 
-  it("lists readable projects for personal dev chats and still requires writes for tasks", async () => {
+  it("lists readable projects for personal chats and still requires writes for tasks", async () => {
     const store = fakeStore();
     const projects = [
       project("other/library", { canPush: false, role: "reporter" }),
@@ -137,7 +137,7 @@ describe("the GitLab connection", () => {
     const directory = fakeDirectory(projects, {
       listProjects: async (options) => (options?.scope === "all" ? projects : []),
     });
-    const options = { url: directory.url, store, catalogPath: null, devReadableGitLab: true };
+    const options = { url: directory.url, store, catalogPath: null };
     const personal = createGitLabConnect({
       ...options,
       directory: async (user) => (user === "me" ? directory : null),

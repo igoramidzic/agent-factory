@@ -64,6 +64,12 @@ export interface DraftContent {
   digest: string;
   files: Delta[];
 }
+export const draftContentSchema = z.strictObject({
+  id: z.uuid(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  files: z.array(file).max(80),
+});
+const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 
 export function content(base: RepositoryRevision, id: string, files: Delta[]): DraftContent {
   z.uuid().parse(id);
@@ -75,7 +81,7 @@ export function content(base: RepositoryRevision, id: string, files: Delta[]): D
   if (
     new Set(data.map((f) => f.path)).size !== data.length ||
     data.some((f) => f.before === f.after) ||
-    Buffer.byteLength(JSON.stringify(data)) > 2 * 1024 * 1024
+    Buffer.byteLength(JSON.stringify(data)) > MAX_DRAFT_BYTES
   )
     throw new Error("Invalid draft");
   const digest = createHash("sha256")
@@ -89,7 +95,37 @@ export function validateContent(base: RepositoryRevision, draft: DraftContent) {
   return actual;
 }
 
-/** Predict the exact allowed bytes. A runner independently validates the batch. */
+/**
+ * The draft for what a command left in the chat's workspace. A draft holds text
+ * files within its size limits and outside generated directories. Anything else
+ * stays in the live workspace only and is named in `skipped`.
+ */
+export function captureContent(
+  base: RepositoryRevision,
+  id: string,
+  changes: { path: string; before: string | null; after: string | null; mode: string }[],
+) {
+  const files: Delta[] = [];
+  const skipped: string[] = [];
+  let bytes = 2;
+  const ordered = [...changes].sort((a, b) =>
+    Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)),
+  );
+  for (const change of ordered) {
+    if (change.before === change.after) continue;
+    const parsed = file.safeParse(change);
+    const size = parsed.success ? Buffer.byteLength(JSON.stringify(parsed.data)) + 1 : 0;
+    if (!parsed.success || files.length >= 80 || bytes + size > MAX_DRAFT_BYTES) {
+      skipped.push(change.path);
+      continue;
+    }
+    bytes += size;
+    files.push(parsed.data);
+  }
+  return { draft: content(base, id, files), skipped };
+}
+
+/** Predict the exact allowed bytes. The executor replays the batch before saving it. */
 export async function propose(
   snapshot: RepositorySnapshot,
   previous: DraftContent | undefined,
@@ -169,18 +205,17 @@ export async function propose(
   );
 }
 
-/** Replay a private edit from the pinned GitLab tree, without a checkout or a shell.
+/** Replay a private edit from the pinned tree, without a checkout or a shell.
  * The prior draft is bound to the lease. Never accept proposed bytes on trust. */
-export async function replayGitLabEdit(snapshot: RepositorySnapshot, claim: ExecutionClaim) {
+export async function replayEdit(snapshot: RepositorySnapshot, claim: ExecutionClaim) {
   const { draft, proposal, edit, revision, repo, operation } = claim;
   if (
     !edit ||
     !proposal ||
     claim.baseline ||
     repo.readOnly ||
-    repo.scmProvider !== "gitlab" ||
-    revision.provider !== "gitlab" ||
-    snapshot.revision.provider !== "gitlab" ||
+    repo.scmProvider !== revision.provider ||
+    snapshot.revision.provider !== revision.provider ||
     snapshot.revision.sha !== revision.sha ||
     snapshot.revision.ref !== revision.ref ||
     operation.command !== "Edit files" ||

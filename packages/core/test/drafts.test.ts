@@ -5,7 +5,7 @@ import {
   draftDiff,
   overlay,
   propose,
-  replayGitLabEdit,
+  replayEdit,
   type ExecutionClaim,
   validateContent,
   type Edits,
@@ -149,9 +149,9 @@ it("replays only the proposed GitLab batch and rejects inconsistent trees, stale
     op("bin", "rename", "tools/run"),
     op("docs/new/note", "create", "draft"),
   ]);
-  expect(await replayGitLabEdit(source, first)).toBe(first.proposal!.digest);
+  expect(await replayEdit(source, first)).toBe(first.proposal!.digest);
   const next = await batch([op("tools/run", "replace", "changed", "source")], first.proposal);
-  expect(await replayGitLabEdit(source, next)).toBe(next.proposal!.digest);
+  expect(await replayEdit(source, next)).toBe(next.proposal!.digest);
   for (const invalid of [
     { ...next, digest: undefined },
     { ...next, proposal: first.proposal },
@@ -161,5 +161,5 @@ it("replays only the proposed GitLab batch and rejects inconsistent trees, stale
     await batch([op("link/child", "create", "blocked")]),
     await batch([op("name", "create", "a"), op("name/child", "create", "b")]),
   ])
-    await expect(replayGitLabEdit(source, invalid)).rejects.toThrow();
+    await expect(replayEdit(source, invalid)).rejects.toThrow();
 });

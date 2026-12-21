@@ -4,11 +4,11 @@ import type { TaskDto } from "@af/core/api-contract";
 export const STEP_LABEL: Record<string, string> = {
   inspect: "Inspecting files",
   answer: "Answering",
-  "publication.preparing": "Checking the draft",
+  "publication.preparing": "Preparing publication",
   "publication.queued": "Waiting to publish",
   "publication.pushing": "Pushing the commit",
   "publication.pushed": "Checking the branch",
-  "publication.creating": "Opening the draft request",
+  "publication.creating": "Opening the request",
   "publication.finishing": "Finishing publication",
   "publication.reconciling": "Checking the remote",
   "draft.requested": "Requesting edits",

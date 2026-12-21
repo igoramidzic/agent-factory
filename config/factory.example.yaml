@@ -27,9 +27,7 @@ tlas:
     description: Card processing, ledger and payouts
     members: [ada@example.com]
     # Optional per-TLA overrides of the factory defaults:
-    maxReviewRounds: 4
     # authorModel: gemini-3-pro
-    # reviewerModel: gemini-3-pro
     # sandboxImage: ghcr.io/acme/pay-toolchain:latest
     repos:
       - name: ledger # how people refer to it: "PAY/ledger"
@@ -40,7 +38,6 @@ tlas:
         # and failing that detects the toolchain (package.json scripts, go, cargo, ...).
         # The environment is the repository's to declare as well: docs/environments.md.
         setup: ["pnpm install --frozen-lockfile"]
-        verify: ["pnpm lint", "pnpm test"]
       - name: payouts
         slug: acme/payouts
         description: Scheduled payouts to merchants
@@ -57,24 +54,23 @@ tlas:
         defaultBranch: develop
       - name: vendor-sdk
         slug: acme/vendor-sdk
-        description: Vendored SDK; changes go upstream as a patch
+        description: Vendored SDK for reference
         readOnly: true # the factory never pushes here: tasks end with a patch
 
   # A TLA on plain git, next to the GitLab ones: any remote `git push` works with from
   # this machine (Bitbucket, a bare repository). Tasks end with a pushed branch.
   - key: KEY
     name: Internal
-    description: Repositories on the internal GitLab
+    description: Local Git repositories
     scmProvider: git
     submission: any-user
     repos:
       - name: payments-api
-        # What goes into AF_SCM_GIT_URL_TEMPLATE (git@gitlab.example.com:{slug}.git) ...
-        slug: my-group/payments-api
+        # A path to a local repository, or use AF_SCM_GIT_URL_TEMPLATE to map names to paths.
+        slug: /srv/repositories/payments-api.git
         description: REST API for payments
         setup: ["npm ci"]
-        verify: ["npm run lint", "npm test"]
       - name: docs
-        # ... or a full clone URL, or a path to a repository on this machine.
-        slug: https://gitlab.example.com/my-group/docs.git
+        # Paths can also point to a local checkout.
+        slug: /srv/repositories/docs
         description: Team documentation

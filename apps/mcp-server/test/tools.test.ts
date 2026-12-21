@@ -104,7 +104,7 @@ describe("tool set", () => {
       "submit_task",
       "wait_for_task",
     ]);
-    expect(tools["submit_task"]?.description).toMatch(/background/);
+    expect(tools["submit_task"]?.description).toMatch(/private coding chat/);
     expect(tools["submit_task"]?.description).toMatch(/reply_to_task/);
     expect(tools["reply_to_task"]?.description).toMatch(/never answer on the user's behalf/i);
   });
@@ -148,18 +148,10 @@ describe("send_message and pr", () => {
     expect(fake["createTask"]).not.toHaveBeenCalled();
   });
 
-  it("submit_task passes pr through and rejects a non-positive one", async () => {
-    const fake = fakeClient();
-    const tools = toolsFor(fake);
-    await tools["submit_task"]?.call({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
-    expect(fake["createTask"]).toHaveBeenCalledWith({
-      via: "mcp",
-      prompt: "fix",
-      repo: "PAY/ledger",
-      pr: 42,
-    });
-    const bad = await tools["submit_task"]?.call({ prompt: "fix", repo: "PAY/ledger", pr: 0 });
-    expect(bad?.isError).toBe(true);
+  it("does not advertise automatic publication or reviewer options", () => {
+    const tool = toolsFor(fakeClient())["submit_task"]!;
+    expect(tool.shape).not.toHaveProperty("pr");
+    expect(tool.shape).not.toHaveProperty("max_review_rounds");
   });
 });
 
@@ -171,7 +163,6 @@ describe("handlers", () => {
       repo: "ledger",
       tla: "PAY",
       base_branch: "develop",
-      max_review_rounds: 2,
     });
     expect(fake["createTask"]).toHaveBeenCalledWith({
       via: "mcp",
@@ -179,7 +170,6 @@ describe("handlers", () => {
       repo: "ledger",
       tla: "PAY",
       baseBranch: "develop",
-      maxReviewRounds: 2,
     });
     expect(result?.isError).toBeUndefined();
     expect(textOf(result as never)).toContain(`Task submitted: ${ID}`);

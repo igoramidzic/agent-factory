@@ -212,6 +212,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@af/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
       '@af/client':
         specifier: workspace:*
         version: link:../../packages/client
@@ -371,39 +374,23 @@ importers:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
 
-  apps/worker:
+  packages/adapters:
     dependencies:
       '@af/core':
         specifier: workspace:*
-        version: link:../../packages/core
-      '@af/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@af/models':
-        specifier: workspace:*
-        version: link:../../packages/models
+        version: link:../core
       '@af/sandbox-docker':
         specifier: workspace:*
-        version: link:../../packages/sandbox-docker
+        version: link:../sandbox-docker
       '@af/sandbox-process':
         specifier: workspace:*
-        version: link:../../packages/sandbox-process
+        version: link:../sandbox-process
       '@af/scm-git':
         specifier: workspace:*
-        version: link:../../packages/scm-git
+        version: link:../scm-git
       '@af/scm-gitlab':
         specifier: workspace:*
-        version: link:../../packages/scm-gitlab
-      pino:
-        specifier: ^10.4.0
-        version: 10.4.0
-    devDependencies:
-      '@af/api':
-        specifier: workspace:*
-        version: link:../api
-      '@af/client':
-        specifier: workspace:*
-        version: link:../../packages/client
+        version: link:../scm-gitlab
 
   packages/client:
     dependencies:

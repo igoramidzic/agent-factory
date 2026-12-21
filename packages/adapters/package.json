@@ -1,0 +1,21 @@
+{
+  "name": "@af/adapters",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@af/core": "workspace:*",
+    "@af/sandbox-docker": "workspace:*",
+    "@af/sandbox-process": "workspace:*",
+    "@af/scm-git": "workspace:*",
+    "@af/scm-gitlab": "workspace:*"
+  }
+}

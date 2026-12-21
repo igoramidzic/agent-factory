@@ -146,9 +146,7 @@ async function connectOrSignIn(term: Terminal): Promise<AgentFactoryClient | nul
 
 export function buildProgram(): Command {
   const program = new Command("af")
-    .description(
-      "Agent Factory: submit coding tasks to background agents and follow them. Run `af` alone for a chat.",
-    )
+    .description("Agent Factory: start and follow coding chats. Run `af` alone for a chat.")
     .showHelpAfterError()
     .exitOverride()
     .usage("[options] [command]")
@@ -238,13 +236,11 @@ export function buildProgram(): Command {
 
   program
     .command("submit")
-    .description("Create a task and follow it")
+    .description("Start a private coding chat and follow it")
     .argument("<text...>", "what you want done, in plain language")
     .option("--tla <key>", "three-letter area key")
     .requiredOption("--repo <name>", "TLA/repo, unique repository name or alias")
     .option("--base <branch>", "base branch")
-    .option("--max-rounds <n>", "maximum review rounds (1-10)", parseInteger(1, 10))
-    .option("--pr <number>", "work on this existing pull request", parseInteger(1, 2_147_483_647))
     .option("--no-watch", "print the task id and return")
     .action(
       async (
@@ -253,8 +249,6 @@ export function buildProgram(): Command {
           tla?: string;
           repo: string;
           base?: string;
-          maxRounds?: number;
-          pr?: number;
           watch: boolean;
         },
       ) => {
@@ -265,8 +259,6 @@ export function buildProgram(): Command {
           ...(opts.tla ? { tla: opts.tla } : {}),
           repo: opts.repo,
           ...(opts.base ? { baseBranch: opts.base } : {}),
-          ...(opts.maxRounds ? { maxReviewRounds: opts.maxRounds } : {}),
-          ...(opts.pr ? { pr: opts.pr } : {}),
         };
         if (opts.watch && term.interactive) {
           await chat(client, { kind: "submit", request });

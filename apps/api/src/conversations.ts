@@ -12,6 +12,7 @@ import {
   setupExplanation,
   parseState,
   managedWorkspaces,
+  chatCapabilities,
   runConversation,
   selectRepository,
   type Env,
@@ -19,6 +20,7 @@ import {
   type ModelRegistry,
   type DiscoverRepositories,
   type Task,
+  type WebFetch,
 } from "@af/core";
 import type { PgStore, ReviewRow } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
@@ -33,16 +35,7 @@ type Settings = Pick<
   | "AF_CONTEXT_BUDGET"
   | "AF_WORKER_MAX_ATTEMPTS"
 > &
-  Partial<
-    Pick<
-      Env,
-      | "AF_DEV_PROCESS_COMMAND_REPOS"
-      | "AF_GITLAB_DRAFTS_ONLY"
-      | "AF_CONVERSATION_EXECUTION"
-      | "AF_CONVERSATION_EDITS"
-      | "AF_CONVERSATION_PUBLICATION"
-    >
-  >;
+  Parameters<typeof chatCapabilities>[0];
 
 /** PostgreSQL owns the queue. Notifications only shorten the wait between scans. */
 export async function startConversations(
@@ -58,19 +51,17 @@ export async function startConversations(
   discovery?: DiscoverRepositories,
   analyst?: ConversationAnalyst,
   jiraConnection?: Pick<JiraConnections, "access">,
+  web?: WebFetch,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
   const limit = env.AF_CONVERSATION_MAX;
-  const hasWorkspace = !!(env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY);
+  const chat = chatCapabilities(env);
   const workspaces = managedWorkspaces({
-    gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
-    devProcessRepos: env.AF_DEV_PROCESS_COMMAND_REPOS,
-    publication: env.AF_CONVERSATION_PUBLICATION,
     repositories,
     workingDraft: (task) => store.workingDraft(task),
-    execution: !!env.AF_CONVERSATION_EXECUTION,
-    editing: !!env.AF_CONVERSATION_EDITS,
+    shell: chat.shell,
+    publishes: (provider) => chat.publishes.includes(provider),
   });
   let scanning: Promise<void> | undefined;
   let requested = false;
@@ -142,7 +133,7 @@ export async function startConversations(
       let answer;
       try {
         const prompt = [
-          ...(history || (turn > 1 && (hasWorkspace || context.receipts.length > 0))
+          ...(history || (turn > 1 && (state.baseSha || context.receipts.length))
             ? []
             : [task.prompt]),
           ...updates.map((m) => m.text),
@@ -166,8 +157,6 @@ export async function startConversations(
           !task.repoId &&
           discovery &&
           repositories &&
-          hasWorkspace &&
-          env.AF_CONVERSATION_EDITS &&
           (turn === 1 ? updates.length === 0 : updates.length === 1 && !updates[0]?.steer)
         ) {
           // Only a current, direct message may choose a target. A failed lookup
@@ -178,11 +167,7 @@ export async function startConversations(
             discovery(task.requesterId, signal),
             signal,
           ).catch(() => undefined);
-          if (
-            target &&
-            ((!env.AF_GITLAB_DRAFTS_ONLY && !env.AF_DEV_PROCESS_COMMAND_REPOS) ||
-              target.scmProvider === "gitlab")
-          ) {
+          if (target) {
             const access = repositories(
               { ...task, tlaId: target.tlaId, repoId: target.id },
               signal,
@@ -204,10 +189,9 @@ export async function startConversations(
             }
           }
         }
-        const enabled = !!task.repoId && hasWorkspace;
-        // When enabling execution on an existing read-only chat, its next
-        // turn has already cleared the old task pin. Recover the last cited
-        // revision from the transcript before resolving any branch.
+        const enabled = !!task.repoId;
+        // An older read-only chat's next turn has already cleared the task pin.
+        // Recover the last cited revision from the transcript before resolving any branch.
         const last: unknown = Array.isArray(history) ? history.at(-1) : undefined;
         if (enabled && !state.baseSha && last && typeof last === "object" && "revision" in last) {
           const prior = repositoryRevisionSchema.safeParse(last.revision).data;
@@ -225,14 +209,7 @@ export async function startConversations(
         // Preparation is a fixed first turn, never a model request. Leave any
         // concurrently queued steering for the next turn, including after a crash.
         if (turn === 1 && task.options.prepareEnvironment) {
-          if (
-            env.AF_DEV_PROCESS_COMMAND_REPOS ||
-            !task.environment ||
-            !execution.enabled ||
-            !repository ||
-            !repo ||
-            draft
-          )
+          if (!task.environment || !execution.enabled || !repository || !repo || draft)
             throw Error("Preparation unavailable");
           const { revision } = await repository.open();
           if (revision.sha !== state.baseSha) throw Error("Environment changed");
@@ -316,7 +293,7 @@ export async function startConversations(
           (!repo || !repository || state.intent !== "ask" || draft)
         )
           throw Error("Setup requires read-only source access");
-        if (state.publicationRevision && !env.AF_CONVERSATION_PUBLICATION)
+        if (state.publicationRevision && !drafts.publishable)
           throw Error("Publication unavailable");
         const canConnect = analyst && !task.options.setupEnvironment && !fix;
         const research =
@@ -347,6 +324,7 @@ export async function startConversations(
               : undefined;
         const response = await runConversation({
           ...(jira && { jira }),
+          ...(web && { web }),
           publicationRevision: state.publicationRevision,
           analyst: research?.ask ?? (canConnect ? "disconnected" : undefined),
           ...(research &&
@@ -361,11 +339,7 @@ export async function startConversations(
             (!task.repoId || (repo && repository)) && {
               discovery: discovery(task.requesterId, signal),
               primaryRepositoryName: repo ? repo.tlaKey + "/" + repo.name : undefined,
-              canSelectTarget:
-                !task.repoId &&
-                hasWorkspace &&
-                !!env.AF_CONVERSATION_EDITS &&
-                updates.length <= (turn === 1 ? 0 : 1),
+              canSelectTarget: !task.repoId && updates.length <= (turn === 1 ? 0 : 1),
             }),
           environmentInstructions: task.environment?.instructions,
           ...(task.options.setupEnvironment &&
@@ -458,8 +432,6 @@ export async function startConversations(
             slug: repo.slug,
             checkpoint: {
               ...(proposals && { jiraProposals: proposals }),
-              ...(env.AF_DEV_PROCESS_COMMAND_REPOS &&
-                !response.pending.edit && { devProcessCommand: true as const }),
               proposal: response.pending.proposal,
               steps: response.steps,
               editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,

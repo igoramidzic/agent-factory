@@ -155,6 +155,8 @@ run(
     } = f;
     try {
       const box = await author.client.createTask({ repo: "ledger", prompt: "existing box" });
+      // Simulate an outstanding task from the previous release.
+      await pool.query("UPDATE tasks SET options=options-'workflow' WHERE id=$1", [box.id]);
       expect((await store.claimNextTask("busy", 60000))?.id).toBe(box.id);
       await pool.query(
         "DROP TABLE private_reviews; DELETE FROM schema_migrations WHERE version='0026_private_reviews'",
@@ -176,14 +178,7 @@ run(
         status: 409,
       });
       expect(await store.claimNextTask("intruder", 60000)).toBeNull();
-      expect(
-        await store.claimWork("runner", 30000, {
-          max: 1,
-          perUser: 1,
-          drafts: true,
-          publication: true,
-        }),
-      ).toBeNull();
+      expect(await store.claimWork("runner", 30000, { max: 1, perUser: 1 })).toBeNull();
       const lease = await store.claimConversation("conversation:temporary", 30000, 1);
       expect(lease?.privateReview?.question).toBe(body.question);
       await expect(

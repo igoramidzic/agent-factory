@@ -217,3 +217,33 @@ it("flags failed checks but not failed tools, without expanding or reviving inte
   expect(html).not.toMatch(/>error<|>20ms<|0\.02s/);
   expect(html.match(/shimmer/g)).toHaveLength(1);
 });
+
+it("shows the public host and outcome of a web fetch without exposing page content or URL details", () => {
+  const display = (summary: string, failed: boolean) =>
+    renderToStaticMarkup(
+      <Timeline
+        items={[
+          {
+            kind: "tool",
+            role: "author",
+            seq: 1,
+            at: "2026-12-21",
+            name: "web_fetch",
+            summary,
+            result: {
+              status: failed ? "failed" : "ok",
+              failed,
+              durationMs: 50,
+              output: "untrusted page text",
+            },
+          },
+        ]}
+      />,
+    );
+  const success = display("Fetch docs.example.com", false);
+  expect(success).toContain("Read a web page · docs.example.com");
+  expect(success).not.toMatch(/web_fetch|untrusted page text/);
+  const failed = display("Fetch https://docs.example.com/private?query=search", true);
+  expect(failed).toContain("Couldn’t read the page");
+  expect(failed).not.toContain("query=search");
+});

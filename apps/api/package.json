@@ -6,8 +6,7 @@
   "exports": {
     ".": "./src/app.ts",
     "./auth": "./src/auth.ts",
-    "./web": "./src/web.ts",
-    "./runner-auth": "./src/runner-auth.ts"
+    "./web": "./src/web.ts"
   },
   "scripts": {
     "lint": "eslint .",
@@ -18,6 +17,7 @@
     "admin": "tsx src/admin.ts"
   },
   "dependencies": {
+    "@af/adapters": "workspace:*",
     "@af/client": "workspace:*",
     "@af/core": "workspace:*",
     "@af/db": "workspace:*",

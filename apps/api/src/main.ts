@@ -1,31 +1,25 @@
 import { createGitHubConnect } from "./github";
 import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
-import { userInfo } from "node:os";
+import { hostname, userInfo } from "node:os";
 import { resolve } from "node:path";
+import { createSandboxProvider, discoverLocalImages } from "@af/adapters";
 import {
-  createMachineMonitor,
+  ChatWorkspaces,
+  chatCapabilities,
   jiraPersonalGitLab,
   loadDotEnv,
   loadEnv,
   projectRoot,
   resolveConfigPath,
 } from "@af/core";
-import {
-  PgStore,
-  appliedMigrations,
-  createPool,
-  gcpServiceAccountEmail,
-  migrate,
-  poolOptions,
-  resolveSecretKey,
-} from "@af/db";
-import { createDockerSandboxProvider } from "@af/sandbox-docker";
+import { PgStore, createPool, migrate, poolOptions, resolveSecretKey } from "@af/db";
 import { createModelRegistry } from "@af/models";
 import { readGitIdentity } from "@af/scm-git";
 import { createGitLabDirectory, currentGitLabToken } from "@af/scm-gitlab";
 import { parseAllowList } from "./allow-list";
 import { createSideChats } from "./side-chats";
+import { abandonedChatOwner, startChatWork } from "./chat-work";
 import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
 import { createAnalyst } from "./analyst";
@@ -37,13 +31,11 @@ import { syncCatalogFile, titleOptions } from "./bootstrap";
 import { createGitLabConnect } from "./gitlab";
 import { createGitLabSignIn, type GitLabSignIn } from "./gitlab-signin";
 import { createOidcSignIn, type OidcSignIn } from "./oidc-signin";
-import { runnerLogsUrl } from "./runner-logs";
-import type { RunnerApiOptions } from "./runner-api";
-import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
 import { taskRequests } from "./requests";
 import { createWebApp } from "./web";
+import { createWebFetch } from "./web-fetch";
 
 loadDotEnv();
 const env = loadEnv();
@@ -68,11 +60,21 @@ if (local && !["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST)) {
   );
 }
 
+// What chats can do here follows from the deployment's own settings.
+const chat = chatCapabilities(env);
 // The container list and its kill button exist where the sandboxes are containers
 // this process can see: the container provider, with its CLI on this machine.
 const containers =
   env.AF_SANDBOX_PROVIDER === "docker" &&
   spawnSync(env.AF_SANDBOX_RUNTIME, ["--version"], { stdio: "ignore" }).status === 0;
+if (chat.shell && env.AF_SANDBOX_PROVIDER === "docker" && !containers) {
+  throw new Error(
+    `Chats run commands in containers, and "${env.AF_SANDBOX_RUNTIME}" is not available here. Install it, or set AF_CHAT_SHELL=false for chats that read, edit and publish without a shell.`,
+  );
+}
+discoverLocalImages(env);
+// Chat commands and the container list share one provider.
+const sandboxes = chat.shell || containers ? createSandboxProvider(env) : undefined;
 
 // Personal OAuth grants share the factory's secret box. The fallback key lives
 // in the database, so the schema comes first.
@@ -118,54 +120,12 @@ if (env.AF_GITLAB_OAUTH_CLIENT_ID && !env.AF_GITLAB_SIGNIN) {
   throw new Error("AF_GITLAB_OAUTH_CLIENT_ID needs AF_GITLAB_SIGNIN=true.");
 }
 
-// Runners that cannot reach this database ask for everything here.
-let runners: RunnerApiOptions | undefined;
-if (env.AF_RUNNER_API) {
-  const { AF_RUNNER_SERVICE_ACCOUNT: account } = env;
-  runners = {
-    ...((env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY) && {
-      executionLimits: {
-        gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
-        devProcessRepos: env.AF_DEV_PROCESS_COMMAND_REPOS,
-        drafts: env.AF_CONVERSATION_EDITS,
-        publication: env.AF_CONVERSATION_PUBLICATION && env.AF_CONVERSATION_EDITS,
-        max: env.AF_RUNNER_MAX,
-        perUser: env.AF_USER_MAX_ACTIVE_TASKS,
-      },
-    }),
-    auth: env.AF_RUNNER_TOKEN
-      ? createSecretRunnerAuth(env.AF_RUNNER_TOKEN)
-      : createGoogleRunnerAuth({
-          account: account ? () => Promise.resolve(account) : () => gcpServiceAccountEmail(),
-        }),
-    migrations: () => appliedMigrations(pool),
-    ...(env.AF_GITLAB_SIGNIN && {
-      gitlabToken: async (userId: string) => {
-        const { key } = await resolveSecretKey(pool, env.AF_SECRET_KEY);
-        return currentGitLabToken({
-          store,
-          secrets: createSecretBox(key),
-          userId,
-          oauth: env.AF_GITLAB_OAUTH_CLIENT_ID
-            ? { url: env.AF_SCM_GITLAB_URL, clientId: env.AF_GITLAB_OAUTH_CLIENT_ID }
-            : undefined,
-          // A task can run for long, and is given its token once, at the start.
-          minValidMs: 100 * 60_000,
-          onRefreshError: (error) =>
-            app.log.warn({ err: error }, "could not refresh a requester's GitLab token"),
-        });
-      },
-    }),
-  };
-}
-
 const factoryDirectory = env.GITLAB_TOKEN
   ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: env.GITLAB_TOKEN })
   : null;
 const gitlab =
   env.AF_GITLAB_ENABLED && (local || oidcSignIn || gitlabSignIn)
     ? createGitLabConnect({
-        devReadableGitLab: env.AF_DEV_PROCESS_COMMAND_REPOS === "gitlab:readable",
         url: env.AF_SCM_GITLAB_URL,
         directory: gitlabSignIn
           ? (userId) => gitlabSignIn.directoryForUser(userId)
@@ -183,11 +143,10 @@ const gitlab =
 const reviews =
   env.AF_GITLAB_ENABLED && env.AF_GITLAB_REVIEWS && conversationToken
     ? createReviews(store, env.AF_SCM_GITLAB_URL, conversationToken, undefined, {
-        fixes:
-          env.AF_GITLAB_REVIEW_FIXES && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
-        ci: env.AF_GITLAB_CI,
-        traces: env.AF_GITLAB_CI_TRACES,
-        discussionActions: env.AF_GITLAB_DISCUSSIONS && env.AF_SCM_GITLAB_MODE !== "read-only",
+        fixes: chat.publishes.includes("gitlab"),
+        ci: true,
+        traces: true,
+        discussionActions: env.AF_SCM_GITLAB_MODE === "read-write",
       })
     : undefined;
 const models = createModelRegistry(env);
@@ -199,38 +158,13 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
 });
 const app = await buildApp({
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
-  executionEnabled: env.AF_CONVERSATION_EXECUTION,
-  gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
-  devProcessRepos: env.AF_DEV_PROCESS_COMMAND_REPOS,
-  editingEnabled:
-    (env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY) && env.AF_CONVERSATION_EDITS,
+  chat,
   privateRepositories: repositories,
   discovery,
   requests: taskRequests(store, env, conversationToken),
   storeDraft: store.taskDraft.bind(store),
   citedDraft: store.citedDraft.bind(store),
   submitPublication: store.submitPublication.bind(store),
-  publicationProviders: env.AF_CONVERSATION_PUBLICATION
-    ? [
-        ...(!env.AF_GITLAB_DRAFTS_ONLY &&
-        !env.AF_DEV_PROCESS_COMMAND_REPOS &&
-        env.AF_SCM_GIT_MODE === "read-write"
-          ? [
-              "git",
-              ...(env.AF_PROFILE === "local" &&
-              env.AF_AUTH_PROVIDER === "local" &&
-              env.AF_GITHUB_ENABLED
-                ? ["github"]
-                : []),
-            ]
-          : []),
-        ...(env.AF_GITLAB_ENABLED &&
-        env.AF_SCM_GITLAB_MODE === "read-write" &&
-        !env.AF_SCM_GITLAB_GIT_URL_TEMPLATE
-          ? ["gitlab"]
-          : []),
-      ]
-    : [],
   ...(env.AF_DEFAULT_MODEL && {
     taskModels: {
       available: env.AF_AVAILABLE_MODELS,
@@ -244,16 +178,8 @@ const app = await buildApp({
   store,
   auth: createAuthProvider(env.AF_AUTH_PROVIDER, store, local),
   maxActiveTasks: env.AF_USER_MAX_ACTIVE_TASKS,
-  ...(containers && {
-    // Only the list and kill routes use this; the worker is what creates sandboxes.
-    sandboxes: {
-      provider: createDockerSandboxProvider({
-        runtime: env.AF_SANDBOX_RUNTIME,
-        image: env.AF_SANDBOX_IMAGE,
-      }),
-      runtime: env.AF_SANDBOX_RUNTIME,
-    },
-  }),
+  ...(containers &&
+    sandboxes && { sandboxes: { provider: sandboxes, runtime: env.AF_SANDBOX_RUNTIME } }),
   gitlabEnabled: env.AF_GITLAB_ENABLED,
   ...(github && { github }),
   ...(gitlab && { gitlab }),
@@ -265,7 +191,6 @@ const app = await buildApp({
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),
-  ...(runners && { runners }),
   ...(jiraDemo && {
     jiraDemo,
     ...(gitlabSignIn &&
@@ -273,25 +198,8 @@ const app = await buildApp({
         jiraPersonalGitLab: async (user: string) => !!(await gitlabSignIn.directoryForUser(user)),
       }),
   }),
-  ...(env.AF_WORKER_MODE === "dispatch" && {
-    dispatch: {
-      max: env.AF_RUNNER_MAX,
-      startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
-      usage: createMachineMonitor({ minMs: 3000 }),
-      logsUrl: runnerLogsUrl(env),
-    },
-  }),
   logLevel: env.LOG_LEVEL,
 });
-// Not waited for, and no reason to stop: it is tried again with the first runner.
-runners?.auth.prepare().then(
-  (accepts) => app.log.info({ accepts }, "runner API ready"),
-  (error: unknown) =>
-    app.log.error(
-      `The runner API cannot check runners yet: ${error instanceof Error ? error.message : String(error)}`,
-    ),
-);
-
 const syncCatalog = async (): Promise<void> => {
   const synced = await syncCatalogFile(pool, env);
   if (synced) app.log.info(synced, "catalog synced");
@@ -378,13 +286,55 @@ const stopConversations = await startConversations(
   discovery,
   analyst?.forTask,
   jira,
+  chat.web ? createWebFetch() : undefined,
 );
+
+// Commands, edits and publication that chats queue are done here, in the service.
+const workspaces =
+  chat.shell && sandboxes
+    ? new ChatWorkspaces({
+        sandboxes,
+        image: env.AF_SANDBOX_IMAGE,
+        setupTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
+        idleMs: env.AF_CHAT_WORKSPACE_IDLE_MINUTES * 60_000,
+        max: env.AF_CHAT_WORKSPACES,
+        owner: `${hostname()}-${process.pid}`,
+        abandoned: abandonedChatOwner,
+      })
+    : undefined;
+if (chat.unisolated) {
+  app.log.warn(
+    "AF_CHAT_SHELL=true with AF_SANDBOX_PROVIDER=process: chat commands share this service's files, network and credentials. For development only.",
+  );
+}
+const sweepWorkspaces = (startup: boolean) =>
+  workspaces
+    ?.sweep(startup)
+    .then((removed) => {
+      if (removed > 0) app.log.info({ removed }, "removed leftover chat workspaces");
+    })
+    .catch((error: unknown) =>
+      app.log.warn(
+        `Could not look for leftover chat workspaces: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+await sweepWorkspaces(true);
+const sweeper = setInterval(() => void sweepWorkspaces(false), 5 * 60_000);
+sweeper.unref();
+const chatWork = await startChatWork({
+  env,
+  store,
+  ...(workspaces && { workspaces }),
+  ...(conversationToken && { personalToken: conversationToken }),
+  warn: (message) => app.log.warn(message),
+});
 let stopping = false;
 const shutdown = async () => {
   if (stopping) return;
   stopping = true;
   watcher?.close();
-  await Promise.all([app.close(), stopConversations()]);
+  clearInterval(sweeper);
+  await Promise.all([app.close(), stopConversations(), chatWork.stop()]);
   await store.close();
   await pool.end();
 };

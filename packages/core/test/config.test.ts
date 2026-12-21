@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   PROFILES,
+  chatCapabilities,
   loadDotEnv,
   loadEnv,
   loadFactoryConfig,
@@ -33,19 +34,71 @@ describe("task model configuration", () => {
 });
 
 describe("profiles", () => {
-  it.each(["local", "cloud"])("keeps each new GitLab action opt-in on %s", (AF_PROFILE) => {
-    const flags = [
-      "AF_GITLAB_REVIEWS",
-      "AF_GITLAB_DISCUSSIONS",
-      "AF_GITLAB_REVIEW_FIXES",
-      "AF_GITLAB_CI",
-      "AF_GITLAB_CI_TRACES",
-    ] as const;
-    for (const flag of flags) {
-      expect(loadEnv({ AF_PROFILE })[flag]).toBe(false);
-      const enabled = loadEnv({ AF_PROFILE, [flag]: "true" });
-      for (const other of flags) expect(enabled[other]).toBe(other === flag);
-    }
+  it.each(["local", "cloud"])("keeps GitLab review opt-in on %s", (AF_PROFILE) => {
+    expect(loadEnv({ AF_PROFILE }).AF_GITLAB_REVIEWS).toBe(false);
+    expect(loadEnv({ AF_PROFILE, AF_GITLAB_REVIEWS: "true" }).AF_GITLAB_REVIEWS).toBe(true);
+  });
+  it.each([
+    "AF_GITLAB_DISCUSSIONS",
+    "AF_GITLAB_CI",
+    "AF_GITLAB_REVIEW_FIXES",
+    "AF_GITLAB_CI_TRACES",
+    "AF_PUBLIC_DEPENDENCIES",
+    "AF_AUTOMATIC_SERVICES",
+    "AF_DEV_PROCESS_COMMAND_REPOS",
+    "AF_CONVERSATION_EXECUTION",
+    "AF_CONVERSATION_EDITS",
+    "AF_CONVERSATION_PUBLICATION",
+    "AF_GITLAB_DRAFTS_ONLY",
+    "AF_PNPM_MIRROR_POLICY",
+    "AF_PREPARED_CACHE_HOURS",
+    "AF_PREPARED_CACHE_MAX",
+    "AF_PREPARED_CACHE_BUCKET",
+  ])("rejects retired %s without exposing values", (flag) => {
+    const load = () => loadEnv({ [flag]: "private-value" });
+    expect(load).toThrow(flag);
+    expect(load).not.toThrow("private-value");
+  });
+  it("only allows an unisolated chat shell by explicit dev opt-in", () => {
+    const processEnv = { AF_SANDBOX_PROVIDER: "process" };
+    expect(chatCapabilities(loadEnv(processEnv))).toMatchObject({
+      shell: false,
+      unisolated: false,
+    });
+    const enabled = { ...processEnv, AF_CHAT_SHELL: "true" };
+    expect(() => loadEnv(enabled)).toThrow("AF_DEPLOYMENT_ENV");
+    expect(() => loadEnv({ ...enabled, AF_DEPLOYMENT_ENV: "prod" })).toThrow("AF_DEPLOYMENT_ENV");
+    expect(chatCapabilities(loadEnv({ ...enabled, AF_DEPLOYMENT_ENV: "dev" }))).toMatchObject({
+      shell: true,
+      unisolated: true,
+    });
+    expect(() => loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run" })).toThrow(/AF_SANDBOX_PROVIDER/);
+  });
+  it("uses the deployment's own hosts, write policy and shell and web overrides", () => {
+    expect(chatCapabilities(loadEnv({ AF_PROFILE: "local" }))).toEqual({
+      shell: true,
+      web: true,
+      unisolated: false,
+      publishes: ["git", "github"],
+    });
+    expect(
+      chatCapabilities(
+        loadEnv({ AF_CHAT_WEB: "false", AF_CHAT_SHELL: "0", AF_SCM_GIT_MODE: "read-only" }),
+      ),
+    ).toEqual({
+      shell: false,
+      web: false,
+      unisolated: false,
+      publishes: ["gitlab"],
+    });
+    expect(chatCapabilities(loadEnv({ AF_SCM_GITLAB_MODE: "read-only" })).publishes).not.toContain(
+      "gitlab",
+    );
+    expect(
+      chatCapabilities(
+        loadEnv({ AF_SCM_GITLAB_GIT_URL_TEMPLATE: "https://mirror.example.com/{slug}" }),
+      ).publishes,
+    ).not.toContain("gitlab");
   });
   it("defaults to the cloud setup: tokens, the model API, GitLab", () => {
     const env = loadEnv({});
@@ -57,29 +110,8 @@ describe("profiles", () => {
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "docker",
       AF_SANDBOX_IMAGE: "node:24-bookworm",
-      AF_PUBLIC_DEPENDENCIES: false,
-      AF_AUTOMATIC_SERVICES: false,
     });
     expect(PROFILES.cloud).toEqual({});
-  });
-
-  it("lets workers explicitly disable or opt into automatic public package downloads", () => {
-    expect(
-      loadEnv({ AF_PROFILE: "local", AF_PUBLIC_DEPENDENCIES: "false" }).AF_PUBLIC_DEPENDENCIES,
-    ).toBe(false);
-    expect(
-      loadEnv({ AF_PROFILE: "cloud", AF_PUBLIC_DEPENDENCIES: "true" }).AF_PUBLIC_DEPENDENCIES,
-    ).toBe(true);
-  });
-
-  it("allows test services to be enabled independently of package downloads", () => {
-    expect(
-      loadEnv({ AF_PROFILE: "local", AF_AUTOMATIC_SERVICES: "false" }).AF_AUTOMATIC_SERVICES,
-    ).toBe(false);
-    expect(loadEnv({ AF_PROFILE: "cloud", AF_AUTOMATIC_SERVICES: "true" })).toMatchObject({
-      AF_AUTOMATIC_SERVICES: true,
-      AF_PUBLIC_DEPENDENCIES: false,
-    });
   });
 
   it("the local profile uses Podman with no sign-in", () => {
@@ -91,8 +123,6 @@ describe("profiles", () => {
       AF_SANDBOX_PROVIDER: "docker",
       AF_SANDBOX_RUNTIME: "podman",
       AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
-      AF_PUBLIC_DEPENDENCIES: true,
-      AF_AUTOMATIC_SERVICES: true,
     });
   });
 
@@ -104,17 +134,17 @@ describe("profiles", () => {
     },
   );
 
-  it.each(["cloud", "local"])("configures retention on the %s profile", (AF_PROFILE) => {
+  it.each(["cloud", "local"])("configures workspace bounds on the %s profile", (AF_PROFILE) => {
     expect(loadEnv({ AF_PROFILE })).toMatchObject({
-      AF_RUNNER_IDLE_SECONDS: 300,
-      AF_RUNNER_MAX_WARM: 2,
+      AF_CHAT_WORKSPACES: 8,
+      AF_CHAT_WORKSPACE_IDLE_MINUTES: 30,
     });
     expect(
-      loadEnv({ AF_PROFILE, AF_RUNNER_IDLE_SECONDS: "0", AF_RUNNER_MAX_WARM: "1" }),
-    ).toMatchObject({ AF_RUNNER_IDLE_SECONDS: 0, AF_RUNNER_MAX_WARM: 1 });
-    expect(() => loadEnv({ AF_PROFILE, AF_RUNNER_IDLE_SECONDS: "-1" })).toThrow();
+      loadEnv({ AF_PROFILE, AF_CHAT_WORKSPACES: "1", AF_CHAT_WORKSPACE_IDLE_MINUTES: "5" }),
+    ).toMatchObject({ AF_CHAT_WORKSPACES: 1, AF_CHAT_WORKSPACE_IDLE_MINUTES: 5 });
+    for (const key of ["AF_CHAT_WORKSPACES", "AF_CHAT_WORKSPACE_IDLE_MINUTES"])
+      expect(() => loadEnv({ AF_PROFILE, [key]: "0" })).toThrow();
   });
-
   it("a variable set by hand wins over the profile", () => {
     const env = loadEnv({
       AF_PROFILE: "local",
@@ -142,20 +172,6 @@ describe("profiles", () => {
 
   it("refuses a profile it does not know", () => {
     expect(() => loadEnv({ AF_PROFILE: "laptop" })).toThrow();
-  });
-
-  it.each([
-    ["true", "eager"],
-    ["1", "eager"],
-    ["false", "off"],
-    ["0", "off"],
-    ["lazy", "lazy"],
-  ])("interprets AF_VERIFY_BASELINE=%s as %s in both profiles", (setting, expected) => {
-    for (const AF_PROFILE of ["cloud", "local"]) {
-      expect(loadEnv({ AF_PROFILE, AF_VERIFY_BASELINE: setting }).AF_VERIFY_BASELINE).toBe(
-        expected,
-      );
-    }
   });
 });
 

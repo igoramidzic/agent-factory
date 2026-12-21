@@ -189,7 +189,7 @@ export function TaskView({
 }: {
   onSideChat?: ((id: string) => void) | undefined;
   onSource?: (source: Source) => void;
-  task: TaskDto & { setupEnvironment?: boolean };
+  task: TaskDto & { setupEnvironment?: boolean; historyOnly?: boolean };
   step: string | undefined;
   context?: AgentContext;
   timing: StageTiming;
@@ -219,7 +219,11 @@ export function TaskView({
   children: ReactNode;
 }) {
   const { mine } = task;
-  const live = !cancelling && !error && (task.status === "running" || task.status === "queued");
+  const live =
+    !task.historyOnly &&
+    !cancelling &&
+    !error &&
+    (task.status === "running" || task.status === "queued");
   const requester = task.requester?.displayName ?? "someone else";
   const author = mine ? "You" : requester;
   const wide = useSideBySide();

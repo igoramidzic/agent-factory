@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { defaultDependencyAccess } from "@af/core/api-contract";
 import type { TaskDetailDto, WorkspaceEnvironment } from "@af/core/api-contract";
 import { SettingsIcon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
 import { useNavigate } from "react-router";
@@ -14,20 +13,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { EnvironmentAccess } from "@/components/environment-access";
 import { EnvironmentReview } from "@/components/environment-review";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNow } from "@/hooks/use-now";
 import { EnvironmentRepositories } from "@/components/environment-repositories";
 import { resolveRepositories } from "@/components/chat-repositories";
 import { environmentsKey } from "@/hooks/use-environments";
-import {
-  type DependencyAccess,
-  choiceName,
-  profileLabel,
-  environmentChoices,
-  targetFirst,
-} from "@/lib/environments";
+import { choiceName, profileLabel, environmentChoices, targetFirst } from "@/lib/environments";
 import { readDraft, saveDraft, draftKey, type SelectedRepo } from "@/lib/drafts";
 import { API_BASE_URL, useSession } from "@/lib/session";
 import { errorMessage, repoName } from "@/lib/format";
@@ -36,14 +28,13 @@ type Profile = WorkspaceEnvironment["profile"];
 export type SetupEdits = {
   name?: string;
   profile?: Profile;
-  dependencyAccess?: DependencyAccess;
   instructions?: string;
   choices?: SelectedRepo[];
   target?: number;
 };
 
 // Recommendations are untrusted text. Only exact, allowed profile names can
-// preselect a toolchain. Notes are never evaluated by the worker.
+// preselect a toolchain. Notes are never evaluated as commands.
 export function setupSuggestion(answer: string) {
   // Models often leave a blank line between the two fields, so skip blank lines.
   const lines = answer
@@ -68,21 +59,13 @@ export function useSetupPublication(projectId: TaskDetailDto["projectId"]) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      name,
-      profile,
-      instructions,
-      choices,
-      target,
-      dependencyAccess,
-    }: Required<SetupEdits>) => {
+    mutationFn: async ({ name, profile, instructions, choices, target }: Required<SetupEdits>) => {
       const { current, refs } = await resolveRepositories(client, targetFirst(choices, target));
       if (!current.workspaceEnvironments)
         throw Error("Environments are unavailable. Refresh and try again.");
       const saved = await client.saveEnvironment({
         name: name.trim(),
         profile,
-        dependencyAccess,
         repositories: refs,
         ...(instructions.trim() && { instructions: instructions.trim() }),
       });
@@ -162,64 +145,26 @@ type SetupProps = {
 export function EnvironmentSetupActions({
   task,
   edits,
-  setEdits,
   save,
   open,
   onEdit,
 }: SetupProps & { open: boolean; onEdit: () => void }) {
   const { repositories, choices } = setupRepositories(task, edits);
-  const access = edits.dependencyAccess ?? defaultDependencyAccess;
-  const [step, setStep] = useState<0 | 1>();
-  // Changes from the card and the editor share the same unsaved value. Skip
-  // discards a tentative radio choice without undoing a later editor change.
-  const [proposal, propose] = useState<{ before: DependencyAccess; value: DependencyAccess }>();
-  const discard = () => {
-    if (proposal && access === proposal.value)
-      setEdits((prev) => ({ ...prev, dependencyAccess: proposal.before }));
-    propose(undefined);
-  };
-  const [reviewedAccess, confirmAccess] = useState<DependencyAccess>();
+  const [reviewing, setReviewing] = useState(false);
   const [reviewedRepos, confirmRepos] = useState<string>();
   // A different target, newly resolved SHA or a replacement with the same name needs review.
   const scope = JSON.stringify([repositories, choices.map((c) => c.slug)]);
-  const attention = Number(reviewedAccess !== access) + Number(reviewedRepos !== scope);
-  const close = () => {
-    setStep(undefined);
-    discard();
-  };
-  const acceptAccess = () => {
-    confirmAccess(access);
-    propose(undefined);
-    setStep(1);
-  };
-  if (!save.isPending && step !== undefined)
+  if (!save.isPending && reviewing)
     return (
       <div className="mb-2 min-w-0">
         <EnvironmentReview
-          step={step}
-          access={access}
           repositories={repositories}
-          onAccessChange={(value) => {
-            propose({ before: proposal?.value === access ? proposal.before : access, value });
-            setEdits((prev) => ({ ...prev, dependencyAccess: value }));
-          }}
-          onStepChange={(next) => (next === 1 ? acceptAccess() : setStep(0))}
-          onClose={close}
+          onClose={() => setReviewing(false)}
           onComplete={(skip) => {
-            if (step === 0) {
-              if (!skip) acceptAccess();
-              else {
-                discard();
-                setStep(1);
-              }
-            } else {
-              if (!skip && choices.length) confirmRepos(scope);
-              if (skip) close();
-              else {
-                setStep(undefined);
-                propose(undefined);
-                if (!open) onEdit();
-              }
+            setReviewing(false);
+            if (!skip) {
+              if (choices.length) confirmRepos(scope);
+              if (!open) onEdit();
             }
           }}
         />
@@ -243,16 +188,15 @@ export function EnvironmentSetupActions({
           >
             <SettingsIcon /> Edit environment
           </Button>
-          {attention > 0 && (
+          {reviewedRepos !== scope && (
             <Button
               size="sm"
               type="button"
               variant="outline"
               className="font-normal"
-              onClick={() => setStep(reviewedAccess === access ? 1 : 0)}
+              onClick={() => setReviewing(true)}
             >
-              Needs attention{" "}
-              <span className="font-medium text-primary tabular-nums">{attention}</span>
+              Needs attention <span className="font-medium text-primary tabular-nums">1</span>
             </Button>
           )}
         </>
@@ -275,7 +219,6 @@ export function EnvironmentSetupPanel({
     staleTime: 60000,
   });
   const { originals, choices, target, repositories } = setupRepositories(task, edits);
-  const dependencyAccess = edits.dependencyAccess ?? defaultDependencyAccess;
   const suggestion = setupSuggestion(answer);
   const profile = edits.profile ?? suggestion.profile;
   const instructions = edits.instructions ?? suggestion.instructions;
@@ -348,11 +291,6 @@ export function EnvironmentSetupPanel({
             Automatic checks each repository separately. Catalog image overrides take priority.
           </p>
         </div>
-        <EnvironmentAccess
-          value={dependencyAccess}
-          disabled={disabled}
-          onChange={(dependencyAccess) => update({ dependencyAccess })}
-        />
         <label className="grid gap-2 font-medium">
           Setup notes
           <textarea
@@ -373,8 +311,7 @@ export function EnvironmentSetupPanel({
             variant="outline"
             disabled={disabled}
             onClick={() =>
-              setEdits(({ name, choices, target, dependencyAccess }) => ({
-                ...(dependencyAccess && { dependencyAccess }),
+              setEdits(({ name, choices, target }) => ({
                 ...(name !== undefined && { name }),
                 ...(choices && { choices }),
                 ...(target !== undefined && { target }),
@@ -386,7 +323,8 @@ export function EnvironmentSetupPanel({
         )}
         <div className="flex items-start gap-2 border p-3 text-xs text-muted-foreground">
           <ShieldCheckIcon className="size-4 shrink-0" />
-          Clean workspaces can be reused for up to 48 hours on enabled runners.
+          When commands are enabled, setup and commands can download packages. Only use repositories
+          you trust.
         </div>
       </div>
       <footer className="grid shrink-0 gap-2 border-t border-input p-4">
@@ -409,9 +347,7 @@ export function EnvironmentSetupPanel({
             <SaveButton
               busy={inspecting}
               disabled={disabled || !ready}
-              onClick={() =>
-                save.mutate({ name, choices, target, profile, instructions, dependencyAccess })
-              }
+              onClick={() => save.mutate({ name, choices, target, profile, instructions })}
             />
           )}
         </div>

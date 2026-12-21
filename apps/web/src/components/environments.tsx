@@ -1,4 +1,3 @@
-import { defaultDependencyAccess } from "@af/core/api-contract";
 import type { CatalogResponse, WorkspaceEnvironment } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,7 +15,6 @@ import { chatPickerContentClass, resolveRepositories } from "@/components/chat-r
 import { useNavigate } from "react-router";
 import { ChooseEnvironmentRepos } from "@/components/environment-chooser";
 import { applyTaskChange } from "@/lib/task-updates";
-import { EnvironmentAccess } from "@/components/environment-access";
 import { EnvironmentTargets } from "@/components/environment-targets";
 import { EnvironmentRepositories } from "@/components/environment-repositories";
 import { Button } from "@/components/ui/button";
@@ -55,7 +53,6 @@ import {
 import { environmentsKey, type useEnvironments } from "@/hooks/use-environments";
 import type { Draft, SelectedRepo } from "@/lib/drafts";
 import {
-  type DependencyAccess,
   choiceName,
   environmentChoices,
   profileLabel,
@@ -70,7 +67,6 @@ type EditorValues = {
   name: string;
   profile: WorkspaceEnvironment["profile"];
   instructions?: string;
-  dependencyAccess: DependencyAccess;
   choices: SelectedRepo[];
 };
 type Choose = (repos: SelectedRepo[], environment?: Draft["environment"]) => void;
@@ -100,7 +96,6 @@ function EnvironmentEditor({
   onSave: (values: EditorValues) => void;
   onCancel: () => void;
 }) {
-  const [access, setAccess] = useState(initial.dependencyAccess);
   const [notes, setNotes] = useState(initial.instructions ?? "");
   const [name, setName] = useState(initial.name);
   const [profile, setProfile] = useState(initial.profile);
@@ -117,7 +112,6 @@ function EnvironmentEditor({
           onSave({
             name: name.trim(),
             profile,
-            dependencyAccess: access,
             choices: targetFirst(choices, target),
             ...(notes.trim() && { instructions: notes.trim() }),
           });
@@ -167,7 +161,6 @@ function EnvironmentEditor({
         setTarget={setTarget}
         disabled={disabled}
       />
-      <EnvironmentAccess value={access} onChange={setAccess} disabled={disabled} />
       <label className="grid gap-1.5">
         Setup notes
         <textarea
@@ -242,7 +235,6 @@ export function EnvironmentManager(
         ...(item && { id: item.id, version: item.version }),
         name: values.name,
         profile: values.profile,
-        dependencyAccess: values.dependencyAccess,
         ...(values.instructions && { instructions: values.instructions }),
         repositories: refs,
       });
@@ -362,7 +354,7 @@ export function EnvironmentManager(
             ) : "edit" in props ? (
               "Changes apply to future chats. This chat keeps its original environment."
             ) : change ? (
-              "Enabled runners can reuse prepared files for up to 48 hours."
+              "Each chat gets its own workspace. Commands can reuse installed packages until that workspace expires."
             ) : (
               "Save a group of repositories and a preferred toolchain for your chats."
             )}
@@ -489,9 +481,6 @@ export function EnvironmentManager(
               profile: item?.profile ?? "auto",
               choices: item ? environmentChoices(item, catalog) : (manual ?? repositories),
               instructions: item?.instructions ?? "",
-              dependencyAccess: item
-                ? (item.dependencyAccess ?? "approved")
-                : defaultDependencyAccess,
             }}
             onSave={(values) => mutation.mutate(values)}
             onCancel={back}

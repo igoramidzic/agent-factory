@@ -8,15 +8,14 @@ import {
   managedWorkspaces,
   overlay,
   propose,
-  RUNNER_CALLS,
   type ExecutionRequest,
   type WorkspaceRoute,
 } from "../src";
 import { InMemoryStore } from "../src/testing";
 
 const original = { provider: "git" as const, ref: "main", sha: "a".repeat(40) };
-function fixture(gitlabDraftsOnly = false) {
-  const base = gitlabDraftsOnly ? { ...original, provider: "gitlab" as const } : original;
+function fixture(gitlab = false) {
+  const base = gitlab ? { ...original, provider: "gitlab" as const } : original;
   const store = new InMemoryStore();
   const team = store.addTla("DEV", "Development");
   const repo = store.addRepo(team, "checkout", "team/checkout", { scmProvider: base.provider });
@@ -49,9 +48,8 @@ function fixture(gitlabDraftsOnly = false) {
   const provider = managedWorkspaces({
     repositories: () => access,
     workingDraft,
-    execution: !gitlabDraftsOnly,
-    gitlabDraftsOnly,
-    editing: true,
+    shell: !gitlab,
+    publishes: (provider) => provider === base.provider,
   });
   const cancel = new AbortController();
   const open = () => provider.open(task, { receipts: [] }, cancel.signal);
@@ -65,58 +63,45 @@ function fixture(gitlabDraftsOnly = false) {
   return { open, cancel, task, access, workingDraft, snapshot, command, draft, repo, base };
 }
 
-it("allows dev commands on readable GitLab projects without granting edits", async () => {
-  for (const gitlab of [true, false]) {
+it.each([true, false])(
+  "allows shell checks in a readable repository without enabling edits (GitLab %s)",
+  async (gitlab) => {
     const { task, workingDraft, command, access, repo } = fixture(gitlab);
     repo.readOnly = true;
-    const open = (devProcessRepos: "gitlab:readable" | string[]) =>
-      managedWorkspaces({
-        workingDraft,
-        repositories: () => access,
-        execution: true,
-        editing: true,
-        devProcessRepos,
-      }).open(task, { receipts: [] }, new AbortController().signal);
-    expect((await open([repo.slug])).tools.execution.enabled).toBe(false);
-    const workspace = await open("gitlab:readable");
-    expect(workspace.tools.execution.enabled).toBe(gitlab);
-    expect(workspace.tools.drafts.editable).toBe(false);
-    await workspace.tools.repository!.open();
-    if (gitlab) expect(await workspace.executionHead(command)).toBe(command.revision.sha);
-    await expect(async () => workspace.draftHead(command.revision)).rejects.toThrow();
-  }
-});
-
-it("keeps edits available when a dev command is outside the project or offline", async () => {
-  const { task, workingDraft, command, access, repo } = fixture(true);
-  const open = (slug: string) =>
-    managedWorkspaces({
+    const workspace = await managedWorkspaces({
       workingDraft,
       repositories: () => access,
-      execution: true,
-      editing: true,
-      devProcessRepos: slug === "gitlab:readable" ? slug : [slug],
+      shell: true,
+      publishes: () => true,
     }).open(task, { receipts: [] }, new AbortController().signal);
-  expect((await open(repo.slug)).tools.execution.enabled).toBe(true);
-  const other = await open(repo.slug + "-fork");
-  expect(other.tools.execution.enabled).toBe(false);
-  expect(other.tools.drafts.editable).toBe(true);
-  await expect(async () => other.executionHead(command)).rejects.toThrow();
+    expect(workspace.tools.execution.enabled).toBe(true);
+    expect(workspace.tools.drafts.editable).toBe(false);
+    expect(workspace.tools.drafts.publishable).toBe(false);
+    await workspace.tools.repository!.open();
+    expect(await workspace.executionHead(command)).toBe(command.revision.sha);
+    await expect(async () => workspace.draftHead(command.revision)).rejects.toThrow();
+  },
+);
+it("ignores a legacy environment dependency policy while keeping host publication independent", async () => {
+  const { task, workingDraft, access } = fixture();
   task.environment = {
     id: randomUUID(),
-    name: "Offline",
+    name: "Older",
     version: 1,
     profile: "auto",
     repositories: [{ tla: "DEV", repo: "checkout" }],
     dependencyAccess: "offline",
   };
-  expect((await open("gitlab:readable")).tools.execution.enabled).toBe(false);
-  const offline = await open(repo.slug);
-  expect(offline.tools.execution.enabled).toBe(false);
-  expect(offline.tools.drafts.editable).toBe(true);
-  await expect(async () => offline.executionHead(command)).rejects.toThrow();
+  const workspace = await managedWorkspaces({
+    workingDraft,
+    repositories: () => access,
+    shell: true,
+    publishes: () => false,
+  }).open(task, { receipts: [] }, new AbortController().signal);
+  expect(workspace.tools.execution.enabled).toBe(true);
+  expect(workspace.tools.drafts.editable).toBe(true);
+  expect(workspace.tools.drafts.publishable).toBe(false);
 });
-
 it("permits pinned GitLab edits without ever handing off a shell command", async () => {
   const { open, command, draft, base } = fixture(true);
   const workspace = await open();
@@ -190,20 +175,10 @@ it("rejects changed pins, recovery edits and cancelled command handoffs", async 
   expect(access.resolve).not.toHaveBeenCalled();
 });
 
-it("rejects an unsupported device before accessing a draft or allowing a worker claim", async () => {
+it("rejects an unsupported device before accessing a draft", async () => {
   const { task, open, workingDraft } = fixture();
   const future = { target: "device", strategy: "worktree" };
   task.workspaceRoute = future as unknown as WorkspaceRoute;
   await expect(open()).rejects.toThrow();
   expect(workingDraft).not.toHaveBeenCalled();
-  const claim = (workspaceRoutes?: unknown[]) =>
-    RUNNER_CALLS.claimWork.safeParse({
-      leaseMs: 1000,
-      limits: { max: 2, perUser: 1, workspaceRoutes },
-    }).success;
-  expect(claim()).toBe(true);
-  expect(claim([])).toBe(true);
-  expect(claim([managedWorkspaceRoute])).toBe(true);
-  expect(claim([future])).toBe(false);
-  expect(claim([{ ...managedWorkspaceRoute, deviceId: "unknown" }])).toBe(false);
 });

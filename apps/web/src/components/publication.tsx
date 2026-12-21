@@ -405,7 +405,10 @@ export function PublishButton({
             <>
               <PublicationChecks evidence={a.evidence} />
               <p className="text-xs text-muted-foreground">
-                Checks took {formatDuration(a.evidence.timing.verify)} · Nothing was pushed
+                {!a.evidence.chatChecks && (
+                  <>Checks took {formatDuration(a.evidence.timing.verify)} · </>
+                )}
+                Nothing was pushed
               </p>
             </>
           )}
@@ -647,7 +650,7 @@ export function PublishButton({
               )}
               <Button disabled={disabled} type="submit">
                 {base.provider === "git"
-                  ? "Run checks and review"
+                  ? "Preview push"
                   : request
                     ? verb.label
                     : "Prepare preview"}

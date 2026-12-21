@@ -75,14 +75,14 @@ describe("sendMessage", () => {
     await expect(client.sendMessage(ID, { text: "x" })).rejects.toMatchObject({ status: 409 });
   });
 
-  it("passes pr through createTask", async () => {
+  it("passes the selected branch through createTask", async () => {
     server = await startServer((_req, res) => json(res, 201, task()));
     const client = createClient({ baseUrl: server.url, token: "t" });
-    await client.createTask({ prompt: "fix", repo: "PAY/ledger", pr: 42 });
+    await client.createTask({ prompt: "fix", repo: "PAY/ledger", baseBranch: "feature/bugfix" });
     expect(JSON.parse(server.requests[0]?.body ?? "")).toEqual({
       prompt: "fix",
       repo: "PAY/ledger",
-      pr: 42,
+      baseBranch: "feature/bugfix",
     });
   });
 });

@@ -143,7 +143,7 @@ function Sandboxes() {
         title="Boxes"
         description={
           query.data
-            ? `${sandboxes.length} ${sandboxes.length === 1 ? "box" : "boxes"} in ${runtime} on this machine. Each task works in one of its own.`
+            ? `${sandboxes.length} ${sandboxes.length === 1 ? "box" : "boxes"} in ${runtime} on this machine. Each chat has its own workspace.`
             : undefined
         }
       />
@@ -165,7 +165,7 @@ function Sandboxes() {
                   </EmptyMedia>
                   <EmptyTitle>No boxes here</EmptyTitle>
                   <EmptyDescription>
-                    Boxes run elsewhere in this setup. Open a task to see its activity.
+                    This deployment does not list boxes. Open a chat to see its activity.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -179,7 +179,7 @@ function Sandboxes() {
                   </EmptyMedia>
                   <EmptyTitle>No boxes</EmptyTitle>
                   <EmptyDescription>
-                    One is started for a task when an agent begins work, and removed when it stops.
+                    A chat starts a box with its first command and can reuse it until it expires.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>

@@ -1,70 +1,34 @@
-# Environments: what a repository's commands run in
+# Toolchains and repository setup
 
-This page describes how background tasks choose dependencies. For the workspace editor, project profiles, pinned repositories and prepared checkout retention, see [saved environments](saved-environments.md).
-
-A task's commands (dependency installs, the agent's own commands, the checks) run in a sandbox. The repository decides what is in that sandbox, using files that repositories already have. Nobody edits the factory to add a language.
-
-[Pi](pi-sdk.md) runs in the worker for both profiles. The sandbox needs the tools for the repository. The [local profile](local.md) builds its default toolchain image from `deploy/sandbox/Containerfile` with `pnpm sandbox:build`. Set `AF_SANDBOX_BASE_IMAGE` to change the base. A trusted catalog `sandboxImage` takes priority over repository image declarations.
-
-With `AF_SANDBOX_PROVIDER=process` ([cloud-run.md](cloud-run.md)) there are no images: every task runs in the worker's own, and only the version files, `setup` and `verify` below apply. What that image has, and which version files it can follow, is in [What tasks can use](cloud-run.md#what-tasks-can-use).
+[Saved environments](saved-environments.md) select repositories and a toolchain. The service reads and edits committed files without creating a checkout. The first shell command starts a [workspace](saved-environments.md#what-stays-alive), checks out the pinned commit, runs setup and restores the saved draft. Later commands can reuse the installed tools.
 
 ## How the environment is chosen
 
-The factory reads the base commit, never the change, so a change cannot pick the environment it is judged in. The first of these that applies wins:
+For Docker and Podman, the service chooses the image before running repository code.
 
-1. **The catalog.** `sandboxImage` on a repo or TLA in `config/factory.yaml`. This is the operator's override.
-2. **`.agent-factory.yml` in the repository**:
+1. A catalog `sandboxImage` on the repository takes priority.
+2. A specific environment profile uses the matching operator image, or `AF_SANDBOX_IMAGE` when that profile has no configured image.
+3. **Automatic** considers regular filenames in the pinned root. A single recognized family selects its configured image. Mixed, unknown or truncated trees use the universal image. Missing automatic choices fall back to the universal image, then `AF_SANDBOX_IMAGE`.
 
-   ```yaml
-   image: registry.example.com/dotnet/sdk:9.0 # any image the container runtime can pull
-   ```
+The [selector](../packages/adapters/src/environment-image.ts) recognizes Node.js (`package.json`), Python (for example `pyproject.toml` and `requirements.txt`) and .NET (for example `global.json`, project files and solutions). Operators can configure `AF_ENVIRONMENT_NODE_IMAGE`, `AF_ENVIRONMENT_PYTHON_IMAGE`, `AF_ENVIRONMENT_DOTNET_IMAGE` and `AF_ENVIRONMENT_UNIVERSAL_IMAGE`. Local profile builds are [discovered at startup](saved-environments.md#local-setup).
 
-3. **A dev container**: `.devcontainer/devcontainer.json` (or `.devcontainer.json`), its `image`. One that relies on `features` or Docker Compose is not used, and the task log says so.
-4. **The default image**, where the repository's version files are honoured:
-
-   | File                                                                                          | What happens                                       |
-   | --------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-   | `rust-toolchain.toml`, `rust-toolchain`                                                       | rustup installs that toolchain and components      |
-   | `.nvmrc`, `.node-version`, `.python-version`, `.go-version`, `.ruby-version`, `.java-version` | [mise](https://mise.jdx.dev) installs that version |
-   | `.tool-versions`, `mise.toml`                                                                 | mise installs every tool listed, at its version    |
-   | `global.json`                                                                                 | that .NET SDK is installed if it is not present    |
-   | `Gemfile`, `pom.xml`, `build.gradle`, `bun.lock`, `deno.json` without the tool on the machine | mise installs the current version of the tool      |
-
-The factory does not build Dockerfiles: one named in `.agent-factory.yml` or a dev container is reported in the task log and ignored.
-
-A repository with several toolchains needs nothing special: the default image has the common ones together, and a `.tool-versions` or `mise.toml` pins any mix.
+The [development process shell](cloud-run.md#temporary-dev-shell-commands) uses tools installed in the service. Image settings have no effect there.
 
 ## The default image
 
-`deploy/docker/sandbox.Dockerfile`. It has Node, Rust (with rustfmt and clippy), Go, the .NET SDK, Python with uv and pytest, a C toolchain, and rustup and mise for other versions and tools. Its build ends with a self-test, so a broken toolchain fails the build and not a task.
+Local `pnpm dev` builds [the sandbox image](../deploy/sandbox/Containerfile) on first use. Run `pnpm sandbox:build` to rebuild. The cloud profile defaults to `node:24-bookworm` with the container provider. [An example image](../deploy/docker/sandbox.Dockerfile) adds common toolchains.
 
-For local runs with Docker or Podman, build it and name it in `.env`:
-
-```sh
-docker build -f deploy/docker/sandbox.Dockerfile -t af-sandbox .
-```
-
-```sh
-AF_SANDBOX_IMAGE=localhost/af-sandbox
-```
-
-## What an image needs
-
-`bash`, `coreutils` and `base64`. If `git` is missing the factory installs it with the image's package manager.
-
-If a declared image cannot be started, the task log says why and the task continues in the default image.
+An image needs Bash, Git, Node and the tools the repository uses. Keep credentials out of images and mounts. Restrict network access to approved destinations. Setup and command scripts can reach whatever the workspace network allows.
 
 ## Checks and setup
 
-Chosen separately, in this order: `setup` and `verify` in the catalog, then in `.agent-factory.yml`, then detection from the repository's files:
+The [setup planner](../packages/core/src/pipeline/verify.ts) reads the pinned base before draft files are applied. A catalog `setup` or `verify` entry selects catalog overrides. Otherwise the planner looks for `.agent-factory.yml` in the repository root. Missing setup instructions use automatic detection. An explicit `setup: []` skips automatic installation.
 
-| Found                                                                                              | Setup                                                     | Checks                                                                  |
-| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `package.json`                                                                                     | install with npm, pnpm or yarn                            | the `lint`, `typecheck` and `test` scripts that exist                   |
-| `Cargo.toml`                                                                                       | `cargo fetch`                                             | `cargo fmt --all --check`, `cargo clippy ... -D warnings`, `cargo test` |
-| `go.mod`                                                                                           |                                                           | `go vet ./...`, `go test ./...`                                         |
-| `*.sln`, `*.csproj`, `global.json`                                                                 | `dotnet restore`                                          | `dotnet build`, `dotnet test`                                           |
-| `uv.lock`, `poetry.lock`, `pyproject.toml`, `requirements.txt`, `requirements-dev.txt`, `setup.py` | uv, poetry, or a virtual environment outside the checkout | `ruff check` and `pytest` when the project uses them                    |
-| `Makefile` (when nothing else matched)                                                             |                                                           | `make lint`, `make test`                                                |
+```yaml
+setup:
+  - pnpm install --frozen-lockfile
+```
 
-The bundled images include pytest for commands such as `python3 -m pytest`. A project's virtual environment normally hides system packages. When setup and checks are both detected, the factory tries to import pytest in the environment that will run the tests. If the import fails, it installs pytest there using the configured package source. Declare pytest in the project's test dependencies to pin its version. Custom setup commands must provide any tools their checks need.
+Detection considers installed toolchain helpers and root manifests. Examples include `npm ci` for a package lock, `pnpm install --frozen-lockfile` for a pnpm lock, `cargo fetch`, `dotnet restore` and Python environment setup. A step has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 900). A failure stops the setup sequence and adds a diagnostic to the first command. Check its output before relying on results.
+
+Ask chat to run focused checks. A `verify` list does not start a separate publication test run. Publication records matching chat checks. The repository's CI configuration decides what runs after a push.

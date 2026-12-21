@@ -16,6 +16,7 @@ import { resolveRepositories } from "@/components/chat-repositories";
 import { choiceName, environmentChoices, repoLabel } from "@/lib/environments";
 import { EnvironmentManager, EnvironmentPicker } from "@/components/environments";
 import { useEnvironments } from "@/hooks/use-environments";
+import { ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer } from "@/components/composer-dock";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
@@ -169,11 +170,7 @@ export function TaskComposer() {
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-2">
-      {catalog.data?.devProcessCommands && (
-        <p className="text-xs text-muted-foreground">
-          Dev shell commands share the job’s identity and network. Only use trusted code.
-        </p>
-      )}
+      {catalog.data?.unisolatedCommands && <ServiceCommandWarning />}
       {!catalog.isPending && !environmentSupport && (!draft.environment || catalog.isError) && (
         <Alert variant="destructive">
           <AlertDescription>

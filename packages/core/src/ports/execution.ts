@@ -1,14 +1,11 @@
 import type { JiraWrite } from "../jira-plugin";
 import type { PublicationClaim, PublicationUpdate } from "./publication";
-import type { DraftContent, Edits } from "../pipeline/drafts";
+import { draftContentSchema, type DraftContent, type Edits } from "../pipeline/drafts";
 import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
 import { z } from "zod";
 import {
   executionOutputSchema,
-  gitlabProjectPathSchema,
   setupProgressSchema,
-  copyingSchema,
-  serviceProgressSchema,
   executionResultSchema,
   commitShaSchema,
   type ExecutionCommand,
@@ -37,8 +34,6 @@ export interface JiraProposals {
 }
 
 export interface ExecutionCheckpoint {
-  /** Only the API can opt a queued shell operation into a shared-identity dev job. */
-  devProcessCommand?: true;
   jiraProposals?: JiraProposals;
   baseline?: boolean;
   draftRevision?: string;
@@ -62,7 +57,8 @@ export interface ExecutionReceipt extends ExecutionRequest {
   completedAt: number;
 }
 export interface ExecutionClaim extends ExecutionRequest {
-  devProcessCommand?: true;
+  /** The store will save what this command leaves in the checkout as the next draft. */
+  capture?: true;
   draft?: DraftContent;
   proposal?: DraftContent;
   id: string;
@@ -76,8 +72,6 @@ export interface ExecutionClaim extends ExecutionRequest {
 export const executionUpdateSchema = z.discriminatedUnion("phase", [
   z.object({ phase: z.enum(["heartbeat", "checkout", "reused"]) }),
   setupProgressSchema,
-  copyingSchema,
-  serviceProgressSchema,
   z.object({ phase: z.literal("running"), actualSha: commitShaSchema }),
   executionOutputSchema.extend({
     phase: z.literal("output"),
@@ -87,51 +81,15 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
   z.object({
     phase: z.literal("finish"),
     result: executionResultSchema,
+    /** Digest of the replayed edit proposal. */
     captured: z.string().optional(),
+    /** Files a command changed in the chat's workspace, saved as the next draft. */
+    draft: draftContentSchema.optional(),
   }),
 ]);
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
-export const devProcessReposSchema = z.union([
-  z.literal("gitlab:readable"),
-  z.array(gitlabProjectPathSchema).min(1).max(100),
-]);
-export type DevProcessRepos = z.infer<typeof devProcessReposSchema>;
-
-/** Eligibility only. The job must still read the pinned commit with the requester's token. */
-export function allowsDevProcessCommand(
-  projects: DevProcessRepos,
-  repo: (Pick<Repo, "slug" | "scmProvider"> & { readOnly?: boolean }) | null | undefined,
-  environment?: Pick<WorkspaceEnvironment, "dependencyAccess"> | null,
-) {
-  return (
-    !!repo &&
-    repo.scmProvider === "gitlab" &&
-    (projects === "gitlab:readable" || (!repo.readOnly && projects.includes(repo.slug))) &&
-    environment?.dependencyAccess !== "offline"
-  );
-}
-
-export function isDevProcessCommand(projects: DevProcessRepos | undefined, claim: ExecutionClaim) {
-  return (
-    !!projects &&
-    claim.devProcessCommand === true &&
-    !claim.edit &&
-    !claim.proposal &&
-    claim.revision.provider === "gitlab" &&
-    allowsDevProcessCommand(projects, claim.repo, claim.environment)
-  );
-}
-
+/** How much chat work the service runs at once. */
 export interface BoxLimits {
-  devProcessRepos?: DevProcessRepos;
-  /** Omission is the legacy managed runner. An explicit empty list declines private work. */
-  workspaceRoutes?: WorkspaceRoute[];
-  environments?: boolean;
-  drafts?: boolean;
-  /** Only GitLab edit batches and hosted publication, never commands. */
-  gitlabDraftsOnly?: boolean;
-  publication?: boolean;
-  publicationRecovery?: boolean;
   max: number;
   perUser: number;
 }

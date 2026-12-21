@@ -10,7 +10,6 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { devProcessReposSchema } from "./ports/execution";
 import { DEFAULT_CONTEXT_BUDGET, EFFORTS } from "./domain";
 
 // ---------------------------------------------------------------------------
@@ -123,7 +122,7 @@ const flag = (fallback: boolean) =>
  * is set explicitly: every variable below still wins over its profile's value.
  *
  *   cloud  The deployed factory, and the default: API tokens and GitLab or OIDC sign-in,
- *          the model loop in the worker, sandboxes from AF_SANDBOX_PROVIDER.
+ *          sandboxes from AF_SANDBOX_PROVIDER.
  *   local  One machine: no sign-in, sandboxes
  *          in Podman (or Docker) from the image `pnpm sandbox:build` makes.
  *
@@ -139,32 +138,9 @@ export const PROFILES = {
     AF_SANDBOX_PROVIDER: "docker",
     AF_SANDBOX_RUNTIME: "podman",
     AF_SANDBOX_IMAGE: "agent-factory-sandbox:latest",
-    AF_PREPARED_CACHE_MAX: "4",
-    AF_PUBLIC_DEPENDENCIES: "true",
-    AF_AUTOMATIC_SERVICES: "true",
   },
 } as const satisfies Record<string, Record<string, string>>;
 export type Profile = keyof typeof PROFILES;
-
-const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-// This policy is read from an operator-controlled file on each worker.
-// Repository configuration, drafts and runner RPCs cannot declare endpoints.
-export const pnpmMirrorPolicySchema = z.strictObject({
-  bundles: z
-    .array(
-      z.strictObject({
-        repositoryId: z.uuid(),
-        lockSha256: sha256,
-        url: z.string().max(2048),
-        sha256,
-      }),
-    )
-    .max(256)
-    .refine(
-      (entries) =>
-        new Set(entries.map((e) => e.repositoryId + "/" + e.lockSha256)).size === entries.length,
-    ),
-});
 
 export const envSchema = z.object({
   /** The set of defaults to start from: see PROFILES. */
@@ -207,17 +183,35 @@ export const envSchema = z.object({
   AF_LOCAL_USER_EMAIL: z.string().optional(),
   AF_LOCAL_USER_NAME: z.string().optional(),
   /**
-   * `docker`: containers on this machine, through AF_SANDBOX_RUNTIME. `process`:
-   * directories and child processes on the worker's own machine, for a worker that
-   * is itself in a disposable container and cannot start another
-   * (docs/cloud-run.md); that container is then the only boundary.
+   * Where commands run. `docker`: containers on this machine, through
+   * AF_SANDBOX_RUNTIME. `process`: directories and child processes inside the
+   * calling process's own container, for a deployment that cannot start
+   * containers (docs/cloud-run.md); that container is then the only boundary.
    */
-  AF_SANDBOX_PROVIDER: z.string().default("docker"),
+  AF_SANDBOX_PROVIDER: z.enum(["docker", "process"]).default("docker"),
+  /**
+   * Whether a chat can run shell commands in its repository. Unset: yes with
+   * `docker`, no with `process`, where a chat's commands would run inside the
+   * service's own container, with its network and identity. `true` accepts
+   * that for a development deployment and needs AF_DEPLOYMENT_ENV=dev.
+   */
+  AF_CHAT_SHELL: z
+    .enum(["true", "false", "1", "0"])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === "true" || value === "1")),
+  /** Whether a chat can read public web pages. They are fetched by the service. */
+  AF_CHAT_WEB: flag(true),
+  /** Names the deployment. Only `dev` may run chat commands without a container. */
+  AF_DEPLOYMENT_ENV: z.string().optional(),
+  /** Chat workspaces kept at once. Also how many chat commands run at once. */
+  AF_CHAT_WORKSPACES: int(8),
+  /** An unused chat workspace is removed after this long. Its draft stays saved. */
+  AF_CHAT_WORKSPACE_IDLE_MINUTES: int(30),
 
   /**
    * People sign in by giving the API a GitLab access token of their own (api
    * scope): `af login --token <it>`, or the sign-in page. It says who they are,
-   * and the worker uses it for their tasks, so the factory needs no GITLAB_TOKEN.
+   * and the service uses it for their chats, so the factory needs no GITLAB_TOKEN.
    * Who may sign up: AF_SIGNUP and AF_SIGNUP_ALLOW, by GitLab username.
    */
   AF_GITLAB_SIGNIN: flag(false),
@@ -258,28 +252,8 @@ export const envSchema = z.object({
   AF_SIGNUP_ALLOW: z.string().default(""),
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   AF_USER_MAX_ACTIVE_TASKS: int(5),
+  /** Personal reviews include CI and on-demand traces. Write actions follow the SCM policy. */
   AF_GITLAB_REVIEWS: flag(false),
-  AF_GITLAB_DISCUSSIONS: flag(false),
-  AF_GITLAB_REVIEW_FIXES: flag(false),
-  AF_GITLAB_CI: flag(false),
-  AF_GITLAB_CI_TRACES: flag(false),
-  AF_CONVERSATION_EXECUTION: flag(false),
-  AF_CONVERSATION_EDITS: flag(false),
-  AF_GITLAB_DRAFTS_ONLY: flag(false),
-  /** Temporary opt-in for trusted development projects on single-use Cloud Run jobs. */
-  AF_DEPLOYMENT_ENV: z.string().optional(),
-  AF_DEV_PROCESS_COMMAND_REPOS: z
-    .string()
-    .trim()
-    .transform((value) =>
-      value === "gitlab:readable"
-        ? value
-        : [...new Set(value.split(",").map((slug) => slug.trim()))].sort(),
-    )
-    .pipe(devProcessReposSchema)
-    .optional(),
-  CLOUD_RUN_JOB: z.string().optional(),
-  AF_CONVERSATION_PUBLICATION: flag(false),
   AF_CONVERSATION_MAX: int(8),
   /** Trusted API-side base URL, or its full /chat/stream endpoint. Omit to disable. */
   AF_CODEBASE_ANALYST_URL: z.string().trim().min(1).optional(),
@@ -298,10 +272,10 @@ export const envSchema = z.object({
   /** Where the factory keeps its own files (repository mirrors). Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 
-  // SCM: plain git. The worker pushes branches with this machine's own git
+  // SCM: plain git. The service pushes branches with this machine's own git
   // credentials (SSH key, credential helper); it opens no merge requests.
   /**
-   * Turns a catalog slug into a clone URL, e.g. `git@gitlab.example.com:{slug}.git`.
+   * Maps a catalog name to a repository. Chat reads require local paths or file URLs.
    * Not needed when slugs are URLs or local paths already.
    */
   AF_SCM_GIT_URL_TEMPLATE: z.string().optional(),
@@ -347,7 +321,7 @@ export const envSchema = z.object({
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().optional(),
   /**
    * For `vertex:` models (Gemini or Claude on Vertex AI): the Google Cloud project and the
-   * location, e.g. `global` or `us-central1`. No key: the worker authenticates as
+   * location, e.g. `global` or `us-central1`. No key: the service authenticates as
    * the service account it runs as (Application Default Credentials).
    */
   GOOGLE_VERTEX_PROJECT: z.string().optional(),
@@ -355,7 +329,6 @@ export const envSchema = z.object({
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
   /** Defaults to the chat model or the team's author model. "off" skips naming. */
   AF_TITLE_MODEL: z.string().optional(),
-  AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(EFFORTS).default("medium"),
 
   // Sandbox: OCI containers
@@ -367,16 +340,7 @@ export const envSchema = z.object({
   AF_ENVIRONMENT_PYTHON_IMAGE: z.string().min(1).optional(),
   AF_ENVIRONMENT_DOTNET_IMAGE: z.string().min(1).optional(),
   AF_ENVIRONMENT_UNIVERSAL_IMAGE: z.string().min(1).optional(),
-  AF_PREPARED_CACHE_HOURS: z.coerce.number().int().min(0).max(48).default(48),
-  AF_PREPARED_CACHE_MAX: z.coerce.number().int().min(0).max(128).default(0),
-  AF_PREPARED_CACHE_BUCKET: z
-    .string()
-    .regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/)
-    .optional(),
   AF_SANDBOX_NETWORK: z.string().default("bridge"),
-  AF_PNPM_MIRROR_POLICY: z.string().optional(),
-  AF_PUBLIC_DEPENDENCIES: flag(false),
-  AF_AUTOMATIC_SERVICES: flag(false),
   AF_SANDBOX_MEMORY: z.string().default("3g"),
   AF_SANDBOX_CPUS: z.string().default("2"),
   /**
@@ -396,101 +360,10 @@ export const envSchema = z.object({
    */
   AF_SANDBOX_VOLUMES: z.string().default(""),
 
-  // Where tasks run.
-  /**
-   * `run`: this worker runs tasks itself, for as long as it lives. `dispatch`: it
-   * runs none and assigns queued work to new or warm runners. A `once` worker
-   * is a runner that exits after its work and any idle window.
-   */
-  AF_WORKER_MODE: z.enum(["run", "dispatch", "once"]).default("run"),
-  /**
-   * What a dispatching worker starts. `cloud-run-job`: an execution of the Cloud
-   * Run job AF_RUNNER_CLOUD_RUN_JOB. `process`: a `once` worker as a child process
-   * on this machine, for trying the arrangement out.
-   */
-  AF_RUNNER: z.enum(["cloud-run-job", "process"]).default("cloud-run-job"),
-  /** The job, as `projects/<project>/locations/<region>/jobs/<name>`. */
-  AF_RUNNER_CLOUD_RUN_JOB: z
-    .string()
-    .regex(
-      /^projects\/[^/]+\/locations\/[^/]+\/jobs\/[^/]+$/,
-      "projects/<project>/locations/<region>/jobs/<name>",
-    )
-    .optional(),
-  /**
-   * Where a runner's own output is read, with `{id}` for its id: a link on its page
-   * on the Containers page. Unset with AF_RUNNER=cloud-run-job: the execution's logs
-   * in the Google Cloud console. `none`: no link.
-   */
-  AF_RUNNER_LOGS_URL: z.string().optional(),
-  /** The Cloud Run Admin API, for a network that reaches it at another address. */
-  AF_RUNNER_CLOUD_RUN_API: z.string().url().default("https://run.googleapis.com"),
-  /** Runners at once. Queued tasks beyond that wait for one to finish. */
-  AF_RUNNER_MAX: int(4),
-  /** Process runners keep a workspace for follow-ups. Zero disables retention. */
-  AF_RUNNER_IDLE_SECONDS: z.coerce.number().int().nonnegative().default(300),
-  /** Dispatcher limit for idle workspaces. Active and starting work takes priority. */
-  AF_RUNNER_MAX_WARM: z.coerce.number().int().nonnegative().default(2),
-  /** A runner that has not taken a task this long after it was started is started again. */
-  AF_RUNNER_START_SECONDS: int(180),
-
-  /**
-   * On a runner: the service's address, path prefix included, e.g.
-   * `https://apps.example.com/agent-factory`. The runner then uses no database
-   * setting at all. Workers in another mode ignore it.
-   */
-  AF_STORE_URL: z.string().url().optional(),
-  /** On the service: answer runners that have AF_STORE_URL. */
-  AF_RUNNER_API: flag(false),
-  /**
-   * How a runner proves what it is. Set on both: this shared secret. Unset on both:
-   * the Google identity token of the service account the runner runs as, which must
-   * be AF_RUNNER_SERVICE_ACCOUNT, or else the service's own.
-   */
-  AF_RUNNER_TOKEN: z.string().min(24).optional(),
-  AF_RUNNER_SERVICE_ACCOUNT: z.string().optional(),
-
-  /**
-   * What a runner is called on the Containers page. Cloud Run names each execution
-   * itself; elsewhere whatever starts the runner sets AF_RUNNER_ID.
-   */
-  AF_RUNNER_ID: z.string().optional(),
-  CLOUD_RUN_EXECUTION: z.string().optional(),
-
-  // Worker and pipeline limits
-  AF_WORKER_CONCURRENCY: int(2),
-  AF_WORKER_LEASE_SECONDS: int(120),
+  // Chat recovery and setup limits
   AF_WORKER_MAX_ATTEMPTS: int(3),
-  AF_MAX_REVIEW_ROUNDS: int(3),
-  AF_MAX_CHECK_FIX_ATTEMPTS: int(2),
   AF_CONTEXT_BUDGET: int(DEFAULT_CONTEXT_BUDGET),
-  AF_AUTHOR_MAX_TURNS: int(80),
-  AF_REVIEWER_MAX_TURNS: int(40),
   AF_VERIFY_TIMEOUT_SECONDS: int(900),
-  /**
-   * When the checks run on the base commit, to tell failures that were already
-   * there from new ones. `lazy`: only a check that fails on the change. `eager`:
-   * every check, before the author starts. `off`: never. (`true` and `false` are
-   * the old names for `eager` and `off`.)
-   */
-  AF_VERIFY_BASELINE: z
-    .enum(["lazy", "eager", "off", "true", "false", "1", "0"])
-    .default("lazy")
-    .transform((value) =>
-      value === "true" || value === "1"
-        ? "eager"
-        : value === "false" || value === "0"
-          ? "off"
-          : value,
-    ),
-  /**
-   * Run a change's checks at the same time instead of one after another. A check
-   * that fails this way is run again alone before the failure counts, so this
-   * pays off only where checks usually pass and do not slow each other down.
-   */
-  AF_VERIFY_PARALLEL: flag(false),
-  /** Branches are `<prefix><TICKET>-<subject>`, or `<prefix><subject>` without a ticket. */
-  AF_BRANCH_PREFIX: z.string().default("codi-boxes/"),
   /**
    * A regular expression for the ticket a requester names in a task (AIC-1234).
    * It goes into the branch, and the commit and merge request title as
@@ -518,13 +391,87 @@ export const envSchema = z.object({
   AF_JIRA_CLIENT_SECRET: z.string().trim().min(1).optional(),
   AF_JIRA_REDIRECT_URI: z.string().optional(),
   AF_JIRA_SITE: z.string().optional(),
-  /** Remove sandboxes left behind by crashed workers once they are this old. */
-  AF_SANDBOX_ORPHAN_MINUTES: int(120),
 
   LOG_LEVEL: z.string().default("info"),
 });
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Settings an earlier version read. Starting with one set would silently change what a chat may do. */
+const RETIRED = [
+  "AF_GITLAB_CI_TRACES",
+  "AF_GITLAB_CI",
+  "AF_GITLAB_REVIEW_FIXES",
+  "AF_GITLAB_DISCUSSIONS",
+  "AF_CONVERSATION_EXECUTION",
+  "AF_CONVERSATION_EDITS",
+  "AF_CONVERSATION_PUBLICATION",
+  "AF_GITLAB_DRAFTS_ONLY",
+  "AF_DEV_PROCESS_COMMAND_REPOS",
+  "AF_PUBLIC_DEPENDENCIES",
+  "AF_AUTOMATIC_SERVICES",
+  "AF_PNPM_MIRROR_POLICY",
+  "AF_PREPARED_CACHE_HOURS",
+  "AF_PREPARED_CACHE_MAX",
+  "AF_PREPARED_CACHE_BUCKET",
+];
+
+export interface ChatCapabilities {
+  /** Chats run shell commands. Reading, editing and publishing never need a shell. */
+  shell: boolean;
+  /** Those commands run beside the service itself, not in a container of their own. */
+  unisolated: boolean;
+  /** Chats read public web pages. */
+  web: boolean;
+  /** Code hosts this deployment can push a chat's draft to. */
+  publishes: string[];
+}
+
+/**
+ * What a chat can do here, worked out in one place from the settings that already
+ * describe the deployment. Commands run in containers by default. With the process
+ * provider they would share the service's files, network and credentials, so that
+ * takes AF_CHAT_SHELL=true.
+ */
+export function chatCapabilities(
+  env: Pick<
+    Env,
+    | "AF_CHAT_SHELL"
+    | "AF_CHAT_WEB"
+    | "AF_SANDBOX_PROVIDER"
+    | "AF_PROFILE"
+    | "AF_AUTH_PROVIDER"
+    | "AF_GITHUB_ENABLED"
+    | "AF_GITLAB_ENABLED"
+    | "AF_SCM_GIT_MODE"
+    | "AF_SCM_GITLAB_MODE"
+    | "AF_SCM_GITLAB_GIT_URL_TEMPLATE"
+  >,
+): ChatCapabilities {
+  const shell = env.AF_CHAT_SHELL ?? env.AF_SANDBOX_PROVIDER !== "process";
+  const git = env.AF_SCM_GIT_MODE === "read-write";
+  return {
+    shell,
+    unisolated: shell && env.AF_SANDBOX_PROVIDER === "process",
+    web: env.AF_CHAT_WEB,
+    publishes: [
+      ...(git ? ["git"] : []),
+      // The GitHub CLI's account is this machine's user.
+      ...(git &&
+      env.AF_PROFILE === "local" &&
+      env.AF_AUTH_PROVIDER === "local" &&
+      env.AF_GITHUB_ENABLED
+        ? ["github"]
+        : []),
+      // A merge request needs GitLab's own API, not a mirror's git address.
+      ...(env.AF_GITLAB_ENABLED &&
+      env.AF_SCM_GITLAB_MODE === "read-write" &&
+      !env.AF_SCM_GITLAB_GIT_URL_TEMPLATE
+        ? ["gitlab"]
+        : []),
+    ],
+  };
+}
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
   const cleaned = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== ""));
@@ -533,7 +480,13 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     Object.keys(cleaned).some((key) => key.startsWith("AF_AGENT_") && cleaned[key] !== undefined)
   ) {
     throw new Error(
-      "Remove retired AF_AGENT_* settings and configure worker model access with AF_AUTHOR_MODEL and AF_REVIEWER_MODEL. See docs/pi-sdk.md.",
+      "Remove retired AF_AGENT_* settings and configure chat model access with AF_AUTHOR_MODEL. See docs/pi-sdk.md.",
+    );
+  }
+  const retired = RETIRED.filter((key) => cleaned[key] !== undefined);
+  if (retired.length) {
+    throw new Error(
+      `Remove the retired setting${retired.length > 1 ? "s" : ""} ${retired.join(", ")}. Use AF_GITLAB_REVIEWS for reviews and AF_CHAT_SHELL for commands. Publishing follows the host write policy. See docs/workspace-chat.md.`,
     );
   }
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
@@ -615,74 +568,10 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     delete env.AF_GITLAB_OAUTH_CLIENT_ID;
     delete env.GITLAB_TOKEN;
   }
-  if (env.AF_DEV_PROCESS_COMMAND_REPOS) {
-    if (
-      env.AF_DEPLOYMENT_ENV !== "dev" ||
-      profile !== "cloud" ||
-      env.AF_SANDBOX_PROVIDER !== "process" ||
-      env.AF_RUNNER !== "cloud-run-job" ||
-      !env.AF_CONVERSATION_EXECUTION ||
-      !env.AF_CONVERSATION_EDITS ||
-      env.AF_GITLAB_DRAFTS_ONLY ||
-      env.AF_AUTH_PROVIDER !== "token" ||
-      env.AF_SIGNUP !== "allowlist" ||
-      !env.AF_GITLAB_SIGNIN ||
-      env.GITLAB_TOKEN ||
-      env.AF_SCM_GITLAB_GIT_URL_TEMPLATE ||
-      new URL(env.AF_SCM_GITLAB_URL).protocol !== "https:" ||
-      (env.AF_CONVERSATION_PUBLICATION && env.AF_SCM_GITLAB_MODE !== "read-write")
-    )
-      throw new Error(
-        "AF_DEV_PROCESS_COMMAND_REPOS requires dev Cloud Run process jobs, allowlisted sign-in, personal HTTPS GitLab access, execution and edits. Turn off draft-only mode.",
-      );
-    if (env.AF_WORKER_MODE === "dispatch") {
-      if (!env.AF_RUNNER_API || !env.AF_RUNNER_CLOUD_RUN_JOB || env.AF_RUNNER_TOKEN)
-        throw new Error(
-          "Dev commands require the Cloud Run dispatcher and identity-authenticated runner API.",
-        );
-    } else if (
-      env.AF_WORKER_MODE !== "once" ||
-      !env.CLOUD_RUN_JOB ||
-      !env.CLOUD_RUN_EXECUTION ||
-      !env.AF_STORE_URL ||
-      new URL(env.AF_STORE_URL).protocol !== "https:" ||
-      cleaned.DATABASE_URL ||
-      env.AF_DB_HOST ||
-      env.AF_DB_USER ||
-      env.AF_RUNNER_TOKEN ||
-      env.AF_SECRET_KEY ||
-      env.AF_BOOTSTRAP_TOKEN ||
-      env.AF_CODEBASE_ANALYST_SECRET_KEY ||
-      env.AF_JIRA_CLIENT_SECRET ||
-      cleaned.GOOGLE_APPLICATION_CREDENTIALS ||
-      env.AF_SANDBOX_FILES ||
-      env.AF_SANDBOX_ENV ||
-      env.ANTHROPIC_API_KEY ||
-      env.GOOGLE_GENERATIVE_AI_API_KEY
-    )
-      throw new Error(
-        "Dev commands require a one-shot Cloud Run job using HTTPS AF_STORE_URL and workload identity. Remove database settings, shared credentials and sandbox file or environment overrides.",
-      );
-  }
-  if (env.AF_GITLAB_DRAFTS_ONLY) {
-    if (
-      env.AF_CONVERSATION_EXECUTION ||
-      !env.AF_CONVERSATION_EDITS ||
-      !env.AF_GITLAB_SIGNIN ||
-      env.AF_AUTH_PROVIDER !== "token"
-    )
-      throw new Error(
-        "AF_GITLAB_DRAFTS_ONLY requires personal GitLab sign-in, AF_CONVERSATION_EDITS=true and AF_CONVERSATION_EXECUTION=false.",
-      );
-    if (
-      new URL(env.AF_SCM_GITLAB_URL).protocol !== "https:" ||
-      (env.AF_CONVERSATION_PUBLICATION &&
-        (env.AF_SCM_GITLAB_GIT_URL_TEMPLATE || env.AF_SCM_GITLAB_MODE !== "read-write"))
-    )
-      throw new Error(
-        "GitLab drafts require HTTPS. Publication requires the default HTTPS remote and read-write mode.",
-      );
-  }
+  if (env.AF_CHAT_SHELL && env.AF_SANDBOX_PROVIDER === "process" && env.AF_DEPLOYMENT_ENV !== "dev")
+    throw new Error(
+      "AF_CHAT_SHELL=true with AF_SANDBOX_PROVIDER=process runs chat commands inside the service itself. That is accepted only for a development deployment: set AF_DEPLOYMENT_ENV=dev, or use a container sandbox.",
+    );
   const models = env.AF_AVAILABLE_MODELS;
   if (env.AF_DEFAULT_MODEL && !models.includes(env.AF_DEFAULT_MODEL)) {
     throw new Error("AF_DEFAULT_MODEL must be listed in AF_AVAILABLE_MODELS.");

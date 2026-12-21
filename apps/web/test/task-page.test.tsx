@@ -180,3 +180,23 @@ it.each([
   expect(html).toContain("Ship free at $50.");
   expect(html).not.toMatch(/require a change|Yes\. Charge|No\. Ship/);
 });
+
+it.each(["cancelled", "completed", "awaiting_input", "running", "queued"] as const)(
+  "shows a read-only record of a retired %s task",
+  (status) => {
+    const html = render({
+      status,
+      historyOnly: true,
+      pendingInput: status === "awaiting_input" ? pendingInput : null,
+    });
+    expect(html).toContain("This task is read-only.");
+    expect(html).not.toMatch(/Thinking|Waiting for a free box|Starting a box/);
+    expect(html).toContain("Start a new chat");
+    expect(html).not.toMatch(/<textarea|Resume task|Send instructions/);
+    if (status === "awaiting_input") {
+      expect(html).toContain("Decide everything");
+      expect(html).toContain("Cancel task");
+    }
+    if (status === "running" || status === "queued") expect(html).toContain("Stop task");
+  },
+);

@@ -68,8 +68,7 @@ async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: s
   );
   const env = loadEnv({
     AF_PROFILE: "local",
-    AF_CONVERSATION_EXECUTION: "true",
-    AF_CONVERSATION_EDITS: "true",
+    AF_CHAT_SHELL: String(executionEnabled),
     AF_GITLAB_ENABLED: "false",
     AF_GITHUB_ENABLED: "false",
   });
@@ -83,14 +82,12 @@ async function setup(executionEnabled = true, maxActiveTasks?: number, extra?: s
     titleModel,
     auth: createTokenAuth(store),
     maxActiveTasks,
-    executionEnabled,
-    editingEnabled: executionEnabled,
+    chat: { shell: executionEnabled, unisolated: false, web: false, publishes: ["git"] },
     discovery,
     privateRepositories: repositories,
     gitlabEnabled: false,
     storeDraft: store.taskDraft.bind(store),
     submitPublication: store.submitPublication.bind(store),
-    publicationProviders: ["git"],
   });
   close.push(() => app.close());
   const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
@@ -150,7 +147,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
   });
 
-  it("preserves offline access when an older client renames an environment", async () => {
+  it("allows an older client to rename an environment", async () => {
     const { owner } = await setup();
     const offline = await owner.saveEnvironment({ ...template, dependencyAccess: "offline" });
     const renamed = await owner.saveEnvironment({
@@ -163,10 +160,10 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     expect(await owner.environments()).toEqual([renamed]);
   });
 
-  it("keeps the dependency policy private and snapshots it on launch", async () => {
+  it("accepts old dependency settings without storing them on environments or chats", async () => {
     const { owner, admin } = await setup();
     const offline = await owner.saveEnvironment({ ...template, dependencyAccess: "offline" });
-    expect(offline.dependencyAccess).toBe("offline");
+    expect(offline.dependencyAccess).toBeUndefined();
     expect(await owner.environments()).toEqual([offline]);
     expect(await admin.environments()).toEqual([]);
     await expect(
@@ -180,14 +177,14 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     });
     await expect(admin.getTask(chat.id)).rejects.toMatchObject({ status: 404 });
     const approved = await owner.saveEnvironment({ ...offline, dependencyAccess: "approved" });
-    expect(approved).toEqual({ ...offline, version: 2, dependencyAccess: "approved" });
+    expect(approved).toEqual({ ...offline, version: 2 });
     expect(await owner.environments()).toEqual([approved]);
     const unchanged = await owner.saveEnvironment({
       ...template,
       id: approved.id,
       version: approved.version,
     });
-    expect(unchanged.dependencyAccess).toBe("approved");
+    expect(unchanged.dependencyAccess).toBeUndefined();
     expect((await owner.getTask(chat.id)).environment).toEqual(offline);
     const enabled = await owner.saveEnvironment({ ...unchanged, dependencyAccess: "public" });
     const next = await owner.createConversation({
@@ -195,7 +192,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       requestId: randomUUID(),
       environment: { id: enabled.id, version: enabled.version },
     });
-    expect(next.environment?.dependencyAccess).toBe("public");
+    expect(next.environment?.dependencyAccess).toBeUndefined();
     expect((await owner.getTask(chat.id)).environment).toEqual(offline);
     const normal = await owner.createConversation({ ...conversation, requestId: randomUUID() });
     expect(normal.chat?.repositories).toHaveLength(2);
@@ -240,7 +237,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       owner.saveEnvironment({ ...template, ...{ image: "untrusted" } }),
     ).rejects.toMatchObject({ status: 400 });
     const saved = await owner.saveEnvironment({ ...template, name: "  Website  " });
-    expect(saved).toEqual({ ...template, id: saved.id, version: 1, dependencyAccess: "public" });
+    expect(saved).toEqual({ ...template, id: saved.id, version: 1 });
     expect(await owner.environments()).toEqual([saved]);
     await expect(owner.saveEnvironment({ ...template, name: "website" })).rejects.toMatchObject({
       status: 409,
@@ -512,7 +509,13 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     );
     await vi.waitFor(
       async () =>
-        expect((await store.queueSnapshot(2)).queued.filter((r) => r.execution)).toHaveLength(2),
+        expect(
+          (
+            await pool.query(
+              "SELECT id FROM tasks WHERE execution_id IS NOT NULL AND status='queued'",
+            )
+          ).rows,
+        ).toHaveLength(2),
       { timeout: 6000 },
     );
     for (const target of [web, service]) {
@@ -523,8 +526,6 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       const claim = (await store.claimWork(randomUUID(), 30000, {
         max: 2,
         perUser: 2,
-        environments: true,
-        drafts: true,
       }))!.execution!;
       const path = claim.repo.name === web.repo ? "app.ts" : "server.ts";
       expect(claim.proposal?.files).toMatchObject([{ path }]);
@@ -722,17 +723,15 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
     );
     const stop = await startConversations(store, models, env, vi.fn(), repositories);
     close.push(stop);
-    const limits = { max: 1, perUser: 1, drafts: true, publication: true };
-    await vi.waitFor(
-      async () =>
-        expect((await store.queueSnapshot(1)).queued).toMatchObject([
-          { id: chat.id, execution: true },
-        ]),
+    const limits = { max: 1, perUser: 1 };
+    const claim = await vi.waitFor(
+      async () => {
+        const work = await store.claimWork("service", 30000, limits);
+        if (!work?.execution) throw Error("Waiting for edit");
+        return work.execution;
+      },
       { timeout: 5000 },
     );
-    expect(await store.claimWork("old", 30000, limits)).toBeNull();
-    const capable = { ...limits, environments: true };
-    const claim = (await store.claimWork("worker", 30000, capable))!.execution!;
     expect(claim).toMatchObject({
       workspaceRoute: managedWorkspaceRoute,
       environment: saved,
@@ -740,7 +739,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       revision: { sha: frontend.head },
     });
     const update = async (change: ExecutionUpdate) =>
-      expect(await store.executionUpdate(chat.id, "worker", claim.lease, change)).toBe("ok");
+      expect(await store.executionUpdate(chat.id, "service", claim.lease, change)).toBe("ok");
     await update({ phase: "checkout" });
     await update({ phase: "setup" });
     await update({ phase: "running", actualSha: frontend.head });
@@ -769,8 +768,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       branch: "work/port",
       message: "Correct the port",
     });
-    expect(await store.claimWork("old", 30000, limits)).toBeNull();
-    const publication = (await store.claimWork("new", 30000, capable))!.publication!;
+    const publication = (await store.claimWork("new", 30000, limits))!.publication!;
     expect(publication).toMatchObject({
       workspaceRoute: managedWorkspaceRoute,
       environment: saved,
