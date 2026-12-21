@@ -96,16 +96,14 @@ function RequestFact({ result }: { result: NonNullable<TaskDto["result"]> }) {
   if (!result.url) return null;
   const gitlab = isGitLabRequest(result.url);
   const request = gitlab ? "Merge request" : "Pull request";
+  // A draft says so in its words: the details carry no badges.
   const label =
     result.kind === "pull_request"
-      ? `${request} ${gitlab ? "!" : "#"}${result.number}`
+      ? `${result.draft ? `Draft ${request.toLowerCase()}` : request} ${gitlab ? "!" : "#"}${result.number}`
       : `Open ${request.toLowerCase()}`;
   return (
     <Fact icon={GitPullRequestIcon} label={request}>
       <RepositoryLink fullPath label={label} url={result.url} />
-      {result.kind === "pull_request" && result.draft && (
-        <span className="shrink-0 bg-muted px-1.5 py-0.5 text-[0.6875rem]">Draft</span>
-      )}
     </Fact>
   );
 }

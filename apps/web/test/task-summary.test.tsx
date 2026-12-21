@@ -85,7 +85,9 @@ it("lists a draft merge request on a shared task", () => {
     draft: true,
     reviewerRequested: null,
   } as const;
-  expect(facts({ mine: false, status: "completed", result })).toMatch(/Merge request !9.*Draft/);
+  const listed = facts({ mine: false, status: "completed", result });
+  expect(listed).toContain("Draft merge request !9");
+  expect(listed).not.toContain(">Draft<");
   expect(render({ mine: false, status: "completed", result })).not.toContain("Delete");
 });
 
