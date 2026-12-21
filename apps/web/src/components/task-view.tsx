@@ -1,5 +1,6 @@
 import { BrandMark } from "@/components/layout/brand-mark";
 import { PluginPreviewReady } from "./plugin-actions";
+import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
 import { ArrowDownIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -308,12 +309,14 @@ export function TaskView({
                 ) : (
                   <OpenSource value={onSource ?? null}>
                     <PluginPreviewReady value={onPreviewReady}>
-                      <Timeline
-                        onSideChat={onSideChat}
-                        items={items}
-                        live={live && !context?.compacting}
-                        requester={mine ? undefined : requester}
-                      />
+                      <RevealGrew value={onPreviewReady}>
+                        <Timeline
+                          onSideChat={onSideChat}
+                          items={items}
+                          live={live && !context?.compacting}
+                          requester={mine ? undefined : requester}
+                        />
+                      </RevealGrew>
                     </PluginPreviewReady>
                   </OpenSource>
                 )}

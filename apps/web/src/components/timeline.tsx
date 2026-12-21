@@ -46,6 +46,7 @@ import {
 } from "./command-progress";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
 import { ModelChange } from "@/components/model-change";
+import { Reveal } from "@/components/reveal";
 
 export function RequesterMessage({
   at,
@@ -463,12 +464,15 @@ function Item({
   item,
   previous,
   live,
+  fresh = false,
   requester,
 }: {
   onSideChat?: ((id: string) => void) | undefined;
   item: Entry;
   previous: Entry | undefined;
   live: boolean;
+  /** Arrived after the chat opened: its text is revealed from the start. */
+  fresh?: boolean;
   requester: string | undefined;
 }) {
   const sameMinute =
@@ -585,13 +589,17 @@ function Item({
     case "message":
       return (
         <Row at={undefined} className="py-2">
-          {item.completion ? (
-            <CitedAnswer text={item.text} {...item.completion} />
-          ) : item.conversation ? (
-            <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
-          ) : (
-            item.text && <AgentUpdate text={item.text} submission={item.submission} />
-          )}
+          <Reveal text={item.text} fromStart={fresh}>
+            {(text) =>
+              item.completion ? (
+                <CitedAnswer {...item.completion} text={text} />
+              ) : item.conversation ? (
+                <Markdown text={text} className="text-[0.9375rem]/relaxed" />
+              ) : (
+                text && <AgentUpdate text={text} submission={item.submission} />
+              )
+            }
+          </Reveal>
           {item.completion?.pluginActions && <PluginActions {...item.completion.pluginActions} />}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
@@ -772,7 +780,9 @@ function Item({
       if (completed && item.text && previous?.kind === "work") {
         return (
           <Row at={undefined}>
-            <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
+            <Reveal text={item.text} fromStart={fresh}>
+              {(text) => <Markdown text={text} className="text-[0.9375rem]/relaxed" />}
+            </Reveal>
           </Row>
         );
       }
@@ -812,6 +822,9 @@ export const Timeline = memo(function Timeline({
   const { entries, thinking, liveFrom } = logs
     ? { entries: items, thinking: false, liveFrom: items.length }
     : threadEntries(items);
+  // What was already there when the chat opened shows at once. Only replies that arrive
+  // while it is open are revealed.
+  const [opened] = useState(() => items.reduce((last, item) => Math.max(last, item.seq), 0));
   return (
     <ol aria-label="Activity" className="animate-reveal">
       {entries.map((item, index) => (
@@ -821,6 +834,7 @@ export const Timeline = memo(function Timeline({
           item={item}
           previous={entries[index - 1]}
           live={live && (item.kind === "tools" ? index >= liveFrom : index === entries.length - 1)}
+          fresh={item.seq > opened}
           requester={requester}
         />
       ))}

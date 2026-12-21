@@ -396,6 +396,15 @@
     }
   }
 
+  /* A word of a reply as it is revealed. Keep its length in step with REVEAL.fadeMs. */
+  --animate-word: word 400ms ease-out both;
+
+  @keyframes word {
+    from {
+      opacity: 0;
+    }
+  }
+
   /* The first thing on an empty page rises into place; set animation-delay. */
   --animate-enter: enter-page 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
 

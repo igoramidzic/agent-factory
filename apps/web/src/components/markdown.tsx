@@ -1,6 +1,9 @@
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
+import { useContext } from "react";
+import { RevealFrom } from "@/components/reveal";
+import { rehypeRevealWords } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 
 /** Sized for the activity: small text, tight spacing, code in the mono face. */
@@ -114,11 +117,20 @@ export function Markdown({
   className?: string;
   links?: Pick<Options, "components" | "rehypePlugins">;
 }) {
+  // A reply being revealed fades in its newest words.
+  const from = useContext(RevealFrom);
+  const rehypePlugins: Options["rehypePlugins"] =
+    from === undefined
+      ? links?.rehypePlugins
+      : [
+          ...(links?.rehypePlugins ?? []),
+          [rehypeRevealWords, { from, className: "motion-safe:animate-word" }],
+        ];
   return (
     <div className={cn("grid min-w-0 grid-cols-1 wrap-anywhere", "gap-2", className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
-        rehypePlugins={links?.rehypePlugins}
+        rehypePlugins={rehypePlugins}
         components={links ? { ...components, ...links.components } : components}
       >
         {text}
