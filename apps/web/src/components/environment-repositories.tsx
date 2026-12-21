@@ -120,7 +120,7 @@ export function EnvironmentRepositories({
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="secondary"
             disabled={disabled}
             onClick={() => manage(true)}
           >
