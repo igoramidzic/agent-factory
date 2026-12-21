@@ -290,10 +290,6 @@ export interface TaskStore extends PipelineStore {
   claimNextTask(workerId: string, leaseMs: number, warm?: boolean): Promise<Task | null>;
   /** Only the dispatcher can allocate a running slot to an idle runner. */
   grantWarmTask(taskId: string, maxRunners?: number): Promise<boolean>;
-  /** Reserve a slot before contacting the launcher. Only the winner gets a token. */
-  reserveRunnerStart(taskId: string, maxRunners: number, holdMs: number): Promise<string | null>;
-  /** Wait for arrival or back off after a failed start, only for this reservation. */
-  finishRunnerStart(taskId: string, token: string, started: boolean, waitMs: number): Promise<void>;
   /** Extend only the current idle window, once per observed deadline. */
   extendWorkspace(taskId: string, expiresAt: string): Promise<Task>;
   /** Release only the selected idle window, never a later turn. */
@@ -315,11 +311,6 @@ export interface TaskStore extends PipelineStore {
   holdsLease(taskId: string, workerId: string, includeWarm?: boolean): Promise<boolean>;
   /** Drop the lease without changing status (the pipeline already set it). */
   releaseTask(taskId: string, workerId: string): Promise<void>;
-  /**
-   * Running tasks whose lease expired go back to `queued` with attempts + 1, or to
-   * `failed` once attempts exceed `maxAttempts`. Returns how many were touched.
-   */
-  recoverExpired(maxAttempts: number): Promise<number>;
   /** At most `limit` queued tasks, and the number running. Claims nothing. */
   queueSnapshot(limit: number): Promise<QueueSnapshot>;
 

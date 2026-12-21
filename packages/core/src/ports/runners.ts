@@ -7,17 +7,6 @@ export interface MachineUsage {
   memLimitMb: number;
 }
 
-/** What a runner says about itself every few seconds. */
-export interface RunnerReport {
-  id: string;
-  /** The task in hand; null when there is none (yet, or any more). */
-  taskId: string | null;
-  startedAt: Date;
-  usage: MachineUsage;
-  /** True in the last report: it is about to exit. */
-  ended: boolean;
-}
-
 export interface RunnerRecord {
   id: string;
   /** The task it was started for, or the last one it worked on. */
@@ -60,7 +49,6 @@ export interface StepStart {
 export interface RunnerRegistry {
   /** The dispatcher started a runner for a task. */
   runnerStarted(id: string, taskId: string): Promise<void>;
-  reportRunner(report: RunnerReport): Promise<void>;
   /** Those that have not ended, and the last ones that have, newest first. */
   listRunners(): Promise<RunnerRecord[]>;
   /** Every runner there has been, newest first, a page at a time. */

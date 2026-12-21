@@ -320,38 +320,9 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       expect((await store.queueSnapshot(1)).queued).toEqual([
         { id: task.id, queuedAt: task.updatedAt },
       ]);
-      expect(await store.reserveRunnerStart(task.id, 1, 5000)).toBeTruthy();
       expect((await store.claimNextTask("runner", 5000))?.id).toBe(task.id);
     } finally {
       await existing.cleanup();
-    }
-  });
-
-  it("shares slots across dispatchers and ignores a late launch response after a requeue", async () => {
-    const isolated = await createTestDatabase();
-    try {
-      const { store } = isolated;
-      const user = await seedUser(isolated, "dispatch@example.com");
-      const first = await seedTask(isolated, user.id);
-      const second = await seedTask(isolated, user.id);
-      const reserve = (id: string) => store.reserveRunnerStart(id, 1, 60_000);
-      const starts = await Promise.all([reserve(first.id), reserve(second.id)]);
-      expect(starts.filter(Boolean)).toHaveLength(1);
-      const winner = starts[0] ? first : second;
-      const token = starts[0] ?? starts[1]!;
-      expect(await store.reserveRunnerStart(winner.id, 2, 60_000)).toBeNull();
-      await store.updateTask(winner.id, { status: "running" });
-      expect(await store.reserveRunnerStart(winner.id, 2, 60_000)).toBeNull();
-      await store.updateTask(winner.id, { status: "queued" });
-      const next = await reserve(winner.id);
-      expect(next).toBeTruthy();
-      expect(next).not.toBe(token);
-      await store.finishRunnerStart(winner.id, token, false, 0);
-      expect(await reserve(winner.id)).toBeNull();
-      await store.finishRunnerStart(winner.id, next!, true, 0);
-      expect(await reserve(winner.id)).toBeTruthy();
-    } finally {
-      await isolated.cleanup();
     }
   });
 
@@ -859,57 +830,6 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await db.store.updateTask(first.id, { status: "queued" });
     const again = (await db.store.queueSnapshot(10)).queued.find((task) => task.id === first.id)!;
     expect(again.queuedAt.getTime()).toBeGreaterThan(before.queued[0]!.queuedAt.getTime());
-  });
-
-  it("recovers expired leases and gives up after maxAttempts", async () => {
-    await drainQueue();
-    const user = await seedUser(db, "recover@example.com");
-    const task = await seedTask(db, user.id);
-    await db.store.claimNextTask("w", 1);
-    await sleep(15);
-    // At least: other test packages share this database and may leave expired
-    // tasks of their own. What matters is what happened to this one.
-    expect(await db.store.recoverExpired(2)).toBeGreaterThanOrEqual(1);
-    let current = (await db.store.getTask(task.id))!;
-    expect(current).toMatchObject({ status: "queued", attempts: 1 });
-    expect(
-      (await db.pool.query("SELECT locked_by FROM tasks WHERE id = $1", [task.id])).rows[0],
-    ).toEqual({
-      locked_by: null,
-    });
-
-    await db.store.claimNextTask("w", 1);
-    await sleep(15);
-    await db.store.recoverExpired(2);
-    expect((await db.store.getTask(task.id))?.attempts).toBe(2);
-
-    await db.store.claimNextTask("w", 1);
-    await sleep(15);
-    expect(await db.store.recoverExpired(2)).toBeGreaterThanOrEqual(1);
-    current = (await db.store.getTask(task.id))!;
-    expect(current.status).toBe("failed");
-    expect(current.error).toMatch(/lease expired/);
-    expect(current.finishedAt).not.toBeNull();
-
-    const types = (await db.store.listEvents(task.id, 0, 100)).map((e) => e.type);
-    expect(types).toEqual([
-      "task.created",
-      "task.status",
-      "task.log",
-      "task.status",
-      "task.log",
-      "task.status",
-      "task.failed",
-    ]);
-  });
-
-  it("does not recover tasks whose lease is still valid", async () => {
-    await drainQueue();
-    const user = await seedUser(db, "valid@example.com");
-    const task = await seedTask(db, user.id);
-    expect((await db.store.claimNextTask("w", 60_000))?.id).toBe(task.id);
-    await db.store.recoverExpired(3);
-    expect(await db.store.getTask(task.id)).toMatchObject({ status: "running", attempts: 0 });
   });
 
   it("requestInput / answerInput round trip", async () => {
@@ -1487,7 +1407,6 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
         true,
       );
       expect(await store.queueSnapshot(5)).toMatchObject({ running: 0, queued: [{ id: box.id }] });
-      expect(await store.reserveRunnerStart(box.id, 1, 10000)).toBeTruthy();
       expect((await store.claimNextTask("box", 60000))?.id).toBe(box.id);
       expect(await store.claimNextTask("box-2", 60000)).toBeNull();
       await store.requestCancel(second.id);
@@ -1495,7 +1414,6 @@ describe.skipIf(!hasTestDatabase)("conversation leases", () => {
         "UPDATE tasks SET lease_expires_at = now()-interval '1 second' WHERE id=$1",
         [chat.id],
       );
-      expect(await store.recoverExpired(3)).toBe(0);
       expect(await store.heartbeat(chat.id, worker, 60000)).toMatchObject({ owned: false });
       expect(await store.recoverConversations(3)).toBe(1);
       const fresh = "conversation:fresh";

@@ -154,7 +154,6 @@ it.skipIf(!hasTestDatabase)(
         owner.createConversation({ ...request, baseBranch: "main:../../HEAD" }),
       ).rejects.toMatchObject({ status: 400 });
       const chat = await owner.createConversation(request);
-      expect(await store.reserveRunnerStart(chat.id, 10, 30000)).toBeNull();
       expect(await store.claimNextTask("second-box", 30000)).toBeNull();
       expect(await store.queueSnapshot(1)).toEqual({ running: 1, queued: [] });
       stop = await startConversations(

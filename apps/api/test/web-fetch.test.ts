@@ -1,5 +1,18 @@
-import { it, expect, vi } from "vitest";
-import { createWebFetch, pageText, publicAddress } from "../src/web-fetch";
+import { afterEach, it, expect, vi } from "vitest";
+import { createWebFetch, pageText, publicAddress, webProxied } from "../src/web-fetch";
+
+afterEach(() => vi.unstubAllEnvs());
+
+it("reports a proxy only when Node is told to use the configured one", () => {
+  for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NODE_OPTIONS"])
+    vi.stubEnv(name, undefined);
+  vi.stubEnv("NODE_USE_ENV_PROXY", "1");
+  expect(webProxied()).toBe(false);
+  vi.stubEnv("HTTPS_PROXY", "http://proxy.example.com:80");
+  expect(webProxied()).toBe(true);
+  vi.stubEnv("NODE_USE_ENV_PROXY", undefined);
+  expect(webProxied()).toBe(false);
+});
 
 const signal = new AbortController().signal;
 const url = "https://docs.example.com/start";

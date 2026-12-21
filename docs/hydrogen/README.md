@@ -76,7 +76,7 @@ Check each environment and report what users will be able to do.
 | Read and edit  | Repository access    | A writable project supports private drafts without a shell. Read-only projects allow inspection.                                                                         |
 | Merge requests | `AF_SCM_GITLAB_MODE` | Unset means `read-write`. With write mode and no `AF_SCM_GITLAB_GIT_URL_TEMPLATE`, a chat can open an MR as the signed-in user. There is no separate publication switch. |
 | Shell commands | `AF_CHAT_SHELL`      | Unset means off with the `process` provider.                                                                                                                             |
-| Web pages      | `AF_CHAT_WEB`        | Defaults to on. The page tool refuses requests through a Node environment proxy because the destination address cannot be pinned.                                        |
+| Web pages      | `AF_CHAT_WEB`        | Defaults to on. Not offered while the service sends requests through a Node environment proxy: the destination address cannot be pinned.                                 |
 
 **Review write access per environment.** The old publication switch is gone. Where GitLab writes are not approved, propose `AF_SCM_GITLAB_MODE=read-only`. Confirm any impact on Reviews. Preserve personal sign-in and existing project restrictions.
 

@@ -1759,7 +1759,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     expect(chat.workflow).toBe("conversation");
     expect((await owner.createConversation(input)).id).toBe(chat.id);
     expect(await store.queueSnapshot(10)).toEqual({ running: 1, queued: [] });
-    expect(await store.reserveRunnerStart(chat.id, 10, 10000)).toBeNull();
     expect(await store.claimNextTask("another", 10000)).toBeNull();
     expect(await status(other.getTask(chat.id))).toBe(404);
     expect(await status(other.listEvents(chat.id))).toBe(404);

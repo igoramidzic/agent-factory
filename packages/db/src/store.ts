@@ -81,7 +81,6 @@ import {
   type RunnerHistoryPage,
   type RunnerRecord,
   type RunnerRegistry,
-  type RunnerReport,
   type RunnerSample,
   type ScmAccount,
   type StepStart,
@@ -2541,40 +2540,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     }));
   }
 
-  async reserveRunnerStart(
-    taskId: string,
-    maxRunners: number,
-    holdMs: number,
-  ): Promise<string | null> {
-    return this.withRunnerSlot(maxRunners, async (db) => {
-      const { rows } = await db.query<{ dispatch_id: string }>(
-        `UPDATE tasks SET dispatch_id = gen_random_uuid(),
-           dispatch_until = now() + $2::double precision * interval '1 millisecond'
-         WHERE id = $1 AND ${BOX} AND status = 'queued' AND NOT cancel_requested
-           AND (warm_until IS NULL OR warm_until <= now())
-           AND (dispatch_until IS NULL OR dispatch_until <= now())
-         RETURNING dispatch_id`,
-        [taskId, holdMs],
-      );
-      return rows[0]?.dispatch_id ?? null;
-    });
-  }
-
-  async finishRunnerStart(
-    taskId: string,
-    token: string,
-    started: boolean,
-    waitMs: number,
-  ): Promise<void> {
-    // A fast runner can claim and even finish before the launch call returns.
-    await this.pool.query(
-      `UPDATE tasks SET dispatch_until = now() + $4::double precision * interval '1 millisecond',
-         dispatch_id = CASE WHEN $3 THEN dispatch_id END
-       WHERE id = $1 AND dispatch_id = $2 AND status = 'queued' AND ${BOX}`,
-      [taskId, token, started, waitMs],
-    );
-  }
-
   async extendWorkspace(taskId: string, expiresAt: string): Promise<Task> {
     // Compare and advance in one write. Multiple tabs cannot spend two minutes
     // on the same deadline or revive an expired or evicted workspace.
@@ -2780,20 +2745,12 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     };
   }
 
-  async recoverExpired(maxAttempts: number): Promise<number> {
-    return this.recover(maxAttempts, false);
-  }
-
   async recoverConversations(maxAttempts: number): Promise<number> {
-    return this.recover(maxAttempts, true);
-  }
-
-  private async recover(maxAttempts: number, conversation: boolean): Promise<number> {
     return this.tx(async (db) => {
       const { rows } = await db.query<TaskRow>(
         // A running task with no lease at all has no worker either: treat it the same.
         `SELECT * FROM tasks
-         WHERE (status = 'running' AND ${conversation ? `(${SERVICE} AND ${MANAGED})` : BOX} AND (lease_expires_at IS NULL OR lease_expires_at < now()))
+         WHERE (status = 'running' AND (${SERVICE} AND ${MANAGED}) AND (lease_expires_at IS NULL OR lease_expires_at < now()))
          OR (${MANAGED} AND (execution_id IS NOT NULL OR publication_id IS NOT NULL) AND status='queued' AND queued_at < now()-interval '30 minutes')
          ORDER BY created_at FOR UPDATE SKIP LOCKED`,
       );
@@ -3218,41 +3175,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     );
     // Runners are kept for good; their reports, one each 5 s, are the bulk and go after 30 days.
     await this.pool.query("DELETE FROM runner_samples WHERE at < now() - interval '30 days'");
-  }
-
-  async reportRunner({ id, taskId, startedAt, usage, ended }: RunnerReport): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO runners (id, task_id, started_at, seen_at, ended_at,
-                            cpus, cpu_percent, mem_used_mb, mem_limit_mb, mem_peak_mb,
-                            cpu_peak_percent)
-       VALUES ($1, $2, $3, now(), CASE WHEN $4 THEN now() END, $5, $6, $7, $8, $7, $6)
-       ON CONFLICT (id) DO UPDATE SET
-         task_id = COALESCE(EXCLUDED.task_id, runners.task_id),
-         seen_at = EXCLUDED.seen_at,
-         ended_at = COALESCE(runners.ended_at, EXCLUDED.ended_at),
-         cpus = EXCLUDED.cpus,
-         cpu_percent = EXCLUDED.cpu_percent,
-         mem_used_mb = EXCLUDED.mem_used_mb,
-         mem_limit_mb = EXCLUDED.mem_limit_mb,
-         mem_peak_mb = GREATEST(runners.mem_peak_mb, EXCLUDED.mem_peak_mb),
-         cpu_peak_percent = GREATEST(runners.cpu_peak_percent, EXCLUDED.cpu_peak_percent)`,
-      [
-        id,
-        taskId,
-        startedAt,
-        ended,
-        usage.cpus,
-        usage.cpuPercent,
-        usage.memUsedMb,
-        usage.memLimitMb,
-      ],
-    );
-    // Two reports in the same instant (a retry) keep the first.
-    await this.pool.query(
-      `INSERT INTO runner_samples (runner_id, task_id, cpu_percent, mem_used_mb)
-       VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-      [id, taskId, usage.cpuPercent, usage.memUsedMb],
-    );
   }
 
   async getRunner(id: string): Promise<RunnerRecord | null> {

@@ -90,9 +90,8 @@ describe.skipIf(!hasTestDatabase)("conversation workspace routing", () => {
           },
         }),
       ).toBe(true);
-      // The command is the service's own work: runners neither see nor reserve it.
+      // The command is the service's own work: the task queue does not show it.
       expect(await store.queueSnapshot(1)).toEqual({ queued: [], running: 0 });
-      expect(await store.reserveRunnerStart(chat.id, 2, 60000)).toBeNull();
       const box = await seedTask(db, user.id);
       expect((await store.queueSnapshot(1)).queued).toMatchObject([{ id: box.id }]);
       expect((await store.claimNextTask("public", 60000))?.id).toBe(box.id);
@@ -129,14 +128,12 @@ describe.skipIf(!hasTestDatabase)("conversation workspace routing", () => {
       // A queue pointer alone cannot authorize dispatch, even during recovery.
       await pool.query("UPDATE tasks SET publication_id=gen_random_uuid() WHERE id=$1", [chat.id]);
       expect((await store.queueSnapshot(1)).queued).toEqual([]);
-      expect(await store.reserveRunnerStart(chat.id, 1, 60000)).toBeNull();
       expect(await store.claimWork("old", 60000, limits)).toBeNull();
       expect(
         await store.publicationUpdate(chat.id, "old", randomUUID(), { phase: "heartbeat" }),
       ).toBe(false);
       await pool.query("UPDATE tasks SET queued_at=now()-interval '1 hour' WHERE id=$1", [chat.id]);
       expect(await store.recoverConversations(3)).toBe(0);
-      expect(await store.recoverExpired(3)).toBe(0);
       expect((await store.getTask(chat.id))?.status).toBe("queued");
     } finally {
       await db.cleanup();

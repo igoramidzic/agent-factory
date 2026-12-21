@@ -140,18 +140,24 @@ export interface WebFetchOptions {
   request?: (url: URL, signal: AbortSignal, lookup: LookupFunction) => Promise<Page>;
 }
 
+/**
+ * Whether this process sends its requests through a proxy. A proxy resolves the
+ * host again itself, so the address that was checked cannot be the one it reaches.
+ */
+export function webProxied(): boolean {
+  return Boolean(
+    (process.env.NODE_USE_ENV_PROXY === "1" ||
+      process.execArgv.includes("--use-env-proxy") ||
+      process.env.NODE_OPTIONS?.includes("--use-env-proxy")) &&
+    (process.env.HTTPS_PROXY ??
+      process.env.https_proxy ??
+      process.env.HTTP_PROXY ??
+      process.env.http_proxy),
+  );
+}
+
 export function createWebFetch(options: WebFetchOptions = {}): WebFetch {
-  const proxied =
-    options.proxied ??
-    Boolean(
-      (process.env.NODE_USE_ENV_PROXY === "1" ||
-        process.execArgv.includes("--use-env-proxy") ||
-        process.env.NODE_OPTIONS?.includes("--use-env-proxy")) &&
-      (process.env.HTTPS_PROXY ??
-        process.env.https_proxy ??
-        process.env.HTTP_PROXY ??
-        process.env.http_proxy),
-    );
+  const proxied = options.proxied ?? webProxied();
   const resolve =
     options.resolve ??
     (async (host: string) => (await resolveAll(host, { all: true })).map((entry) => entry.address));
