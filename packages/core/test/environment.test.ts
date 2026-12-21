@@ -175,6 +175,29 @@ describe("planVerification", () => {
     expect(plan.verify).toEqual(["make test"]);
     expect((await planVerification(sandbox, { ...repo, setup: [] })).setup).toEqual([]);
   });
+
+  it("lets trusted catalog commands win over the repository's own file", async () => {
+    const sandbox = await repoWith({
+      "requirements-dev.txt": "pytest",
+      ".agent-factory.yml": 'verify: ["true"]\nsetup: ["true"]\n',
+    });
+    const plan = await planVerification(sandbox, { ...repo, verify: ["make test"] });
+    expect(plan.source).toBe("catalog");
+    expect(plan.verify).toEqual(["make test"]);
+    expect(plan.setup.join(" ")).toContain("-r requirements-dev.txt");
+    expect(plan.setup).not.toContain("true");
+  });
+
+  it("ignores a repository file of the wrong shape and detects commands instead", async () => {
+    const sandbox = await repoWith({
+      "requirements-dev.txt": "pytest",
+      ".agent-factory.yml": "verify: make test\n",
+    });
+    const plan = await planVerification(sandbox, repo);
+    expect(plan.source).not.toBe("repo-file");
+    expect(plan.verify).toHaveLength(1);
+    expect(plan.verify[0]).toContain("-m pytest -q");
+  });
 });
 
 describe("offline preparation paths", () => {
