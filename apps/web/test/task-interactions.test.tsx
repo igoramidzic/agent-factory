@@ -835,6 +835,47 @@ it("does not offer an earlier turn's suggestion while the next reply is pending"
   );
 });
 
+it("offers pinned primary and context files for follow-ups without queueing a selection", async () => {
+  const user = userEvent.setup();
+  const repositoryFiles = vi.fn<AgentFactoryClient["repositoryFiles"]>().mockResolvedValue({
+    paths: ["src/handler.ts"],
+    truncated: false,
+  });
+  const sendMessage = vi.fn();
+  openTask(
+    {
+      ...running,
+      workflow: "conversation",
+      repo: "app",
+      tla: "DEV",
+      chat: {
+        execute: true,
+        edit: true,
+        images: false,
+        scopeVersion: 3,
+        repositories: [
+          { tla: "DEV", repo: "app", slug: "team/app" },
+          { tla: "DEV", repo: "lib", slug: "team/lib" },
+        ],
+      },
+    },
+    { repositoryFiles, sendMessage },
+  );
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "Read @hand");
+  await user.click(await screen.findByRole("option", { name: /DEV\/lib/ }));
+  expect(repositoryFiles).toHaveBeenCalledWith({ taskId: running.id, version: 3, source: 1 });
+  expect(repositoryFiles).toHaveBeenCalledWith({ taskId: running.id, version: 3, source: 0 });
+  await user.keyboard("then @hand");
+  await screen.findByRole("option", { name: /DEV\/lib/ });
+  await user.keyboard("{Enter}too");
+  const editor = screen.getByRole("textbox", { name: "Message the agents" });
+  expect(within(editor).getByTitle("DEV/lib/src/handler.ts").textContent).toBe("handler.ts");
+  expect(within(editor).getByTitle("src/handler.ts").textContent).toBe("handler.ts");
+  expect(editor.textContent).toBe("Read handler.ts then handler.ts too");
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
 it("navigates slash commands in the message box and archives without sending a message", async () => {
   const user = userEvent.setup();
   const task = taskDetail({ status: "completed" });

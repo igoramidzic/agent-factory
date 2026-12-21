@@ -73,7 +73,7 @@ it.skipIf(!hasTestDatabase)(
           {
             version: 1,
             defaults: { scmProvider: "git" },
-            users: ["owner", "admin"].map((name) => ({
+            users: ["owner", "admin", "outsider"].map((name) => ({
               name,
               email: name + "@example.com",
               admin: name === "admin",
@@ -273,7 +273,25 @@ it.skipIf(!hasTestDatabase)(
       ).rejects.toMatchObject({ status: 409 });
       const follow = { requestId: newId(), text: "Compare the two files", turn: ask };
       await expect(owner.sendMessage(id, follow)).rejects.toMatchObject({ status: 409 });
-      const nextSha = await commitToFixture(lib, { "index.ts": "export const lib = 3;\n" });
+      const nextSha = await commitToFixture(lib, {
+        "index.ts": "export const lib = 3;\n",
+        "added.ts": "export {};\n",
+      });
+      const files = { taskId: id, version: 1, source: 1 };
+      expect(await owner.repositoryFiles(files)).toEqual({ paths: ["index.ts"], truncated: false });
+      expect((await owner.repositoryFiles(source)).paths).toEqual(["added.ts", "index.ts"]);
+      await expect(admin.repositoryFiles(files)).rejects.toMatchObject({ status: 404 });
+      const { api: outsider } = await client("outsider");
+      await expect(outsider.repositoryFiles(source)).rejects.toMatchObject({ status: 403 });
+      await expect(owner.repositoryFiles({ ...files, version: 0 })).rejects.toMatchObject({
+        status: 409,
+      });
+      await expect(owner.repositoryFiles({ ...files, source: 2 })).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(owner.repositoryFiles({ ...files, ...source })).rejects.toMatchObject({
+        status: 400,
+      });
       // The citation belongs to the discovery answer, independent of the
       // current working repository and the library's new HEAD.
       expect(await owner.taskSource(general.id, preview.seq, 0)).toEqual(original);
@@ -321,6 +339,9 @@ it.skipIf(!hasTestDatabase)(
       expect(warn).not.toHaveBeenCalled();
       const before = models.requests.length;
       await pool.query("UPDATE repos SET active=false WHERE name='lib'");
+      await expect(
+        owner.repositoryFiles({ taskId: both.id, version: 0, source: 1 }),
+      ).rejects.toMatchObject({ status: 403 });
       await expect(owner.taskSource(general.id, preview.seq, 0)).rejects.toMatchObject({
         status: 404,
       });

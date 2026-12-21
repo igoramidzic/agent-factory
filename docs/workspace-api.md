@@ -70,6 +70,12 @@ When the catalog or unscoped chat advertises `autoSelectAvailable`, send `turn: 
 
 Manually attaching the first repository requires an idle conversation and pins its commit. Additional sources retain their selected commits until removed. Only the first repository can receive changes, including fixes initiated in Reviews. A scope change clears the current plan approval target (`detail.chat.planId`). Older clients and servers without the capability use the single-repository flow.
 
+#### File suggestions
+
+`client.repositoryFiles(query)` calls `GET /v1/repository-files` and returns `{ paths: string[], truncated: boolean }`. Pass `{ tla, repo }` for an accessible catalog repository's default branch. For an existing workspace, pass `{ taskId, version, source }` with the current scope version and zero-based position in `chat.repositories`. Position zero uses the working tree including the current saved draft. Other positions use their pinned revisions. A stale scope returns 409.
+
+Wait for a search character after `@` before requesting files, then filter the paths locally. The provider can limit the tree, so a missing suggestion does not establish that the file is absent. The composer stores each file as `@` followed by its JSON-quoted path in the prompt text. Listing paths reads no file contents from the provider.
+
 #### Confirming a suggested repository
 
 The latest `task.completed` event can include `workIn` or citations with `discovery`. Once a working repository is attached, citations with `discovery` identify additional read-only sources. They leave the selection and `scopeVersion` unchanged. Offer writable targets from the current turn only when the chat has no working repository. After confirmation, resolve its catalog `ref`. For an unsaved project, use `addGitHubRepo(slug)` or `setGitLabRepo(slug, true)` and refresh the catalog. Pass `expected: { provider, slug, sha, turn }` with the first attachment, using the suggested identity, inspected commit and completion turn. A changed target, commit or turn returns 409. Reload and review before retrying.

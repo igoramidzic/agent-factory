@@ -1,51 +1,119 @@
-import { ArrowDownIcon, ArrowUpIcon, CornerDownLeftIcon } from "lucide-react";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CornerDownLeftIcon,
+  FileIcon,
+  FolderGit2Icon,
+} from "lucide-react";
 import {
   useId,
   useLayoutEffect,
   useRef,
   useState,
-  type ChangeEvent,
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { focusAt, promptLimit, type ComposerField } from "@/components/composer-input";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { useComposerHistory } from "@/hooks/use-composer-history";
 import { matchSlashCommands, type SlashCommand } from "@/lib/commands";
+import {
+  mentionAt,
+  useFileSuggestions,
+  type FileScope,
+  type FileSuggestion,
+} from "@/hooks/use-file-suggestions";
 
-/** Keep focus in the textarea. Only a single leading command can take over Enter. */
-export function useSlashCommands(
-  input: RefObject<HTMLTextAreaElement | null>,
+type Suggestion = SlashCommand | FileSuggestion;
+
+/** Slash commands run from the start of the prompt. Mentions insert at the caret. */
+export function useComposerSuggestions(
+  input: RefObject<ComposerField | null>,
   commands: SlashCommand[] | undefined,
+  files: FileScope | undefined,
   value: string,
   onChange: (value: string) => void,
+  historyScope: string,
 ) {
   const id = useId();
+  const history = useComposerHistory(value, historyScope);
   const selected = useRef<HTMLDivElement>(null);
   // null closes the list. An edit starts over at the first available command.
   const [highlight, setHighlight] = useState<string | null>(null);
-  const matches = commands && highlight !== null ? matchSlashCommands(commands, value) : [];
-  const available = matches.filter((command) => !command.disabled);
+  const [caret, setCaret] = useState<number | null>(null);
+  const restore = useRef<number | null>(null);
+  const mention =
+    files && caret !== null && highlight !== null ? mentionAt(value, caret) : undefined;
+  const fileResults = useFileSuggestions(files, mention?.query);
+  const groups: { label: string; matches: Suggestion[]; status?: string | undefined }[] = [];
+  if (fileResults)
+    groups.push({
+      label: fileResults.repositories ? "Repositories" : "Files",
+      matches: fileResults.matches,
+      status: fileResults.status,
+    });
+  const suggestions = groups.length > 0;
+  const matches = suggestions
+    ? groups.flatMap((group) => group.matches)
+    : commands && highlight !== null
+      ? matchSlashCommands(commands, value)
+      : [];
+  const available = matches.filter((item) => !("disabled" in item && item.disabled));
   const active = available.find((command) => command.name === highlight) ?? available[0];
-  const open = matches.length > 0;
+  const open = suggestions || matches.length > 0;
+  const activeKey = active?.name;
+  useLayoutEffect(() => {
+    if (restore.current === null) return;
+    const position = restore.current;
+    restore.current = null;
+    if (input.current) focusAt(input.current, position);
+  });
   useLayoutEffect(() => {
     if (open) input.current?.scrollIntoView({ block: "nearest" });
   }, [input, open]);
   useLayoutEffect(() => {
     selected.current?.scrollIntoView({ block: "nearest" });
-  }, [active?.name]);
+  }, [activeKey]);
 
   function run(command = active) {
-    if (!command || command.disabled) return;
+    if (!command) return;
     input.current?.focus({ preventScroll: true });
-    setHighlight(null);
-    onChange("");
-    command.run();
+    if ("run" in command) {
+      if (command.disabled) return;
+      setHighlight(null);
+      onChange("");
+      command.run();
+      return;
+    }
+    if (!mention) return;
+    const path = command.repository ? command.name : JSON.stringify(command.name);
+    const after = value.slice(mention.end);
+    const space = command.repository || /^\s/.test(after) ? "" : " ";
+    const before = value.slice(0, mention.start) + "@" + path + space;
+    const next = before + after;
+    if (next.length > promptLimit) return;
+    restore.current = before.length + (!command.repository && after.startsWith(" ") ? 1 : 0);
+    history.record(next, caret, restore.current);
+    setCaret(restore.current);
+    setHighlight(command.repository ? "" : null);
+    onChange(next);
   }
 
-  function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function handleKey(event: KeyboardEvent<ComposerField>) {
+    if (files) {
+      const previous = history.navigate(event);
+      if (previous) {
+        restore.current = previous.caret;
+        setCaret(previous.caret);
+        setHighlight(null);
+        onChange(previous.text);
+      }
+      if (event.defaultPrevented) return true;
+    }
     if (!open || event.shiftKey) return false;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" || (suggestions && active && event.key === "Tab")) {
       if (!event.repeat) run();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (active) {
@@ -60,18 +128,74 @@ export function useSlashCommands(
     return true;
   }
 
+  function trackCaret(next: number | null) {
+    if (next !== caret) {
+      setCaret(next);
+      setHighlight("");
+    }
+  }
+
+  function renderOption(command: Suggestion) {
+    return (
+      <div
+        key={command.name}
+        id={id + matches.indexOf(command)}
+        ref={command === active ? selected : undefined}
+        role="option"
+        aria-selected={command === active}
+        aria-disabled={"disabled" in command && command.disabled}
+        aria-label={
+          "title" in command ? [command.title, command.label].filter(Boolean).join(" ") : undefined
+        }
+        title={"title" in command ? command.name : undefined}
+        className="flex min-h-8 shrink-0 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-xs font-normal select-none aria-disabled:cursor-default aria-disabled:opacity-60 aria-selected:bg-accent aria-selected:text-accent-foreground"
+        onPointerMove={() => {
+          if (!("disabled" in command && command.disabled)) setHighlight(command.name);
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => run(command)}
+      >
+        {"title" in command ? (
+          <>
+            {command.repository ? (
+              <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
+            ) : (
+              <FileIcon className="size-4 shrink-0 text-muted-foreground" />
+            )}
+            <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2">
+              <span className="truncate sm:max-w-[60%] sm:shrink-0">{command.title}</span>
+              <span className="truncate text-muted-foreground">{command.label}</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <command.icon className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              {command.name.slice(1)}{" "}
+              <span className="ml-1 text-[0.8125rem] text-muted-foreground">{command.label}</span>
+            </span>
+          </>
+        )}
+        {command === active && <CornerDownLeftIcon className="ml-auto size-3.5 shrink-0" />}
+      </div>
+    );
+  }
+
   return {
     open,
     run,
     handleKey,
     inputProps: {
-      "aria-autocomplete": commands ? ("list" as const) : undefined,
+      "aria-autocomplete": commands || files ? ("list" as const) : undefined,
       "aria-controls": open ? id : undefined,
-      "aria-activedescendant": active ? id + active.name : undefined,
+      "aria-activedescendant": active ? id + matches.indexOf(active) : undefined,
+      onCaret: trackCaret,
       onFocus: () => setHighlight(""),
-      onChange: (event: ChangeEvent<HTMLTextAreaElement>) => {
+      onEdit: (text: string, position: number | null) => {
+        if (files) history.record(text, caret, position);
+        trackCaret(position);
         setHighlight("");
-        onChange(event.target.value);
+        onChange(text);
       },
     },
     menu: open && (
@@ -80,7 +204,7 @@ export function useSlashCommands(
         <PopoverContent
           id={id}
           role="listbox"
-          aria-label="Slash commands"
+          aria-label={suggestions ? "File suggestions" : "Slash commands"}
           side="top"
           avoidCollisions={false}
           align="start"
@@ -100,29 +224,24 @@ export function useSlashCommands(
               event.preventDefault();
           }}
         >
-          {matches.map((command) => (
-            <div
-              key={command.name}
-              id={id + command.name}
-              ref={command === active ? selected : undefined}
-              role="option"
-              aria-selected={command === active}
-              aria-disabled={command.disabled}
-              className="flex min-h-8 shrink-0 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-xs font-normal select-none aria-disabled:cursor-default aria-disabled:opacity-60 aria-selected:bg-accent aria-selected:text-accent-foreground"
-              onPointerMove={() => {
-                if (!command.disabled) setHighlight(command.name);
-              }}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => run(command)}
-            >
-              <command.icon className="size-4 shrink-0 text-muted-foreground" />
-              <span>
-                {command.name.slice(1)}{" "}
-                <span className="ml-1 text-[0.8125rem] text-muted-foreground">{command.label}</span>
-              </span>
-              {command === active && <CornerDownLeftIcon className="ml-auto size-3.5 shrink-0" />}
-            </div>
-          ))}
+          {suggestions
+            ? groups.map((group) => (
+                <div key={group.label} role="group" aria-label={group.label} className="shrink-0">
+                  <div
+                    aria-hidden="true"
+                    className="px-2.5 pt-2 pb-1 font-medium text-muted-foreground"
+                  >
+                    {group.label}
+                  </div>
+                  {group.status && (
+                    <div role="status" className="px-2.5 py-2 text-muted-foreground">
+                      {group.status}
+                    </div>
+                  )}
+                  {group.matches.map(renderOption)}
+                </div>
+              ))
+            : matches.map(renderOption)}
         </PopoverContent>
       </Popover>
     ),
@@ -139,7 +258,8 @@ export function useSlashCommands(
           <Kbd className="ml-2">Esc</Kbd> Dismiss
         </span>
         <Button type="submit" className="ml-auto" disabled={!active}>
-          Run <CornerDownLeftIcon />
+          {suggestions ? (active && "repository" in active ? "Browse" : "Insert") : "Run"}{" "}
+          <CornerDownLeftIcon />
         </Button>
       </>
     ),

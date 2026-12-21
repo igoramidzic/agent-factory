@@ -34,6 +34,14 @@ When a reply finishes, the empty message box may suggest a short follow-up. Pres
 
 Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
 
+## Reference a file
+
+Type `@` at the start of a word to see suggestions grouped by type. File search starts when you type part of a name or path after `@`. Use ↑ and ↓ to choose a match and Enter or Tab to insert it, or click the file. Press Escape to leave what you typed unchanged.
+
+The selected file appears as a chip. Hover over its name to see the full path, or keep typing to add more text and files. Press Backspace once just after a chip to remove it. Undo with Cmd+Z or Ctrl+Z.
+
+Search uses the chat’s selected repositories or the current environment. Without a selection it uses the accessible catalog. For catalogs with more than eight repositories, choose a repository first. Selecting a file leaves the working repository unchanged. The agent receives the path, such as `@"src/checkout.ts"` for the working repository or `@"DEV/payments/src/fees.ts"` for another source, and can inspect it with its usual access.
+
 ## Slash commands
 
 Type `/` at the start of a message to see the commands for that chat. Keep typing to filter them, then use ↑ and ↓ to highlight a command and Enter to run it. You can also click a command. Press Escape to keep the text in the message box.

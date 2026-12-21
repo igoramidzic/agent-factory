@@ -66,7 +66,9 @@ export function SidePanel({
   // Escape steps back, unless a menu or dialog took it, or someone is writing a message.
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
     const typing =
-      event.target instanceof HTMLTextAreaElement && !panel.current?.contains(event.target);
+      event.target instanceof HTMLElement &&
+      !!event.target.closest("textarea,[role=textbox]") &&
+      !panel.current?.contains(event.target);
     if (event.key !== "Escape" || event.defaultPrevented || typing) return;
     event.preventDefault();
     if (full) onFull(false);

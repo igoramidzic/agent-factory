@@ -563,6 +563,11 @@ function TaskDetail({ id }: { id: string }) {
     reviewsAvailable && published?.base.provider === "gitlab" && published.link?.url;
   const timing = stageTiming(data, feed.events, now);
   const { mine } = data;
+  const files = {
+    repositories:
+      chat?.repositories ?? (data.tla && data.repo ? [{ tla: data.tla, repo: data.repo }] : []),
+    task: { taskId: id, version: chat?.scopeVersion ?? 0, revision: draftEvent?.seq ?? data.turns },
+  };
   const requester = data.requester?.displayName ?? "someone else";
 
   const cancelling = cancel.isPending || (live && data.cancelling === true);
@@ -986,6 +991,7 @@ function TaskDetail({ id }: { id: string }) {
         {editing && mine && (
           <QueueEditor
             message={editing}
+            files={files}
             messages={feed.activity.queuedMessages}
             busy={queuedAction.isPending}
             onCancel={() => setEditing(undefined)}
@@ -1069,6 +1075,7 @@ function TaskDetail({ id }: { id: string }) {
                 value={message}
                 onChange={setMessage}
                 commands={commands}
+                files={files}
                 setup={
                   feed.activity.queuedMessages.length > 0 && (
                     <MessageQueue

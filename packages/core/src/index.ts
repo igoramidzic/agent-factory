@@ -40,4 +40,4 @@ export * from "./pipeline/execution";
 export * from "./pipeline/drafts";
 export * from "./ports/publication";
 export * from "./pipeline/publication";
-export { readCitedFile, safePath, sensitive } from "./agent/repository";
+export { listRepositoryFiles, readCitedFile, safePath, sensitive } from "./agent/repository";

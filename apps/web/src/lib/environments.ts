@@ -55,6 +55,10 @@ export function choiceName(choice: SelectedRepo) {
  * A repository as people read it: a connected host's "owner/repo" without the
  * workspace key in front, or the catalog's "team/repo" otherwise.
  */
+export function repoRefLabel({ tla, repo }: NonNullable<SelectedRepo["ref"]>) {
+  return repo.includes("/") ? repo : tla + "/" + repo;
+}
+
 export function repoLabel(choice: SelectedRepo) {
-  return choice.ref?.repo.includes("/") ? choice.ref.repo : choiceName(choice);
+  return choice.ref ? repoRefLabel(choice.ref) : choice.slug;
 }

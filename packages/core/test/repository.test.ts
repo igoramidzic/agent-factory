@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
 import { promptOf, ScriptedModel } from "../src/testing";
 import { runConversation, type ConversationOptions } from "../src/agent/loop";
-import { citedAnswer, repositoryTools } from "../src/agent/repository";
+import { citedAnswer, listRepositoryFiles, repositoryTools } from "../src/agent/repository";
 import { MAX_FILE_BYTES, readErrors, type RepositorySnapshot } from "../src/ports/repository";
 import { conversationEventSchema, type RepositoryToolActivity } from "../src/api-contract";
 
@@ -51,6 +51,28 @@ async function open(input: ConversationOptions) {
     },
   };
 }
+
+it("suggests only readable paths from the current draft without downloading blobs", async () => {
+  const { input, tree, authorize, blob } = fixture({
+    "src/original.ts": "old",
+    "src/a.ts": "",
+    ".env": "",
+    ".ssh/config": "",
+    link: "",
+    module: "",
+  });
+  const draft = content(revision, crypto.randomUUID(), [
+    { path: "src/original.ts", before: "old", after: null, mode: "100644" },
+    { path: "src/new file.ts", before: null, after: "new", mode: "100644" },
+  ]);
+  expect(await listRepositoryFiles(input.repository!, input.signal, draft)).toEqual({
+    paths: ["src/new file.ts", "src/a.ts"],
+    truncated: false,
+  });
+  expect(tree).toHaveBeenCalledWith("", true);
+  expect(authorize).toHaveBeenCalledOnce();
+  expect(blob).not.toHaveBeenCalled();
+});
 
 it("holds back partial source metadata across chunks", () => {
   expect(splitSources("Answer ", false).text).toBe("Answer");

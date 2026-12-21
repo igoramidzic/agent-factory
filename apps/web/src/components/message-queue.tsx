@@ -1,3 +1,4 @@
+import type { FileScope } from "@/hooks/use-file-suggestions";
 import type { QueuedMessageAction } from "@af/core/api-contract";
 import { useState } from "react";
 import { Composer, ComposerForm } from "@/components/composer-dock";
@@ -57,6 +58,7 @@ export type QueueEntry = { seq: number; text: string };
 /** Edit in the same dock, keeping the normal draft separate until save or cancel. */
 export function QueueEditor({
   message,
+  files,
   messages,
   busy,
   onCancel,
@@ -64,6 +66,7 @@ export function QueueEditor({
   demo = false,
 }: {
   message: QueueEntry;
+  files?: FileScope;
   messages: QueueEntry[];
   busy?: boolean;
   onCancel: () => void;
@@ -84,6 +87,7 @@ export function QueueEditor({
       label="Message the agents"
       placeholder="Edit queued message…"
       value={value}
+      files={files}
       focusKey={message.seq}
       onChange={setValue}
       readOnly={!!busy}

@@ -64,6 +64,9 @@ import {
   API_PREFIX,
   ROUTES,
   catalogResponseSchema,
+  repositoryFilesSchema,
+  type RepositoryFiles,
+  type RepositoryFilesQuery,
   workspaceEnvironmentSchema,
   type WorkspaceEnvironment,
   type SaveEnvironmentRequest,
@@ -176,6 +179,7 @@ export interface AgentFactoryClient {
   fixReview(body: ReviewFix): Promise<{ taskId: string }>;
   askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
+  repositoryFiles(query: RepositoryFilesQuery): Promise<RepositoryFiles>;
   environments(): Promise<WorkspaceEnvironment[]>;
   saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
   deleteEnvironment(id: string, version: number): Promise<void>;
@@ -418,6 +422,8 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     askReview: (body) => request("POST", ROUTES.reviewAsk, reviewReceiptSchema, { body }),
     me: () => request("GET", ROUTES.me, meResponseSchema),
     catalog: (query) => request("GET", ROUTES.catalog, catalogResponseSchema, { query }),
+    repositoryFiles: (query) =>
+      request("GET", ROUTES.repositoryFiles, repositoryFilesSchema, { query }),
     environments: () => request("GET", ROUTES.environments, z.array(workspaceEnvironmentSchema)),
     saveEnvironment: (body) =>
       request("POST", ROUTES.environments, workspaceEnvironmentSchema, { body }),

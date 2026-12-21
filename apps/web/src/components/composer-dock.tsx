@@ -7,11 +7,11 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
-  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
-import { useSlashCommands } from "@/components/slash-commands";
-import { Textarea } from "@/components/ui/textarea";
+import { useComposerSuggestions } from "@/components/slash-commands";
+import type { FileScope } from "@/hooks/use-file-suggestions";
+import { ComposerInput, focusAt, type ComposerField } from "@/components/composer-input";
 import type { SlashCommand } from "@/lib/commands";
 import { cn, reducedMotion } from "@/lib/utils";
 
@@ -28,12 +28,12 @@ export interface ComposerConfig {
   /** Called on Enter or the form's submit button. Check whether sending is allowed first. */
   onSend: () => void;
   commands?: SlashCommand[] | undefined;
+  files?: FileScope | undefined;
   onQueue?: (() => void) | undefined;
   onCancelEdit?: () => void;
   disabled?: boolean;
   readOnly?: boolean;
   describedBy?: string | undefined;
-  inputRef?: Ref<HTMLTextAreaElement>;
   /** Changes when the page wants the text box focused, such as on arrival. */
   focusKey?: string | number | undefined;
   /** Which environment the new chat will use. */
@@ -99,25 +99,30 @@ export function ComposerForm({
   onChange,
   onSend,
   commands,
+  files,
   onQueue,
   onCancelEdit,
   disabled = false,
   readOnly = false,
   describedBy,
-  inputRef,
   focusKey,
   setup,
   footer,
 }: ComposerConfig) {
-  const own = useRef<HTMLTextAreaElement | null>(null);
-  const slash = useSlashCommands(own, disabled || readOnly ? undefined : commands, value, onChange);
+  const own = useRef<ComposerField | null>(null);
+  const suggestions = useComposerSuggestions(
+    own,
+    disabled || readOnly ? undefined : commands,
+    disabled || readOnly ? undefined : files,
+    value,
+    onChange,
+    JSON.stringify([files && "task" in files ? files.task?.taskId : name, focusKey]),
+  );
   const hint = !value && !disabled && !readOnly ? suggestion : undefined;
   useEffect(() => {
     const input = own.current;
     if (focusKey === undefined || !input) return;
-    input.focus({ preventScroll: true });
-    const end = input.value.length;
-    input.setSelectionRange(end, end);
+    focusAt(input);
   }, [focusKey]);
   return (
     <form
@@ -125,26 +130,21 @@ export function ComposerForm({
       className="grid min-w-0 grid-cols-1"
       onSubmit={(event) => {
         event.preventDefault();
-        if (slash.open) slash.run();
+        if (suggestions.open) suggestions.run();
         else onSend();
       }}
     >
       <Setup>{setup}</Setup>
       <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
-        <Textarea
-          ref={(element) => {
-            own.current = element;
-            if (typeof inputRef === "function") inputRef(element);
-            else if (inputRef) inputRef.current = element;
-          }}
+        <ComposerInput
+          input={own}
+          files={!!files}
           aria-label={label}
           aria-describedby={describedBy}
           aria-description={
             hint ? `Press Tab to insert “${hint.text}” or Escape to dismiss it.` : undefined
           }
           aria-keyshortcuts={hint ? "Tab Escape" : onQueue ? "Meta+Enter Control+Enter" : undefined}
-          rows={2}
-          maxLength={20000}
           placeholder={hint?.text ?? placeholder}
           value={value}
           disabled={disabled}
@@ -153,10 +153,10 @@ export function ComposerForm({
             "max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10",
             hint && "placeholder:text-muted-foreground",
           )}
-          {...slash.inputProps}
+          {...suggestions.inputProps}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (slash.handleKey(event)) return;
+            if (suggestions.handleKey(event)) return;
             if (
               hint &&
               !event.shiftKey &&
@@ -181,12 +181,12 @@ export function ComposerForm({
             event.preventDefault();
             if (event.repeat || !value.trim() || readOnly) return;
             if ((event.metaKey || event.ctrlKey) && onQueue) onQueue();
-            else event.currentTarget.form?.requestSubmit();
+            else event.currentTarget.closest("form")?.requestSubmit();
           }}
         />
-        {slash.menu}
+        {suggestions.menu}
         <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
-          {slash.open ? slash.footer : footer}
+          {suggestions.open ? suggestions.footer : footer}
         </div>
       </div>
     </form>
@@ -236,7 +236,14 @@ function createDock(): Dock {
 
 function DockedForm({ dock }: { dock: Dock }) {
   const config = useSyncExternalStore(dock.subscribe, dock.current);
-  return config && createPortal(<ComposerForm {...config} />, dock.node);
+  if (!config) return null;
+  // Publish the edit in the same render as the caret change. Waiting for the
+  // page's layout effect would briefly put the old draft back under the cursor.
+  const change = (value: string) => {
+    dock.publish({ ...config, value });
+    config.onChange(value);
+  };
+  return createPortal(<ComposerForm {...config} onChange={change} />, dock.node);
 }
 
 /**

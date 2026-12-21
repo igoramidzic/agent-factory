@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
+import { ComposerDock } from "../src/components/composer-dock";
 import { TaskComposer } from "../src/components/task-composer";
 import { draftKey, readDraft } from "../src/lib/drafts";
 import { renderPage } from "./render";
@@ -30,6 +31,10 @@ function setup(
   };
   const client = {
     environments: async () => [environment],
+    repositoryFiles: vi.fn(async () => ({
+      paths: ["src/account.ts", "lib/account.ts", "src/validation.ts", "docs/Design notes.md"],
+      truncated: false,
+    })),
     createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
     catalog: vi.fn(async () => ({
       ...catalog,
@@ -45,10 +50,12 @@ function setup(
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
   };
   renderPage(
-    <Routes>
-      <Route path="/" element={<TaskComposer />} />
-      <Route path="/c/:id" element={<Destination />} />
-    </Routes>,
+    <ComposerDock>
+      <Routes>
+        <Route path="/" element={<TaskComposer />} />
+        <Route path="/c/:id" element={<Destination />} />
+      </Routes>
+    </ComposerDock>,
     { path: "*", client },
   );
   return {
@@ -57,6 +64,286 @@ function setup(
     input: screen.getByLabelText("Message"),
   };
 }
+
+it("filters @ paths in place, inserts multiple references and sends only the finished prompt", async () => {
+  const { user, input, client } = setup();
+  await chooseEnvironment(user);
+  await user.type(input, "Compare dev@example.com with ");
+  expect(client.repositoryFiles).not.toHaveBeenCalled();
+  await user.keyboard("@");
+  const list = await screen.findByRole("listbox", { name: "File suggestions" });
+  expect(client.repositoryFiles).not.toHaveBeenCalled();
+  const files = within(list).getByRole("group", { name: "Files" });
+  within(files).getByText("Type to search files");
+  expect(within(files).queryByRole("option")).toBeNull();
+  await user.keyboard("ACCO");
+  expect(await within(files).findAllByRole("option")).toHaveLength(2);
+  await user.keyboard("{ArrowDown}");
+  expect(within(list).getByRole("option", { selected: true }).textContent).toContain("lib");
+  await user.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  expect(within(editor).getByTitle("lib/account.ts").textContent).toBe("account.ts");
+  expect(document.activeElement).toBe(editor);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.keyboard("and @src/v");
+  await user.click(await screen.findByRole("option", { name: /validation.ts/ }));
+  expect(document.activeElement).toBe(editor);
+  await user.keyboard("using @notes");
+  await screen.findByRole("option", { name: /Design notes/ });
+  await user.tab();
+  await user.keyboard("please");
+  const prompt =
+    'Compare dev@example.com with @"lib/account.ts" and @"src/validation.ts" using @"docs/Design notes.md" please';
+  expect(editor.textContent).toBe(
+    "Compare dev@example.com with account.ts and validation.ts using Design notes.md please",
+  );
+  expect(within(editor).getByTitle("docs/Design notes.md").getAttribute("contenteditable")).toBe(
+    "false",
+  );
+  expect(readDraft(draft).text).toBe(prompt);
+  expect(client.repositoryFiles).toHaveBeenCalledWith({ tla: "FIN", repo: "ledger" });
+  expect(client.createConversation).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+});
+
+it("removes one selected file and its space per Backspace and keeps typing at that position", async () => {
+  const { user, input, client } = setup();
+  await chooseEnvironment(user);
+  await user.type(input, "Read @vali");
+  await screen.findByRole("option", { name: /validation.ts/ });
+  await user.keyboard("{Enter}@notes{Enter}");
+  expect(screen.getByTitle("docs/Design notes.md").textContent).toBe("Design notes.md");
+  await user.keyboard("{Backspace}");
+  expect(readDraft(draft).text).toBe('Read @"src/validation.ts" ');
+  expect(screen.queryByTitle("docs/Design notes.md")).toBeNull();
+  await user.keyboard("{Backspace}instead");
+  expect(readDraft(draft).text).toBe("Read instead");
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+  expect(client.createConversation).not.toHaveBeenCalled();
+});
+
+it.each(["Meta", "Control"])(
+  "restores deleted files with %s+Z and supports redo and continued typing",
+  async (modifier) => {
+    const { user, input, client } = setup();
+    await chooseEnvironment(user);
+    await user.type(input, "Check @vali");
+    await screen.findByRole("option", { name: /validation.ts/ });
+    const undo = "{" + modifier + ">}z{/" + modifier + "}";
+    const redo = "{Shift>}" + undo + "{/Shift}";
+    await user.keyboard("{Enter}@notes{Enter}{Backspace}{Backspace}");
+    expect(readDraft(draft).text).toBe("Check ");
+    await user.keyboard(undo + undo);
+    expect(readDraft(draft).text).toBe('Check @"src/validation.ts" @"docs/Design notes.md" ');
+    expect(screen.getByTitle("docs/Design notes.md").textContent).toBe("Design notes.md");
+    await user.keyboard(redo);
+    expect(readDraft(draft).text).toBe('Check @"src/validation.ts" ');
+    await user.keyboard(undo + "in order");
+    expect(readDraft(draft).text).toBe(
+      'Check @"src/validation.ts" @"docs/Design notes.md" in order',
+    );
+    await user.keyboard(undo);
+    expect(readDraft(draft).text).toBe('Check @"src/validation.ts" @"docs/Design notes.md" ');
+    expect(client.createConversation).not.toHaveBeenCalled();
+  },
+);
+
+it("restores a lone file after clearing the prompt and keeps its full path on copy", async () => {
+  const { user, input } = setup();
+  await chooseEnvironment(user);
+  await user.type(input, "@notes");
+  await screen.findByRole("option", { name: /Design notes/ });
+  await user.keyboard("{Enter}{Backspace}");
+  expect(readDraft(draft).text).toBe("");
+  await user.keyboard("{Control>}z{/Control}");
+  expect(screen.getByTitle("docs/Design notes.md").textContent).toBe("Design notes.md");
+  await user.keyboard("{Control>}a{/Control}");
+  expect((await user.copy())?.getData("text/plain")).toBe('@"docs/Design notes.md" ');
+  await user.cut();
+  expect(readDraft(draft).text).toBe("");
+  await user.keyboard("{Meta>}z{/Meta}{Shift>}{Enter}{/Shift}");
+  await user.paste("check the file");
+  expect(readDraft(draft).text).toBe('@"docs/Design notes.md" \ncheck the file');
+});
+
+it("handles a mobile Backspace without a key event and deletes forward before a chip", async () => {
+  localStorage.setItem(draft, JSON.stringify({ text: 'Read @"app/Dockerfile" ' }));
+  const { user } = setup();
+  await screen.findByTitle("app/Dockerfile");
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  fireEvent(
+    editor,
+    new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true }),
+  );
+  expect(readDraft(draft).text).toBe("Read ");
+  await user.keyboard("{Control>}z{/Control}");
+  const restored = screen.getByRole("textbox", { name: "Message" });
+  window.getSelection()!.collapse(restored, 1);
+  await user.keyboard("{Delete}instead");
+  expect(readDraft(draft).text).toBe("Read instead");
+});
+
+it("restores a file chip from a draft and removes it without deleting surrounding text", async () => {
+  localStorage.setItem(draft, JSON.stringify({ text: 'Compare @"team/app/Dockerfile" now' }));
+  const { user, client } = setup();
+  await screen.findByTitle("team/app/Dockerfile");
+  expect(client.repositoryFiles).not.toHaveBeenCalled();
+  await user.keyboard("{ArrowLeft>3}{Backspace}this ");
+  expect(readDraft(draft).text).toBe("Compare this now");
+});
+
+it("keeps the suffix and restores the caret after inserting in the middle of a prompt", async () => {
+  const { user, input, client } = setup();
+  await chooseEnvironment(user);
+  await user.type(input, "Check before merging");
+  await user.keyboard("{Home}{ArrowRight>6}@vali");
+  await screen.findByRole("option", { name: /validation.ts/ });
+  expect(client.repositoryFiles).toHaveBeenCalledTimes(1);
+  await user.keyboard("{Enter}carefully ");
+  expect(readDraft(draft).text).toBe('Check @"src/validation.ts" carefully before merging');
+  const editor = screen.getByRole("textbox", { name: "Message" });
+  window.getSelection()!.collapse(editor, editor.childNodes.length);
+  await user.keyboard(" @no-such-file");
+  await screen.findByText("No matching files");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(readDraft(draft).text).toBe(
+    'Check @"src/validation.ts" carefully before merging @no-such-file',
+  );
+  expect(client.createConversation).not.toHaveBeenCalled();
+});
+
+it("qualifies a default environment mention without changing the working repository", async () => {
+  const { user, input, client } = setup();
+  await screen.findByRole("button", { name: "Default environment" });
+  await user.type(input, "@validation");
+  await user.click(await screen.findByRole("button", { name: "Insert" }));
+  expect(readDraft(draft).text).toBe('@"FIN/ledger/src/validation.ts" ');
+  expect(readDraft(draft).repo).toBeNull();
+  await user.keyboard("looks odd{Enter}");
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      prompt: '@"FIN/ledger/src/validation.ts" looks odd',
+      turn: { intent: "ask", autoSelect: true },
+    }),
+  );
+});
+
+it("shows the owner and repo without the provider and joins paths with one slash", async () => {
+  const user = userEvent.setup();
+  const repositoryFiles = vi.fn(async () => ({
+    paths: ["README.md", "docs/README.md"],
+    truncated: false,
+  }));
+  const repo = { ...ledger, name: "team/ledger", scmProvider: "github" as const };
+  renderPage(<TaskComposer />, {
+    client: {
+      catalog: async () => ({
+        tlas: [{ ...catalog.tlas[0]!, key: "github", repos: [repo] }],
+        workspaceEnvironments: true,
+      }),
+      repositoryFiles,
+    },
+  });
+  await screen.findByRole("button", { name: "Default environment" });
+  const input = screen.getByRole("textbox", { name: "Message" });
+  await user.type(input, "@");
+  await screen.findByText("Type to search files");
+  expect(repositoryFiles).not.toHaveBeenCalled();
+  await user.keyboard("r");
+  await screen.findByRole("option", { name: "README.md team/ledger" });
+  await user.keyboard("{Backspace}");
+  await screen.findByText("Type to search files");
+  expect(screen.queryByRole("option")).toBeNull();
+  await user.keyboard("docs");
+  await user.click(await screen.findByRole("option", { name: "README.md team/ledger/docs" }));
+  expect(repositoryFiles).toHaveBeenCalledExactlyOnceWith({ tla: "github", repo: "team/ledger" });
+  await user.keyboard("please");
+  expect(screen.getByTitle("team/ledger/docs/README.md").textContent).toBe("README.md");
+  expect(readDraft(draft).text).toBe('@"team/ledger/docs/README.md" please');
+});
+
+it("offers files from each repository in a small catalog and prioritizes exact names", async () => {
+  const user = userEvent.setup();
+  const repos = Array.from({ length: 6 }, (_, i) => ({
+    ...ledger,
+    name: "app-" + i,
+    slug: "team/app-" + i,
+  }));
+  const paths = Array.from({ length: 55 }, (_, i) => "src/test.tsx." + i);
+  renderPage(<TaskComposer />, {
+    client: {
+      catalog: async () => ({
+        tlas: [{ ...catalog.tlas[0]!, repos }],
+        workspaceEnvironments: true,
+      }),
+      repositoryFiles: async () => ({ paths: [...paths, "test.ts"], truncated: false }),
+    },
+  });
+  await screen.findByRole("button", { name: "Default environment" });
+  const input = screen.getByRole("textbox", { name: "Message" });
+  await user.type(input, "@t");
+  await screen.findByRole("option", { name: "test.tsx.0 FIN/app-5/src" });
+  expect(screen.getAllByRole("option")).toHaveLength(50);
+  await user.keyboard("est.ts{ArrowDown}{Enter}");
+  expect(readDraft(draft).text).toBe('@"FIN/app-1/test.ts" ');
+});
+
+it("narrows a large catalog to one repository before searching nested file names", async () => {
+  const user = userEvent.setup();
+  const repositoryFiles = vi.fn(async () => ({
+    paths: ["src/account.ts", "other.ts"],
+    truncated: true,
+  }));
+  const repos = Array.from({ length: 12 }, (_, i) => ({
+    ...ledger,
+    name: "app-" + i,
+    slug: "team/app-" + i,
+  }));
+  renderPage(<TaskComposer />, {
+    client: {
+      catalog: async () => ({
+        tlas: [{ ...catalog.tlas[0]!, repos }],
+        workspaceEnvironments: true,
+      }),
+      repositoryFiles,
+    },
+  });
+  await screen.findByRole("button", { name: "Default environment" });
+  const input = screen.getByRole("textbox", { name: "Message" });
+  await user.type(input, "See @app-4");
+  const group = await screen.findByRole("group", { name: "Repositories" });
+  within(group).getByRole("option", { name: /app-4/ });
+  expect(repositoryFiles).not.toHaveBeenCalled();
+  await user.keyboard("{Enter}acc");
+  await screen.findByText("Only part of the file list is available.");
+  expect(repositoryFiles).toHaveBeenCalledExactlyOnceWith({ tla: "FIN", repo: "app-4" });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await user.keyboard("{Enter}here");
+  expect(readDraft(draft).text).toBe('See @"FIN/app-4/src/account.ts" here');
+});
+
+it("keeps the draft and prevents accidental sends while files load or fail", async () => {
+  const { user, input, client } = setup();
+  let fail!: (error: Error) => void;
+  client.repositoryFiles.mockReturnValueOnce(
+    new Promise<never>((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await chooseEnvironment(user);
+  await user.type(input, "Explain @auth{Enter}");
+  await screen.findByText("Loading files…");
+  fail(new Error("provider detail"));
+  await screen.findByText(/Could not load files/);
+  expect(screen.queryByText(/provider detail/)).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(input).toHaveProperty("value", "Explain @auth");
+  expect(client.createConversation).not.toHaveBeenCalled();
+});
 
 it("opens the model picker from a slash command before a repository is selected", async () => {
   const { user, input, client } = setup({ available: ["only"], default: "only" });

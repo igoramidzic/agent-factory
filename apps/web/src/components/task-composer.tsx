@@ -41,7 +41,6 @@ function SendButton({ busy = false, disabled }: { busy?: boolean; disabled: bool
 }
 
 export function TaskComposer() {
-  const textarea = useRef<HTMLTextAreaElement>(null);
   const { client } = useSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -184,12 +183,16 @@ export function TaskComposer() {
         name="Start a chat"
         label="Message"
         placeholder="Do anything"
-        inputRef={textarea}
         focusKey={requested ? location.key : "new-chat"}
         environmentId={environmentSupport ? environments.selected?.id : undefined}
         value={prompt}
         disabled={create.isPending}
         commands={commands}
+        files={
+          environmentSupport && !environments.problem && repositories.every((repo) => repo.ref)
+            ? { repositories: repositories.map((repo) => repo.ref!) }
+            : undefined
+        }
         onChange={setPrompt}
         onSend={send}
         setup={

@@ -27,6 +27,10 @@ import {
   API_PREFIX,
   ROUTES,
   catalogQuerySchema,
+  repositoryFilesQuerySchema,
+  listRepositoryFiles,
+  managedWorkspaces,
+  type RepositoryFiles,
   gitlabProjectPathSchema,
   tokenUsageQuery,
   createMcpTokenSchema,
@@ -139,7 +143,7 @@ import type { WebApp } from "./web";
 export interface AppOptions {
   jiraDemo?: JiraDemoStore;
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
-  store: TaskStore & DirectoryStore & RunnerRegistry;
+  store: TaskStore & DirectoryStore & RunnerRegistry & Pick<PgStore, "workingDraft">;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
   executionEnabled?: boolean;
@@ -1103,6 +1107,64 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.get("/catalog", (request, reply) => {
         reply.header("cache-control", "private, no-store");
         return catalog(principalOf(request).userId, parse(catalogQuerySchema, request.query));
+      });
+
+      api.get(ROUTES.repositoryFiles, async (request, reply): Promise<RepositoryFiles> => {
+        reply.header("cache-control", "private, no-store");
+        const user = principalOf(request).userId;
+        const query = parse(repositoryFilesQuerySchema, request.query);
+        const repositories = options.privateRepositories;
+        const unavailable = new HttpError(403, "forbidden", "Repository files are unavailable.");
+        if (!repositories) throw unavailable;
+        const signal = AbortSignal.timeout(15000);
+        if ("taskId" in query) {
+          const task = await store.getTaskForUser(query.taskId, user);
+          if (!task || task.options.reviewOnly)
+            throw new HttpError(404, "not_found", "No such task.");
+          if ((task.options.scopeVersion ?? 0) !== query.version)
+            throw new HttpError(409, "conflict", "The selected repositories have changed.");
+          try {
+            const workspace = managedWorkspaces({
+              repositories,
+              workingDraft: (task) => store.workingDraft(task),
+              execution: false,
+              editing: false,
+            });
+            const { tools, repo } = await workspace.open(task, { receipts: [] }, signal);
+            if (!repo || !enabledRepo(repo)) throw unavailable;
+            const access =
+              query.source === 0
+                ? tools.repository
+                : tools.contextRepositories?.[query.source - 1]?.repository;
+            if (!access) throw unavailable;
+            return await listRepositoryFiles(
+              access,
+              signal,
+              query.source === 0 ? tools.drafts.current : undefined,
+            );
+          } catch {
+            throw unavailable;
+          }
+        }
+        const repo = selectedRepository(
+          (await store.listReposForUser(user)).filter(enabledRepo),
+          query,
+        );
+        try {
+          const access = repositories(
+            {
+              requesterId: user,
+              tlaId: repo.tlaId,
+              repoId: repo.id,
+              options: { workflow: "conversation" },
+              state: { ...initialState(), pinnedSlug: repo.slug, pinnedProvider: repo.scmProvider },
+            },
+            signal,
+          );
+          return await listRepositoryFiles(access, signal);
+        } catch {
+          throw unavailable;
+        }
       });
 
       if (reviews) {

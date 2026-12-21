@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { Link, MemoryRouter, Route, Routes } from "react-router";
+import { renderPage } from "./render";
+import { Link, Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { Composer, ComposerDock } from "../src/components/composer-dock";
 
@@ -29,25 +30,24 @@ function Page({ name, setup, onSend }: { name: string; setup?: string; onSend: (
 it("carries one chat box between pages and slides the setup card away", async () => {
   const user = userEvent.setup();
   const sent = vi.fn<(page?: string) => void>();
-  render(
-    <MemoryRouter>
-      <ComposerDock>
-        <Routes>
-          <Route path="/" element={<Page name="New chat" setup="Project" onSend={sent} />} />
-          <Route
-            path="/chat"
-            element={
-              <Page
-                name="Chat"
-                onSend={() => {
-                  sent("chat");
-                }}
-              />
-            }
-          />
-        </Routes>
-      </ComposerDock>
-    </MemoryRouter>,
+  renderPage(
+    <ComposerDock>
+      <Routes>
+        <Route path="/" element={<Page name="New chat" setup="Project" onSend={sent} />} />
+        <Route
+          path="/chat"
+          element={
+            <Page
+              name="Chat"
+              onSend={() => {
+                sent("chat");
+              }}
+            />
+          }
+        />
+      </Routes>
+    </ComposerDock>,
+    { path: "*" },
   );
   const box = screen.getByRole("textbox", { name: "New chat box" });
   // The box sits where the page put it.

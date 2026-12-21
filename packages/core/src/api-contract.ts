@@ -92,6 +92,22 @@ const discoveryRepositorySchema = repositoryIdentity.extend({
 });
 export type DiscoveryRepository = z.infer<typeof discoveryRepositorySchema>;
 
+/** Either a catalog selection or a slot in a specific version of the caller's chat. */
+export const repositoryFilesQuerySchema = z.union([
+  chatRepositorySchema,
+  z.strictObject({
+    taskId: z.uuid(),
+    version: z.coerce.number().int().nonnegative(),
+    source: z.coerce.number().int().min(0).max(4),
+  }),
+]);
+export type RepositoryFilesQuery = z.infer<typeof repositoryFilesQuerySchema>;
+export const repositoryFilesSchema = z.object({
+  paths: z.array(z.string().max(480)).max(5000),
+  truncated: z.boolean(),
+});
+export type RepositoryFiles = z.infer<typeof repositoryFilesSchema>;
+
 export const setChatRepositoriesSchema = z.strictObject({
   expected: repositoryIdentity.extend({ turn: z.int().positive() }).strict().optional(),
   version: z.int().nonnegative(),
@@ -1477,6 +1493,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
  *   POST /mcp                     -> Streamable HTTP MCP (also accepts MCP-only tokens)
+ *   GET  /repository-files        -> RepositoryFiles      query: tla, repo or taskId, version, source
  *   GET  /catalog                 -> CatalogResponse      optional discover=gitlab, scope, search, cursor, limit
  *   POST /tasks                   -> TaskDetailDto (201, 200 on replay)  body: CreateTaskRequest
  *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, cursor, before, includeActive
@@ -1542,6 +1559,7 @@ export const ROUTES = {
   mcpTokens: "/me/mcp-tokens",
   mcpToken: (id: string) => `/me/mcp-tokens/${encodeURIComponent(id)}`,
   catalog: "/catalog",
+  repositoryFiles: "/repository-files",
   reviews: "/reviews",
   reviewLink: "/reviews/open",
   reviewDetail: "/reviews/detail",

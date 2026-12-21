@@ -194,6 +194,9 @@ it.skipIf(!hasTestDatabase)(
       stop = await start();
       await wait();
       const one = (await view()).draft!.current!;
+      const files = { taskId: id, version: 0, source: 0 };
+      expect(await owner.repositoryFiles(files)).toEqual({ paths: ["auth.ts"], truncated: false });
+      await expect(other.repositoryFiles(files)).rejects.toMatchObject({ status: 404 });
       expect(one.id).toBe(first.work.proposal!.id);
       const firstEvents = await events();
       const cursor = firstEvents.find(

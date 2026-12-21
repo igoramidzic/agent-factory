@@ -63,6 +63,42 @@ function decode(bytes: Uint8Array) {
   return text;
 }
 
+function snapshotIndex(
+  snapshot: RepositorySnapshot,
+  access: RepositoryAccess,
+  signal: AbortSignal,
+  draft?: DraftContent,
+) {
+  return repositoryIndex(
+    draft ? overlay(snapshot, draft) : snapshot,
+    access,
+    signal,
+    () => {},
+    safePath,
+    decode,
+  );
+}
+
+/** Composer suggestions share the agent's bounded, filtered tree. Never fetch file contents. */
+export async function listRepositoryFiles(
+  access: RepositoryAccess,
+  signal: AbortSignal,
+  draft?: DraftContent,
+) {
+  const snapshot = await access.open();
+  const index = snapshotIndex(snapshot, access, signal, draft);
+  const { entries, truncated } = await index.tree("", true);
+  await access.authorize();
+  return {
+    paths: entries
+      .filter(
+        (entry) => regular(entry) && (entry.size === undefined || entry.size <= MAX_FILE_BYTES),
+      )
+      .map((entry) => entry.path),
+    truncated,
+  };
+}
+
 /** Apply the same path, regular file, size and content checks as read_file. */
 export async function readCitedFile(
   access: RepositoryAccess,
@@ -73,14 +109,7 @@ export async function readCitedFile(
   const snapshot = await access.open();
   if (snapshot.revision.sha !== citation.sha || draft?.id !== citation.draftRevision)
     throw new RepositoryError("unavailable");
-  const index = repositoryIndex(
-    draft ? overlay(snapshot, draft) : snapshot,
-    access,
-    signal,
-    () => {},
-    safePath,
-    decode,
-  );
+  const index = snapshotIndex(snapshot, access, signal, draft);
   const entry = await index.find(validPath(citation.path));
   if (!entry) throw new RepositoryError("missing");
   const lines = await index.lines(entry);
