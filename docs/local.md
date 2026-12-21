@@ -29,6 +29,8 @@ The local worker also starts [private PostgreSQL and Redis instances](runners.md
 
 For a dependency-free fixture set `setup: []`. Private checks have no host database or network. Read reports before a command exits and check passed and skipped counts. **Tests did not run** means preparation failed. Expand the command for recovery guidance and see **Changes → Check history** for timings. After replacing the image, ask to rerun the check on the saved draft.
 
+If a check reports **Out of memory**, try the test project's own filter and fewer workers. For Vitest, check both `vitest.config.*` and `vite.config.*` for a matching project and run `pnpm exec vitest run --project <name> --maxWorkers=1 <file>`. On macOS or Windows, `podman machine list` shows the memory shared by the database, checks and other containers. To increase it, wait for active work to finish, stop the machine, set the desired memory in MiB (for example `podman machine set --memory 8192`), then start the machine and the required containers again.
+
 #### Build an offline pnpm image
 
 Use the [tested recipe](../deploy/sandbox/pnpm-offline.Containerfile) with Node 24 on Debian, the runner CPU architecture and pnpm 12.4.1. It uses a separate, networked build, with only approved registry dependencies and no credentials. Start from a reviewed lockfile with integrity pins and a matching `packageManager`. Reject external URLs, git, local dependencies, hooks or arbitrary build configuration. For a workspace add each reviewed manifest and declarative workspace settings explicitly. Never send a working directory or private npm settings as build context.

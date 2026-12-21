@@ -1,7 +1,13 @@
 import type { Draft, DraftAction } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { CheckTiming, SetupIssue, setupStatus } from "./command-progress";
+import {
+  CheckTiming,
+  SetupIssue,
+  setupStatus,
+  UncertainIssue,
+  uncertainStatus,
+} from "./command-progress";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/format";
@@ -109,7 +115,9 @@ export function DraftControls({
                 {c.baseline ? "Base comparison" : c.current ? "Current" : "Stale"} ·{" "}
                 {c.result.failure === "setup"
                   ? setupStatus(c.result.setupFailure)
-                  : (c.result.failure ?? "Exit " + c.result.exitCode)}{" "}
+                  : c.result.failure === "uncertain"
+                    ? uncertainStatus(c.result)
+                    : (c.result.failure ?? "Exit " + c.result.exitCode)}{" "}
                 · {c.operation.command}
               </summary>
               <p>
@@ -117,6 +125,7 @@ export function DraftControls({
               </p>
               <CheckTiming result={c.result} timing={c.result.timing} />
               {c.result.failure === "setup" && <SetupIssue failure={c.result.setupFailure} />}
+              {c.result.failure === "uncertain" && <UncertainIssue result={c.result} />}
               {(c.result.stdout || c.result.stderr) && (
                 <pre className="whitespace-pre-wrap">
                   {c.result.stdout + "\n" + c.result.stderr}

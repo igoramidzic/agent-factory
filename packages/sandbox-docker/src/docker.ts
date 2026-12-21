@@ -241,7 +241,23 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
             await cli(["exec", name, "bash", "-c", KILL_TREE, "af-kill", pidFile]);
           },
         });
+        // SIGKILL can surface as 137 through a shell or 9 through setsid -w.
+        // Neither exit code alone confirms that the kernel ran out of memory.
+        // Only disposable command copies run a single user operation. Read their
+        // own cgroup directly, outside the login shell and the command's streams.
+        let oomKilled = false;
+        if (isolated && !prepared && (result.exitCode === 137 || result.exitCode === 9)) {
+          const events = await cli(
+            ["exec", name, "/bin/cat", "/proc/self/cgroup", "/sys/fs/cgroup/memory.events"],
+            { timeoutMs: 3000, maxOutputBytes: 4096, signal: execOptions.signal },
+          ).catch(() => undefined);
+          if (events?.exitCode === 0) {
+            const counters = text(events.stdout);
+            oomKilled = counters.startsWith("0::/\n") && /^oom_kill [1-9]\d*$/m.test(counters);
+          }
+        }
         return {
+          ...(oomKilled && { oomKilled: true as const }),
           exitCode: result.exitCode,
           stdout: text(result.stdout),
           stderr: text(result.stderr),

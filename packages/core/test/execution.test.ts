@@ -168,6 +168,60 @@ it("never replays a warm check after service startup, including a revoked mirror
   }
 });
 
+it.each([
+  [137, true],
+  [137, undefined],
+  [9, true],
+  [9, undefined],
+] as const)(
+  "only forwards confirmed memory kills for exit %i (%s)",
+  async (exitCode, oomKilled) => {
+    const sha = "a".repeat(40);
+    const exec = vi.fn(async (command: string) => ({
+      stdout: command.startsWith("realpath") ? "/workspace" : sha,
+      stderr: "",
+      timedOut: false,
+      exitCode: command === "pnpm test" ? exitCode : 0,
+      oomKilled,
+    }));
+    const box = { workdir: "/workspace", exec, freeze: async () => {}, destroy: async () => {} };
+    const scm = { getCloneAccess: async () => ({ snapshot: async () => new Uint8Array() }) };
+    const store = new InMemoryStore();
+    const repo = store.addRepo(store.addTla("DEV", "Dev"), "app", "app", { setup: [] });
+    const result = await executeCommand(
+      {
+        image: "test",
+        setupTimeoutMs: 30000,
+        cache: new PreparedWorkspaces(0, 0),
+        authorize: async () => ({ scm: scm as unknown as ScmProvider, scope: "private" }),
+        sandboxes: {
+          id: "docker",
+          cleanup: async () => 0,
+          create: async () => box as unknown as Sandbox,
+        },
+      },
+      {
+        operation: { command: "pnpm test", cwd: ".", timeoutSeconds: 5 },
+        repo,
+        id: "command",
+        taskId: "task",
+        requesterId: "owner",
+        lease: "lease",
+        toolCallId: "check",
+        revision: { sha, provider: "git", ref: "main" },
+      },
+      async () => {},
+      new AbortController().signal,
+    );
+    if (exitCode === 9 && !oomKilled) {
+      expect(result.exitCode).toBe(9);
+      expect(result.failure).toBeUndefined();
+    } else expect(result).toMatchObject({ failure: "uncertain", exitCode: null, durationMs: null });
+    expect(result.oomKilled).toBe(oomKilled);
+    expect(exec.mock.calls.filter(([cmd]) => cmd === "pnpm test")).toHaveLength(1);
+  },
+);
+
 it("runs the catalog pnpm install frozen and offline before launching a private check", async () => {
   const sha = "a".repeat(40);
   const exec = vi.fn(async (cmd: string) => ({

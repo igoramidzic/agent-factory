@@ -701,6 +701,43 @@ it.each([
   },
 );
 
+it("explains a confirmed memory kill without offering to repeat an uncertain command", async () => {
+  const { input } = fixture();
+  const model = new ScriptedModel(() => [[{ text: "The runner ran out of memory." }]]);
+  await runConversation({
+    ...input,
+    model: model.languageModel("chat"),
+    execution: {
+      turn: 1,
+      enabled: true,
+      receipts: [
+        {
+          turn: 1,
+          toolCallId: "check",
+          revision,
+          completedAt: Date.now(),
+          operation: { command: "pnpm test", cwd: ".", timeoutSeconds: 30 },
+          result: {
+            failure: "uncertain",
+            oomKilled: true,
+            exitCode: null,
+            durationMs: null,
+            timing: {},
+            stdout: "",
+            stderr: "",
+            warm: true,
+            truncated: true,
+          },
+        },
+      ],
+    },
+  });
+  const request = model.requests[0]!;
+  expect(request.tools.map((t) => t.name)).not.toContain("run_command");
+  expect(JSON.stringify(request.messages)).toContain("fewer workers");
+  expect(request.system).toContain("vite.config");
+});
+
 it("asks for an explicit edit request when a follow-up only suggests finding a test", async () => {
   const { input } = fixture();
   const prompt = "Just anywhere. Find one place a unit test would be useful.";

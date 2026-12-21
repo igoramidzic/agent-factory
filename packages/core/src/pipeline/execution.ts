@@ -444,8 +444,10 @@ async function executeAttempt(
       });
       result.durationMs = elapsed(start);
       if (output.timedOut) result.failure = "timeout";
-      else if (output.exitCode === 125 || output.exitCode === 137) result.failure = "uncertain";
-      else {
+      else if (output.oomKilled || output.exitCode === 125 || output.exitCode === 137) {
+        result.failure = "uncertain";
+        if (output.oomKilled) result.oomKilled = true;
+      } else {
         result.exitCode = output.exitCode;
         if ([126, 127].includes(output.exitCode)) result.failure = "start";
       }

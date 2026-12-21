@@ -779,6 +779,34 @@ it("isolates package managers in both private volumes without host settings", as
   expect(runs[1]?.args).toContain("/workspace");
 });
 
+it.each([
+  [9, "0::/\noom_kill 1\n", 0, true],
+  [9, "0::/\noom_kill 0\n", 0, undefined],
+  [137, "0::/\noom 0\noom_kill 1\noom_group_kill 0\n", 0, true],
+  [137, "0::/\noom 1\noom_kill 0\n", 0, undefined],
+  [137, "0::/other\noom_kill 2\n", 0, undefined],
+  [137, "0::/\noom_kill 1\n", 1, undefined],
+] as const)(
+  "checks private memory evidence for exit %i (%s, status %i)",
+  async (exitCode, events, status, expected) => {
+    const mount = { Type: "volume", Destination: "/workspace", Name: "a".repeat(64) };
+    const h = harness(({ args }, child) => {
+      if (args[0] === "inspect")
+        return child.finish(0, 'false\n{"agent-factory.seed-v1":"1"}\n' + JSON.stringify([mount]));
+      if (args.at(-1) === "pnpm test") return child.finish(exitCode, "", "oom_kill 99");
+      if (args.includes("/sys/fs/cgroup/memory.events")) return child.finish(status, events);
+      child.finish(0);
+    });
+    const box = await createDockerSandboxProvider({ ...baseOptions, spawn: h.spawn }).create({
+      privateWorkspace: { seed: "af-sbx-" + "a".repeat(16) },
+    });
+    const result = await box.exec("pnpm test");
+    expect(result).toMatchObject({ exitCode, stdout: "", stderr: "oom_kill 99" });
+    expect(result.oomKilled).toBe(expected);
+    expect(h.calls.filter(({ args }) => args.at(-1) === "pnpm test")).toHaveLength(1);
+  },
+);
+
 it("rejects a live, foreign or non-volume preparation before mounting any path", async () => {
   const seed = "af-sbx-" + "a".repeat(16);
   const mount = { Type: "volume", Destination: "/workspace", Name: "c".repeat(64) };

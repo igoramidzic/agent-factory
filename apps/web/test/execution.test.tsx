@@ -92,6 +92,26 @@ it("distinguishes a queue wait from lost execution", async () => {
   expect(screen.getByText(/Output shortened/)).toBeTruthy();
 });
 
+it("shows confirmed memory pressure even when no test result was captured", async () => {
+  const user = userEvent.setup();
+  const log = events({
+    phase: "failed",
+    result: {
+      ...result,
+      failure: "uncertain",
+      oomKilled: true,
+      exitCode: null,
+      durationMs: null,
+      truncated: true,
+    },
+  });
+  renderPage(<Timeline items={buildTimeline(log)} />);
+  await user.click(screen.getByRole("button", { name: /pnpm test.*Out of memory/ }));
+  expect(screen.getByText(/fewer workers/)).toBeTruthy();
+  expect(screen.queryByText(/stopped responding/)).toBeNull();
+  expect(screen.getByLabelText("Command output").textContent).toBe(output.text);
+});
+
 it("keeps command progress in the conversation and out of the title bar", () => {
   const log = events({ phase: "checkout" });
   renderPage(

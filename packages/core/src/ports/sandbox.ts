@@ -23,6 +23,8 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** The kernel recorded a memory kill in this disposable command container. */
+  oomKilled?: true;
 }
 
 export type TestService = "postgres" | "redis";

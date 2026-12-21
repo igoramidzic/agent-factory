@@ -1,5 +1,6 @@
 import {
   serviceNames,
+  memoryKillExplanation,
   setupExplanation,
   type SetupFailure,
   type ExecutionResult,
@@ -61,6 +62,20 @@ export function CheckTiming({
   return details.length ? (
     <p className="tabular-nums text-muted-foreground">{details.join(" · ")}</p>
   ) : null;
+}
+
+export function uncertainStatus(result: ExecutionResult) {
+  return result.oomKilled ? "Out of memory" : "Outcome unknown";
+}
+
+export function UncertainIssue({ result }: { result: ExecutionResult }) {
+  return (
+    <p>
+      {result.oomKilled
+        ? memoryKillExplanation
+        : "The box stopped responding. The command may have run. It was not retried."}
+    </p>
+  );
 }
 
 export function setupStatus(failure?: SetupFailure) {

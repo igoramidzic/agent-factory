@@ -38,6 +38,8 @@ import {
   CheckTiming,
   SetupIssue,
   setupStatus,
+  uncertainStatus,
+  UncertainIssue,
 } from "./command-progress";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
 import { ModelChange } from "@/components/model-change";
@@ -158,7 +160,7 @@ function Command({ item }: { item: CommandItem }) {
         timeout: "Timed out",
         start: "Could not start",
         access: "Access unavailable",
-        uncertain: "Outcome unknown",
+        uncertain: uncertainStatus(result),
         cancelled: "Cancelled",
         expired: "Wait expired",
       }[failure]
@@ -224,9 +226,7 @@ function Command({ item }: { item: CommandItem }) {
           )}
           {!item.edits && <CheckTiming result={result} timing={result?.timing ?? item} />}
           {failure === "setup" && <SetupIssue failure={result?.setupFailure} />}
-          {failure === "uncertain" && (
-            <p>The box stopped responding. The command may have run. It was not retried.</p>
-          )}
+          {result?.failure === "uncertain" && <UncertainIssue result={result} />}
           {result?.truncated && <p>Output shortened. Only partial output is available.</p>}
           {(tail || item.output) && <Terminal text={tail || item.output} />}
         </div>

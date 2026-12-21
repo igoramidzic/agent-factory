@@ -409,7 +409,11 @@ export function setupExplanation(problem?: SetupFailure) {
   }
 }
 
+export const memoryKillExplanation =
+  "The runner ran out of memory and stopped a process in this box. The command result is unknown. Use fewer workers, select a single test project or give the runner more memory before trying again.";
+
 export const executionResultSchema = z.object({
+  oomKilled: z.literal(true).optional(),
   exitCode: z.number().int().nullable(),
   durationMs: tokens.nullable(),
   setupFailure: setupFailureSchema.optional(),

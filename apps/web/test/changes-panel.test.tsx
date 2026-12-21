@@ -97,6 +97,26 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
         id: crypto.randomUUID(),
         turn: 1,
         sha: "a".repeat(40),
+        current: false,
+        revision: null,
+        digest: null,
+        operation: { command: "pnpm test", cwd: ".", timeoutSeconds: 300 },
+        result: {
+          durationMs: null,
+          warm: true,
+          exitCode: null,
+          failure: "uncertain" as const,
+          oomKilled: true as const,
+          stdout: "",
+          stderr: "",
+          timing: {},
+          truncated: true,
+        },
+      },
+      {
+        id: crypto.randomUUID(),
+        turn: 1,
+        sha: "a".repeat(40),
         current: true,
         revision: id,
         digest: "digest",
@@ -158,7 +178,9 @@ it("reviews saved, latest and interrupted work and confirms a revision-fenced re
   await user.click(await screen.findByRole("button", { name: /Review partial work/ }));
   await panel();
   expect(await screen.findByText(/Branch moved/)).toBeTruthy();
-  await user.click(screen.getByText("Check history (2)"));
+  await user.click(screen.getByText("Check history (3)"));
+  await user.click(screen.getByText(/Stale · Out of memory/));
+  expect(screen.getByText(/fewer workers/)).toBeTruthy();
   await user.click(screen.getByText(/Current · Tests did not run/));
   expect(screen.getByText(/Offline package contents for vitest missing/)).toBeTruthy();
   expect(screen.getByText("Restore 81ms · Setup 281ms")).toBeTruthy();
