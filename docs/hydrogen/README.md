@@ -179,7 +179,7 @@ For the operator. Never open a merge request from the temporary branches or merg
 6. Read the image reference from the running Cloud Run revision, with its digest. Do not take it from the build log: the build can push to a different registry than the one Cloud Run pulls from. Have Hydrogen [prepare the sandbox plan](#prepare-the-sandbox-plan) with it, push that branch with `-o ci.skip` and get its plan the same way. Beyond what the first plan showed, it must show one update in place to the dev service, and nothing added, destroyed or replaced. Expect only these changes.
    - The launch stage, sandbox launcher, sandbox template and CPU allocation.
    - `AF_SANDBOX_PROVIDER` from `process` to `cloud-run`, `AF_SANDBOX_CLOUD_RUN_TEMPLATE` added and `AF_CHAT_SHELL` removed.
-7. Have Hydrogen [prepare the apply](#prepare-the-apply) and check its report. Then push from its worktree with `git push origin HEAD:<WORKING_BRANCH>`. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
+7. Have Hydrogen [prepare the apply](#prepare-the-apply) and check its report. Check on GitLab that `<WORKING_BRANCH>` has no open merge request. With one open, a push can start its pipeline too, and that pipeline applies to the next environment. Close it first. Then push from its worktree with `git push origin HEAD:<WORKING_BRANCH>`. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
 8. Get one more plan. If it wants to undo the launch stage or execution environment, report it before the next apply.
 9. Deploy the application once more and confirm the service still has its launcher and template. A deployment that replaces the whole service definition would remove them.
 10. Delete the temporary branches.
@@ -213,6 +213,8 @@ Continue only when steps 1 to 5 found no blocker.
 Report the files changed, the before and after value of each setting, the schema findings and any blocked check. Omit registry addresses, project identifiers and secret values.
 
 ### Operator checks in dev
+
+Wait until the previous revision has no running instances and no traffic tag. Until then its process still takes chat commands from the shared queue, so a command can fail with **Box failed** or run with the old settings.
 
 The operator applies the change and runs the checks under [Verify on the deployment](../cloud-run.md#verify-on-the-deployment). Report each result. Three decide what happens next.
 
