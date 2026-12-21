@@ -133,55 +133,55 @@ Hydrogen, first [identify the source](#identify-the-source) and [update the loca
 2. Report whether that provider version accepts `sandbox_launcher` on the container and a `sandboxes` block with `templates` on the service template. Use the provider's schema from an initialized module, such as `terraform providers schema -json`. Do not guess. If either is missing, stop and report which one.
 3. Report the service's CPU limit, memory limit, CPU allocation, minimum and maximum instances and execution environment.
 4. Report how the service reaches the network: direct VPC egress or a connector, the egress setting and which internal ranges are reachable. Report whether an outbound proxy is configured on the API.
-5. Report which approved registry can hold a workspace image and how images are built and promoted there. Check whether the company build can produce an image from `deploy/sandbox/Containerfile` with the company certificates.
+5. Report which registry holds the service's image and how it is built and promoted there. The same image serves as the workspace.
 
-### When the company module lacks the sandbox fields
+### Prepare the first plan
 
-Do this when step 1 found a company module that exposes no `launch_stage`, `sandbox_launcher` or sandbox templates. It is read-only. Change no file in `<RESOURCES_FOLDER>`. A push to that repository can apply to dev, so push nothing.
+Do this when the trimmed module copy, `1-module-copy.patch` and `2-dev-sandbox.patch` exist. It prepares local branches and commits only. Push nothing, open no merge request and start no pipeline.
 
-1. Skip the provider schema command when `terraform` is unavailable. The `google-beta` provider lists `sandbox_launcher` on the service container from 7.43.0 and sandbox templates on the service from 7.45.0. Report the pinned version against those. The first Terraform plan in the pipeline confirms it.
-2. Read the module's source at the pinned tag. List every resource it creates, with its type and name, and every input the dev service passes. Include service accounts, IAM bindings, secrets access and connectors.
-3. Report whether the module offers any pass-through, such as a free-form annotations or template override input. Sandboxes need container and template fields, so annotations alone do not help.
-4. Do not replace the module with a direct resource where one root configuration serves several environments. The module's address would change in every environment, and a plan could destroy and recreate their services.
+**Pipeline risk.** In `<RESOURCES_FOLDER>` a push to any branch except the default one applies to dev, and opening a merge request against the default branch applies to the next environment. The pipeline applies whenever its apply variable (`<APPLY_VARIABLE>`) has any value, `false` included. Only an empty value gives a plan alone.
 
-Report the module's resource list and pass-through findings. Then continue with the section below.
+1. Read the shared pipeline templates again. Report every place that sets `<APPLY_VARIABLE>`, including `rules:variables` and `workflow:rules:variables`. Confirm that an empty value in this repository's `.gitlab-ci.yml` is not overridden for a pipeline started from the web page with the dev environment selected. If you cannot confirm it, say so.
+2. In a disposable worktree of `<RESOURCES_FOLDER>`, create two local branches from the revision last applied to dev. Use names that show they are temporary. Leave the uncommitted edits in the main checkout alone.
 
-### Use a trimmed local copy of the module
+   | Branch                 | Contains                                                                |
+   | ---------------------- | ----------------------------------------------------------------------- |
+   | `<PLAN_BASE_BRANCH>`   | The applied revision, with `<APPLY_VARIABLE>` empty in `.gitlab-ci.yml` |
+   | `<PLAN_MODULE_BRANCH>` | The same, plus `1-module-copy.patch`                                    |
 
-Use this when another team owns the shared module. The address `module.<name>` stays unchanged, so no state moves and no other environment changes. Edit `<RESOURCES_FOLDER>` and leave the edits uncommitted. A push can apply to dev, so push nothing.
+3. In `1-module-copy.patch`, remove the trailing space that `git diff --check` flagged. The pipeline checks Terraform formatting.
+4. Do not write `[skip ci]` in a commit message. It would also stop the pipeline the operator starts.
+5. Compare the module's newest tag with the pinned one. Report whether it offers any of the added inputs and what else changed.
 
-1. Keep a copy of the module at the pinned tag in a folder in `<RESOURCES_FOLDER>`, such as `modules/cloud_run_service`. If an earlier run copied the whole module, trim that copy instead of copying again.
-2. Keep only the Terraform files the module needs to run: its `.tf` files, and any file they read with `file()` or `templatefile()`. Remove everything else the copy brought along, such as tests, CI and merge request templates, lint and pre-commit settings, changelog, contributor guides and agent instructions. Before removing them, read the copied `CODEOWNERS` and the original `source` line, and report the module's repository and owners.
-3. Add a short `README.md` to the folder. State the repository and tag it was copied from, the four inputs added and that it returns to the shared module once that module offers them.
-4. Add four optional inputs to the copy. Each default must reproduce today's behavior exactly.
+Then prepare the workspace image. It is the service's own image, so no second build is needed.
 
-   | Input               | Default | Effect when set                                                            |
-   | ------------------- | ------- | -------------------------------------------------------------------------- |
-   | `launch_stage`      | `null`  | Sets `launch_stage` on the service                                         |
-   | `sandbox_launcher`  | `false` | Sets `sandbox_launcher` on the service's container                         |
-   | `sandbox_templates` | `[]`    | A list of `{ name, image }`. Adds one sandbox template per entry           |
-   | `cpu_idle`          | `true`  | Skip this input if the module already has one. `false` keeps CPU allocated |
+6. [Update the local snapshot](#update-the-local-snapshot). Confirm the merged company `Dockerfile` creates `/workspace` for the image's user and has `unset NODE_ENV` in `/etc/profile.d/af-toolchains.sh`. Report any conflict with company edits.
+7. Report where the operator finds the full image reference of a dev release, and whether the registry deletes old images. Prefer a digest or a tag that never moves.
 
-   Use `dynamic` blocks or `null` values so that the defaults add nothing to the resource. Change nothing else in the copied files.
+Report the branch names and commits, the diff of each branch against the applied revision, the answers above and anything you could not check.
 
-5. Point the service's `module` block at the local folder. For dev only, using the repository's existing per-environment pattern, set `launch_stage = "BETA"`, `sandbox_launcher = true`, `sandbox_templates = [{ name = "workspace", image = "<WORKSPACE_IMAGE>" }]` and `cpu_idle = false`. Every other environment keeps the defaults.
-6. Apply the environment settings from [Prepare the dev change](#prepare-the-dev-change), step 3. Skip its step 2.
-7. Check formatting with the tools available. Inspect the full diff and run `git diff --check`.
-8. Write the added inputs as a patch against the shared module, in a file outside both checkouts, with a short request the operator can send to its owners.
-9. Split the uncommitted edits into the three patches below, saved outside both checkouts. Leave the edits themselves in place. Build and check the patches in a disposable worktree of `<RESOURCES_FOLDER>` at the revision last applied to dev. If you cannot tell which revision that is, use the remote branch that deploys dev and say so.
+### Plan, then apply
 
-   | Patch                 | Contains                                                                                                                      |
-   | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-   | `1-module-copy.patch` | The trimmed module folder and the changed `source` line. No environment passes any of the added inputs                        |
-   | `2-dev-sandbox.patch` | The dev values from steps 5 and 6. Applies on top of the first patch                                                          |
-   | `3-other-edits.patch` | Every other uncommitted edit, such as earlier environment setting changes. Skip it if there are none. Explain each edit in it |
+For the operator. Never open a merge request from the temporary branches or merge them.
 
-10. Read the pipeline definitions of both repositories, including the shared templates they use where you can open them. Change nothing. Answer these.
-    - In `<RESOURCES_FOLDER>`, which event runs a plan and which runs an apply, for each environment? Does a push to a branch apply to dev without a manual step? Is there a way to get a plan alone, such as a merge request pipeline?
-    - Which command deploys a new application image to the service? A command that changes only the image should keep the sandbox settings. One that replaces the whole service definition, such as `gcloud run services replace`, removes them unless its file has them too.
-    - Does the application release now running in dev contain `packages/sandbox-cloud-run`? Snapshots that were never pushed are not in it.
+1. Push each temporary branch without starting a pipeline.
 
-Report the files kept and removed, the diff of each kept file against the pinned tag, the full service definition diff, the contents of each patch, the module's owners, the answers from step 10 and anything you could not check. In the table of values per environment, compare against the revision last applied there and mark each value as unchanged or changed. Include `AF_SIGNUP`, `AF_SCM_GITLAB_MODE` and `AF_SANDBOX_ENV`.
+   ```sh
+   git push -o ci.skip origin <PLAN_BASE_BRANCH> <PLAN_MODULE_BRANCH>
+   ```
+
+2. On GitLab's **Run pipeline** page, select `<PLAN_BASE_BRANCH>`, choose the dev environment and leave `<APPLY_VARIABLE>` empty. Run this branch first. It holds what dev already has, so it also tests that nothing is applied. If the log shows an apply, stop.
+3. Do the same with `<PLAN_MODULE_BRANCH>`. Its plan must match the first one. Ideally both show no changes. A difference that appears in both was there before, such as a revision name set by an application deployment. Anything that appears only in the second comes from the module copy. Stop and report it.
+4. Deploy an application release to dev that contains `packages/sandbox-cloud-run` and the `Dockerfile` change from step 6 above. Confirm that dev runs it. An older release does not accept `AF_SANDBOX_PROVIDER=cloud-run` and fails to start.
+5. Replace `<WORKSPACE_IMAGE>` in `2-dev-sandbox.patch` with that release's image reference. Add the patch to a third temporary branch and get its plan the same way. Beyond what the first plan showed, it must show one update in place to the dev service, and nothing added, destroyed or replaced. Expect only these changes.
+   - The launch stage, sandbox launcher, sandbox template and CPU allocation.
+   - `AF_SANDBOX_PROVIDER` from `process` to `cloud-run`, `AF_SANDBOX_CLOUD_RUN_TEMPLATE` added and `AF_CHAT_SHELL` removed.
+6. Commit both patches to the working branch, without the change to `<APPLY_VARIABLE>`, and push. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
+7. Get one more plan. If it wants to undo the launch stage or execution environment, report it before the next apply.
+8. Deploy the application once more and confirm the service still has its launcher and template. A deployment that replaces the whole service definition would remove them.
+9. Delete the temporary branches.
+
+A push of another branch by anyone also applies that branch to dev and can undo this change. Agree on who pushes while testing. The other environments get their own plans before any merge request, compared in the same way.
 
 **CPU allocation.** If the dev service has CPU throttling on (`cpu_idle = true`), report it as a separate finding. Chat work continues after a response ends and needs CPU always allocated, with or without sandboxes.
 
@@ -191,7 +191,7 @@ Report the files kept and removed, the diff of each kept file against the pinned
 
 Continue only when steps 1 to 5 found no blocker.
 
-1. Propose the build of the workspace image from `deploy/sandbox/Containerfile` in the approved registry. Record the pending image reference as `<WORKSPACE_IMAGE>`. Keep the registry address out of upstream files.
+1. Use the service's own image as the workspace image. Record its pending reference as `<WORKSPACE_IMAGE>`. Keep the registry address out of upstream files.
 2. On the dev service's API container, set `sandbox_launcher = true`. Add one sandbox template named `workspace` with image `<WORKSPACE_IMAGE>`. Set the launch stage the provider requires for these fields.
 3. On the dev service only, replace the process shell settings with these.
 
@@ -208,17 +208,6 @@ Continue only when steps 1 to 5 found no blocker.
 5. Run `terraform fmt -check` on changed files and `terraform validate` in initialized modules. Inspect the full diff and run `git diff --check`.
 
 Report the files changed, the before and after value of each setting, the schema findings and any blocked check. Omit registry addresses, project identifiers and secret values.
-
-### Apply in two steps
-
-For the operator. Get a plan without an apply first. If a push applies to dev by itself, do not push until there is a way to see the plan.
-
-1. Apply `1-module-copy.patch` alone. The plan must show no changes in every environment, dev included. Any change means the copy differs from the shared module or the environment had already drifted. Stop and find out which.
-2. Before the second patch, build and push the workspace image and replace `<WORKSPACE_IMAGE>`. Release an application version to dev that contains `packages/sandbox-cloud-run`. An older version does not accept `AF_SANDBOX_PROVIDER=cloud-run` and fails to start.
-3. Apply `2-dev-sandbox.patch`. The plan must show one update in place, to the dev service, and nothing added, destroyed or replaced. Only the launch stage, sandbox launcher, sandbox template, CPU allocation and the settings in the patch may change. Every other environment shows no changes.
-4. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that. Afterwards run one more plan and expect no changes. If it wants to undo the launch stage or execution environment, report it before the next apply.
-
-Review `3-other-edits.patch` as a change of its own.
 
 ### Operator checks in dev
 
