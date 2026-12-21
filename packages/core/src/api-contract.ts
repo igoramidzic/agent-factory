@@ -603,6 +603,14 @@ export const draftEventSchema = z.object({
 });
 export type DraftEvent = z.infer<typeof draftEventSchema>;
 
+/** Editable composer text. Never offer a slash command or invisible instructions. */
+export const promptSuggestionSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(96)
+  .regex(/^(?!\/)[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+$/u);
+
 /** Narrow only conversation events. Existing box events share these names. */
 export const conversationEventSchema = z.discriminatedUnion("type", [
   eventSchema.extend({ type: z.literal("publication"), payload: publicationEventSchema }),
@@ -625,6 +633,7 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
     payload: answerId.extend({
       turn: tokens,
       summary: z.string(),
+      promptSuggestion: promptSuggestionSchema.optional(),
       usage: z.object({ inputTokens: tokens, outputTokens: tokens, cachedInputTokens: tokens }),
       revision: repositoryRevisionSchema.optional(),
       citations: z.array(fileCitationSchema).optional(),

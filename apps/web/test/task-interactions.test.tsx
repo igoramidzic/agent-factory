@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, TaskDetailDto } from "@af/core/api-contract";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes, useNavigate } from "react-router";
 import { expect, it, vi } from "vitest";
@@ -702,6 +702,114 @@ it("replays and streams one private reply and accepts a follow-up without queryi
   expect(sendMessage.mock.calls[0]?.[1].text).toBe("Why?");
   expect(listRunners).not.toHaveBeenCalled();
   expect(taskChanges).not.toHaveBeenCalled();
+});
+
+const answered = taskDetail({ workflow: "conversation", status: "completed" });
+const promptSuggestion = "Show me a retry example";
+const completion: EventDto = {
+  taskId: answered.id,
+  seq: 2,
+  createdAt: answered.createdAt,
+  type: "task.completed",
+  payload: { turn: 1, messageId: "answer-1", summary: "Retry on timeouts.", promptSuggestion },
+};
+
+it("offers the final reply's suggestion immediately and only sends the edited draft on Enter", async () => {
+  const user = userEvent.setup();
+  const chat = { ...running, workflow: "conversation" as const };
+  const sendMessage = vi.fn().mockResolvedValue({ ...chat, turns: 2 });
+  let finish!: () => void;
+  const final = new Promise<void>((resolve) => (finish = resolve));
+  openTask(chat, {
+    sendMessage,
+    async *streamEvents() {
+      yield {
+        ...completion,
+        seq: 1,
+        type: "agent.message",
+        payload: { role: "author", messageId: "answer-1", text: "Retry" },
+      };
+      await final;
+      yield completion;
+    },
+  });
+  await screen.findByText("Retry");
+  const box = screen.getByRole("textbox", { name: "Message the agents" });
+  await user.click(box);
+  expect(box).toHaveProperty("placeholder", "Send a message…");
+  finish();
+  await screen.findByText("Retry on timeouts.");
+  expect(box).toHaveProperty("placeholder", promptSuggestion);
+  expect(box).toHaveProperty("value", "");
+  await user.keyboard("{Enter}");
+  expect(fireEvent.keyDown(box, { key: "Tab", isComposing: true })).toBe(true);
+  expect(fireEvent.keyDown(box, { key: "Tab", ctrlKey: true })).toBe(true);
+  expect(box).toHaveProperty("value", "");
+  await user.tab();
+  expect(document.activeElement).toBe(box);
+  expect(box).toHaveProperty("value", promptSuggestion);
+  expect(sendMessage).not.toHaveBeenCalled();
+  await user.keyboard(" in Python{Enter}");
+  await waitFor(() => expect(box).toHaveProperty("value", ""));
+  expect(box).toHaveProperty("placeholder", "Send a message…");
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+    chat.id,
+    expect.objectContaining({
+      text: promptSuggestion + " in Python",
+    }),
+  );
+});
+
+it("keeps a replayed suggestion optional and leaves modified Tab and drafts alone", async () => {
+  const user = userEvent.setup();
+  openTask(answered, { listEvents: async () => ({ events: [completion] }) });
+  const box = await screen.findByPlaceholderText(promptSuggestion);
+  expect(screen.queryByRole("button", { name: "Insert suggestion" })).toBeNull();
+  await user.click(box);
+  await user.tab({ shift: true });
+  expect(document.activeElement).not.toBe(box);
+  expect(box).toHaveProperty("value", "");
+  await user.type(box, "My own question");
+  await user.tab();
+  expect(document.activeElement).not.toBe(box);
+  expect(box).toHaveProperty("value", "My own question");
+  await user.clear(box);
+  expect(box).toHaveProperty("placeholder", promptSuggestion);
+  await user.keyboard("{Escape}");
+  expect(box).toHaveProperty("placeholder", "Send a message…");
+  await user.tab();
+  expect(document.activeElement).not.toBe(box);
+  expect(box).toHaveProperty("value", "");
+});
+
+it("restores the same suggestion after erasing typed or Tab-inserted text", async () => {
+  const user = userEvent.setup();
+  openTask(answered, { listEvents: async () => ({ events: [completion] }) });
+  const box = await screen.findByPlaceholderText(promptSuggestion);
+  await user.type(box, "x{Backspace}");
+  expect(box).toHaveProperty("placeholder", promptSuggestion);
+  await user.tab();
+  expect(document.activeElement).toBe(box);
+  expect(box).toHaveProperty("value", promptSuggestion);
+  await user.keyboard(" in Python");
+  await user.clear(box);
+  expect(box).toHaveProperty("placeholder", promptSuggestion);
+  await user.tab();
+  expect(box).toHaveProperty("value", promptSuggestion);
+});
+
+it("does not offer an earlier turn's suggestion while the next reply is pending", async () => {
+  openTask(
+    { ...answered, status: "running", turns: 2 },
+    {
+      listEvents: async () => ({ events: [completion] }),
+    },
+  );
+  await screen.findByText("Retry on timeouts.");
+  expect(screen.getByRole("textbox", { name: "Message the agents" })).toHaveProperty(
+    "placeholder",
+    "Send a message…",
+  );
 });
 
 it("navigates slash commands in the message box and archives without sending a message", async () => {

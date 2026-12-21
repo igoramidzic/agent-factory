@@ -10,6 +10,7 @@ import {
 } from "../src/agent/loop";
 import type { AgentContext } from "../src/api-contract";
 import { contextLimit } from "../src/agent/pi/context";
+import { splitReply } from "../src/agent/pi/prompt-suggestion";
 import * as adapter from "../src/agent/pi/model";
 import { ScriptedModel, promptOf } from "../src/testing";
 import { modelMessageSchema, type ModelMessage } from "ai";
@@ -484,6 +485,61 @@ describe("embedded Pi", () => {
 });
 
 describe("service chat", () => {
+  it("separates a prompt suggestion from the live reply and the next model turn", async () => {
+    const suggestion = "Show me a retry example";
+    const scripted = new ScriptedModel(() => [
+      [{ text: "Retry on timeouts.\r\nAF_N" }, { text: "EXT: " + suggestion + "\n" }],
+    ]);
+    const chunks: string[] = [];
+    const response = await runConversation({
+      model: scripted.languageModel("chat"),
+      history: null,
+      prompt: "When should I retry?",
+      signal: new AbortController().signal,
+      onText: async (text) => {
+        chunks.push(text);
+      },
+    });
+    expect(scripted.requests).toHaveLength(1);
+    expect(scripted.requests[0]?.system).toContain("AF_NEXT:");
+    expect(chunks).toEqual(["Retry on timeouts."]);
+    expect(response).toMatchObject({
+      promptSuggestion: suggestion,
+      text: "Retry on timeouts.",
+      messages: [
+        { role: "user", content: "When should I retry?" },
+        { role: "assistant", content: "Retry on timeouts." },
+      ],
+    });
+  });
+
+  it("holds only a possible suggestion across stream boundaries", () => {
+    const text = "A list:\nA\nB";
+    const tail = "\r\nAF_NEXT: Explain B";
+    for (let i = 0; i <= tail.length; i++)
+      expect(splitReply(text + tail.slice(0, i), false)).toEqual({ text });
+    expect(splitReply(text + "\nAF_NORMAL", false)).toEqual({ text: text + "\nAF_NORMAL" });
+    expect(splitReply(text + "\nAF", true)).toEqual({ text: text + "\nAF" });
+    const example = "~~~yaml\nAF_NEXT: example\n~~~\nKeep this paragraph.";
+    expect(splitReply(example, true)).toEqual({ text: example });
+    expect(splitReply(example + "\nAF_NEXT: Show the tests", true)).toEqual({
+      text: example,
+      promptSuggestion: "Show the tests",
+    });
+  });
+
+  it.each([
+    "",
+    "None",
+    "/archive",
+    "Bearer private-test-value",
+    "a\u2028b",
+    "a\u202eb",
+    "a".repeat(97),
+  ])("keeps the answer when dropping an invalid suggestion %j", (suggestion) => {
+    expect(splitReply("Done.\nAF_NEXT: " + suggestion, true)).toEqual({ text: "Done." });
+  });
+
   it("streams before completion and aborts mid-answer without accepting a partial transcript", async () => {
     const controller = new AbortController();
     const scripted = new ScriptedModel(() => [[{ text: "First" }, { text: " second" }]]);
@@ -504,7 +560,7 @@ describe("service chat", () => {
     expect(scripted.requests[0]?.tools).toEqual([]);
   });
   it("rejects a tool call and an empty answer", async () => {
-    for (const part of [echo, { text: " " }]) {
+    for (const part of [echo, { text: " " }, { text: "AF_NEXT: Show an example" }]) {
       const model = new ScriptedModel(() => [[part]]);
       await expect(
         runConversation({

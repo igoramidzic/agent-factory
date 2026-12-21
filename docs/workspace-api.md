@@ -227,6 +227,7 @@ type ConversationPayloads = {
     turn: number;
     messageId: string;
     summary: string;
+    promptSuggestion?: string;
     usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number };
     revision?: RepositoryRevision;
     citations?: FileCitation[];
@@ -239,7 +240,8 @@ type ConversationPayloads = {
 - A `user.message` carries `text`, optional `requestId`, `steer` and [model settings](#model-and-thinking-changes). A queued or running chat can mark a message as steering. Terminal `task.failed` and `task.cancelled` payloads carry `{ error: string }` and `{ reason: string }`, respectively.
 - `task.status` with `{ status: "running", messageId: "answer-1" }` starts an attempt. Reset unfinished text, revision and tools for the same ID on a retry. Key answers by task and message ID, and tool pairs by message ID and tool call ID. Independent tool calls can overlap. Pair by ID even if finishes arrive out of order. Activity includes automatic revision, layout, guidance and source reads. An interrupted tool can have no finish event.
 - `repo.resolved` records the selected ref and immutable commit for this turn. This is revision metadata only. Resolution alone requires no box. A branch may advance between turns. A retry after resolution reuses the recorded commit. A failed resolution emits a safe tool error. The agent can still explain limitations or discuss prior messages.
-- Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. Old completions can omit all three optional fields. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
+- Append each `agent.message.text` verbatim, including whitespace. Replace provisional text with `task.completed.summary`. This is the authoritative final answer, without intermediate narration. On `task.failed` use `payload.error`. On cancellation or failure keep partial text distinct from a completed answer.
+- When present, `task.completed.promptSuggestion` is a short follow-up generated with the answer. Show it as plain text in an empty composer for that turn only. Accepting it fills an editable draft. Sending still requires a separate user action.
 - Inline source references use `src/auth.ts:12-18` or `src/auth.ts:12`. Additional sources use `DEV/lib//src/auth.ts:12` and their own SHA. Paths are repository-relative, lines one-based and inclusive. Use only structured citations for source links. The final summary normalizes supported abbreviations. A verified range must be covered without gaps by inspected lines at that SHA. Overlapping citations can share one structured entry. Unsupported references may remain in prose. A verified location does not validate the claim. Treat every string as untrusted. Repository tool activity omits raw output, search terms and credentials. Private execution events carry bounded terminal text.
 - Timing values are milliseconds from the start of the service attempt to the first streamed model output (including tool calls), first successful tree or file read, and first nonblank text in the final answer step. Null means unobserved. Queue and network delivery time are separate.
 

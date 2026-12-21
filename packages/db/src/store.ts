@@ -1946,6 +1946,7 @@ export class PgStore
           through: number;
           saveDraft?: string;
           implementationPlan?: ImplementationPlan;
+          promptSuggestion?: string;
           messages: unknown;
           text: string;
           usage: ModelUsage;
@@ -2208,6 +2209,7 @@ export class PgStore
           turn: state.turn,
           messageId,
           summary: update.text,
+          promptSuggestion: update.promptSuggestion,
           usage: update.usage,
           revision: update.revision,
           citations: update.citations,

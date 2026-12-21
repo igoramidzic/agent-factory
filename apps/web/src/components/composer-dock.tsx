@@ -22,6 +22,7 @@ export interface ComposerConfig {
   /** The text box's name, such as "Message the agents". */
   label: string;
   placeholder: string;
+  suggestion?: { text: string; dismiss: () => void } | undefined;
   value: string;
   onChange: (value: string) => void;
   /** Called on Enter or the form's submit button. Check whether sending is allowed first. */
@@ -91,6 +92,7 @@ export function ComposerForm({
   name,
   label,
   placeholder,
+  suggestion,
   value,
   onChange,
   onSend,
@@ -107,6 +109,7 @@ export function ComposerForm({
 }: ComposerConfig) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const slash = useSlashCommands(own, disabled || readOnly ? undefined : commands, value, onChange);
+  const hint = !value && !disabled && !readOnly ? suggestion : undefined;
   useEffect(() => {
     const input = own.current;
     if (focusKey === undefined || !input) return;
@@ -134,18 +137,38 @@ export function ComposerForm({
           }}
           aria-label={label}
           aria-describedby={describedBy}
-          aria-keyshortcuts={onQueue ? "Meta+Enter Control+Enter" : undefined}
+          aria-description={
+            hint ? `Press Tab to insert “${hint.text}” or Escape to dismiss it.` : undefined
+          }
+          aria-keyshortcuts={hint ? "Tab Escape" : onQueue ? "Meta+Enter Control+Enter" : undefined}
           rows={2}
           maxLength={20000}
-          placeholder={placeholder}
+          placeholder={hint?.text ?? placeholder}
           value={value}
           disabled={disabled}
           readOnly={readOnly}
-          className="max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10"
+          className={cn(
+            "max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10",
+            hint && "placeholder:text-muted-foreground",
+          )}
           {...slash.inputProps}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if (slash.handleKey(event)) return;
+            if (
+              hint &&
+              !event.shiftKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.altKey &&
+              (event.key === "Tab" || event.key === "Escape")
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.key === "Escape") hint.dismiss();
+              else if (!event.repeat) onChange(hint.text);
+              return;
+            }
             if (event.key === "Escape" && onCancelEdit && !readOnly) {
               event.preventDefault();
               event.stopPropagation();

@@ -18,7 +18,7 @@ import { planContentSchema, type ImplementationPlan } from "../../chat";
 import { compactHistory } from "./compact";
 import { estimateContext } from "./context";
 import { descriptor, request } from "./model";
-import { splitSources } from "../citations";
+import { splitReply, suggestionInstructions } from "./prompt-suggestion";
 import { declareTool, result } from "./tools";
 
 const transcript = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }));
@@ -157,7 +157,7 @@ export async function answer(input: ConversationOptions) {
       : "") +
     (revision
       ? (freeform
-          ? " Keep citations and file lists out of the answer. Mention paths or line numbers only when requested or essential. After the answer, put the most relevant inspected ranges on one metadata line, for example AF_SOURCES: src/main.ts:12-18 lib/run.ts:4. Use full repository-relative paths and only lines actually shown. Usually one or two files suffice, at most three. Omit this line if no sources apply. State material gaps in evidence briefly."
+          ? " Keep citations and file lists out of the answer. Mention paths or line numbers only when requested or essential. After the answer, before any AF_NEXT line, put the most relevant inspected ranges on one metadata line, for example AF_SOURCES: src/main.ts:12-18 lib/run.ts:4. Use full repository-relative paths and only lines actually shown. Usually one or two files suffice, at most three. Omit this line if no sources apply. State material gaps in evidence briefly."
           : "") +
         " The primary revision is " +
         JSON.stringify(revision)
@@ -167,7 +167,8 @@ export async function answer(input: ConversationOptions) {
           (repo.context ?? "")) +
     (input.contextRepositories?.length
       ? " The read-only repositories in the supplied context each have a separate tool prefix. Use unprefixed tools only for the primary repository. Commands, diffs, plans and edits target the primary only. Cite context sources with the full supplied repository name followed by // and the path, for example \x60TEAM/lib//src/file.ts:4\x60. Never use the primary draft for context files."
-      : "");
+      : "") +
+    (freeform ? " " + suggestionInstructions : "");
   const options: ModelStepOptions = {
     modelMs,
     onContext: input.onContext,
@@ -463,6 +464,7 @@ export async function answer(input: ConversationOptions) {
 
   let text = "";
   let sources: string | undefined;
+  let promptSuggestion: string | undefined;
   let steps = modelMs.length;
   await runAgentLoop(
     [{ role: "user", content: prompt, timestamp: Date.now() }],
@@ -534,15 +536,16 @@ export async function answer(input: ConversationOptions) {
           if (delta.trim()) timing.firstAnswerMs ??= elapsed();
           output += delta;
           if (stream && (Date.now() - last >= 60 || output.length - sent >= 1024))
-            await flush(splitSources(output, false).text);
+            await flush(splitReply(output, false).text);
         },
         () => {
           timing.firstTokenMs ??= elapsed();
         },
       );
-      const reply = freeform ? splitSources(output, true) : { text: output };
+      const reply = freeform ? splitReply(output, true) : { text: output };
       text = reply.text;
       sources = reply.sources;
+      promptSuggestion = reply.promptSuggestion;
       if (stream) await flush(text);
       const { stopReason, content } = await response.result();
       batched = content.filter((part) => part.type === "toolCall").length > 1;
@@ -654,6 +657,7 @@ export async function answer(input: ConversationOptions) {
     messages: history,
     usage,
     ...answer,
+    promptSuggestion,
     revision,
     timing,
     implementationPlan,

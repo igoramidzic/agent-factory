@@ -118,6 +118,7 @@ it.skipIf(!hasTestDatabase)(
             [
               { text: "The request hook " },
               { text: "checks the bearer token in \x60src/auth.ts:1-2\x60." },
+              { text: "\nAF_NEXT: What happens if the token is missing?" },
             ],
           ];
         if (turn === 2)
@@ -189,6 +190,15 @@ it.skipIf(!hasTestDatabase)(
       expect(await listAllEvents(owner, chat.id)).toEqual(seen);
       const completions = events.filter((e) => e.type === "task.completed");
       expect(completions).toHaveLength(4);
+      expect(completions.map((e) => e.payload.promptSuggestion)).toEqual([
+        "What happens if the token is missing?",
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(JSON.stringify(models.requests.map((r) => r.messages))).not.toContain(
+        "token is missing",
+      );
       for (const [i, { payload }] of completions.entries()) {
         const messageId = "answer-" + (i + 1);
         const turn = events.filter((e) => e.payload.messageId === messageId);

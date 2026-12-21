@@ -16,6 +16,8 @@ Both selectors disappear after the first message. Start another chat to change t
 
 Use the same text box for questions, planning and requests for changes. General conversations use only your messages. In a repository chat, the assistant can inspect authorized code and use the tools enabled by the deployment. Ask directly to implement a change or run checks. Editing requires an explicit request. Review the draft in **Changes** before confirming publication.
 
+When a reply finishes, the empty message box may suggest a short follow-up. Press **Tab** to insert it, then edit it or press Enter to send. Clearing the box brings the suggestion back. Press Escape while the box is empty to dismiss it.
+
 Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
 
 ## Slash commands

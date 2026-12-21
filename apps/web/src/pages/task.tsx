@@ -1,5 +1,6 @@
 import {
   implementationPlanSchema,
+  promptSuggestionSchema,
   type ChatTurn,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
@@ -163,6 +164,7 @@ function TaskDetail({ id }: { id: string }) {
     return history;
   }, [feed.events, pendingInput, unanswered, recovered]);
   const draft = useDraft(id);
+  const [dismissedSuggestion, dismissSuggestion] = useState<number>();
   const picker = useModelCommand();
   const { text: message, setText: setMessage, clear: clearMessage } = draft;
   const docked = useComposerDocked();
@@ -506,6 +508,21 @@ function TaskDetail({ id }: { id: string }) {
         ).data
       : undefined;
   const plan = chat?.repositories && chat.planId !== proposal?.id ? undefined : proposal;
+  // The final event can arrive before the task snapshot. Match the turn so a
+  // delayed snapshot or a queued follow-up cannot revive an older suggestion.
+  const suggestion =
+    transition?.type === "task.completed" &&
+    transition.payload.turn === data.turns &&
+    transition.seq !== dismissedSuggestion &&
+    !isSetup &&
+    !unanswered &&
+    !cancelled &&
+    data.status !== "failed" &&
+    !queueNext &&
+    !selection?.unavailable &&
+    !feed.activity.queuedMessages.length
+      ? promptSuggestionSchema.safeParse(transition.payload.promptSuggestion).data
+      : undefined;
   let placeholder = conversation
     ? "Send a message…"
     : live
@@ -833,6 +850,14 @@ function TaskDetail({ id }: { id: string }) {
               <Composer
                 name="Send a message"
                 label="Message the agents"
+                suggestion={
+                  suggestion && transition
+                    ? {
+                        text: suggestion,
+                        dismiss: () => dismissSuggestion(transition.seq),
+                      }
+                    : undefined
+                }
                 placeholder={
                   queueNext
                     ? "Queue a message for the next turn…"
