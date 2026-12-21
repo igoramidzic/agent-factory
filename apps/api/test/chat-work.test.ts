@@ -276,3 +276,52 @@ it.each(["gitlab", "github"] as const)(
     expect(warn).not.toHaveBeenCalled();
   },
 );
+
+it("logs a command claimed by a process that cannot run commands", async () => {
+  const claim: ExecutionClaim = {
+    taskId: randomUUID(),
+    id: randomUUID(),
+    requesterId: randomUUID(),
+    lease: randomUUID(),
+    toolCallId: "run",
+    revision: { sha: "a".repeat(40), ref: "main", provider: "git" },
+    repo: {
+      id: randomUUID(),
+      tlaId: randomUUID(),
+      name: "app",
+      tlaKey: "DEV",
+      description: "",
+      readOnly: false,
+      scmProvider: "git",
+      aliases: [],
+      slug: "org/app",
+    },
+    operation: { command: "ls", cwd: ".", timeoutSeconds: 10 },
+  };
+  const recorded: ExecutionUpdate[] = [];
+  const warn = vi.fn();
+  const service = await startChatWork({
+    env: loadEnv({ AF_PROFILE: "local" }),
+    warn,
+    store: {
+      onTaskQueued: async () => async () => {},
+      claimWork: vi
+        .fn<() => Promise<{ id: string; execution: ExecutionClaim } | null>>(async () => null)
+        .mockResolvedValueOnce({ id: claim.taskId, execution: claim }),
+      executionRequester: async () => claim.requesterId,
+      executionUpdate: async (_taskId, _worker, _lease, change) => {
+        recorded.push(change);
+        return "ok";
+      },
+      publicationUpdate: async () => false,
+    },
+  });
+  onTestFinished(() => service.stop());
+  await vi.waitFor(() =>
+    expect(recorded.at(-1)).toMatchObject({
+      phase: "finish",
+      result: { failure: "infrastructure" },
+    }),
+  );
+  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(claim.id));
+});

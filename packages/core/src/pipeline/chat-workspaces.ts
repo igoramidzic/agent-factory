@@ -4,7 +4,7 @@ import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
 import { CHAT_LABEL, TASK_LABEL, type Sandbox, type SandboxProvider } from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { captureContent, content, validateContent, type DraftContent } from "./drafts";
-import { checkoutSnapshot, commandLog } from "./execution";
+import { checkoutSnapshot, commandLog, sanitizeExecutionText } from "./execution";
 import { shellQuote } from "./shell";
 import { NON_INTERACTIVE_ENV, planVerification } from "./verify";
 
@@ -24,6 +24,8 @@ export interface ChatWorkspaceOptions {
   owner: string;
   /** A shared container runtime may also serve another live API process. */
   abandoned?: (owner: string) => boolean;
+  /** Told why a command failed. The chat only learns at which stage. */
+  warn?: (message: string) => void;
 }
 
 /** What the caller verified for this command: the provider, and the image the chat runs in. */
@@ -409,8 +411,14 @@ export class ChatWorkspaces {
             };
         }
       }
-    } catch {
+    } catch (error) {
       result.failure = signal.aborted ? "cancelled" : failure;
+      if (!signal.aborted) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.options.warn?.(
+          `Chat command ${claim.id} failed (${failure}): ${sanitizeExecutionText(reason).slice(0, 1000)}`,
+        );
+      }
     } finally {
       if (result.failure === "uncertain" || result.failure === "cancelled") {
         result.durationMs = null;

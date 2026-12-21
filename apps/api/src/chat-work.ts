@@ -208,6 +208,8 @@ export async function startChatWork(options: ChatWorkOptions) {
       }
     }, BEAT_MS);
     try {
+      if (!claim.edit && !workspaces)
+        warn(`Chat command ${claim.id} failed: this process is not set up to run commands`);
       const { result, draft } = claim.edit
         ? { result: await edit(), draft: undefined }
         : workspaces

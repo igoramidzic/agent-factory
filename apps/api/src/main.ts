@@ -302,6 +302,7 @@ const workspaces =
         max: env.AF_CHAT_WORKSPACES,
         owner: `${hostname()}-${process.pid}`,
         abandoned: abandonedChatOwner,
+        warn: (message) => app.log.warn(message),
       })
     : undefined;
 if (chat.web && !web) {

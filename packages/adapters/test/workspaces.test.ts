@@ -16,13 +16,14 @@ import { createGitFixture } from "@af/core/testing";
 import { it, expect, vi } from "vitest";
 import { createSandboxProvider, createScmRegistry } from "../src";
 
-async function setup() {
+async function setup(options: { sandboxes?: SandboxProvider; warn?: (m: string) => void } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
   const git = await createGitFixture({ value: "original\n", ".gitignore": "cache\n" });
   const env = loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" });
-  const sandboxes = createSandboxProvider(env);
+  const sandboxes = options.sandboxes ?? createSandboxProvider(env);
   const workspaces = new ChatWorkspaces({
     sandboxes,
+    ...(options.warn && { warn: options.warn }),
     owner: randomUUID(),
     image: "test",
     max: 1,
@@ -118,6 +119,33 @@ it("discards a checkout after an uncertain exit or a lost lease during reuse", a
   expect(workspaces.size).toBe(0);
   expect((await run("exit 137")).result.failure).toBe("uncertain");
   expect(workspaces.size).toBe(0);
+});
+it("logs why a command failed, without secrets, and stays quiet when one is stopped", async ({
+  onTestFinished,
+}) => {
+  const warn = vi.fn<(message: string) => void>();
+  const sandboxes: SandboxProvider = {
+    id: "broken",
+    create: () => Promise.reject(new Error("sandbox run failed: no capacity\ntoken=abc123")),
+    cleanup: () => Promise.resolve(0),
+  };
+  const { run, claim, workspaces, cleanup } = await setup({ sandboxes, warn });
+  onTestFinished(cleanup);
+  expect((await run("cat value")).result.failure).toBe("infrastructure");
+  expect(warn).toHaveBeenCalledOnce();
+  const message = warn.mock.calls[0]![0];
+  expect(message).toContain(claim.id);
+  expect(message).toContain("infrastructure");
+  expect(message).toContain("no capacity");
+  expect(message).not.toContain("abc123");
+  const stopped = await workspaces.run(
+    claim,
+    () => Promise.reject(new Error("stopped")),
+    async () => {},
+    AbortSignal.abort(),
+  );
+  expect(stopped.result.failure).toBe("cancelled");
+  expect(warn).toHaveBeenCalledOnce();
 });
 it("evicts idle workspaces and resets the base after comparisons", async ({ onTestFinished }) => {
   const { run, cleanup, workspaces } = await setup();
