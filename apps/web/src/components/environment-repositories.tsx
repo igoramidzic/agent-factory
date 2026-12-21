@@ -139,13 +139,9 @@ export function EnvironmentRepositories({
                     <span className="truncate" title={name}>
                       {name}
                     </span>
-                    {(!repo.slug || i === target) && (
-                      <span
-                        className={
-                          repo.slug ? "text-xs text-muted-foreground" : "text-xs text-destructive"
-                        }
-                      >
-                        {repo.slug ? "Default" : "Unavailable. Remove it to save."}
+                    {!repo.slug && (
+                      <span className="text-xs text-destructive">
+                        Unavailable. Remove it to save.
                       </span>
                     )}
                   </span>
