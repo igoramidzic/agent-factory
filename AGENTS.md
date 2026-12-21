@@ -22,10 +22,8 @@ Use [the workspace handoff](docs/workspace-next.md) for the current direction, d
 
 ## Keybank and Hydrogen
 
-- The Keybank laptop has a separate GitLab repository on `igor-dev`. Preserve company edits. Before each review, Hydrogen updates local `igor-dev` from a fresh read-only copy of upstream `main` using the [snapshot guide](docs/hydrogen/update-the-code.md). Never connect the two remotes or pull upstream history into GitLab.
-- Do shared work and verification upstream. Create a new [numbered Hydrogen review](docs/hydrogen/README.md) and append it to the index only when private code, consumers or versioned configuration could require a change that upstream cannot determine. Each review runs once. Give follow-up questions a new number even when an earlier review covers the same topic. Name the specific compatibility question. Follow the [handoff guide](docs/hydrogen/AGENTS.md).
-- After the local snapshot update, Hydrogen only reads source and reports whether a company-only change is needed. Never assign implementation, testing, deployment, live checks or manual steps for Igor. If there is no company-only code question, skip the handoff.
-- Link any relevant review in the final report and distinguish upstream results from unresolved company code questions. A change is available for comparison only after it reaches upstream `main`.
+- The company repository stays separate on `igor-dev`. Preserve company edits. Never connect the remotes or pull upstream history into GitLab.
+- Do shared work and verification upstream. Keep the [single Hydrogen configuration guide](docs/hydrogen/README.md) current when downstream settings must change. A revision is available for import only after it reaches upstream `main`. Keep private settings and credentials out of the guide.
 
 ## Verification
 
