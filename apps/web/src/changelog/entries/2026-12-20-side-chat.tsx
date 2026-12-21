@@ -31,7 +31,7 @@ export const entry: ChangelogNote = {
   title: "Ask questions in a side chat",
   summary: "Ask about the current task without interrupting it.",
   points: [
-    "Choose Side chat beside Changes in the panel. It starts with the main chat’s model and context.",
+    "Open a new tab in the panel and choose Side chat. Each side chat has its own tab and starts with the main chat’s context.",
     "Choose a different model or thinking level for each side chat.",
     "Review a request before sending it to the main chat. Select From side chat there to reopen the discussion.",
   ],

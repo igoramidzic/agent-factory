@@ -2,9 +2,11 @@ import { createClient, listAllEvents } from "@af/client/browser";
 import { loadEnv } from "@af/core";
 import { ScriptedModel, promptOf } from "@af/core/testing";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
-import { expect, it } from "vitest";
+import { createModelRegistry } from "@af/models";
+import { expect, it, vi } from "vitest";
 import { buildApp } from "../src/app";
 import { createTokenAuth, generateToken, hashToken } from "../src/auth";
+import { titleOptions } from "../src/bootstrap";
 import { createSideChats } from "../src/side-chats";
 
 it.skipIf(!hasTestDatabase)(
@@ -205,6 +207,86 @@ it.skipIf(!hasTestDatabase)(
       ]);
       expect(JSON.stringify(visible)).not.toContain(answerForTask.text);
       await expect(other.sideChats(background.id, chatId)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await app.close();
+      await db.cleanup();
+    }
+  },
+);
+
+it.skipIf(!hasTestDatabase)(
+  "names a side chat once from its first question and keeps the question if naming fails",
+  async () => {
+    const db = await createTestDatabase();
+    const { store } = db;
+    const env = loadEnv({ AF_PROFILE: "local", ANTHROPIC_API_KEY: "test" });
+    const models = new ScriptedModel(() => [[{ text: "Three attempts." }]]);
+    const titles = ["Explain payment retry limits", ""];
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      const text = titles.shift();
+      if (!text) return new Response(null, { status: 503 });
+      return Response.json({
+        id: "msg_title",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-5-5",
+        content: [{ type: "text", text }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: { input_tokens: 40, output_tokens: 5 },
+      });
+    });
+    const naming = titleOptions(
+      { ...env, AF_TITLE_MODEL: "anthropic:claude-sonnet-5-5" },
+      store,
+      createModelRegistry(env, { fetch }),
+    );
+    const app = await buildApp({
+      store,
+      auth: createTokenAuth(store),
+      conversationsEnabled: true,
+      sideChats: createSideChats(store, models, env, naming.titleModel),
+    });
+    try {
+      const baseUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+      const token = generateToken();
+      const user = await store.upsertUser({
+        email: "owner@example.com",
+        displayName: "owner",
+        isAdmin: false,
+        scmLogins: {},
+      });
+      await store.createApiToken({ userId: user.id, tokenHash: hashToken(token), name: "owner" });
+      const owner = createClient({ baseUrl, token });
+      const task = await owner.createConversation({
+        prompt: "Explain retries",
+        requestId: crypto.randomUUID(),
+      });
+      const chatId = crypto.randomUUID();
+      const question = "how many times do paymnts retry?";
+      await owner.askSideChat(task.id, { chatId, id: crypto.randomUUID(), after: 0, question });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls[0]![1]?.body).toContain(question);
+      // Later questions keep the name.
+      await owner.askSideChat(task.id, {
+        chatId,
+        id: crypto.randomUUID(),
+        after: 1,
+        question: "And refunds?",
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const other = crypto.randomUUID();
+      await owner.askSideChat(task.id, {
+        chatId: other,
+        id: crypto.randomUUID(),
+        after: 0,
+        question: "Who wrote this?",
+      });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect((await owner.sideChats(task.id)).chats).toEqual([
+        { id: other, title: "Who wrote this?" },
+        { id: chatId, title: "Explain payment retry limits" },
+      ]);
     } finally {
       await app.close();
       await db.cleanup();

@@ -1,4 +1,12 @@
-import { runSideChat, type Env, type ModelRegistry, type SideQuestion, type Task } from "@af/core";
+import {
+  generateTaskTitle,
+  runSideChat,
+  type Env,
+  type LanguageModel,
+  type ModelRegistry,
+  type SideQuestion,
+  type Task,
+} from "@af/core";
 import type { PgStore } from "@af/db";
 import { HttpError } from "./errors";
 
@@ -10,6 +18,8 @@ export function createSideChats(
     Env,
     "AF_AUTHOR_MODEL" | "AF_MODEL_EFFORT" | "AF_CONTEXT_BUDGET" | "AF_CONVERSATION_MAX"
   >,
+  /** Names a new side chat from its first question, like a new chat. */
+  titleModel?: (tlaId: string | null, chatModel?: string) => Promise<LanguageModel>,
 ) {
   const chats = store.sideChats;
   const mainModel = async (task: Task) =>
@@ -45,6 +55,15 @@ export function createSideChats(
           task.repoId ? store.getAccessibleRepo(task.requesterId, task.repoId) : null,
           chats.activity(task.id),
         ]);
+        // Named alongside the first answer, so the name is ready when the answer is.
+        const naming =
+          input.after === 0 && titleModel
+            ? titleModel(task.tlaId, model)
+                .then((titleModel) =>
+                  generateTaskTitle(titleModel, input.question, null, AbortSignal.timeout(15_000)),
+                )
+                .catch(() => "")
+            : undefined;
         let reply;
         try {
           reply = await runSideChat(
@@ -72,7 +91,10 @@ export function createSideChats(
             "Could not answer in the side chat. Try again.",
           );
         }
-        return await chats.append(task.id, { ...input, model, effort }, reply);
+        const turn = await chats.append(task.id, { ...input, model, effort }, reply);
+        const title = await naming;
+        if (title) await chats.name(task.id, input.chatId, title).catch(() => undefined);
+        return turn;
       } finally {
         active--;
       }

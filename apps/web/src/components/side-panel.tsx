@@ -1,7 +1,5 @@
 import {
-  CloudIcon,
   FileDiffIcon,
-  FileTextIcon,
   Maximize2Icon,
   Minimize2Icon,
   MessageCircleIcon,
@@ -12,12 +10,6 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 /** What the panel beside a chat can show. Each opens as a tab. */
@@ -30,29 +22,33 @@ export const PANEL_TOOLS = [
     icon: MessageCircleIcon,
   },
 ] as const satisfies readonly { id: string; label: string; hint: string; icon: LucideIcon }[];
-export type PanelTab = (typeof PANEL_TOOLS)[number]["id"];
+export type PanelTool = (typeof PANEL_TOOLS)[number]["id"];
+
+export type SidePanelTab = { id: string; label: string; icon: LucideIcon };
+export const NEW_TAB_ICON = PlusIcon;
 
 /**
- * The panel beside a chat. It opens on what it can show. Whatever is picked becomes a tab
- * along the top, beside the controls that fill the window with the panel or put it away.
+ * The panel beside a chat. Each thing it shows is a tab along the top, beside the controls
+ * that open a new tab, fill the window with the panel or put it away.
  */
 export function SidePanel({
-  tab,
-  sideChatAvailable,
-  sourceLabel,
-  environment = false,
-  onTab,
+  tabs,
+  active,
+  onSelect,
+  onCloseTab,
+  onNewTab,
   full,
   onFull,
   onClose,
   children,
 }: {
-  /** The open tab. Without one, the panel lists what it can show. */
-  tab: PanelTab | null;
-  sideChatAvailable?: boolean;
-  sourceLabel?: string;
-  environment?: boolean;
-  onTab: (tab: PanelTab | null) => void;
+  tabs: SidePanelTab[];
+  /** The id of the tab shown. */
+  active: string;
+  onSelect: (id: string) => void;
+  onCloseTab: (id: string) => void;
+  /** Without it, no other tab can be opened. */
+  onNewTab?: (() => void) | undefined;
   full: boolean;
   onFull: (full: boolean) => void;
   onClose: () => void;
@@ -74,31 +70,13 @@ export function SidePanel({
     document.addEventListener("keydown", listen);
     return () => document.removeEventListener("keydown", listen);
   }, []);
-  const tools = PANEL_TOOLS.filter((tool) => tool.id !== "side-chat" || sideChatAvailable);
-  const picked: { id: string; label: string; icon: LucideIcon }[] = sourceLabel
-    ? [{ id: "source", label: sourceLabel, icon: FileTextIcon }]
-    : environment
-      ? [{ id: "environment", label: "Environment", icon: CloudIcon }]
-      : tools.filter((tool) => tool.id === tab);
-  // With nothing picked, the panel is a new tab of its own: closing it puts the panel away.
-  const tabs = picked.length
-    ? picked.map((open) => ({
-        ...open,
-        closeLabel: `Close ${open.label} tab`,
-        close: () => {
-          if (!environment) onTab(null);
-          onClose();
-        },
-      }))
-    : [
-        {
-          id: "new",
-          label: "New tab",
-          icon: PlusIcon,
-          closeLabel: "Close new tab",
-          close: onClose,
-        },
-      ];
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [active]);
+  const blank = tabs.find((tab) => tab.id === active)?.icon === NEW_TAB_ICON;
   return (
     <section
       ref={panel}
@@ -107,60 +85,66 @@ export function SidePanel({
     >
       {/* As tall as the bar over the chat, so their lines meet. */}
       <header className="box-content flex min-h-12 shrink-0 items-center gap-1 border-b border-input px-2">
-        <div role="tablist" aria-label="Open tools" className="flex min-w-0 items-center gap-1">
-          {tabs.map(({ id, label, icon: Icon, closeLabel, close }) => (
-            <div key={id} className="group flex h-8 min-w-0 items-center bg-muted pr-1">
-              <button
-                type="button"
-                role="tab"
-                aria-selected
-                className="flex h-full min-w-0 cursor-default items-center gap-2 pr-2 pl-2.5 font-medium outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        <div
+          ref={strip}
+          role="tablist"
+          aria-label="Open tools"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+        >
+          {tabs.map(({ id, label, icon: Icon }) => {
+            const selected = id === active;
+            return (
+              <div
+                key={id}
+                className={cn(
+                  "group flex h-8 w-44 shrink-0 items-center pr-1",
+                  selected ? "bg-muted" : "text-muted-foreground hover:bg-muted/60",
+                )}
               >
-                <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                <span title={label} className="truncate">
-                  {label}
-                </span>
-              </button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={closeLabel}
-                title="Close tab"
-                className="text-muted-foreground"
-                onClick={close}
-              >
-                <XIcon />
-              </Button>
-            </div>
-          ))}
-        </div>
-        {!environment && picked.length > 0 && (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="New tab"
-                title="New tab"
-                className="shrink-0 text-muted-foreground"
-              >
-                <PlusIcon />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-64">
-              {tools.map(({ id, label, hint, icon: Icon }) => (
-                <DropdownMenuItem key={id} onSelect={() => onTab(id)}>
-                  <Icon />
-                  <span className="grid">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => onSelect(id)}
+                  className={cn(
+                    "flex h-full min-w-0 flex-1 items-center gap-2 pr-2 pl-2.5 outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    selected
+                      ? "cursor-default font-medium"
+                      : "cursor-pointer hover:text-foreground",
+                  )}
+                >
+                  <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span title={label} className="truncate">
                     {label}
-                    <span className="text-muted-foreground">{hint}</span>
                   </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                </button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Close ${label === "New tab" ? "new tab" : label + " tab"}`}
+                  title="Close tab"
+                  className="text-muted-foreground"
+                  onClick={() => onCloseTab(id)}
+                >
+                  <XIcon />
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+        {onNewTab && !blank && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="New tab"
+            title="New tab"
+            className="shrink-0 text-muted-foreground"
+            onClick={onNewTab}
+          >
+            <PlusIcon />
+          </Button>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
           <Button
@@ -186,37 +170,68 @@ export function SidePanel({
           </Button>
         </div>
       </header>
-      <div className="min-h-0 flex-1">
-        {tab || sourceLabel || environment ? (
-          children
-        ) : (
-          <div className="flex h-full overflow-y-auto p-6">
-            <div className="m-auto w-full max-w-72">
-              <h2 id="panel-tools" className="mb-2 px-3 font-medium text-muted-foreground">
-                Tools
-              </h2>
-              <ul aria-labelledby="panel-tools" className="flex flex-col">
-                {tools.map(({ id, label, hint, icon: Icon }) => (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      title={hint}
-                      onClick={() => onTab(id)}
-                      className={cn(
-                        "flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-sm outline-none",
-                        "hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring",
-                      )}
-                    >
-                      <Icon aria-hidden="true" className="size-4 shrink-0" />
-                      {label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+      <div role="tabpanel" className="min-h-0 flex-1">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/** A new tab lists what it can become: a tool, or a side chat started before. */
+export function NewTab({
+  tools,
+  chats,
+  onTool,
+  onChat,
+}: {
+  tools: readonly { id: PanelTool; label: string; hint: string; icon: LucideIcon }[];
+  chats?: readonly { id: string; title: string }[] | undefined;
+  onTool: (tool: PanelTool) => void;
+  onChat: (chatId: string) => void;
+}) {
+  const item = cn(
+    "flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-sm outline-none",
+    "hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring",
+  );
+  return (
+    <div className="flex h-full overflow-y-auto p-6">
+      <div className="m-auto grid w-full max-w-72 gap-6">
+        <div>
+          <h2 id="panel-tools" className="mb-2 px-3 font-medium text-muted-foreground">
+            Tools
+          </h2>
+          <ul aria-labelledby="panel-tools" className="flex flex-col">
+            {tools.map(({ id, label, hint, icon: Icon }) => (
+              <li key={id}>
+                <button type="button" title={hint} onClick={() => onTool(id)} className={item}>
+                  <Icon aria-hidden="true" className="size-4 shrink-0" />
+                  {label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {!!chats?.length && (
+          <div>
+            <h2 id="panel-side-chats" className="mb-2 px-3 font-medium text-muted-foreground">
+              Side chats
+            </h2>
+            <ul aria-labelledby="panel-side-chats" className="flex flex-col">
+              {chats.map(({ id, title }) => (
+                <li key={id}>
+                  <button type="button" onClick={() => onChat(id)} className={item}>
+                    <MessageCircleIcon
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="truncate">{title}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
-    </section>
+    </div>
   );
 }

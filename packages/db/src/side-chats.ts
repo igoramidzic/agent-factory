@@ -6,12 +6,23 @@ export class SideChats {
 
   async history(taskId: string, chatId?: string): Promise<SideChatHistory> {
     const { rows: chats } = await this.pool.query<{ id: string; title: string }>(
-      `SELECT chat_id AS id, left(max(question) FILTER (WHERE position=1), 100) AS title
-       FROM side_chat_turns WHERE task_id=$1 GROUP BY chat_id ORDER BY max(created_at) DESC`,
+      `SELECT s.chat_id AS id,
+         coalesce(max(n.title), left(max(s.question) FILTER (WHERE s.position=1), 100)) AS title
+       FROM side_chat_turns s
+       LEFT JOIN side_chat_titles n ON n.task_id=s.task_id AND n.chat_id=s.chat_id
+       WHERE s.task_id=$1 GROUP BY s.chat_id ORDER BY max(s.created_at) DESC`,
       [taskId],
     );
     const selected = chatId ?? chats[0]?.id;
     return { chats, turns: selected ? await this.turns(taskId, selected) : [] };
+  }
+
+  /** Names a side chat once. A later name never replaces it. */
+  async name(taskId: string, chatId: string, title: string) {
+    await this.pool.query(
+      `INSERT INTO side_chat_titles(task_id,chat_id,title) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+      [taskId, chatId, title],
+    );
   }
 
   async turns(taskId: string, chatId: string) {

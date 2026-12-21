@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient, type SideTurn } from "@af/client/browser";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
@@ -33,6 +33,17 @@ function open(client: Partial<AgentFactoryClient>) {
 const button = (name: string) => screen.getByRole("button", { name });
 const input = () => screen.findByRole("textbox", { name: "Message side chat" });
 const history = () => within(screen.getByRole("log", { name: "Side conversation" }));
+const tabs = () =>
+  within(screen.getByRole("tablist", { name: "Open tools" }))
+    .getAllByRole("tab")
+    .map((tab) => [tab.textContent, tab.getAttribute("aria-selected")]);
+// Side chats are started like any tool: from a new tab.
+async function newSideChat(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(button("New tab"));
+  await user.click(
+    within(screen.getByRole("list", { name: "Tools" })).getByRole("button", { name: "Side chat" }),
+  );
+}
 const proposal: SideTurn = {
   id: crypto.randomUUID(),
   question: "Please do that",
@@ -128,9 +139,17 @@ it("answers separately, previews a handoff and sends only once confirmed without
     scopeVersion: 3,
   });
   expect((main as HTMLTextAreaElement).value).toBe("Unsent draft");
-  await user.click(button("New side chat"));
+  expect(tabs()).toEqual([["What helps?", "true"]]);
+  // Each side chat opens in a tab of its own; the first stays open beside it.
+  await newSideChat(user);
   await screen.findByText("Ask a question on the side");
   expect(history().queryByText(proposal.text)).toBeNull();
+  expect(tabs()).toEqual([
+    ["What helps?", "false"],
+    ["New side chat", "true"],
+  ]);
+  await user.click(screen.getByRole("tab", { name: "What helps?" }));
+  await history().findByText("Sent to main chat");
   expect(askSideChat).toHaveBeenCalledTimes(2);
 });
 
@@ -179,7 +198,7 @@ it("starts with the main model, switches only this side chat and restores its la
   await user.click(button("Send to main chat"));
   await history().findByText("Sent to main chat");
   expect(sendMessage.mock.calls[0]?.[1].turn).toEqual({ intent: "ask" });
-  await user.click(button("New side chat"));
+  await newSideChat(user);
   await screen.findByText("Ask a question on the side");
   expect(side().title).toBe(main);
 });
@@ -214,19 +233,48 @@ it("opens the referenced thread from replay and keeps side drafts separate when 
   await screen.findByText("Sent to main chat");
   expect(sideChats).toHaveBeenCalledWith(task.id, chatId);
   expect(button("Side chat model").title).toBe("other");
+  expect(tabs()).toEqual([["Original", "true"]]);
   await user.type(await input(), "Next question");
-  await user.click(button("Close Side chat tab"));
-  await user.click(button("Show panel"));
-  await user.click(button("Changes"));
+  // Another tool opens beside it, and the draft waits in its tab.
   await user.click(button("New tab"));
-  await user.click(await screen.findByRole("menuitem", { name: /^Side chat/ }));
+  await user.click(button("Changes"));
+  expect(tabs()).toEqual([
+    ["Original", "false"],
+    ["Changes", "true"],
+  ]);
+  await user.click(screen.getByRole("tab", { name: "Original" }));
   expect(((await input()) as HTMLTextAreaElement).value).toBe("Next question");
-  await user.click(button("Side chat history"));
-  await user.click(await screen.findByRole("menuitem", { name: "More recent" }));
+  // A new tab lists earlier side chats; picking one opens it in that tab.
+  await user.click(button("New tab"));
+  const earlier = within(screen.getByRole("list", { name: "Side chats" }));
+  await user.click(earlier.getByRole("button", { name: "More recent" }));
   await screen.findByText("Ask a question on the side");
+  expect(tabs()).toEqual([
+    ["Original", "false"],
+    ["More recent", "true"],
+    ["Changes", "false"],
+  ]);
   expect(button("Side chat model").title).toBe(task.model);
   expect(((await input()) as HTMLTextAreaElement).value).toBe("");
   expect(history().queryByText(proposal.question)).toBeNull();
+  // Picking a chat that is already open shows its tab instead of opening another.
+  await user.click(button("New tab"));
+  await user.click(
+    within(screen.getByRole("list", { name: "Side chats" })).getByRole("button", {
+      name: "Original",
+    }),
+  );
+  expect(tabs()).toEqual([
+    ["Original", "true"],
+    ["More recent", "false"],
+    ["Changes", "false"],
+  ]);
+  expect(((await input()) as HTMLTextAreaElement).value).toBe("Next question");
+  await user.click(button("Close Original tab"));
+  expect(tabs()).toEqual([
+    ["More recent", "true"],
+    ["Changes", "false"],
+  ]);
 });
 
 it("recovers history and failed questions and never automatically resends a failed handoff", async () => {
@@ -268,4 +316,33 @@ it("does not offer or load side chats when viewing someone else's task", async (
   expect(screen.queryByRole("button", { name: "Show panel" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Side chat" })).toBeNull();
   expect(sideChats).not.toHaveBeenCalled();
+});
+
+it("titles a new side chat's tab with its first question at once, then with its generated name", async () => {
+  const user = userEvent.setup();
+  let answer!: (turn: SideTurn) => void;
+  let named = false;
+  const askSideChat = vi.fn<AgentFactoryClient["askSideChat"]>(
+    (_, input) =>
+      new Promise((resolve) => {
+        answer = (turn) => {
+          named = true;
+          resolve({ ...turn, id: input.id, question: input.question });
+        };
+      }),
+  );
+  const sideChats = vi.fn<AgentFactoryClient["sideChats"]>(async () => ({
+    chats: named
+      ? [{ id: askSideChat.mock.calls[0]![1].chatId, title: "Explain retry limits" }]
+      : [],
+    turns: [],
+  }));
+  open({ askSideChat, sideChats });
+  await user.click(await screen.findByRole("button", { name: "Show panel" }));
+  await user.click(button("Side chat"));
+  expect(tabs()).toEqual([["New side chat", "true"]]);
+  await user.type(await input(), "how many times do paymnts retry?{Enter}");
+  expect(tabs()).toEqual([["how many times do paymnts retry?", "true"]]);
+  answer({ ...proposal, kind: "answer", text: "Three times." });
+  await waitFor(() => expect(tabs()).toEqual([["Explain retry limits", "true"]]));
 });

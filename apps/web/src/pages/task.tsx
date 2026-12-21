@@ -9,7 +9,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
+  CloudIcon,
   FileDiffIcon,
+  FileTextIcon,
   LinkIcon,
   MessageCircleIcon,
   SquareIcon,
@@ -40,7 +42,13 @@ import { Page } from "@/components/layout/page";
 import { Markdown } from "@/components/markdown";
 import { PendingInput, QuestionForm } from "@/components/pending-input";
 import { SideChat, useSideChat } from "@/components/side-chat";
-import { PANEL_TOOLS, SidePanel } from "@/components/side-panel";
+import {
+  NEW_TAB_ICON,
+  NewTab,
+  PANEL_TOOLS,
+  SidePanel,
+  type SidePanelTab,
+} from "@/components/side-panel";
 import { TaskContainers } from "@/components/task-containers";
 import { SourcePreview, type Source } from "@/components/source-preview";
 import {
@@ -51,7 +59,7 @@ import {
 } from "@/components/environment-setup";
 import { ThreadSwitcher } from "@/components/environment-targets";
 import { useSideBySide } from "@/hooks/use-changes";
-import { TaskSplit } from "@/components/task-split";
+import { SLIDE_MS, TaskSplit } from "@/components/task-split";
 import { copyChatLink } from "@/components/task-summary";
 import { TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -68,7 +76,7 @@ import { ModelChange } from "@/components/model-change";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ComposerAction } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
-import { useChangesPanel, usePanelTab, useTaskChanges } from "@/hooks/use-changes";
+import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
@@ -255,21 +263,23 @@ function TaskDetail({ id }: { id: string }) {
   }, [user.id, id, finishedAt]);
   const saved = feed.activity.changes;
   const [panel, setPanel] = useChangesPanel(id);
-  const [savedTab, setTab] = usePanelTab(
-    id,
-    PANEL_TOOLS.map((tool) => tool.id),
-  );
   const sideChatAvailable = !!(
     task.data?.mine &&
     task.data.sideChatAvailable &&
     !task.data.setupEnvironment
   );
-  const tab = savedTab === "side-chat" && !sideChatAvailable ? null : savedTab;
+  const panelTabs = usePanelTabs(
+    id,
+    (t) => t.tool !== "side-chat" || sideChatAvailable,
+    panel !== "closed",
+  );
+  const panelTools = PANEL_TOOLS.filter((t) => t.id !== "side-chat" || sideChatAvailable);
   const [source, setSource] = useState<Source>();
-  const viewing = !source && panel !== "closed" && tab === "changes";
+  const tab = source ? undefined : panelTabs.active;
+  const viewing = panel !== "closed" && tab?.tool === "changes";
   const openChanges = () => {
     setSource(undefined);
-    setTab("changes");
+    panelTabs.open("changes");
     setPanel(panel === "full" ? "full" : "open");
   };
   // Every save says what it holds. Tasks from before that are asked once.
@@ -335,7 +345,8 @@ function TaskDetail({ id }: { id: string }) {
   const side = useSideChat(
     id,
     task.data,
-    beside && !source && tab === "side-chat",
+    beside && tab?.tool === "side-chat" ? tab.id : undefined,
+    beside && sideChatAvailable && !isSetup,
     async (sideChatId, requestId, text) => {
       // A handoff must never consume the unsent main draft or its model overrides.
       const updated = await client.sendMessage(id, {
@@ -349,40 +360,71 @@ function TaskDetail({ id }: { id: string }) {
       jumpToLatest();
     },
   );
-  const selectSideChat = side.select;
+  const openTab = panelTabs.open;
   const openSideChat = useCallback(
     (chatId: string) => {
       setSource(undefined);
-      selectSideChat(chatId);
-      setTab("side-chat");
+      openTab("side-chat", chatId);
       setPanel("open");
     },
-    [setPanel, setTab, selectSideChat],
+    [setPanel, openTab],
   );
+  const chatTitle = (chatId: string) => side.title(chatId) ?? "New side chat";
+  const tabs: SidePanelTab[] = isSetup
+    ? [{ id: "environment", label: "Environment", icon: CloudIcon }]
+    : // A source opened on its own is the only tab.
+      panelTabs.tabs
+        .filter((t) => !(source && t.id === "new"))
+        .map((t) =>
+          t.tool === "side-chat"
+            ? { id: t.id, label: chatTitle(t.id), icon: MessageCircleIcon }
+            : t.tool === "changes"
+              ? { id: t.id, label: "Changes", icon: FileDiffIcon }
+              : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
+        );
+  if (source) tabs.push({ id: "source", label: source.label, icon: FileTextIcon });
 
   const panelButton = useRef<HTMLButtonElement>(null);
+  const closePanel = () => {
+    setPanel("closed");
+    if (isSetup) {
+      setSource(undefined);
+      showSetup(false);
+    }
+    // Once the conversation can take the focus again.
+    requestAnimationFrame(() => panelButton.current?.focus({ preventScroll: true }));
+  };
   const sidePanel = (content: ReactNode) => (
     <SidePanel
-      environment={!!isSetup}
-      tab={isSetup ? null : tab}
-      sideChatAvailable={sideChatAvailable}
-      sourceLabel={source?.label}
-      onTab={(next) => {
+      tabs={tabs}
+      active={source ? "source" : isSetup ? "environment" : panelTabs.active.id}
+      onSelect={(tabId) => {
+        if (tabId === "source") return;
         setSource(undefined);
-        if (isSetup) showSetup(true);
-        setTab(next);
+        if (!isSetup) panelTabs.select(tabId);
       }}
+      onCloseTab={(tabId) => {
+        if (tabId === "source") {
+          // A source opened on its own leaves no tab behind. It stays on screen while the
+          // panel slides away, so the panel never empties as it closes.
+          if (panelTabs.tabs.some((t) => t.tool)) setSource(undefined);
+          else {
+            closePanel();
+            setTimeout(() => setSource(undefined), SLIDE_MS);
+          }
+        } else if (tabId === "environment" || !panelTabs.close(tabId)) closePanel();
+      }}
+      onNewTab={
+        isSetup
+          ? undefined
+          : () => {
+              setSource(undefined);
+              panelTabs.add();
+            }
+      }
       full={panel === "full"}
       onFull={(full) => setPanel(full ? "full" : "open")}
-      onClose={() => {
-        setPanel("closed");
-        if (isSetup) {
-          setSource(undefined);
-          showSetup(false);
-        }
-        // Once the conversation can take the focus again.
-        requestAnimationFrame(() => panelButton.current?.focus({ preventScroll: true }));
-      }}
+      onClose={closePanel}
     >
       {content}
     </SidePanel>
@@ -602,8 +644,16 @@ function TaskDetail({ id }: { id: string }) {
             source={source}
             client={client}
           />
-        ) : tab === "side-chat" ? (
+        ) : tab?.tool === null ? (
+          <NewTab
+            tools={panelTools}
+            chats={sideChatAvailable ? side.chats : undefined}
+            onTool={(tool) => panelTabs.pick(tab.id, tool)}
+            onChat={(chatId) => panelTabs.pick(tab.id, "side-chat", chatId)}
+          />
+        ) : tab?.tool === "side-chat" ? (
           <SideChat
+            key={tab.id}
             chat={side}
             blocked={
               waiting

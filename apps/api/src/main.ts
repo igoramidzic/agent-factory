@@ -202,7 +202,7 @@ const reviews =
 const models = createModelRegistry(env);
 const app = await buildApp({
   conversationsEnabled: env.AF_CONVERSATIONS_ENABLED,
-  sideChats: createSideChats(store, models, env),
+  sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
   executionEnabled: env.AF_CONVERSATION_EXECUTION,
   editingEnabled:
     env.AF_CONVERSATIONS_ENABLED && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,

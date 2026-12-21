@@ -435,13 +435,21 @@ it("opens the panel on what it can show, and keeps the pick as a tab", async () 
   await panel();
   expect(side.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
 
-  // Another can be opened beside it.
+  // Another can be opened beside it, as a new tab that lists the tools.
   await user.click(side.getByRole("button", { name: "New tab" }));
-  expect(await screen.findByRole("menuitem", { name: /^Changes/ })).toBeDefined();
-  await user.keyboard("{Escape}");
+  expect(side.getByRole("tab", { name: "New tab" }).getAttribute("aria-selected")).toBe("true");
+  expect(side.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("false");
+  side.getByRole("heading", { name: "Tools" });
+  expect(side.queryByRole("button", { name: "New tab" })).toBeNull();
+  await user.click(side.getByRole("button", { name: "Close new tab" }));
+  expect(side.getByRole("tab", { name: "Changes" }).getAttribute("aria-selected")).toBe("true");
+  await panel();
 
-  // Closing the last tab dismisses the panel and clears the selection.
+  // Closing the last tab dismisses the panel and clears the selection. Its content stays
+  // while the panel slides away, rather than flashing the empty new tab.
   await user.click(side.getByRole("button", { name: "Close Changes tab" }));
+  expect(screen.getByRole("complementary", { name: "Changes", hidden: true })).toBeDefined();
+  expect(screen.queryByRole("tab", { name: "New tab", hidden: true })).toBeNull();
   await waitFor(() => expect(screen.queryByRole("region", { name: "Side panel" })).toBeNull());
   await user.click(screen.getByRole("button", { name: "Show panel" }));
   expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull();

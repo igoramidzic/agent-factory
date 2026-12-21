@@ -112,6 +112,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0032_environment_access",
       "0033_workspace_route",
       "0034_remove_onboarding",
+      "0035_side_chat_titles",
     ]);
   });
 
@@ -716,6 +717,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0032_environment_access",
         "0033_workspace_route",
         "0034_remove_onboarding",
+        "0035_side_chat_titles",
       ]);
     } finally {
       await fresh.cleanup();

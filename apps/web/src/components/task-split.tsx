@@ -10,7 +10,8 @@ import {
 import { useSideBySide, type PanelState } from "@/hooks/use-changes";
 import { cn } from "@/lib/utils";
 
-const SLIDE_MS = 300;
+/** How long the panel takes to open or close (`duration-300`). */
+export const SLIDE_MS = 300;
 // A little under half of what the sidebar leaves: the page keeps the larger share.
 const WIDTH = "clamp(26rem, 45cqw, 64rem)";
 /** Neither side is dragged narrower than this, in pixels. */

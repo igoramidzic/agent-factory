@@ -1,25 +1,12 @@
 import type { SideChatHistory, SideQuestion, SideTurn, TaskDetailDto } from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowUpIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  LoaderIcon,
-  MessageCircleIcon,
-  SquarePenIcon,
-} from "lucide-react";
+import { ArrowUpIcon, CheckIcon, LoaderIcon, MessageCircleIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ComposerForm } from "@/components/composer-dock";
 import { Markdown } from "@/components/markdown";
 import { ModelPicker } from "@/components/model-picker";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { errorMessage } from "@/lib/format";
 import { chatChoice, modelName, type ModelChoice } from "@/lib/models";
 import { useSession } from "@/lib/session";
@@ -60,32 +47,41 @@ export function SideRequest({
 
 const preview = (turn: SideTurn) => (turn.kind === "request" ? turn.text : turn.question);
 
-// The task page owns this state so switching tools or hiding the panel never
+// The task page owns this state so switching tabs or hiding the panel never
 // discards a question in progress or gives it to the main composer.
+// Each side chat has its own tab; `chatId` is the one shown.
 export function useSideChat(
   taskId: string,
   task: TaskDetailDto | undefined,
-  open: boolean,
+  chatId: string | undefined,
+  listed: boolean,
   forward: (chatId: string, turnId: string, text: string) => Promise<void>,
 ) {
   const { client, user } = useSession();
   const cache = useQueryClient();
-  const [selected, select] = useState<string>();
-  const [empty] = useState(() => crypto.randomUUID());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [choices, setChoices] = useState<Record<string, Partial<ModelChoice>>>({});
   const [review, setReview] = useState<Record<string, boolean>>({});
   const key = ["side-chats", user.id, taskId];
   const history = useQuery({
-    queryKey: [...key, selected],
-    queryFn: () => client.sideChats(taskId, selected),
-    enabled: open,
+    queryKey: [...key, chatId],
+    queryFn: () => client.sideChats(taskId, chatId),
+    enabled: !!chatId,
     refetchOnWindowFocus: false,
     retry: false,
   });
-  const chats = history.data?.chats ?? [];
+  // Every side chat of the task, to title their tabs and reopen them from a new tab.
+  const list = useQuery({
+    queryKey: [...key, "list"],
+    queryFn: () => client.sideChats(taskId),
+    enabled: listed,
+    refetchOnWindowFocus: false,
+    retry: false,
+    select: (data) => data.chats,
+  });
+  const chats = list.data ?? history.data?.chats ?? [];
   const turns = history.data?.turns ?? [];
-  const chatId = selected ?? chats[0]?.id ?? empty;
+  chatId ??= "";
   const models = history.data?.models;
   const latest = turns.at(-1);
   const model = latest?.model ?? task?.model ?? history.data?.mainModel;
@@ -105,18 +101,26 @@ export function useSideChat(
       }));
       // Use the persisted turn immediately, even when the panel is hidden.
       // A different tab may already have refreshed this same exchange.
-      cache.setQueryData<SideChatHistory>([...key, selected], (data) => {
-        if (!data || chatId !== input.chatId || data.turns.length !== input.after) return data;
-        const current = data.chats.find((c) => c.id === chatId) ?? {
-          id: chatId,
-          title: input.question.slice(0, 100),
-        };
-        return {
-          ...data,
-          chats: [current, ...data.chats.filter((c) => c.id !== chatId)],
-          turns: [...data.turns, turn],
-        };
-      });
+      const title = { id: input.chatId, title: input.question.slice(0, 100) };
+      cache.setQueryData<SideChatHistory>([...key, input.chatId], (data) =>
+        !data || data.turns.length !== input.after
+          ? data
+          : {
+              ...data,
+              chats: [
+                data.chats.find((c) => c.id === input.chatId) ?? title,
+                ...data.chats.filter((c) => c.id !== input.chatId),
+              ],
+              turns: [...data.turns, turn],
+            },
+      );
+      cache.setQueryData<SideChatHistory>([...key, "list"], (data) =>
+        !data || data.chats.some((c) => c.id === input.chatId)
+          ? data
+          : { ...data, chats: [title, ...data.chats] },
+      );
+      // A new chat's clearer name is ready with its first answer.
+      if (!input.after) void cache.invalidateQueries({ queryKey: [...key, "list"] });
     },
     onError,
   });
@@ -147,7 +151,12 @@ export function useSideChat(
     chats,
     turns,
     chatId,
-    select,
+    /** A side chat's name, or its first question while that is being answered. */
+    title: (id: string) =>
+      chats.find((c) => c.id === id)?.title ??
+      (ask.isPending && ask.variables.chatId === id && !ask.variables.after
+        ? ask.variables.question.slice(0, 100)
+        : undefined),
     draft,
     model,
     models,
@@ -193,14 +202,13 @@ export function SideChat({
   chat: ReturnType<typeof useSideChat>;
   blocked: string | undefined;
 }) {
-  const { history, chats, chatId, turns, pending, busy } = chat;
+  const { history, chatId, turns, pending, busy } = chat;
   const scroll = useRef<HTMLDivElement>(null);
   const latest = turns.at(-1);
   const reviewing = latest && chat.reviewing(latest);
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [chatId, turns.length, pending, reviewing, chat.error]);
-  const title = chats.find((c) => c.id === chatId)?.title ?? "New side chat";
   if (history.isError)
     return (
       <div className="grid justify-items-start gap-3 p-4">
@@ -217,42 +225,7 @@ export function SideChat({
       </p>
     );
   return (
-    <div className="mx-auto flex h-full max-w-3xl flex-col gap-2 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] wrap-anywhere">
-      <div className="flex items-center justify-between gap-2 pt-3">
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-2 min-w-0 shrink"
-              aria-label="Side chat history"
-              disabled={!chats.length || busy}
-            >
-              <span className="truncate">{title}</span>
-              <ChevronDownIcon />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-64">
-            {chats.map((c) => (
-              <DropdownMenuItem key={c.id} onSelect={() => chat.select(c.id)}>
-                <span className="truncate">{c.title}</span>
-                {chatId === c.id && <CheckIcon />}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="text-muted-foreground"
-          aria-label="New side chat"
-          title="New side chat"
-          disabled={busy || !turns.length}
-          onClick={() => chat.select(crypto.randomUUID())}
-        >
-          <SquarePenIcon />
-        </Button>
-      </div>
+    <div className="mx-auto flex h-full max-w-3xl flex-col gap-2 px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] wrap-anywhere">
       <div
         ref={scroll}
         role="log"
