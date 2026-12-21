@@ -405,6 +405,38 @@
     }
   }
 
+  /* Finished work slides up into the line that sums it up, which opens to make room for
+   * it. Keep their length in step with FOLD_MS. */
+  --animate-fold: fold 450ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  --animate-unfold: unfold 450ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  --animate-fold-space: fold-space 450ms cubic-bezier(0.4, 0, 0.2, 1) both;
+
+  @keyframes fold {
+    from {
+      grid-template-rows: 1fr;
+    }
+    to {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+
+  @keyframes unfold {
+    from {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+    to {
+      grid-template-rows: 1fr;
+    }
+  }
+
+  @keyframes fold-space {
+    from {
+      padding-block: 0;
+    }
+  }
+
   /* The first thing on an empty page rises into place; set animation-delay. */
   --animate-enter: enter-page 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
 

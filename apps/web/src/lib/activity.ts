@@ -501,7 +501,11 @@ export type TimelineItem =
               totalMs?: number | undefined;
               citations: FileCitation[];
               pluginActions?: { taskId: string; ids: string[] };
+              /** What it said while working, before the answer. */
+              narration?: string;
             };
+            /** While it streams: where the text after its latest tool call or command starts. */
+            answer?: { id: string; from: number; at: string };
             submitted?: boolean;
             submission?: string;
             unanswered?: string;
@@ -655,6 +659,13 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
   const commands = new Map<string, CommandItem>();
   let submission: number | undefined;
   let answer: { id: string; item: Extract<TimelineItem, { kind: "message" }> } | undefined;
+  const worked = new Set<string>();
+  /** Any text after this work could be the answer. */
+  function work(id: string | undefined, at: string) {
+    if (!id) return;
+    worked.add(id);
+    if (answer?.id === id) answer.item.answer = { id, from: answer.item.text.length, at };
+  }
   // Some historical tool events have a step number to distinguish concurrent calls.
   const openTools = new Map<ToolItem, string | number | undefined>();
   for (const event of events) {
@@ -692,6 +703,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         const data = executionPayloadSchema.safeParse(p).data;
         if (!data) break;
         if (data.phase === "requested") {
+          work(data.messageId, event.createdAt);
           const item: CommandItem = {
             ...base,
             kind: "execution",
@@ -759,8 +771,11 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       case "agent.message": {
         const id = str(p, "messageId");
         if (id && typeof p["text"] === "string") {
-          if (answer?.id === id) answer.item.text += p["text"];
-          else {
+          if (answer?.id === id) {
+            const { item } = answer;
+            if (item.answer?.from === item.text.length) item.answer.at = event.createdAt;
+            item.text += p["text"];
+          } else {
             answer = {
               id,
               item: {
@@ -769,6 +784,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
                 role: "author",
                 conversation: true,
                 text: p["text"],
+                ...(worked.has(id) && { answer: { id, from: 0, at: event.createdAt } }),
               },
             };
             items.push(answer.item);
@@ -791,6 +807,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             break;
           }
         } else {
+          work(str(p, "messageId"), event.createdAt);
           const tool: ToolItem = {
             ...base,
             kind: "tool",
@@ -939,12 +956,15 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           items.push(answer.item);
         }
         if (answer && p["messageId"] === answer.id) {
+          const narration = answer.item.text.slice(0, answer.item.answer?.from ?? 0).trim();
+          delete answer.item.answer;
           if (summary) answer.item.text = summary;
           answer.item.completion = {
             ...base,
             id: answer.id,
             totalMs: payload?.timing?.totalMs,
             citations: payload?.citations ?? [],
+            ...(narration && { narration }),
             ...(payload?.pluginActionIds?.length && {
               pluginActions: { taskId: event.taskId, ids: payload.pluginActionIds },
             }),
@@ -1019,6 +1039,9 @@ export type ThreadEntry =
             commands: CommandItem[];
             seconds: number;
             citations: FileCitation[];
+            narration?: string | undefined;
+            /** The same work as it was listed before it folded. */
+            rows: ThreadEntry[];
           }
         | { kind: "work"; items: ThreadEntry[]; durationMs: number }
         | { kind: "setup"; items: SetupItem[]; step: string }
@@ -1044,8 +1067,41 @@ export const publicationPrompts = {
   gitlab: "Create a merge request for the current changes.",
 };
 
-/** Fold routine activity in the conversation only. Container logs keep the individual events. */
-export function threadEntries(items: readonly TimelineItem[]) {
+/**
+ * Agents sometimes say a line between tool calls. Text after a tool call is taken for the
+ * answer once it is longer than this, or once the turn completes.
+ */
+const NARRATION_MAX = 160;
+
+/** A turn's work, listed the way it was while the agent was still at it. */
+function workRows(items: readonly TimelineItem[], id: string, narration?: string) {
+  const rows: ThreadEntry[] = [];
+  for (const item of items) {
+    if (item.kind === "message") {
+      if (narration && (item.completion?.id ?? item.answer?.id) === id)
+        rows.push({
+          kind: "message",
+          role: "author",
+          conversation: true,
+          seq: item.seq,
+          at: item.at,
+          text: narration,
+        });
+    } else if (item.kind === "execution" && item.messageId === id) rows.push(item);
+    else if (item.kind === "tool" && item.messageId === id) {
+      const last = rows.at(-1);
+      if (last?.kind === "tools") last.tools.push(item);
+      else rows.push({ kind: "tools", seq: item.seq, at: item.at, tools: [item] });
+    }
+  }
+  return rows;
+}
+
+/**
+ * Fold routine activity in the conversation only. Container logs keep the individual events.
+ * While `live`, text that may yet prove to be the answer is held back until that is known.
+ */
+export function threadEntries(items: readonly TimelineItem[], live = false) {
   const entries: ThreadEntry[] = [];
   let agentStart: number | undefined;
   // A follow-up can be live while earlier turns are already finished.
@@ -1053,9 +1109,23 @@ export function threadEntries(items: readonly TimelineItem[]) {
   // A streamed message can start before its last tool calls. Keep raw log order
   // intact and fold the tools and commands for a completed reply in the chat view.
   const finished = new Map<string, { tools: ToolItem[]; commands: CommandItem[] }>();
-  for (const item of items)
-    if (item.kind === "message" && item.completion)
-      finished.set(item.completion.id, { tools: [], commands: [] });
+  for (const item of items) {
+    if (item.kind !== "message") continue;
+    // The work is over when the answer starts, a few seconds before the turn completes.
+    const id =
+      item.completion?.id ??
+      (item.answer && item.text.slice(item.answer.from).trim().length > NARRATION_MAX
+        ? item.answer.id
+        : undefined);
+    if (id) finished.set(id, { tools: [], commands: [] });
+  }
+  const lastTurnEnd = items.findLastIndex(
+    (item) =>
+      item.kind === "outcome" ||
+      item.kind === "question" ||
+      item.kind === "answer" ||
+      (item.kind === "user" && !item.steer),
+  );
   for (const item of items) {
     if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.tools.push(item);
     if (item.kind === "execution" && item.messageId)
@@ -1094,9 +1164,17 @@ export function threadEntries(items: readonly TimelineItem[]) {
       agentStart = undefined;
       continue;
     }
-    if (item.kind === "message" && item.completion) {
-      const { seq, at, totalMs, citations, id } = item.completion;
-      const { tools, commands } = finished.get(id)!;
+    const replyId = item.kind === "message" ? (item.completion?.id ?? item.answer?.id) : undefined;
+    const done = replyId ? finished.get(replyId) : undefined;
+    if (item.kind === "message" && replyId && done) {
+      const { tools, commands } = done;
+      const { completion } = item;
+      const { seq, at } = completion ?? { seq: item.seq, at: item.answer!.at };
+      const totalMs = completion?.totalMs;
+      const citations = completion?.citations ?? [];
+      const narration = completion
+        ? completion.narration
+        : item.text.slice(0, item.answer!.from).trim() || undefined;
       if (tools.length || commands.length || citations.length) {
         const started = [tools[0], commands[0]].flatMap((first) =>
           first ? [Date.parse(first.at)] : [],
@@ -1110,10 +1188,14 @@ export function threadEntries(items: readonly TimelineItem[]) {
           tools,
           commands,
           citations,
+          narration,
+          rows: workRows(items, replyId, narration),
           seconds: Math.max(1, Math.round(elapsed / 1000)),
         });
       }
-      entries.push(item);
+      entries.push(
+        completion ? item : { ...item, text: item.text.slice(item.answer!.from).trimStart() },
+      );
       agentStart = undefined;
       workStart = entries.length;
       continue;
@@ -1142,6 +1224,12 @@ export function threadEntries(items: readonly TimelineItem[]) {
       entries.push(item);
       workStart = entries.length;
       agentStart = undefined;
+      continue;
+    }
+    if (item.kind === "message" && item.answer && live && index > lastTurnEnd) {
+      agentStart ??= entries.length;
+      const text = item.text.slice(0, item.answer.from);
+      if (text.trim()) entries.push({ ...item, text });
       continue;
     }
     const last = entries.at(-1);

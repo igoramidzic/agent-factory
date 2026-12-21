@@ -18,7 +18,15 @@ import {
   GitBranchIcon,
   GitPullRequestIcon,
 } from "lucide-react";
-import { memo, useState, useRef, useLayoutEffect, type ReactNode } from "react";
+import {
+  memo,
+  useContext,
+  useEffect,
+  useState,
+  useRef,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible";
 import {
   threadEntries,
@@ -35,7 +43,7 @@ import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
-import { cn } from "@/lib/utils";
+import { cn, reducedMotion } from "@/lib/utils";
 import {
   CommandProgress,
   commandLabel,
@@ -48,7 +56,7 @@ import {
 } from "./command-progress";
 import { Markdown, MarkdownPreview } from "@/components/markdown";
 import { ModelChange } from "@/components/model-change";
-import { Reveal } from "@/components/reveal";
+import { Reveal, RevealGrew } from "@/components/reveal";
 
 export function RequesterMessage({
   at,
@@ -493,6 +501,88 @@ function Review({ review }: { review: ReviewRound }) {
   );
 }
 
+/** How long finished work takes to fold. Keep in step with `--animate-fold`. */
+export const FOLD_MS = 450;
+
+/**
+ * A chat is read from its end, so folding work would pull everything above it down. This keeps
+ * the room the work took, as far as the view reaches, so the work moves up instead. The reply
+ * fills the room, and what is left of it closes once the turn is over.
+ */
+function useFoldRoom(folding: boolean, live: boolean) {
+  const list = useRef<HTMLOListElement>(null);
+  const height = useRef(0);
+  useEffect(() => {
+    const observer = new ResizeObserver(() => {
+      height.current = list.current?.offsetHeight ?? 0;
+    });
+    if (list.current) observer.observe(list.current);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const element = list.current;
+    const fold = element?.querySelector("[data-folding]");
+    const view = element?.closest("[data-slot=task-history]");
+    if (!element || !fold || !view) return;
+    element.style.transition = "none";
+    // The observer may not have run yet: the rows are still at their full height here.
+    const taken = Math.max(height.current, element.offsetHeight);
+    element.style.minHeight = taken + "px";
+    const box = element.getBoundingClientRect();
+    const above = fold.getBoundingClientRect().top - box.top;
+    const below =
+      view.scrollHeight - view.scrollTop - (box.bottom - view.getBoundingClientRect().top);
+    const room = above + view.clientHeight - below;
+    element.style.minHeight = Math.min(taken, room) + "px";
+  }, [folding]);
+  useLayoutEffect(() => {
+    if (folding || live || !list.current?.style.minHeight) return;
+    // By then a reply shorter than the room has been revealed. A longer one has filled it.
+    list.current.style.transition = "min-height 500ms ease-in-out 800ms";
+    list.current.style.minHeight = "0px";
+  }, [folding, live]);
+  return list;
+}
+
+/** Work folds under its own key: its last row stays the same as the turn completes. */
+function entryKey(item: Entry, previous: Entry | undefined) {
+  if (item.kind === "chatWork") return "chatWork-" + (item.rows.at(-1)?.seq ?? item.seq);
+  return (isReply(item, previous) ? "reply" : item.kind) + "-" + item.seq;
+}
+
+/** The answer to a turn that did some work first. */
+const isReply = (item: Entry, previous: Entry | undefined) =>
+  item.kind === "message" && previous?.kind === "chatWork" && previous.rows.length > 0;
+
+/** What a fold holds, as it was listed before. */
+const foldedRows = (item: Entry) =>
+  item.kind === "chatWork" ? item.rows : item.kind === "work" ? item.items : [];
+
+function Rows({
+  items,
+  folded,
+  requester,
+}: {
+  items: Entry[];
+  folded?: boolean;
+  requester: string | undefined;
+}) {
+  return (
+    <ol>
+      {items.map((entry, index) => (
+        <Item
+          key={entry.kind + "-" + entry.seq}
+          item={entry}
+          previous={items[index - 1]}
+          live={false}
+          folded={folded}
+          requester={requester}
+        />
+      ))}
+    </ol>
+  );
+}
+
 function Item({
   onSideChat,
   item,
@@ -500,6 +590,7 @@ function Item({
   live,
   fresh = false,
   folded = false,
+  folding = false,
   requester,
 }: {
   onSideChat?: ((id: string) => void) | undefined;
@@ -509,7 +600,9 @@ function Item({
   /** Arrived after the chat opened: its text is revealed from the start. */
   fresh?: boolean;
   /** Inside finished work rather than directly in the conversation. */
-  folded?: boolean;
+  folded?: boolean | undefined;
+  /** Finished work that was just on screen: its rows slide up into the line that sums it up. */
+  folding?: boolean;
   requester: string | undefined;
 }) {
   const sameMinute =
@@ -524,16 +617,26 @@ function Item({
     case "work":
       if (item.kind === "work" && item.items.every((entry) => entry.kind === "agent")) return null;
       return (
-        <li className="py-2">
+        <li
+          data-folding={folding || undefined}
+          className={cn("py-2", folding && "animate-fold-space")}
+        >
           <Collapsible>
-            <CollapsibleTrigger className="items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground">
-              Worked for{" "}
-              {formatElapsed(item.kind === "chatWork" ? item.seconds * 1000 : item.durationMs)}
-              <ChevronRightIcon className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
-            </CollapsibleTrigger>
+            <div className={cn(folding && "grid animate-unfold *:min-h-0 *:overflow-hidden")}>
+              <div>
+                <CollapsibleTrigger className="items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground">
+                  Worked for{" "}
+                  {formatElapsed(item.kind === "chatWork" ? item.seconds * 1000 : item.durationMs)}
+                  <ChevronRightIcon className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
+                </CollapsibleTrigger>
+              </div>
+            </div>
             <CollapsibleContent>
               {item.kind === "chatWork" ? (
                 <div className="pl-4 pb-2">
+                  {item.narration && (
+                    <Markdown text={item.narration} className="py-1 text-[0.9375rem]/relaxed" />
+                  )}
                   {item.tools.length > 0 && <ToolRun tools={item.tools} live={false} completed />}
                   {item.commands.length > 0 && (
                     <ol>
@@ -545,21 +648,20 @@ function Item({
                   <AnswerSources seq={item.seq} citations={item.citations} />
                 </div>
               ) : (
-                <ol className="pt-2">
-                  {item.items.map((entry, index) => (
-                    <Item
-                      key={entry.seq}
-                      item={entry}
-                      previous={item.items[index - 1]}
-                      live={false}
-                      folded
-                      requester={requester}
-                    />
-                  ))}
-                </ol>
+                <div className="pt-2">
+                  <Rows items={item.items} folded requester={requester} />
+                </div>
               )}
             </CollapsibleContent>
           </Collapsible>
+          {folding && (
+            <div aria-hidden="true" inert className="grid animate-fold">
+              {/* Held by its end, so the rows leave through the top. */}
+              <div className="flex min-h-0 flex-col justify-end overflow-hidden">
+                <Rows items={foldedRows(item)} requester={requester} />
+              </div>
+            </div>
+          )}
           <FoldedDraftWarning
             commands={
               item.kind === "chatWork"
@@ -870,24 +972,65 @@ export const Timeline = memo(function Timeline({
 }) {
   const { entries, thinking, liveFrom } = logs
     ? { entries: items, thinking: false, liveFrom: items.length }
-    : threadEntries(items);
-  // What was already there when the chat opened shows at once. Only replies that arrive
-  // while it is open are revealed.
-  const [opened] = useState(() => items.reduce((last, item) => Math.max(last, item.seq), 0));
+    : threadEntries(items, live);
+  const keys = entries.map((item, index) => entryKey(item, entries[index - 1]));
+  // What was on screen last. What was there when the chat opened shows at once: only work
+  // that finishes while it is open folds, and only what arrives later is revealed.
+  const before = useRef<{ newest: number; keys: ReadonlySet<string> }>(undefined);
+  const { newest = Infinity, keys: listed } = before.current ?? {};
+  const foldingKeys =
+    !before.current || reducedMotion()
+      ? []
+      : keys.filter((key, index) => {
+          const rows = foldedRows(entries[index]!).filter((row) => row.kind !== "agent");
+          return rows[0] && rows[0].seq <= newest && listed && !listed.has(key);
+        });
+  const foldId = foldingKeys.join();
+  const [doneFolding, setDoneFolding] = useState("");
+  const folding = foldId !== "" && foldId !== doneFolding;
+  const lastFold = folding ? keys.lastIndexOf(foldingKeys.at(-1)!) : -1;
+  useEffect(() => {
+    if (!folding) return;
+    const timer = setTimeout(() => setDoneFolding(foldId), FOLD_MS);
+    return () => clearTimeout(timer);
+  }, [folding, foldId]);
+  useEffect(() => {
+    // Until the work has folded, whatever came with it is still to be shown.
+    if (!folding)
+      before.current = {
+        newest: entries.reduce((last, item) => Math.max(last, item.seq), 0),
+        keys: new Set(keys),
+      };
+  });
+  const list = useFoldRoom(folding, live);
+  const grew = useContext(RevealGrew);
+  useLayoutEffect(() => {
+    if (!folding) grew?.();
+  }, [folding, grew]);
   return (
-    <ol aria-label="Activity" className="animate-reveal">
-      {entries.map((item, index) => (
-        <Item
-          key={item.kind + "-" + item.seq}
-          onSideChat={onSideChat}
-          item={item}
-          previous={entries[index - 1]}
-          live={live && (item.kind === "tools" ? index >= liveFrom : index === entries.length - 1)}
-          fresh={item.seq > opened}
-          requester={requester}
-        />
-      ))}
-      {live && thinking && (
+    <ol ref={list} aria-label="Activity" className="animate-reveal">
+      {entries.map((item, index) => {
+        const previous = entries[index - 1];
+        const fresh =
+          before.current !== undefined && (isReply(item, previous) || item.seq > newest);
+        // The reply, and anything else new, waits for the work above it to fold.
+        if (folding && index > lastFold && fresh) return null;
+        return (
+          <Item
+            key={keys[index]}
+            onSideChat={onSideChat}
+            item={item}
+            previous={previous}
+            live={
+              live && (item.kind === "tools" ? index >= liveFrom : index === entries.length - 1)
+            }
+            fresh={fresh}
+            folding={folding && foldingKeys.includes(keys[index]!)}
+            requester={requester}
+          />
+        );
+      })}
+      {live && thinking && !folding && (
         <li className="py-2 text-xs text-muted-foreground">
           <span className="shimmer inline-block" role="status">
             Thinking
