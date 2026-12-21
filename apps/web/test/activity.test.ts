@@ -629,6 +629,14 @@ it("keeps only the active agent's context out of the timeline and keeps the last
     event("task.completed"),
   ])
     expect(summarize([...active, stop]).context).toMatchObject({ used: 150, compacting: false });
+  // A chat turn has no steps, and reports its usage before the agent's first message.
+  const chat = [
+    event("task.status", { status: "running", messageId: "answer-1" }),
+    event("task.log", { ...payload, compacting: false }),
+    event("agent.message", { role: "author", text: "Hi!", messageId: "answer-1" }),
+    event("task.completed", { turn: 1, messageId: "answer-1" }),
+  ];
+  expect(summarize(chat).context).toMatchObject({ used: 150 });
   for (const bad of [{ limit: 0 }, { used: -1 }, { role: "reviewer" }, { tools: "oops" }])
     expect(summarize([start, event("task.log", { ...payload, ...bad })]).context).toBeUndefined();
 });

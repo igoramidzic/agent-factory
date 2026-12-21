@@ -332,7 +332,9 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     case "task.log": {
       if (p["kind"] === "agent.context") {
         const snapshot = agentContextSchema.safeParse(p);
-        if (snapshot.success && snapshot.data.role === next.agent) next.context = snapshot.data;
+        // A chat turn reports its usage before its first message says who is working.
+        if (snapshot.success && (!next.agent || snapshot.data.role === next.agent))
+          next.context = snapshot.data;
       } else if (p["kind"] === "agent.timing") next.context = atRest(previous.context);
       else if (p["kind"] === "sandbox.stats") next.sandbox = sandboxStats(p) ?? previous.sandbox;
       else if (p["kind"] === "changes") next.changes = changeCounts(p);
