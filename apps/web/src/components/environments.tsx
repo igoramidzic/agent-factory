@@ -53,7 +53,13 @@ import {
 } from "@/components/ui/select";
 import { environmentsKey, type useEnvironments } from "@/hooks/use-environments";
 import type { Draft, SelectedRepo } from "@/lib/drafts";
-import { choiceName, environmentChoices, profileLabel, targetFirst } from "@/lib/environments";
+import {
+  choiceName,
+  environmentChoices,
+  profileLabel,
+  repoLabel,
+  targetFirst,
+} from "@/lib/environments";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
@@ -406,7 +412,7 @@ export function EnvironmentManager(
                           {choices.length === 1 ? "1 repository" : choices.length + " repositories"}
                         </span>
                         <span className="wrap-anywhere text-muted-foreground">
-                          {choices.map(choiceName).join(", ")}
+                          {choices.map(repoLabel).join(", ")}
                         </span>
                         {unavailable && (
                           <span className="text-destructive">
@@ -623,7 +629,7 @@ export function EnvironmentPicker({
   const label = selection
     ? (manager.selected?.name ?? "Choose environment")
     : repositories.length
-      ? repositories.map(choiceName).join(", ")
+      ? repositories.map(repoLabel).join(", ")
       : defaultEnvironment;
   const actionClass =
     "h-auto w-full justify-start gap-3 rounded-none px-2.5 py-2.5 text-xs font-normal [&_svg:not([class*='size-'])]:size-4 [&>svg]:text-muted-foreground";
@@ -697,7 +703,7 @@ export function EnvironmentPicker({
                 >
                   {repositories.map((repo, i) => (
                     <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
-                      <span className="min-w-0 wrap-anywhere">{choiceName(repo)}</span>
+                      <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

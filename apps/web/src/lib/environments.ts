@@ -29,3 +29,11 @@ export function targetFirst(choices: SelectedRepo[], index: number) {
 export function choiceName(choice: SelectedRepo) {
   return choice.ref ? choice.ref.tla + "/" + choice.ref.repo : choice.slug;
 }
+
+/**
+ * A repository as people read it: a connected host's "owner/repo" without the
+ * workspace key in front, or the catalog's "team/repo" otherwise.
+ */
+export function repoLabel(choice: SelectedRepo) {
+  return choice.ref?.repo.includes("/") ? choice.ref.repo : choiceName(choice);
+}

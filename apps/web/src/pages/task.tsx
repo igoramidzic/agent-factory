@@ -338,17 +338,18 @@ function TaskDetail({ id }: { id: string }) {
   const [setupOpen, showSetup] = useState<boolean>();
   const wideSetup = useSideBySide();
   const isSetup = task.data?.setupEnvironment;
+  const summary = isSetup
+    ? feed.events.findLast((e) => e.type === "task.completed")?.payload.summary
+    : undefined;
+  // The settings open by themselves only once the agent has suggested them.
   const shown =
     isSetup && !source
-      ? (setupOpen ?? wideSetup)
+      ? (setupOpen ?? (wideSetup && summary !== undefined))
         ? panel === "full"
           ? "full"
           : "open"
         : "closed"
       : panel;
-  const summary = isSetup
-    ? feed.events.findLast((e) => e.type === "task.completed")?.payload.summary
-    : undefined;
   const editSetup = () => {
     setSource(undefined);
     setPanel("open");

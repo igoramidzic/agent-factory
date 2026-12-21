@@ -3,7 +3,7 @@ import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { WorkspaceEnvironment } from "@af/core/api-contract";
 import { QueryClient } from "@tanstack/react-query";
 import { environmentsKey } from "../src/hooks/use-environments";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
@@ -16,6 +16,7 @@ import { TaskPage } from "../src/pages/task";
 import { ThreadSwitcher } from "../src/components/environment-targets";
 import { setupSuggestion } from "../src/components/environment-setup";
 import { taskDetail } from "./task-detail";
+import { repoLabel } from "../src/lib/environments";
 
 const refs = ["api", "ui", "docs", "data", "sdk", "tools"].map((repo) => ({ repo, tla: "DEV" }));
 const projectId = crypto.randomUUID();
@@ -59,8 +60,18 @@ const button = (name: string) => screen.findByRole("button", { name });
 const option = (name: string) => screen.findByRole("option", { name });
 const searchEnvironments = () =>
   screen.findByRole<HTMLInputElement>("combobox", { name: "Search environments" });
-const repositories = () => screen.getByRole("combobox", { name: "Repositories" });
 const target = () => screen.getByRole("combobox", { name: "Default repository" });
+const checkbox = (name: string) => screen.findByRole<HTMLInputElement>("checkbox", { name });
+const listed = () =>
+  within(screen.getByRole("region", { name: "Repositories" }))
+    .queryAllByRole("listitem")
+    .map((item) => item.querySelector("[title]")?.textContent);
+/** Toggles repositories in the Manage dialog and saves the selection. */
+async function manage(user: ReturnType<typeof setup>["user"], ...names: string[]) {
+  await user.click(await button("Manage"));
+  for (const name of names) await user.click(await checkbox(name));
+  await user.click(await button("Save"));
+}
 const prompt = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 const key = draftKey("", "me");
 function setup(initial: WorkspaceEnvironment[] = [], extra: Partial<AgentFactoryClient> = {}) {
@@ -125,19 +136,20 @@ it("saves selected repositories, switches target for this chat and submits the e
   await user.type(screen.getByRole("textbox", { name: "Environment name" }), "Checkout");
   await user.click(screen.getByRole("combobox", { name: "Project type" }));
   await user.click(await option("Python"));
-  expect(target().hasAttribute("disabled")).toBe(true);
-  expect(screen.queryByRole("option", { name: "DEV/api" })).toBeNull();
-  await user.click(repositories());
+  expect(screen.queryByRole("combobox", { name: "Default repository" })).toBeNull();
+  await screen.findByText("No repositories yet.");
+  await user.click(await button("Manage"));
   for (const name of ["api", "ui", "docs", "data", "sdk"]) {
-    const item = await option("DEV/" + name);
+    const item = await checkbox("team/" + name);
     await user.click(item);
-    expect(item.getAttribute("aria-checked")).toBe("true");
+    expect(item.checked).toBe(true);
   }
-  expect((await option("DEV/tools")).getAttribute("aria-disabled")).toBe("true");
-  await user.click(await option("DEV/docs"));
-  expect((await option("DEV/docs")).getAttribute("aria-checked")).toBe("false");
-  expect((await option("DEV/tools")).getAttribute("aria-disabled")).toBe("false");
-  await user.click(await button("Done"));
+  expect((await checkbox("team/tools")).disabled).toBe(true);
+  await user.click(await checkbox("team/docs"));
+  expect((await checkbox("team/docs")).checked).toBe(false);
+  expect((await checkbox("team/tools")).disabled).toBe(false);
+  await user.click(await button("Save"));
+  expect(listed()).toEqual(["DEV/api", "DEV/ui", "DEV/data", "DEV/sdk"]);
   await user.click(target());
   await user.click(await option("DEV/ui"));
   await user.click(await button("Save and use"));
@@ -228,26 +240,24 @@ it("selects with arrow keys and Enter without sending, and keeps the checked opt
   expect(createConversation).not.toHaveBeenCalled();
 });
 
-it("searches in a separate popup and lets the keyboard toggle a repository without submitting", async () => {
+it("manages repositories in a separate dialog and keeps them until Save", async () => {
   const { user, saveEnvironment } = setup([base]);
   await user.click(await button("Default environment"));
   await user.click(await button("Manage environments"));
   await user.click(await button("Edit Checkout"));
-  const editor = screen.getByRole("dialog");
-  const trigger = repositories();
-  trigger.focus();
+  expect(listed()).toEqual(["DEV/api", "DEV/ui"]);
+  await user.click(await button("Manage"));
+  const search = await screen.findByRole("searchbox", { name: "Search repositories" });
+  await user.type(search, "docs");
+  expect(screen.queryByRole("checkbox", { name: "team/api" })).toBeNull();
   await user.keyboard("{ArrowDown}");
-  const search = await screen.findByRole("combobox", { name: "Search repositories" });
-  expect(editor.contains(search)).toBe(false);
-  expect(document.activeElement).toBe(search);
-  expect(screen.getByRole("listbox").getAttribute("aria-multiselectable")).toBe("true");
-  await user.keyboard("docs");
-  expect(screen.queryByRole("option", { name: "DEV/api" })).toBeNull();
-  await user.keyboard("{Enter}");
-  expect((await option("DEV/docs")).getAttribute("aria-checked")).toBe("true");
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-  expect(trigger.textContent).toBe("DEV/api, DEV/ui, DEV/docs");
+  expect(document.activeElement).toBe(await checkbox("team/docs"));
+  await user.keyboard(" ");
+  expect((await checkbox("team/docs")).checked).toBe(true);
+  await user.click(await button("Cancel"));
+  expect(listed()).toEqual(["DEV/api", "DEV/ui"]);
+  await manage(user, "team/docs");
+  expect(listed()).toEqual(["DEV/api", "DEV/ui", "DEV/docs"]);
   expect(saveEnvironment).not.toHaveBeenCalled();
 });
 
@@ -256,17 +266,15 @@ it("requires a new default after removing the working repository and supports cl
   await user.click(await button("Default environment"));
   await user.click(await button("Manage environments"));
   await user.click(await button("Edit Checkout"));
-  await user.click(repositories());
-  await user.click(await option("DEV/api"));
-  await user.click(await button("Done"));
+  await user.click(await button("Remove DEV/api"));
+  expect(listed()).toEqual(["DEV/ui"]);
   expect((await button("Save and use")).hasAttribute("disabled")).toBe(true);
   await user.click(target());
   await user.click(await option("DEV/ui"));
   expect((await button("Save and use")).hasAttribute("disabled")).toBe(false);
-  await user.click(repositories());
-  await user.click(await button("Clear"));
-  await user.click(await button("Done"));
-  expect(target().hasAttribute("disabled")).toBe(true);
+  await user.click(await button("Remove DEV/ui"));
+  await screen.findByText("No repositories yet.");
+  expect(screen.queryByRole("combobox", { name: "Default repository" })).toBeNull();
   expect((await button("Save and use")).hasAttribute("disabled")).toBe(true);
 });
 
@@ -282,9 +290,7 @@ it("updates and deletes the selected version, preserving the chat text", async (
   const name = screen.getByRole("textbox", { name: "Environment name" });
   await user.clear(name);
   await user.type(name, "Billing");
-  await user.click(repositories());
-  await user.click(await option("DEV/docs"));
-  await user.click(await button("Done"));
+  await manage(user, "team/docs");
   await user.click(await button("Save and use"));
   await user.click(await button("Environment, Billing"));
   await user.click(await button("Manage environments"));
@@ -407,9 +413,8 @@ it("keeps failed writes editable, refuses missing catalog entries until removed"
   expect((await button("Use Checkout")).hasAttribute("disabled")).toBe(true);
   await user.click(await button("Edit Checkout"));
   expect((await button("Save and use")).hasAttribute("disabled")).toBe(true);
-  await user.click(repositories());
-  await user.click(await screen.findByRole("option", { name: /DEV\/old.*Unavailable/ }));
-  await user.click(await button("Done"));
+  await screen.findByText("Unavailable. Remove it to save.");
+  await user.click(await button("Remove DEV/old"));
   await user.click(await button("Save and use"));
   await screen.findByText(/Already saved elsewhere/);
   expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Environment name" }).value).toBe(
@@ -582,6 +587,85 @@ it("explicitly launches two edit targets and leaves another repository for conte
   );
 });
 
+it("names repositories by owner and repository, without the workspace key", () => {
+  const github = { slug: "x", ref: { tla: "github", repo: "igoramidzic/Agent-Factory" } };
+  expect(repoLabel(github)).toBe("igoramidzic/Agent-Factory");
+  expect(repoLabel({ slug: "team/api", ref: refs[0] })).toBe("DEV/api");
+  expect(repoLabel({ slug: "team/api" })).toBe("team/api");
+});
+
+it("waits for the agent's answer before opening setup and holds Save during a turn", async () => {
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: true,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const repo = { tla: "github", repo: "igoramidzic/Agent-Factory" };
+  const task = taskDetail({
+    workflow: "conversation",
+    status: "running",
+    setupEnvironment: true,
+    chat: {
+      repositories: [{ ...repo, slug: "igoramidzic/Agent-Factory", sha: "abcde123".repeat(5) }],
+      execute: false,
+      edit: false,
+      images: false,
+      intent: "ask",
+    },
+  });
+  const github = {
+    key: "github",
+    name: "GitHub",
+    description: "",
+    repos: [
+      {
+        name: repo.repo,
+        slug: "igoramidzic/Agent-Factory",
+        description: "",
+        aliases: [],
+        scmProvider: "github",
+      },
+    ],
+  };
+  const user = userEvent.setup();
+  renderPage(
+    <Routes>
+      <Route path="/c/:id" element={<TaskPage />} />
+    </Routes>,
+    {
+      path: "*",
+      route: "/c/" + task.id,
+      client: {
+        getTask: async () => task,
+        catalog: async () => ({ ...catalog, tlas: [...catalog.tlas, github] }),
+        listEvents: async () => ({ events: [] }),
+        async *streamEvents() {
+          yield* [];
+        },
+      },
+    },
+  );
+  const edit = await button("Edit environment");
+  expect(screen.queryByRole("tab", { name: "Environment" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Review setup/ })).toBeNull();
+  await user.click(edit);
+  await screen.findByRole("tab", { name: "Environment" });
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Environment name" }).value).toBe(
+    "Agent-Factory",
+  );
+  await waitFor(() => expect(listed()).toEqual(["igoramidzic/Agent-Factory"]));
+  const save = await button("Save for future chats");
+  expect(save.hasAttribute("disabled")).toBe(true);
+  await user.hover(save.parentElement!);
+  expect(
+    (await screen.findAllByText("Wait for the current turn to finish.")).length,
+  ).toBeGreaterThan(0);
+});
+
 it("opens environment settings from the bottom of a setup chat and preserves reviewed edits", async () => {
   vi.stubGlobal("scrollTo", vi.fn());
   const task = taskDetail({
@@ -660,12 +744,8 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
   await user.click(await button("Close review"));
   await user.click(await button("Needs attention 1"));
   await user.click(await button("Finish review"));
-  await user.click(await button("Review setup"));
-  await user.click(await button("Next"));
-  await user.click(await button("Skip"));
-  await user.click(repositories());
-  await user.click(await option("DEV/ui"));
-  await user.click(await button("Done"));
+  expect(screen.queryByRole("button", { name: /Needs attention|Review setup/ })).toBeNull();
+  await manage(user, "team/ui");
   await button("Needs attention 1");
   await user.click(await button("Hide panel"));
   await user.click(await button("Needs attention 1"));

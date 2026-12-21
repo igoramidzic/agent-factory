@@ -12,7 +12,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { resolveRepositories } from "@/components/chat-repositories";
-import { choiceName, environmentChoices } from "@/lib/environments";
+import { choiceName, environmentChoices, repoLabel } from "@/lib/environments";
 import { EnvironmentManager, EnvironmentPicker } from "@/components/environments";
 import { useEnvironments } from "@/hooks/use-environments";
 import { Composer } from "@/components/composer-dock";
@@ -241,7 +241,12 @@ export function TaskComposer() {
       {targets.length > 0 && (
         <p role="status" className="text-xs text-muted-foreground wrap-anywhere">
           Sends this prompt to {targets.length + 1} linked chats. Each uses its own model calls and
-          review. Edit targets include {[repo && choiceName(repo), ...targets].join(", ")}.
+          review. Edit targets include{" "}
+          {[
+            repo && repoLabel(repo),
+            ...repositories.filter((r) => targets.includes(choiceName(r))).map(repoLabel),
+          ].join(", ")}
+          .
         </p>
       )}
       {draft.environment && readOnly && !environments.problem && (

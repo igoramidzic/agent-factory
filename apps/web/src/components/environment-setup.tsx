@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TaskDetailDto, WorkspaceEnvironment } from "@af/core/api-contract";
-import { Settings2Icon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
+import { SettingsIcon, LoaderIcon, ShieldCheckIcon } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { useState, type Dispatch, type SetStateAction } from "react";
@@ -23,7 +23,7 @@ import { environmentsKey } from "@/hooks/use-environments";
 import { choiceName, profileLabel, environmentChoices, targetFirst } from "@/lib/environments";
 import { readDraft, saveDraft, draftKey, type SelectedRepo } from "@/lib/drafts";
 import { API_BASE_URL, useSession } from "@/lib/session";
-import { errorMessage } from "@/lib/format";
+import { errorMessage, repoName } from "@/lib/format";
 
 type Profile = WorkspaceEnvironment["profile"];
 export type SetupEdits = {
@@ -215,46 +215,37 @@ export function EnvironmentSetupActions({
       </div>
     );
   return (
-    <div className="mb-2 flex justify-center">
-      <div className="inline-flex min-h-8 max-w-full flex-wrap items-center justify-center border border-input bg-background text-xs">
-        {save.isPending ? (
-          <div className="px-3">
-            <Publishing since={save.submittedAt} />
-          </div>
-        ) : (
-          <>
+    <div className="mb-2 flex flex-wrap justify-center gap-2 text-xs">
+      {save.isPending ? (
+        <div className="inline-flex min-h-8 items-center border border-input bg-background px-3">
+          <Publishing since={save.submittedAt} />
+        </div>
+      ) : (
+        <>
+          <Button
+            size="sm"
+            type="button"
+            variant="outline"
+            aria-expanded={open}
+            className="font-normal text-muted-foreground"
+            onClick={onEdit}
+          >
+            <SettingsIcon /> Edit environment
+          </Button>
+          {attention > 0 && (
             <Button
               size="sm"
               type="button"
-              variant="ghost"
-              aria-expanded={open}
-              className="font-normal text-muted-foreground"
-              onClick={onEdit}
-            >
-              <Settings2Icon /> Edit environment
-            </Button>
-            <span aria-hidden="true" className="text-muted-foreground">
-              ·
-            </span>
-            <Button
-              size="sm"
-              type="button"
-              variant="ghost"
+              variant="outline"
               className="font-normal"
-              onClick={() => setStep(reviewedAccess === access && attention ? 1 : 0)}
+              onClick={() => setStep(reviewedAccess === access ? 1 : 0)}
             >
-              {attention ? (
-                <>
-                  Needs attention{" "}
-                  <span className="font-medium text-primary tabular-nums">{attention}</span>
-                </>
-              ) : (
-                "Review setup"
-              )}
+              Needs attention{" "}
+              <span className="font-medium text-primary tabular-nums">{attention}</span>
             </Button>
-          </>
-        )}
-      </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -277,7 +268,7 @@ export function EnvironmentSetupPanel({
   const suggestion = setupSuggestion(answer);
   const profile = edits.profile ?? suggestion.profile;
   const instructions = edits.instructions ?? suggestion.instructions;
-  const name = edits.name ?? (originals[0]?.repo ?? "").slice(0, 80);
+  const name = edits.name ?? repoName(originals[0]?.repo ?? "").slice(0, 80);
   const inspecting = task.status === "queued" || task.status === "running";
   const ready =
     !inspecting &&
@@ -404,18 +395,44 @@ export function EnvironmentSetupPanel({
           {save.isPending ? (
             <Publishing since={save.submittedAt} />
           ) : (
-            <Button
+            <SaveButton
+              busy={inspecting}
               disabled={disabled || !ready}
-              type="button"
               onClick={() =>
                 save.mutate({ name, choices, target, profile, instructions, dependencyAccess })
               }
-            >
-              Save for future chats
-            </Button>
+            />
           )}
         </div>
       </footer>
     </section>
+  );
+}
+
+// A disabled button gets no pointer events, so the reason sits on a wrapper.
+function SaveButton({
+  busy,
+  disabled,
+  onClick,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const button = (
+    <Button disabled={disabled} type="button" onClick={onClick}>
+      Save for future chats
+    </Button>
+  );
+  if (!busy) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="inline-flex">
+          {button}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={8}>Wait for the current turn to finish.</TooltipContent>
+    </Tooltip>
   );
 }

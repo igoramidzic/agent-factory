@@ -12,7 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { SelectedRepo } from "@/lib/drafts";
-import { choiceName } from "@/lib/environments";
+import { choiceName, repoLabel } from "@/lib/environments";
 
 export function EnvironmentTargets({
   catalog,
@@ -54,7 +54,7 @@ export function EnvironmentTargets({
               setTargets(value ? [...targets, name] : targets.filter((x) => x !== name))
             }
           >
-            <span className="min-w-0 wrap-anywhere">{name}</span>
+            <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
             {!writable(repo) && <span className="ml-auto text-muted-foreground">Read-only</span>}
           </DropdownMenuCheckboxItem>
         );
