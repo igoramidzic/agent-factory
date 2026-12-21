@@ -3,6 +3,8 @@ import type { EventDto } from "@af/core/api-contract";
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
+import { TaskView } from "../src/components/task-view";
+import { taskDetail } from "./task-detail";
 import { Timeline } from "../src/components/timeline";
 import { buildTimeline, summarize } from "../src/lib/activity";
 import { renderPage } from "./render";
@@ -88,6 +90,27 @@ it("distinguishes a queue wait from lost execution", async () => {
   expect(screen.getByText("Outcome unknown")).toBeTruthy();
   expect(screen.getByText(/may have run/)).toBeTruthy();
   expect(screen.getByText(/Output shortened/)).toBeTruthy();
+});
+
+it("keeps command progress in the conversation and out of the title bar", () => {
+  const log = events({ phase: "checkout" });
+  renderPage(
+    <TaskView
+      task={taskDetail({ workflow: "conversation", status: "running", finishedAt: null })}
+      items={buildTimeline(log)}
+      step={summarize(log).step}
+      timing={{ stage: "implement", durations: { implement: 12000 } }}
+      loading={false}
+      cancelling={false}
+      error={null}
+    >
+      {null}
+    </TaskView>,
+  );
+  screen.getByRole("button", { name: /pnpm test.*Checking out the repository/ });
+  const header = screen.getByRole("banner");
+  expect(header.textContent).not.toContain("Checking out the repository");
+  expect(header.textContent).toContain("12s");
 });
 
 it("replays the active step and changes the clock and limit only at launch", async () => {

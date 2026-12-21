@@ -36,8 +36,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { CommandProgress } from "./command-progress";
-import type { StageTiming, CommandItem } from "@/lib/activity";
+import type { StageTiming } from "@/lib/activity";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
@@ -301,7 +300,6 @@ export interface PanelToggle {
 export function TaskSummary({
   task,
   step,
-  command,
   context,
   timing,
   loading,
@@ -317,7 +315,6 @@ export function TaskSummary({
   task: TaskDto;
   timing: StageTiming;
   step: string | undefined;
-  command?: CommandItem;
   context?: AgentContext;
   loading: boolean;
   cancelling: boolean;
@@ -430,7 +427,7 @@ export function TaskSummary({
               <SquareIcon aria-hidden="true" className="size-3.5" /> Cancelling…
             </span>
           ) : null}
-          {command ? null : doing === "compacting" ? (
+          {doing === "compacting" ? (
             <span role="status" className="min-w-0 truncate text-muted-foreground max-lg:hidden">
               <span className="font-medium text-foreground">Automatically compacting.</span> This
               may take a couple of minutes.
@@ -446,7 +443,7 @@ export function TaskSummary({
               </span>
             )
           )}
-          {doing && !command && (
+          {doing && (
             <span className="shrink-0 font-mono text-[0.75rem] text-muted-foreground tabular-nums">
               {formatElapsed(elapsed)}
             </span>
@@ -512,11 +509,6 @@ export function TaskSummary({
           )}
         </div>
       </div>
-      {doing && command && (
-        <div className="flex flex-wrap items-baseline gap-x-2 px-4 pb-2 text-muted-foreground md:px-5">
-          <CommandProgress item={command} />
-        </div>
-      )}
     </header>
   );
 }
