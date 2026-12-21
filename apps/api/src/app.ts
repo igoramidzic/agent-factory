@@ -166,6 +166,7 @@ export interface AppOptions {
   sideChats?: ReturnType<typeof createSideChats>;
   executionEnabled?: boolean;
   editingEnabled?: boolean;
+  gitlabDraftsOnly?: boolean;
   publicationProviders?: string[];
   submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
@@ -351,10 +352,18 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
+  const hasWorkspace = options.executionEnabled || options.gitlabDraftsOnly;
+  const editable = (repo: { scmProvider: string; readOnly?: boolean } | null | undefined) =>
+    !!(
+      repo &&
+      !repo.readOnly &&
+      options.editingEnabled &&
+      (options.gitlabDraftsOnly ? repo.scmProvider === "gitlab" : options.executionEnabled)
+    );
   const autoSelectAvailable = !!(
     options.discovery &&
     options.privateRepositories &&
-    options.executionEnabled &&
+    hasWorkspace &&
     options.editingEnabled
   );
   const imageModels = await chatImageModels(options.taskModels?.available ?? []);
@@ -364,11 +373,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       throw new HttpError(400, "invalid_request", "Select a repository for this action.");
     if (repo && !enabledRepo(repo))
       throw new HttpError(403, "forbidden", "Repository access is unavailable.");
-    if (
-      turn.intent === "edit" &&
-      (!options.executionEnabled ||
-        (turn.approvedPlanId && (!options.editingEnabled || repo?.readOnly)))
-    )
+    if (turn.intent === "edit" && (!hasWorkspace || (turn.approvedPlanId && !editable(repo))))
       throw new HttpError(
         409,
         "conflict",
@@ -541,13 +546,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
                 ]
               : [],
           execute: !task.options.setupEnvironment && !!info.repo && !!options.executionEnabled,
-          edit: !!(
-            !task.options.setupEnvironment &&
-            options.executionEnabled &&
-            options.editingEnabled &&
-            info.repo &&
-            !info.repo.readOnly
-          ),
+          edit: !task.options.setupEnvironment && editable(info.repo),
           images: !task.options.setupEnvironment && imageModels.includes(task.options.model ?? ""),
         },
       }),
@@ -596,8 +595,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(options.privateRepositories && { workspaceEnvironments: true }),
       chatGitLabDiscovery: !!taskGitLab,
       imageModels,
-      ...(options.executionEnabled && {
-        executionAvailable: true,
+      ...(hasWorkspace && {
+        ...(options.executionEnabled && { executionAvailable: true }),
         ...(options.editingEnabled && { editingAvailable: true }),
         ...(options.editingEnabled &&
           options.publicationProviders?.length &&
@@ -624,7 +623,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
               slug: repo.slug,
               description: repo.description,
               aliases: repo.aliases,
-              ...(options.editingEnabled && repo.readOnly && { readOnly: true }),
+              ...(options.editingEnabled && !editable(repo) && { readOnly: true }),
               scmProvider: repo.scmProvider,
               repoUrl: repositoryUrl(repo, options.gitlabUrl),
             })),
@@ -731,7 +730,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const body: Submission = conversation
       ? parse(createConversationSchema, input)
       : parse(createTaskRequestSchema, input);
-    if (body.editRepos && (!options.executionEnabled || !options.editingEnabled))
+    if (body.editRepos && (!hasWorkspace || !options.editingEnabled))
       throw new HttpError(
         409,
         "conflict",
@@ -799,7 +798,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ? (await store.listReposForUser(principal.userId)).filter(enabledRepo)
       : undefined;
     const targets = body.editRepos?.map((ref) => selectedRepository(catalog ?? [], ref));
-    if (targets && (repo?.readOnly || targets.some((r) => r.readOnly)))
+    if (targets && (!editable(repo) || targets.some((r) => !editable(r))))
       throw new HttpError(
         403,
         "forbidden",
@@ -1447,6 +1446,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           (action && (!options.editingEnabled || task.options.setupEnvironment))
         )
           throw new HttpError(409, "conflict", "Drafts are unavailable.");
+        if (
+          action &&
+          options.gitlabDraftsOnly &&
+          parseState(task.state).pinnedProvider !== "gitlab"
+        )
+          throw new HttpError(409, "conflict", "Only GitLab drafts are enabled.");
         const access = options.privateRepositories(task, AbortSignal.timeout(15000));
         const { baseSha, baseBranch } = parseState(task.state);
         let head: string | null = null;
@@ -1461,10 +1466,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           throw new HttpError(403, "forbidden", "Repository access unavailable.");
         }
         const changes = await options.storeDraft(task.id, task.requesterId, head, action);
-        if (changes.draft && !options.editingEnabled) changes.draft.editable = false;
+        if (
+          changes.draft &&
+          (!options.editingEnabled ||
+            (options.gitlabDraftsOnly && changes.draft.base.provider !== "gitlab"))
+        )
+          changes.draft.editable = false;
         if (
           changes.draft?.editable &&
-          options.executionEnabled &&
+          hasWorkspace &&
           options.editingEnabled &&
           options.submitPublication &&
           options.publicationProviders?.includes(changes.draft.base.provider)

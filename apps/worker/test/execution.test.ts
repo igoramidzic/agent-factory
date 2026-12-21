@@ -643,6 +643,13 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
     expect(
       await remote("no-private-route").claimWork("", 30000, { ...limits, workspaceRoutes: [] }),
     ).toBeNull();
+    expect(
+      await store.claimWork("draft-job", 30000, {
+        ...limits,
+        drafts: true,
+        gitlabDraftsOnly: true,
+      }),
+    ).toBeNull();
     const runner = remote("runner");
     const claim = await runner.claimWork("", 30000, limits);
     expect(claim?.execution?.workspaceRoute).toEqual(managedWorkspaceRoute);

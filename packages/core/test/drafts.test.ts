@@ -5,6 +5,8 @@ import {
   draftDiff,
   overlay,
   propose,
+  replayGitLabEdit,
+  type ExecutionClaim,
   validateContent,
   type Edits,
   type RepositorySnapshot,
@@ -121,4 +123,43 @@ it("rejects unsafe, binary, ambiguous or oversized changes as one unit", async (
       randomUUID(),
     ),
   ).rejects.toThrow();
+});
+
+it("replays only the proposed GitLab batch and rejects inconsistent trees, stale drafts and tampering", async () => {
+  const source = {
+    ...snapshot,
+    tree: async (dir: string) =>
+      dir ? { entries: [], truncated: false } : snapshot.tree("", false),
+  };
+  const batch = async (edits: Edits["edits"], draft?: ExecutionClaim["draft"]) => {
+    const edit = { edits };
+    const proposal = await propose(source, draft, edit, randomUUID());
+    return {
+      edit,
+      proposal,
+      draft,
+      draftRevision: draft?.id,
+      digest: draft?.digest,
+      revision,
+      operation: { command: "Edit files", cwd: ".", timeoutSeconds: 90 },
+      repo: { scmProvider: "gitlab", readOnly: false },
+    } as ExecutionClaim;
+  };
+  const first = await batch([
+    op("bin", "rename", "tools/run"),
+    op("docs/new/note", "create", "draft"),
+  ]);
+  expect(await replayGitLabEdit(source, first)).toBe(first.proposal!.digest);
+  const next = await batch([op("tools/run", "replace", "changed", "source")], first.proposal);
+  expect(await replayGitLabEdit(source, next)).toBe(next.proposal!.digest);
+  for (const invalid of [
+    { ...next, digest: undefined },
+    { ...next, proposal: first.proposal },
+    { ...first, edit: next.edit },
+    { ...first, repo: { ...first.repo, readOnly: true } },
+    { ...first, revision: { ...revision, sha: "f".repeat(40) } },
+    await batch([op("link/child", "create", "blocked")]),
+    await batch([op("name", "create", "a"), op("name/child", "create", "b")]),
+  ])
+    await expect(replayGitLabEdit(source, invalid)).rejects.toThrow();
 });

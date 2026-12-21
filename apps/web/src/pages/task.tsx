@@ -217,7 +217,7 @@ function TaskDetail({ id }: { id: string }) {
       if (input.action === "edit") setEditing(undefined);
     },
   });
-  const currentIntent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
+  const currentIntent = live ? chat?.intent : chat && (chat.execute || chat.edit ? "edit" : "ask");
   const send = useMutation({
     mutationFn: (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;

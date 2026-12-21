@@ -223,7 +223,10 @@ export class Worker {
           : this.execute(taskId, controller)
     ).finally(() => {
       this.active.delete(taskId);
-      if (!this.stopping) this.pump();
+      // Never reuse a GitLab draft job across private work and legacy process tasks.
+      if (this.options.execution?.limits.gitlabDraftsOnly && this.options.onIdle) {
+        this.options.onIdle();
+      } else if (!this.stopping) this.pump();
     });
     this.active.set(taskId, { controller, done });
   }

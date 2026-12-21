@@ -123,8 +123,9 @@ let runners: RunnerApiOptions | undefined;
 if (env.AF_RUNNER_API) {
   const { AF_RUNNER_SERVICE_ACCOUNT: account } = env;
   runners = {
-    ...(env.AF_CONVERSATION_EXECUTION && {
+    ...((env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY) && {
       executionLimits: {
+        gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
         drafts: env.AF_CONVERSATION_EDITS,
         publication: env.AF_CONVERSATION_PUBLICATION && env.AF_CONVERSATION_EDITS,
         max: env.AF_RUNNER_MAX,
@@ -197,7 +198,9 @@ const discovery = conversationDiscovery(store, env, repositories, conversationTo
 const app = await buildApp({
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
   executionEnabled: env.AF_CONVERSATION_EXECUTION,
-  editingEnabled: env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
+  gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
+  editingEnabled:
+    (env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY) && env.AF_CONVERSATION_EDITS,
   privateRepositories: repositories,
   discovery,
   requests: taskRequests(store, env, conversationToken),
@@ -206,7 +209,7 @@ const app = await buildApp({
   submitPublication: store.submitPublication.bind(store),
   publicationProviders: env.AF_CONVERSATION_PUBLICATION
     ? [
-        ...(env.AF_SCM_GIT_MODE === "read-write"
+        ...(!env.AF_GITLAB_DRAFTS_ONLY && env.AF_SCM_GIT_MODE === "read-write"
           ? [
               "git",
               ...(env.AF_PROFILE === "local" &&

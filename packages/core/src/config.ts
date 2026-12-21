@@ -264,6 +264,7 @@ export const envSchema = z.object({
   AF_GITLAB_CI_TRACES: flag(false),
   AF_CONVERSATION_EXECUTION: flag(false),
   AF_CONVERSATION_EDITS: flag(false),
+  AF_GITLAB_DRAFTS_ONLY: flag(false),
   AF_CONVERSATION_PUBLICATION: flag(false),
   AF_CONVERSATION_MAX: int(8),
   /** Trusted API-side base URL, or its full /chat/stream endpoint. Omit to disable. */
@@ -599,6 +600,25 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     env.AF_GITLAB_SIGNIN = false;
     delete env.AF_GITLAB_OAUTH_CLIENT_ID;
     delete env.GITLAB_TOKEN;
+  }
+  if (env.AF_GITLAB_DRAFTS_ONLY) {
+    if (
+      env.AF_CONVERSATION_EXECUTION ||
+      !env.AF_CONVERSATION_EDITS ||
+      !env.AF_GITLAB_SIGNIN ||
+      env.AF_AUTH_PROVIDER !== "token"
+    )
+      throw new Error(
+        "AF_GITLAB_DRAFTS_ONLY requires personal GitLab sign-in, AF_CONVERSATION_EDITS=true and AF_CONVERSATION_EXECUTION=false.",
+      );
+    if (
+      new URL(env.AF_SCM_GITLAB_URL).protocol !== "https:" ||
+      (env.AF_CONVERSATION_PUBLICATION &&
+        (env.AF_SCM_GITLAB_GIT_URL_TEMPLATE || env.AF_SCM_GITLAB_MODE !== "read-write"))
+    )
+      throw new Error(
+        "GitLab drafts require HTTPS. Publication requires the default HTTPS remote and read-write mode.",
+      );
   }
   const models = env.AF_AVAILABLE_MODELS;
   if (env.AF_DEFAULT_MODEL && !models.includes(env.AF_DEFAULT_MODEL)) {

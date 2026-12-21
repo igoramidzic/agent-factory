@@ -81,7 +81,10 @@ if (database && env.AF_WORKER_MODE === "dispatch") {
     store: database.store,
     launch: createRunnerLauncher(env, (line) => log.info({}, line)),
     maxRunners: env.AF_RUNNER_MAX,
-    perUser: env.AF_CONVERSATION_EXECUTION ? env.AF_USER_MAX_ACTIVE_TASKS : undefined,
+    perUser:
+      env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY
+        ? env.AF_USER_MAX_ACTIVE_TASKS
+        : undefined,
     maxWarm: env.AF_RUNNER_MAX_WARM,
     maxAttempts: env.AF_WORKER_MAX_ATTEMPTS,
     startGraceMs: env.AF_RUNNER_START_SECONDS * 1000,
@@ -171,7 +174,7 @@ for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL])) {
 }
 
 const warmWorkspace =
-  once && sandboxes.id === "process" && env.AF_RUNNER_IDLE_SECONDS > 0
+  once && !env.AF_GITLAB_DRAFTS_ONLY && sandboxes.id === "process" && env.AF_RUNNER_IDLE_SECONDS > 0
     ? new WarmWorkspace()
     : undefined;
 const deps: PipelineDeps = {
@@ -234,24 +237,27 @@ if (env.AF_CONVERSATION_EXECUTION && !privateIsolation(sandboxes))
     "Private execution needs an isolated Docker, Podman or Cloud Run sandbox runner.",
   );
 const runnerId = env.AF_RUNNER_ID ?? env.CLOUD_RUN_EXECUTION ?? workerId;
-const execution = env.AF_CONVERSATION_EXECUTION
-  ? executionWorker(
-      env,
-      store,
-      workerId,
-      sandboxes,
-      async (claim) => {
-        if (remote) return remote.executionToken(claim.taskId, claim.lease);
-        const { key } = await resolveSecretKey(database!.pool, env.AF_SECRET_KEY);
-        return currentGitLabToken({
-          store: database!.store,
-          secrets: createSecretBox(key),
-          userId: claim.requesterId,
-        });
-      },
-      models,
-    )
-  : undefined;
+if (env.AF_GITLAB_DRAFTS_ONLY && !once)
+  throw new Error("GitLab draft jobs require AF_WORKER_MODE=once.");
+const execution =
+  env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY
+    ? executionWorker(
+        env,
+        store,
+        workerId,
+        sandboxes,
+        async (claim) => {
+          if (remote) return remote.executionToken(claim.taskId, claim.lease);
+          const { key } = await resolveSecretKey(database!.pool, env.AF_SECRET_KEY);
+          return currentGitLabToken({
+            store: database!.store,
+            secrets: createSecretBox(key),
+            userId: claim.requesterId,
+          });
+        },
+        models,
+      )
+    : undefined;
 const worker = new Worker({
   execution,
   runnerId,

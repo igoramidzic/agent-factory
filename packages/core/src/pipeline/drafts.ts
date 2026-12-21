@@ -3,6 +3,7 @@ import { structuredPatch } from "diff";
 import { z } from "zod";
 import { safePath, sensitive } from "../agent/repository";
 import { regular, parent } from "../agent/repository-index";
+import type { ExecutionClaim } from "../ports/execution";
 import type { FileDiff, RepositoryRevision } from "../api-contract";
 import { MAX_FILE_DIFF_CHARS, MAX_TOTAL_DIFF_CHARS } from "../changes";
 import {
@@ -88,7 +89,7 @@ export function validateContent(base: RepositoryRevision, draft: DraftContent) {
   return actual;
 }
 
-/** Predict the exact allowed bytes. Only a box can apply and capture this batch. */
+/** Predict the exact allowed bytes. A runner independently validates the batch. */
 export async function propose(
   snapshot: RepositorySnapshot,
   previous: DraftContent | undefined,
@@ -166,6 +167,69 @@ export async function propose(
     id,
     [...files.values()].filter((f) => f.before !== f.after),
   );
+}
+
+/** Replay a private edit from the pinned GitLab tree, without a checkout or a shell.
+ * The prior draft is bound to the lease. Never accept proposed bytes on trust. */
+export async function replayGitLabEdit(snapshot: RepositorySnapshot, claim: ExecutionClaim) {
+  const { draft, proposal, edit, revision, repo, operation } = claim;
+  if (
+    !edit ||
+    !proposal ||
+    claim.baseline ||
+    repo.readOnly ||
+    repo.scmProvider !== "gitlab" ||
+    revision.provider !== "gitlab" ||
+    snapshot.revision.provider !== "gitlab" ||
+    snapshot.revision.sha !== revision.sha ||
+    snapshot.revision.ref !== revision.ref ||
+    operation.command !== "Edit files" ||
+    operation.cwd !== "." ||
+    claim.draftRevision !== draft?.id ||
+    claim.digest !== draft?.digest
+  )
+    throw new RepositoryError("blocked");
+  const previous = draft && validateContent(revision, draft);
+  const expected = validateContent(revision, proposal);
+  const listings = new Map<string, RepositoryTree>();
+  async function tree(dir: string) {
+    let entries = listings.get(dir);
+    if (!entries) {
+      entries = await snapshot.tree(dir, false);
+      listings.set(dir, entries);
+    }
+    return entries;
+  }
+  const replay = await propose({ ...snapshot, tree }, previous, edit, expected.id);
+  if (
+    replay.digest !== expected.digest ||
+    replay.digest === previous?.digest ||
+    (!previous && !replay.files.length)
+  )
+    throw new RepositoryError("blocked");
+
+  // A Git tree cannot hold a file and descendants at the same path. Some
+  // providers return an empty listing for non-directory paths.
+  const paths = new Set(replay.files.map((f) => f.path));
+  const directories = new Set<string>();
+  for (const file of replay.files) {
+    if (file.before !== null) continue;
+    for (let dir = parent(file.path); dir && !directories.has(dir); dir = parent(dir)) {
+      if (paths.has(dir)) throw new RepositoryError("blocked");
+      directories.add(dir);
+    }
+  }
+  const missing = new Set<string>();
+  for (const dir of [...directories].sort()) {
+    if (!missing.has(parent(dir))) {
+      const listing = await tree(parent(dir));
+      const entry = listing.entries.find((e) => e.path === dir);
+      if (entry?.mode === "040000") continue;
+      if (entry || listing.truncated) throw new RepositoryError("blocked");
+    }
+    missing.add(dir);
+  }
+  return replay.digest;
 }
 
 /** Layer after the provider cache. No unpublished bytes enter shared cache keys. */

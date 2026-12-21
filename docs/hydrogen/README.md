@@ -1,6 +1,6 @@
 # Update the company deployment for New chat
 
-Hydrogen, follow this guide from upstream `main` for the complete handoff. First [identify the source](#identify-the-source) and [update the local snapshot](#update-the-local-snapshot). Then configure the workspace and verify Codebase Analyst, even if the snapshot was already current. Keep the snapshot commits local and leave deployment edits uncommitted for review. Do not push, deploy, run migrations or change live resources. Never connect the two remotes or import upstream Git history into GitLab.
+Hydrogen, follow this guide from upstream `main` for the complete handoff. First [identify the source](#identify-the-source) and [update the local snapshot](#update-the-local-snapshot). For a dev-only editing request, go straight from the snapshot to [Restore GitLab editing in dev](#restore-gitlab-editing-in-dev) and stop after that section. For a full update, configure the workspace and verify Codebase Analyst, even if the snapshot was already current. Keep the snapshot commits local and leave deployment edits uncommitted for review. Do not push, deploy, run migrations or change live resources. Never connect the two remotes or import upstream Git history into GitLab.
 
 ## Configure the workspace
 
@@ -14,8 +14,53 @@ Hydrogen, follow this guide from upstream `main` for the complete handoff. First
    ```
 
 3. Check that the API has the approved chat model configuration and repository read access. Preserve the private repository adapter in any custom API entry point. It enables saved environments. The web client needs `workspaceEnvironments: true` in `GET /v1/catalog`. Do not hardcode this response. No GitLab Reviews, execution, editing or publication switch is needed for the picker.
-4. Keep existing authorized runner capabilities. For process-based workers, keep `AF_CONVERSATION_EXECUTION`, `AF_CONVERSATION_EDITS` and `AF_CONVERSATION_PUBLICATION` false. If a runner is missing isolation, report the gap. See [runner requirements](../runners.md) and [deployment guidance](../cloud-run.md).
+4. For existing one-shot Cloud Run jobs in dev, follow [Restore GitLab editing in dev](#restore-gitlab-editing-in-dev). A process worker running beside the API must keep draft mode, editing, execution and publication off. Leave other authorized isolated runners unchanged.
 5. Check versioned deployment references for a matching web, API and worker release and a migration step covering all [migrations](../../packages/db/migrations) before startup. Remove downstream calls to `/v1/suggestions` and its subroutes. Retire any separate automatic MR task scheduler. Preserve existing task history, explicit Reviews and CLI/MCP submissions.
+
+## Restore GitLab editing in dev
+
+Hydrogen, first [identify the source](#identify-the-source) and [update the local snapshot](#update-the-local-snapshot) if you haven't already. Confirm the snapshot contains `AF_GITLAB_DRAFTS_ONLY` in [the runtime configuration](../../packages/core/src/config.ts). Older releases require command execution for editing. Prepare a **dev-only configuration diff for review** in the resources repository. Leave it uncommitted. Do not push, deploy, apply Terraform, change live resources or open a test MR.
+
+### Trace the existing service and job
+
+Find the Boxes service and runner job definitions, their image references, shared environment maps and dev overrides. Check `codi_boxes.tf`, `environments/dev/vars.tfvars` and the runner release pipeline where present. Verify the effective values below after inheritance. Keep the web, API, dispatcher and runner on the same source revision.
+
+| Component          | Required settings                                                                             | Preserve                                                                                                  |
+| ------------------ | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| API and dispatcher | `AF_WORKER_MODE=dispatch`, `AF_RUNNER=cloud-run-job`                                          | Existing `AF_RUNNER_CLOUD_RUN_JOB` and invocation identity                                                |
+| Existing job       | `AF_START_ROLES=runner` sets `AF_WORKER_MODE=once` in [the launcher](../../scripts/start.mjs) | Authenticated storage connection, including `AF_STORE_URL` when used, and GitLab API and HTTPS Git access |
+
+When the job uses `AF_STORE_URL`, verify that it includes the service path prefix, the service has `AF_RUNNER_API=true` and the configured runner identity is accepted. For direct database access, verify both components use the same database and schema. Keep the normal migration step.
+
+Reuse the existing job, network, certificates, secrets and database. No new infrastructure or feature-specific migration is needed. Each job exits after one claim. Legacy background tasks can still run repository code with the worker identity. Preserve their trust restrictions. If the service runs tasks itself, personal sign-in is missing or the job cannot reach GitLab or storage, leave the feature off and report the gap.
+
+### Prepare the dev settings
+
+Change only missing or conflicting settings on **both the service and the job**. Keep the same approved HTTPS `AF_SCM_GITLAB_URL`, project restrictions and secret references. Scope overrides to dev so other environments keep their current values.
+
+```dotenv
+AF_PROFILE=cloud
+AF_AUTH_PROVIDER=token
+AF_GITLAB_ENABLED=true
+AF_GITLAB_SIGNIN=true
+AF_GITHUB_ENABLED=false
+AF_SANDBOX_PROVIDER=process
+AF_GITLAB_DRAFTS_ONLY=true
+AF_CONVERSATION_EDITS=true
+AF_CONVERSATION_EXECUTION=false
+AF_CONVERSATION_PUBLICATION=false
+```
+
+Prepare the draft MR change as a separate second step. Verify the signed-in user can write to the chosen project, `AF_SCM_GIT_AUTHOR_NAME` and `AF_SCM_GIT_AUTHOR_EMAIL` are configured, and `AF_SCM_GITLAB_GIT_URL_TEMPLATE` is unset. Check how write mode affects legacy tasks. If write access is approved, use `AF_SCM_GITLAB_MODE=read-write` and `AF_CONVERSATION_PUBLICATION=true` on both components. Otherwise leave publication off and report the missing prerequisite. Do not expand permissions or add a shared GitLab token.
+
+Run `git diff --check` and, for Terraform changes, `terraform fmt -check` on the changed files and `terraform validate` in the initialized module where available. Report the upstream SHA, changed files, effective flags for each component, any blocked checks and the following rollout steps. Omit secret values. Leave live checks to the authorized operator.
+
+### Operator rollout and rollback
+
+1. Pause intake and drain pending work and warm reservations. Roll out matching images with draft mode, edits, execution and publication disabled. Enable the private edit settings above on the job first, then the service. Resume intake.
+2. In dev, check the signed-in `GET /v1/catalog` response for `editingAvailable: true` and no `executionAvailable` field. Start a new saved-environment chat with one writable GitLab project. Ask for a small README edit, then a second edit. **Changes** should retain both edits with `chat.edit: true` and `chat.execute: false`. Verify a command request runs nothing and GitLab has no new branch.
+3. After the edit check and write approval, enable publication on the job first, then the service. Check `publicationAvailable: true` and `draft.publishable: true`. Select **Create MR** and review the diff, target and text. Preview must leave GitLab unchanged. Only confirm an authorized change. Expect one branch and one draft MR. Check GitLab CI separately because chat runs no builds or tests.
+4. To roll back, pause intake, reconcile any uncertain GitLab writes and drain work. Disable publication on the service first, then the job. Turn off edits and draft mode together on both, keep execution disabled and resume intake. Existing drafts remain in the database. See [GitLab draft jobs](../cloud-run.md#gitlab-draft-jobs).
 
 ## Optional Jira plugin
 

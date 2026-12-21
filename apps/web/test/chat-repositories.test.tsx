@@ -38,6 +38,7 @@ function existing(
   running = false,
   payload?: Record<string, unknown>,
   extra?: Partial<AgentFactoryClient>,
+  execute = true,
 ) {
   vi.stubGlobal("scrollTo", vi.fn());
   const repos = refs.map((ref) => ({ ...ref, slug: "team/" + ref.repo }));
@@ -64,7 +65,7 @@ function existing(
       ...chat,
       repositories: [repos[0]!],
       scopeVersion: body.version + 1,
-      execute: true,
+      execute,
       edit: true,
     },
   }));
@@ -151,31 +152,40 @@ const suggestion = {
   continueRequest: "Update the endpoint.\nRun its tests.",
 };
 
-it("picks a working repository between turns and keeps the unsent follow-up", async () => {
-  const { user, id, setChatRepositories, sendMessage } = existing();
-  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
-    name: "Message the agents",
-  });
-  await user.type(field, "Update the endpoint");
-  await user.click(await screen.findByRole("button", { name: "Choose repository" }));
-  await selection(user, "DEV/api");
-  expect(setChatRepositories).not.toHaveBeenCalled();
-  await user.click(button("Work in team/api"));
-  await screen.findByText("Working in team/api");
-  expect(field.value).toBe("Update the endpoint");
-  expect(setChatRepositories).toHaveBeenCalledWith(id, { version: 0, repositories: [refs[0]] });
-  expect(sendMessage).not.toHaveBeenCalled();
-  missing("Choose repository");
-  await user.type(field, "{Enter}");
-  await waitFor(() =>
-    expect(sendMessage).toHaveBeenCalledWith(id, {
-      text: "Update the endpoint",
-      turn: { intent: "edit" },
-      scopeVersion: 1,
-      requestId: expect.any(String) as string,
-    }),
-  );
-});
+it.each([true, false])(
+  "keeps the unsent edit after repository selection with commands enabled: %s",
+  async (execute) => {
+    const { user, id, setChatRepositories, sendMessage } = existing(
+      0,
+      false,
+      undefined,
+      undefined,
+      execute,
+    );
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message the agents",
+    });
+    await user.type(field, "Update the endpoint");
+    await user.click(await screen.findByRole("button", { name: "Choose repository" }));
+    await selection(user, "DEV/api");
+    expect(setChatRepositories).not.toHaveBeenCalled();
+    await user.click(button("Work in team/api"));
+    await screen.findByText("Working in team/api");
+    expect(field.value).toBe("Update the endpoint");
+    expect(setChatRepositories).toHaveBeenCalledWith(id, { version: 0, repositories: [refs[0]] });
+    expect(sendMessage).not.toHaveBeenCalled();
+    missing("Choose repository");
+    await user.type(field, "{Enter}");
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith(id, {
+        text: "Update the endpoint",
+        turn: { intent: "edit" },
+        scopeVersion: 1,
+        requestId: expect.any(String) as string,
+      }),
+    );
+  },
+);
 
 it("registers a proposed GitHub target only on approval and sends the original request in that chat", async () => {
   const addGitHubRepo = vi.fn(async () => refs[0]!);

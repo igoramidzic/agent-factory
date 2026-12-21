@@ -3,6 +3,9 @@ import {
   allowsPublicDependencies,
   managedWorkspaceRoute,
   privateIsolation,
+  hostCiPolicy,
+  replayGitLabEdit,
+  type ExecutionResult,
   executeCommand,
   publishDraft,
   type PublicationClaim,
@@ -78,6 +81,7 @@ export function executionWorker(
     Math.min(env.AF_RUNNER_MAX_WARM, env.AF_RUNNER_MAX),
     env.AF_RUNNER_IDLE_SECONDS * 1000,
   );
+  const gitlabOnly = env.AF_GITLAB_DRAFTS_ONLY;
   const managed: WorkspaceExecutor = {
     route: managedWorkspaceRoute,
     async publish(claim: PublicationClaim, stop: AbortSignal) {
@@ -87,7 +91,11 @@ export function executionWorker(
         !store.publicationUpdate ||
         !env.AF_CONVERSATION_EDITS ||
         (!env.AF_CONVERSATION_PUBLICATION && action.phase !== "reconciling") ||
-        !privateIsolation(sandboxes)
+        (gitlabOnly
+          ? action.base.provider !== "gitlab" ||
+            claim.repo.scmProvider !== "gitlab" ||
+            (action.phase !== "preparing" && action.evidence?.policy !== hostCiPolicy)
+          : !privateIsolation(sandboxes))
       )
         throw Error("Publication unavailable");
       let credential: string | undefined;
@@ -127,6 +135,18 @@ export function executionWorker(
     },
     async run(claim: ExecutionClaim, stop: AbortSignal) {
       const { taskId, lease, repo, revision } = claim;
+      if (
+        gitlabOnly &&
+        (!claim.edit ||
+          !claim.proposal ||
+          claim.baseline ||
+          repo.readOnly ||
+          repo.scmProvider !== "gitlab" ||
+          revision.provider !== "gitlab" ||
+          claim.operation.command !== "Edit files" ||
+          claim.operation.cwd !== ".")
+      )
+        throw Error("Expected a GitLab draft edit");
       const cancel = new AbortController();
       const deadline = Date.now() + 1200000;
       const signal = AbortSignal.any([stop, cancel.signal, AbortSignal.timeout(1200000)]);
@@ -165,6 +185,47 @@ export function executionWorker(
         scope = current;
         return { scm, scope: current, image: selected };
       }
+      // This path has no sandbox, command, image, setup or checkout capability.
+      async function replay(): Promise<ExecutionResult> {
+        const result: ExecutionResult = {
+          exitCode: null,
+          durationMs: null,
+          warm: false,
+          truncated: false,
+          stdout: "",
+          stderr: "",
+          timing: {},
+        };
+        let stage: ExecutionResult["failure"] = "access";
+        try {
+          await send({ phase: "checkout" });
+          const token = await personal(claim);
+          if (!token) throw Error("Access unavailable");
+          const snapshot = await openGitLabRepository(
+            { url: env.AF_SCM_GITLAB_URL, token },
+            repo.slug,
+            revision.ref,
+            signal,
+          );
+          if (snapshot.revision.sha !== revision.sha) throw Error("Branch changed");
+          await send({ phase: "running", actualSha: revision.sha });
+          stage = "edit";
+          await send({ phase: "progress", step: "editing" });
+          const started = Date.now();
+          const digest = await replayGitLabEdit(snapshot, claim);
+          result.timing.editMs = Math.max(0, Date.now() - started);
+          await send({ phase: "progress", step: "capturing" });
+          stage = "access";
+          if (digest !== claim.proposal?.digest || (await personal(claim)) !== token)
+            throw Error("Access changed");
+          result.actualSha = revision.sha;
+          result.exitCode = 0;
+          result.durationMs = result.timing.editMs;
+        } catch {
+          result.failure = signal.aborted ? "cancelled" : stage;
+        }
+        return result;
+      }
       let checking = false;
       let beating = false;
       let lastBeat = Date.now();
@@ -192,22 +253,24 @@ export function executionWorker(
         }
       }, 1000);
       try {
-        const result = await executeCommand(
-          {
-            cache,
-            mirror: mirrorFor(claim),
-            registry: registryFor(claim),
-            automaticServices,
-            sandboxes,
-            image: env.AF_SANDBOX_IMAGE,
-            deadline,
-            setupTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
-            authorize,
-          },
-          claim,
-          send,
-          signal,
-        );
+        const result = gitlabOnly
+          ? await replay()
+          : await executeCommand(
+              {
+                cache,
+                mirror: mirrorFor(claim),
+                registry: registryFor(claim),
+                automaticServices,
+                sandboxes,
+                image: env.AF_SANDBOX_IMAGE,
+                deadline,
+                setupTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
+                authorize,
+              },
+              claim,
+              send,
+              signal,
+            );
         if (signal.reason === "access") {
           result.failure = "access";
           delete result.setupFailure;
@@ -227,12 +290,13 @@ export function executionWorker(
     },
   };
   const { workspaceRoutes, ...work } = workspaceWorker(
-    privateIsolation(sandboxes) ? [managed] : [],
+    gitlabOnly || privateIsolation(sandboxes) ? [managed] : [],
   );
   return {
     ...work,
     limits: {
       workspaceRoutes,
+      ...(gitlabOnly && { gitlabDraftsOnly: true }),
       environments: true,
       drafts: env.AF_CONVERSATION_EDITS,
       publicationRecovery: Boolean(env.AF_CONVERSATION_EDITS && models),

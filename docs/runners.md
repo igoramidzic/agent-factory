@@ -282,6 +282,12 @@ sha256sum "$PROJECT/pnpm-lock.yaml" pnpm.tar.gz
 
 The [worker tests](../apps/worker/test/pnpm-mirror.test.ts) cover private and mixed DNS answers, redirects, malformed policy, tampering and cancellation. For the [Podman fixture](testing.md#offline-private-checks), set `AF_TEST_PNPM_BUNDLE` to the archive exported from the fixture's `:ready` image. With simulated DNS and HTTPS, the [command test](../apps/worker/test/execution.test.ts) ran Vitest with missing metadata, reused the warm installation, then stopped before running tests after revocation. The [remote publication test](../apps/worker/test/publication.test.ts) supplied missing packages for both checks and refused a push after the policy changed. A live mirror and deployment routing remain unverified.
 
+### GitLab jobs without commands
+
+Follow the [Cloud Run rollout](cloud-run.md#gitlab-draft-jobs) for `AF_GITLAB_DRAFTS_ONLY`. The API and job must agree on `limits.gitlabDraftsOnly`. The queue filters private claims to GitLab edit batches and GitLab publication. The worker rejects command claims before reading credentials. Under the active lease it reads the pinned branch and blobs with the requester's token, replays the batch over the validated prior draft and checks the resulting digest. The normal checkpoint and final branch check still apply. No command evidence is produced. The job exits after one claim.
+
+Confirmed GitLab MRs use the [hosted publication flow](#publishing-private-drafts) with repository CI. Keep shell execution disabled. The following checkout and isolation requirements apply to runners with private command execution.
+
 ### Reconstructing private drafts
 
 1. Apply migrations through 0025 even when editing is disabled. Upgrade services, dispatchers and workers sharing a schema with the flags off. Enable execution on isolated workers. Enable `AF_CONVERSATION_EDITS` on those workers before enabling it on the API. Both ends must support draft claims. An older `claimWork` without `limits.drafts` skips them. The authenticated claim response can carry both a current and a proposed delta, each up to 2 MiB, plus operation and repository metadata. Never log these bodies. A successful edit requires the matching `captured` digest on `executionUpdate`. Drain before rollback and retain the new readers and schema.

@@ -6,7 +6,10 @@ import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
 import { describe, expect, it, vi, type TestContext } from "vitest";
 
 // Boot the real entry point without reading local settings or exiting Vitest.
-async function prepareRunner({ onTestFinished }: TestContext) {
+async function prepareRunner(
+  { onTestFinished }: TestContext,
+  overrides: Record<string, string> = {},
+) {
   const db = await createTestDatabase();
   onTestFinished(() => db.cleanup());
   const dir = await mkdtemp(join(tmpdir(), "af-runner-"));
@@ -20,6 +23,7 @@ async function prepareRunner({ onTestFinished }: TestContext) {
     GOOGLE_GENERATIVE_AI_API_KEY: "test-only",
     AF_SANDBOX_PROVIDER: "process",
     LOG_LEVEL: "silent",
+    ...overrides,
   });
   const exit = vi.fn((code: number) => {
     if (code !== 0) throw new Error(`exit ${code}`);
@@ -43,6 +47,16 @@ describe.skipIf(!hasTestDatabase)("single-task runner startup", () => {
 
     await expect(import("../src/main")).rejects.toThrow("exit 1");
     expect(await db.store.getRunner("test-runner")).toBeNull();
+  });
+
+  it("starts a one-shot process job for GitLab drafts with command execution off", async (context) => {
+    const { exit } = await prepareRunner(context, {
+      AF_GITLAB_DRAFTS_ONLY: "true",
+      AF_GITLAB_SIGNIN: "true",
+      AF_CONVERSATION_EDITS: "true",
+    });
+    await import("../src/main");
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0), { timeout: 5000 });
   });
 
   it("accepts a newer schema and reports shutdown when the queue is empty", async (context) => {

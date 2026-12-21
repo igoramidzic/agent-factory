@@ -258,6 +258,8 @@ export interface ConversationOptions {
   onContext?: (context: AgentContext) => Promise<void>;
   drafts?: {
     editable: boolean;
+    /** GitLab tree edits without command tools, with optional confirmed publication. */
+    gitlabOnly?: { publication: boolean };
     recovery: boolean;
     current?: DraftContent;
     diff: (turn: number | null) => Promise<FileDiff[]>;

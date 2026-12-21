@@ -11,6 +11,7 @@ export const entry: ChangelogNote = {
   points: [
     "Choose Create PR or Create MR to continue in chat. Use Stop to cancel.",
     "Review the check results, patch and public text before confirming the push.",
+    "GitLab workspaces can now save edits without shell access. In those chats, tests wait for repository CI.",
   ],
   Demo: () => (
     <div className="text-xs">

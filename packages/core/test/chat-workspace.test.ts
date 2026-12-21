@@ -14,8 +14,9 @@ import {
 } from "../src";
 import { InMemoryStore } from "../src/testing";
 
-const base = { provider: "git" as const, ref: "main", sha: "a".repeat(40) };
-function fixture() {
+const original = { provider: "git" as const, ref: "main", sha: "a".repeat(40) };
+function fixture(gitlabDraftsOnly = false) {
+  const base = gitlabDraftsOnly ? { ...original, provider: "gitlab" as const } : original;
   const store = new InMemoryStore();
   const team = store.addTla("DEV", "Development");
   const repo = store.addRepo(team, "checkout", "team/checkout", { scmProvider: base.provider });
@@ -48,7 +49,8 @@ function fixture() {
   const provider = managedWorkspaces({
     repositories: () => access,
     workingDraft,
-    execution: true,
+    execution: !gitlabDraftsOnly,
+    gitlabDraftsOnly,
     editing: true,
   });
   const cancel = new AbortController();
@@ -60,11 +62,32 @@ function fixture() {
     operation: { command: "npm test", cwd: ".", timeoutSeconds: 30 },
     toolCallId: "verify",
   };
-  return { open, cancel, task, access, workingDraft, snapshot, command, draft, repo };
+  return { open, cancel, task, access, workingDraft, snapshot, command, draft, repo, base };
 }
 
+it("permits pinned GitLab edits without ever handing off a shell command", async () => {
+  const { open, command, draft, base } = fixture(true);
+  const workspace = await open();
+  const snapshot = await workspace.tools.repository!.open();
+  expect(workspace.tools.execution.enabled).toBe(false);
+  expect(workspace.tools.drafts.editable).toBe(true);
+  await expect(async () => workspace.executionHead(command)).rejects.toThrow();
+  const edit = {
+    edits: [{ action: "replace" as const, path: "app.ts", old_text: "1", new_text: "2" }],
+  };
+  const proposal = await propose(snapshot, draft, edit, randomUUID());
+  expect(
+    await workspace.executionHead({
+      ...command,
+      operation: { command: "Edit files", cwd: ".", timeoutSeconds: 90 },
+      edit,
+      proposal,
+    }),
+  ).toBe(base.sha);
+});
+
 it("binds reads, diff, edits and checks to the same chat, revision and overlay", async () => {
-  const { open, task, command, draft, access } = fixture();
+  const { open, task, command, draft, access, base } = fixture();
   const workspace = await open();
   expect(workspace.id).toBe(task.id);
   expect(workspace.route).toEqual(managedWorkspaceRoute);
@@ -101,7 +124,7 @@ it("binds reads, diff, edits and checks to the same chat, revision and overlay",
 });
 
 it("rejects changed pins, recovery edits and cancelled command handoffs", async () => {
-  const { open, access, snapshot, workingDraft, cancel, command } = fixture();
+  const { open, access, snapshot, workingDraft, cancel, command, base } = fixture();
   const active = await workingDraft();
   workingDraft.mockResolvedValue({ ...active, recovery: true });
   const workspace = await open();
@@ -111,7 +134,7 @@ it("rejects changed pins, recovery edits and cancelled command handoffs", async 
   expect(workspace.tools.drafts.editable).toBe(false);
   await expect(async () => workspace.draftHead(base)).rejects.toThrow();
   cancel.abort();
-  await expect(workspace.executionHead(command)).rejects.toThrow();
+  await expect(async () => workspace.executionHead(command)).rejects.toThrow();
   expect(access.resolve).not.toHaveBeenCalled();
 });
 

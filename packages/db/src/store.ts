@@ -2421,6 +2421,17 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
            -- very task would then take another or find the queue empty and leave.
            SELECT id AS candidate, queued_at AS submitted FROM tasks
            WHERE status = 'queued' AND NOT cancel_requested AND ${limits ? runnableFor(limits.workspaceRoutes) : conversationLimit === undefined ? BOX : INFERENCE}
+             ${
+               limits?.gitlabDraftsOnly
+                 ? `AND (execution_id IS NULL OR EXISTS (
+                 SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id
+                   AND e.revision->>'provider'='gitlab' AND e.checkpoint?'edit' AND e.checkpoint?'proposal'
+                   AND e.checkpoint->>'editAllowed'='true' AND NOT e.checkpoint?'baseline'))
+               AND (publication_id IS NULL OR EXISTS (
+                 SELECT 1 FROM private_publications p WHERE p.id=tasks.publication_id
+                   AND p.receipt#>>'{base,provider}'='gitlab'))`
+                 : ""
+             }
              ${limits && !limits.environments ? "AND environment IS NULL" : ""}
              ${limits && !limits.publication ? (limits.publicationRecovery ? "AND (publication_id IS NULL OR EXISTS (SELECT 1 FROM private_publications p WHERE p.id=tasks.publication_id AND p.receipt->>'phase'='reconciling'))" : "AND publication_id IS NULL") : ""}
              ${limits && !limits.drafts ? "AND NOT EXISTS (SELECT 1 FROM conversation_executions e WHERE e.id=tasks.execution_id AND (e.checkpoint?'edit' OR e.checkpoint?'draftRevision'))" : ""}

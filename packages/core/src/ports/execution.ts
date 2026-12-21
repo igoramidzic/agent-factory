@@ -92,6 +92,8 @@ export interface BoxLimits {
   workspaceRoutes?: WorkspaceRoute[];
   environments?: boolean;
   drafts?: boolean;
+  /** Only GitLab edit batches and hosted publication, never commands. */
+  gitlabDraftsOnly?: boolean;
   publication?: boolean;
   publicationRecovery?: boolean;
   max: number;

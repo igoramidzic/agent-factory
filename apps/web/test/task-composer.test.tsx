@@ -21,6 +21,7 @@ function Destination() {
 function setup(
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
   workspaceEnvironments = true,
+  executionAvailable = true,
 ) {
   const environment = {
     id: crypto.randomUUID(),
@@ -44,7 +45,7 @@ function setup(
       autoSelectAvailable: true as const,
       chatModes: true,
       conversationsAvailable: true,
-      executionAvailable: true,
+      executionAvailable,
       editingAvailable: true,
     })),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
@@ -64,6 +65,16 @@ function setup(
     input: screen.getByLabelText("Message"),
   };
 }
+
+it("requests an edit turn when a saved environment supports drafts without commands", async () => {
+  const { client, user, input } = setup(undefined, true, false);
+  await chooseEnvironment(user);
+  await user.type(input, "Update the README{Enter}");
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({ turn: { intent: "edit" } }),
+  );
+});
 
 it("filters @ paths in place, inserts multiple references and sends only the finished prompt", async () => {
   const { user, input, client } = setup();

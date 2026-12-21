@@ -17,6 +17,8 @@ export function managedWorkspaces(ports: {
   workingDraft(task: Task): Promise<WorkspaceDraft>;
   execution: boolean;
   editing: boolean;
+  gitlabDraftsOnly?: boolean;
+  publication?: boolean;
 }): WorkspaceProvider {
   return {
     async open(task, context, signal) {
@@ -25,14 +27,19 @@ export function managedWorkspaces(ports: {
       signal.throwIfAborted();
       const state = parseState(task.state);
       const { repo, draft, attempt, recovery, diff } = await ports.workingDraft(task);
-      const execute = Boolean(
-        task.repoId &&
-        ports.execution &&
+      const work =
+        !!task.repoId &&
         !task.options.setupEnvironment &&
-        (!state.intent || state.intent === "edit") &&
-        (!draft || ports.editing),
-      );
-      const editable = execute && ports.editing && !!repo && !repo.readOnly && !recovery;
+        (!state.intent || state.intent === "edit");
+      const execute =
+        work && ports.execution && !ports.gitlabDraftsOnly && (!draft || ports.editing);
+      const editable =
+        work &&
+        ports.editing &&
+        !!repo &&
+        !repo.readOnly &&
+        !recovery &&
+        (execute || (ports.gitlabDraftsOnly === true && repo.scmProvider === "gitlab"));
       const access = task.repoId ? ports.repositories?.(task, signal) : undefined;
       let opened: RepositoryRevision | undefined;
       const matches = (revision: RepositoryRevision) =>
@@ -104,13 +111,18 @@ export function managedWorkspaces(ports: {
         tools: {
           repository,
           contextRepositories,
-          drafts: { current: draft, editable, recovery, diff },
+          drafts: {
+            current: draft,
+            editable,
+            recovery,
+            diff,
+            ...(ports.gitlabDraftsOnly && { gitlabOnly: { publication: !!ports.publication } }),
+          },
           execution: { ...context, turn: state.turn, enabled: execute },
         },
         executionHead(request) {
           if (
-            !execute ||
-            (request.edit && !editable) ||
+            (request.edit ? !editable || !request.proposal || request.baseline : !execute) ||
             request.draftRevision !== draft?.id ||
             request.digest !== draft?.digest
           )

@@ -10,11 +10,30 @@ Some platforms run one container per service, route one port to it, and give it 
 - the **agent** runs [embedded Pi](pi-sdk.md) in the worker;
 - state is in **PostgreSQL**, outside the container, as always.
 
-**Leave `AF_CONVERSATION_EXECUTION=false`, `AF_CONVERSATION_EDITS=false` and `AF_CONVERSATION_PUBLICATION=false` in this process-based configuration.** The process sandbox shares the worker identity. An execution-enabled worker requires an isolated command boundary such as Docker, Podman or a configured Cloud Run sandbox template. The API handles read-only chat without a runner. For GitLab, keep GitHub disabled. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql), upgrade all queue readers, and keep private execution off until a compatible isolated runner, trusted offline image, authenticated runner calls and GitLab read access are available. Never mount a host runtime socket or job credentials into a command box. The [runner contract](runners.md#private-command-execution) has local and simulated remote coverage. Live Cloud Run and company overrides remain unverified.
+**For a worker running beside the API, leave private commands, editing and publication off.** If a dispatcher already starts separate GitLab jobs, see [GitLab draft jobs](#gitlab-draft-jobs). The process sandbox shares the worker identity. An execution-enabled worker requires an isolated command boundary such as Docker, Podman or a configured Cloud Run sandbox template. The API handles read-only chat without a runner. For GitLab, keep GitHub disabled. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql), upgrade all queue readers, and keep private execution off until a compatible isolated runner, trusted offline image, authenticated runner calls and GitLab read access are available. Never mount a host runtime socket or job credentials into a command box. The [runner contract](runners.md#private-command-execution) has local and simulated remote coverage. Live Cloud Run and company overrides remain unverified.
 
 Before any private publication pilot, follow the [runner rollout](runners.md#publishing-private-drafts). The API, dispatcher, job image and any company queue readers must agree on publication routing and lease checks. The GitLab path requires the standard HTTPS transport, a writable account and the enabled connector. Keep GitHub disabled. Existing process-based jobs cannot provide this isolation.
 
-Private drafts require a separate isolated worker with a trusted offline Node 24 image. Upgrade all readers with the flags off. A compatible runner and service both advertise support in the [runner protocol](runners.md#reconstructing-private-drafts). Check response limits for two complete deltas plus operation metadata. Keep GitLab authorization scoped to the requester. Never enable a GitHub CLI connector here. Drain in-flight operations before disabling capable workers. Retain the schema and draft-aware service readers for existing chats.
+Private drafts with shell access require a separate isolated worker with a trusted offline Node 24 image. Upgrade all readers with the flags off. A compatible runner and service both advertise support in the [runner protocol](runners.md#reconstructing-private-drafts). Check response limits for two complete deltas plus operation metadata. Keep GitLab authorization scoped to the requester. Never enable a GitHub CLI connector here. Drain in-flight operations before disabling capable workers. Retain the schema and draft-aware service readers for existing chats.
+
+## GitLab draft jobs
+
+An existing dispatcher and one-shot Cloud Run job can save private GitLab edits and open draft merge requests without a sandbox template, extra job or cache bucket. The job replays edits against GitLab trees and blobs. Publication uses a temporary bare Git repository. Chat cannot run setup, builds, tests or arbitrary commands. Keep the existing trust restrictions for legacy background tasks, which can still run repository code with the worker identity.
+
+1. Pause intake and drain pending commands, publications and warm reservations before changing modes. Upgrade the API, web, dispatcher and job to the same release with the feature disabled. Apply the normal migrations. This mode adds no database migration.
+2. Keep the existing job name, authenticated storage connection, instance URL, network, proxies and certificates. The service runs with `AF_WORKER_MODE=dispatch` and `AF_RUNNER=cloud-run-job`. The job runs with `AF_START_ROLES=runner` (worker mode `once`). Each job exits after one claim, including legacy tasks. Keep GitLab API and HTTPS Git access available to the job.
+3. Configure the job first and the service last. Verify **both** use `AF_AUTH_PROVIDER=token`, `AF_GITLAB_ENABLED=true`, `AF_GITLAB_SIGNIN=true`, `AF_GITHUB_ENABLED=false` and the same HTTPS GitLab instance. Keep `AF_SANDBOX_PROVIDER=process`. Use these settings for draft editing.
+
+   ```dotenv
+   AF_GITLAB_DRAFTS_ONLY=true
+   AF_CONVERSATION_EXECUTION=false
+   AF_CONVERSATION_EDITS=true
+   AF_CONVERSATION_PUBLICATION=false
+   ```
+
+4. Verify `GET /v1/catalog` returns `editingAvailable: true` with `executionAvailable` absent. Start a new chat in an approved writable GitLab project. Request a small README edit and inspect Changes. Expect `chat.edit: true`, `chat.execute: false`, no chat checks and no branch push. A second edit should retain the first change. Confirm a request to run a command starts no command.
+5. For draft merge requests, verify write access, a configured Git author and the default HTTPS Git transport. Leave `AF_SCM_GITLAB_GIT_URL_TEMPLATE` unset. Set `AF_SCM_GITLAB_MODE=read-write` and `AF_CONVERSATION_PUBLICATION=true` on the job and then the service. Review the impact of write mode on any legacy tasks before enabling it. Verify `publicationAvailable: true` and `draft.publishable: true`. Choose **Create MR** and inspect the diff, target and public text. The preview must leave GitLab unchanged. Only confirm an authorized test change. Verify one branch and one draft MR. Check the project's CI separately.
+6. For rollback, pause intake, reconcile uncertain writes, drain the queue, and disable publication on the service then the job. Disable edits and the draft mode together on both. Keep command execution off. Existing drafts stay in the database.
 
 ## Jira plugin mode
 

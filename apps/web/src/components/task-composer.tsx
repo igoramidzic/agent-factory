@@ -60,7 +60,7 @@ export function TaskComposer() {
   const unavailable =
     !environmentSupport ||
     !!environments.problem ||
-    (targets.length > 0 && (!catalog.data?.editingAvailable || !catalog.data.executionAvailable));
+    (targets.length > 0 && !catalog.data?.editingAvailable);
 
   const readOnly =
     repo &&
@@ -97,8 +97,7 @@ export function TaskComposer() {
       );
       if (
         editRepos.length !== targets.length ||
-        (targets.length &&
-          (!draft.environment || !current.editingAvailable || !current.executionAvailable))
+        (targets.length && (!draft.environment || !current.editingAvailable))
       )
         throw Error("Review the selected edit targets before sending.");
       const input = { prompt, ...(model && { model }), ...(effort && { effort }) };
@@ -110,7 +109,10 @@ export function TaskComposer() {
         ...(projectId && { projectId }),
         ...(draft.environment && { environment: draft.environment }),
         turn: {
-          intent: primary && current.executionAvailable ? ("edit" as const) : ("ask" as const),
+          intent:
+            primary && (current.executionAvailable || current.editingAvailable)
+              ? ("edit" as const)
+              : ("ask" as const),
           ...(!primary && current.autoSelectAvailable && { autoSelect: true as const }),
         },
       };

@@ -438,7 +438,7 @@ For example, these are three selected `execution` payloads from a single turn, w
 
 ## Private drafts
 
-The shared [schemas](../packages/core/src/api-contract.ts) and both client entry points add the following types. `CatalogResponse.editingAvailable?: boolean` enables private editing alongside private chat and execution. Repository entries can include `readOnly?: boolean`. Only the server can grant editing. Use the usual conversation messages. There is no public file-write endpoint. A citation with `draftRevision` refers to unpublished lines at that UUID over `sha`. Never link those lines to a provider URL.
+The shared [schemas](../packages/core/src/api-contract.ts) and both client entry points add the following types. `CatalogResponse.editingAvailable?: boolean` enables private editing independently of command execution. For [GitLab draft jobs](cloud-run.md#gitlab-draft-jobs), send `intent: "edit"` when a working repository is selected and editing is available, even if `executionAvailable` is absent. On later turns check `chat.edit` separately from `chat.execute`. Repository entries can include `readOnly?: boolean`. Only the server can grant editing. Use the usual conversation messages. There is no public file-write endpoint. A citation with `draftRevision` refers to unpublished lines at that UUID over `sha`. Never link those lines to a provider URL.
 
 ```ts
 type FileDiff = {

@@ -25,13 +25,7 @@ export function EnvironmentTargets({
   targets: string[];
   setTargets: (targets: string[]) => void;
 }) {
-  if (
-    repositories.length < 2 ||
-    !catalog.editingAvailable ||
-    !catalog.executionAvailable ||
-    !catalog.chatModes
-  )
-    return null;
+  if (repositories.length < 2 || !catalog.editingAvailable || !catalog.chatModes) return null;
   const writable = (repo: SelectedRepo) =>
     catalog.tlas
       .find((t) => t.key === repo.ref?.tla)

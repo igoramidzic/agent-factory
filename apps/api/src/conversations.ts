@@ -34,7 +34,13 @@ type Settings = Pick<
   | "AF_WORKER_MAX_ATTEMPTS"
 > &
   Partial<
-    Pick<Env, "AF_CONVERSATION_EXECUTION" | "AF_CONVERSATION_EDITS" | "AF_CONVERSATION_PUBLICATION">
+    Pick<
+      Env,
+      | "AF_GITLAB_DRAFTS_ONLY"
+      | "AF_CONVERSATION_EXECUTION"
+      | "AF_CONVERSATION_EDITS"
+      | "AF_CONVERSATION_PUBLICATION"
+    >
   >;
 
 /** PostgreSQL owns the queue. Notifications only shorten the wait between scans. */
@@ -55,7 +61,10 @@ export async function startConversations(
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
   const limit = env.AF_CONVERSATION_MAX;
+  const hasWorkspace = !!(env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY);
   const workspaces = managedWorkspaces({
+    gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
+    publication: env.AF_CONVERSATION_PUBLICATION,
     repositories,
     workingDraft: (task) => store.workingDraft(task),
     execution: !!env.AF_CONVERSATION_EXECUTION,
@@ -131,8 +140,7 @@ export async function startConversations(
       let answer;
       try {
         const prompt = [
-          ...(history ||
-          (turn > 1 && (env.AF_CONVERSATION_EXECUTION || context.receipts.length > 0))
+          ...(history || (turn > 1 && (hasWorkspace || context.receipts.length > 0))
             ? []
             : [task.prompt]),
           ...updates.map((m) => m.text),
@@ -156,7 +164,7 @@ export async function startConversations(
           !task.repoId &&
           discovery &&
           repositories &&
-          env.AF_CONVERSATION_EXECUTION &&
+          hasWorkspace &&
           env.AF_CONVERSATION_EDITS &&
           (turn === 1 ? updates.length === 0 : updates.length === 1 && !updates[0]?.steer)
         ) {
@@ -168,7 +176,7 @@ export async function startConversations(
             discovery(task.requesterId, signal),
             signal,
           ).catch(() => undefined);
-          if (target) {
+          if (target && (!env.AF_GITLAB_DRAFTS_ONLY || target.scmProvider === "gitlab")) {
             const access = repositories(
               { ...task, tlaId: target.tlaId, repoId: target.id },
               signal,
@@ -190,7 +198,7 @@ export async function startConversations(
             }
           }
         }
-        const enabled = !!task.repoId && !!env.AF_CONVERSATION_EXECUTION;
+        const enabled = !!task.repoId && hasWorkspace;
         // When enabling execution on an existing read-only chat, its next
         // turn has already cleared the old task pin. Recover the last cited
         // revision from the transcript before resolving any branch.
@@ -342,7 +350,7 @@ export async function startConversations(
               primaryRepositoryName: repo ? repo.tlaKey + "/" + repo.name : undefined,
               canSelectTarget:
                 !task.repoId &&
-                !!env.AF_CONVERSATION_EXECUTION &&
+                hasWorkspace &&
                 !!env.AF_CONVERSATION_EDITS &&
                 updates.length <= (turn === 1 ? 0 : 1),
             }),

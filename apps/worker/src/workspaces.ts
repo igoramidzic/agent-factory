@@ -14,6 +14,13 @@ export function checkWorkClaim(work: WorkClaim, limits: BoxLimits) {
   if (execution === undefined && publication === undefined) return;
   const taskId = execution?.taskId ?? publication?.action?.taskId;
   if (
+    (limits.gitlabDraftsOnly &&
+      (execution
+        ? !execution.edit ||
+          !execution.proposal ||
+          execution.baseline ||
+          execution.revision.provider !== "gitlab"
+        : publication?.action.base.provider !== "gitlab")) ||
     !work.id ||
     work.id !== taskId ||
     (execution !== undefined && publication !== undefined) ||

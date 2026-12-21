@@ -62,6 +62,7 @@ export const RUNNER_CALLS = {
       workspaceRoutes: z.array(workspaceRouteSchema).max(1).optional(),
       environments: z.boolean().optional(),
       drafts: z.boolean().optional(),
+      gitlabDraftsOnly: z.boolean().optional(),
       publication: z.boolean().optional(),
       publicationRecovery: z.boolean().optional(),
     }),
