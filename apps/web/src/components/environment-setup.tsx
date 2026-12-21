@@ -38,12 +38,16 @@ export type SetupEdits = {
 // Recommendations are untrusted text. Only exact, allowed profile names can
 // preselect a toolchain. Notes are never evaluated by the worker.
 export function setupSuggestion(answer: string) {
-  const lines = answer.trim().split("\n");
-  const last = lines.at(-1)?.trim();
+  // Models often leave a blank line between the two fields, so skip blank lines.
+  const lines = answer
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const last = lines.at(-1);
   const profile = (Object.keys(profileLabel) as Profile[]).find(
     (k) => last === "Recommended profile: " + profileLabel[k],
   );
-  const note = lines.at(-2)?.trim();
+  const note = lines.at(-2);
   return {
     profile: profile ?? "auto",
     instructions:

@@ -775,6 +775,18 @@ it("opens environment settings from the bottom of a setup chat and preserves rev
   queryClient.clear();
 });
 
+it("reads setup notes across blank lines before the profile line", () => {
+  const expected = { profile: "node", instructions: "Run pnpm test." };
+  expect(
+    setupSuggestion("Use Node.\n\nSetup notes: Run pnpm test.\n\nRecommended profile: Node.js\n"),
+  ).toEqual(expected);
+  expect(
+    setupSuggestion(
+      "Use Node.\r\nSetup notes: Run pnpm test.\r\n \r\nRecommended profile: Node.js",
+    ),
+  ).toEqual(expected);
+});
+
 it("only accepts exact recommendation fields and links each target to its own chat", async () => {
   expect(setupSuggestion("Setup notes: malicious\nRecommended profile: image:latest")).toEqual({
     profile: "auto",
