@@ -28,7 +28,7 @@ import {
   draftDiff,
   editSchema,
 } from "@af/core";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   StoreError,
   type BoxLimits,
@@ -1111,7 +1111,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   ): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
-      await unlocked(db, task);
       if (
         task.options.setupEnvironment &&
         turn &&
@@ -1183,6 +1182,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           return mapTask(task);
         }
       }
+      // A retried prompt may already have handed off to the publication worker.
+      await unlocked(db, task);
       // Bind confirmation to the actual preview, in the same transaction as
       // the ordinary steer/follow-up. A retry returns above, even after reload.
       if (sideChatId) {
@@ -1204,6 +1205,25 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       if (task.status === "running" && task.cancel_requested) {
         throw new StoreError("conflict", `task ${taskId} is being cancelled`);
+      }
+      if (turn?.publicationRevision) {
+        const { current, partial } = await versions(db, taskId);
+        if (
+          task.options.workflow !== "conversation" ||
+          !isTerminal(task.status) ||
+          turn.intent !== "edit" ||
+          turn.attachment ||
+          turn.approvedPlanId ||
+          queue ||
+          origin ||
+          partial ||
+          !current?.files.length ||
+          current.id !== turn.publicationRevision
+        )
+          throw new StoreError(
+            "conflict",
+            "Review the current draft before requesting publication.",
+          );
       }
       await this.bindAnalystSession(db, task, analystSessionId);
       if (task.status === "queued" || task.status === "running") {
@@ -1287,6 +1307,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         }
         state.intent = turn?.intent ?? "ask";
         state.approvedPlanId = turn?.approvedPlanId;
+        state.publicationRevision = turn?.publicationRevision;
         state.attachment = turn?.attachment;
         await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
       }
@@ -1473,7 +1494,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     );
     const { rows } = await db.query<TaskRow>(
       `UPDATE tasks SET status = 'cancelled', execution_id=NULL,
-        state=CASE WHEN ${SERVICE} THEN jsonb_set(CASE WHEN state IS NULL OR state='{}' THEN $2::jsonb ELSE state - 'attachment' - 'approvedPlanId' - 'reviewFix' END,'{lastMessageSeq}',
+        state=CASE WHEN ${SERVICE} THEN jsonb_set(CASE WHEN state IS NULL OR state='{}' THEN $2::jsonb ELSE state - 'attachment' - 'approvedPlanId' - 'publicationRevision' - 'reviewFix' END,'{lastMessageSeq}',
          to_jsonb(coalesce((SELECT max(seq) FROM task_events WHERE task_id=$1 AND type='user.message'),0))) ELSE state END,
         warm_granted = false, cancel_requested = false, finished_at = now(), updated_at = now(),
                           locked_by = NULL, lease_expires_at = NULL
@@ -2179,6 +2200,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       }
       delete state.attachment;
       delete state.approvedPlanId;
+      const publicationRevision = state.publicationRevision;
+      delete state.publicationRevision;
       delete state.reviewFix;
       if (update.kind === "complete" && update.saveDraft) {
         const start = Date.now();
@@ -2215,7 +2238,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           publicationOffer = offer;
       }
       const success = update.kind === "complete";
-      const error = success ? null : "Could not finish the answer. Please try again.";
+      const error = success
+        ? null
+        : publicationRevision
+          ? "Could not prepare publication. Check the saved draft and repository access before retrying."
+          : "Could not finish the answer. Please try again.";
       if (success) await this.saveTranscript(taskId, "author", update.messages, db);
       await db.query(
         `UPDATE tasks SET status=$2, error=$3, state=$4, locked_by=NULL, lease_expires_at=NULL,
@@ -2240,7 +2267,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           citations: update.citations,
           timing: update.timing,
           implementationPlan: update.implementationPlan,
-          publicationOffer,
+          publicationOffer: publicationRevision ? undefined : publicationOffer,
         });
       else await this.insertEvent(db, taskId, "task.failed", { error });
       // Ordered against postMessage by the same row lock. Never strand a late steering message.
@@ -2250,6 +2277,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         [taskId, update.through],
       );
       if (unread.rowCount) await this.requeue(db, taskId, "manual", choice);
+      else if (publicationOffer && publicationRevision === publicationOffer.revision) {
+        // Hand off the tool call under the same task lock as completion. Stop can
+        // cancel either lease, and no later message can accidentally start a push.
+        const previous = (await latest(db, taskId, true))?.receipt;
+        const finished = await this.lockTask(db, taskId);
+        await this.publications(db, finished).submit({
+          action: "prepare",
+          requestId: randomUUID(),
+          revision: publicationRevision,
+          branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
+          message: publicationOffer.message,
+          ...(!previous && state.pinnedProvider !== "git" && { request: publicationOffer.request }),
+        });
+      }
       return true;
     });
   }
@@ -2736,7 +2777,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           const error = `Worker lease expired ${attempts} times (max ${maxAttempts}); giving up`;
           await db.query(
             `UPDATE tasks SET status = 'failed', error = $2, attempts = $3, finished_at = now(),
-                              state=CASE WHEN ${SERVICE} THEN jsonb_set(coalesce(state,'{}'::jsonb) - 'attachment' - 'approvedPlanId' - 'reviewFix','{lastMessageSeq}',
+                              state=CASE WHEN ${SERVICE} THEN jsonb_set(coalesce(state,'{}'::jsonb) - 'attachment' - 'approvedPlanId' - 'publicationRevision' - 'reviewFix','{lastMessageSeq}',
                                to_jsonb(coalesce((SELECT max(seq) FROM task_events WHERE task_id=$1 AND type='user.message'),0))) ELSE state END,
                               updated_at = now(), locked_by = NULL, lease_expires_at = NULL
              WHERE id = $1`,

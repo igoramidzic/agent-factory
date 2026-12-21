@@ -106,8 +106,14 @@ const saved = event(5, "draft", { phase: "saved", turn: 2, messageId: "m2", revi
 
 it("offers the agent's pull request under its answer and in the details, never in the header", async () => {
   const user = userEvent.setup();
-  const publication = vi.fn<AgentFactoryClient["publication"]>().mockResolvedValue(changes);
-  open([saved, finished(1), finished(2, { publicationOffer: offer })], { publication });
+  const publication = vi.fn<AgentFactoryClient["publication"]>();
+  const sendMessage = vi
+    .fn<AgentFactoryClient["sendMessage"]>()
+    .mockResolvedValue({ ...task, status: "queued" });
+  open([saved, finished(1), finished(2, { publicationOffer: offer })], {
+    publication,
+    sendMessage,
+  });
   const inline = within(await screen.findByRole("group", { name: "Publish" }));
   inline.getByText(/Rename the auth flag in sign-in · Open a draft pull request/);
   const details = within(screen.getByRole("region", { name: "Changes" }));
@@ -119,28 +125,26 @@ it("offers the agent's pull request under its answer and in the details, never i
   await user.click(inline.getByRole("button", { name: "Create PR" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() =>
-    expect(publication).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({
-        action: "prepare",
-        revision,
-        message: offer.message,
-        request: offer.request,
-      }),
-    ),
+    expect(sendMessage).toHaveBeenCalledWith(task.id, {
+      text: "Create a draft pull request for the current changes.",
+      requestId: expect.any(String) as string,
+      turn: { intent: "edit", publicationRevision: revision },
+    }),
   );
+  expect(publication).not.toHaveBeenCalled();
+  await screen.findByRole("button", { name: "Stop task" });
 });
 
 it("starts checks with the shortcut and shows submission errors in chat", async () => {
   const user = userEvent.setup();
-  const publication = vi
-    .fn<AgentFactoryClient["publication"]>()
+  const sendMessage = vi
+    .fn<AgentFactoryClient["sendMessage"]>()
     .mockRejectedValue(new Error("Draft moved"));
-  open([saved, finished(2, { publicationOffer: offer })], { publication });
+  open([saved, finished(2, { publicationOffer: offer })], { sendMessage });
   await screen.findByRole("group", { name: "Publish" });
   await user.keyboard("{Control>}{Enter}{/Control}");
   await screen.findByText("Draft moved");
-  expect(publication).toHaveBeenCalledTimes(1);
+  expect(sendMessage).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -173,6 +177,7 @@ it("shows the current tool step in chat and explains blocked checks without a di
     updatedAt: task.createdAt,
   };
   const progress = { step: "check", target: "draft", index: 2, total: 3, kind: "typecheck" };
+  const cancel = vi.fn<AgentFactoryClient["cancel"]>().mockResolvedValue(task);
   const run = open(
     [
       saved,
@@ -182,16 +187,22 @@ it("shows the current tool step in chat and explains blocked checks without a di
       event(23, "publication", { ...action, operation: "pull-request", progress }),
     ],
     {
+      cancel,
+      getTask: async () => ({ ...task, status: "running" }),
       taskChanges: async () => ({ ...changes, draft: { ...draft, publication: action } }),
     },
   );
   await screen.findByText("Running draft check 2 of 3 · typecheck");
   screen.getByText("Create PR");
-  await screen.findByRole("button", { name: "Stop publication" });
+  await screen.findByRole("button", { name: "Details" });
+  expect(screen.queryByRole("button", { name: "Stop publication" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
   await userEvent.setup().click(screen.getByText("Publication history"));
   screen.getByText("Building the candidate commit");
   screen.getByText("Preparing the draft environment");
   expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Stop task" }));
+  await waitFor(() => expect(cancel).toHaveBeenCalledWith(task.id));
   run.unmount();
   const blocked = {
     ...action,
@@ -219,6 +230,9 @@ it("shows the current tool step in chat and explains blocked checks without a di
       timing: { prepare: 1, verify: 263205, review: 0 },
     },
   };
+  const sendMessage = vi
+    .fn<AgentFactoryClient["sendMessage"]>()
+    .mockResolvedValue({ ...task, status: "queued" });
   open(
     [
       saved,
@@ -227,6 +241,7 @@ it("shows the current tool step in chat and explains blocked checks without a di
       event(22, "publication", blocked),
     ],
     {
+      sendMessage,
       taskChanges: async () => ({ ...changes, draft: { ...draft, publication: blocked } }),
     },
   );
@@ -236,6 +251,24 @@ it("shows the current tool step in chat and explains blocked checks without a di
   screen.getByText("pnpm run test");
   screen.getByText(/Infrastructure problem/);
   screen.getByText(/Independent review · skipped/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Create PR" }));
+  await waitFor(() =>
+    expect(sendMessage).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ turn: { intent: "edit", publicationRevision: revision } }),
+    ),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("sends the same follow-up from Changes even without a suggested title", async () => {
+  const sendMessage = vi
+    .fn<AgentFactoryClient["sendMessage"]>()
+    .mockResolvedValue({ ...task, status: "queued" });
+  open([saved, finished(2)], { sendMessage });
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Create PR" }));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 

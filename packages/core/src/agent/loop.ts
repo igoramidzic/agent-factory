@@ -252,6 +252,7 @@ export interface ConversationOptions {
   intent?: ChatIntent;
   implementationPlan?: ImplementationPlan;
   approvedPlanId?: string;
+  publicationRevision?: string;
   attachment?: ChatAttachment;
   onContext?: (context: AgentContext) => Promise<void>;
   drafts?: {

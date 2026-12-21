@@ -3,7 +3,7 @@ import {
   implementationPlanSchema,
   promptSuggestionSchema,
   publicationOfferSchema,
-  type ChatTurn,
+  type MessageTurn,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
@@ -219,7 +219,7 @@ function TaskDetail({ id }: { id: string }) {
   });
   const currentIntent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
   const send = useMutation({
-    mutationFn: async (input: string | { text: string; turn?: ChatTurn; queue?: boolean }) => {
+    mutationFn: async (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;
       const queue = typeof input !== "string" && input.queue;
       if (!conversation && !queue) return client.sendMessage(id, { text });
@@ -275,7 +275,7 @@ function TaskDetail({ id }: { id: string }) {
     onSuccess: (task, input) => {
       retry.current = null;
       attach.reset();
-      clearMessage();
+      if (typeof input === "string" || !input.turn?.publicationRevision) clearMessage();
       if (typeof input === "string" || !input.queue) jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
     },
@@ -346,10 +346,9 @@ function TaskDetail({ id }: { id: string }) {
       : undefined,
   );
   const publication = changes.data?.draft?.publication;
+  const publishingNow = publishing(publication);
   const locked =
-    publishing(publication) ||
-    publication?.phase === "uncertain" ||
-    publication?.phase === "missing";
+    publishingNow || publication?.phase === "uncertain" || publication?.phase === "missing";
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
   const changed = Boolean(draftEvent) || (counts !== undefined && counts.files > 0);
   const setupSave = useSetupPublication(task.data?.projectId);
@@ -378,7 +377,7 @@ function TaskDetail({ id }: { id: string }) {
   const { history, showLatest, jumpToLatest } = useFollowLatest(
     feed.loading ? 0 : feed.events.length + 1,
     // The receipt and check results may arrive after the last streamed event.
-    live || publishing(publication) || (transition?.type === "publication" && !publication),
+    live || publishingNow || (transition?.type === "publication" && !publication),
     waiting,
     user.id + ":" + id,
   );
@@ -637,7 +636,9 @@ function TaskDetail({ id }: { id: string }) {
           publicationOfferSchema.safeParse(completed.payload.publicationOffer).data,
         )
       : undefined;
-  // Once publication starts, its progress shows in the same place whichever button began it.
+  // Both entry points use the same follow-up, including the model, scope and retry key.
+  const requestPublication = (text: string, publicationRevision: string) =>
+    send.mutate({ text, turn: { intent: "edit", publicationRevision } });
   const showPublication =
     !!publication &&
     (locked ||
@@ -830,7 +831,8 @@ function TaskDetail({ id }: { id: string }) {
                     <PublishButton
                       variant="secondary"
                       draft={publishDraft}
-                      busy={live}
+                      busy={live || send.isPending || !!selection?.unavailable}
+                      onPrompt={requestPublication}
                       hasChanges={hasChanges}
                       offer={offer}
                       onViewChanges={openChanges}
@@ -909,29 +911,32 @@ function TaskDetail({ id }: { id: string }) {
                 </Button>
               </div>
             )}
-            {publishDraft && (showPublication || (offer && completed?.seq !== dismissedOffer)) && (
-              <div
-                role="group"
-                aria-label="Publish"
-                className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border p-3"
-              >
-                <PublishButton
-                  variant="default"
-                  onDismiss={() => dismissOffer(completed?.seq)}
-                  draft={publishDraft}
-                  busy={live}
-                  hasChanges={hasChanges}
-                  offer={offer}
-                  onViewChanges={openChanges}
-                />
-                {offer && !showPublication && (
-                  <span className="w-full text-xs text-muted-foreground wrap-anywhere">
-                    {publishDraft.published ? offer.message : offer.request.title} ·{" "}
-                    {publishVerb(publishDraft).hint}
-                  </span>
-                )}
-              </div>
-            )}
+            {publishDraft &&
+              !publishingNow &&
+              (showPublication || (offer && completed?.seq !== dismissedOffer)) && (
+                <div
+                  role="group"
+                  aria-label="Publish"
+                  className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border p-3"
+                >
+                  <PublishButton
+                    variant="default"
+                    onDismiss={() => dismissOffer(completed?.seq)}
+                    draft={publishDraft}
+                    busy={live || send.isPending || !!selection?.unavailable}
+                    onPrompt={requestPublication}
+                    hasChanges={hasChanges}
+                    offer={offer}
+                    onViewChanges={openChanges}
+                  />
+                  {offer && !showPublication && (
+                    <span className="w-full text-xs text-muted-foreground wrap-anywhere">
+                      {publishDraft.published ? offer.message : offer.request.title} ·{" "}
+                      {publishVerb(publishDraft).hint}
+                    </span>
+                  )}
+                </div>
+              )}
             {reviewUrl && (
               <Button
                 variant="link"
@@ -1119,12 +1124,14 @@ function TaskDetail({ id }: { id: string }) {
                     )}
                     {(!queueNext || !text) && (
                       <ComposerAction
-                        text={text}
+                        text={publishingNow ? "" : text}
                         busy={send.isPending}
-                        disabled={waiting || cancelling || locked || setupSave.isPending}
-                        resume={cancelled}
+                        disabled={
+                          waiting || cancelling || (locked && !publishingNow) || setupSave.isPending
+                        }
+                        resume={cancelled && !publishingNow}
                         canSend={canSend && !locked}
-                        onStop={live ? () => cancel.mutate() : undefined}
+                        onStop={live || publishingNow ? () => cancel.mutate() : undefined}
                       />
                     )}
                   </div>

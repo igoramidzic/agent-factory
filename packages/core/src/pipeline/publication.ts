@@ -83,6 +83,28 @@ function requireState(ok: unknown, issue: Issue = "conflict"): asserts ok {
   if (!ok) throw new Refusal(issue);
 }
 
+// Hosted drafts rely on the repository's CI after push. Older receipts and
+// branch-only git still need the original local verification evidence.
+export const hostCiPolicy = "host-ci-v1";
+export function publicationReady(
+  provider: Publication["base"]["provider"],
+  evidence: PublicationEvidence,
+) {
+  if (evidence.policy === hostCiPolicy)
+    return (
+      provider !== "git" &&
+      evidence.chatChecks !== undefined &&
+      evidence.checks.length === 0 &&
+      evidence.review === "skipped" &&
+      evidence.findings.length === 0
+    );
+  return (
+    evidence.review === "passed" &&
+    evidence.checks.length > 0 &&
+    evidence.checks.every((check) => check.outcome === "passed")
+  );
+}
+
 function testCount(report: CheckReport) {
   // Vitest and Jest print their file/suite count before the actual test count.
   const out = stripVTControlCharacters(report.outputTail).replace(
@@ -432,12 +454,14 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     // Only reconciliation of a write already attempted may outlive a policy
     // change. No mirror access is needed to observe that provider outcome.
     stage = "policy";
-    if (!reconcile && deps.resolveImage && !repo.sandboxImage) {
+    const hosted =
+      a.base.provider !== "git" && (a.phase === "preparing" || a.evidence?.policy === hostCiPolicy);
+    if (!hosted && !reconcile && deps.resolveImage && !repo.sandboxImage) {
       deps = { ...deps, config: { ...deps.config, sandboxImage: await deps.resolveImage(signal) } };
     }
-    const readBundle = () => (reconcile ? undefined : deps.mirror?.(repo.id, signal));
+    const readBundle = () => (hosted || reconcile ? undefined : deps.mirror?.(repo.id, signal));
     const bundle = await readBundle();
-    const policy = verificationPolicy(bundle);
+    const policy = hosted ? hostCiPolicy : verificationPolicy(bundle);
     const checkPolicy = async () =>
       requireState((await readBundle())?.key === bundle?.key, "policy");
     stage = "access";
@@ -459,14 +483,14 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
         ...built,
         ...identity,
         policy,
-        reviewer,
+        reviewer: hosted ? "" : reviewer,
         checks: [],
         findings: [],
         review: "skipped",
         timing: { prepare: Date.now() - started, verify: 0, review: 0 },
       };
       stage = "infrastructure";
-      await verify(deps, claim, scm, evidence, signal, bundle, progress);
+      if (!hosted) await verify(deps, claim, scm, evidence, signal, bundle, progress);
       await progress({ step: "rechecking" });
       await inspect(false);
       await checkPolicy();
@@ -477,9 +501,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
       a.approval &&
         a.commit &&
         a.evidence?.commit === a.commit &&
-        a.evidence.review === "passed" &&
-        a.evidence.checks.length &&
-        a.evidence.checks.every((c) => c.outcome === "passed") &&
+        publicationReady(a.base.provider, a.evidence) &&
         (reconcile || a.evidence.policy === policy),
       "policy",
     );

@@ -1597,6 +1597,19 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           if (repo === undefined)
             throw new HttpError(403, "forbidden", "Repository access is unavailable.");
           checkTurn(body.turn, body.turn.model ?? task.options.model, repo);
+          if (
+            body.turn.publicationRevision &&
+            (!repo ||
+              repo.readOnly ||
+              !options.editingEnabled ||
+              !options.submitPublication ||
+              !options.publicationProviders?.includes(repo.scmProvider) ||
+              !options.storeDraft ||
+              !options.privateRepositories ||
+              task.options.setupEnvironment ||
+              !supportsWorkspaceRoute([managedWorkspaceRoute], task.workspaceRoute))
+          )
+            throw new HttpError(409, "conflict", "Publication unavailable.");
         }
         const posted = await store.postMessage(
           task.id,

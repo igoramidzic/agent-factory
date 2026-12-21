@@ -49,6 +49,20 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
     const path = "script.sh";
     const command = "grep -qx two script.sh && node --test example.test.cjs";
     const models = new ScriptedModel((_, __, request) => {
+      if (request.tools.some((t) => t.name === "prepare_publication"))
+        return [
+          [
+            {
+              tool: "prepare_publication",
+              input: {
+                message: "Match reference script",
+                title: "Match script",
+                body: "Updated script.",
+              },
+            },
+          ],
+          [{ text: "Preparing the branch for review." }],
+        ];
       if (request.system.startsWith("Classify user intent"))
         return [
           [{ text: "EDIT" }],
@@ -164,17 +178,29 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
     expect(draft?.checks).toMatchObject([
       { current: true, revision, operation: { command }, result: { exitCode: 0 } },
     ]);
-    const branch = "af/discovery";
-    await api.publication(id, {
-      action: "prepare",
+    const publish = {
+      text: "Push the current changes to a new branch.",
       requestId: randomUUID(),
-      revision,
-      branch,
-      message: "Match reference script",
-    });
+      scopeVersion: attached.chat!.scopeVersion,
+      turn: { intent: "edit" as const, publicationRevision: revision },
+    };
+    await expect(
+      api.sendMessage(id, {
+        ...publish,
+        turn: { ...publish.turn, publicationRevision: randomUUID() },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await api.sendMessage(id, publish);
     await work();
     const ready = (await api.taskChanges(id)).draft!.publication!;
+    const branch = ready.branch;
     expect(ready.phase, ready.issue).toBe("ready");
+    expect(ready.message).toContain("Match reference script");
+    const history = await listAllEvents(api, id);
+    expect(
+      history.filter((e) => e.type === "user.message" && e.payload.text === publish.text),
+    ).toHaveLength(1);
+    expect((await api.getTask(id)).turns).toBe(3);
     expect(remote("branch", "--list", branch)).toBe("");
     await api.publication(id, {
       action: "confirm",

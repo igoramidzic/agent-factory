@@ -8,6 +8,7 @@ import {
   type PublicationAction,
   type PublicationEvidence,
   type PublicationClaim,
+  hostCiPolicy,
   publishDraft,
 } from "@af/core";
 import { ScriptedModel } from "@af/core/testing";
@@ -302,6 +303,79 @@ describe.skipIf(!hasTestDatabase)("private publication", () => {
 });
 
 describe.skipIf(!hasTestDatabase)("publication fencing", () => {
+  it("never accepts host CI in place of branch-only git verification", async () => {
+    const { id, runner, draft, submit, claim, view } = await setup("git");
+    await submit(prepare(draft.id));
+    const { lease } = await claim();
+    await runner.publicationUpdate(id, "", lease, {
+      phase: "verified",
+      evidence: {
+        ...evidence,
+        policy: hostCiPolicy,
+        checks: [],
+        review: "skipped",
+        chatChecks: [],
+      },
+    });
+    const blocked = await view();
+    expect(blocked.phase).toBe("blocked");
+    expect(blocked.approval).toBeUndefined();
+  });
+  it("can stop the queued prompt and try again with the same saved draft", async () => {
+    const { id, api, draft } = await setup("git");
+    const prompt = {
+      text: "Push the current changes to a new branch.",
+      turn: { intent: "edit" as const, publicationRevision: draft.id },
+    };
+    await api.sendMessage(id, { ...prompt, requestId: randomUUID() });
+    await api.cancel(id);
+    expect((await api.getTask(id)).status).toBe("cancelled");
+    expect((await api.taskChanges(id)).draft?.publication).toBeUndefined();
+    const retry = await api.sendMessage(id, { ...prompt, requestId: randomUUID() });
+    expect(retry.status).toBe("queued");
+  });
+  it("uses the normal message and cancel endpoints across the tool handoff", async () => {
+    const { id, api, store, providers, draft, claim, update, view } = await setup("gitlab");
+    const prompt = {
+      requestId: randomUUID(),
+      text: "Create a draft merge request for the current changes.",
+      turn: { intent: "edit" as const, publicationRevision: draft.id },
+    };
+    providers.length = 0;
+    await expect(api.sendMessage(id, prompt)).rejects.toMatchObject({ status: 409 });
+    providers.push("gitlab");
+    await expect(api.sendMessage(id, { ...prompt, queue: true })).rejects.toMatchObject({
+      status: 409,
+    });
+    const sent = await api.sendMessage(id, prompt);
+    expect(sent.status).toBe("queued");
+    const actor = "conversation:" + randomUUID();
+    await store.claimConversation(actor, 30000, 1);
+    const messages = await store.listMessages(id, 0);
+    expect(messages.map((m) => m.text)).toEqual([prompt.text]);
+    await store.writeConversation(id, actor, {
+      kind: "complete",
+      through: messages[0]!.seq,
+      messages: [],
+      text: "Starting checks.",
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      publicationOffer: {
+        revision: draft.id,
+        digest: draft.digest,
+        message: "Update script",
+        request: { title: "Update script", body: "Match the example." },
+      },
+    });
+    expect((await view()).request?.title).toBe("Draft: Update script");
+    await api.sendMessage(id, prompt);
+    expect(await store.listMessages(id, 0)).toHaveLength(1);
+    const job = await claim();
+    await api.cancel(id);
+    expect(await update(job, "heartbeat")).toBe(false);
+    expect(await view()).toMatchObject({ phase: "stopped", pushed: false });
+    expect((await api.taskChanges(id)).draft!.current!.id).toBe(draft.id);
+    expect((await api.getTask(id)).status).toBe("completed");
+  });
   it("upgrades a saved chat, scopes access, rejects changed inputs, revoked access, and stale drafts", async () => {
     const {
       store,
@@ -545,7 +619,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       git.build({ ...preview, sourceHead: "a".repeat(40) }, draft, signal),
     ).rejects.toThrow();
   });
-  it.skipIf(!process.env.AF_TEST_SANDBOX_RUNTIME).each(["github", "gitlab"] as const)(
+  it.each(["github", "gitlab"] as const)(
     "reconciles a lost push and lost %s creation response without a second write",
     async (provider) => {
       const {
@@ -562,7 +636,46 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
         runner,
         store,
         save,
+        pool,
+        owner,
+        sha,
       } = await setup(provider);
+      // A focused run and a failed check belong to this draft. Never bring
+      // forward results from a baseline, earlier edit or another commit.
+      const checkpoint = { draftRevision: draft.id, digest: draft.digest };
+      for (const [command, revision, point, exitCode] of [
+        ["test focused", sha, checkpoint, 0],
+        ["lint", sha, checkpoint, 1],
+        ["wrong base", "a".repeat(40), checkpoint, 0],
+        ["old revision", sha, { ...checkpoint, draftRevision: randomUUID() }, 0],
+        ["old digest", sha, { ...checkpoint, digest: "other" }, 0],
+        ["baseline", sha, { ...checkpoint, baseline: true }, 0],
+      ] as const) {
+        await pool.query(
+          `INSERT INTO conversation_executions
+          (task_id,turn,tool_call_id,requester_id,repo_id,slug,revision,operation,checkpoint,phase,completed_at,result)
+          VALUES($1,1,$2,$3,$4,$5,$6,$7,$8,'completed',now(),$9)`,
+          [
+            id,
+            command,
+            owner.id,
+            repo.id,
+            repo.slug,
+            { provider, ref: "main", sha: revision },
+            { command, cwd: ".", timeoutSeconds: 60 },
+            point,
+            {
+              exitCode,
+              stdout: "private output",
+              stderr: "",
+              truncated: false,
+              warm: false,
+              durationMs: 1,
+              timing: {},
+            },
+          ],
+        );
+      }
       const boxes = createSandboxProvider(env);
       const git = createScmRegistry(env).get("git");
       const adapter = git.publication!(repo.slug);
@@ -610,6 +723,12 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
             models,
             sandboxes: boxes,
             config: pipelineConfig(env),
+            resolveImage: async () => {
+              throw Error("Hosted previews must not provision a box");
+            },
+            mirror: async () => {
+              throw Error("Hosted previews must not fetch dependencies");
+            },
             authorize: async () => providerAdapter,
             update: async (u) => {
               if (u.phase === "pushed" && losePush) {
@@ -628,6 +747,17 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       const a = await run();
       expect(a.phase, a.issue).toBe("ready");
       expect(a.request!.title).toBe(provider === "gitlab" ? "Draft: Script" : "Script");
+      expect(a.evidence).toMatchObject({
+        checks: [],
+        review: "skipped",
+        timing: { verify: 0, review: 0 },
+        chatChecks: [
+          { command: "lint", exitCode: 1 },
+          { command: "test focused", exitCode: 0 },
+        ],
+      });
+      expect(JSON.stringify(a.evidence)).not.toContain("private output");
+      expect([creates, pushes]).toEqual([0, 0]);
       await submit(confirm(a));
       expect((await run()).phase).toBe("uncertain");
       expect(remote("rev-parse", branch).trim()).toBe(a.commit);
@@ -652,24 +782,17 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       await submit(prepare(next.id));
       const second = await run();
       expect(second.phase).toBe("ready");
+      expect(second.evidence?.chatChecks).toEqual([]);
       await submit(confirm(second));
       expect(await run()).toMatchObject({ phase: "published", link: { number: 1 } });
       expect([creates, pushes]).toEqual([1, 2]);
-      expect(models.requests).toHaveLength(2);
+      expect(models.requests).toHaveLength(0);
       expect(remote("rev-parse", branch + "^").trim()).toBe(a.commit);
       const events = (await api.listEvents(id)).events.filter((e) => e.type === "publication");
-      expect(
-        events
-          .filter((e) => e.payload.progress)
-          .slice(0, 7)
-          .map((e) => e.payload.progress),
-      ).toEqual([
+      expect(events.filter((e) => e.payload.progress).map((e) => e.payload.progress)).toEqual([
         { step: "building" },
-        { step: "setup", target: "base" },
-        { step: "check", target: "base", index: 1, total: 1 },
-        { step: "setup", target: "draft" },
-        { step: "check", target: "draft", index: 1, total: 1 },
-        { step: "review" },
+        { step: "rechecking" },
+        { step: "building" },
         { step: "rechecking" },
       ]);
       expect(events[0]?.payload.operation).toBe(

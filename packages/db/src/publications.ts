@@ -4,6 +4,8 @@ import {
   commitShaSchema,
   content,
   parseState,
+  hostCiPolicy,
+  publicationReady,
   publicationEventSchema,
   publicationSchema,
   publicationUpdateSchema,
@@ -19,7 +21,7 @@ import {
   type Tla,
   type TaskEventType,
 } from "@af/core";
-import { conflict, ensureScope, versions } from "./drafts";
+import { conflict, draftChecks, ensureScope, versions } from "./drafts";
 import type { TaskRow } from "./rows";
 
 type DB = Pick<pg.Pool, "query">;
@@ -324,8 +326,9 @@ export class Publications {
       await this.halt(a, u.issue, detail);
       return true;
     }
+    let current;
     try {
-      await this.check(row);
+      current = await this.check(row);
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
       await this.halt(a, "access");
@@ -339,14 +342,24 @@ export class Publications {
     if (u.phase === "verified" && a.phase === "preparing") {
       const e = u.evidence;
       if (a.sourceHead && a.repository !== e.repository) conflict();
+      // Only the store can attest to commands run on this exact saved revision.
+      // Keep the command output private and separate from the public payload.
+      delete e.chatChecks;
+      if (e.policy === hostCiPolicy && a.base.provider !== "git") {
+        const checks = await draftChecks(this.db, task, a.base.sha, current.draft);
+        e.chatChecks = checks
+          .filter((check) => check.current)
+          .map(({ operation, result }) => ({
+            command: operation.command,
+            cwd: operation.cwd,
+            exitCode: result.exitCode,
+            failure: result.failure,
+          }));
+      }
       a.evidence = e;
       a.repository = e.repository;
       a.commit = e.commit;
-      if (
-        e.checks.length &&
-        e.checks.every((c) => c.outcome === "passed") &&
-        e.review === "passed"
-      ) {
+      if (publicationReady(a.base.provider, e)) {
         a.phase = "ready";
         a.approval = randomUUID();
       } else {

@@ -626,6 +626,16 @@ export const publicationEvidenceSchema = z.object({
   commit: commitShaSchema,
   diff: z.string().min(1).max(80000),
   policy: z.string().min(1),
+  // Private snapshot for hosted drafts. An empty list means no matching chat commands.
+  chatChecks: z
+    .array(
+      commandSchema.pick({ command: true, cwd: true }).extend({
+        exitCode: executionResultSchema.shape.exitCode,
+        failure: executionResultSchema.shape.failure,
+      }),
+    )
+    .max(32)
+    .optional(),
   checks: z.array(
     z.object({
       command: z.string(),
@@ -914,6 +924,8 @@ export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() }
 
 /** Only a new turn can change the model or thinking effort. */
 const messageTurnSchema = chatTurnSchema.safeExtend({
+  /** Let this follow-up prepare a preview for exactly this saved draft. Never confirms it. */
+  publicationRevision: z.uuid().optional(),
   model: createTaskRequestSchema.shape.model,
   effort: createTaskRequestSchema.shape.effort,
 });

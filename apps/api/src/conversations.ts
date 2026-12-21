@@ -3,6 +3,7 @@ import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
   AgentError,
+  StoreError,
   repositoryRevisionSchema,
   setupExplanation,
   parseState,
@@ -27,7 +28,9 @@ type Settings = Pick<
   | "AF_CONTEXT_BUDGET"
   | "AF_WORKER_MAX_ATTEMPTS"
 > &
-  Partial<Pick<Env, "AF_CONVERSATION_EXECUTION" | "AF_CONVERSATION_EDITS">>;
+  Partial<
+    Pick<Env, "AF_CONVERSATION_EXECUTION" | "AF_CONVERSATION_EDITS" | "AF_CONVERSATION_PUBLICATION">
+  >;
 
 /** PostgreSQL owns the queue. Notifications only shorten the wait between scans. */
 export async function startConversations(
@@ -239,10 +242,13 @@ export async function startConversations(
           (!repo || !repository || state.intent !== "ask" || draft)
         )
           throw Error("Setup requires read-only source access");
+        if (state.publicationRevision && !env.AF_CONVERSATION_PUBLICATION)
+          throw Error("Publication unavailable");
         const canConnect = analyst && !task.options.setupEnvironment && !fix;
         const research =
           canConnect && task.analystConnected ? analyst(task.id, task.requesterId) : undefined;
         const response = await runConversation({
+          publicationRevision: state.publicationRevision,
           analyst: research?.ask ?? (canConnect ? "disconnected" : undefined),
           ...(research &&
             repo && {
@@ -383,15 +389,22 @@ export async function startConversations(
             reason: error instanceof AgentError ? (error.diagnostic ?? error.reason) : "unknown",
           });
       }
-      await store.writeConversation(
-        task.id,
-        worker,
-        stop.signal.aborted
-          ? { kind: "shutdown" }
-          : answer && !signal.aborted
-            ? { kind: "complete", through, ...answer }
-            : { kind: "failed", through },
-      );
+      try {
+        await store.writeConversation(
+          task.id,
+          worker,
+          stop.signal.aborted
+            ? { kind: "shutdown" }
+            : answer && !signal.aborted
+              ? { kind: "complete", through, ...answer }
+              : { kind: "failed", through },
+        );
+      } catch (error) {
+        // A refused preview rolls back completion. End this turn on its original
+        // lease instead of leaving it running until a worker retry.
+        if (!state.publicationRevision || !(error instanceof StoreError)) throw error;
+        await store.writeConversation(task.id, worker, { kind: "failed", through });
+      }
     } finally {
       clearInterval(heartbeat);
       cancel.abort();

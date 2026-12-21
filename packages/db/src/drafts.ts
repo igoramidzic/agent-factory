@@ -179,6 +179,33 @@ export async function lifecycle(db: DB, task: TaskRow, repo: Repo, action: Draft
   return { revision: next.id, discard: action.action === "discard" };
 }
 
+export async function draftChecks(
+  db: DB,
+  task: TaskRow,
+  baseSha: string | null | undefined,
+  saved: DraftContent | undefined,
+): Promise<Draft["checks"]> {
+  const { rows } = await db.query<ExecutionRow>(
+    `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL AND NOT checkpoint?'edit' ORDER BY created_at DESC LIMIT 32`,
+    [task.id],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    turn: r.turn,
+    sha: r.revision.sha,
+    baseline: r.checkpoint.baseline,
+    revision: r.checkpoint.baseline ? null : (r.checkpoint.draftRevision ?? null),
+    digest: r.checkpoint.baseline ? null : (r.checkpoint.digest ?? null),
+    current:
+      !r.checkpoint.baseline &&
+      r.revision.sha === baseSha &&
+      r.checkpoint.draftRevision === saved?.id &&
+      r.checkpoint.digest === saved?.digest,
+    operation: r.operation,
+    result: r.result,
+  }));
+}
+
 export async function projectDraft(
   db: DB,
   task: TaskRow,
@@ -198,25 +225,7 @@ export async function projectDraft(
     "SELECT id,parent,turn,action,digest,created_at,completed_at,base FROM private_drafts WHERE task_id=$1 AND completed_at IS NOT NULL ORDER BY seq DESC",
     [task.id],
   );
-  const { rows } = await db.query<ExecutionRow>(
-    `SELECT * FROM conversation_executions WHERE task_id=$1 AND completed_at IS NOT NULL AND NOT checkpoint?'edit' ORDER BY created_at DESC LIMIT 32`,
-    [task.id],
-  );
-  const checks: Draft["checks"] = rows.map((r) => ({
-    id: r.id,
-    turn: r.turn,
-    sha: r.revision.sha,
-    baseline: r.checkpoint.baseline,
-    revision: r.checkpoint.baseline ? null : (r.checkpoint.draftRevision ?? null),
-    digest: r.checkpoint.baseline ? null : (r.checkpoint.digest ?? null),
-    current:
-      !r.checkpoint.baseline &&
-      r.revision.sha === baseSha &&
-      r.checkpoint.draftRevision === saved?.id &&
-      r.checkpoint.digest === saved?.digest,
-    operation: r.operation,
-    result: r.result,
-  }));
+  const checks = await draftChecks(db, task, baseSha, saved);
   const show = partial && (partial.turn !== turn || !["running", "queued"].includes(task.status));
   result.draft = {
     editable: !repo.readOnly,

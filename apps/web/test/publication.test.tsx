@@ -79,21 +79,24 @@ function show(action?: Publication, overrides: Partial<Draft> = {}, offer?: Publ
     branch: null,
     files: [],
   }));
+  const onPrompt = vi.fn();
   const page = renderPage(
     <PublishButton
       draft={{ ...draft, publication: action, ...overrides }}
       hasChanges
+      onPrompt={onPrompt}
       busy={false}
       offer={offer}
     />,
     { client: { publication } },
   );
-  return { publication, ...page };
+  return { publication, onPrompt, ...page };
 }
 it("prepares the exact public text privately and surfaces failures", async () => {
   const u = user();
   const { publication } = show();
-  await u.click(button("Create PR"));
+  await u.click(button("More publishing options"));
+  await u.click(await screen.findByRole("menuitem", { name: "Edit details first" }));
   const branch = screen.getByLabelText<HTMLInputElement>("Source branch").value;
   expect(branch).toMatch(/^agent-factory\/[a-f0-9-]{12}$/);
   expect(branch).not.toContain(id.slice(0, 12));
@@ -101,7 +104,7 @@ it("prepares the exact public text privately and surfaces failures", async () =>
   await u.type(screen.getByLabelText("Draft pull request title"), "Title");
   await u.type(screen.getByLabelText("Public description"), "Body");
   publication.mockRejectedValueOnce(new Error("Review the destination"));
-  await u.click(button("Run checks and review"));
+  await u.click(button("Prepare preview"));
   await screen.findByText(/Review the destination/);
   expect(publication).toHaveBeenCalledWith(id, {
     action: "prepare",
@@ -111,6 +114,32 @@ it("prepares the exact public text privately and surfaces failures", async () =>
     message: "Commit",
     request: { title: "Title", body: "Body" },
   });
+});
+it("distinguishes chat command results from checks left to host CI", async () => {
+  const u = user();
+  const evidence = {
+    ...ready.evidence!,
+    checks: [],
+    review: "skipped" as const,
+    chatChecks: [
+      { command: "test focused", cwd: ".", exitCode: 0 },
+      { command: "lint", cwd: "app", exitCode: 1 },
+      { command: "build", cwd: ".", exitCode: null, failure: "cancelled" as const },
+    ],
+  };
+  const page = show({ ...ready, evidence });
+  await u.click(button("Confirm"));
+  screen.getByText("test focused");
+  screen.getByText("Exit 0");
+  screen.getByText("Exit 1");
+  screen.getByText("cancelled");
+  screen.getByText(/CI.*after you push/);
+  expect(screen.queryByText(/Independent review/)).toBeNull();
+  expect(button("Confirm publication").hasAttribute("disabled")).toBe(true);
+  page.unmount();
+  show({ ...ready, evidence: { ...evidence, chatChecks: [] } });
+  await u.click(button("Confirm"));
+  screen.getByText("No chat checks for this revision.");
 });
 it("requires explicit confirmation on each opening and cancels without submitting a write", async () => {
   const u = user();
@@ -131,7 +160,7 @@ it("requires explicit confirmation on each opening and cancels without submittin
       expect.objectContaining({ action: "stop", id: ready.id }),
     ),
   );
-  await u.click(button("Edit public text and recheck"));
+  await u.click(button("Edit public text"));
   expect(screen.getByLabelText<HTMLInputElement>("Commit message").value).toBe("Public commit");
   expect(screen.queryByText("Confirm publication")).toBeNull();
 });
@@ -144,20 +173,18 @@ it.each(["ready", "missing", "uncertain", "pushing"] as const)(
     const active = publishing(a);
     await u.click(button(active ? "Publishing" : phase === "ready" ? "Confirm" : "Recovery"));
     screen.getByText("Check activity");
-    const action =
-      phase === "ready"
-        ? "confirm"
-        : phase === "missing"
-          ? "finish"
-          : phase === "uncertain"
-            ? "reconcile"
-            : "stop";
+    if (active) {
+      expect(screen.queryByRole("button", { name: "Stop publication" })).toBeNull();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      return;
+    }
+    const action = phase === "ready" ? "confirm" : phase === "missing" ? "finish" : "reconcile";
     if (action === "confirm" || action === "finish") {
       await u.click(screen.getByRole("checkbox"));
       await u.click(button(action === "confirm" ? "Confirm publication" : "Finish draft request"));
     } else {
       expect(screen.queryByRole("checkbox")).toBeNull();
-      await u.click(button(action === "reconcile" ? "Check remote again" : "Stop publication"));
+      await u.click(button("Check remote again"));
     }
     await waitFor(() =>
       expect(publication).toHaveBeenCalledWith(id, {
@@ -184,22 +211,14 @@ const offer: PublicationOffer = {
   message: "Rename the auth flag",
   request: { title: "Rename the auth flag", body: "Renames the flag. Tests pass." },
 };
-it("starts checks on the agent's text in one click without publishing anything", async () => {
-  const u = user();
-  const { publication } = show(undefined, {}, offer);
-  await u.click(button("Create PR"));
-  await waitFor(() =>
-    expect(publication).toHaveBeenCalledWith(id, {
-      action: "prepare",
-      requestId: expect.any(String) as string,
-      revision,
-      branch: expect.stringMatching(/^agent-factory\/[a-f0-9-]{12}$/) as string,
-      message: offer.message,
-      request: offer.request,
-    }),
+it("asks in chat before preparing a pull request", async () => {
+  const { publication, onPrompt } = show(undefined, {}, offer);
+  await user().click(button("Create PR"));
+  expect(onPrompt).toHaveBeenCalledWith(
+    "Create a draft pull request for the current changes.",
+    revision,
   );
-  expect(publication).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText("Confirm publication")).toBeNull();
+  expect(publication).not.toHaveBeenCalled();
 });
 it("opens the agent's text for editing first from the menu, and ignores a stale offer", async () => {
   const u = user();
@@ -218,7 +237,8 @@ it("opens the agent's text for editing first from the menu, and ignores a stale 
 
   // An offer for other content opens an empty form instead of preparing it.
   const stale = show(undefined, {}, { ...offer, digest: "other" });
-  await u.click(button("Create PR"));
+  await u.click(button("More publishing options"));
+  await u.click(await screen.findByRole("menuitem", { name: "Edit details first" }));
   expect(screen.getByLabelText<HTMLInputElement>("Commit message").value).toBe("");
   expect(stale.publication).not.toHaveBeenCalled();
 });
@@ -229,20 +249,23 @@ it("commits to the open request after the first publication, and names each host
     phase: "published" as const,
     link: { number: 7, url: "https://example.org/pr/7" },
   };
-  const { publication, unmount } = show(undefined, { published }, offer);
+  const { publication, onPrompt, unmount } = show(undefined, { published }, offer);
   expect(button("Commit").title).toBe("Push a commit to #7");
   await u.click(button("Commit"));
-  await waitFor(() =>
-    expect(publication).toHaveBeenCalledWith(
-      id,
-      expect.objectContaining({ action: "prepare", branch: "change", message: offer.message }),
-    ),
+  expect(onPrompt).toHaveBeenCalledWith(
+    "Commit and push the current changes to the existing branch.",
+    revision,
   );
-  expect(publication.mock.calls[0]![1]).not.toHaveProperty("request");
+  expect(publication).not.toHaveBeenCalled();
   unmount();
   const gitlab = show(undefined, { base: { ...base, provider: "gitlab" } });
-  button("Create MR");
+  await u.click(button("Create MR"));
+  expect(gitlab.onPrompt).toHaveBeenCalledWith(
+    "Create a draft merge request for the current changes.",
+    revision,
+  );
   gitlab.unmount();
-  show(undefined, { base: { ...base, provider: "git" } });
-  button("Push branch");
+  const git = show(undefined, { base: { ...base, provider: "git" } });
+  await u.click(button("Push branch"));
+  expect(git.onPrompt).toHaveBeenCalledWith("Push the current changes to a new branch.", revision);
 });

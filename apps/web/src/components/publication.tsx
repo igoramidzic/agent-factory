@@ -43,8 +43,29 @@ export { publishing } from "./publication-step";
 export function PublicationChecks({
   evidence: e,
 }: {
-  evidence: Pick<PublicationEvidence, "checks" | "reviewer" | "review" | "findings">;
+  evidence: Pick<PublicationEvidence, "checks" | "chatChecks" | "reviewer" | "review" | "findings">;
 }) {
+  if (e.chatChecks)
+    return (
+      <section className="grid gap-1 border-y py-3">
+        <strong>Checks from this chat</strong>
+        {!e.chatChecks.length && <p>No chat checks for this revision.</p>}
+        {e.chatChecks.map((check, i) => (
+          <div key={i} className="flex flex-wrap justify-between gap-x-2">
+            <code>
+              {check.cwd !== "." && check.cwd + " · "}
+              {check.command}
+            </code>
+            <span className={check.failure || check.exitCode !== 0 ? "text-warning" : undefined}>
+              {check.failure ?? (check.exitCode === null ? "Unknown" : "Exit " + check.exitCode)}
+            </span>
+          </div>
+        ))}
+        <p className="text-muted-foreground">
+          Repository CI can run additional checks after you push.
+        </p>
+      </section>
+    );
   return (
     <section className="grid gap-1 border-y py-3">
       <strong>Required checks</strong>
@@ -212,9 +233,8 @@ export function currentOffer(draft: Draft, offer: PublicationOffer | undefined) 
 }
 
 /**
- * Publishes the draft. With public text the agent drafted, one click starts the checks and
- * independent review; otherwise it opens the form to write the text. Either way nothing is
- * pushed until the requester confirms. The arrow beside it edits the text before checking.
+ * The primary action sends a normal chat follow-up. The menu still lets the
+ * requester supply exact text manually. Neither path confirms a push.
  */
 export function PublishButton({
   draft,
@@ -224,6 +244,7 @@ export function PublishButton({
   onViewChanges,
   variant = "outline",
   onDismiss,
+  onPrompt,
 }: {
   draft: Draft;
   busy: boolean;
@@ -234,6 +255,7 @@ export function PublishButton({
   /** Filled where it is the next step, quieter in the details. */
   variant?: "default" | "outline" | "secondary";
   onDismiss?: () => void;
+  onPrompt: (text: string, revision: string) => void;
 }) {
   const { client } = useSession();
   const cache = useQueryClient();
@@ -276,6 +298,7 @@ export function PublishButton({
     !!draft.partial ||
     base.sha !== draft.headSha;
   const inline = !!onDismiss;
+  const retryHosted = inline && show && a.phase === "blocked" && valid && base.provider !== "git";
   const shortcut = inline && !open && !show && !disabled && !!drafted;
   useEffect(() => {
     if (!shortcut) return;
@@ -310,23 +333,24 @@ export function PublishButton({
   if (!draft.publishable && !a) return null;
   const request = !published && base.provider !== "git";
   const verb = publishVerb(draft);
-  const label = !show
-    ? verb.label
-    : recovery
-      ? "Recovery"
-      : active
-        ? a.phase === "preparing"
-          ? "Details"
-          : "Publishing"
-        : a.phase === "ready"
-          ? inline
-            ? "Review and confirm"
-            : "Confirm"
-          : a.phase === "published" && !hasChanges
-            ? "Published"
-            : a.phase === "blocked"
-              ? "Blocked"
-              : verb.label;
+  const label =
+    !show || retryHosted
+      ? verb.label
+      : recovery
+        ? "Recovery"
+        : active
+          ? a.phase === "preparing"
+            ? "Details"
+            : "Publishing"
+          : a.phase === "ready"
+            ? inline
+              ? "Review and confirm"
+              : "Confirm"
+            : a.phase === "published" && !hasChanges
+              ? "Published"
+              : a.phase === "blocked"
+                ? "Blocked"
+                : verb.label;
   // The text to start from: this publication's own, else the agent's, else any earlier one.
   const text =
     valid && a
@@ -348,16 +372,15 @@ export function PublishButton({
     setOpen(true);
   };
   const publish = () => {
-    if (show || disabled || !current || !drafted) return openDialog(false);
-    setEditing(undefined);
-    mutation.mutate({
-      action: "prepare",
-      requestId: crypto.randomUUID(),
-      revision: current.id,
-      branch: published?.branch ?? suggestedBranch,
-      message: drafted.message,
-      ...(request && { request: drafted.request }),
-    });
+    if ((show && !retryHosted) || disabled || !current) return openDialog(false);
+    const prompt = published
+      ? "Commit and push the current changes to the existing branch."
+      : base.provider === "git"
+        ? "Push the current changes to a new branch."
+        : base.provider === "github"
+          ? "Create a draft pull request for the current changes."
+          : "Create a draft merge request for the current changes.";
+    onPrompt(prompt, current.id);
   };
   const event = (action: "stop" | "reconcile") =>
     mutation.mutate({ action, id: a!.id, requestId: crypto.randomUUID() });
@@ -389,42 +412,31 @@ export function PublishButton({
         </div>
       )}
       <div className="inline-flex shrink-0 items-center">
-        {inline && active ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={mutation.isPending}
-            onClick={() => event("stop")}
-          >
-            Stop publication
-          </Button>
-        ) : (
-          <Button
-            ref={primary}
-            type="button"
-            aria-keyshortcuts={shortcut ? "Meta+Enter Control+Enter" : undefined}
-            disabled={mutation.isPending}
-            variant={variant}
-            size="sm"
-            title={show ? status[a.phase] : verb.hint}
-            onClick={publish}
-            className={cn(quiet)}
-          >
-            {(variant !== "secondary" || show) && <Icon data-icon="inline-start" />}
-            {mutation.isPending && !show
-              ? "Starting checks…"
-              : inline && label === "Blocked"
-                ? "Review details and retry"
-                : inline && label === "Commit"
-                  ? "Commit and push"
-                  : label}
-            {shortcut && (
-              <kbd aria-hidden="true" className="ml-1 opacity-75">
-                {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"} ↵
-              </kbd>
-            )}
-          </Button>
-        )}
+        <Button
+          ref={primary}
+          type="button"
+          aria-keyshortcuts={shortcut ? "Meta+Enter Control+Enter" : undefined}
+          disabled={mutation.isPending || (!show && busy) || (retryHosted && disabled)}
+          variant={variant}
+          size="sm"
+          title={show && !retryHosted ? status[a.phase] : verb.hint}
+          onClick={publish}
+          className={cn(quiet)}
+        >
+          {(variant !== "secondary" || show) && <Icon data-icon="inline-start" />}
+          {mutation.isPending && !show
+            ? "Preparing preview…"
+            : inline && label === "Blocked"
+              ? "Review details and retry"
+              : inline && label === "Commit"
+                ? "Commit and push"
+                : label}
+          {shortcut && (
+            <kbd aria-hidden="true" className="ml-1 opacity-75">
+              {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"} ↵
+            </kbd>
+          )}
+        </Button>
         {!show && !inline && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -515,15 +527,6 @@ export function PublishButton({
                   {a.issue}
                 </p>
               )}
-              {active && (
-                <Button
-                  variant="outline"
-                  disabled={mutation.isPending}
-                  onClick={() => event("stop")}
-                >
-                  Stop publication
-                </Button>
-              )}
               {a.evidence && <Preview action={a} />}
               {recovery && (
                 <Button
@@ -536,7 +539,7 @@ export function PublishButton({
               )}
               {!active && !recovery && hasChanges && (
                 <Button variant="outline" onClick={() => setEditing(a.id)}>
-                  Edit public text and recheck
+                  Edit public text
                 </Button>
               )}
               {(a.phase === "ready" || a.phase === "missing") && valid && (
@@ -638,7 +641,7 @@ export function PublishButton({
                 </p>
               )}
               <Button disabled={disabled} type="submit">
-                Run checks and review
+                {base.provider === "git" ? "Run checks and review" : "Prepare preview"}
               </Button>
             </form>
           )}
