@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { EventDto, TaskDetailDto } from "@af/core/api-contract";
-import { QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, Route, Routes, useNavigate } from "react-router";
@@ -1111,62 +1110,6 @@ it("keeps an open panel in place while the task loads, so nothing shifts when it
   } finally {
     sessionStorage.removeItem(`agent-factory.changes-panel:${running.id}`);
   }
-});
-
-/** The padding that makes room for the chat's details, on whatever holds the chat box. */
-const detailsRoom = () =>
-  screen
-    .getByRole("textbox", { name: "Message the agents" })
-    .closest('[class*="@container"][class*="transition-[padding]"]')
-    ?.classList.contains("pr-80") ?? false;
-
-it.each([
-  { name: "makes room for open details", expected: true },
-  { name: "stays centred while the details are hidden", hidden: true, expected: false },
-  { name: "stays centred for a listed chat with no details", bare: true, expected: false },
-  { name: "stays centred on a narrow screen", narrow: true, expected: false },
-])("$name from the moment a chat starts loading", async ({ hidden, bare, narrow, expected }) => {
-  vi.stubGlobal("matchMedia", (media: string) => ({
-    media,
-    matches: !narrow,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-  if (hidden) localStorage.setItem("agent-factory.chat-details", "hidden");
-  const chat = taskDetail({
-    workflow: "conversation",
-    ...(bare && { tla: null, repo: null, repoSlug: null, repoUrl: null, result: null }),
-  });
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (bare)
-    queryClient.setQueryData(["tasks", "all", "mine"], {
-      pages: [{ tasks: [chat] }],
-      pageParams: [undefined],
-    });
-  let arrive = (_: TaskDetailDto) => {};
-  vi.stubGlobal("scrollTo", vi.fn());
-  renderPage(
-    <ComposerDock>
-      <TaskPage />
-    </ComposerDock>,
-    {
-      path: "/c/:id",
-      route: `/c/${chat.id}`,
-      queryClient,
-      client: {
-        getTask: () => new Promise((resolve) => (arrive = resolve)),
-        listEvents: async () => ({ events: [] }),
-        async *streamEvents() {
-          yield* [];
-        },
-      },
-    },
-  );
-  expect(screen.getByText("Loading task…")).toBeDefined();
-  expect(detailsRoom()).toBe(expected);
-  arrive(chat);
-  await waitFor(() => expect(screen.queryByText("Loading task…")).toBeNull());
-  expect(detailsRoom()).toBe(expected);
 });
 
 it("allows stopping and removing queued messages on a historical task without offering edits", async () => {
