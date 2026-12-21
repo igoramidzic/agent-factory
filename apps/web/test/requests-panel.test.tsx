@@ -144,7 +144,18 @@ it("opens on the chat's own merge requests with the repository's one click away"
     screen.getByRole("link", { name: "Open merge requests in GitLab" }).getAttribute("href"),
   ).toBe("https://code.test/pay/ledger/-/merge_requests");
   await user.click(screen.getByRole("tab", { name: "Merged 12" }));
+  // No skeleton: the tab moves at once, and the open list fades out where it is.
+  expect(screen.getByRole("tab", { name: "Merged 12" }).getAttribute("aria-selected")).toBe("true");
+  expect(list.querySelector('[data-state="leaving"]')).not.toBeNull();
+  expect(within(list).getAllByRole("listitem")).toHaveLength(rows.length);
+  expect(list.querySelector('[data-slot="skeleton"]')).toBeNull();
+  // The next list fades in once it arrives.
   expect(await screen.findByText("There are no merged merge requests.")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("tabpanel", { name: "Merged merge requests" })
+      .querySelector('[data-state="shown"]'),
+  ).not.toBeNull();
   expect(taskRequests).toHaveBeenLastCalledWith("task-id", "merged", undefined, "repository");
   // Each list keeps the state it was last read by.
   await user.click(screen.getByRole("button", { name: "This chat" }));

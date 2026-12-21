@@ -289,7 +289,7 @@ it("fills the window and comes back with Escape", async () => {
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Changes" })).toBeNull());
 });
 
-it("finds files in the explorer, jumps to them and says what they are compared with", async () => {
+it("opens the explorer on request, jumps to files and says what they are compared with", async () => {
   const user = userEvent.setup();
   open(taskDetail({ status: "completed" }), {
     taskChanges: async () =>
@@ -311,6 +311,17 @@ it("finds files in the explorer, jumps to them and says what they are compared w
   region.getByText(/Binary file/);
   region.getByText(/too long to show/);
 
+  // The header is one line, and the side panel's own tab names it.
+  expect(region.getByRole("heading", { name: "Changes" }).className).toContain("sr-only");
+  expect(region.getByText("main").compareDocumentPosition(region.getByText("codi-boxes/fix"))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+
+  // The explorer waits to be asked for, and has no search.
+  expect(region.queryByRole("navigation", { name: "Changed files" })).toBeNull();
+  await user.click(region.getByRole("button", { name: "File explorer" }));
+  expect(region.queryByRole("searchbox")).toBeNull();
+
   // Long ones start folded. Choosing one in the explorer unfolds it.
   expect(region.queryByText("new src/big.ts")).toBeNull();
   const explorer = within(region.getByRole("navigation", { name: "Changed files" }));
@@ -322,11 +333,8 @@ it("finds files in the explorer, jumps to them and says what they are compared w
 
   await user.click(explorer.getByRole("button", { name: "src" }));
   expect(explorer.queryByRole("button", { name: /big\.ts/ })).toBeNull();
-  await user.type(explorer.getByRole("searchbox"), "BIG");
+  await user.click(explorer.getByRole("button", { name: "src" }));
   explorer.getByRole("button", { name: /big\.ts/ });
-  expect(region.queryByText("new src/a.ts")).toBeNull();
-  await user.type(explorer.getByRole("searchbox"), "zzz");
-  region.getByText(/No changed files match/);
 
   await user.click(region.getByRole("button", { name: "File explorer" }));
   expect(region.queryByRole("navigation")).toBeNull();
@@ -408,7 +416,7 @@ it("renders large diffs a screenful at a time as the reader scrolls", async () =
   open(running, { taskChanges: async () => changes(files) });
   await userEvent.setup().click(await toggle());
   const region = await panel();
-  await within(region).findByText("10 files");
+  await within(region).findByRole("region", { name: "file9.ts" });
   expect(region.querySelectorAll("[data-line]").length).toBeLessThan(200);
   const chunks = [...observe.values()];
   act(() => chunks[0]!(true));

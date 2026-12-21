@@ -5,7 +5,12 @@ import {
   type RequestScope,
   type RequestState,
 } from "@af/core/api-contract";
-import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import {
   ChevronsRightIcon,
   CircleCheckIcon,
@@ -22,12 +27,11 @@ import {
   CheckIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LoadMore } from "@/components/load-more";
 import { RequestDetail } from "@/components/request-detail";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/hooks/use-now";
 import { errorMessage, formatAge } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -85,7 +89,22 @@ function useTaskRequests(taskId: string, scope: RequestScope, state: RequestStat
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next ?? undefined,
     staleTime: 30_000,
+    // Another tab's list stays, faded out, until this one's arrives.
+    placeholderData: keepPreviousData,
   });
+}
+
+/** How long a list takes to fade out before the next one is asked for. */
+const FADE_OUT_MS = 150;
+
+const reducedMotion = () =>
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+interface RequestView {
+  scope: RequestScope;
+  /** The state each scope was last read by. */
+  states: Record<RequestScope, RequestState>;
 }
 
 const SCOPES: { id: RequestScope; label: string }[] = [
@@ -100,14 +119,36 @@ const SCOPES: { id: RequestScope; label: string }[] = [
  */
 export function RequestsPanel({ taskId, provider }: { taskId: string; provider: Provider }) {
   const words = REQUEST_WORDS[provider];
-  const [scope, setScope] = useState<RequestScope>("chat");
   // A chat has a handful, whatever became of them. A repository is read by what is open.
-  const [states, setStates] = useState<Record<RequestScope, RequestState>>({
-    chat: "all",
-    repository: "open",
+  const [view, setView] = useState<RequestView>({
+    scope: "chat",
+    states: { chat: "all", repository: "open" },
   });
-  const state = states[scope];
-  const setState = (next: RequestState) => setStates((all) => ({ ...all, [scope]: next }));
+  // Where someone just went: the tabs show it at once, while the list fades out first.
+  const [leaving, setLeaving] = useState<RequestView | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const chosen = leaving ?? view;
+  const go = (next: RequestView) => {
+    clearTimeout(timer.current);
+    if (reducedMotion()) {
+      setLeaving(null);
+      setView(next);
+      return;
+    }
+    setLeaving(next);
+    timer.current = setTimeout(() => {
+      setView(next);
+      setLeaving(null);
+    }, FADE_OUT_MS);
+  };
+  const setScope = (scope: RequestScope) => go({ ...chosen, scope });
+  const setState = (next: RequestState) =>
+    go({ ...chosen, states: { ...chosen.states, [chosen.scope]: next } });
+  const { scope } = view;
+  const state = view.states[scope];
+  const shownScope = chosen.scope;
+  const shownState = chosen.states[shownScope];
   const [opened, setOpened] = useState<RepositoryRequest | null>(null);
   const list = useTaskRequests(taskId, scope, state);
   const queryClient = useQueryClient();
@@ -115,7 +156,7 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
   const pages = list.data?.pages;
   // Counts arrive with every page. Until this state's own, show another tab's.
   const loaded =
-    pages?.[0] ??
+    (list.isPlaceholderData ? undefined : pages?.[0]) ??
     queryClient
       .getQueriesData<Pages>({ queryKey: [...listKey(taskId), scope] })
       .map(([, data]) => data?.pages[0])
@@ -123,6 +164,7 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
   const items = pages?.flatMap((page) => page.items) ?? [];
   const refresh = () => void queryClient.invalidateQueries({ queryKey: listKey(taskId) });
   const panelId = `requests-${taskId}`;
+  const hidden = leaving !== null || list.isPlaceholderData;
   if (opened)
     return (
       <RequestDetail
@@ -143,11 +185,11 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
           <button
             key={id}
             type="button"
-            aria-pressed={scope === id}
+            aria-pressed={shownScope === id}
             onClick={() => setScope(id)}
             className={cn(
               "h-7 cursor-pointer border border-input px-2.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              scope === id
+              shownScope === id
                 ? "border-foreground bg-foreground text-background"
                 : "text-muted-foreground hover:text-foreground",
             )}
@@ -167,13 +209,13 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
               key={id}
               type="button"
               role="tab"
-              aria-selected={state === id}
+              aria-selected={shownState === id}
               aria-controls={panelId}
               onClick={() => setState(id)}
               className={cn(
                 "-mb-px flex h-10 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 border-transparent text-muted-foreground outline-none",
                 "hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
-                state === id && "border-foreground font-medium text-foreground",
+                shownState === id && "border-foreground font-medium text-foreground",
               )}
             >
               {STATE_LABELS[id]}{" "}
@@ -219,79 +261,80 @@ export function RequestsPanel({ taskId, provider }: { taskId: string; provider: 
         aria-busy={list.isPending}
         className="min-h-0 flex-1 overflow-y-auto"
       >
-        {list.isPending ? (
-          <ul aria-hidden="true">
-            {[0, 1, 2].map((row) => (
-              <li key={row} className="flex flex-col gap-2 border-b border-input px-3 py-3">
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="h-3 w-1/2" />
-              </li>
-            ))}
-          </ul>
-        ) : list.isError && !pages ? (
-          <div className="p-3">
-            <Alert variant="destructive">
-              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
-                {errorMessage(list.error)}
+        <div
+          // A new list mounts afresh and fades in; the one it replaces fades out in place.
+          key={`${scope}/${state}/${list.isPlaceholderData ? "held" : "shown"}`}
+          data-state={hidden ? "leaving" : "shown"}
+          className={cn(
+            "transition-opacity duration-150 motion-reduce:transition-none",
+            hidden ? "opacity-0" : "animate-in duration-200 fade-in-0 motion-reduce:animate-none",
+          )}
+        >
+          {list.isPending ? null : list.isError && !pages ? (
+            <div className="p-3">
+              <Alert variant="destructive">
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  {errorMessage(list.error)}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void list.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-12 text-center text-muted-foreground">
+              <GitPullRequestIcon aria-hidden="true" className="size-5" />
+              <p>
+                {state !== "all"
+                  ? `There are no ${STATE_LABELS[state].toLowerCase()} ${words.some}.`
+                  : scope === "chat"
+                    ? `This chat has not opened any ${words.some} yet.`
+                    : `This repository has no ${words.some} yet.`}
+              </p>
+              {scope === "chat" && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => void list.refetch()}
+                  onClick={() => setScope("repository")}
                 >
-                  Retry
+                  Show the repository’s
                 </Button>
-              </AlertDescription>
-            </Alert>
-          </div>
-        ) : items.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 px-6 py-12 text-center text-muted-foreground">
-            <GitPullRequestIcon aria-hidden="true" className="size-5" />
-            <p>
-              {state !== "all"
-                ? `There are no ${STATE_LABELS[state].toLowerCase()} ${words.some}.`
-                : scope === "chat"
-                  ? `This chat has not opened any ${words.some} yet.`
-                  : `This repository has no ${words.some} yet.`}
-            </p>
-            {scope === "chat" && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setScope("repository")}
-              >
-                Show the repository’s
-              </Button>
-            )}
-          </div>
-        ) : (
-          <>
-            <ul>
-              {items.map((item) => (
-                <RequestRow
-                  key={item.number}
-                  item={item}
-                  provider={provider}
-                  now={now}
-                  listed={state}
-                  current={scope === "repository" && item.sourceBranch === loaded?.chatBranch}
-                  onOpen={() => setOpened(item)}
-                />
-              ))}
-            </ul>
-            {list.isFetchNextPageError && (
-              <p role="alert" className="px-3 py-2 text-negative">
-                {errorMessage(list.error)}
-              </p>
-            )}
-            <LoadMore
-              more={list.hasNextPage && !list.isFetchNextPageError}
-              loading={list.isFetchingNextPage}
-              onLoad={() => void list.fetchNextPage()}
-            />
-          </>
-        )}
+              )}
+            </div>
+          ) : (
+            <>
+              <ul>
+                {items.map((item) => (
+                  <RequestRow
+                    key={item.number}
+                    item={item}
+                    provider={provider}
+                    now={now}
+                    listed={state}
+                    current={scope === "repository" && item.sourceBranch === loaded?.chatBranch}
+                    onOpen={() => setOpened(item)}
+                  />
+                ))}
+              </ul>
+              {list.isFetchNextPageError && (
+                <p role="alert" className="px-3 py-2 text-negative">
+                  {errorMessage(list.error)}
+                </p>
+              )}
+              <LoadMore
+                more={list.hasNextPage && !list.isFetchNextPageError}
+                loading={list.isFetchingNextPage}
+                onLoad={() => void list.fetchNextPage()}
+              />
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

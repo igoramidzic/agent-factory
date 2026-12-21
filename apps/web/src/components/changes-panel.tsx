@@ -1,6 +1,7 @@
 import { DraftControls, type DraftView } from "./draft-controls";
 import type { FileDiff, TaskChanges } from "@af/core/api-contract";
 import {
+  ArrowRightIcon,
   ChevronRightIcon,
   FileDiffIcon,
   FolderIcon,
@@ -8,7 +9,6 @@ import {
   ListTreeIcon,
   Maximize2Icon,
   Minimize2Icon,
-  SearchIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -306,24 +306,26 @@ function Tree({
   );
 }
 
+/** What the changes are measured against, then where they are: `main → codi-boxes/fix`. */
 function Against({ changes }: { changes: TaskChanges }) {
   const { branch, baseBranch, baseSha } = changes;
   if (!baseBranch) return null;
   return (
-    <p className="flex min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
-      <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate" title={branch ?? undefined}>
-        {branch ? <code>{branch}</code> : "Not pushed yet"}
-      </span>
-      <span className="shrink-0">compared with</span>
-      <code className="min-w-0 truncate text-foreground" title={baseBranch}>
+    <p className="flex min-w-0 items-center gap-1.5 text-[0.8125rem]">
+      <GitBranchIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <code className="min-w-0 shrink truncate text-muted-foreground" title={baseBranch}>
         {baseBranch}
       </code>
       {baseSha && (
-        <code className="shrink-0" title={baseSha}>
+        <code className="shrink-0 text-muted-foreground max-sm:hidden" title={baseSha}>
           @ {baseSha.slice(0, 7)}
         </code>
       )}
+      <ArrowRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="sr-only">to</span>
+      <span className="min-w-0 truncate text-foreground" title={branch ?? undefined}>
+        {branch ? <code>{branch}</code> : "Not pushed yet"}
+      </span>
     </p>
   );
 }
@@ -348,7 +350,6 @@ function Files({
   showTree: boolean;
   target: ChangesTarget | undefined;
 }) {
-  const [filter, setFilter] = useState("");
   const [closedFolders, setClosedFolders] = useState<ReadonlySet<string>>(new Set());
   /** What someone folded or unfolded themselves. */
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -360,7 +361,6 @@ function Files({
   };
   if (target && target !== asked) {
     setAsked(target);
-    setFilter("");
     goTo(target);
   }
   const scroller = useRef<HTMLDivElement>(null);
@@ -381,16 +381,13 @@ function Files({
   );
 
   const { tree, ordered, virtualize } = useMemo(() => {
-    const query = filter.trim().toLowerCase();
-    const tree = fileTree(
-      query ? files.filter((file) => file.path.toLowerCase().includes(query)) : files,
-    );
+    const tree = fileTree(files);
     const ordered = inTreeOrder(tree);
     const { additions, deletions } = countChanges(ordered);
     // Paint small reviews immediately, without waiting for the first observer callback.
     const virtualize = typeof IntersectionObserver !== "undefined" && additions + deletions > 100;
     return { tree, ordered, virtualize };
-  }, [files, filter]);
+  }, [files]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row-reverse">
@@ -399,22 +396,10 @@ function Files({
           aria-label="Changed files"
           className="flex max-h-[35%] shrink-0 flex-col border-b border-input bg-card @2xl:max-h-none @2xl:w-64 @2xl:border-b-0 @2xl:border-l"
         >
-          <label className="flex shrink-0 items-center gap-2 border-b px-3 py-2 text-muted-foreground focus-within:text-foreground">
-            <SearchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            <input
-              type="search"
-              value={filter}
-              aria-label="Filter files"
-              placeholder="Filter files…"
-              className="w-full min-w-0 bg-transparent text-foreground outline-none placeholder:text-muted-foreground max-sm:text-base"
-              onChange={(event) => setFilter(event.target.value)}
-            />
-          </label>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
             <Tree
               nodes={tree}
-              // A search looks inside folders that are closed.
-              closed={filter.trim() ? new Set() : closedFolders}
+              closed={closedFolders}
               onFolder={(path) => setClosedFolders((closed) => toggled(closed, path))}
               current={jump?.path}
               onFile={(path) => goTo({ path })}
@@ -424,24 +409,18 @@ function Files({
       )}
       <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
         <DiffScroller value={virtualize ? scroller : null}>
-          {ordered.length === 0 ? (
-            <p className="px-4 py-6 text-center text-muted-foreground">
-              No changed files match “{filter.trim()}”.
-            </p>
-          ) : (
-            ordered.map((file, index) => (
-              <FileSection
-                key={file.path}
-                file={file}
-                open={
-                  folds.get(file.path) ??
-                  (index < FOLD_AFTER && file.additions + file.deletions <= FOLD_LINES)
-                }
-                onToggle={fold}
-                register={register}
-              />
-            ))
-          )}
+          {ordered.map((file, index) => (
+            <FileSection
+              key={file.path}
+              file={file}
+              open={
+                folds.get(file.path) ??
+                (index < FOLD_AFTER && file.additions + file.deletions <= FOLD_LINES)
+              }
+              onToggle={fold}
+              register={register}
+            />
+          ))}
         </DiffScroller>
       </div>
     </div>
@@ -484,7 +463,7 @@ export function ChangesPanel({
         }
       : source;
   const panel = useRef<HTMLElement>(null);
-  const [showTree, setShowTree] = useState(true);
+  const [showTree, setShowTree] = useState(false);
   const counts = changes && countChanges(changes.files);
   // Escape steps back, unless a menu or dialog took it, or someone is writing a message.
   const onEscape = useEffectEvent((event: KeyboardEvent) => {
@@ -508,64 +487,65 @@ export function ChangesPanel({
     >
       <header
         className={cn(
-          "grid shrink-0 gap-1 border-b border-input px-4 pt-2.5 pb-2",
+          "flex min-h-10 shrink-0 items-center gap-2 border-b border-input py-1.5 pr-2 pl-4",
           onClose && "bg-card",
         )}
       >
-        <div className="flex min-h-7 items-center gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <FileDiffIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-            Changes
-          </h2>
-          {counts && counts.files > 0 && (
-            <>
-              <span className="truncate text-muted-foreground">
-                {counts.files} {counts.files === 1 ? "file" : "files"}
-              </span>
-              <LineCounts {...counts} />
-            </>
+        {/* Inside the side panel its tab already says what this is. */}
+        <h2
+          className={cn(
+            "flex shrink-0 items-center gap-2 text-sm font-semibold",
+            !onClose && "sr-only",
           )}
-          <div className="ml-auto flex shrink-0 items-center gap-1">
+        >
+          <FileDiffIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+          Changes
+        </h2>
+        <div className="min-w-0 flex-1">{changes && <Against changes={changes} />}</div>
+        {counts && counts.files > 0 && (
+          <span className="shrink-0 max-sm:hidden">
+            <LineCounts {...counts} />
+          </span>
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-pressed={showTree}
+            aria-label="File explorer"
+            title={showTree ? "Hide file explorer" : "Show file explorer"}
+            className="aria-pressed:bg-muted"
+            onClick={() => setShowTree(!showTree)}
+          >
+            <ListTreeIcon />
+          </Button>
+          {onFull && (
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-pressed={showTree}
-              aria-label="File explorer"
-              title={showTree ? "Hide file explorer" : "Show file explorer"}
-              className="aria-pressed:bg-muted"
-              onClick={() => setShowTree(!showTree)}
+              className="max-lg:hidden"
+              aria-label={full ? "Restore changes" : "Maximize changes"}
+              title={full ? "Restore (Esc)" : "Maximize"}
+              onClick={() => onFull(!full)}
             >
-              <ListTreeIcon />
+              {full ? <Minimize2Icon /> : <Maximize2Icon />}
             </Button>
-            {onFull && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="max-lg:hidden"
-                aria-label={full ? "Restore changes" : "Maximize changes"}
-                title={full ? "Restore (Esc)" : "Maximize"}
-                onClick={() => onFull(!full)}
-              >
-                {full ? <Minimize2Icon /> : <Maximize2Icon />}
-              </Button>
-            )}
-            {onClose && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Close changes"
-                title="Close (Esc)"
-                onClick={onClose}
-              >
-                <XIcon />
-              </Button>
-            )}
-          </div>
+          )}
+          {onClose && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close changes"
+              title="Close (Esc)"
+              onClick={onClose}
+            >
+              <XIcon />
+            </Button>
+          )}
         </div>
-        {changes && <Against changes={changes} />}
       </header>
       {draft && <DraftControls draft={draft} view={selected} onView={setView} busy={!!busy} />}
       {changes && !changes.files.length && (
