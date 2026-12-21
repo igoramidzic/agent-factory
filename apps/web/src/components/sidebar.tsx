@@ -29,6 +29,7 @@ import {
 } from "react";
 import { Link, NavLink, useMatch, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
+import { useArchive } from "@/hooks/use-archive";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
@@ -375,38 +376,6 @@ function Fold({ open, children }: { open: boolean; children: ReactNode }) {
   );
 }
 
-/** Archives a chat from the sidebar, with a way back. Leaves its page if it is open. */
-function useArchive(openId: string | undefined) {
-  const { client } = useSession();
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const archive = useMutation({
-    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
-      client.setArchived(id, archived),
-    onSuccess: (task, { id, archived }) => {
-      applyTaskChange(queryClient, { kind: "upsert", task });
-      void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
-      if (!archived) return void toast.success("Chat restored");
-      // Undo brings back the page it left.
-      const left = id === openId;
-      toast.success("Chat archived", {
-        action: {
-          label: "Undo",
-          onClick: () =>
-            archive.mutate(
-              { id, archived: false },
-              { onSuccess: () => left && void navigate(`/c/${id}`) },
-            ),
-        },
-      });
-      // In place of the chat, so Back can't return to it.
-      if (left) void navigate("/", { replace: true });
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
-  return (task: TaskDto) => archive.mutate({ id: task.id, archived: true });
-}
-
 function EnvironmentFolder({
   group,
   current,
@@ -644,7 +613,8 @@ function ChatList({
     return states;
   }, [environments, other, seen, openId]);
   const lead = (tasks: readonly TaskDto[]) => pressingState(statesOf(tasks, states));
-  const archive = useArchive(openId);
+  const { mutate: archiveChat } = useArchive(openId);
+  const archive = (task: TaskDto) => archiveChat(task.id);
   const { fetchNextPage } = query;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
 

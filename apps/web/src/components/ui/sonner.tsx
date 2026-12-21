@@ -17,6 +17,8 @@ function Toaster(props: ToasterProps) {
         warning: <CircleAlertIcon className="size-4 text-warning" />,
         error: <OctagonAlertIcon className="size-4 text-negative" />,
       }}
+      // As tall as an action button, so a toast keeps its height when its button goes away.
+      toastOptions={{ classNames: { content: "min-h-6 justify-center" } }}
       style={
         {
           fontFamily: "var(--font-sans)",

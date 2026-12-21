@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
+import { Toaster } from "../src/components/ui/sonner";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -26,12 +27,15 @@ function chat(id: string, overrides: Partial<TaskDto> = {}): TaskDto {
 
 function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, route = "/") {
   return renderPage(
-    <Routes>
-      <Route element={<AppShell />}>
-        <Route index element={<h1>New chat page</h1>} />
-        <Route path="c/:id" element={<h1>Open chat page</h1>} />
-      </Route>
-    </Routes>,
+    <>
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route index element={<h1>New chat page</h1>} />
+          <Route path="c/:id" element={<h1>Open chat page</h1>} />
+        </Route>
+      </Routes>
+      <Toaster />
+    </>,
     {
       path: "*",
       route,
@@ -194,6 +198,16 @@ it("archives a chat from its row and leaves its page", async () => {
   // The open chat was the one archived: the person lands on a new chat.
   await screen.findByRole("heading", { name: "New chat page" });
   await waitFor(() => expect(list.queryByRole("link", { name: /^Fix login/ })).toBeNull());
+
+  // Undo brings the chat and its page back, and says so in the toast already on screen.
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  const shown = undo.closest("[data-sonner-toast]");
+  await user.click(undo);
+  expect((await screen.findByText("Chat restored")).closest("[data-sonner-toast]")).toBe(shown);
+  expect(document.querySelectorAll("[data-sonner-toast]")).toHaveLength(1);
+  expect(setArchived).toHaveBeenLastCalledWith("Fix login", false);
+  await screen.findByRole("heading", { name: "Open chat page" });
+  await list.findByRole("link", { name: /^Fix login/ });
 });
 
 it("archives with a letter while the menu is open, and not otherwise", async () => {
