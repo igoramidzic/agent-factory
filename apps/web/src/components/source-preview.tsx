@@ -30,6 +30,51 @@ export function CitedAnswer({
   const open = useContext(OpenSource);
   if (!open || !citations.length)
     return <Markdown text={text} className="text-[0.9375rem]/relaxed" />;
+  const files = sourceFiles(seq, citations);
+  // Older replies repeated validated citations in parentheses after each claim.
+  function verified(ref: string) {
+    const match = /^`(.+):(\d+)(?:-(\d+))?`$/.exec(ref);
+    if (!match) return false;
+    const start = Number(match[2]),
+      end = Number(match[3] ?? match[2]);
+    return files.some(
+      (file) =>
+        file.path === match[1] &&
+        file.ranges.some((range) => range.start <= start && start <= end && end <= range.end),
+    );
+  }
+  const footer = "\n\nFiles inspected\n";
+  const index = text.lastIndexOf(footer);
+  if (
+    index >= 0 &&
+    text
+      .slice(index + footer.length)
+      .split("\n")
+      .every((line) => line.startsWith("- ") && verified(line.slice(2)))
+  )
+    text = text.slice(0, index);
+  let fence: string | undefined;
+  const prose = text
+    .split("\n")
+    .map((line) => {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker) {
+        if (!fence) fence = marker;
+        else if (marker.startsWith(fence)) fence = undefined;
+        return line;
+      }
+      if (fence) return line;
+      return line.replace(/ \((`[^`]+`(?:, *`[^`]+`)*)\)/g, (all, list: string) =>
+        list.split(/, */).every(verified) ? "" : all,
+      );
+    })
+    .join("\n");
+  return (
+    <Markdown text={prose} className="text-[0.9375rem]/relaxed" links={sourceLinks(files, open)} />
+  );
+}
+
+function sourceFiles(seq: number, citations: FileCitation[]) {
   const groups = new Map<string, Source>();
   for (const [index, c] of citations.entries()) {
     const key = JSON.stringify([c.repository, c.path, c.sha, c.draftRevision]);
@@ -49,23 +94,26 @@ export function CitedAnswer({
   }
   const files = [...groups.values()];
   for (const file of files) file.ranges = mergeRanges(file.ranges);
+  return files;
+}
+
+export function AnswerSources({ seq, citations }: { seq: number; citations: FileCitation[] }) {
+  const open = useContext(OpenSource);
+  if (!open || !citations.length) return null;
   return (
-    <>
-      <Markdown text={text} className="text-[0.9375rem]/relaxed" links={sourceLinks(files, open)} />
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-        {Array.from(groups, ([key, file]) => (
-          <button
-            type="button"
-            key={key}
-            onClick={() => open(file)}
-            className="flex min-w-0 items-start gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <FileTextIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-            <span className="break-all">{file.label}</span>
-          </button>
-        ))}
-      </div>
-    </>
+    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1" role="group" aria-label="Sources">
+      {sourceFiles(seq, citations).map((file) => (
+        <button
+          type="button"
+          key={file.index}
+          onClick={() => open(file)}
+          className="flex min-w-0 items-start gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <FileTextIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+          <span className="break-all">{file.label}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

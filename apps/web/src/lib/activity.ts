@@ -488,13 +488,20 @@ export type TimelineItem =
             role: AgentRole | undefined;
             text: string;
             conversation?: boolean;
-            sources?: { seq: number; citations: FileCitation[] };
+            completion?: {
+              id: string;
+              seq: number;
+              at: string;
+              totalMs?: number | undefined;
+              citations: FileCitation[];
+            };
             submitted?: boolean;
             submission?: string;
             unanswered?: string;
           }
         | {
             kind: "tool";
+            messageId?: string | undefined;
             role: AgentRole | undefined;
             name: string;
             summary: string;
@@ -774,6 +781,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
           const tool: ToolItem = {
             ...base,
             kind: "tool",
+            messageId: str(p, "messageId"),
             role,
             name,
             summary: str(p, "summary", "command", "path") ?? "",
@@ -903,8 +911,13 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         if (answer && p["messageId"] === answer.id) {
           if (summary) answer.item.text = summary;
           const completed = conversationEventSchema.safeParse(event).data;
-          if (completed?.type === "task.completed" && completed.payload.citations?.length)
-            answer.item.sources = { seq: event.seq, citations: completed.payload.citations };
+          const payload = completed?.type === "task.completed" ? completed.payload : undefined;
+          answer.item.completion = {
+            ...base,
+            id: answer.id,
+            totalMs: payload?.timing?.totalMs,
+            citations: payload?.citations ?? [],
+          };
           answer = undefined;
           break;
         }
@@ -969,6 +982,7 @@ export type ThreadEntry =
   | TimelineItem
   | (Base &
       (
+        | { kind: "chatWork"; tools: ToolItem[]; seconds: number; citations: FileCitation[] }
         | { kind: "work"; items: ThreadEntry[]; durationMs: number }
         | { kind: "setup"; items: SetupItem[]; step: string }
         | { kind: "tools"; tools: ToolItem[] }
@@ -992,8 +1006,35 @@ export function threadEntries(items: readonly TimelineItem[]) {
   let agentStart: number | undefined;
   // A follow-up can be live while earlier turns are already finished.
   const lastOutcome = items.findLastIndex((item) => item.kind === "outcome");
+  // A streamed message can start before its last tool calls. Keep raw log order
+  // intact and fold only the tools for a completed reply in the chat view.
+  const finished = new Map<string, ToolItem[]>();
+  for (const item of items)
+    if (item.kind === "message" && item.completion) finished.set(item.completion.id, []);
+  for (const item of items)
+    if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.push(item);
   let workStart = 0;
   for (const [index, item] of items.entries()) {
+    if (item.kind === "tool" && item.messageId && finished.has(item.messageId)) continue;
+    if (item.kind === "message" && item.completion) {
+      const { seq, at, totalMs, citations, id } = item.completion;
+      const tools = finished.get(id)!;
+      if (tools.length || citations.length) {
+        const elapsed = totalMs ?? Date.parse(at) - Date.parse(tools[0]?.at ?? item.at);
+        entries.push({
+          kind: "chatWork",
+          seq,
+          at,
+          tools,
+          citations,
+          seconds: Math.max(1, Math.round(elapsed / 1000)),
+        });
+      }
+      entries.push(item);
+      agentStart = undefined;
+      workStart = entries.length;
+      continue;
+    }
     if (
       index <= lastOutcome &&
       ((item.kind === "message" && item.conversation) ||

@@ -1,3 +1,4 @@
+import { splitSources } from "../src/agent/citations";
 import { expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
 import { ScriptedModel } from "../src/testing";
@@ -49,6 +50,33 @@ async function open(input: ConversationOptions) {
     },
   };
 }
+
+it("holds back partial source metadata across chunks", () => {
+  const tail = "\nAF_SOURCES: src/a.ts:4";
+  for (let i = 0; i <= tail.length; i++)
+    expect(splitSources("Done." + tail.slice(0, i), false).text).toBe("Done.");
+  expect(splitSources("Done." + tail, true)).toEqual({ text: "Done.", sources: "src/a.ts:4" });
+});
+
+it("keeps inspected sources separate from streamed and saved prose", async () => {
+  const { input } = fixture({ "src/a.ts": "first\nsecond" });
+  const chunks: string[] = [];
+  const model = new ScriptedModel(() => [
+    [{ tool: "read_file", input: { path: "src/a.ts" } }],
+    [{ text: "Short answer.\nAF_SOURCES: src/a.ts:2 src/a.ts:99" }],
+  ]);
+  const answer = await runConversation({
+    ...input,
+    onText: async (text) => {
+      chunks.push(text);
+    },
+    model: model.languageModel("chat"),
+  });
+  expect(model.requests[0]?.system).toContain("AF_SOURCES:");
+  expect(chunks.join("")).toBe("Short answer.");
+  expect(answer.text).toBe("Short answer.");
+  expect(answer.citations).toEqual([{ path: "src/a.ts", startLine: 2, endLine: 2, sha }]);
+});
 
 it("only offers the six read tools to Pi, isolates untrusted instructions and persists the final answer", async () => {
   const { input, events } = fixture({
@@ -159,7 +187,7 @@ it("limits the returned lines, search results, calls and exact evidence at a rev
     repo.evidence,
   );
   expect(specific.citations).toEqual([{ path, startLine: 39, endLine: 44, sha }]);
-  expect(citedAnswer("No reference.", repo.evidence).text).toContain("Files inspected");
+  expect(citedAnswer("No reference.", repo.evidence).text).toBe("No reference.");
   for (let i = 0; i < 27; i++) await repo.run("resolve_revision", {});
   expect((await repo.run("list_files", { path: "" })).content).toEqual(readErrors.limit);
 });
@@ -774,7 +802,10 @@ it("requires qualified secondary citations and never preloads them into the prim
   const reference = { path: "only.ts", sha, repository: source.name, startLine: 1, endLine: 1 };
   for (const text of ["only.ts:1", "shared//only.ts:1", "DEV/other//only.ts:1"])
     expect(citedAnswer(text, [reference]).citations).toEqual([]);
-  expect(citedAnswer("No inline source.", [reference]).text).toContain("DEV/shared//only.ts:1");
+  expect(citedAnswer("No inline source.", [reference])).toEqual({
+    text: "No inline source.",
+    citations: [reference],
+  });
   const first = new ScriptedModel(() => [
     [{ tool: "context_1_read_file", input: { path: "only.ts" } }],
     [{ text: "See DEV/shared//only.ts:1." }],

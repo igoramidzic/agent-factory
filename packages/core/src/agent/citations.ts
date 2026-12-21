@@ -6,12 +6,7 @@ const qualified = (c: FileCitation) => (c.repository ? c.repository + "//" + c.p
 
 /** Only attest to ranges actually returned at one revision. Match exact paths
  * before unique suffixes. Never bridge an unseen gap or guess from line numbers. */
-export function citedAnswer(
-  text: string,
-  evidence: FileCitation[],
-  knownPaths: string[] = [],
-  appendFileList = true,
-) {
+export function citedAnswer(text: string, evidence: FileCitation[], knownPaths: string[] = []) {
   const citations: FileCitation[] = [];
   const paths = [...new Set([...knownPaths, ...evidence.map(qualified)])];
   const ranges = new Map<string, FileCitation[]>();
@@ -117,12 +112,21 @@ export function citedAnswer(
         citations.push(c);
       if (citations.length === 3) break;
     }
-    if (appendFileList && citations.length)
-      text +=
-        "\n\nFiles inspected\n" +
-        citations
-          .map((c) => "- `" + qualified(c) + ":" + c.startLine + "-" + c.endLine + "`")
-          .join("\n");
   }
   return { text, citations };
+}
+
+/** Withhold a possible source line even when the marker spans streamed chunks. */
+export function splitSources(output: string, final: boolean): { text: string; sources?: string } {
+  const trimmed = output.trimEnd();
+  const start = trimmed.lastIndexOf("\n") + 1;
+  const line = trimmed.slice(start).trimStart();
+  const marker = "AF_SOURCES:";
+  if (line.startsWith(marker) || (!final && marker.startsWith(line))) {
+    return {
+      text: trimmed.slice(0, start).trimEnd(),
+      ...(final && { sources: line.slice(marker.length).trim() }),
+    };
+  }
+  return { text: final ? output : trimmed };
 }

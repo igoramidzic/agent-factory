@@ -27,20 +27,40 @@ it("opens a cited file once, highlights only the cited passages and handles unav
           {
             ...event,
             seq: 1,
+            type: "agent.tool",
+            payload: { role: "author", messageId: "m", tool: "read_file", summary: "Read first" },
+          },
+          {
+            ...event,
+            seq: 2,
             type: "agent.message",
             payload: { role: "author", messageId: "m", text: "Answer" },
           },
           {
             ...event,
-            seq: 2,
+            seq: 3,
+            type: "agent.tool",
+            payload: {
+              role: "author",
+              messageId: "m",
+              tool: "search_code",
+              summary: "Search later",
+            },
+          },
+          {
+            ...event,
+            seq: 4,
+            createdAt: new Date(Date.parse(task.createdAt) + 12000).toISOString(),
             type: "task.completed",
             payload: {
               messageId: "m",
               summary: [
+                "History (`AGENTS.md:2`, `AGENTS.md:5`).",
                 "Read `AGENTS.md:5` and **AGENTS.md:2-3**.",
                 "Compare DEV/lib//AGENTS.md:2 with [instructions](./AGENTS.md#L5).",
                 "[External](https://example.com/AGENTS.md) and AGENTS.md:99.",
-                "```sh\ncat AGENTS.md\n```",
+                "```sh\ncat AGENTS.md\n# Example (`AGENTS.md:2`)\n```",
+                "Files inspected\n- `AGENTS.md:2-3`",
               ].join("\n\n"),
               turn: 1,
               usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
@@ -58,13 +78,27 @@ it("opens a cited file once, highlights only the cited passages and handles unav
       },
     },
   });
+  const work = await screen.findByRole("button", {
+    name: "Worked for 12 seconds",
+    expanded: false,
+  });
+  expect(screen.queryByText("Files inspected")).toBeNull();
+  expect(screen.getByText("History.")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "AGENTS.md" })).toBeNull();
+  await user.click(work);
+  const tools = screen.getByRole("button", { name: "Used 2 tools", expanded: false });
+  expect(screen.queryByText("Read first")).toBeNull();
+  await user.click(tools);
+  expect(screen.getByText(/Read first/)).toBeDefined();
+  expect(screen.getByText(/Search later/)).toBeDefined();
   const open = await screen.findByRole("button", { name: "AGENTS.md" });
   expect(taskSource).not.toHaveBeenCalled();
   expect(screen.queryByText(/c1b3c83f|Lines 2/)).toBeNull();
   expect(screen.getByRole("link", { name: "External" }).getAttribute("href")).toBe(
     "https://example.com/AGENTS.md",
   );
-  expect(screen.getByText("cat AGENTS.md")).toBeDefined();
+  expect(screen.getByText(/cat AGENTS.md/).textContent).toContain("# Example (`AGENTS.md:2`)");
+  expect(screen.getByText(/cat AGENTS.md/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "AGENTS.md:99" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "AGENTS.md:5" }));
   await screen.findByText("Passage 2 of 2");
@@ -79,7 +113,7 @@ it("opens a cited file once, highlights only the cited passages and handles unav
   await user.click(open);
   expect(await screen.findByRole("tab", { name: "AGENTS.md" })).toBeDefined();
   await screen.findByText("Before");
-  expect(taskSource).toHaveBeenCalledWith(task.id, 2, 0);
+  expect(taskSource).toHaveBeenCalledWith(task.id, 4, 0);
   expect(screen.getAllByRole("mark").map((el) => el.textContent)).toEqual([
     "First\nSecond",
     "Third",
@@ -114,9 +148,6 @@ it("links unique filenames but leaves ambiguous, uncited and partial matches alo
   expect(screen.getAllByRole("button").map((btn) => btn.textContent)).toEqual([
     "src/index.ts:2",
     "config.ts",
-    "src/index.ts",
-    "test/index.ts",
-    "src/config.ts",
   ]);
   const config = screen.getByRole("button", { name: "config.ts" });
   config.focus();

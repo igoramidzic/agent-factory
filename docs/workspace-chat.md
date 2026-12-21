@@ -8,7 +8,7 @@ Open **Environment** above the message box. Search by environment name or reposi
 
 For a one-off chat, choose **Add repositories**. The first selection is the working repository for changes, checks and publication. Select up to four more for read-only comparison. Leave both selectors empty to ask a general question.
 
-Both selectors disappear after the first message. Start another chat to change the selection. A source reference such as `DEV/lib//src/index.ts:4` identifies an additional repository and line. Expand **Sources** for the commit.
+Both selectors disappear after the first message. Start another chat to change the selection. Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
 
 **By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
 

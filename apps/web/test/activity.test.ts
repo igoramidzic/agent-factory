@@ -783,3 +783,26 @@ it("replays edits at the original queue position with its model settings", () =>
       .queuedMessages,
   ).toHaveLength(2);
 });
+
+it("uses recorded chat duration and keeps the next turn's tools live", () => {
+  const history = buildTimeline([
+    event("agent.tool", { messageId: "first", tool: "read_file" }),
+    event("agent.message", { messageId: "first", role: "author", text: "Answer" }),
+    event("task.completed", {
+      messageId: "first",
+      turn: 1,
+      summary: "Answer",
+      usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      timing: { totalMs: 8750, firstTokenMs: null, firstReadMs: null, firstAnswerMs: null },
+    }),
+    event("agent.tool", { messageId: "next", tool: "list_files" }),
+  ]);
+  expect(threadEntries(history)).toMatchObject({
+    entries: [
+      { kind: "chatWork", seconds: 9, tools: [{ name: "read_file" }], citations: [] },
+      { kind: "message", text: "Answer" },
+      { kind: "tools", tools: [{ name: "list_files" }] },
+    ],
+    liveFrom: 2,
+  });
+});

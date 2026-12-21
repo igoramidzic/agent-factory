@@ -1,4 +1,4 @@
-import { CitedAnswer } from "./source-preview";
+import { AnswerSources, CitedAnswer } from "./source-preview";
 import {
   MessageCircleIcon,
   BanIcon,
@@ -440,27 +440,50 @@ function Item({
   switch (item.kind) {
     case "execution":
       return <Command item={item} />;
+    case "chatWork":
     case "work":
-      if (item.items.every((entry) => entry.kind === "agent")) return null;
+      if (item.kind === "work" && item.items.every((entry) => entry.kind === "agent")) return null;
       return (
         <li className="py-2">
           <Collapsible>
             <CollapsibleTrigger className="items-center gap-1 py-1 text-sm text-muted-foreground hover:text-foreground">
-              Worked for {formatElapsed(item.durationMs)}
+              Worked for{" "}
+              {item.kind === "chatWork"
+                ? item.seconds + " second" + (item.seconds === 1 ? "" : "s")
+                : formatElapsed(item.durationMs)}
               <ChevronRightIcon className="size-4 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90" />
             </CollapsibleTrigger>
             <CollapsibleContent>
-              <ol className="pt-2">
-                {item.items.map((entry, index) => (
-                  <Item
-                    key={entry.seq}
-                    item={entry}
-                    previous={item.items[index - 1]}
-                    live={false}
-                    requester={requester}
-                  />
-                ))}
-              </ol>
+              {item.kind === "chatWork" ? (
+                <div className="pl-4 pb-2">
+                  {item.tools.length > 0 && (
+                    <ActivityLine
+                      icon={SquareTerminalIcon}
+                      label={
+                        "Used " + item.tools.length + " tool" + (item.tools.length === 1 ? "" : "s")
+                      }
+                      live={false}
+                    >
+                      {item.tools.map((tool) => (
+                        <ToolLine key={tool.seq} item={tool} />
+                      ))}
+                    </ActivityLine>
+                  )}
+                  <AnswerSources seq={item.seq} citations={item.citations} />
+                </div>
+              ) : (
+                <ol className="pt-2">
+                  {item.items.map((entry, index) => (
+                    <Item
+                      key={entry.seq}
+                      item={entry}
+                      previous={item.items[index - 1]}
+                      live={false}
+                      requester={requester}
+                    />
+                  ))}
+                </ol>
+              )}
             </CollapsibleContent>
           </Collapsible>
         </li>
@@ -535,8 +558,8 @@ function Item({
     case "message":
       return (
         <Row at={undefined} className="py-2">
-          {item.sources ? (
-            <CitedAnswer text={item.text} {...item.sources} />
+          {item.completion ? (
+            <CitedAnswer text={item.text} {...item.completion} />
           ) : item.conversation ? (
             <Markdown text={item.text} className="text-[0.9375rem]/relaxed" />
           ) : (
