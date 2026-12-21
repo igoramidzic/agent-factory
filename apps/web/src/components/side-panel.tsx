@@ -214,7 +214,7 @@ export function NewTab({
   );
   return (
     <div className="panel-scroll flex h-full overflow-y-auto px-6 pt-6">
-      <div className="m-auto grid w-full max-w-72 gap-6">
+      <div className="m-auto grid w-full max-w-72 grid-cols-1 gap-6">
         <div>
           <h2 id="panel-tools" className="mb-2 px-3 font-medium text-muted-foreground">
             Tools
@@ -238,12 +238,12 @@ export function NewTab({
             <ul aria-labelledby="panel-side-chats" className="flex flex-col">
               {chats.map(({ id, title }) => (
                 <li key={id}>
-                  <button type="button" onClick={() => onChat(id)} className={item}>
+                  <button type="button" title={title} onClick={() => onChat(id)} className={item}>
                     <MessageCircleIcon
                       aria-hidden="true"
                       className="size-4 shrink-0 text-muted-foreground"
                     />
-                    <span className="truncate">{title}</span>
+                    <span className="chat-title min-w-0 flex-1 whitespace-nowrap">{title}</span>
                   </button>
                 </li>
               ))}
