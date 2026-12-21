@@ -1497,3 +1497,89 @@ it.each([true, false])(
     expect(model.requests).toHaveLength(1);
   },
 );
+
+const statusFiles = {
+  "AGENTS.md": "rules",
+  "src/a.ts": "first\nsecond",
+  "src/status-badge.tsx": "export const badge = 1;",
+};
+const badge = { path: "src/status-badge.tsx", startLine: 1, endLine: 1, sha };
+
+it("does not preview or cite source files for a plain request to run a command", async () => {
+  const { input, events } = fixture(statusFiles);
+  const model = new ScriptedModel(() => [[{ text: "Done." }]]);
+  const ask = (prompt: string) =>
+    runConversation({
+      ...input,
+      prompt,
+      previous: { revision, citations: [badge] },
+      model: model.languageModel("chat"),
+    });
+  for (const prompt of ["Run git status", "run ls again", "Please rerun pnpm status"]) {
+    events.length = 0;
+    expect((await ask(prompt)).citations).toEqual([]);
+    expect(events.map((e) => e.tool)).not.toContain("read_file");
+  }
+  // A request that needs the code still opens with it.
+  for (const prompt of [
+    "How does the status badge work?",
+    "Run git status and fix the status badge",
+    "Run the status badge tests",
+  ])
+    expect((await ask(prompt)).citations).toEqual([badge]);
+});
+
+it("reports the opening reads once per turn, and again only when one fails", async () => {
+  const { input, events, blob } = fixture(statusFiles);
+  const operation = { command: "ls", cwd: ".", timeoutSeconds: 30 };
+  const model = new ScriptedModel(() => [
+    [{ tool: "run_command", input: operation }],
+    [{ tool: "read_file", input: { path: "src/a.ts" } }],
+    [{ text: "Done." }],
+    [{ text: "Done." }],
+  ]);
+  const run = (receipts: ExecutionReceipt[]) =>
+    runConversation({
+      ...input,
+      prompt: "Check the status badge",
+      model: model.languageModel("chat"),
+      execution: { turn: 1, enabled: true, receipts },
+    });
+  const first = await run([]);
+  expect(events.filter((e) => e.phase === "finished").map((e) => e.tool)).toEqual([
+    "resolve_revision",
+    "read_instructions",
+    "read_file",
+  ]);
+  const receipts: ExecutionReceipt[] = [
+    {
+      ...first.pending!,
+      turn: 1,
+      completedAt: Date.now(),
+      result: {
+        exitCode: 0,
+        durationMs: 1,
+        timing: {},
+        stdout: "",
+        stderr: "",
+        warm: true,
+        truncated: false,
+      },
+    },
+  ];
+  events.length = 0;
+  await run(receipts);
+  // The model still gets the context, and its own reads are still shown.
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain("export const badge");
+  expect(events.map((e) => [e.phase, e.summary])).toEqual([
+    ["started", "Read src/a.ts"],
+    ["finished", "Read src/a.ts"],
+  ]);
+  events.length = 0;
+  blob.mockRejectedValue(new Error("offline"));
+  await run(receipts);
+  expect(events).toMatchObject([
+    { tool: "read_instructions", phase: "started" },
+    { tool: "read_instructions", phase: "finished", isError: true },
+  ]);
+});

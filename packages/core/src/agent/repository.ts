@@ -256,6 +256,12 @@ async function sourceTools(
   let snapshot: RepositorySnapshot | undefined;
   let base: RepositorySnapshot | undefined;
   let reportError: Error | undefined;
+  // A turn starts over after each command or edit it waited for. Its opening reads
+  // run again to rebuild the context, but they were already reported.
+  const { execution } = input;
+  let opening = !source?.discovery;
+  const repeated =
+    opening && !!execution?.receipts.some((receipt) => receipt.turn === execution.turn);
   async function report(activity: RepositoryToolActivity) {
     try {
       await input.onActivity?.(activity);
@@ -282,7 +288,8 @@ async function sourceTools(
       summary: source ? source.name + " · " + summary : summary,
       toolCallId: "read-" + budget.calls,
     };
-    await report({ ...base, phase: "started" });
+    const quiet = opening && repeated;
+    if (!quiet) await report({ ...base, phase: "started" });
     const ranges: FileCitation[] = [];
     let content: string;
     let error: string | undefined;
@@ -322,6 +329,10 @@ async function sourceTools(
       content = error;
     }
     signal.throwIfAborted();
+    if (quiet) {
+      if (!error) return { content, isError: false };
+      await report({ ...base, phase: "started" });
+    }
     await report({
       ...base,
       phase: "finished",
@@ -345,8 +356,10 @@ async function sourceTools(
       return JSON.stringify(revision);
     }));
   const revision = snapshot?.revision;
-  if (!revision)
+  if (!revision) {
+    opening = false;
     return { tools, evidence, activity, checkReporting, context: resolved?.content, revision };
+  }
   await input.onRevision?.(revision);
 
   const index = repositoryIndex(snapshot!, repository!, signal, firstRead, safePath, decode);
@@ -492,10 +505,11 @@ async function sourceTools(
   const prior = current
     ? previous.citations.filter((c) => !c.repository && c.sha === revision.sha && safePath(c.path))
     : [];
+  const command = commandRequest(input.prompt);
   const { matches, neighbors, relevant, focus, suggested, targets, terms } = previewPaths(
-    input.prompt,
+    command ? "" : input.prompt,
     paths,
-    prior,
+    command ? [] : prior,
   );
   // A changed test, lockfile or new path can rank behind eight unrelated
   // committed sources. Prefer direct literal matches in the bounded overlay.
@@ -594,6 +608,7 @@ async function sourceTools(
     budget.remaining -= layout.length;
     if (metrics) metrics.resultBytes += Buffer.byteLength(layout);
   }
+  opening = false;
   function add<T>(
     name: RepositoryTool,
     description: string,
@@ -970,6 +985,15 @@ function combineRanges(selected: (readonly [number, number])[]) {
     else merged.push([start, end]);
   }
   return merged;
+}
+
+/** "Run git status" names a command, not source to read. "Run the auth tests and fix them" may need both. */
+function commandRequest(prompt: string) {
+  return (
+    /^\s*(?:please\s+)?(?:re-?)?run\s+(?!(?:the|an?|all|any|every|some|my|our|your|its?|this|that|these|those)\b)[^\n]{1,200}\s*$/i.test(
+      prompt,
+    ) && !/\b(?:and|then)\b/i.test(prompt)
+  );
 }
 
 // A matching source basename and nearby entry points can often answer the
