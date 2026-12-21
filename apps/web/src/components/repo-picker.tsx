@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { SelectedRepo } from "@/lib/drafts";
+import { repoLabel } from "@/lib/environments";
 import { repoName } from "@/lib/format";
 
 /**
@@ -46,7 +47,7 @@ const githubKey = (slug: string) =>
     .replace(/\.git$/, "");
 const selectedKey = (value: SelectedRepo | null) =>
   value?.provider === "github" ? githubKey(value.slug) : value?.slug.toLowerCase();
-/** What the picker calls a repository: its own name, or its catalog name for a local path. */
+/** Short name used to recognize repository mentions in chat. */
 export function repositoryLabel(repo: SelectedRepo) {
   return repo.ref && repo.slug.startsWith("/") ? repo.ref.repo : repoName(repo.slug);
 }
@@ -209,7 +210,7 @@ export function groupRepos({
 }
 
 function ChoiceText({ repo, note }: { repo: SelectedRepo; note?: string }) {
-  const name = repositoryLabel(repo);
+  const name = repoLabel(repo);
   return (
     <span className="grid min-w-0 flex-1 gap-0.5">
       <span className="truncate" title={repo.slug}>
@@ -411,7 +412,7 @@ export function RepoPicker({
       >
         <Button
           disabled={disabled}
-          aria-label={value ? `Repository: ${value.slug}` : "Choose repository"}
+          aria-label={value ? `Repository: ${repoLabel(value)}` : "Choose repository"}
           aria-invalid={invalid}
           aria-describedby={invalid ? "repo-required" : undefined}
           title={value?.slug}
@@ -421,7 +422,7 @@ export function RepoPicker({
           className="h-auto min-h-8 min-w-0 shrink py-1 text-left font-normal"
         >
           <GitBranchIcon className={repositoryIconClass + " text-muted-foreground"} />
-          <span className="truncate">{value ? repositoryLabel(value) : "Choose repository"}</span>
+          <span className="truncate">{value ? repoLabel(value) : "Choose repository"}</span>
         </Button>
       </RepositoryTrigger>
       <PopoverContent

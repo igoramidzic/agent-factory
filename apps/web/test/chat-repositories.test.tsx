@@ -157,7 +157,7 @@ it("picks a working repository between turns and keeps the unsent follow-up", as
   });
   await user.type(field, "Update the endpoint");
   await user.click(await screen.findByRole("button", { name: "Choose repository" }));
-  await selection(user, "api");
+  await selection(user, "DEV/api");
   expect(setChatRepositories).not.toHaveBeenCalled();
   await user.click(button("Work in team/api"));
   await screen.findByText("Working in team/api");
@@ -267,7 +267,7 @@ it("keeps manual selection available after a stale proposal without sending anyt
   expect(setChatRepositories).toHaveBeenCalledTimes(1);
   expect(sendMessage).not.toHaveBeenCalled();
   await user.click(button("Choose repository"));
-  await selection(user, "ui");
+  await selection(user, "DEV/ui");
   button("Work in team/ui");
   expect(screen.queryByText("Revision changed")).toBeNull();
 });
