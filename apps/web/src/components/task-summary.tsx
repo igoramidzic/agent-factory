@@ -23,7 +23,6 @@ import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
-import { ContextMeter } from "@/components/context-meter";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
 import { TaskTitle } from "@/components/task-title";
@@ -36,8 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { StageTiming } from "@/lib/activity";
-import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
+import { isGitLabRequest, taskRepoUrl, taskTarget } from "@/lib/format";
 import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
@@ -304,7 +302,6 @@ export function TaskSummary({
   task,
   step,
   context,
-  timing,
   loading,
   cancelling,
   onCancel,
@@ -316,7 +313,6 @@ export function TaskSummary({
   children,
 }: {
   task: TaskDto & { historyOnly?: boolean };
-  timing: StageTiming;
   step: string | undefined;
   context?: AgentContext;
   loading: boolean;
@@ -333,10 +329,8 @@ export function TaskSummary({
   /** More about the task, listed with its details. */
   children?: ReactNode;
 }) {
-  const elapsed = Object.values(timing.durations).reduce((sum, ms) => sum + ms, 0);
   const active = isActive(task);
   const status = displayStatus(task);
-  const meter = task.status === "running" && !loading && !cancelling ? context : undefined;
   const branch =
     task.result?.kind === "branch" || task.result?.kind === "pull_request"
       ? task.result.branch
@@ -363,7 +357,7 @@ export function TaskSummary({
   );
   const doing =
     active && !task.historyOnly && !cancelling && !loading && task.status !== "awaiting_input"
-      ? meter?.compacting
+      ? task.status === "running" && context?.compacting
         ? "compacting"
         : nowDoing(task, step)
       : undefined;
@@ -447,12 +441,6 @@ export function TaskSummary({
               </span>
             )
           )}
-          {doing && (
-            <span className="shrink-0 font-mono text-[0.75rem] text-muted-foreground tabular-nums">
-              {formatElapsed(elapsed)}
-            </span>
-          )}
-          {meter && <ContextMeter context={meter} />}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 empty:hidden">
           {actions}

@@ -19,7 +19,6 @@ function Demo() {
           compacting: false,
         }}
       />
-      <span className="font-mono">2m 15s</span>
     </div>
   );
 }
@@ -29,7 +28,7 @@ export const entry: ChangelogNote = {
   sequence: 10,
   icon: ChartPieIcon,
   title: "Track an agent’s context usage",
-  summary: "A ring beside the timer shows how much of the active agent’s context budget is in use.",
+  summary: "A ring in the chat box shows how much of the active agent’s context budget is in use.",
   points: [
     "Hover or tap the ring to see the token count and how much room is left.",
     "When the agent summarizes earlier work to make room, the ring spins and the task explains the pause.",

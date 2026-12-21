@@ -19,7 +19,7 @@ export function ContextMeter({ context }: { context: AgentContext }) {
         <button
           type="button"
           aria-label={`${label}, ${percent}% used, ${usage}`}
-          className="inline-grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="inline-grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           onClick={(event) => {
             // Touch has no hover, and Radix normally dismisses on click.
             event.preventDefault();

@@ -22,12 +22,10 @@ import {
   type AgentContext,
   type EventDto,
   type MessageTurn,
-  type TaskDto,
 } from "@af/core/api-contract";
 
 import { taskTarget } from "./format";
 import { SETUP_STEPS } from "./steps";
-import { isActive } from "./task-list";
 
 type Payload = Record<string, unknown>;
 
@@ -178,100 +176,14 @@ function changeCounts(p: Payload): ChangeCounts {
   };
 }
 
-type Stage = "setup" | "implement" | "review" | "publish";
-export interface StageTiming {
-  stage: Stage;
-  durations: Partial<Record<Stage, number>>;
-}
-
-function stageForStep(step: string): Stage | undefined {
-  if (SETUP_STEPS.has(step)) return "setup";
-  if (step === "verify") return "implement";
-  if (step === "implement" || step === "review" || step === "publish") return step;
-  return undefined;
-}
-
-/** Time the latest run, including queue time. Add repeated passes and pause at questions. */
-export function stageTiming(
-  task: Pick<TaskDto, "createdAt" | "startedAt" | "finishedAt" | "updatedAt" | "status" | "phase">,
-  events: readonly EventDto[],
-  now: number,
-): StageTiming {
-  let durations: StageTiming["durations"] = {};
-  let stage: Stage = "setup";
-  let claimed = false;
-  let since = Date.parse(task.createdAt);
-  let clock: "running" | "paused" | "finished" = "running";
-  const add = (at: number) => {
-    if (clock === "running") {
-      durations[stage] = (durations[stage] ?? 0) + Math.max(0, at - since);
-    }
-    since = Math.max(since, at);
-  };
-
-  for (const { type, payload, createdAt } of events) {
-    if (type === "task.log" || type === "agent.tool" || type === "agent.message") continue;
-    const at = Date.parse(createdAt);
-    if (!Number.isFinite(at)) continue;
-    if (type === "task.status" && payload["status"] === "queued") {
-      // Reopening a stopped task keeps its original startedAt in the database.
-      if (clock === "finished") durations = {};
-      else add(at);
-      since = at;
-      clock = "running";
-      stage = "setup";
-      claimed = false;
-    } else if (type === "input.answered") {
-      since = at;
-      clock = "running";
-      stage = "setup";
-      claimed = false;
-    } else if (type === "input.requested") {
-      add(at);
-      clock = "paused";
-    } else if (type === "task.completed" || type === "task.cancelled" || type === "task.failed") {
-      add(at);
-      clock = "finished";
-    } else if (type === "step.started") {
-      const step = str(payload, "step", "name") ?? "";
-      const next = stageForStep(step);
-      if (next) {
-        add(at);
-        stage = next;
-        claimed = step !== "container";
-      }
-    } else if (type === "task.status" && payload["status"] === "running") {
-      claimed = true;
-    }
-  }
-
-  // Older histories can lack the initial claim or the final event.
-  if (
-    !claimed &&
-    task.startedAt &&
-    Date.parse(task.startedAt) >= since &&
-    task.status !== "queued"
-  ) {
-    add(Date.parse(task.startedAt));
-    stage = task.phase === "resolve" || task.phase === "done" ? "setup" : task.phase;
-  }
-  add(
-    task.finishedAt
-      ? Date.parse(task.finishedAt)
-      : !isActive(task) || task.status === "awaiting_input"
-        ? Date.parse(task.updatedAt)
-        : now,
-  );
-  return { stage, durations };
-}
-
 // ---------------------------------------------------------------------------
 // Activity: the live summary in each active task row
 // ---------------------------------------------------------------------------
 
 export interface Activity {
   queuedMessages: ({ seq: number; text: string } & Pick<MessageTurn, "model" | "effort">)[];
-  context?: AgentContext;
+  /** The last usage an agent reported. It outlives the run, so an idle chat still shows it. */
+  context?: AgentContext | undefined;
   /** The step in progress, as the pipeline names it: container, resolve, workspace, setup, implement, verify, review, publish. */
   step: string | undefined;
   stepStartedAt: string | undefined;
@@ -308,6 +220,10 @@ export function emptyActivity(): Activity {
     lastEventAt: undefined,
   };
 }
+
+/** Usage stays known once an agent stops, but nothing is being compacted any more. */
+const atRest = (context: AgentContext | undefined) =>
+  context?.compacting ? { ...context, compacting: false } : context;
 
 /** Returns a new activity; the one passed in is not changed. */
 export function applyEvent(previous: Activity, event: EventDto): Activity {
@@ -363,7 +279,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     }
     case "step.started": {
       const step = str(p, "step", "name") ?? "step";
-      next.context = undefined;
+      next.context = atRest(previous.context);
       next.step = step;
       next.stepStartedAt = event.createdAt;
       next.agent = STEP_AGENT[step];
@@ -408,16 +324,16 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
       next.rounds = [...previous.rounds, reviewRound(p)];
       break;
     case "step.finished":
-      next.context = undefined;
+      next.context = atRest(previous.context);
       break;
     case "task.status":
-      if (p["status"] !== "running") next.context = undefined;
+      if (p["status"] !== "running") next.context = atRest(previous.context);
       break;
     case "task.log": {
       if (p["kind"] === "agent.context") {
         const snapshot = agentContextSchema.safeParse(p);
         if (snapshot.success && snapshot.data.role === next.agent) next.context = snapshot.data;
-      } else if (p["kind"] === "agent.timing") next.context = undefined;
+      } else if (p["kind"] === "agent.timing") next.context = atRest(previous.context);
       else if (p["kind"] === "sandbox.stats") next.sandbox = sandboxStats(p) ?? previous.sandbox;
       else if (p["kind"] === "changes") next.changes = changeCounts(p);
       break;
@@ -428,7 +344,7 @@ export function applyEvent(previous: Activity, event: EventDto): Activity {
     case "task.cancelled":
       if (event.type === "task.cancelled") next.queuedMessages = [];
       // Nobody is working any more.
-      next.context = undefined;
+      next.context = atRest(previous.context);
       next.step = undefined;
       next.agent = undefined;
       next.tool = undefined;

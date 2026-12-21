@@ -366,18 +366,9 @@ it("lists launch repositories with the working link first and edits the latest s
     repoSlug: "team/ui",
     repoUrl: "https://example.org/team/ui",
   });
-  renderPage(
-    <TaskSummary
-      task={task}
-      step={undefined}
-      timing={{ stage: "implement", durations: {} }}
-      loading={false}
-      cancelling={false}
-    />,
-    {
-      client: { catalog: async () => catalog, environments: async () => [latest], saveEnvironment },
-    },
-  );
+  renderPage(<TaskSummary task={task} step={undefined} loading={false} cancelling={false} />, {
+    client: { catalog: async () => catalog, environments: async () => [latest], saveEnvironment },
+  });
   await user.click(await button("Chat details"));
   const details = screen.getByRole("dialog", { name: "Chat details" });
   await screen.findByText("team/api");

@@ -11,7 +11,6 @@ function render(overrides: Partial<TaskDto>, loading = false, cancelling = false
     <TaskSummary
       task={task}
       step="implement"
-      timing={{ stage: "implement", durations: { setup: 6000, implement: 16000 } }}
       loading={loading}
       cancelling={cancelling}
       onCancel={vi.fn()}
@@ -38,7 +37,7 @@ it.each(["completed", "failed", "cancelled"] as const)(
   (status) => {
     const html = render({ status });
     // What happened is in the conversation: the header only says how it ended.
-    expect(html).not.toMatch(/Pipeline|Writing the change|22s/);
+    expect(html).not.toMatch(/Pipeline|Writing the change/);
     expect(html).not.toContain("Delete");
     expect(html).not.toContain("Cancel task");
     expect(html).not.toContain("Coding agent");
@@ -102,14 +101,14 @@ it("says nothing in the bar about a chat that changed nothing", () => {
   ).not.toContain("Patch only");
 });
 
-it("says what a working task is doing and for how long, until it pauses or stops", () => {
+it("says what a working task is doing until it pauses or stops", () => {
   const working = render({});
-  expect(working).toMatch(/<\/h1>.*Writing the change.*22s/);
+  expect(working).toMatch(/<\/h1>.*Writing the change/);
   expect(working).not.toMatch(/Working|data-slot="status-badge"/);
   expect(render({ status: "queued" })).toMatch(/Waiting for a free box/);
-  // A question stops the clock: the question itself says what it waits for.
+  // The question itself says what it waits for.
   const waiting = render({ status: "awaiting_input" });
-  expect(waiting).not.toMatch(/Writing the change|22s/);
+  expect(waiting).not.toMatch(/Writing the change/);
   const stopping = render({}, false, true);
   expect(stopping).toContain("Cancelling…");
   expect(stopping).not.toMatch(/Cancel task|Working|Writing the change/);
@@ -117,8 +116,8 @@ it("says what a working task is doing and for how long, until it pauses or stops
 
 it("waits for history before saying what a task is doing on reload", () => {
   const loading = render({}, true);
-  expect(loading).not.toMatch(/Writing the change|22s/);
-  expect(render({})).toContain("22s");
+  expect(loading).not.toMatch(/Writing the change/);
+  expect(render({})).toContain("Writing the change");
 });
 
 it("starts the chat header with the title and omits the repository", () => {
@@ -147,10 +146,9 @@ it("lists a chat's repository and requester in its details, but not its model", 
   expect(facts({ mine: false, requester: undefined })).toMatch(/Asked by.*someone else/);
 });
 
-it("keeps chat status labels out of the toolbar while showing elapsed time", () => {
+it("keeps chat status labels out of the toolbar", () => {
   const working = render({ workflow: "conversation" });
   expect(working).not.toContain("Answering");
-  expect(working).toContain("22s");
   expect(render({ workflow: "conversation", status: "queued" })).not.toContain("Waiting to answer");
   const done = render({ workflow: "conversation", status: "completed" });
   expect(done).not.toContain("Private chat");
@@ -173,7 +171,6 @@ it("shows the page's own actions in the bar, and says when work is being stopped
     <TaskSummary
       task={task}
       step={undefined}
-      timing={{ stage: "publish", durations: {} }}
       loading={false}
       cancelling={false}
       actions={<button type="button">Changes</button>}

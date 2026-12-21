@@ -81,6 +81,7 @@ import {
   type QueueEntry,
 } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
+import { ContextMeter } from "@/components/context-meter";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ComposerAction, ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
@@ -93,7 +94,7 @@ import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
-import { buildTimeline, stageTiming } from "@/lib/activity";
+import { buildTimeline } from "@/lib/activity";
 import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import { markSeenInFront } from "@/lib/seen-results";
@@ -564,7 +565,6 @@ function TaskDetail({ id }: { id: string }) {
   const published = changes.data?.draft?.published;
   const reviewUrl =
     reviewsAvailable && published?.base.provider === "gitlab" && published.link?.url;
-  const timing = stageTiming(data, feed.events, now);
   const { mine } = data;
   const canReply = mine && !data.historyOnly;
   const files = {
@@ -787,7 +787,6 @@ function TaskDetail({ id }: { id: string }) {
         task={data}
         step={step}
         context={feed.activity.context}
-        timing={timing}
         items={items}
         loading={feed.loading}
         error={feed.error}
@@ -1173,6 +1172,7 @@ function TaskDetail({ id }: { id: string }) {
                 }}
                 footer={
                   <>
+                    {feed.activity.context && <ContextMeter context={feed.activity.context} />}
                     {chat?.models && selection && (
                       <ModelPicker
                         control={picker.control}

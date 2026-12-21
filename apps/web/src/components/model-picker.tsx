@@ -15,8 +15,9 @@ import {
   type TaskModels,
 } from "@/lib/models";
 
+// The chat box is already muted in dark themes, so hover tints it with the text colour instead.
 const trigger =
-  "h-7 min-w-0 max-w-full shrink gap-1 border-transparent bg-transparent px-1.5 text-xs font-normal text-muted-foreground hover:text-foreground";
+  "ml-1 h-8 min-w-0 max-w-full shrink gap-1 border-transparent bg-transparent px-2 text-xs font-normal text-muted-foreground hover:bg-foreground/10 hover:text-foreground aria-expanded:bg-foreground/10 dark:bg-transparent dark:hover:bg-foreground/10 dark:aria-expanded:bg-foreground/10";
 
 export function useModelCommand() {
   const [open, onOpenChange] = useState(false);
@@ -94,7 +95,7 @@ export function ModelPicker({
         onValueChange={(model) => onChange({ ...value, model, pinned: true })}
         disabled={disabled}
       >
-        <SelectTrigger size="sm" aria-label={label} title={value.model} className={trigger}>
+        <SelectTrigger aria-label={label} title={value.model} className={trigger}>
           <span className="truncate">{name(value.model)}</span>
         </SelectTrigger>
         <SelectContent position="popper" align="end" collisionPadding={10}>
@@ -167,7 +168,6 @@ function ModelSlider({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           aria-label={label}
           aria-description={`${name(value.model)}, ${effort} thinking`}
           title={value.model}

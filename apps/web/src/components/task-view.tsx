@@ -18,7 +18,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-changes";
 import { useListedTask } from "@/hooks/use-tasks";
-import type { StageTiming, TimelineItem } from "@/lib/activity";
+import type { TimelineItem } from "@/lib/activity";
 import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
@@ -226,7 +226,6 @@ export function TaskView({
   task,
   step,
   context,
-  timing,
   items,
   loading,
   error,
@@ -252,7 +251,6 @@ export function TaskView({
   task: TaskDto & { setupEnvironment?: boolean; historyOnly?: boolean };
   step: string | undefined;
   context?: AgentContext;
-  timing: StageTiming;
   items: TimelineItem[];
   loading: boolean;
   error: string | null;
@@ -303,7 +301,6 @@ export function TaskView({
         task={task}
         step={step}
         context={live ? context : undefined}
-        timing={timing}
         loading={loading}
         cancelling={cancelling}
         onCancel={onCancel}

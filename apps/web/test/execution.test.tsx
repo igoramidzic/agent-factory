@@ -118,7 +118,6 @@ it.each(["queued", "running"] as const)("shows Thinking before the first %s even
       task={taskDetail({ workflow: "conversation", status, finishedAt: null })}
       items={[]}
       step={undefined}
-      timing={{ stage: "implement", durations: {} }}
       loading={false}
       cancelling={false}
       error={null}
@@ -137,7 +136,6 @@ it("keeps command progress in the conversation and out of the title bar", () => 
       task={taskDetail({ workflow: "conversation", status: "running", finishedAt: null })}
       items={buildTimeline(log)}
       step={summarize(log).step}
-      timing={{ stage: "implement", durations: { implement: 12000 } }}
       loading={false}
       cancelling={false}
       error={null}
@@ -148,7 +146,6 @@ it("keeps command progress in the conversation and out of the title bar", () => 
   screen.getByRole("button", { name: "Checking out the repository" });
   const header = screen.getByRole("banner");
   expect(header.textContent).not.toContain("Checking out the repository");
-  expect(header.textContent).toContain("12s");
 });
 
 it("replays the active step and changes the clock and limit only at launch", async () => {

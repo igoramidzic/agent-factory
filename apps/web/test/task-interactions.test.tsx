@@ -678,6 +678,10 @@ it("replays compaction and updates the open context meter when the agent resumes
   await screen.findByText("Automatically compacting.");
   expect(screen.queryByText("Thinking")).toBeNull();
   const meter = screen.getByRole("button", { name: /Author context window, 90% used/ });
+  expect(meter.closest("form")).toBe(
+    screen.getByRole("textbox", { name: "Message the agents" }).closest("form"),
+  );
+  expect(within(screen.getByRole("banner")).queryByText(/^\d+(s|m)/)).toBeNull();
   meter.focus();
   expect((await screen.findByRole("tooltip")).textContent).toContain("≈ 180,000 / 200,000 tokens");
   resume();
@@ -692,6 +696,38 @@ it("replays compaction and updates the open context meter when the agent resumes
   await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   await user.click(meter);
   expect(await screen.findByRole("tooltip")).toBeDefined();
+});
+
+it("keeps showing the last context usage after the agent finishes", async () => {
+  const base = { taskId: answered.id, createdAt: answered.createdAt };
+  openTask(answered, {
+    listEvents: async () => ({
+      events: [
+        { ...base, type: "step.started", seq: 1, payload: { step: "implement" } },
+        {
+          ...base,
+          type: "task.log",
+          seq: 2,
+          payload: {
+            kind: "agent.context",
+            role: "author",
+            used: 24000,
+            limit: 200000,
+            instructions: 2000,
+            messages: 4000,
+            agent: 8000,
+            tools: 10000,
+            estimated: false,
+            compacting: false,
+          },
+        },
+        { ...base, type: "task.completed", seq: 3, payload: { turn: 1, summary: "Done." } },
+      ],
+    }),
+  });
+  expect(
+    await screen.findByRole("button", { name: /Author context window, 12% used/ }),
+  ).toBeDefined();
 });
 
 it("replays and streams one private reply and accepts a follow-up without querying boxes", async () => {
