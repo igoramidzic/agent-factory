@@ -43,6 +43,8 @@ The [v1 implementation plan](docs/workspace-v1.md) covers persistent chat, Agent
 
 The same code runs deployed and on one laptop. `AF_PROFILE` picks the set of defaults; every setting can still be set on its own.
 
+For company deployment updates, have Hydrogen follow the [Hydrogen README](docs/hydrogen/README.md) on upstream `main`. It covers the snapshot import, deployment settings and verification.
+
 |                | `AF_PROFILE=cloud` (the default, and what is deployed)               | `AF_PROFILE=local`                             |
 | -------------- | -------------------------------------------------------------------- | ---------------------------------------------- |
 | The agent      | [Embedded Pi](docs/pi-sdk.md) in the worker                          | [Embedded Pi](docs/pi-sdk.md) in the worker    |
