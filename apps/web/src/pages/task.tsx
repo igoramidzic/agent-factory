@@ -674,11 +674,7 @@ function TaskDetail({ id }: { id: string }) {
             onChat={(chatId) => panelTabs.pick(tab.id, "side-chat", chatId)}
           />
         ) : tab?.tool === "requests" && requestsProvider ? (
-          <RequestsPanel
-            taskId={id}
-            provider={requestsProvider}
-            current={data.result?.kind === "pull_request" ? data.result.url : undefined}
-          />
+          <RequestsPanel taskId={id} provider={requestsProvider} />
         ) : tab?.tool === "side-chat" ? (
           <SideChat
             key={tab.id}

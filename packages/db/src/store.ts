@@ -1596,6 +1596,11 @@ export class PgStore
     });
   }
 
+  /** The branch a chat last published, or null while its work is still private. */
+  async publishedBranch(taskId: string): Promise<string | null> {
+    return (await latest(this.pool, taskId, true))?.receipt.branch ?? null;
+  }
+
   async taskDraft(taskId: string, user: string, headSha: string | null, action?: DraftAction) {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);

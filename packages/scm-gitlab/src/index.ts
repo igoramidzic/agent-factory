@@ -25,4 +25,4 @@ export {
 export type { CurrentGitLabTokenOptions, GitLabCredentials, GitLabOAuthClient } from "./oauth";
 export { openGitLabRepository } from "./repository";
 export { personalReviews } from "./reviews";
-export { listGitLabRequests } from "./requests";
+export { listGitLabRequests, readGitLabRequest } from "./requests";

@@ -718,7 +718,11 @@ Retry the same selection, pin and request ID on a lost acknowledgement. The [ser
 
 `GET /tasks/:id/requests` lists the pull requests (GitHub) or merge requests (GitLab) of the task's repository for the task's requester, most recently updated first. `state` is `open` (default), `merged`, `closed` or `all`. Each page holds up to 20 rows, the count behind every state and `next`, the host's cursor for the following page. Pass it back as `cursor`. The task detail names the host in `requestsProvider` when the list is available. The web panel uses it to offer a **Pull requests** or **Merge requests** tab beside the chat.
 
-Reads follow the rules of [repository reads](pi-sdk.md#repository-reads): GitHub through the local machine's CLI session, GitLab with the caller's own token wherever people sign in with GitLab and the configured token otherwise. Repository access is checked on every page. Links outside the configured host are dropped. The route answers 404 for plain git and disabled hosts, 409 `gitlab_disconnected` without a personal token and 502 `requests_unavailable` when the host does not answer. It changes nothing on the host.
+`scope` is `repository` (default) or `chat`. A chat's list holds only the requests opened from the branch the task published, and is empty without asking the host until there is one. Every answer names that branch in `chatBranch`, or `null`, so the repository's list can mark the chat's own rows. The web panel opens on the chat's list and keeps the repository's one click away.
+
+`GET /tasks/:id/requests/:number` returns one request for reading in the panel: the row's fields plus its description, line and file counts, who approved it, the check runs or pipeline jobs of its latest commit, and up to 20 of its latest commits and comments. Descriptions and comments are cut at 20,000 characters. A GitLab instance that does not know the commit or job fields is asked again without them.
+
+Reads follow the rules of [repository reads](pi-sdk.md#repository-reads): GitHub through the local machine's CLI session, GitLab with the caller's own token wherever people sign in with GitLab and the configured token otherwise. Repository access is checked on every page. Links outside the configured host are dropped. Both routes answer 404 for plain git and disabled hosts, 409 `gitlab_disconnected` without a personal token and 502 `requests_unavailable` when the host does not answer or does not have the request. They change nothing on the host.
 
 ## Example replay
 

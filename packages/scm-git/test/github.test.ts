@@ -298,7 +298,7 @@ it("lists pull requests with a count per state in one read-only query", async ()
   expect(binary).toBe("gh");
   expect(args).toEqual(expect.arrayContaining(["graphql", "--input", "-"]));
   expect(body).toMatchObject({
-    variables: { owner: "me", name: "demo", states: ["OPEN"], after: "page" },
+    variables: { owner: "me", name: "demo", states: ["OPEN"], after: "page", branch: null },
   });
   expect((body as { query: string }).query).toMatch(/^query\(/);
   expect((body as { query: string }).query).not.toMatch(/mutation/);
@@ -306,8 +306,13 @@ it("lists pull requests with a count per state in one read-only query", async ()
   run.mockReturnValueOnce({
     data: { repository: { ...repository, pullRequests: { pageInfo: {}, nodes: [] } } },
   });
-  expect(await listGitHubRequests(slug, { state: "all" }, signal)).toMatchObject({ next: null });
-  expect(run.mock.calls[1]![2]).toMatchObject({ variables: { states: null, after: null } });
+  expect(await listGitHubRequests(slug, { state: "all", branch: "work/a" }, signal)).toMatchObject({
+    next: null,
+  });
+  expect(run.mock.calls[1]![2]).toMatchObject({
+    variables: { states: null, after: null, branch: "work/a" },
+  });
+  expect((body as { query: string }).query.match(/headRefName: \$branch/g)).toHaveLength(5);
   run.mockReturnValueOnce({ data: { repository: null } }).mockReturnValueOnce(403);
   await expect(listGitHubRequests(slug, { state: "open" }, signal)).rejects.toThrow(/did not list/);
   await expect(listGitHubRequests(slug, { state: "open" }, signal)).rejects.toThrow(/403/);
@@ -315,4 +320,120 @@ it("lists pull requests with a count per state in one read-only query", async ()
     listGitHubRequests("https://example.org/x/y", { state: "open" }, signal),
   ).rejects.toThrow(/GitHub/);
   expect(run).toHaveBeenCalledTimes(4);
+});
+
+it("reads one pull request with its checks, commits and comments", async () => {
+  const { readGitHubRequest } = await import("../src");
+  const commit = (oid: string, extra = {}) => ({
+    commit: {
+      oid,
+      messageHeadline: "Round " + oid,
+      committedDate: "2026-12-02T00:00:00Z",
+      author: { name: "Ada L", user: { login: "ada" } },
+      statusCheckRollup: null,
+      ...extra,
+    },
+  });
+  const pullRequest = {
+    number: 7,
+    title: "Round totals",
+    url: "https://github.com/me/demo/pull/7",
+    isDraft: false,
+    state: "OPEN",
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-02T00:00:00Z",
+    headRefName: "work/round",
+    baseRefName: "main",
+    author: { login: "ada" },
+    labels: null,
+    totalCommentsCount: 1,
+    reviewDecision: null,
+    body: "x".repeat(20_001),
+    additions: 3,
+    deletions: 1,
+    changedFiles: 2,
+    latestReviews: {
+      nodes: [
+        { state: "APPROVED", author: { login: "bo" } },
+        { state: "COMMENTED", author: { login: "cy" } },
+        { state: "APPROVED", author: null },
+      ],
+    },
+    comments: {
+      nodes: [
+        { body: "Looks right", createdAt: "2026-12-02T01:00:00Z", author: { login: "bo" } },
+        { body: "Gone", createdAt: "2026-12-02T02:00:00Z", author: null },
+      ],
+    },
+    commits: {
+      nodes: [
+        commit("a1", { author: { name: "Ada L", user: null } }),
+        commit("b2", {
+          author: null,
+          statusCheckRollup: {
+            state: "FAILURE",
+            contexts: {
+              nodes: [
+                {
+                  __typename: "CheckRun",
+                  name: "verify",
+                  status: "COMPLETED",
+                  conclusion: "SUCCESS",
+                  detailsUrl: "https://github.com/me/demo/runs/1",
+                },
+                { __typename: "CheckRun", name: "odd", status: "COMPLETED", conclusion: "STALE" },
+                { __typename: "CheckRun", name: "build", status: "IN_PROGRESS", conclusion: null },
+                { __typename: "CheckRun", name: "queue", status: "QUEUED", conclusion: null },
+                {
+                  __typename: "StatusContext",
+                  context: "ci/legacy",
+                  state: "FAILURE",
+                  targetUrl: "javascript:alert(1)",
+                },
+                { __typename: "StatusContext", context: "ci/new", state: "UNKNOWN" },
+              ],
+            },
+          },
+        }),
+      ],
+    },
+  };
+  run.mockReturnValueOnce({ data: { repository: { pullRequest } } });
+  const signal = new AbortController().signal;
+  const detail = await readGitHubRequest(slug, 7, signal);
+  expect(detail).toMatchObject({
+    provider: "github",
+    number: 7,
+    state: "open",
+    checks: "failed",
+    additions: 3,
+    deletions: 1,
+    files: 2,
+    approvedBy: ["bo"],
+    runs: [
+      { name: "verify", status: "passed", url: "https://github.com/me/demo/runs/1" },
+      { name: "odd", status: "failed" },
+      { name: "build", status: "running" },
+      { name: "queue", status: "pending" },
+      { name: "ci/legacy", status: "failed" },
+      { name: "ci/new", status: "pending" },
+    ],
+    commits: [
+      { sha: "a1", title: "Round a1", author: "Ada L" },
+      { sha: "b2", author: null },
+    ],
+    notes: [
+      { author: "bo", body: "Looks right", at: "2026-12-02T01:00:00Z" },
+      { author: null, body: "Gone" },
+    ],
+  });
+  expect(detail.description).toHaveLength(20_000);
+  expect(detail.runs[4]).not.toHaveProperty("url");
+  const [, args, body] = run.mock.calls[0]!;
+  expect(args).toEqual(expect.arrayContaining(["graphql", "--input", "-"]));
+  expect(body).toMatchObject({ variables: { owner: "me", name: "demo", number: 7 } });
+  expect((body as { query: string }).query).toMatch(/^query\(/);
+
+  run.mockReturnValueOnce({ data: { repository: { pullRequest: null } } });
+  await expect(readGitHubRequest(slug, 8, signal)).rejects.toThrow(/did not show/);
 });

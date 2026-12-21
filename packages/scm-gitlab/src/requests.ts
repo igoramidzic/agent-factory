@@ -1,20 +1,23 @@
 import {
   gitlabProjectPathSchema,
   REQUEST_PAGE_SIZE,
+  REQUEST_TEXT_LIMIT,
+  type RepositoryRequest,
+  type RepositoryRequestDetail,
   type RepositoryRequests,
-  type RepositoryRequestsQuery,
+  type RequestsFilter,
 } from "@af/core";
 import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
 import { projectPath } from "./gitlab";
 
-const REQUESTS = `query($path: ID!, $state: MergeRequestState, $after: String) {
+const REQUESTS = `query($path: ID!, $state: MergeRequestState, $after: String, $branches: [String!]) {
   project(fullPath: $path) {
     webUrl
-    open: mergeRequests(state: opened) { count }
-    merged: mergeRequests(state: merged) { count }
-    closed: mergeRequests(state: closed) { count }
-    all: mergeRequests { count }
-    mergeRequests(state: $state, first: ${REQUEST_PAGE_SIZE}, after: $after, sort: UPDATED_DESC) {
+    open: mergeRequests(state: opened, sourceBranches: $branches) { count }
+    merged: mergeRequests(state: merged, sourceBranches: $branches) { count }
+    closed: mergeRequests(state: closed, sourceBranches: $branches) { count }
+    all: mergeRequests(sourceBranches: $branches) { count }
+    mergeRequests(state: $state, sourceBranches: $branches, first: ${REQUEST_PAGE_SIZE}, after: $after, sort: UPDATED_DESC) {
       pageInfo { hasNextPage endCursor }
       nodes {
         iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch
@@ -30,6 +33,22 @@ const REQUESTS = `query($path: ID!, $state: MergeRequestState, $after: String) {
 interface Counted {
   count: number;
 }
+interface MergeNode {
+  iid: string;
+  title: string;
+  webUrl: string;
+  draft: boolean;
+  state: string;
+  createdAt: string;
+  updatedAt: string;
+  sourceBranch: string;
+  targetBranch: string;
+  author: { username: string } | null;
+  labels: { nodes: { title: string; color: string }[] } | null;
+  userNotesCount: number | null;
+  approved: boolean | null;
+  headPipeline: { status: string } | null;
+}
 interface Reply {
   data?: {
     project: {
@@ -40,22 +59,7 @@ interface Reply {
       all: Counted;
       mergeRequests: {
         pageInfo: { hasNextPage: boolean; endCursor: string | null };
-        nodes: {
-          iid: string;
-          title: string;
-          webUrl: string;
-          draft: boolean;
-          state: string;
-          createdAt: string;
-          updatedAt: string;
-          sourceBranch: string;
-          targetBranch: string;
-          author: { username: string } | null;
-          labels: { nodes: { title: string; color: string }[] } | null;
-          userNotesCount: number | null;
-          approved: boolean | null;
-          headPipeline: { status: string } | null;
-        }[];
+        nodes: MergeNode[];
       };
     } | null;
   };
@@ -71,18 +75,10 @@ const CHECKS: Record<string, RepositoryRequests["items"][number]["checks"]> = {
   MANUAL: "manual",
 };
 
-/**
- * A project's merge requests with the count behind each state, in one GraphQL query.
- * The token decides what is visible: pass the caller's own where people sign in with GitLab.
- */
-export async function listGitLabRequests(
-  options: GitLabApiOptions,
-  slug: string,
-  { state, cursor }: RepositoryRequestsQuery,
-  signal: AbortSignal,
-): Promise<RepositoryRequests> {
+/** Every call stops with the caller and never follows a redirect with the token. */
+function reader(options: GitLabApiOptions, signal: AbortSignal) {
   const transport = options.fetch ?? fetch;
-  const gitlab = createGitLabApi({
+  return createGitLabApi({
     ...options,
     fetch: (url, init) =>
       transport(url, {
@@ -91,6 +87,41 @@ export async function listGitLabRequests(
         signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
       }),
   });
+}
+
+function row(mr: MergeNode): RepositoryRequest {
+  return {
+    number: Number(mr.iid),
+    title: mr.title,
+    url: mr.webUrl,
+    state: mr.state === "merged" ? "merged" : mr.state === "closed" ? "closed" : "open",
+    draft: mr.draft,
+    author: mr.author?.username ?? null,
+    sourceBranch: mr.sourceBranch,
+    targetBranch: mr.targetBranch,
+    createdAt: mr.createdAt,
+    updatedAt: mr.updatedAt,
+    labels: (mr.labels?.nodes ?? []).map((label) => ({
+      name: label.title,
+      ...(/^#[0-9a-f]{6}$/i.test(label.color) && { color: label.color }),
+    })),
+    comments: mr.userNotesCount ?? 0,
+    approved: mr.approved === true,
+    checks: mr.headPipeline ? (CHECKS[mr.headPipeline.status] ?? "pending") : null,
+  };
+}
+
+/**
+ * A project's merge requests with the count behind each state, in one GraphQL query.
+ * The token decides what is visible: pass the caller's own where people sign in with GitLab.
+ */
+export async function listGitLabRequests(
+  options: GitLabApiOptions,
+  slug: string,
+  { state, cursor, branch }: RequestsFilter,
+  signal: AbortSignal,
+): Promise<RepositoryRequests> {
+  const gitlab = reader(options, signal);
   const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
   const reply = await gitlab.request<Reply>("could not list merge requests", "POST", "/graphql", {
     query: REQUESTS,
@@ -98,6 +129,7 @@ export async function listGitLabRequests(
       path,
       state: state === "all" ? null : state === "open" ? "opened" : state,
       after: cursor ?? null,
+      branches: branch ? [branch] : null,
     },
   });
   const project = reply.data?.project;
@@ -113,25 +145,107 @@ export async function listGitLabRequests(
       closed: project.closed.count,
       all: project.all.count,
     },
-    items: page.nodes.map((mr) => ({
-      number: Number(mr.iid),
-      title: mr.title,
-      url: mr.webUrl,
-      state: mr.state === "merged" ? "merged" : mr.state === "closed" ? "closed" : "open",
-      draft: mr.draft,
-      author: mr.author?.username ?? null,
-      sourceBranch: mr.sourceBranch,
-      targetBranch: mr.targetBranch,
-      createdAt: mr.createdAt,
-      updatedAt: mr.updatedAt,
-      labels: (mr.labels?.nodes ?? []).map((label) => ({
-        name: label.title,
-        ...(/^#[0-9a-f]{6}$/i.test(label.color) && { color: label.color }),
-      })),
-      comments: mr.userNotesCount ?? 0,
-      approved: mr.approved === true,
-      checks: mr.headPipeline ? (CHECKS[mr.headPipeline.status] ?? "pending") : null,
-    })),
+    items: page.nodes.map(row),
     next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
+  };
+}
+
+const ROW = `iid title webUrl draft state createdAt updatedAt sourceBranch targetBranch
+      author { username }
+      labels(first: 8) { nodes { title color } }
+      userNotesCount approved`;
+const detail = (extra: string, pipeline: string) => `query($path: ID!, $iid: String!) {
+  project(fullPath: $path) {
+    mergeRequest(iid: $iid) {
+      ${ROW}
+      headPipeline { status ${pipeline} }
+      description
+      diffStatsSummary { additions deletions fileCount }
+      approvedBy { nodes { username } }
+      notes(last: 40) { nodes { body createdAt system author { username } } }
+      ${extra}
+    }
+  }
+}`;
+const REQUEST = detail(
+  "commits(last: 20) { nodes { sha title authoredDate authorName } }",
+  "jobs(first: 30) { nodes { name status webPath } }",
+);
+/** For an instance too old for the commits or jobs of a merge request. */
+const REQUEST_CORE = detail("", "");
+
+interface MergeDetail extends MergeNode {
+  headPipeline: {
+    status: string;
+    jobs?: { nodes: { name: string | null; status: string | null; webPath: string | null }[] };
+  } | null;
+  description: string | null;
+  diffStatsSummary: { additions: number; deletions: number; fileCount: number } | null;
+  approvedBy: { nodes: { username: string }[] } | null;
+  notes: {
+    nodes: {
+      body: string;
+      createdAt: string;
+      system: boolean;
+      author: { username: string } | null;
+    }[];
+  } | null;
+  commits?: {
+    nodes: { sha: string; title: string | null; authoredDate: string; authorName: string | null }[];
+  } | null;
+}
+
+/** One merge request with its description, pipeline jobs, commits and comments. */
+export async function readGitLabRequest(
+  options: GitLabApiOptions,
+  slug: string,
+  number: number,
+  signal: AbortSignal,
+): Promise<RepositoryRequestDetail> {
+  const gitlab = reader(options, signal);
+  const instance = gitlab.instance;
+  const path = gitlabProjectPathSchema.parse(projectPath(slug, options.url));
+  type Reply = { data?: { project: { mergeRequest: MergeDetail | null } | null } | null };
+  const ask = (query: string) =>
+    gitlab.request<Reply>("could not read the merge request", "POST", "/graphql", {
+      query,
+      variables: { path, iid: String(number) },
+    });
+  let reply = await ask(REQUEST);
+  // A field this instance does not know fails the whole query: ask for less.
+  if (!reply.data) reply = await ask(REQUEST_CORE);
+  const mr = reply.data?.project?.mergeRequest;
+  if (!mr) throw new ScmError("GitLab could not show the merge request.", 404);
+  const origin = new URL(instance).origin;
+  return {
+    ...row(mr),
+    provider: "gitlab",
+    description: (mr.description ?? "").slice(0, REQUEST_TEXT_LIMIT),
+    additions: mr.diffStatsSummary?.additions ?? null,
+    deletions: mr.diffStatsSummary?.deletions ?? null,
+    files: mr.diffStatsSummary?.fileCount ?? null,
+    approvedBy: (mr.approvedBy?.nodes ?? []).map((person) => person.username),
+    runs: (mr.headPipeline?.jobs?.nodes ?? []).map((job) => ({
+      name: job.name ?? "",
+      status: CHECKS[job.status ?? ""] ?? "pending",
+      ...(job.webPath?.startsWith("/") &&
+        !job.webPath.startsWith("//") && { url: origin + job.webPath }),
+    })),
+    commits: (mr.commits?.nodes ?? [])
+      .map((commit) => ({
+        sha: commit.sha,
+        title: commit.title ?? "",
+        author: commit.authorName,
+        at: commit.authoredDate,
+      }))
+      .sort((a, b) => a.at.localeCompare(b.at)),
+    notes: (mr.notes?.nodes ?? [])
+      .filter((note) => !note.system)
+      .slice(-20)
+      .map((note) => ({
+        author: note.author?.username ?? null,
+        body: note.body.slice(0, REQUEST_TEXT_LIMIT),
+        at: note.createdAt,
+      })),
   };
 }

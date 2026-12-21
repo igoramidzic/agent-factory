@@ -1490,8 +1490,11 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    Each SSE message: `id: <seq>`, `event: <type>`, `data: <EventDto JSON>`.
  *                                    A `: ping` comment is sent every 15 s.
  *   POST /tasks/:id/reply         -> TaskDetailDto        body: ReplyRequest
- *   GET  /tasks/:id/requests      -> RepositoryRequests   query: state, cursor. The pull or merge
- *                                    requests of the task's repository, newest update first.
+ *   GET  /tasks/:id/requests      -> RepositoryRequests   query: state, scope, cursor. The pull or
+ *                                    merge requests of the task's repository, newest update first.
+ *                                    scope=chat keeps those of the branch the task published.
+ *   GET  /tasks/:id/requests/:number -> RepositoryRequestDetail  one of them, with its
+ *                                    description, checks, commits and comments.
  *                                    404 where the task has no repository whose host lists them.
  *   GET  /tasks/:id/side-chats    -> SideChatHistory (optional chatId, defaults to most recent)
  *   POST /tasks/:id/side-chats    -> SideTurn            body: SideQuestion
@@ -1571,6 +1574,7 @@ export const ROUTES = {
   source: (id: string) => `/tasks/${encodeURIComponent(id)}/source`,
   changes: (id: string) => `/tasks/${encodeURIComponent(id)}/changes`,
   requests: (id: string) => `/tasks/${encodeURIComponent(id)}/requests`,
+  request: (id: string, number: number) => `/tasks/${encodeURIComponent(id)}/requests/${number}`,
   eventStream: (id: string) => `/tasks/${encodeURIComponent(id)}/events/stream`,
   reply: (id: string) => `/tasks/${encodeURIComponent(id)}/reply`,
   queuedMessage: (id: string) => `/tasks/${encodeURIComponent(id)}/messages/queue`,

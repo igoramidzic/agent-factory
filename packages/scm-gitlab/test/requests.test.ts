@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { listGitLabRequests, ScmError } from "../src";
+import { listGitLabRequests, readGitLabRequest, ScmError } from "../src";
 
 const node = {
   iid: "14",
@@ -101,7 +101,12 @@ it("lists merge requests with a count per state using only the given token", asy
     headers: { Authorization: "Bearer personal" },
   });
   const body = sent(init);
-  expect(body.variables).toEqual({ path: "pay/ledger", state: "opened", after: "page" });
+  expect(body.variables).toEqual({
+    path: "pay/ledger",
+    state: "opened",
+    after: "page",
+    branches: null,
+  });
   expect(body.query).toMatch(/^query\(/);
   expect(body.query).not.toMatch(/mutation/);
 });
@@ -118,9 +123,14 @@ it("asks for every state without a filter and stops with the caller", async () =
   expect(init.signal?.aborted).toBe(false);
   stop.abort();
   expect(init.signal?.aborted).toBe(true);
-  await listGitLabRequests(options, "pay/ledger", { state: "merged" }, stop.signal);
+  await listGitLabRequests(
+    options,
+    "pay/ledger",
+    { state: "merged", branch: "work/round" },
+    stop.signal,
+  );
   expect(sent(send.mock.calls[1]![1])).toMatchObject({
-    variables: { state: "merged" },
+    variables: { state: "merged", branches: ["work/round"] },
   });
 });
 
@@ -138,4 +148,114 @@ it("fails for a project the token cannot see, a refusal and an unsafe path", asy
     listGitLabRequests(refused.options, "pay/../ledger", { state: "open" }, signal),
   ).rejects.toThrow();
   expect(refused.send).toHaveBeenCalledOnce();
+});
+
+const merge = {
+  ...node,
+  description: "y".repeat(20_001),
+  diffStatsSummary: { additions: 3, deletions: 1, fileCount: 2 },
+  approvedBy: { nodes: [{ username: "bo" }] },
+  headPipeline: {
+    status: "FAILED",
+    jobs: {
+      nodes: [
+        { name: "test", status: "FAILED", webPath: "/gitlab/pay/ledger/-/jobs/9" },
+        { name: "lint", status: "SUCCESS", webPath: "//elsewhere.test/x" },
+        { name: null, status: null, webPath: null },
+      ],
+    },
+  },
+  notes: {
+    nodes: [
+      { body: "added 1 commit", createdAt: "2026-12-02T00:30:00Z", system: true, author: null },
+      {
+        body: "Looks right",
+        createdAt: "2026-12-02T01:00:00Z",
+        system: false,
+        author: { username: "bo" },
+      },
+      { body: "Gone", createdAt: "2026-12-02T02:00:00Z", system: false, author: null },
+    ],
+  },
+  commits: {
+    nodes: [
+      { sha: "b2", title: null, authoredDate: "2026-12-02T00:00:00Z", authorName: null },
+      { sha: "a1", title: "Round", authoredDate: "2026-12-01T00:00:00Z", authorName: "Ada L" },
+    ],
+  },
+};
+
+it("reads one merge request with its jobs, commits and people's comments", async () => {
+  const { send, options } = gitlab({ data: { project: { mergeRequest: merge } } });
+  const signal = new AbortController().signal;
+  const detail = await readGitLabRequest(options, "pay/ledger", 14, signal);
+  expect(detail).toMatchObject({
+    provider: "gitlab",
+    number: 14,
+    title: "Draft: Round totals",
+    checks: "failed",
+    additions: 3,
+    deletions: 1,
+    files: 2,
+    approvedBy: ["bo"],
+    runs: [
+      { name: "test", status: "failed", url: "https://code.test/gitlab/pay/ledger/-/jobs/9" },
+      { name: "lint", status: "passed" },
+      { name: "", status: "pending" },
+    ],
+    commits: [
+      { sha: "a1", title: "Round", author: "Ada L" },
+      { sha: "b2", title: "", author: null },
+    ],
+    notes: [
+      { author: "bo", body: "Looks right" },
+      { author: null, body: "Gone" },
+    ],
+  });
+  expect(detail.description).toHaveLength(20_000);
+  expect(detail.runs[1]).not.toHaveProperty("url");
+  const [url, init] = send.mock.calls[0]!;
+  expect(url).toBe("https://code.test/gitlab/api/graphql");
+  expect(init).toMatchObject({ redirect: "error", headers: { Authorization: "Bearer personal" } });
+  expect(sent(init).variables).toEqual({ path: "pay/ledger", iid: "14" });
+  expect(sent(init).query).toMatch(/^query\(/);
+  expect(sent(init).query).not.toMatch(/mutation/);
+});
+
+it("asks an older instance for less and fails for a request it cannot see", async () => {
+  const signal = new AbortController().signal;
+  const bare = {
+    ...node,
+    description: null,
+    diffStatsSummary: null,
+    approvedBy: null,
+    headPipeline: null,
+    notes: null,
+  };
+  const send = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ errors: [{ message: "Field 'commits' doesn't exist" }] }),
+    )
+    .mockResolvedValueOnce(Response.json({ data: { project: { mergeRequest: bare } } }));
+  const options = { url: "https://code.test/gitlab/", token: "personal", fetch: send };
+  expect(await readGitLabRequest(options, "pay/ledger", 14, signal)).toMatchObject({
+    description: "",
+    additions: null,
+    files: null,
+    approvedBy: [],
+    runs: [],
+    commits: [],
+    notes: [],
+    checks: null,
+  });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(sent(send.mock.calls[0]![1]).query).toContain("commits(");
+  expect(sent(send.mock.calls[1]![1]).query).not.toContain("commits(");
+  expect(sent(send.mock.calls[1]![1]).query).not.toContain("jobs(");
+
+  const hidden = gitlab({ data: { project: { mergeRequest: null } } });
+  await expect(readGitLabRequest(hidden.options, "pay/ledger", 15, signal)).rejects.toMatchObject({
+    status: 404,
+  });
 });

@@ -31,7 +31,10 @@ import {
   type SideTurn,
   reviewListSchema,
   repositoryRequestsSchema,
+  repositoryRequestDetailSchema,
+  type RepositoryRequestDetail,
   type RepositoryRequests,
+  type RequestScope,
   type RequestState,
   reviewKeySchema,
   reviewDetailSchema,
@@ -209,7 +212,14 @@ export interface AgentFactoryClient {
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
   /** The pull or merge requests of the task's repository, most recently updated first. */
-  taskRequests(id: string, state?: RequestState, cursor?: string): Promise<RepositoryRequests>;
+  taskRequests(
+    id: string,
+    state?: RequestState,
+    cursor?: string,
+    scope?: RequestScope,
+  ): Promise<RepositoryRequests>;
+  /** One pull or merge request of the task's repository. */
+  taskRequest(id: string, number: number): Promise<RepositoryRequestDetail>;
   sideChats(id: string, chatId?: string): Promise<SideChatHistory>;
   askSideChat(id: string, question: SideQuestion): Promise<SideTurn>;
   publication(id: string, body: PublicationAction): Promise<TaskChanges>;
@@ -479,10 +489,12 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     taskSource: (id, seq, index) =>
       request("GET", ROUTES.source(id), citedFileSchema, { query: { seq, index } }),
     taskChanges: (taskId) => request("GET", ROUTES.changes(taskId), taskChangesSchema),
-    taskRequests: (taskId, state, cursor) =>
+    taskRequests: (taskId, state, cursor, scope) =>
       request("GET", ROUTES.requests(taskId), repositoryRequestsSchema, {
-        query: { state, cursor },
+        query: { state, cursor, scope },
       }),
+    taskRequest: (taskId, number) =>
+      request("GET", ROUTES.request(taskId, number), repositoryRequestDetailSchema),
     reply: (taskId, body) => request("POST", ROUTES.reply(taskId), taskDetailSchema, { body }),
     sideChats: (id, chatId) =>
       request("GET", ROUTES.sideChats(id), sideChatHistorySchema, { query: { chatId } }),

@@ -6,6 +6,8 @@
 import {
   reviewListQuery,
   repositoryRequestsQuery,
+  requestNumberSchema,
+  type RepositoryRequestDetail,
   type RepositoryRequests,
   reviewLinkSchema,
   reviewDetailQuery,
@@ -1425,6 +1427,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           AbortSignal.timeout(15000),
         );
       });
+
+      api.get(
+        "/tasks/:id/requests/:number",
+        async (request, reply): Promise<RepositoryRequestDetail> => {
+          const task = await ownTask(request);
+          const repo = task.repoId ? await store.getRepo(task.repoId) : null;
+          if (!requestsProvider(task, task.requesterId, repo))
+            throw new HttpError(404, "not_found", "This repository lists no requests here.");
+          const { number } = parse(
+            z.object({ number: requestNumberSchema }),
+            request.params as Record<string, unknown>,
+          );
+          reply.header("Cache-Control", "private, no-store");
+          return options.requests!.read(task, number, AbortSignal.timeout(15000));
+        },
+      );
 
       api.get("/tasks/:id/changes", async (request): Promise<TaskChanges> => {
         const task = await ownTask(request);

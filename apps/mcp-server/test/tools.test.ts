@@ -43,6 +43,7 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     listEvents: vi.fn(() => Promise.resolve({ events: [] as EventDto[] })),
     taskChanges: vi.fn(),
     taskRequests: vi.fn(),
+    taskRequest: vi.fn(),
     taskSource: vi.fn(),
     draftAction: vi.fn(),
     publication: vi.fn(),

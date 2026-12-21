@@ -5,8 +5,20 @@ export const REQUEST_STATES = ["open", "merged", "closed", "all"] as const;
 export type RequestState = (typeof REQUEST_STATES)[number];
 export const REQUEST_PAGE_SIZE = 20;
 
+/** `chat`: only the requests of the branch the task published. */
+export const REQUEST_SCOPES = ["chat", "repository"] as const;
+export type RequestScope = (typeof REQUEST_SCOPES)[number];
+
+/** What a host is asked for. `branch` keeps the requests of one source branch. */
+export interface RequestsFilter {
+  state: RequestState;
+  cursor?: string | undefined;
+  branch?: string | undefined;
+}
+
 export const repositoryRequestsQuery = z.strictObject({
   state: z.enum(REQUEST_STATES).default("open"),
+  scope: z.enum(REQUEST_SCOPES).default("repository"),
   /** `next` of the page before. Opaque: it is the host's own cursor. */
   cursor: z
     .string()
@@ -64,5 +76,34 @@ export const repositoryRequestsSchema = z.object({
   counts: z.object({ open: count, merged: count, closed: count, all: count }),
   items: z.array(repositoryRequestSchema),
   next: z.string().nullable(),
+  /** The branch the task published, when it has one. Its requests are the chat's own. */
+  chatBranch: z.string().nullable().optional(),
 });
 export type RepositoryRequests = z.infer<typeof repositoryRequestsSchema>;
+
+export const requestNumberSchema = z.coerce.number().int().positive().max(2_147_483_647);
+/** Long texts are cut here. The host has the rest. */
+export const REQUEST_TEXT_LIMIT = 20_000;
+const person = z.string().nullable();
+
+/** One request, with what its page on the host opens on. */
+export const repositoryRequestDetailSchema = repositoryRequestSchema.extend({
+  provider: z.enum(["github", "gitlab"]),
+  /** Markdown, as its author wrote it. */
+  description: z.string(),
+  additions: count.nullable(),
+  deletions: count.nullable(),
+  files: count.nullable(),
+  approvedBy: z.array(z.string()),
+  /** The jobs or check runs behind `checks`. */
+  runs: z.array(
+    z.object({ name: z.string(), status: z.enum(REQUEST_CHECKS), url: link.optional() }),
+  ),
+  /** Newest last. */
+  commits: z.array(
+    z.object({ sha: z.string(), title: z.string(), author: person, at: z.string() }),
+  ),
+  /** What people wrote, newest last. The host's own notes are left out. */
+  notes: z.array(z.object({ author: person, body: z.string(), at: z.string() })),
+});
+export type RepositoryRequestDetail = z.infer<typeof repositoryRequestDetailSchema>;

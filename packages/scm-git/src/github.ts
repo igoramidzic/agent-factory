@@ -2,8 +2,11 @@ import { execFile } from "node:child_process";
 import {
   REQUEST_PAGE_SIZE,
   type PullRequestInfo,
+  REQUEST_TEXT_LIMIT,
+  type RepositoryRequest,
+  type RepositoryRequestDetail,
   type RepositoryRequests,
-  type RepositoryRequestsQuery,
+  type RequestsFilter,
   type ScmProvider,
 } from "@af/core";
 import { createGitScm, type GitScmOptions } from "./git";
@@ -87,14 +90,14 @@ function request(
 export const githubRead = (path: string, signal: AbortSignal) =>
   request(path, "GET", undefined, false, signal);
 
-const REQUESTS = `query($owner: String!, $name: String!, $states: [PullRequestState!], $after: String) {
+const REQUESTS = `query($owner: String!, $name: String!, $states: [PullRequestState!], $after: String, $branch: String) {
   repository(owner: $owner, name: $name) {
     url
-    open: pullRequests(states: OPEN) { totalCount }
-    merged: pullRequests(states: MERGED) { totalCount }
-    closed: pullRequests(states: CLOSED) { totalCount }
-    all: pullRequests { totalCount }
-    pullRequests(states: $states, first: ${REQUEST_PAGE_SIZE}, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    open: pullRequests(states: OPEN, headRefName: $branch) { totalCount }
+    merged: pullRequests(states: MERGED, headRefName: $branch) { totalCount }
+    closed: pullRequests(states: CLOSED, headRefName: $branch) { totalCount }
+    all: pullRequests(headRefName: $branch) { totalCount }
+    pullRequests(states: $states, headRefName: $branch, first: ${REQUEST_PAGE_SIZE}, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title url isDraft state createdAt updatedAt headRefName baseRefName
@@ -110,6 +113,22 @@ const REQUESTS = `query($owner: String!, $name: String!, $states: [PullRequestSt
 interface Counted {
   totalCount: number;
 }
+interface PullNode {
+  number: number;
+  title: string;
+  url: string;
+  isDraft: boolean;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  createdAt: string;
+  updatedAt: string;
+  headRefName: string;
+  baseRefName: string;
+  author: { login: string } | null;
+  labels: { nodes: { name: string; color: string }[] } | null;
+  totalCommentsCount: number | null;
+  reviewDecision: string | null;
+  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
+}
 interface RequestsReply {
   data?: {
     repository: {
@@ -120,22 +139,7 @@ interface RequestsReply {
       all: Counted;
       pullRequests: {
         pageInfo: { hasNextPage: boolean; endCursor: string | null };
-        nodes: {
-          number: number;
-          title: string;
-          url: string;
-          isDraft: boolean;
-          state: "OPEN" | "CLOSED" | "MERGED";
-          createdAt: string;
-          updatedAt: string;
-          headRefName: string;
-          baseRefName: string;
-          author: { login: string } | null;
-          labels: { nodes: { name: string; color: string }[] } | null;
-          totalCommentsCount: number | null;
-          reviewDecision: string | null;
-          commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
-        }[];
+        nodes: PullNode[];
       };
     } | null;
   };
@@ -155,7 +159,7 @@ const CHECKS = {
  */
 export async function listGitHubRequests(
   slug: string,
-  { state, cursor }: RepositoryRequestsQuery,
+  { state, cursor, branch }: RequestsFilter,
   signal: AbortSignal,
 ): Promise<RepositoryRequests> {
   const [owner, name] = githubProject(slug).split("/");
@@ -169,6 +173,7 @@ export async function listGitHubRequests(
         name,
         states: state === "all" ? null : [state.toUpperCase()],
         after: cursor ?? null,
+        branch: branch ?? null,
       },
     },
     false,
@@ -186,27 +191,167 @@ export async function listGitHubRequests(
       closed: repo.closed.totalCount,
       all: repo.all.totalCount,
     },
-    items: page.nodes.map((pr) => ({
-      number: pr.number,
-      title: pr.title,
-      url: pr.url,
-      state: pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed",
-      draft: pr.isDraft,
-      author: pr.author?.login ?? null,
-      sourceBranch: pr.headRefName,
-      targetBranch: pr.baseRefName,
-      createdAt: pr.createdAt,
-      updatedAt: pr.updatedAt,
-      labels: (pr.labels?.nodes ?? []).map((label) => ({
-        name: label.name,
-        ...(/^[0-9a-f]{6}$/i.test(label.color) && { color: "#" + label.color }),
-      })),
-      comments: pr.totalCommentsCount ?? 0,
-      approved: pr.reviewDecision === "APPROVED",
-      checks:
-        CHECKS[pr.commits.nodes[0]?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ?? null,
-    })),
+    items: page.nodes.map(row),
     next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null,
+  };
+}
+
+function row(pr: PullNode): RepositoryRequest {
+  return {
+    number: pr.number,
+    title: pr.title,
+    url: pr.url,
+    state: pr.state === "MERGED" ? "merged" : pr.state === "OPEN" ? "open" : "closed",
+    draft: pr.isDraft,
+    author: pr.author?.login ?? null,
+    sourceBranch: pr.headRefName,
+    targetBranch: pr.baseRefName,
+    createdAt: pr.createdAt,
+    updatedAt: pr.updatedAt,
+    labels: (pr.labels?.nodes ?? []).map((label) => ({
+      name: label.name,
+      ...(/^[0-9a-f]{6}$/i.test(label.color) && { color: "#" + label.color }),
+    })),
+    comments: pr.totalCommentsCount ?? 0,
+    approved: pr.reviewDecision === "APPROVED",
+    checks:
+      CHECKS[pr.commits.nodes.at(-1)?.commit.statusCheckRollup?.state as keyof typeof CHECKS] ??
+      null,
+  };
+}
+
+const REQUEST = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title url isDraft state createdAt updatedAt headRefName baseRefName
+      author { login }
+      labels(first: 8) { nodes { name color } }
+      totalCommentsCount reviewDecision
+      body additions deletions changedFiles
+      latestReviews(first: 20) { nodes { state author { login } } }
+      comments(last: 20) { nodes { body createdAt author { login } } }
+      commits(last: 20) {
+        nodes {
+          commit {
+            oid messageHeadline committedDate
+            author { name user { login } }
+            statusCheckRollup {
+              state
+              contexts(first: 30) {
+                nodes {
+                  __typename
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state targetUrl }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+interface Context {
+  __typename: string;
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  detailsUrl?: string | null;
+  context?: string;
+  state?: string;
+  targetUrl?: string | null;
+}
+interface PullDetail extends PullNode {
+  body: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  latestReviews: { nodes: { state: string; author: { login: string } | null }[] } | null;
+  comments: { nodes: { body: string; createdAt: string; author: { login: string } | null }[] };
+  commits: {
+    nodes: {
+      commit: {
+        oid: string;
+        messageHeadline: string;
+        committedDate: string;
+        author: { name: string | null; user: { login: string } | null } | null;
+        statusCheckRollup: { state: string; contexts: { nodes: Context[] } } | null;
+      };
+    }[];
+  };
+}
+
+const CONCLUSIONS: Record<string, RepositoryRequestDetail["runs"][number]["status"]> = {
+  SUCCESS: "passed",
+  NEUTRAL: "passed",
+  FAILURE: "failed",
+  ERROR: "failed",
+  TIMED_OUT: "failed",
+  STARTUP_FAILURE: "failed",
+  CANCELLED: "canceled",
+  SKIPPED: "skipped",
+  ACTION_REQUIRED: "manual",
+  PENDING: "running",
+  EXPECTED: "pending",
+};
+const web = (url?: string | null) => (url && /^https?:\/\//.test(url) ? { url } : {});
+
+/** One pull request with its description, check runs, commits and comments. */
+export async function readGitHubRequest(
+  slug: string,
+  number: number,
+  signal: AbortSignal,
+): Promise<RepositoryRequestDetail> {
+  const [owner, name] = githubProject(slug).split("/");
+  const reply = (await request(
+    "graphql",
+    "POST",
+    { query: REQUEST, variables: { owner, name, number } },
+    false,
+    signal,
+  )) as { data?: { repository: { pullRequest: PullDetail | null } | null } };
+  const pr = reply.data?.repository?.pullRequest;
+  if (!pr) throw new Error("GitHub did not show the pull request.");
+  const head = pr.commits.nodes.at(-1)?.commit;
+  return {
+    ...row(pr),
+    provider: "github",
+    description: pr.body.slice(0, REQUEST_TEXT_LIMIT),
+    additions: pr.additions,
+    deletions: pr.deletions,
+    files: pr.changedFiles,
+    approvedBy: (pr.latestReviews?.nodes ?? []).flatMap((review) =>
+      review.state === "APPROVED" && review.author ? [review.author.login] : [],
+    ),
+    runs: (head?.statusCheckRollup?.contexts.nodes ?? []).map((run) =>
+      run.__typename === "CheckRun"
+        ? {
+            name: run.name ?? "",
+            status: run.conclusion
+              ? (CONCLUSIONS[run.conclusion] ?? "failed")
+              : run.status === "IN_PROGRESS"
+                ? "running"
+                : "pending",
+            ...web(run.detailsUrl),
+          }
+        : {
+            name: run.context ?? "",
+            status: CONCLUSIONS[run.state ?? ""] ?? "pending",
+            ...web(run.targetUrl),
+          },
+    ),
+    commits: pr.commits.nodes.map(({ commit }) => ({
+      sha: commit.oid,
+      title: commit.messageHeadline,
+      author: commit.author?.user?.login ?? commit.author?.name ?? null,
+      at: commit.committedDate,
+    })),
+    notes: pr.comments.nodes.map((note) => ({
+      author: note.author?.login ?? null,
+      body: note.body.slice(0, REQUEST_TEXT_LIMIT),
+      at: note.createdAt,
+    })),
   };
 }
 
