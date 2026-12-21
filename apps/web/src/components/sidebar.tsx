@@ -1,4 +1,4 @@
-import type { TaskDto } from "@af/core/api-contract";
+import type { CatalogResponse, TaskDto } from "@af/core/api-contract";
 import {
   ArchiveIcon,
   CloudIcon,
@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
+import { useComposerEnvironmentId } from "@/components/composer-dock";
 import { LoadMore } from "@/components/load-more";
 import { NeedsYouCount } from "@/components/needs-you-count";
 import { TaskTitle } from "@/components/task-title";
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAllTasks } from "@/hooks/use-tasks";
 import { readSeenResults } from "@/lib/seen-results";
+import { environmentChoices } from "@/lib/environments";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { isActive } from "@/lib/task-list";
@@ -70,6 +72,8 @@ const ITEM =
 /** The page that is open: raised, with a bar on its leading edge. */
 const CURRENT =
   "aria-[current]:bg-foreground/[0.08] aria-[current]:font-medium aria-[current]:shadow-[inset_2px_0_0_var(--foreground)]";
+const CHAT_ROW =
+  "group/row flex min-w-0 items-center hover:bg-foreground/[0.06] has-[[aria-current]]:bg-foreground/[0.08] has-[[aria-current]]:shadow-[inset_2px_0_0_var(--foreground)]";
 /** A section's name, quieter than what it lists. */
 const HEADING = "text-[0.75rem] font-medium text-muted-foreground";
 /** Controls that show on a row only while it is pointed at or holds the focus. */
@@ -168,10 +172,7 @@ function ChatRow({
     <li
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      className={cn(
-        "group/row flex min-w-0 items-center hover:bg-foreground/[0.06]",
-        "has-[[aria-current]]:bg-foreground/[0.08] has-[[aria-current]]:shadow-[inset_2px_0_0_var(--foreground)]",
-      )}
+      className={CHAT_ROW}
     >
       <Link
         to={`/c/${task.id}`}
@@ -256,6 +257,8 @@ function useArchive(openId: string | undefined) {
 
 function EnvironmentFolder({
   group,
+  current,
+  catalog,
   folded,
   onFold,
   states,
@@ -263,6 +266,8 @@ function EnvironmentFolder({
   onArchive,
 }: {
   group: ChatGroup;
+  current: boolean;
+  catalog: CatalogResponse | undefined;
   folded: boolean;
   onFold: () => void;
   states: ReadonlyMap<string, ChatState>;
@@ -279,27 +284,40 @@ function EnvironmentFolder({
       : group.tasks.slice(0, LISTED);
   // A folded environment still says that something in it wants the person.
   const waiting = group.tasks.filter((task) => states.get(task.id) === "needs-you").length;
-  const { name } = group;
+  const { name, saved } = group;
+  const navigate = useNavigate();
   return (
     <li className="min-w-0">
-      <button
-        type="button"
-        aria-expanded={!folded}
-        title={name}
-        className={cn(ITEM, "text-[0.8125rem] text-foreground/80")}
-        onClick={onFold}
-      >
-        <CloudIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        {folded && <NeedsYouCount count={waiting} />}
-        <ChevronDownIcon
-          aria-hidden="true"
+      <div className={CHAT_ROW}>
+        <button
+          type="button"
+          aria-current={current ? "page" : undefined}
+          aria-expanded={!folded}
+          title={name}
           className={cn(
-            "size-3 text-muted-foreground motion-safe:transition-transform",
-            folded && "-rotate-90",
+            ITEM,
+            "flex-1 text-[0.8125rem] text-foreground/80 hover:bg-transparent aria-[current]:font-medium",
           )}
-        />
-      </button>
+          onClick={onFold}
+        >
+          <CloudIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{name}</span>
+          {folded && <NeedsYouCount count={waiting} />}
+        </button>
+        {saved && catalog && environmentChoices(saved, catalog).every((repo) => repo.slug) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={cn("mr-0.5 cursor-pointer text-muted-foreground transition-none", ON_HOVER)}
+            aria-label={`New chat in ${name}`}
+            title={`New chat in ${name}`}
+            onClick={() => void navigate("/", { state: { newChatEnvironment: saved.id } })}
+          >
+            <SquarePenIcon aria-hidden="true" className="size-3.5" />
+          </Button>
+        )}
+      </div>
       <Fold open={!folded}>
         <ul aria-label={name}>
           {listed.map((task) => (
@@ -427,12 +445,14 @@ function ListOptions({
 }
 
 function ChatList({
-  showEnvironments,
+  catalog,
+  environmentId,
   folded,
   sort,
   onPrefs,
 }: {
-  showEnvironments: boolean;
+  catalog: CatalogResponse | undefined;
+  environmentId: string | undefined;
   folded: readonly string[];
   sort: ChatSort;
   onPrefs: (change: (prefs: SidebarPrefs) => SidebarPrefs) => void;
@@ -445,7 +465,7 @@ function ChatList({
     [query.data],
   );
   // History can render entirely from snapshots, even before a saved list loads.
-  const saved = useEnvironmentList(showEnvironments && tasks.some((task) => !!task.environment));
+  const saved = useEnvironmentList(!!catalog && tasks.some((task) => !!task.environment));
   const { environments, other } = useMemo(
     () => sidebarChats(tasks, saved.data, sort),
     [tasks, saved.data, sort],
@@ -514,6 +534,8 @@ function ChatList({
                   <EnvironmentFolder
                     key={group.key}
                     group={group}
+                    current={environmentId !== undefined && environmentId === group.saved?.id}
+                    catalog={saved.isSuccess ? catalog : undefined}
                     folded={folded.includes(group.key)}
                     onFold={() => fold(group.key)}
                     states={states}
@@ -629,6 +651,8 @@ export function Sidebar({
   hasUnread: boolean;
 }) {
   const where = useWhere();
+  const selected = useComposerEnvironmentId();
+  const environmentId = where.home ? selected : undefined;
   const catalog = useWorkspaceCatalog(true);
   const homeLabel = [
     "New chat",
@@ -686,7 +710,7 @@ export function Sidebar({
             <Link
               to="/"
               aria-label={homeLabel}
-              aria-current={where.home ? "page" : undefined}
+              aria-current={where.home && !environmentId ? "page" : undefined}
               className={cn(ITEM, CURRENT)}
             >
               <SquarePenIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -706,7 +730,12 @@ export function Sidebar({
           </nav>
         </div>
         <ChatList
-          showEnvironments={!!catalog.data?.workspaceEnvironments && !!catalog.data.chatWorkspace}
+          environmentId={environmentId}
+          catalog={
+            catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace
+              ? catalog.data
+              : undefined
+          }
           folded={folded}
           sort={sort}
           onPrefs={onPrefs}

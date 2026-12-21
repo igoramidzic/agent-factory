@@ -6,6 +6,7 @@ import { displayStatus } from "@/lib/task-list";
 export interface ChatGroup {
   name: string;
   key: string;
+  saved: WorkspaceEnvironment | undefined;
   tasks: TaskDto[];
 }
 
@@ -35,7 +36,7 @@ export function sidebarChats(
     const previous = unique.get(task.id);
     if (!previous || previous.updatedAt < task.updatedAt) unique.set(task.id, task);
   }
-  const currentNames = new Map(saved.map(({ id, name }) => [id, name]));
+  const current = new Map(saved.map((item) => [item.id, item]));
   const snapshots = new Map<string, WorkspaceEnvironment>();
   for (const { environment } of unique.values()) {
     if (environment && environment.version > (snapshots.get(environment.id)?.version ?? 0))
@@ -56,7 +57,8 @@ export function sidebarChats(
     else
       folders.set(id, {
         key: "environment:" + id,
-        name: currentNames.get(id) ?? snapshots.get(id)?.name ?? name,
+        saved: current.get(id),
+        name: current.get(id)?.name ?? snapshots.get(id)?.name ?? name,
         tasks: [task],
       });
   }

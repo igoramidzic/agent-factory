@@ -36,6 +36,8 @@ export interface ComposerConfig {
   inputRef?: Ref<HTMLTextAreaElement>;
   /** Changes when the page wants the text box focused, such as on arrival. */
   focusKey?: string | number | undefined;
+  /** Which environment the new chat will use. */
+  environmentId?: string | undefined;
   /** The card behind the box, such as the environment and repositories of a new chat. */
   setup?: ReactNode;
   /** The row under the text: pickers on the left, the send button on the right. */
@@ -202,6 +204,16 @@ interface Dock {
 }
 
 const DockContext = createContext<Dock | null>(null);
+
+/** Follow the selection without redrawing the sidebar on every keystroke. */
+export function useComposerEnvironmentId() {
+  const dock = useContext(DockContext);
+  return useSyncExternalStore(
+    dock?.subscribe ?? (() => () => undefined),
+    () => dock?.current()?.environmentId,
+    () => undefined,
+  );
+}
 
 function createDock(): Dock {
   let config: ComposerConfig | null = null;

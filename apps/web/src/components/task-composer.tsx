@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon } from "lucide-react";
-import { useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  NavigationType,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+  useSearchParams,
+} from "react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
@@ -10,7 +16,7 @@ import {
   RepositoryChoices,
   resolveRepositories,
 } from "@/components/chat-repositories";
-import { choiceName } from "@/lib/environments";
+import { choiceName, environmentChoices } from "@/lib/environments";
 import { EnvironmentManager, EnvironmentPicker } from "@/components/environments";
 import { useEnvironments } from "@/hooks/use-environments";
 import { Composer } from "@/components/composer-dock";
@@ -171,6 +177,22 @@ export function TaskComposer() {
     if (!workspace) textarea.current?.focus();
   }
 
+  // Apply a sidebar choice once, never on Back or when the saved list refreshes.
+  const location = useLocation();
+  const navigation = useNavigationType();
+  const requested =
+    navigation === NavigationType.Push
+      ? (location.state as { newChatEnvironment?: string } | null)?.newChatEnvironment
+      : undefined;
+  const chooseEnvironment = useEffectEvent((id: string) => {
+    const saved = environments.list.data?.find((item) => item.id === id);
+    if (saved && catalog.data && !create.isPending)
+      selectRepositories(environmentChoices(saved, catalog.data), { id, version: saved.version });
+  });
+  useLayoutEffect(() => {
+    if (requested) chooseEnvironment(requested);
+  }, [location.key, requested]);
+
   function send() {
     if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
     if (submission.kind === "missing-repo") setMissingRepo(true);
@@ -213,7 +235,8 @@ export function TaskComposer() {
         label={conversation ? "Message" : "Describe a task"}
         placeholder={conversation ? "Do anything" : "What would you like to change?"}
         inputRef={textarea}
-        focusKey={"new-chat"}
+        focusKey={requested ? location.key : "new-chat"}
+        environmentId={environmentSupport ? environments.selected?.id : undefined}
         describedBy={missingRepo ? "repo-required" : undefined}
         value={prompt}
         disabled={create.isPending}

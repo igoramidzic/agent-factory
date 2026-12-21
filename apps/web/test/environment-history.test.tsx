@@ -126,6 +126,65 @@ it("uses current names across versions while keeping setup, direct, legacy and g
   await screen.findByRole("link", { name: /Sketch/ });
 });
 
+it("starts a chat from a folded row with the current environment and keeps the unsent message", async () => {
+  const createConversation = vi.fn<AgentFactoryClient["createConversation"]>(async () =>
+    chat("Started"),
+  );
+  const { user } = page({
+    route: "/c/Old",
+    chats: [chat("Old", { environment: first }), chat("Invoice", { environment: second })],
+    initial: [{ ...first, name: "Store", version: 3 }, second],
+    client: { createConversation },
+  });
+  const folder = await button("Store");
+  await user.click(folder);
+  await user.tab();
+  expect(document.activeElement).toBe(await button("New chat in Store"));
+  await user.keyboard("{Enter}");
+  await button("Environment, Store");
+  expect(location()).toBe("/");
+  expect(folder.getAttribute("aria-current")).toBe("page");
+  expect(screen.getByRole("link", { name: /^New chat/ }).hasAttribute("aria-current")).toBe(false);
+  expect(folder.getAttribute("aria-expanded")).toBe("false");
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  expect(document.activeElement).toBe(message);
+  await user.type(message, "Check totals");
+
+  await user.click(await button("New chat in Billing"));
+  await button("Environment, Billing");
+  expect(folder.hasAttribute("aria-current")).toBe(false);
+  expect((await button("Billing")).getAttribute("aria-current")).toBe("page");
+  expect(message.value).toBe("Check totals");
+  expect(document.activeElement).toBe(message);
+  expect(createConversation).not.toHaveBeenCalled();
+  await user.click(await button("New chat in Store"));
+  await user.click(await button("Send message"));
+  await waitFor(() => expect(location()).toBe("/c/Started"));
+  expect(folder.hasAttribute("aria-current")).toBe(false);
+  expect(createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      prompt: "Check totals",
+      environment: { id: first.id, version: 3 },
+      tla: "DEV",
+      repo: "api",
+    }),
+  );
+});
+
+it("highlights the environment chosen in the composer and restores it with the draft", async () => {
+  const chats = [chat("Old", { environment: first })];
+  const { user, view } = page({ chats });
+  const home = screen.getByRole("link", { name: /^New chat/ });
+  expect(home.getAttribute("aria-current")).toBe("page");
+  await user.click(await button("Environment"));
+  await user.click(await screen.findByRole("option", { name: "Launch" }));
+  expect((await button("Launch")).getAttribute("aria-current")).toBe("page");
+  expect(home.hasAttribute("aria-current")).toBe(false);
+  view.unmount();
+  page({ chats });
+  await screen.findByRole("button", { name: "Launch", current: "page" });
+});
+
 it("keeps a long environment short until the rest of its chats are asked for", async () => {
   const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
   const many = Array.from({ length: 8 }, (_, n) =>
@@ -224,6 +283,7 @@ it.each(["deleted", "offline"] as const)(
     });
     const list = within(await screen.findByRole("list", { name: "Store" }));
     if (state === "deleted") await waitFor(() => expect(environments).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "New chat in Store" })).toBeNull();
     const row = list.getByRole("link", { name: /Old/ });
     await user.click(row);
     expect(location()).toBe("/c/Old");
