@@ -34,7 +34,6 @@ function SendButton({ busy = false, disabled }: { busy?: boolean; disabled: bool
       size="icon"
       aria-label="Send message"
       title="Send message"
-      className="ml-auto"
       disabled={busy || disabled}
     >
       {busy ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
@@ -235,7 +234,7 @@ export function TaskComposer() {
           )
         }
         footer={
-          <div className="ml-auto flex min-w-0 items-center gap-1">
+          <>
             {models && choice && (
               <ModelPicker
                 control={picker.control}
@@ -253,7 +252,7 @@ export function TaskComposer() {
               busy={create.isPending}
               disabled={catalog.isPending || !prompt.trim() || !catalog.data || unavailable}
             />
-          </div>
+          </>
         }
       />
       {targets.length > 0 && (

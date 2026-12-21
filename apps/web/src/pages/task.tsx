@@ -65,6 +65,7 @@ import {
   type SetupEdits,
 } from "@/components/environment-setup";
 import { ThreadSwitcher } from "@/components/environment-targets";
+import { useArchive } from "@/hooks/use-archive";
 import { useSideBySide } from "@/hooks/use-changes";
 import { SLIDE_MS, TaskSplit } from "@/components/task-split";
 import { copyChatLink } from "@/components/task-summary";
@@ -95,7 +96,7 @@ import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { buildTimeline, stageTiming } from "@/lib/activity";
 import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
-import { markSeen } from "@/lib/seen-results";
+import { markSeenInFront } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
 
@@ -195,23 +196,7 @@ function TaskDetail({ id }: { id: string }) {
     onSuccess: (task) => applyTaskChange(queryClient, { kind: "upsert", task }),
     onError: (error) => toast.error(errorMessage(error)),
   });
-  const archive = useMutation({
-    mutationFn: (archived: boolean) => client.setArchived(id, archived),
-    onSuccess: (task, archived) => {
-      applyTaskChange(queryClient, { kind: "upsert", task });
-      // It left the lists, or came back: read them again where they are shown.
-      void queryClient.invalidateQueries({ queryKey: ["tasks", "all"] });
-      if (!archived) {
-        toast.success("Chat restored");
-        return void navigate(`/c/${id}`);
-      }
-      // The page leaves an archived chat on its own; Undo brings it back here.
-      toast.success("Chat archived", {
-        action: { label: "Undo", onClick: () => archive.mutate(false) },
-      });
-    },
-    onError: (error) => toast.error(errorMessage(error)),
-  });
+  const archive = useArchive(id);
   const [editing, setEditing] = useState<QueueEntry>();
   const queuedAction = useMutation({
     mutationFn: (input: QueuedMessageAction) => client.actOnQueuedMessage(id, input),
@@ -277,7 +262,8 @@ function TaskDetail({ id }: { id: string }) {
   // Opening a finished task is looking at its result: it is no longer news on the list.
   const finishedAt = task.data?.mine && !live ? task.data.finishedAt : null;
   useEffect(() => {
-    if (finishedAt) markSeen(user.id, [{ id, finishedAt }]);
+    if (!finishedAt) return;
+    return markSeenInFront(user.id, { id, finishedAt });
   }, [user.id, id, finishedAt]);
   const saved = feed.activity.changes;
   const [panel, setPanel] = useChangesPanel(id);
@@ -555,9 +541,7 @@ function TaskDetail({ id }: { id: string }) {
               readOnly
               onSend={() => undefined}
               footer={
-                <div className="ml-auto flex">
-                  <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
-                </div>
+                <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
               }
             />
           )}
@@ -682,7 +666,7 @@ function TaskDetail({ id }: { id: string }) {
     keywords: ["hide", "done"],
     icon: ArchiveIcon,
     disabled: live || archive.isPending,
-    run: () => archive.mutate(true),
+    run: () => archive.mutate(id),
   };
   const sideChatAction = {
     name: "/side-chat",
@@ -1176,7 +1160,7 @@ function TaskDetail({ id }: { id: string }) {
                   else if (canSend) send.mutate(text || "Continue where you left off.");
                 }}
                 footer={
-                  <div className="ml-auto flex min-w-0 items-center gap-1">
+                  <>
                     {chat?.models && selection && (
                       <ModelPicker
                         control={picker.control}
@@ -1205,7 +1189,7 @@ function TaskDetail({ id }: { id: string }) {
                         onStop={live || publishingNow ? () => cancel.mutate() : undefined}
                       />
                     )}
-                  </div>
+                  </>
                 }
               />
             )}

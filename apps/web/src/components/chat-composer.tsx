@@ -99,6 +99,7 @@ export function ChatComposer({
 
 /** The box's button: send, resume a cancelled task, or stop one that is working. */
 export function ComposerAction({
+  label = "Send",
   text,
   busy,
   disabled,
@@ -106,6 +107,8 @@ export function ComposerAction({
   canSend,
   onStop,
 }: {
+  /** The send button's name, when it is not the task's own. */
+  label?: string;
   text: string;
   busy: boolean;
   disabled: boolean;
@@ -123,8 +126,8 @@ export function ComposerAction({
     <Button
       type="submit"
       size={resume ? "default" : "icon"}
-      aria-label={resume ? undefined : "Send"}
-      title={resume ? undefined : "Send"}
+      aria-label={resume ? undefined : label}
+      title={resume ? undefined : label}
       disabled={!canSend}
     >
       {busy ? (

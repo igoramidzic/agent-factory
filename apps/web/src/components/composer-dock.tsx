@@ -41,7 +41,7 @@ export interface ComposerConfig {
   environmentId?: string | undefined;
   /** The card behind the box, such as the environment and repositories of a new chat. */
   setup?: ReactNode;
-  /** The row under the text: pickers on the left, the send button on the right. */
+  /** The controls under the text, kept to the right: the model picker, then the send button. */
   footer: ReactNode;
 }
 
@@ -190,7 +190,11 @@ export function ComposerForm({
         {suggestions.menu}
         <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
           {!suggestions.open && suggestions.pluginBadge}
-          {suggestions.open ? suggestions.footer : footer}
+          {suggestions.open ? (
+            suggestions.footer
+          ) : (
+            <div className="flex min-w-0 grow items-center justify-end gap-1">{footer}</div>
+          )}
         </div>
       </div>
     </form>

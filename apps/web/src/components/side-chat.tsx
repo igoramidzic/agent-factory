@@ -1,8 +1,9 @@
 import type { SideChatHistory, SideQuestion, SideTurn, TaskDetailDto } from "@af/core/api-contract";
 import { ApiError } from "@af/client/browser";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpIcon, CheckIcon, LoaderIcon, MessageCircleIcon } from "lucide-react";
+import { CheckIcon, LoaderIcon, MessageCircleIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ComposerAction } from "@/components/chat-composer";
 import { ComposerForm } from "@/components/composer-dock";
 import { Markdown } from "@/components/markdown";
 import { ModelPicker } from "@/components/model-picker";
@@ -308,30 +309,28 @@ export function SideChat({
         readOnly={busy}
         footer={
           <>
-            <div className="flex min-w-0 flex-1 items-center">
-              {chat.models && chat.choice ? (
-                <ModelPicker
-                  inChat
-                  label="Side chat model"
-                  models={chat.models}
-                  value={chat.choice}
-                  onChange={chat.setModel}
-                  disabled={busy}
-                />
-              ) : (
-                <span className="truncate px-1 text-muted-foreground">
-                  {chat.model ? modelName(chat.model) : "Main chat model"}
-                </span>
-              )}
-            </div>
-            <Button
-              type="submit"
-              size="icon"
-              aria-label="Ask side chat"
-              disabled={busy || !chat.draft.trim()}
-            >
-              {pending ? <LoaderIcon className="animate-spin" /> : <ArrowUpIcon />}
-            </Button>
+            {chat.models && chat.choice ? (
+              <ModelPicker
+                inChat
+                label="Side chat model"
+                models={chat.models}
+                value={chat.choice}
+                onChange={chat.setModel}
+                disabled={busy}
+              />
+            ) : (
+              <span className="truncate px-1.5 text-xs text-muted-foreground">
+                {chat.model ? modelName(chat.model) : "Main chat model"}
+              </span>
+            )}
+            <ComposerAction
+              label="Ask side chat"
+              text={chat.draft.trim()}
+              busy={!!pending}
+              disabled={busy}
+              resume={false}
+              canSend={!busy && !!chat.draft.trim()}
+            />
           </>
         }
       />
