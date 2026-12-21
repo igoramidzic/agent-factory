@@ -1,12 +1,13 @@
 import {
   ChevronsUpDownIcon,
+  NetworkIcon,
   LogOutIcon,
   PackageOpenIcon,
   PaletteIcon,
   PlugIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { ThemeSwatch } from "@/components/themes";
 import {
@@ -71,7 +72,22 @@ export function UserMenu({
   onChangelog: () => void;
   onConnect: (trigger: HTMLElement | null) => void;
 }) {
-  const { user, signOut } = useSession();
+  const { user, signOut, analyst } = useSession();
+  const [connecting, setConnecting] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  async function connectAnalyst() {
+    if (!analyst || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setConnecting(true);
+    try {
+      await analyst.connect(controller.signal);
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setConnecting(false);
+    }
+  }
   const accountButton = useRef<HTMLButtonElement>(null);
   const name = user.displayName || user.email;
   return (
@@ -112,6 +128,12 @@ export function UserMenu({
         <DropdownMenuSeparator />
         <NotificationsMenu />
         <ThemeMenu />
+        {analyst && (
+          <DropdownMenuItem disabled={connecting} onSelect={() => void connectAnalyst()}>
+            <NetworkIcon />
+            {analyst.connected ? "Reconnect Codebase Analyst" : "Connect Codebase Analyst"}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={() => onConnect(accountButton.current)}>
           <PlugIcon /> Connect an agent
         </DropdownMenuItem>

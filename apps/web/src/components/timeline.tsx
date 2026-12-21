@@ -2,6 +2,7 @@ import { PublicationStep } from "./publication-step";
 import { AnswerSources, CitedAnswer } from "./source-preview";
 import {
   MessageCircleIcon,
+  NetworkIcon,
   BanIcon,
   BoxIcon,
   SquareTerminalIcon,
@@ -234,8 +235,13 @@ function Command({ item }: { item: CommandItem }) {
     </Row>
   );
 }
-function ToolLine({ item }: { item: ToolItem }) {
+function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
   const result = item.result;
+  // Analyst requests have no public arguments or output to expand.
+  if (item.name === "ask_codebase_analyst") {
+    const running = live && !result;
+    return <ActivityLine icon={NetworkIcon} label={toolLabel([item], running)} live={running} />;
+  }
   return (
     <Disclosure
       className="font-mono text-xs"
@@ -298,16 +304,30 @@ function ActivityLine({
   );
 }
 
-function ToolRun({ tools, live }: { tools: ToolItem[]; live: boolean }) {
+function ToolRun({
+  tools,
+  live,
+  completed = false,
+}: {
+  tools: ToolItem[];
+  live: boolean;
+  completed?: boolean;
+}) {
+  if (tools.length === 1 && tools[0]?.name === "ask_codebase_analyst")
+    return <ToolLine item={tools[0]} live={live} />;
   const running = live ? tools.filter((tool) => !tool.result) : [];
   return (
     <ActivityLine
       icon={SquareTerminalIcon}
-      label={toolLabel(running.length ? running : tools, !!running.length)}
+      label={
+        completed
+          ? "Used " + tools.length + " tool" + (tools.length === 1 ? "" : "s")
+          : toolLabel(running.length ? running : tools, !!running.length)
+      }
       live={!!running.length}
     >
       {tools.map((tool) => (
-        <ToolLine key={tool.seq} item={tool} />
+        <ToolLine key={tool.seq} item={tool} live={live} />
       ))}
     </ActivityLine>
   );
@@ -466,19 +486,7 @@ function Item({
             <CollapsibleContent>
               {item.kind === "chatWork" ? (
                 <div className="pl-4 pb-2">
-                  {item.tools.length > 0 && (
-                    <ActivityLine
-                      icon={SquareTerminalIcon}
-                      label={
-                        "Used " + item.tools.length + " tool" + (item.tools.length === 1 ? "" : "s")
-                      }
-                      live={false}
-                    >
-                      {item.tools.map((tool) => (
-                        <ToolLine key={tool.seq} item={tool} />
-                      ))}
-                    </ActivityLine>
-                  )}
+                  {item.tools.length > 0 && <ToolRun tools={item.tools} live={false} completed />}
                   <AnswerSources seq={item.seq} citations={item.citations} />
                 </div>
               ) : (

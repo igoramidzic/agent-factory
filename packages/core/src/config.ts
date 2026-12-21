@@ -266,6 +266,20 @@ export const envSchema = z.object({
   AF_CONVERSATION_EDITS: flag(false),
   AF_CONVERSATION_PUBLICATION: flag(false),
   AF_CONVERSATION_MAX: int(8),
+  /** Trusted API-side base URL, or its full /chat/stream endpoint. Omit to disable. */
+  AF_CODEBASE_ANALYST_URL: z.string().trim().min(1).optional(),
+  AF_CODEBASE_ANALYST_SECRET_KEY: z.string().min(16).optional(),
+  AF_CODEBASE_ANALYST_OIDC_ISSUER: z.string().url().optional(),
+  AF_CODEBASE_ANALYST_OIDC_CLIENT_ID: z.string().trim().min(1).optional(),
+  /** Exact root redirect for an existing same-origin Okta SPA registration. */
+  AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: z
+    .string()
+    .refine((value) => {
+      const url = URL.parse(value);
+      return url?.protocol === "https:" && (value === url.origin || value === url.origin + "/");
+    }, "Expected an HTTPS origin with an optional trailing slash.")
+    .optional(),
+  AF_CODEBASE_ANALYST_TIMEOUT_MS: z.coerce.number().int().min(1000).max(180000).default(60000),
   /** Where the factory keeps its own files (repository mirrors). Relative: to the repo root. */
   AF_DATA_DIR: z.string().default(".agent-factory"),
 
@@ -504,6 +518,29 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
   const env = envSchema.parse({ ...PROFILES[profile], ...cleaned });
+  if (env.AF_CODEBASE_ANALYST_URL) {
+    const base = env.AF_CODEBASE_ANALYST_URL;
+    const url = URL.parse(base);
+    if (!url || url.protocol !== "https:" || url.username || url.password || /[?#\\\s]/.test(base))
+      throw new Error(
+        "AF_CODEBASE_ANALYST_URL must be an HTTPS service URL without credentials, query or fragment.",
+      );
+    const path = url.pathname.replace(/\/+$/, "");
+    url.pathname = path.endsWith("/chat/stream") ? path : path + "/chat/stream";
+    env.AF_CODEBASE_ANALYST_URL = url.href;
+    const issuer = env.AF_CODEBASE_ANALYST_OIDC_ISSUER;
+    if (
+      !issuer?.startsWith("https://") ||
+      /[?#@\\\s]/.test(issuer) ||
+      !env.AF_CODEBASE_ANALYST_OIDC_CLIENT_ID ||
+      !(env.AF_CODEBASE_ANALYST_SECRET_KEY ?? env.AF_SECRET_KEY)
+    )
+      throw new Error(
+        "Codebase Analyst needs an HTTPS AF_CODEBASE_ANALYST_OIDC_ISSUER, AF_CODEBASE_ANALYST_OIDC_CLIENT_ID and AF_CODEBASE_ANALYST_SECRET_KEY or AF_SECRET_KEY.",
+      );
+    if (env.AF_AUTH_PROVIDER !== "token" || !env.AF_GITLAB_ENABLED || !env.AF_GITLAB_SIGNIN)
+      throw new Error("Codebase Analyst requires personal GitLab sign-in.");
+  }
   // Host gh credentials are only usable by the single-user local service.
   if (env.AF_PROFILE !== "local" || env.AF_AUTH_PROVIDER !== "local") env.AF_GITHUB_ENABLED = false;
   if (!env.AF_GITLAB_ENABLED) {

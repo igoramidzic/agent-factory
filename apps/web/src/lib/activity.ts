@@ -1222,6 +1222,11 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
 
 function actionLabel(kind: string, first: ToolItem, count: number, active: boolean): string {
   switch (kind) {
+    case "ask_codebase_analyst":
+      if (active) return "Asking Codebase Analyst";
+      return count === 1 && first.result?.failed
+        ? "Couldn’t ask Codebase Analyst"
+        : "Asked Codebase Analyst";
     case "resolve_revision":
       return active ? "Checking revision" : "Checked revision";
     case "search_code":

@@ -4,6 +4,7 @@ export * from "./config";
 export * from "./secrets";
 export * from "./api-contract";
 export * from "./changes";
+export * from "./ports/analyst";
 export * from "./ports/auth";
 export * from "./ports/model";
 export * from "./ports/sandbox";

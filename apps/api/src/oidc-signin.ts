@@ -47,6 +47,7 @@ interface Discovery {
   authorization_endpoint: string;
   token_endpoint: string;
   jwks_uri: string;
+  userinfo_endpoint?: string;
 }
 
 interface Jwk extends JsonWebKey {
@@ -73,20 +74,24 @@ const stringClaim = (claims: Record<string, unknown>, name: string): string | un
   return typeof value === "string" && value ? value : undefined;
 };
 
-export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
+/** Shared PKCE exchange. Verifying a provider response alone creates no
+ * account, login, or connection to the factory. */
+export function createOidcProvider(
+  options: Pick<OidcSignInOptions, "issuer" | "clientId" | "fetch" | "now">,
+  scope: string,
+) {
   const doFetch = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const issuer = trimSlash(options.issuer);
-  const allowedGroups = new Set(options.allowedGroups.map((group) => group.toLowerCase()));
-  const scope = ["openid", "profile", "email", ...(allowedGroups.size > 0 ? ["groups"] : [])].join(
-    " ",
-  );
-
   async function getJson<T>(what: string, url: string, init?: RequestInit): Promise<T> {
     let response: Response;
     try {
       // A provider that does not answer must not leave the person waiting for good.
-      response = await doFetch(url, { signal: AbortSignal.timeout(15_000), ...init });
+      response = await doFetch(url, {
+        signal: AbortSignal.timeout(15_000),
+        redirect: "error",
+        ...init,
+      });
     } catch (error) {
       throw new HttpError(
         502,
@@ -116,10 +121,22 @@ export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
     discovery ??= getJson<Discovery>(
       "its configuration",
       `${issuer}/.well-known/openid-configuration`,
-    ).catch((error: unknown) => {
-      discovery = null; // Try again next time.
-      throw error;
-    });
+    )
+      .then((metadata) => {
+        if (
+          trimSlash(metadata.issuer) !== issuer ||
+          (issuer.startsWith("https://") &&
+            ![metadata.authorization_endpoint, metadata.token_endpoint, metadata.jwks_uri].every(
+              (endpoint) => URL.parse(endpoint)?.protocol === "https:",
+            ))
+        )
+          throw new HttpError(502, "idp_unreachable", "Invalid sign-in provider configuration.");
+        return metadata;
+      })
+      .catch((error: unknown) => {
+        discovery = null; // Try again next time.
+        throw error;
+      });
     return discovery;
   }
 
@@ -187,6 +204,65 @@ export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
     return claims;
   }
 
+  return {
+    async config() {
+      const { authorization_endpoint } = await discover();
+      return { authorizationEndpoint: authorization_endpoint, clientId: options.clientId, scope };
+    },
+
+    async userInfo(accessToken: string, subject: string) {
+      const { userinfo_endpoint: endpoint } = await discover();
+      if (!endpoint || URL.parse(endpoint)?.protocol !== "https:")
+        throw new Error("Missing UserInfo endpoint.");
+      const info = await getJson<Record<string, unknown>>("UserInfo", endpoint, {
+        headers: { Authorization: "Bearer " + accessToken, Accept: "application/json" },
+      });
+      if (info.sub !== subject) throw new Error("Wrong UserInfo subject.");
+      return info;
+    },
+
+    async exchange(input: OidcLoginRequest) {
+      const { token_endpoint } = await discover();
+      const started = now();
+      const tokens = await getJson<{
+        id_token?: unknown;
+        access_token?: unknown;
+        token_type?: unknown;
+        expires_in?: unknown;
+      }>("the sign-in code", token_endpoint, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: options.clientId,
+          code: input.code,
+          code_verifier: input.codeVerifier,
+          redirect_uri: input.redirectUri,
+        }).toString(),
+      });
+      if (typeof tokens.id_token !== "string") {
+        throw new HttpError(
+          502,
+          "idp_unreachable",
+          "The sign-in provider sent no ID token. Is openid among the scopes?",
+        );
+      }
+      const claims = await verifyIdToken(tokens.id_token, input.nonce);
+      return { claims, tokens, idToken: tokens.id_token, started };
+    },
+  };
+}
+
+export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
+  const allowedGroups = new Set(options.allowedGroups.map((group) => group.toLowerCase()));
+  const scope = ["openid", "profile", "email", ...(allowedGroups.size > 0 ? ["groups"] : [])].join(
+    " ",
+  );
+
+  const provider = createOidcProvider(options, scope);
   async function userFor(claims: Record<string, unknown>): Promise<User> {
     const username = stringClaim(claims, "preferred_username");
     const email = (
@@ -240,35 +316,9 @@ export function createOidcSignIn(options: OidcSignInOptions): OidcSignIn {
   }
 
   return {
-    async config() {
-      const { authorization_endpoint } = await discover();
-      return { authorizationEndpoint: authorization_endpoint, clientId: options.clientId, scope };
-    },
-
+    config: () => provider.config(),
     async signInWithCode(input) {
-      const { token_endpoint } = await discover();
-      const tokens = await getJson<{ id_token?: unknown }>("the sign-in code", token_endpoint, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          client_id: options.clientId,
-          code: input.code,
-          code_verifier: input.codeVerifier,
-          redirect_uri: input.redirectUri,
-        }).toString(),
-      });
-      if (typeof tokens.id_token !== "string") {
-        throw new HttpError(
-          502,
-          "idp_unreachable",
-          "The sign-in provider sent no ID token. Is openid among the scopes?",
-        );
-      }
-      const claims = await verifyIdToken(tokens.id_token, input.nonce);
+      const { claims } = await provider.exchange(input);
       const user = await userFor(claims);
       const token = generateToken();
       await options.store.createApiToken({

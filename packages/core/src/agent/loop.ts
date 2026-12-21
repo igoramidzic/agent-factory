@@ -17,6 +17,7 @@ import type { DraftContent } from "../pipeline/drafts";
 import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
 import type { RepositoryAccess, RepositoryDiscovery } from "../ports/repository";
 import type { AgentRole } from "../domain";
+import type { CodebaseAnalyst } from "../ports/analyst";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -267,6 +268,9 @@ export interface ConversationOptions {
   };
   repository?: RepositoryAccess;
   discovery?: RepositoryDiscovery;
+  analyst?: CodebaseAnalyst | "disconnected";
+  /** Untrusted display name for the selected repository, never a remote URL. */
+  analystRepository?: string;
   canSelectTarget?: boolean;
   /** Pinned, read-only sources. Drafts and execution always target the primary. */
   contextRepositories?: { name: string; repository: RepositoryAccess }[];

@@ -1,3 +1,4 @@
+import type { ConversationAnalyst } from "./analyst";
 import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
@@ -8,6 +9,7 @@ import {
   managedWorkspaces,
   runConversation,
   type Env,
+  gitlabProjectPathSchema,
   type ModelRegistry,
   type DiscoverRepositories,
   type Task,
@@ -39,6 +41,7 @@ export async function startConversations(
   repositories?: ConversationRepositories,
   reviews?: Reviews,
   discovery?: DiscoverRepositories,
+  analyst?: ConversationAnalyst,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
@@ -52,7 +55,10 @@ export async function startConversations(
   let scanning: Promise<void> | undefined;
   let requested = false;
 
-  async function execute(task: Task & { privateReview?: ReviewRow | undefined }, worker: string) {
+  async function execute(
+    task: Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean },
+    worker: string,
+  ) {
     const startedAt = Date.now();
     const cancel = new AbortController();
     const signal = AbortSignal.any([stop.signal, cancel.signal, AbortSignal.timeout(300_000)]);
@@ -233,7 +239,19 @@ export async function startConversations(
           (!repo || !repository || state.intent !== "ask" || draft)
         )
           throw Error("Setup requires read-only source access");
+        const canConnect = analyst && !task.options.setupEnvironment && !fix;
+        const research =
+          canConnect && task.analystConnected ? analyst(task.id, task.requesterId) : undefined;
         const response = await runConversation({
+          analyst: research?.ask ?? (canConnect ? "disconnected" : undefined),
+          ...(research &&
+            repo && {
+              analystRepository:
+                repo.scmProvider === "gitlab" &&
+                gitlabProjectPathSchema.safeParse(repo.slug).success
+                  ? repo.slug
+                  : repo.tlaKey + "/" + repo.name,
+            }),
           ...(!task.repoId &&
             discovery && {
               discovery: discovery(task.requesterId, signal),
@@ -285,6 +303,7 @@ export async function startConversations(
         // Recheck private selections after inference, before handing off a
         // command or promoting a draft. Interrupted edits retain normal recovery.
         if (fix) await evidence();
+        await research?.checkAccess();
         if (response.pending) {
           const { revision } = response.pending;
           if (!repo) throw new Error("Repository unavailable");

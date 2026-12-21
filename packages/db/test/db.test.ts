@@ -114,6 +114,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0034_remove_onboarding",
       "0035_side_chat_titles",
       "0036_public_dependencies",
+      "0037_analyst_sessions",
     ]);
   });
 
@@ -727,6 +728,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0034_remove_onboarding",
         "0035_side_chat_titles",
         "0036_public_dependencies",
+        "0037_analyst_sessions",
       ]);
     } finally {
       await fresh.cleanup();

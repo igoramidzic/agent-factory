@@ -21,7 +21,7 @@ The [web chat](pi-sdk.md#private-chat-in-the-api) needs API model access and [re
 
 ### Run checks in private chat
 
-Upgrade through migration `0036_public_dependencies` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
+Upgrade through migration `0037_analyst_sessions` and restart matching service and runner versions before enabling `AF_CONVERSATION_EXECUTION=true` alongside chat. Use `AF_SANDBOX_PROVIDER=docker` with `AF_SANDBOX_RUNTIME=podman` or `docker`. Keep GitLab disabled for the local GitHub and plain git profile. Both the service and runner need repository read access. Use a trusted, prebuilt `sandboxImage` in the repository or team catalog entry or set `AF_SANDBOX_IMAGE`. It needs Bash, git, core utilities and an offline toolchain. Avoid images that contain credentials. The ordinary network-enabled setup may fail here.
 
 By default, the local worker can [fetch public dependencies](runners.md#public-dependencies) during automatic setup for private commands and publication checks in **Default environment** and new saved environments. For existing environments, choose **Public packages** under **Dependency access**, save and start a new chat. Registries can see package names and versions. For private packages, set `AF_PUBLIC_DEPENDENCIES=false` before starting the worker and supply packages offline.
 
@@ -55,7 +55,7 @@ Ask a question, request a check, then expand the command for status and output. 
 
 ### Edit privately
 
-Apply migrations through [0036](../packages/db/migrations/0036_public_dependencies.sql) with `pnpm db:migrate` against the intended schema before starting this version, even with flags off. Upgrade every queue reader first. With chat and isolated execution enabled as above, use a trusted image containing Node 24 and git. Set `AF_CONVERSATION_EDITS=true` on compatible workers and then on the API. All three features default off. Keep the process sandbox disabled for private execution.
+Apply migrations through [0037](../packages/db/migrations/0037_analyst_sessions.sql) with `pnpm db:migrate` against the intended schema before starting this version, even with flags off. Upgrade every queue reader first. With chat and isolated execution enabled as above, use a trusted image containing Node 24 and git. Set `AF_CONVERSATION_EDITS=true` on compatible workers and then on the API. All three features default off. Keep the process sandbox disabled for private execution.
 
 Open **New chat** and choose a repository. Type a question, ask for a plan or request a change in the same text box. Open **Changes** in the same chat. See [chat controls](workspace-chat.md). Compare **All changes** with **Last edit** and expand the check history. Use **Revision history** to restore, undo or discard. Stop preserves the previous save. Review **Partial** before resuming or dropping an interrupted attempt. Resume adopts the recovered files and leaves the next instruction to you. Set `AF_RUNNER_MAX_WARM=0` to exercise a fresh checkout. A moved branch requires a new chat for the newer head.
 

@@ -58,3 +58,49 @@ it("shows the final answer directly below the elapsed time", () => {
   expect(screen.queryByText("completed")).toBeNull();
   expect(screen.getByText("Fixed.")).toBeDefined();
 });
+
+it("shows live and replayed Codebase Analyst activity without the tool payload", async () => {
+  const user = userEvent.setup();
+  const base = { taskId: "t", createdAt: "2026-12-20T12:00:00Z" };
+  const tool = {
+    role: "author",
+    messageId: "answer-1",
+    toolCallId: "a",
+    tool: "ask_codebase_analyst",
+  };
+  const start = {
+    ...base,
+    seq: 1,
+    type: "agent.tool" as const,
+    payload: { ...tool, phase: "started", summary: "private question" },
+  };
+  const live = renderPage(<Timeline live items={buildTimeline([start])} />);
+  expect(screen.getByRole("status").textContent).toBe("Asking Codebase Analyst");
+  expect(screen.queryByRole("button")).toBeNull();
+  live.unmount();
+  const items = buildTimeline([
+    start,
+    {
+      ...base,
+      seq: 2,
+      type: "agent.tool",
+      payload: { ...tool, phase: "finished", isError: true, outputTail: "private output" },
+    },
+    {
+      ...base,
+      seq: 3,
+      type: "task.completed",
+      payload: {
+        messageId: tool.messageId,
+        turn: 1,
+        summary: "I couldn't check other services.",
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      },
+    },
+  ]);
+  renderPage(<Timeline items={items} />);
+  await user.click(screen.getByRole("button", { name: /^Worked for/ }));
+  expect(screen.getByText("Couldn’t ask Codebase Analyst")).toBeDefined();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/private question|private output|ask_codebase_analyst/)).toBeNull();
+});

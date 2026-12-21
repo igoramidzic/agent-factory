@@ -65,6 +65,7 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
   await user.click(account);
   await screen.findByText(identity.email);
   expect(screen.queryByRole("menuitem", { name: /tour/i })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /Codebase Analyst/ })).toBeNull();
   await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
   await screen.findByLabelText("API token");
   const logout = fetchApi.mock.calls.find(([url]) => url === "/v1/auth/logout")?.[1];

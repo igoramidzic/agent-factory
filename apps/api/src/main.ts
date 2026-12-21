@@ -29,6 +29,7 @@ import { parseAllowList } from "./allow-list";
 import { createSideChats } from "./side-chats";
 import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
+import { createAnalyst } from "./analyst";
 import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
@@ -48,6 +49,7 @@ loadDotEnv();
 const env = loadEnv();
 const pool = createPool(env.DATABASE_URL, poolOptions(env));
 const store = new PgStore(pool);
+const analyst = createAnalyst(env, store);
 
 /** Who the local user is: configured, or whoever commits on this machine. */
 async function localIdentity(): Promise<LocalIdentity> {
@@ -243,6 +245,7 @@ const app = await buildApp({
   ...(gitlab && { gitlab }),
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),
+  ...(analyst && { analyst }),
   ...(reviews && { reviews }),
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
@@ -358,6 +361,7 @@ const stopConversations = await startConversations(
   repositories,
   reviews,
   discovery,
+  analyst?.forTask,
 );
 let stopping = false;
 const shutdown = async () => {

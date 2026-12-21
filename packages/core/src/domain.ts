@@ -79,6 +79,9 @@ export interface User {
 
 /** The authenticated caller of the public API. */
 export interface Principal {
+  /** Opaque reference to this login's Analyst grant. Internal to chat admission. */
+  analystSessionId?: string;
+  gitlabSession?: true;
   userId: string;
   email: string;
   displayName: string;

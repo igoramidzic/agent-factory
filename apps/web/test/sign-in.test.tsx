@@ -82,3 +82,30 @@ it("keeps manual token login available after a mismatched provider return", asyn
   expect(api).toHaveBeenCalledOnce();
   expect(onToken).not.toHaveBeenCalled();
 });
+
+it("never uses an Analyst callback as a GitLab or primary sign-in", async () => {
+  sessionStorage.setItem(
+    "af.redirect-sign-in",
+    JSON.stringify({
+      provider: "analyst",
+      state: "abc",
+      userId: "pat",
+      redirectUri: location.href,
+      verifier: "v".repeat(64),
+      nonce: "n".repeat(24),
+    }),
+  );
+  history.replaceState(null, "", "/?code=temporary&state=abc");
+  const api = vi.fn<typeof fetch>(async (url) =>
+    url === "/v1/auth/gitlab/oauth" ? Response.json(gitlab) : new Response(null, { status: 404 }),
+  );
+  vi.stubGlobal("fetch", api);
+  const { SignIn } = await import("../src/pages/sign-in");
+  const onToken = vi.fn();
+  render(<SignIn onToken={onToken} />);
+  await screen.findByText(/Sign in to Boxes first/);
+  await screen.findByRole("button", { name: "Sign in with GitLab" });
+  expect(api.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+  expect(onToken).not.toHaveBeenCalled();
+  expect((await import("../src/lib/redirect-sign-in")).takeAnalystCallback()).toBeNull();
+});

@@ -799,8 +799,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         ? ("Prepare " + snapshot.name + " · " + input.repo.name).slice(0, 120)
         : input.title;
     const { rows } = await db.query<TaskRow>(
-      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state,project_id,environment,id,workspace_route)
-       VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9,coalesce($10::uuid,gen_random_uuid()),$11) RETURNING *`,
+      `INSERT INTO tasks (requester_id, prompt, title, options, tla_id, repo_id, state,project_id,environment,id,workspace_route,analyst_session_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9,coalesce($10::uuid,gen_random_uuid()),$11,$12) RETURNING *`,
       [
         input.requesterId,
         input.prompt,
@@ -813,6 +813,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         toJson(snapshot),
         taskId,
         toJson(input.workspaceRoute ?? managedWorkspaceRoute),
+        input.options.workflow === "conversation" ? input.analystSessionId : null,
       ],
     );
     const task = rows[0]!;
@@ -1088,6 +1089,16 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  // Serialize with the queue under lockTask. A fresh turn can adopt the sending
+  // login. A mixed-session turn loses delegation until the next idle follow-up.
+  private async bindAnalystSession(db: Queryable, task: TaskRow, sessionId?: string) {
+    if (task.options.workflow !== "conversation" || task.analyst_session_id === (sessionId ?? null))
+      return;
+    const next = isTerminal(task.status) ? sessionId : null;
+    if (next || task.analyst_session_id)
+      await db.query("UPDATE tasks SET analyst_session_id=$2 WHERE id=$1", [task.id, next]);
+  }
+
   async postMessage(
     taskId: string,
     text: string,
@@ -1096,6 +1107,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     scopeVersion?: number,
     queue = false,
     origin?: { sideChatId: string } | Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
+    analystSessionId?: string,
   ): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
@@ -1193,6 +1205,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (task.status === "running" && task.cancel_requested) {
         throw new StoreError("conflict", `task ${taskId} is being cancelled`);
       }
+      await this.bindAnalystSession(db, task, analystSessionId);
       if (task.status === "queued" || task.status === "running") {
         // Guidance for the turn in progress. The worker picks it up while it runs;
         // the row lock orders this against the run finishing, so a message that
@@ -1306,7 +1319,11 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return rows;
   }
 
-  async actOnQueuedMessage(taskId: string, input: QueuedMessageAction): Promise<Task> {
+  async actOnQueuedMessage(
+    taskId: string,
+    input: QueuedMessageAction,
+    analystSessionId?: string,
+  ): Promise<Task> {
     const { seq, action } = input;
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
@@ -1321,6 +1338,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         (row) => Number(row.seq) === seq,
       );
       if (!message) throw new StoreError("conflict", "This message is no longer queued.");
+      if (action !== "remove") await this.bindAnalystSession(db, task, analystSessionId);
       if (action === "edit")
         await this.insertEvent(db, taskId, "message.edited", { queuedSeq: seq, text: input.text });
       else if (action === "steer")
@@ -2265,6 +2283,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         execution?: ExecutionClaim;
         publication?: PublicationClaim;
         privateReview?: ReviewRow | undefined;
+        analystConnected?: boolean;
       })
     | null
   > {
@@ -2393,6 +2412,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         ...(conversationLimit !== undefined && {
           queueMs: Math.round(task.queue_ms),
           privateReview: await reviewTurn(db, task),
+          ...(task.analyst_session_id && { analystConnected: true }),
         }),
       };
     });
@@ -2828,16 +2848,42 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return mapUser(rows[0]!);
   }
 
-  async createApiToken(input: {
-    userId: string;
-    name: string;
-    tokenHash: string;
-  }): Promise<{ id: string }> {
+  async createApiToken(
+    input: Parameters<DirectoryStore["createApiToken"]>[0],
+  ): Promise<{ id: string }> {
+    const { userId, name, tokenHash, gitlabSession } = input;
     const { rows } = await this.pool.query<{ id: string }>(
-      "INSERT INTO api_tokens (user_id, name, token_hash) VALUES ($1, $2, $3) RETURNING id",
-      [input.userId, input.name, input.tokenHash],
+      `INSERT INTO api_tokens (user_id, name, token_hash, gitlab_session)
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [userId, name, tokenHash, gitlabSession ?? false],
     );
     return { id: rows[0]!.id };
+  }
+
+  async connectAnalyst(
+    userId: string,
+    tokenHash: string,
+    analyst: { sealed: string; expiresAt: Date },
+  ): Promise<boolean> {
+    // Clear expired ciphertext after a successful connection. Skip other
+    // logins being renewed or used concurrently instead of blocking them.
+    const result = await this.pool.query(
+      `WITH connected AS (
+         UPDATE api_tokens SET analyst_grant=$3, analyst_expires_at=$4
+         WHERE user_id=$1 AND token_hash=$2 AND gitlab_session AND revoked_at IS NULL
+           AND mcp_expires_at IS NULL AND $4::timestamptz > now()
+         RETURNING id
+       ), expired AS (
+         UPDATE api_tokens SET analyst_grant=NULL, analyst_expires_at=NULL WHERE id IN (
+           SELECT id FROM api_tokens
+           WHERE analyst_expires_at <= now() AND id <> (SELECT id FROM connected)
+           ORDER BY analyst_expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
+         )
+       )
+       SELECT id FROM connected`,
+      [userId, tokenHash, analyst.sealed, analyst.expiresAt],
+    );
+    return result.rowCount === 1;
   }
 
   async createMcpToken(userId: string, name: string, tokenHash: string): Promise<McpToken> {
@@ -2867,23 +2913,45 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return result.rowCount === 1;
   }
 
-  async findUserByTokenHash(tokenHash: string, mcpOnly = false): Promise<User | null> {
-    const { rows } = await this.pool.query<UserRow>(
+  async findUserByTokenHash(
+    tokenHash: string,
+    mcpOnly = false,
+  ): Promise<(User & { gitlabSession?: true; analystSessionId?: string }) | null> {
+    const { rows } = await this.pool.query<
+      UserRow & { gitlab_session: boolean; analyst_session_id: string | null }
+    >(
       `WITH t AS (
          UPDATE api_tokens SET last_used_at = now()
          WHERE token_hash = $1 AND revoked_at IS NULL
            AND (CASE WHEN $2 THEN mcp_expires_at > now() ELSE mcp_expires_at IS NULL END)
-         RETURNING user_id
+         RETURNING user_id, gitlab_session, CASE WHEN analyst_expires_at > now() THEN id END AS analyst_session_id
        )
-       SELECT u.* FROM users u JOIN t ON t.user_id = u.id`,
+       SELECT u.*, t.gitlab_session, t.analyst_session_id FROM users u JOIN t ON t.user_id = u.id`,
       [tokenHash, mcpOnly],
     );
-    return rows[0] ? mapUser(rows[0]) : null;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      ...mapUser(row),
+      ...(row.gitlab_session && { gitlabSession: true }),
+      ...(row.analyst_session_id && { analystSessionId: row.analyst_session_id }),
+    };
+  }
+
+  async analystGrant(taskId: string, requesterId: string): Promise<string | null> {
+    const { rows } = await this.pool.query<{ analyst_grant: string }>(
+      `SELECT a.analyst_grant FROM tasks t
+       JOIN api_tokens a ON a.id=t.analyst_session_id AND a.user_id=t.requester_id
+       WHERE t.id=$1 AND t.requester_id=$2 AND t.options->>'workflow'='conversation'
+         AND a.gitlab_session AND a.revoked_at IS NULL AND a.mcp_expires_at IS NULL AND a.analyst_expires_at > now()`,
+      [taskId, requesterId],
+    );
+    return rows[0]?.analyst_grant ?? null;
   }
 
   async revokeApiTokens(userId: string): Promise<number> {
     const result = await this.pool.query(
-      "UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
+      "UPDATE api_tokens SET revoked_at=now(), analyst_grant=NULL, analyst_expires_at=NULL WHERE user_id=$1 AND revoked_at IS NULL",
       [userId],
     );
     return result.rowCount ?? 0;
@@ -2891,7 +2959,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   async revokeApiToken(tokenHash: string): Promise<boolean> {
     const result = await this.pool.query(
-      "UPDATE api_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL",
+      "UPDATE api_tokens SET revoked_at=now(), analyst_grant=NULL, analyst_expires_at=NULL WHERE token_hash=$1 AND revoked_at IS NULL",
       [tokenHash],
     );
     return (result.rowCount ?? 0) > 0;

@@ -546,6 +546,22 @@ it("cleans up old option wording without rewriting a requester's own instruction
 });
 
 describe("chat activity", () => {
+  it("distinguishes a Codebase Analyst lookup from direct repository reads", () => {
+    const analyst = { role: "author", tool: "ask_codebase_analyst", toolCallId: "a" };
+    const started = event("agent.tool", { ...analyst, phase: "started" });
+    const read = event("agent.tool", { role: "author", tool: "read_file", summary: "src/fee.ts" });
+    const finished = event("agent.tool", { ...analyst, phase: "finished", isError: false });
+    const failed = event("agent.tool", { ...analyst, phase: "finished", isError: true });
+    const label = (active: boolean, ...events: EventDto[]) => {
+      const [group] = threadEntries(buildTimeline(events)).entries;
+      if (group?.kind !== "tools") throw new Error("Expected grouped tools");
+      return toolLabel(group.tools, active);
+    };
+    expect(label(true, started, read)).toBe("Asking Codebase Analyst and reading fee.ts");
+    expect(label(false, started, finished)).toBe("Asked Codebase Analyst");
+    expect(label(false, started, failed)).toBe("Couldn’t ask Codebase Analyst");
+  });
+
   it("pairs parallel results by step and keeps the earlier call live across commentary", () => {
     const tool = { role: "reviewer", tool: "view_file" };
     const entries = buildTimeline([

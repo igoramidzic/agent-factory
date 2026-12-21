@@ -259,3 +259,76 @@ describe("discovering configuration from a nested directory", () => {
     expect(process.env.AF_TEST_DEFAULT).toBe("local");
   });
 });
+
+describe("Codebase Analyst", () => {
+  const configured = {
+    AF_GITLAB_SIGNIN: "true",
+    AF_CODEBASE_ANALYST_URL: "https://graph.example.test/services/code///",
+    AF_CODEBASE_ANALYST_OIDC_ISSUER: "https://auth.example.test/oauth2/default",
+    AF_CODEBASE_ANALYST_OIDC_CLIENT_ID: "analyst-client",
+    AF_SECRET_KEY: "test-only-secret-key",
+  };
+  it("keeps both profiles off by default and preserves the gateway path", () => {
+    for (const AF_PROFILE of ["cloud", "local"])
+      expect(loadEnv({ AF_PROFILE }).AF_CODEBASE_ANALYST_URL).toBeUndefined();
+    const target = "https://graph.example.test/services/code/chat/stream";
+    expect(loadEnv(configured)).toMatchObject({
+      AF_CODEBASE_ANALYST_URL: target,
+      AF_CODEBASE_ANALYST_TIMEOUT_MS: 60000,
+      AF_GITLAB_SIGNIN: true,
+    });
+    const explicit = loadEnv({
+      ...configured,
+      AF_CODEBASE_ANALYST_URL: target,
+      AF_CODEBASE_ANALYST_TIMEOUT_MS: "2500",
+    });
+    expect(explicit.AF_CODEBASE_ANALYST_URL).toBe(target);
+    expect(explicit.AF_CODEBASE_ANALYST_TIMEOUT_MS).toBe(2500);
+    expect(explicit.AF_OIDC_ISSUER).toBeUndefined();
+  });
+
+  it.each(["https://app.example.test", "https://app.example.test/"])(
+    "preserves the registered spelling of the Okta root URI %s",
+    (value) => {
+      expect(
+        loadEnv({ ...configured, AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: value })
+          .AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI,
+      ).toBe(value);
+    },
+  );
+
+  it.each([
+    "http://app.example.test/",
+    "https://user:pass@app.example.test/",
+    "https://app.example.test/callback",
+    "https://app.example.test/path/..",
+    "https://app.example.test/?a=1",
+    "https://app.example.test/#",
+  ])("requires an exact HTTPS root redirect URI (%#)", (value) => {
+    expect(() => loadEnv({ ...configured, AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI: value })).toThrow(
+      "AF_CODEBASE_ANALYST_ROOT_REDIRECT_URI",
+    );
+  });
+
+  it.each([
+    "http://graph.test",
+    "file:///etc",
+    "https://user:secret@graph.test",
+    "https://graph.test?q=1",
+    "https://graph.test/#url",
+  ])("rejects unsafe endpoints (%#)", (AF_CODEBASE_ANALYST_URL) => {
+    expect(() => loadEnv({ ...configured, AF_CODEBASE_ANALYST_URL })).toThrow(
+      "AF_CODEBASE_ANALYST_URL",
+    );
+  });
+  it.each([
+    { AF_SECRET_KEY: "" },
+    { AF_CODEBASE_ANALYST_OIDC_CLIENT_ID: "" },
+    { AF_CODEBASE_ANALYST_OIDC_ISSUER: "http://insecure.test" },
+    { AF_GITLAB_SIGNIN: "false" },
+    { AF_PROFILE: "local" },
+    { AF_CODEBASE_ANALYST_TIMEOUT_MS: "0" },
+  ])("refuses incomplete or unsafe Analyst settings (%#)", (override) => {
+    expect(() => loadEnv({ ...configured, ...override })).toThrow();
+  });
+});

@@ -50,6 +50,9 @@ export interface AccountClient {
   oidcConfig(): Promise<OidcConfig>;
   /** Trades the code the identity provider sent the browser back with for a token of the factory's own. */
   oidcLogin(input: OidcLoginRequest): Promise<OidcLoginResponse>;
+  /** Connect Codebase Analyst for the current factory session. */
+  analystConfig(signal?: AbortSignal): Promise<OidcConfig>;
+  connectAnalyst(input: OidcLoginRequest, signal?: AbortSignal): Promise<{ ok: true }>;
   /** Revokes the token this client was created with. */
   logout(): Promise<void>;
 }
@@ -63,11 +66,13 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
     route: string,
     schema: S,
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<z.output<S>> {
     let response: Response;
     try {
       response = await doFetch(`${baseUrl}${API_PREFIX}${route}`, {
         method,
+        ...(signal && { signal }),
         headers: {
           accept: "application/json",
           ...(options.token ? { authorization: `Bearer ${options.token}` } : {}),
@@ -111,6 +116,9 @@ export function createAccountClient(options: AccountClientOptions): AccountClien
       call("POST", ROUTES.authGitlabOAuth, gitlabLoginResponseSchema, input),
     oidcConfig: () => call("GET", ROUTES.authOidc, oidcConfigSchema),
     oidcLogin: (input) => call("POST", ROUTES.authOidc, oidcLoginResponseSchema, input),
+    analystConfig: (signal) => call("GET", ROUTES.analyst, oidcConfigSchema, undefined, signal),
+    connectAnalyst: (input, signal) =>
+      call("POST", ROUTES.analyst, okResponseSchema, input, signal),
     logout: async () => {
       await call("POST", ROUTES.authLogout, okResponseSchema);
     },

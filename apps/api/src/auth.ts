@@ -42,6 +42,8 @@ export function createTokenAuth(
       if (!user) return null;
       return {
         userId: user.id,
+        ...(user.gitlabSession && { gitlabSession: true as const }),
+        ...(user.analystSessionId && { analystSessionId: user.analystSessionId }),
         email: user.email,
         displayName: user.displayName,
         isAdmin: user.isAdmin,

@@ -1,6 +1,6 @@
 # A machine per task: runners
 
-For saved, multi-repository chat environments, follow [the deployment and rollback guide](saved-environments.md). Apply migrations through [0036](../packages/db/migrations/0036_public_dependencies.sql) and update all queue readers before enabling this release. The job must support the pinned environment contract. The process idle timer below is independent of prepared workspace retention.
+For saved, multi-repository chat environments, follow [the deployment and rollback guide](saved-environments.md). Apply migrations through [0037](../packages/db/migrations/0037_analyst_sessions.sql) and update all queue readers before enabling this release. The job must support the pinned environment contract. The process idle timer below is independent of prepared workspace retention.
 
 In [the one-container deployment](cloud-run.md) the service that shows the web app is also the machine every task runs on. It is sized for a task (2 CPUs, 4 GiB) and it is on all day, whether or not anyone has asked for anything.
 

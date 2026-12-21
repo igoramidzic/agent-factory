@@ -14,6 +14,14 @@ For a [saved setup or multiple edit targets](saved-environments.md#work-across-r
 
 **By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
 
+## Ask Codebase Analyst
+
+If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), sign in with GitLab. If your deployment shares the main site’s sign-in, sign in there first and open Boxes. Analyst connects in the background. If the connection expires, reopen Boxes to try again. If automatic sign-in fails or your deployment uses a dedicated sign-in, choose **Account → Connect Codebase Analyst** and sign in with the same verified email. Signing out of Boxes clears the connection for that session.
+
+In **Default environment**, try “Ask Codebase Analyst which services consume delivery fee events.” In a saved environment, try “Which other repositories would a change to this API affect?” Chat can consult the index once per turn and check the findings against files it can read. **Worked for** shows when it used Analyst. Indexed results can lag behind a branch or omit dependencies. Only inspected files can appear as verified file citations.
+
+The search can reach beyond your selected repositories, subject to the Analyst service's permissions. It leaves your working repository and edit permissions unchanged. The service receives a short question that can include project names. Keep secrets out of requests. The tool is unavailable in side chats, environment setup and Reviews.
+
 ## Sending a message
 
 Use the same text box for questions, planning and requests for changes. After selecting a working repository, ask directly to implement a change or run checks. These actions depend on your permissions and the tools enabled by the deployment. Review the draft in **Changes** before confirming publication.
@@ -52,7 +60,7 @@ The web composer accepts text only. API clients can still send a validated sourc
 
 ## Compatibility
 
-Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0036](../packages/db/migrations/0036_public_dependencies.sql) for workspace routing and package access. The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0037](../packages/db/migrations/0037_analyst_sessions.sql) for workspace routing, package access and Analyst sessions. The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
 New chat requires saved environment support. If the API is incompatible, the composer keeps the unsent prompt and blocks submission. Existing background task integrations retain their API behavior.
 

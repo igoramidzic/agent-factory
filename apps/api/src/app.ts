@@ -125,6 +125,7 @@ import type { GitLabSignIn } from "./gitlab-signin";
 import type { Reviews } from "./reviews";
 import type { TaskRequests } from "./requests";
 import type { createSideChats } from "./side-chats";
+import type { createAnalyst } from "./analyst";
 import type { OidcSignIn } from "./oidc-signin";
 import { generateMcpToken, hashToken } from "./auth";
 import { HttpError, publicError } from "./errors";
@@ -172,6 +173,7 @@ export interface AppOptions {
   gitlabSignIn?: GitLabSignIn;
   /** Sign-in with a company identity provider: see AF_OIDC_ISSUER. */
   oidcSignIn?: OidcSignIn;
+  analyst?: ReturnType<typeof createAnalyst>;
   /** The built web app, served on this port for everything that is not the API. */
   web?: WebApp;
   /** For runners that have no database to reach: see AF_RUNNER_API. Absent: no such routes. */
@@ -780,7 +782,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
       projectId: body.projectId,
-      ...(conversation && { workspaceRoute: body.workspaceRoute ?? managedWorkspaceRoute }),
+      ...(conversation && {
+        workspaceRoute: body.workspaceRoute ?? managedWorkspaceRoute,
+        analystSessionId: principal.analystSessionId,
+      }),
       environment: body.environment,
       ...(targets && { editRepoIds: targets.map((target) => target.id) }),
       requestId: body.requestId,
@@ -1041,9 +1046,51 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           ...(options.gitlabEnabled === false && { gitlabAvailable: false }),
           ...(demo && { jiraDemo: true }),
           seesAllTasks: false,
+          ...(options.analyst &&
+            principal.gitlabSession && {
+              analyst: {
+                connected: !!principal.analystSessionId,
+                rootRedirectUri: options.analyst.rootRedirectUri,
+              },
+            }),
           ...(reviews && (await reviews.available(principal.userId)) && { reviewsAvailable: true }),
         };
       });
+
+      const analyst = options.analyst;
+      if (analyst) {
+        function gitlabPrincipal(request: FastifyRequest) {
+          const principal = principalOf(request);
+          if (!principal.gitlabSession)
+            throw new HttpError(
+              403,
+              "analyst_access",
+              "Sign in with GitLab to connect Codebase Analyst.",
+            );
+          return principal;
+        }
+        api.get(ROUTES.analyst, async (request, reply) => {
+          gitlabPrincipal(request);
+          reply.header("cache-control", "private, no-store");
+          return analyst.config();
+        });
+        api.post(ROUTES.analyst, async (request) => {
+          const principal = gitlabPrincipal(request);
+          if (!loginStarts.take(principal.userId))
+            throw new HttpError(
+              429,
+              "rate_limited",
+              "Too many connection attempts. Try again later.",
+            );
+          const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+          if (!token) throw new HttpError(403, "analyst_access", "Invalid session.");
+          return analyst.connect(
+            principal,
+            hashToken(token),
+            parse(oidcLoginRequestSchema, request.body),
+          );
+        });
+      }
 
       api.get("/catalog", (request, reply) => {
         reply.header("cache-control", "private, no-store");
@@ -1559,6 +1606,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           body.scopeVersion,
           body.queue,
           body.sideChatId ? { sideChatId: body.sideChatId } : undefined,
+          principalOf(request).analystSessionId,
         );
         // A chat that is worked on again belongs back in the lists.
         return detail(task.archivedAt ? await store.setArchived(task.id, false) : posted, request);
@@ -1567,7 +1615,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages/queue", async (request) => {
         const task = await ownTask(request);
         const input = parse(queuedMessageActionSchema, request.body);
-        return detail(await store.actOnQueuedMessage(task.id, input), request);
+        return detail(
+          await store.actOnQueuedMessage(task.id, input, principalOf(request).analystSessionId),
+          request,
+        );
       });
 
       api.post("/tasks/:id/workspace/extend", async (request) => {

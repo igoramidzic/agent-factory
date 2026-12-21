@@ -35,6 +35,7 @@ export function writeToken(token: string | null): void {
 
 export interface Session {
   user: MeResponse["user"];
+  analyst?: { connected: boolean; connect: (signal: AbortSignal) => Promise<void> } | undefined;
   gitlabAvailable?: boolean | undefined;
   jiraDemo?: boolean | undefined;
   reviewsAvailable?: boolean | undefined;

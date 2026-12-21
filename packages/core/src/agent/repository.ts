@@ -240,6 +240,7 @@ async function sourceTools(
     tool: RepositoryTool,
     summary: string,
     work: (ranges: FileCitation[]) => Promise<string>,
+    failure?: (error: unknown) => string,
   ): Promise<ToolOutput> {
     signal.throwIfAborted();
     if (metrics) metrics.toolCalls++;
@@ -284,7 +285,10 @@ async function sourceTools(
     } catch (cause) {
       signal.throwIfAborted();
 
-      error = cause instanceof RepositoryError ? readErrors[cause.code] : readErrors.unavailable;
+      error =
+        cause instanceof RepositoryError
+          ? readErrors[cause.code]
+          : (failure?.(cause) ?? readErrors.unavailable);
       if (metrics && (error === readErrors.limit || error === readErrors.discovery))
         metrics.limited = true;
       content = error;

@@ -10,6 +10,7 @@ import { errorMessage } from "@/lib/format";
 import {
   redirectCallback,
   startRedirectSignIn,
+  takeAnalystCallback,
   type RedirectProvider,
 } from "@/lib/redirect-sign-in";
 import { API_BASE_URL } from "@/lib/session";
@@ -100,6 +101,11 @@ export function SignIn({
     callbackTaken = true;
     if ("error" in redirectCallback) {
       setError(redirectCallback.error);
+      return;
+    }
+    if (redirectCallback.provider === "analyst") {
+      if (takeAnalystCallback())
+        setError("Sign in to Boxes first, then connect Codebase Analyst from Account.");
       return;
     }
     const { provider, ...callback } = redirectCallback;

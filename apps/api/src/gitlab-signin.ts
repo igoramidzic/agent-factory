@@ -173,6 +173,7 @@ export function createGitLabSignIn(options: GitLabSignInOptions): GitLabSignIn {
     await store.createApiToken({
       userId: user.id,
       name: "gitlab sign-in",
+      gitlabSession: true,
       tokenHash: hashToken(token),
     });
     return {

@@ -116,6 +116,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  /** Internal login binding for this chat turn, never part of the task projection. */
+  analystSessionId?: string;
   /** Applied only at insertion, independent of the request fingerprint. */
   defaultModel?: string;
   /** Atomically acknowledge an authorized demo comment with the new task. */
@@ -258,8 +260,13 @@ export interface TaskStore extends PipelineStore {
     scopeVersion?: number,
     queue?: boolean,
     origin?: { sideChatId: string },
+    analystSessionId?: string,
   ): Promise<Task>;
-  actOnQueuedMessage(taskId: string, input: QueuedMessageAction): Promise<Task>;
+  actOnQueuedMessage(
+    taskId: string,
+    input: QueuedMessageAction,
+    analystSessionId?: string,
+  ): Promise<Task>;
   /**
    * A queued or waiting task is cancelled on the spot (pending questions are
    * cancelled, `task.cancelled` appended). A running task gets `cancelRequested`
@@ -356,17 +363,26 @@ export interface DirectoryStore {
     isAdmin: boolean;
     scmLogins: Record<string, string>;
   }): Promise<User>;
-  /** Stores only a hash. `tokenHash` is the hex SHA-256 of the token. */
+  /** Only the GitLab sign-in flow marks a login as eligible for delegated access. */
   createApiToken(input: {
     userId: string;
     name: string;
     tokenHash: string;
+    gitlabSession?: true;
   }): Promise<{ id: string }>;
+  connectAnalyst(
+    userId: string,
+    tokenHash: string,
+    analyst: { sealed: string; expiresAt: Date },
+  ): Promise<boolean>;
   createMcpToken(userId: string, name: string, tokenHash: string): Promise<McpToken>;
   listMcpTokens(userId: string): Promise<McpToken[]>;
   revokeMcpToken(userId: string, id: string): Promise<boolean>;
   /** Only live tokens of the requested kind can match. Records last use. */
-  findUserByTokenHash(tokenHash: string, mcpOnly?: boolean): Promise<User | null>;
+  findUserByTokenHash(
+    tokenHash: string,
+    mcpOnly?: boolean,
+  ): Promise<(User & { gitlabSession?: true; analystSessionId?: string }) | null>;
   revokeApiTokens(userId: string): Promise<number>;
   /** Revokes one token. False when there is no live token with that hash. */
   revokeApiToken(tokenHash: string): Promise<boolean>;

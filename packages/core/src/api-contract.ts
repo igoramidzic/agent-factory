@@ -299,6 +299,7 @@ export const fileCitationSchema = z
   .refine((c) => c.endLine >= c.startLine);
 export type FileCitation = z.infer<typeof fileCitationSchema>;
 const repositoryTool = z.enum([
+  "ask_codebase_analyst",
   "search_repositories",
   "propose_repository",
   "resolve_revision",
@@ -503,6 +504,7 @@ const conversationTiming = z.object({
   queueMs: tokens.optional(),
   totalMs: tokens.optional(),
   resolutionMs: tokens.optional(),
+  analystMs: tokens.optional(),
   modelMs: z
     .array(tokens)
     .max(conversationLimits.afterEdit + 1 + 2 * maxClaims)
@@ -1067,6 +1069,14 @@ export const meResponseSchema = z.object({
   }),
   /** Always false. Retained for older clients. */
   seesAllTasks: z.boolean().default(false),
+  /** Omitted on deployments without Codebase Analyst. */
+  analyst: z
+    .object({
+      connected: z.boolean(),
+      /** Present for Okta popup sign-in using the existing root SPA registration. */
+      rootRedirectUri: z.string().url().optional(),
+    })
+    .optional(),
   reviewsAvailable: z.boolean().optional(),
   jiraDemo: z.boolean().optional(),
   gitlabAvailable: z.boolean().optional(),
@@ -1446,6 +1456,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  * Routes (all under /v1; with token auth they require `Authorization: Bearer <token>`):
  *
  *   GET  /me                      -> MeResponse
+ *   GET  /me/codebase-analyst     -> OidcConfig
+ *   POST /me/codebase-analyst     -> { ok: true }         body: OidcLoginRequest
  *   GET  /me/token-usage?timeZone=... -> TokenUsage    daily totals for the caller over 26 weeks
  *   GET  /me/mcp-tokens           -> McpTokenDto[]        live credentials for the caller
  *   POST /me/mcp-tokens           -> IssuedMcpToken       token shown once
@@ -1510,6 +1522,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export const ROUTES = {
   jira: "/jira",
   me: "/me",
+  analyst: "/me/codebase-analyst",
   mcp: "/mcp",
   tokenUsage: "/me/token-usage",
   mcpTokens: "/me/mcp-tokens",

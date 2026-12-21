@@ -54,6 +54,8 @@ export function executionIdentity(row: ExecutionRow) {
 }
 
 export interface TaskRow {
+  /** Internal only. Never project into Task, events, transcripts or runner payloads. */
+  analyst_session_id: string | null;
   project_id: string | null;
   environment: Task["environment"] | null;
   workspace_route: WorkspaceRoute;

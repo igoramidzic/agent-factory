@@ -236,6 +236,9 @@ importers:
       '@af/scm-gitlab':
         specifier: workspace:*
         version: link:../../packages/scm-gitlab
+      eventsource-parser:
+        specifier: ^4.1.3
+        version: 4.1.3
       fastify:
         specifier: ^5.12.8
         version: 5.12.8

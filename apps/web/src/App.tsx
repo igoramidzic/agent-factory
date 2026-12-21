@@ -10,6 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { errorMessage } from "@/lib/format";
+import { useAnalystSignIn } from "@/hooks/use-analyst-sign-in";
+import type { OidcLoginRequest } from "@af/core/api-contract";
+import {
+  AnalystPopupBlockedError,
+  requestAnalystCodeAtRoot,
+  startRedirectSignIn,
+  takeAnalystCallback,
+} from "@/lib/redirect-sign-in";
 import {
   API_BASE_URL,
   clientsFor,
@@ -60,32 +68,102 @@ function Signed({
       clientsFor(token, () => onSignedOut(token ? "Your sign-in has ended. Sign in again." : null)),
     [token, onSignedOut],
   );
+  // Both flows send the code to the same signed-in API session. No Okta
+  // access or ID token is passed through the web client.
+  const completeAnalyst = useCallback(
+    async (input: OidcLoginRequest, signal?: AbortSignal) => {
+      try {
+        await clients.account.connectAnalyst(input, signal);
+        if (signal?.aborted) return false;
+        toast.success("Codebase Analyst connected.");
+        return true;
+      } catch (error) {
+        if (!signal?.aborted)
+          toast.error(
+            error instanceof ApiError && error.code === "analyst_identity"
+              ? "Connect with the verified company email for your GitLab account."
+              : "Couldn’t connect Codebase Analyst. Try again from Account.",
+          );
+        return false;
+      }
+    },
+    [clients],
+  );
   const me = useQuery({
     queryKey: ["me", token],
-    queryFn: () => clients.client.me(),
+    queryFn: async () => {
+      const identity = await clients.client.me();
+      const callback = takeAnalystCallback();
+      if (!callback) return identity;
+      // The factory session may have changed in another tab during the redirect.
+      if (
+        !token ||
+        !identity.analyst ||
+        identity.analyst.rootRedirectUri ||
+        callback.userId !== identity.user.id ||
+        !callback.input
+      ) {
+        toast.error("Couldn’t connect Codebase Analyst. Try again from Account.");
+        return identity;
+      }
+      return (await completeAnalyst(callback.input))
+        ? { ...identity, analyst: { connected: true } }
+        : identity;
+    },
     staleTime: Infinity,
   });
 
-  const session = useMemo<Session | null>(
-    () =>
-      me.data
-        ? {
-            user: me.data.user,
-            jiraDemo: me.data.jiraDemo,
-            gitlabAvailable: me.data.gitlabAvailable,
-            reviewsAvailable: me.data.reviewsAvailable,
-            ...clients,
-            signOut: token
-              ? () => {
-                  // Revoked at the API too, so the token is worthless once it leaves this browser.
-                  void clients.account.logout().catch(() => undefined);
-                  onSignedOut(null);
-                }
-              : null,
+  const { showConnect, markConnected } = useAnalystSignIn(token, me.data?.analyst, clients.account);
+  const session = useMemo<Session | null>(() => {
+    const identity = me.data;
+    if (!identity) return null;
+    const { user } = identity;
+    const root = identity.analyst?.rootRedirectUri;
+    async function connect(signal: AbortSignal) {
+      try {
+        if (!root) {
+          const config = await clients.account.analystConfig(signal);
+          if (!signal.aborted) await startRedirectSignIn("analyst", config, user.id);
+          return;
+        }
+        const input = await requestAnalystCodeAtRoot(
+          root,
+          () => clients.account.analystConfig(signal),
+          signal,
+        );
+        if (!signal.aborted && (await completeAnalyst(input, signal))) {
+          markConnected();
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof AnalystPopupBlockedError)
+          toast.error("Allow popups for this site, then connect Codebase Analyst again.");
+        else if (root)
+          toast.error(
+            "Couldn’t connect Codebase Analyst. Sign in at the main site, then try again from Account.",
+          );
+        else toast.error("Couldn’t start the Codebase Analyst connection. Try again.");
+      }
+    }
+    return {
+      user: identity.user,
+      analyst:
+        showConnect && identity.analyst
+          ? { connected: identity.analyst.connected, connect }
+          : undefined,
+      jiraDemo: identity.jiraDemo,
+      gitlabAvailable: identity.gitlabAvailable,
+      reviewsAvailable: identity.reviewsAvailable,
+      ...clients,
+      signOut: token
+        ? () => {
+            // Revoked at the API too, so the token is worthless once it leaves this browser.
+            void clients.account.logout().catch(() => undefined);
+            onSignedOut(null);
           }
         : null,
-    [me.data, clients, token, onSignedOut],
-  );
+    };
+  }, [me.data, clients, token, onSignedOut, completeAnalyst, showConnect, markConnected]);
 
   if (!session) {
     return (
