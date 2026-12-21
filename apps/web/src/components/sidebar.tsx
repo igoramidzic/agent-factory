@@ -7,16 +7,11 @@ import {
   ChevronDownIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
-  CircleHelpIcon,
-  Clock3Icon,
   GitPullRequestIcon,
-  LoaderCircleIcon,
-  OctagonXIcon,
   PanelLeftCloseIcon,
   SlidersHorizontalIcon,
   SquarePenIcon,
   XIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -88,32 +83,38 @@ const UNDER_NAME = "pl-7.5";
 /** Said in place of a list that has nothing in it. */
 const EMPTY = "flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground";
 
-/** Only states worth a glance get a mark. The rest show nothing. */
-const GLYPH: Partial<Record<ChatState, { icon: LucideIcon; className: string }>> = {
-  "needs-you": { icon: CircleHelpIcon, className: "text-primary" },
-  waiting: { icon: CircleHelpIcon, className: "text-muted-foreground" },
-  working: { icon: LoaderCircleIcon, className: "text-info motion-safe:animate-spin" },
-  queued: { icon: Clock3Icon, className: "text-muted-foreground" },
-  failed: { icon: OctagonXIcon, className: "text-negative/80" },
+/** Gray and fading in and out while there is work under way. */
+const BUSY_DOT = "bg-muted-foreground motion-safe:animate-breathe";
+/** Blue, since the default themes' `primary` is only black or white. */
+const UNREAD_DOT = "bg-blue-500 dark:bg-info";
+/** Like `info`, the light themes darken `warning` for text, too dull for a dot. */
+const QUESTION_DOT = "bg-yellow-500 dark:bg-warning";
+/** Only states worth a glance get a dot. A finished chat that has been read shows nothing. */
+const DOT: Partial<Record<ChatState, string>> = {
+  working: BUSY_DOT,
+  queued: BUSY_DOT,
+  "new-result": UNREAD_DOT,
+  "needs-you": QUESTION_DOT,
+  waiting: QUESTION_DOT,
+  "new-failure": "bg-negative",
+  failed: "bg-negative",
 };
 
 function ChatMark({ state }: { state: ChatState }) {
-  // News is a dot, the way unread things are marked everywhere else.
-  if (state === "new-result" || state === "new-failure")
-    return (
-      <span aria-hidden="true" className="grid size-3.5 shrink-0 place-items-center">
-        <span
-          className={cn(
-            "size-2 rounded-full",
-            state === "new-failure" ? "bg-negative" : "bg-positive",
-          )}
-        />
-      </span>
-    );
-  const glyph = GLYPH[state];
-  if (!glyph) return null;
-  const { icon: Icon, className } = glyph;
-  return <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", className)} />;
+  const dot = DOT[state];
+  if (!dot) return null;
+  return (
+    <span
+      aria-hidden="true"
+      title={CHAT_STATE_LABEL[state]}
+      className="grid size-3.5 shrink-0 place-items-center"
+    >
+      <span
+        data-slot="chat-dot"
+        className={cn("size-1.75 rounded-full motion-safe:transition-colors", dot)}
+      />
+    </span>
+  );
 }
 
 /** How wide the archive button opens on a row, which the title makes room for. */
@@ -758,7 +759,7 @@ export function Sidebar({
                   />
                   <span className="min-w-0 flex-1 truncate">New chat</span>
                   {hasUnread && (
-                    <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
+                    <span aria-hidden="true" className={cn("size-1.75 rounded-full", UNREAD_DOT)} />
                   )}
                 </Link>
                 {where.reviewsAvailable && (

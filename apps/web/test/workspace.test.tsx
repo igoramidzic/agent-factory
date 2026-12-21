@@ -97,6 +97,36 @@ it("lists recent chats newest first with what each needs, and marks the open one
   await screen.findByRole("heading", { name: "New chat page" });
 });
 
+it("marks each chat with a dot: fading for work, then unread, question or failure", async () => {
+  // Finished after this first visit, so its result is news.
+  const finishedAt = "2099-01-01T00:00:00.000Z";
+  workspace([
+    chat("Busy", { status: "running", finishedAt: null }),
+    chat("Queued", { status: "queued", finishedAt: null }),
+    chat("Unread", { finishedAt }),
+    chat("Question", { status: "awaiting_input", finishedAt: null }),
+    chat("Broken", { status: "failed", finishedAt }),
+    chat("Broken before", { status: "failed" }),
+    chat("Read"),
+  ]);
+  const list = within(await chats());
+  await list.findByRole("link", { name: "Busy, Working" });
+  const dot = (title: string) =>
+    list.getByTitle(title).querySelector("[data-slot=chat-dot]")?.className;
+  for (const title of ["Busy", "Queued"])
+    expect(dot(title)).toMatch(/bg-muted-foreground.*animate-breathe/);
+  for (const [title, color] of [
+    ["Unread", "bg-blue-500"],
+    ["Question", "bg-yellow-500"],
+    ["Broken", "bg-negative"],
+    ["Broken before", "bg-negative"],
+  ] as const) {
+    expect(dot(title)).toContain(color);
+    expect(dot(title)).not.toContain("animate-breathe");
+  }
+  expect(dot("Read")).toBeUndefined();
+});
+
 it("archives a chat from its row and leaves its page", async () => {
   const user = userEvent.setup();
   const tasks = [chat("Fix login", { updatedAt: at(3) }), chat("Old docs fix")];
