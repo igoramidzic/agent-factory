@@ -187,11 +187,20 @@ export const envSchema = z.object({
    * AF_SANDBOX_RUNTIME. `process`: directories and child processes inside the
    * calling process's own container, for a deployment that cannot start
    * containers (docs/cloud-run.md); that container is then the only boundary.
+   * `cloud-run`: Cloud Run sandboxes, started from a sandbox template by a
+   * service deployed with the sandbox launcher.
    */
-  AF_SANDBOX_PROVIDER: z.enum(["docker", "process"]).default("docker"),
+  AF_SANDBOX_PROVIDER: z.enum(["docker", "process", "cloud-run"]).default("docker"),
+  /** With `cloud-run`: the sandbox template every sandbox starts from, by name. */
+  AF_SANDBOX_CLOUD_RUN_TEMPLATE: z.string().min(1).optional(),
+  /**
+   * With `cloud-run`: whether sandboxes get outbound network. It is all or
+   * nothing: every address the service can reach, internal ones included.
+   */
+  AF_SANDBOX_CLOUD_RUN_EGRESS: flag(false),
   /**
    * Whether a chat can run shell commands in its repository. Unset: yes with
-   * `docker`, no with `process`, where a chat's commands would run inside the
+   * `docker` and `cloud-run`, no with `process`, where a chat's commands would run inside the
    * service's own container, with its network and identity. `true` accepts
    * that for a development deployment and needs AF_DEPLOYMENT_ENV=dev.
    */

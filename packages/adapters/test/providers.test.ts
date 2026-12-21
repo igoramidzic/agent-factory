@@ -54,6 +54,24 @@ describe("service configuration", () => {
     });
   });
 
+  it("builds the Cloud Run provider only from a named template, without host files", () => {
+    const cloudRun = { AF_SANDBOX_PROVIDER: "cloud-run" };
+    expect(() => createSandboxProvider(loadEnv(cloudRun), {})).toThrow(
+      /AF_SANDBOX_CLOUD_RUN_TEMPLATE/,
+    );
+    const named = { ...cloudRun, AF_SANDBOX_CLOUD_RUN_TEMPLATE: "workspace" };
+    expect(createSandboxProvider(loadEnv(named), {})).toMatchObject({
+      id: "cloud-run",
+      ignoresImages: true,
+    });
+    expect(() =>
+      createSandboxProvider(loadEnv({ ...named, AF_SANDBOX_VOLUMES: "cache:/cache" }), {}),
+    ).toThrow(/template's image/);
+    expect(() =>
+      createSandboxProvider(loadEnv({ ...named, AF_SANDBOX_CLOUD_RUN_TEMPLATE: "--rootfs" }), {}),
+    ).toThrow(/Invalid sandbox template/);
+  });
+
   it("keeps factories in separate database schemas out of each other's sandbox sweeps", async () => {
     const dir = await mkdtemp(join(tmpdir(), "af-runtime-"));
     try {

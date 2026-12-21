@@ -15,6 +15,7 @@ import {
   type ScmProvider,
   type ScmRegistry,
 } from "@af/core";
+import { createCloudRunSandboxProvider } from "@af/sandbox-cloud-run";
 import { createDockerSandboxProvider } from "@af/sandbox-docker";
 import { createProcessSandboxProvider } from "@af/sandbox-process";
 import { createGitScm, createGitHubScm } from "@af/scm-git";
@@ -173,7 +174,25 @@ export function createSandboxProvider(
         files,
       });
     }
+    case "cloud-run": {
+      if (env.AF_SANDBOX_VOLUMES || files.length) {
+        throw new Error(
+          "AF_SANDBOX_FILES and AF_SANDBOX_VOLUMES are not used with AF_SANDBOX_PROVIDER=cloud-run. Put what a sandbox needs in the sandbox template's image.",
+        );
+      }
+      if (!env.AF_SANDBOX_CLOUD_RUN_TEMPLATE) {
+        throw new Error(
+          "AF_SANDBOX_PROVIDER=cloud-run needs AF_SANDBOX_CLOUD_RUN_TEMPLATE: the name of a sandbox template in the service's configuration. See docs/cloud-run.md.",
+        );
+      }
+      return createCloudRunSandboxProvider({
+        template: env.AF_SANDBOX_CLOUD_RUN_TEMPLATE,
+        egress: env.AF_SANDBOX_CLOUD_RUN_EGRESS,
+        root: join(resolveDataDir(env), "cloud-run-sandboxes"),
+        env: sandboxEnv,
+      });
+    }
     default:
-      throw new Error(`Unknown sandbox provider. Known: docker, process.`);
+      throw new Error(`Unknown sandbox provider. Known: docker, process, cloud-run.`);
   }
 }

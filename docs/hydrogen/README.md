@@ -75,7 +75,7 @@ Check each environment and report what users will be able to do.
 | -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Read and edit  | Repository access    | A writable project supports private drafts without a shell. Read-only projects allow inspection.                                                                         |
 | Merge requests | `AF_SCM_GITLAB_MODE` | Unset means `read-write`. With write mode and no `AF_SCM_GITLAB_GIT_URL_TEMPLATE`, a chat can open an MR as the signed-in user. There is no separate publication switch. |
-| Shell commands | `AF_CHAT_SHELL`      | Unset means off with the `process` provider.                                                                                                                             |
+| Shell commands | `AF_CHAT_SHELL`      | Unset means off with the `process` provider and on with `cloud-run`.                                                                                                     |
 | Web pages      | `AF_CHAT_WEB`        | Defaults to on. Not offered while the service sends requests through a Node environment proxy: the destination address cannot be pinned.                                 |
 
 **Review write access per environment.** The old publication switch is gone. Where GitLab writes are not approved, propose `AF_SCM_GITLAB_MODE=read-only`. Confirm any impact on Reviews. Preserve personal sign-in and existing project restrictions.
@@ -121,7 +121,51 @@ Report the upstream SHA, changed files, the effective settings and abilities for
 7. Where MRs are approved, review the diff and target, then select **Create MR** only for an authorized change. Expect one branch and one ready MR linked in Changes. Check GitLab CI separately.
 8. To turn off shell commands only, remove `AF_CHAT_SHELL` from the dev service and redeploy. Drafts stay in the database. To roll back completely, pause intake, drain work, reconcile any uncertain GitLab writes and redeploy the previous images with their previous settings.
 
-**Production requirement.** Never promote the dev shell setting. Keep `AF_CHAT_SHELL` unset outside dev until commands can run in an approved isolated sandbox.
+**Production requirement.** Never promote the dev shell setting. Keep `AF_CHAT_SHELL` unset outside dev until commands can run in an approved isolated sandbox. [Cloud Run sandboxes](#prepare-cloud-run-sandboxes) are the candidate.
+
+## Prepare Cloud Run sandboxes
+
+Hydrogen, first [identify the source](#identify-the-source) and [update the local snapshot](#update-the-local-snapshot). Confirm the snapshot contains `packages/sandbox-cloud-run`. Stop and report if it does not. Read [the setup and its limits](../cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes) first. This section prepares dev only. Leave every other environment unchanged. Leave edits uncommitted for review. Do not push, deploy or apply.
+
+### Report before changing anything
+
+1. In `<RESOURCES_FOLDER>`, find the resource that defines the dev service. Report whether it is a direct `google_cloud_run_v2_service` or a company module, the Google provider version in use and the current `launch_stage`.
+2. Report whether that provider version accepts `sandbox_launcher` on the container and a `sandboxes` block with `templates` on the service template. Use the provider's schema from an initialized module, such as `terraform providers schema -json`. Do not guess. If either is missing, stop and report which one.
+3. Report the service's CPU limit, memory limit, CPU allocation, minimum and maximum instances and execution environment.
+4. Report how the service reaches the network: direct VPC egress or a connector, the egress setting and which internal ranges are reachable. Report whether an outbound proxy is configured on the API.
+5. Report which approved registry can hold a workspace image and how images are built and promoted there. Check whether the company build can produce an image from `deploy/sandbox/Containerfile` with the company certificates.
+
+### Prepare the dev change
+
+Continue only when steps 1 to 5 found no blocker.
+
+1. Propose the build of the workspace image from `deploy/sandbox/Containerfile` in the approved registry. Record the pending image reference as `<WORKSPACE_IMAGE>`. Keep the registry address out of upstream files.
+2. On the dev service's API container, set `sandbox_launcher = true`. Add one sandbox template named `workspace` with image `<WORKSPACE_IMAGE>`. Set the launch stage the provider requires for these fields.
+3. On the dev service only, replace the process shell settings with these.
+
+   ```dotenv
+   AF_SANDBOX_PROVIDER=cloud-run
+   AF_SANDBOX_CLOUD_RUN_TEMPLATE=workspace
+   AF_CHAT_WORKSPACES=2
+   AF_CHAT_WORKSPACE_IDLE_MINUTES=15
+   ```
+
+   Remove `AF_CHAT_SHELL=true` so the provider's default applies. Keep `AF_DEPLOYMENT_ENV` as it is. Leave `AF_SANDBOX_CLOUD_RUN_EGRESS` unset. Remove `AF_SANDBOX_FILES` and `AF_SANDBOX_VOLUMES` from this service if present and report what they supplied.
+
+4. Propose a memory limit. Sandbox files live in memory and share the service's limit. Allow for the API plus two workspaces, each with a checkout, installed dependencies and a running build. State the figure and how you derived it.
+5. Run `terraform fmt -check` on changed files and `terraform validate` in initialized modules. Inspect the full diff and run `git diff --check`.
+
+Report the files changed, the before and after value of each setting, the schema findings and any blocked check. Omit registry addresses, project identifiers and secret values.
+
+### Operator checks in dev
+
+The operator applies the change and runs the checks under [Verify on the deployment](../cloud-run.md#verify-on-the-deployment). Report each result. Three decide what happens next.
+
+- If the metadata request prints a service account with network on, keep `AF_SANDBOX_CLOUD_RUN_EGRESS` unset in every environment and report it.
+- If commands fail because dependency downloads need the network, report which hosts they need. Do not enable network without approval of what the service can reach.
+- If the service runs out of memory, report the workspace count and repository involved.
+
+To roll back, restore the previous dev settings and remove the launcher and template from the service definition.
 
 ## Optional Jira plugin
 

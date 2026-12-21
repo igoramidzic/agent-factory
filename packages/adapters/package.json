@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@af/core": "workspace:*",
+    "@af/sandbox-cloud-run": "workspace:*",
     "@af/sandbox-docker": "workspace:*",
     "@af/sandbox-process": "workspace:*",
     "@af/scm-git": "workspace:*",

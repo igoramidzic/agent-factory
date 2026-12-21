@@ -72,7 +72,18 @@ describe("profiles", () => {
       shell: true,
       unisolated: true,
     });
-    expect(() => loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run" })).toThrow(/AF_SANDBOX_PROVIDER/);
+    expect(() => loadEnv({ AF_SANDBOX_PROVIDER: "typo" })).toThrow(/AF_SANDBOX_PROVIDER/);
+  });
+  it("treats Cloud Run sandboxes as isolated: a shell by default, outside dev too", () => {
+    const env = loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_DEPLOYMENT_ENV: "prod" });
+    expect(chatCapabilities(env)).toMatchObject({ shell: true, unisolated: false });
+    expect(env.AF_SANDBOX_CLOUD_RUN_EGRESS).toBe(false);
+    expect(
+      chatCapabilities(loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_CHAT_SHELL: "true" })),
+    ).toMatchObject({ shell: true, unisolated: false });
+    expect(
+      chatCapabilities(loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_CHAT_SHELL: "false" })),
+    ).toMatchObject({ shell: false, unisolated: false });
   });
   it("uses the deployment's own hosts, write policy and shell and web overrides", () => {
     expect(chatCapabilities(loadEnv({ AF_PROFILE: "local" }))).toEqual({

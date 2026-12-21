@@ -379,6 +379,9 @@ importers:
       '@af/core':
         specifier: workspace:*
         version: link:../core
+      '@af/sandbox-cloud-run':
+        specifier: workspace:*
+        version: link:../sandbox-cloud-run
       '@af/sandbox-docker':
         specifier: workspace:*
         version: link:../sandbox-docker
@@ -464,6 +467,15 @@ importers:
       ai:
         specifier: ^7.1.0
         version: 7.1.0(zod@4.6.7)
+
+  packages/sandbox-cloud-run:
+    dependencies:
+      '@af/core':
+        specifier: workspace:*
+        version: link:../core
+      '@af/sandbox-docker':
+        specifier: workspace:*
+        version: link:../sandbox-docker
 
   packages/sandbox-docker:
     dependencies:

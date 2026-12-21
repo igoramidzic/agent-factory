@@ -28,7 +28,53 @@ AF_CHAT_WORKSPACE_IDLE_MINUTES=15
 
 Repository setup, dependencies and model-selected commands share the service's filesystem, credentials, network and cloud identity. A separate home and temporary directory do not isolate a process. Restrict the service to trusted developers, code and dependencies and exclude production credentials and data. Commands can also run on readable repositories where edits are forbidden.
 
-Each active workspace uses memory for its checkout and installed dependencies. A restart loses local files. Saved text drafts are restored from PostgreSQL. Remove `AF_CHAT_SHELL` to return to the default. For isolated execution, use the container provider on a platform with an approved runtime.
+Each active workspace uses memory for its checkout and installed dependencies. A restart loses local files. Saved text drafts are restored from PostgreSQL. Remove `AF_CHAT_SHELL` to return to the default. For isolated execution, use [Cloud Run sandboxes](#isolated-shell-commands-with-cloud-run-sandboxes) or the container provider on a platform with an approved runtime.
+
+## Isolated shell commands with Cloud Run sandboxes
+
+[Cloud Run sandboxes](https://docs.cloud.google.com/run/docs/code-execution) start containers inside a running instance. With `AF_SANDBOX_PROVIDER=cloud-run`, each chat's workspace is one sandbox started from a [sandbox template](https://docs.cloud.google.com/run/docs/configuring/services/sandboxes). Commands, setup scripts and dependencies run there instead of in the service container. The feature is in Preview under Google's Pre-GA terms. Its command line can change, and Google states no limits or regions.
+
+**What Google documents about the boundary.** A sandbox receives none of the service's environment variables and cannot call the metadata server, so it has no service identity. A template sandbox runs from the template's image. It has no network by default. Sandboxes are isolated from each other and from the parent container.
+
+**What the documentation leaves open.** Verify these on your own deployment before relying on them.
+
+- Whether the metadata server stays blocked once outbound network is allowed.
+- Which isolation technology separates a sandbox from the instance.
+- Any limit on lifetime, sandbox count, memory or the size of the writable layer.
+
+### Set up the service
+
+1. Build an image for workspaces and push it to a registry the service can pull from. It needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`, plus the toolchains of the repositories. [The sandbox image](../deploy/sandbox/Containerfile) has them. The image's user must be able to create `/workspace`, directly or with passwordless `sudo`.
+2. Enable the sandbox launcher on the API container and declare the image as a template. In service YAML, set `sandboxLauncher: true` on the container and add an entry with `name` and `image` under `spec.template.spec.sandboxes.templates`. In Terraform, set `sandbox_launcher = true` on the container. Both need the `BETA` launch stage. With `gcloud`, use `gcloud beta run services update <SERVICE> --sandbox-launcher`.
+3. Configure the service.
+
+   ```dotenv
+   AF_SANDBOX_PROVIDER=cloud-run
+   AF_SANDBOX_CLOUD_RUN_TEMPLATE=<TEMPLATE_NAME>
+   # AF_SANDBOX_CLOUD_RUN_EGRESS=true
+   ```
+
+`AF_CHAT_SHELL` defaults to on with this provider and needs no `AF_DEPLOYMENT_ENV`. The first command fails with a message about the sandbox launcher when the `sandbox` program is missing from the container. `AF_SANDBOX_FILES` and `AF_SANDBOX_VOLUMES` are refused. Put certificates and tools in the template's image. `AF_SANDBOX_ENV` still applies to every command.
+
+### Decide on outbound network
+
+Without `AF_SANDBOX_CLOUD_RUN_EGRESS=true` a sandbox has no network. The checkout still works, because the service sends the repository snapshot into the sandbox. Dependency installs and anything else that downloads will fail.
+
+With it, a sandbox reaches every address the service can reach, including internal ones on its VPC. There is no per-host allowlist. Restrict what the service itself can reach, or leave network off, where repository code must not reach internal systems.
+
+### Size the service
+
+Sandboxes share the instance's CPU and memory, and templates cannot set their own limits. A sandbox's files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories. Sandboxes belong to one instance and are lost when it stops. The next command rebuilds the workspace from the pinned commit and saved draft.
+
+### Verify on the deployment
+
+Local tests use a stand-in for Google's command line. Check these on a real service.
+
+1. Ask a chat for `node --version`, then a second command. The second reuses the workspace.
+2. Ask for `env` and confirm no service setting or secret appears.
+3. Ask for `curl -s -m 5 -H "Metadata-Flavor: Google" http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email; echo "exit $?"`. Expect a failure with network off, and repeat with network on if you plan to allow it. A printed service account means the sandbox can obtain the service's credentials. Turn network off again.
+4. Ask for a command that exits with status 3 and confirm the chat reports 3.
+5. Start a long command and stop it. Confirm the next command starts in a fresh workspace.
 
 ## Jira plugin mode
 
@@ -100,19 +146,19 @@ To stop new review requests, disable `AF_GITLAB_REVIEWS` across the service. Rec
 
 ## What the platform has to provide
 
-| Setting               | Value                                                                                                                            |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Kind                  | Long-lived HTTP service                                                                                                          |
-| Container port        | `8080`                                                                                                                           |
-| CPU allocation        | Always allocated so conversation work continues after a request ends                                                             |
-| Instances             | Start with one always-running instance. Local checkouts belong to one instance.                                                  |
-| CPU and memory        | Size for model concurrency, dependency installs, workspace count and temporary files. Start with two CPUs and 4 GiB and measure. |
-| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                             |
-| Execution environment | Second generation on Cloud Run: full Linux, for the repository toolchains                                                        |
-| Health check          | `GET /health` answers `{"ok":true}`                                                                                              |
-| Stop                  | Allow time for the API to shut down on `SIGTERM`. Check unfinished publications after interruption.                              |
-| Database              | PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY)                |
-| Outbound network      | The code host, the model API, and the package registries your repositories install from                                          |
+| Setting               | Value                                                                                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind                  | Long-lived HTTP service                                                                                                                                               |
+| Container port        | `8080`                                                                                                                                                                |
+| CPU allocation        | Always allocated so conversation work continues after a request ends                                                                                                  |
+| Instances             | Start with one always-running instance. Local checkouts belong to one instance.                                                                                       |
+| CPU and memory        | Size for model concurrency, dependency installs, workspace count and temporary files. Start with two CPUs and 4 GiB and measure. Sandbox workspaces need more memory. |
+| Request timeout       | The maximum (Cloud Run: 3600 s). The web app holds event streams open and reconnects when one is cut                                                                  |
+| Execution environment | Second generation on Cloud Run: full Linux, for the repository toolchains                                                                                             |
+| Health check          | `GET /health` answers `{"ok":true}`                                                                                                                                   |
+| Stop                  | Allow time for the API to shut down on `SIGTERM`. Check unfinished publications after interruption.                                                                   |
+| Database              | PostgreSQL 15 or newer, reached with a direct session (not a transaction-mode pooler: the API uses LISTEN/NOTIFY)                                                     |
+| Outbound network      | The code host, the model API, and the package registries your repositories install from                                                                               |
 
 Allow enough request concurrency for one open task stream per signed-in browser tab, one additional event stream per open task detail or log view, and regular API requests. For example, 100 tabs with 30 detail pages use 130 simultaneous streams before ordinary requests. Forward `/v1/tasks/stream` without buffering, just like the per-task event stream.
 
