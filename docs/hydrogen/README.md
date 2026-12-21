@@ -147,6 +147,21 @@ Do this after the operator has the plans of `<PLAN_BASE_BRANCH>` and `<PLAN_MODU
 
 Report the commit and the full diff against `<PLAN_MODULE_BRANCH>`.
 
+### Prepare the apply
+
+Do this after the operator has approved the plan of `<PLAN_SANDBOX_BRANCH>`. The operator gives you `<WORKING_BRANCH>`, the branch in `<RESOURCES_FOLDER>` that receives the change. Stop and ask for it if it is missing. Prepare local commits only. **Do not push, open a merge request or start a pipeline.** A push applies to dev, so the operator does it.
+
+Use the commits that were planned, not the uncommitted files in `<RESOURCES_FOLDER>`. Those files can differ from the approved plan. Leave them as they are.
+
+1. In `<RESOURCES_FOLDER>`, run `git fetch origin`. Then create a new worktree outside the checkout with `git worktree add --detach <APPLY_WORKTREE> origin/<WORKING_BRANCH>`.
+2. In `<APPLY_WORKTREE>`, run `git cherry-pick <PLAN_MODULE_BRANCH> <PLAN_SANDBOX_BRANCH>`. This copies the last commit of each branch: the module copy and the dev sandbox settings. Leave out the commit of `<PLAN_BASE_BRANCH>`, which only turned applying off. On a conflict, run `git cherry-pick --abort`, stop and report it.
+3. Run `git diff <PLAN_SANDBOX_BRANCH> HEAD`. The only difference must be the value of `<APPLY_VARIABLE>` in `.gitlab-ci.yml`. If anything else differs, stop and report it.
+4. Run `git log --oneline origin/<WORKING_BRANCH>..HEAD`. It must list exactly two commits. Neither message may contain `[skip ci]`. Run `git status --short`, which must print nothing.
+5. Compare the uncommitted files in `<RESOURCES_FOLDER>` with `HEAD` of `<APPLY_WORKTREE>` and report every difference. Change nothing there.
+6. For each setting the two commits change, report the value every other environment would get and whether it differs from today.
+
+Report the output of steps 3 to 6, the path of `<APPLY_WORKTREE>` and the exact push command for the operator. Keep the worktree.
+
 ### Plan, then apply
 
 For the operator. Never open a merge request from the temporary branches or merge them.
@@ -164,7 +179,7 @@ For the operator. Never open a merge request from the temporary branches or merg
 6. Read the image reference from the running Cloud Run revision, with its digest. Do not take it from the build log: the build can push to a different registry than the one Cloud Run pulls from. Have Hydrogen [prepare the sandbox plan](#prepare-the-sandbox-plan) with it, push that branch with `-o ci.skip` and get its plan the same way. Beyond what the first plan showed, it must show one update in place to the dev service, and nothing added, destroyed or replaced. Expect only these changes.
    - The launch stage, sandbox launcher, sandbox template and CPU allocation.
    - `AF_SANDBOX_PROVIDER` from `process` to `cloud-run`, `AF_SANDBOX_CLOUD_RUN_TEMPLATE` added and `AF_CHAT_SHELL` removed.
-7. Commit both patches to the working branch, without the change to `<APPLY_VARIABLE>`, and push. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
+7. Have Hydrogen [prepare the apply](#prepare-the-apply) and check its report. Then push from its worktree with `git push origin HEAD:<WORKING_BRANCH>`. This applies to dev. A plan cannot prove that Google accepts the Preview fields or can pull the workspace image. The apply shows that.
 8. Get one more plan. If it wants to undo the launch stage or execution environment, report it before the next apply.
 9. Deploy the application once more and confirm the service still has its launcher and template. A deployment that replaces the whole service definition would remove them.
 10. Delete the temporary branches.
