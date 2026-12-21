@@ -513,6 +513,17 @@ describe("service chat", () => {
     });
   });
 
+  it("keeps source ranges out of the stream across partial metadata lines", () => {
+    const tail = "\nAF_SOURCES: src/a.ts:4\nAF_NEXT: Show the test";
+    for (let i = 0; i <= tail.length; i++)
+      expect(splitReply("Done." + tail.slice(0, i), false).text).toBe("Done.");
+    expect(splitReply("Done." + tail, true)).toEqual({
+      text: "Done.",
+      sources: "src/a.ts:4",
+      promptSuggestion: "Show the test",
+    });
+  });
+
   it("holds only a possible suggestion across stream boundaries", () => {
     const text = "A list:\nA\nB";
     const tail = "\r\nAF_NEXT: Explain B";
