@@ -135,7 +135,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
   // Commands in flight, by sandbox: destroying a sandbox stops what runs in it.
   const running = new Map<string, Set<number>>();
 
-  function makeSandbox(id: string, dir: string): Sandbox {
+  function makeSandbox(id: string, dir: string, privateJob: boolean): Sandbox {
     const workdir = join(dir, "workspace");
     const resolvePath = (path: string): string => resolve(workdir, path);
     const pids = new Set<number>();
@@ -156,7 +156,17 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
           if (!ENV_NAME.test(key))
             throw new ProcessSandboxError(`Invalid environment variable name "${key}".`);
         }
-        const env = { ...baseEnv(), ...sandboxEnv, ...extra };
+        const env = {
+          ...baseEnv(),
+          ...sandboxEnv,
+          ...extra,
+          ...(privateJob && {
+            HOME: join(dir, "home"),
+            TMPDIR: join(dir, "tmp"),
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_TERMINAL_PROMPT: "0",
+          }),
+        };
         let pid: number | undefined;
         // Its own session and process group, so that a timeout can kill all of it at
         // once, background jobs included. The environment is exactly `env`.
@@ -175,6 +185,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
         try {
           const result = await run(spawn, "bash", ["-lc", LOGIN_COMMAND + command], {
             stdin: execOptions.stdin,
+            onOutput: execOptions.onOutput,
             maxOutputBytes,
             signal: execOptions.signal,
             timeoutMs: execOptions.timeoutMs,
@@ -246,6 +257,10 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
       try {
         await mkdir(join(dir, "workspace"), { recursive: true });
         await writeFile(join(dir, META_FILE), JSON.stringify(meta));
+        if (spec.privateWorkspace) {
+          await mkdir(join(dir, "home"), { mode: 0o700 });
+          await mkdir(join(dir, "tmp"), { mode: 0o700 });
+        }
         for (const file of options.files ?? []) {
           const target = resolve("/", file.target);
           await mkdir(dirname(target), { recursive: true });
@@ -257,7 +272,7 @@ export function createProcessSandboxProvider(options: ProcessSandboxOptions = {}
           cause: error,
         });
       }
-      return makeSandbox(id, dir);
+      return makeSandbox(id, dir, !!spec.privateWorkspace);
     },
 
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {

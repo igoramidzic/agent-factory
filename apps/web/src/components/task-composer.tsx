@@ -169,6 +169,11 @@ export function TaskComposer() {
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-2">
+      {catalog.data?.devProcessCommands && (
+        <p className="text-xs text-muted-foreground">
+          Dev shell commands share the job’s identity and network. Only use trusted code.
+        </p>
+      )}
       {!catalog.isPending && !environmentSupport && (!draft.environment || catalog.isError) && (
         <Alert variant="destructive">
           <AlertDescription>

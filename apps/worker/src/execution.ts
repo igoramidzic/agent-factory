@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  isDevProcessCommand,
   allowsPublicDependencies,
   managedWorkspaceRoute,
   privateIsolation,
@@ -81,7 +82,10 @@ export function executionWorker(
     Math.min(env.AF_RUNNER_MAX_WARM, env.AF_RUNNER_MAX),
     env.AF_RUNNER_IDLE_SECONDS * 1000,
   );
-  const gitlabOnly = env.AF_GITLAB_DRAFTS_ONLY;
+  const devProcessRepos = env.AF_DEV_PROCESS_COMMAND_REPOS;
+  if (devProcessRepos && (env.AF_WORKER_MODE !== "once" || sandboxes.id !== "process"))
+    throw Error("Dev commands require a one-shot process job");
+  const gitlabOnly = env.AF_GITLAB_DRAFTS_ONLY || !!devProcessRepos;
   const managed: WorkspaceExecutor = {
     route: managedWorkspaceRoute,
     async publish(claim: PublicationClaim, stop: AbortSignal) {
@@ -135,8 +139,10 @@ export function executionWorker(
     },
     async run(claim: ExecutionClaim, stop: AbortSignal) {
       const { taskId, lease, repo, revision } = claim;
+      const devCommand = isDevProcessCommand(devProcessRepos, claim);
       if (
         gitlabOnly &&
+        !devCommand &&
         (!claim.edit ||
           !claim.proposal ||
           claim.baseline ||
@@ -253,24 +259,26 @@ export function executionWorker(
         }
       }, 1000);
       try {
-        const result = gitlabOnly
-          ? await replay()
-          : await executeCommand(
-              {
-                cache,
-                mirror: mirrorFor(claim),
-                registry: registryFor(claim),
-                automaticServices,
-                sandboxes,
-                image: env.AF_SANDBOX_IMAGE,
-                deadline,
-                setupTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
-                authorize,
-              },
-              claim,
-              send,
-              signal,
-            );
+        const result =
+          gitlabOnly && !devCommand
+            ? await replay()
+            : await executeCommand(
+                {
+                  cache,
+                  devProcessRepos,
+                  mirror: mirrorFor(claim),
+                  registry: registryFor(claim),
+                  automaticServices,
+                  sandboxes,
+                  image: env.AF_SANDBOX_IMAGE,
+                  deadline,
+                  setupTimeoutMs: env.AF_VERIFY_TIMEOUT_SECONDS * 1000,
+                  authorize,
+                },
+                claim,
+                send,
+                signal,
+              );
         if (signal.reason === "access") {
           result.failure = "access";
           delete result.setupFailure;
@@ -296,7 +304,8 @@ export function executionWorker(
     ...work,
     limits: {
       workspaceRoutes,
-      ...(gitlabOnly && { gitlabDraftsOnly: true }),
+      ...(env.AF_GITLAB_DRAFTS_ONLY && { gitlabDraftsOnly: true }),
+      ...(devProcessRepos && { devProcessRepos }),
       environments: true,
       drafts: env.AF_CONVERSATION_EDITS,
       publicationRecovery: Boolean(env.AF_CONVERSATION_EDITS && models),

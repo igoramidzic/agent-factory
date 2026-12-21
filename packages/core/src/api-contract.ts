@@ -929,6 +929,7 @@ export const taskDetailSchema = taskSchema.extend({
       scopeVersion: z.int().nonnegative().optional(),
       ref: z.string().optional(),
       execute: z.boolean(),
+      devProcessCommands: z.literal(true).optional(),
       edit: z.boolean(),
       images: z.boolean(),
     })
@@ -1254,6 +1255,7 @@ export const catalogResponseSchema = z.object({
   chatGitLabDiscovery: z.boolean().optional(),
   imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
+  devProcessCommands: z.literal(true).optional(),
   publicationAvailable: z.boolean().optional(),
   editingAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),

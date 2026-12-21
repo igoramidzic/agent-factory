@@ -154,7 +154,7 @@ Send exactly the saved set at launch. Choose any one as the working repository b
 
 The server saves a copy of the launch template in `detail.environment`. Use `detail.chat.repositories` for the actual working order and any later chat-specific changes. Template updates affect future launches. An inaccessible template returns 404. Inaccessible catalog entries return 403. A stale version, duplicate name, changed repository identity or unavailable checkout returns 409. Refresh the environment list and catalog, review the selection and save again if needed. Reuse the same request ID only to retry the original launch.
 
-For a toolchain check, require `catalog.executionAvailable === true`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. The first turn uses the isolated execution queue without a model call. Check the `execution` result for setup failures and the command exit code. The final `task.completed` event carries a summary even when preparation fails. Send normal follow-ups in that chat. A setup check never approves edits or publication.
+For a toolchain check, require `catalog.executionAvailable === true` and `catalog.devProcessCommands !== true`. Create the conversation as above with `prepareEnvironment: true`, `prompt: "Prepare this environment"` and no `turn`. The first turn uses the isolated execution queue without a model call. Check the `execution` result for setup failures and the command exit code. The final `task.completed` event carries a summary even when preparation fails. Send normal follow-ups in that chat. A setup check never approves edits or publication.
 
 #### One prompt across several repositories
 
@@ -294,6 +294,8 @@ Both shared client entry points re-export `ConversationTiming` and parse these a
 - `cacheHits` includes local index lookups, shared in-flight reads within the attempt and process cache hits. `cacheMisses` counts loads of immutable objects. Compute the hit rate as hits divided by hits plus misses when nonzero. Ref and access checks are excluded. `files` counts distinct decoded paths, `bytes` counts blob bytes received by the turn index, and `resultBytes` counts successful UTF-8 tool output and layout hints.
 
 ## Commands in a private chat
+
+When `catalog.devProcessCommands === true`, show the [shared dev job warning](cloud-run.md#temporary-dev-shell-commands). Use the task's `chat.execute` and `chat.devProcessCommands` to check availability for that specific project and environment. The catalog never includes the dev project allowlist. Dev commands share the job identity and network. Edits and publication keep their usual checks.
 
 Check `catalog.executionAvailable === true` before advertising checks. Older catalogs omit this optional boolean. Send a natural language message as usual. Only a service-side Pi call can enqueue a command. There is no public shell or artifact endpoint. Both client entry points export the execution types and `executionPayloadSchema`. CLI and MCP continue to consume the existing task and event envelopes. Clients that ignore unknown event types can still render the answer.
 

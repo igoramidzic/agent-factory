@@ -2,7 +2,7 @@ import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
 import { sensitive } from "../agent/repository";
 import { commandSchema, commitShaSchema, type ExecutionResult } from "../api-contract";
-import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
+import { isDevProcessCommand, type ExecutionClaim, type ExecutionUpdate } from "../ports/execution";
 import {
   privateIsolation,
   PRIVATE_LABEL,
@@ -155,6 +155,8 @@ export function commandLog(send: Send, summary: ExecutionResult, started: number
 }
 
 export interface ExecutionDeps {
+  /** Trusted dev job only. Never retain or reuse a process workspace. */
+  devProcessRepos?: string[];
   sandboxes: SandboxProvider;
   image: string;
   setupTimeoutMs: number;
@@ -213,8 +215,9 @@ async function executeAttempt(
   let seed: Sandbox | undefined, box: Sandbox | undefined;
   let stage: ExecutionResult["failure"] = "infrastructure";
   let key = "";
+  const devProcess = sandboxes.id === "process" && isDevProcessCommand(deps.devProcessRepos, claim);
   try {
-    if (!privateIsolation(sandboxes)) throw new Error("Isolation unavailable");
+    if (!privateIsolation(sandboxes) && !devProcess) throw new Error("Isolation unavailable");
     const sha = commitShaSchema.parse(revision.sha);
     const op = commandSchema.parse(claim.operation);
     if (
@@ -253,11 +256,11 @@ async function executeAttempt(
       proposal ? "clean-editor" : [draft?.id, draft?.digest, bundle?.key],
     ];
     key = JSON.stringify([taskId, inputs]);
-    if (environment && !draft && !proposal) durableKey = JSON.stringify(inputs);
+    if (!devProcess && environment && !draft && !proposal) durableKey = JSON.stringify(inputs);
     signal.throwIfAborted();
     stage = "infrastructure";
     const provision = now();
-    seed = allowWarm ? cache.take(key) : undefined;
+    seed = allowWarm && !devProcess ? cache.take(key) : undefined;
     if (allowWarm && !seed && durableKey && sandboxes.restorePrepared) {
       seed = await sandboxes.restorePrepared(durableKey, image, signal).catch(() => undefined);
     }
@@ -286,14 +289,17 @@ async function executeAttempt(
       await send({ phase: "checkout" });
       const checkout = now();
       const transport = await scm.getCloneAccess(repo.slug);
-      if (!transport.snapshot || !seed.freeze) throw new Error("Missing isolated transport");
+      if (!transport.snapshot || (!devProcess && !seed.freeze))
+        throw new Error("Missing snapshot transport");
       const bytes = await transport.snapshot(sha, signal);
       await checkoutSnapshot(guarded, sha, bytes);
       result.actualSha = sha;
       result.timing.checkoutMs = elapsed(checkout);
       stage = "setup";
       const plan =
-        !proposal && !repo.setup ? await planVerification(guarded, repo, "private") : undefined;
+        !devProcess && !proposal && !repo.setup
+          ? await planVerification(guarded, repo, "private")
+          : undefined;
       if (servicesEnabled) servicePlans.set(seed, await detectTestServices(guarded, signal));
       const setup = proposal ? [] : (repo.setup ?? plan?.setup ?? []);
       const packages =
@@ -332,15 +338,26 @@ async function executeAttempt(
       }
       signal.throwIfAborted();
       stage = "infrastructure";
-      await send({
-        phase: "copying",
-        restoreMs: result.timing.restoreMs,
-        setupMs: result.timing.setupMs,
-      });
-      await seed.freeze();
-      const copying = now();
-      box = await sandboxes.create({ image, labels, signal, privateWorkspace: { seed: seed.id } });
-      result.timing.provisionMs += elapsed(copying);
+      if (devProcess) {
+        // This checkout belongs to one command. The whole dev job exits after the claim.
+        seed.quiesce?.();
+        box = seed;
+      } else {
+        await send({
+          phase: "copying",
+          restoreMs: result.timing.restoreMs,
+          setupMs: result.timing.setupMs,
+        });
+        await seed.freeze!();
+        const copying = now();
+        box = await sandboxes.create({
+          image,
+          labels,
+          signal,
+          privateWorkspace: { seed: seed.id },
+        });
+        result.timing.provisionMs += elapsed(copying);
+      }
     }
     if (!box) throw new Error("Missing workspace");
     signal.throwIfAborted();
@@ -400,7 +417,12 @@ async function executeAttempt(
       return result;
     }
     stage = "start";
-    const dir = await box.exec("realpath -e -- " + shellQuote(op.cwd), { signal, timeoutMs: 5000 });
+    const dir = await box.exec(
+      devProcess
+        ? "cd -P -- " + shellQuote(op.cwd) + " && pwd -P"
+        : "realpath -e -- " + shellQuote(op.cwd),
+      { signal, timeoutMs: 5000 },
+    );
     const path = dir.stdout.trim();
     if (
       dir.exitCode !== 0 ||
@@ -473,8 +495,9 @@ async function executeAttempt(
       result.failure = "infrastructure";
       delete result.setupFailure;
     });
-    if (seed) {
-      if (result.failure || signal.aborted) await seed.destroy().catch(() => undefined);
+    if (seed && seed !== box) {
+      if (devProcess || result.failure || signal.aborted)
+        await seed.destroy().catch(() => undefined);
       else {
         const retained = durableKey && (await seed.retainPrepared?.(durableKey).catch(() => false));
         if (!retained)

@@ -1037,6 +1037,11 @@ function TaskDetail({ id }: { id: string }) {
                 </div>
               )
             )}
+            {chat?.devProcessCommands && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                Dev shell commands share the job’s identity and network. Only use trusted code.
+              </p>
+            )}
             {isSetup && (
               <EnvironmentSetupActions
                 task={data}

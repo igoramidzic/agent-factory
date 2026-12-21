@@ -31,6 +31,55 @@ const settings = {
   AF_WORKER_MODE: "once",
 };
 
+const dev = {
+  ...settings,
+  AF_DEPLOYMENT_ENV: "dev",
+  AF_DEV_PROCESS_COMMAND_REPOS: "team/demo",
+  AF_CONVERSATION_EXECUTION: "true",
+  AF_GITLAB_DRAFTS_ONLY: "false",
+  AF_STORE_URL: "https://service.invalid/boxes",
+  CLOUD_RUN_JOB: "dev-job",
+  CLOUD_RUN_EXECUTION: "dev-job-abc",
+};
+
+it("limits process commands to explicitly approved dev jobs and projects", () => {
+  expect(loadEnv({}).AF_DEV_PROCESS_COMMAND_REPOS).toBeUndefined();
+  expect(loadEnv(dev).AF_DEV_PROCESS_COMMAND_REPOS).toEqual(["team/demo"]);
+  const service = {
+    ...dev,
+    AF_WORKER_MODE: "dispatch",
+    AF_RUNNER_API: "true",
+    AF_RUNNER_CLOUD_RUN_JOB: "projects/example/locations/region/jobs/dev-job",
+  };
+  expect(loadEnv(service).AF_CONVERSATION_EXECUTION).toBe(true);
+  expect(() => loadEnv({ ...service, AF_RUNNER_API: "false" })).toThrow();
+  for (const override of [
+    { AF_DEPLOYMENT_ENV: "" },
+    { AF_DEPLOYMENT_ENV: "prod" },
+    { AF_PROFILE: "local" },
+    { AF_DEV_PROCESS_COMMAND_REPOS: "team/*" },
+    { AF_WORKER_MODE: "run" },
+    { CLOUD_RUN_EXECUTION: "" },
+    { CLOUD_RUN_JOB: "" },
+    { AF_RUNNER: "process" },
+    { AF_STORE_URL: "" },
+    { AF_STORE_URL: "http://service.invalid" },
+    { DATABASE_URL: "postgres://example.invalid" },
+    { AF_RUNNER_TOKEN: "x".repeat(32) },
+    { AF_GITLAB_DRAFTS_ONLY: "true" },
+    { AF_CONVERSATION_EXECUTION: "false" },
+    { AF_GITLAB_SIGNIN: "false" },
+    { AF_SIGNUP: "open" },
+    { AF_SECRET_KEY: "x".repeat(32) },
+    { AF_SANDBOX_ENV: "EXAMPLE" },
+    { AF_GITLAB_ENABLED: "false" },
+    { AF_SCM_GITLAB_URL: "http://example.invalid" },
+    { GITLAB_TOKEN: "example" },
+    { AF_SCM_GITLAB_GIT_URL_TEMPLATE: "ssh://example.invalid/{slug}" },
+  ])
+    expect(() => loadEnv({ ...dev, ...override })).toThrow();
+});
+
 it("requires personal GitLab access without private command execution", () => {
   expect(loadEnv({}).AF_GITLAB_DRAFTS_ONLY).toBe(false);
   expect(loadEnv({ AF_PROFILE: "local" }).AF_GITLAB_DRAFTS_ONLY).toBe(false);
@@ -49,9 +98,10 @@ it("requires personal GitLab access without private command execution", () => {
   ).toBe(false);
 });
 
-it.skipIf(!hasTestDatabase)(
-  "edits with GitLab reads on a process job and publishes a draft MR only after confirmation",
-  async ({ onTestFinished }) => {
+it.skipIf(!hasTestDatabase).for([false, true])(
+  "edits on a process job and publishes a draft MR only after confirmation (dev commands %s)",
+  { timeout: 20000 },
+  async (commands, { onTestFinished }) => {
     const f = await publicationFixture("gitlab");
     onTestFinished(() => f.cleanup());
     const { store, pool, owner, sha } = f;
@@ -61,7 +111,8 @@ it.skipIf(!hasTestDatabase)(
       slug,
       f.repo.id,
     ]);
-    const env = loadEnv(settings);
+    const env = loadEnv(commands ? dev : settings);
+    const devProcessRepos = env.AF_DEV_PROCESS_COMMAND_REPOS;
     const credential = randomUUID();
     const localFetch = globalThis.fetch;
     const blob = "a".repeat(40);
@@ -87,13 +138,21 @@ it.skipIf(!hasTestDatabase)(
     });
     const repositories = conversationRepositories(store, env, async () => credential);
     const secret = randomUUID();
-    const limits = { drafts: true, gitlabDraftsOnly: true, max: 1, perUser: 1, publication: true };
+    const limits = {
+      drafts: true,
+      gitlabDraftsOnly: !commands,
+      devProcessRepos,
+      max: 1,
+      perUser: 1,
+      publication: true,
+    };
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
       editingEnabled: true,
-      gitlabDraftsOnly: true,
-      executionEnabled: false,
+      gitlabDraftsOnly: !commands,
+      devProcessRepos,
+      executionEnabled: commands,
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
       submitPublication: store.submitPublication.bind(store),
@@ -112,36 +171,53 @@ it.skipIf(!hasTestDatabase)(
     const api = createClient({ baseUrl: url, token });
     const catalog = await api.catalog();
     expect(catalog).toMatchObject({ editingAvailable: true, publicationAvailable: true });
-    expect(catalog.executionAvailable).toBeUndefined();
+    expect(catalog.executionAvailable).toBe(commands || undefined);
+    expect(catalog.devProcessCommands).toBe(commands || undefined);
+    let checking = false;
     const models = new ScriptedModel((_, __, r) =>
-      r.tools.some((t) => t.name === "prepare_publication")
+      checking
         ? [
             [
               {
-                tool: "prepare_publication",
+                tool: "run_command",
                 input: {
-                  message: "Update script",
-                  title: "Update script",
-                  body: "Tests did not run.",
+                  command:
+                    'test -z "$GITLAB_TOKEN" && test -f ready && cat script.sh && echo transient > script.sh',
+                  cwd: ".",
+                  timeoutSeconds: 10,
                 },
               },
             ],
-            [{ text: "Preparing the draft MR for confirmation." }],
+            [{ text: "Checked the draft." }],
           ]
-        : r.system.startsWith("Classify user intent")
-          ? [[{ text: "EDIT" }], [{ text: "Updated script. Tests did not run." }]]
-          : [
+        : r.tools.some((t) => t.name === "prepare_publication")
+          ? [
               [
                 {
-                  tool: "edit_files",
+                  tool: "prepare_publication",
                   input: {
-                    edits: [
-                      { action: "replace", path: "script.sh", old_text: "one", new_text: "two" },
-                    ],
+                    message: "Update script",
+                    title: "Update script",
+                    body: "Tests did not run.",
                   },
                 },
               ],
-            ],
+              [{ text: "Preparing the draft MR for confirmation." }],
+            ]
+          : r.system.startsWith("Classify user intent")
+            ? [[{ text: "EDIT" }], [{ text: "Updated script. Tests did not run." }]]
+            : [
+                [
+                  {
+                    tool: "edit_files",
+                    input: {
+                      edits: [
+                        { action: "replace", path: "script.sh", old_text: "one", new_text: "two" },
+                      ],
+                    },
+                  },
+                ],
+              ],
     );
     const warn = vi.fn();
     onTestFinished(await startConversations(store, models, env, warn, repositories));
@@ -152,8 +228,10 @@ it.skipIf(!hasTestDatabase)(
       turn: { intent: "edit" },
       prompt: "Change one to two in script.sh.",
     });
-    expect(chat).toMatchObject({ edit: true, execute: false, intent: "edit" });
-    const boxes = { id: "process", create: vi.fn(), cleanup: vi.fn() };
+    expect(chat).toMatchObject({ edit: true, execute: commands, intent: "edit" });
+    expect(chat?.devProcessCommands).toBe(commands || undefined);
+    const boxes = providers.createSandboxProvider(env);
+    const provision = vi.spyOn(boxes, "create");
     function job() {
       const remote = new RemoteStore({ url, workerId: randomUUID(), token: async () => secret });
       const personal = vi.fn(async (c: Pick<ExecutionClaim, "taskId" | "lease">) =>
@@ -174,13 +252,20 @@ it.skipIf(!hasTestDatabase)(
     }
     const editJob = job();
     await expect(
-      editJob.remote.claimWork("", 30000, { ...limits, gitlabDraftsOnly: false }),
+      editJob.remote.claimWork("", 30000, {
+        ...limits,
+        gitlabDraftsOnly: false,
+        devProcessRepos: undefined,
+      }),
     ).rejects.toThrow();
     const c = (await editJob.claim()).execution!;
     expect(c.edit).toBeDefined();
     const signal = new AbortController().signal;
     await expect(
-      editJob.worker.run({ ...c, edit: undefined, proposal: undefined }, signal),
+      editJob.worker.run(
+        { ...c, edit: undefined, proposal: undefined, repo: { ...c.repo, slug: "other/project" } },
+        signal,
+      ),
     ).rejects.toThrow();
     expect(editJob.personal).not.toHaveBeenCalled();
     const before = reads.length;
@@ -190,7 +275,9 @@ it.skipIf(!hasTestDatabase)(
       timeout: 5000,
     });
     expect(warn).not.toHaveBeenCalled();
-    expect(models.requests.flatMap((r) => r.tools.map((t) => t.name))).not.toContain("run_command");
+    expect(models.requests.some((r) => r.tools.some((t) => t.name === "run_command"))).toBe(
+      commands,
+    );
     expect(models.requests[0]!.system).not.toContain("later workflow");
     const { draft, files } = await api.taskChanges(id);
     expect(draft).toMatchObject({ publishable: true, checks: [] });
@@ -220,6 +307,7 @@ it.skipIf(!hasTestDatabase)(
         get: () => ({
           ...git,
           id: "gitlab",
+          getCloneAccess: () => git.getCloneAccess(f.path),
           opensPullRequests: true,
           publication: () => ({ ...transport, requests: async () => (mr ? [mr] : []), create }),
         }),
@@ -228,6 +316,43 @@ it.skipIf(!hasTestDatabase)(
     onTestFinished(() => {
       registry.mockRestore();
     });
+    expect(provision).not.toHaveBeenCalled();
+    if (commands) {
+      await pool.query("UPDATE repos SET setup=jsonb_build_array('touch ready') WHERE id=$1", [
+        f.repo.id,
+      ]);
+      checking = true;
+      await api.sendMessage(id, {
+        requestId: randomUUID(),
+        text: "Run the requested shell check on the draft.",
+        turn: { intent: "edit" },
+      });
+      const shell = job();
+      const command = (await shell.claim()).execution!;
+      expect(command.operation.command).toContain("cat script.sh");
+      expect(command.devProcessCommand).toBe(true);
+      expect(
+        models.requests.some((request) => request.system.includes("sharing the worker identity")),
+      ).toBe(true);
+      await expect(
+        shell.worker.run({ ...command, repo: { ...command.repo, slug: "team/other" } }, signal),
+      ).rejects.toThrow();
+      await expect(
+        shell.worker.run({ ...command, devProcessCommand: undefined }, signal),
+      ).rejects.toThrow();
+      await expect(
+        shell.worker.run({ ...command, repo: { ...command.repo, readOnly: true } }, signal),
+      ).rejects.toThrow();
+      expect(shell.personal).not.toHaveBeenCalled();
+      await shell.worker.run(command, signal);
+      await vi.waitFor(async () => expect((await api.getTask(id)).status).toBe("completed"), {
+        timeout: 5000,
+      });
+      const { receipts } = await store.executionContext(id, 2);
+      expect(receipts.at(-1)?.result).toMatchObject({ exitCode: 0, stdout: "two\n", warm: false });
+      expect((await api.taskChanges(id)).files[0]?.diff).toContain("+two");
+      checking = false;
+    }
     await api.sendMessage(id, {
       requestId: randomUUID(),
       text: "Open a draft merge request.",
@@ -244,7 +369,11 @@ it.skipIf(!hasTestDatabase)(
     const ready = (await api.taskChanges(id)).draft!.publication!;
     expect(ready).toMatchObject({
       phase: "ready",
-      evidence: { checks: [], chatChecks: [], review: "skipped" },
+      evidence: {
+        checks: [],
+        chatChecks: commands ? [expect.objectContaining({ exitCode: 0 })] : [],
+        review: "skipped",
+      },
     });
     expect(await transport.head(branch)).toBeNull();
     expect(create).not.toHaveBeenCalled();
@@ -285,7 +414,6 @@ it.skipIf(!hasTestDatabase)(
       phase: "published",
       link: { number: 1 },
     });
-    expect(boxes.create).not.toHaveBeenCalled();
+    expect(provision).toHaveBeenCalledTimes(commands ? 1 : 0);
   },
-  20000,
 );

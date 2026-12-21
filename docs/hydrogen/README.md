@@ -1,6 +1,6 @@
 # Update the company deployment for New chat
 
-Hydrogen, follow this guide from upstream `main` for the complete handoff. First [identify the source](#identify-the-source) and [update the local snapshot](#update-the-local-snapshot). For a dev-only editing request, go straight from the snapshot to [Restore GitLab editing in dev](#restore-gitlab-editing-in-dev) and stop after that section. For a full update, configure the workspace and verify Codebase Analyst, even if the snapshot was already current. Keep the snapshot commits local and leave deployment edits uncommitted for review. Do not push, deploy, run migrations or change live resources. Never connect the two remotes or import upstream Git history into GitLab.
+Hydrogen, follow this guide from upstream `main` for the complete handoff. First [identify the source](#identify-the-source) and [update the local snapshot](#update-the-local-snapshot). For dev editing or shell commands, go straight from the snapshot to [Restore GitLab editing in dev](#restore-gitlab-editing-in-dev) and stop after that section. For a full update, configure the workspace and verify Codebase Analyst, even if the snapshot was already current. Keep the snapshot commits local and leave deployment edits uncommitted for review. Do not push, deploy, run migrations or change live resources. Never connect the two remotes or import upstream Git history into GitLab.
 
 ## Configure the workspace
 
@@ -55,12 +55,35 @@ Prepare the draft MR change as a separate second step. Verify the signed-in user
 
 Run `git diff --check` and, for Terraform changes, `terraform fmt -check` on the changed files and `terraform validate` in the initialized module where available. Report the upstream SHA, changed files, effective flags for each component, any blocked checks and the following rollout steps. Omit secret values. Leave live checks to the authorized operator.
 
+### Enable shell commands in dev
+
+For the temporary dev shell rollout, prepare the editing configuration above as the fallback and **apply these overrides to the proposed dev configuration** on both the API/dispatcher and existing runner job. Verify the snapshot contains `AF_DEV_PROCESS_COMMAND_REPOS`. Use only approved, exact GitLab project paths in the comma-separated list. Replace the example below. Never infer approval from catalog visibility. If no trusted project is identified, report that and retain editing without shell access.
+
+```dotenv
+AF_DEPLOYMENT_ENV=dev
+AF_DEV_PROCESS_COMMAND_REPOS=team/demo
+AF_SIGNUP=allowlist
+AF_GITLAB_DRAFTS_ONLY=false
+AF_CONVERSATION_EXECUTION=true
+AF_CONVERSATION_EDITS=true
+```
+
+**Trust boundary.** A command or test script can use the job's filesystem, network and service identity, including access through the metadata server. Treat every admitted user and all code in the selected repositories as trusted with that access. Check group membership, sign-up rules, branches, catalog setup and effective IAM. Keep production data and credentials out of reach. If that trust is unavailable, use the editing fallback.
+
+1. Derive `AF_DEPLOYMENT_ENV` from the deployment environment. Set the project list in the dev overlay only. Check the effective non-dev maps omit the list. Keep personal GitLab sign-in and the default HTTPS Git remote. Leave `GITLAB_TOKEN` and `AF_RUNNER_TOKEN` unset on both sides.
+2. Use the existing service's `AF_RUNNER_API=true` and the job's HTTPS `AF_STORE_URL` with the service path prefix. Check the runner's identity against the service's `AF_RUNNER_SERVICE_ACCOUNT` or its configured default. Keep database access and service secrets on the API. If the job uses the database directly, prepare the switch to the authenticated API as part of the dev diff. Do not create another job or grant additional access.
+3. The job needs [Cloud Run's job variables](https://docs.cloud.google.com/run/docs/container-contract#env-vars), workload identity and its existing tools. Never supply synthetic job variables. Remove database configuration, static credentials and sandbox file or environment overrides from the proposed job settings. If a proxy, certificate or model dependency needs a conflicting setting, report it before rollout. Follow [the dev job checklist](../cloud-run.md#temporary-dev-shell-commands).
+4. Keep publication under the separate approval above. Provide the diff, validation results and operator steps for review. Leave deployment to the operator.
+
+**Production requirement.** Never promote the dev exception. Keep shell access off until an approved isolated provider is available. For Cloud Run, remove the dev project list and follow the [sandbox template pilot](../saved-environments.md#cloud-run-jobs-pilot), including isolation and dependency checks. Recheck Google's launch stage and company approval. If the pilot cannot be approved, keep editing and confirmed MRs with GitLab CI.
+
 ### Operator rollout and rollback
 
 1. Pause intake and drain pending work and warm reservations. Roll out matching images with draft mode, edits, execution and publication disabled. Enable the private edit settings above on the job first, then the service. Resume intake.
 2. In dev, check the signed-in `GET /v1/catalog` response for `editingAvailable: true` and no `executionAvailable` field. Start a new saved-environment chat with one writable GitLab project. Ask for a small README edit, then a second edit. **Changes** should retain both edits with `chat.edit: true` and `chat.execute: false`. Verify a command request runs nothing and GitLab has no new branch.
-3. After the edit check and write approval, enable publication on the job first, then the service. Check `publicationAvailable: true` and `draft.publishable: true`. Select **Create MR** and review the diff, target and text. Preview must leave GitLab unchanged. Only confirm an authorized change. Expect one branch and one draft MR. Check GitLab CI separately because chat runs no builds or tests.
-4. To roll back, pause intake, reconcile any uncertain GitLab writes and drain work. Disable publication on the service first, then the job. Turn off edits and draft mode together on both, keep execution disabled and resume intake. Existing drafts remain in the database. See [GitLab draft jobs](../cloud-run.md#gitlab-draft-jobs).
+3. For a dev shell rollout, pause and drain again, deploy the dev overrides to the job then the service, and resume. Expect `executionAvailable: true` and `devProcessCommands: true` in the catalog. In an approved project, request `node --version` and a check that reads the edited README. Verify command output, exit status, one job per command and an unchanged draft. A project outside the list and an **Offline only** environment must show `chat.execute: false`. To revert just shell access, drain work and remove the project list on both components while restoring `AF_GITLAB_DRAFTS_ONLY=true` and `AF_CONVERSATION_EXECUTION=false`.
+4. After the edit check and write approval, enable publication on the job first, then the service. Check `publicationAvailable: true` and `draft.publishable: true`. Select **Create MR** and review the diff, target and text. Preview must leave GitLab unchanged. Only confirm an authorized change. Expect one branch and one draft MR. Check GitLab CI separately. Only checks actually run on the draft should appear in the preview.
+5. To roll back completely, first revert shell access if enabled. Pause intake, reconcile any uncertain GitLab writes and drain work. Disable publication on the service first, then the job. Turn off edits and draft mode together on both, keep execution disabled and resume intake. Existing drafts remain in the database. See [GitLab draft jobs](../cloud-run.md#gitlab-draft-jobs).
 
 ## Optional Jira plugin
 

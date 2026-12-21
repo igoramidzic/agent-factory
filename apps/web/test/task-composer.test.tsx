@@ -22,6 +22,7 @@ function setup(
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
   workspaceEnvironments = true,
   executionAvailable = true,
+  devProcessCommands = false,
 ) {
   const environment = {
     id: crypto.randomUUID(),
@@ -46,6 +47,7 @@ function setup(
       chatModes: true,
       conversationsAvailable: true,
       executionAvailable,
+      ...(devProcessCommands && { devProcessCommands: true as const }),
       editingAvailable: true,
     })),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
@@ -65,6 +67,11 @@ function setup(
     input: screen.getByLabelText("Message"),
   };
 }
+
+it("warns about shared shell access in dev", async () => {
+  setup(undefined, true, true, true);
+  await screen.findByText(/Dev shell commands share the job/);
+});
 
 it("requests an edit turn when a saved environment supports drafts without commands", async () => {
   const { client, user, input } = setup(undefined, true, false);

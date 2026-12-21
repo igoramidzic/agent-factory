@@ -258,7 +258,7 @@ export interface ConversationOptions {
   onContext?: (context: AgentContext) => Promise<void>;
   drafts?: {
     editable: boolean;
-    /** GitLab tree edits without command tools, with optional confirmed publication. */
+    /** GitLab tree edits and optional confirmed publication. Command access is separate. */
     gitlabOnly?: { publication: boolean };
     recovery: boolean;
     current?: DraftContent;

@@ -1,4 +1,5 @@
 import {
+  isDevProcessCommand,
   supportsWorkspaceRoute,
   type BoxLimits,
   type ExecutionClaim,
@@ -14,6 +15,12 @@ export function checkWorkClaim(work: WorkClaim, limits: BoxLimits) {
   if (execution === undefined && publication === undefined) return;
   const taskId = execution?.taskId ?? publication?.action?.taskId;
   if (
+    (limits.devProcessRepos &&
+      (execution
+        ? execution.revision.provider !== "gitlab" ||
+          execution.repo.scmProvider !== "gitlab" ||
+          (!execution.edit && !isDevProcessCommand(limits.devProcessRepos, execution))
+        : publication?.action.base.provider !== "gitlab")) ||
     (limits.gitlabDraftsOnly &&
       (execution
         ? !execution.edit ||

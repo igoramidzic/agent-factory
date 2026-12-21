@@ -174,7 +174,11 @@ for (const name of new Set([env.AF_AUTHOR_MODEL, env.AF_REVIEWER_MODEL])) {
 }
 
 const warmWorkspace =
-  once && !env.AF_GITLAB_DRAFTS_ONLY && sandboxes.id === "process" && env.AF_RUNNER_IDLE_SECONDS > 0
+  once &&
+  !env.AF_GITLAB_DRAFTS_ONLY &&
+  !env.AF_DEV_PROCESS_COMMAND_REPOS &&
+  sandboxes.id === "process" &&
+  env.AF_RUNNER_IDLE_SECONDS > 0
     ? new WarmWorkspace()
     : undefined;
 const deps: PipelineDeps = {
@@ -232,7 +236,15 @@ async function depsFor(taskId: string): Promise<PipelineDeps> {
   return { ...deps, scm: entry.scm, personalGitLab: !!token && jiraPersonalGitLab(env) };
 }
 
-if (env.AF_CONVERSATION_EXECUTION && !privateIsolation(sandboxes))
+if (env.AF_DEV_PROCESS_COMMAND_REPOS)
+  log.warn(
+    "DEV ONLY: trusted GitLab commands share the Cloud Run job identity, filesystem and network. Use an isolated sandbox in production.",
+  );
+if (
+  env.AF_CONVERSATION_EXECUTION &&
+  !privateIsolation(sandboxes) &&
+  !env.AF_DEV_PROCESS_COMMAND_REPOS
+)
   throw new Error(
     "Private execution needs an isolated Docker, Podman or Cloud Run sandbox runner.",
   );

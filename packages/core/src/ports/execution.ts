@@ -36,6 +36,8 @@ export interface JiraProposals {
 }
 
 export interface ExecutionCheckpoint {
+  /** Only the API can opt a queued shell operation into a shared-identity dev job. */
+  devProcessCommand?: true;
   jiraProposals?: JiraProposals;
   baseline?: boolean;
   draftRevision?: string;
@@ -59,6 +61,7 @@ export interface ExecutionReceipt extends ExecutionRequest {
   completedAt: number;
 }
 export interface ExecutionClaim extends ExecutionRequest {
+  devProcessCommand?: true;
   draft?: DraftContent;
   proposal?: DraftContent;
   id: string;
@@ -87,7 +90,35 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
   }),
 ]);
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
+/** The dev process shares the runner identity. Only trusted, writable GitLab
+ * projects with an exact path match can opt in. Honor explicit offline environments. */
+export function allowsDevProcessCommand(
+  projects: string[],
+  repo: (Pick<Repo, "slug" | "scmProvider"> & { readOnly?: boolean }) | null | undefined,
+  environment?: Pick<WorkspaceEnvironment, "dependencyAccess"> | null,
+) {
+  return (
+    !!repo &&
+    repo.scmProvider === "gitlab" &&
+    !repo.readOnly &&
+    projects.includes(repo.slug) &&
+    environment?.dependencyAccess !== "offline"
+  );
+}
+
+export function isDevProcessCommand(projects: string[] | undefined, claim: ExecutionClaim) {
+  return (
+    !!projects &&
+    claim.devProcessCommand === true &&
+    !claim.edit &&
+    !claim.proposal &&
+    claim.revision.provider === "gitlab" &&
+    allowsDevProcessCommand(projects, claim.repo, claim.environment)
+  );
+}
+
 export interface BoxLimits {
+  devProcessRepos?: string[];
   /** Omission is the legacy managed runner. An explicit empty list declines private work. */
   workspaceRoutes?: WorkspaceRoute[];
   environments?: boolean;

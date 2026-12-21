@@ -14,7 +14,7 @@ A saved environment is a private, reusable setup for one to five repositories. C
 
 ## Review access and commits
 
-**Public packages** is the default for new environments. During automatic setup, the runner can [fetch packages](runners.md#public-dependencies) from npm, PyPI and NuGet using the pinned commit. Public registries can see package names and versions. The worker can disable downloads or require a mirror. Commands and tests run offline.
+**Public packages** is the default for new environments. During automatic setup, the runner can [fetch packages](runners.md#public-dependencies) from npm, PyPI and NuGet using the pinned commit. Public registries can see package names and versions. The worker can disable downloads or require a mirror. Isolated commands and tests run offline. The [temporary dev option](cloud-run.md#temporary-dev-shell-commands) shares the job network, so selecting **Offline only** disables shell access in that mode.
 
 For private packages, choose **Offline only** to use the image or checkout, or **Approved pnpm mirror** to let the runner fetch a reviewed bundle for the repository and lockfile. Existing environments keep their settings, including mirror-only access for legacy templates. To enable downloads, edit the environment, select **Public packages** under **Dependency access**, save and start a new chat. A retry in an existing chat keeps the original policy.
 
@@ -52,7 +52,7 @@ Migration [0033](../packages/db/migrations/0033_workspace_route.sql) records the
 
 ### Future device support
 
-Only managed, isolated workspaces are available. Before enabling devices, update every queue reader and the route constraint. Pair an outbound runner and bind its device identity to the authorized user. Keep credentials and repository path mappings on that device. Its provider must serve reads, search, diffs, edits and commands against the same revision and detect external edits. Start with a worktree per writable chat. Preserve dirty worktrees on disconnect and pause until the paired runner returns. Direct checkout editing needs explicit opt-in, exclusive writes and protection for existing changes. A future transfer between targets would require a reviewed checkpoint.
+The managed route uses the `isolated` checkout strategy. Check `chat.devProcessCommands` separately because a disposable checkout in a dev process job shares the worker identity. Before enabling devices, update every queue reader and the route constraint. Pair an outbound runner and bind its device identity to the authorized user. Keep credentials and repository path mappings on that device. Its provider must serve reads, search, diffs, edits and commands against the same revision and detect external edits. Start with a worktree per writable chat. Preserve dirty worktrees on disconnect and pause until the paired runner returns. Direct checkout editing needs explicit opt-in, exclusive writes and protection for existing changes. A future transfer between targets would require a reviewed checkpoint.
 
 ## What stays alive
 
@@ -143,7 +143,7 @@ Rebuild the dependency layer on a lockfile, runtime, platform or policy change. 
 
 ## Cloud Run Jobs pilot
 
-**Deployment status** — The local Docker/Podman path has been exercised with real images. The new Cloud Run adapter is for a pilot. Its launcher and Cloud Storage tests use controlled transports. Google's [sandbox launcher for jobs](https://docs.cloud.google.com/run/docs/configuring/jobs/sandboxes) is in Preview. Verify service availability and internal approval in the target project. The existing process provider remains blocked for private execution.
+**Deployment status** — The local Docker/Podman path has been exercised with real images. The new Cloud Run adapter is for a pilot. Its launcher and Cloud Storage tests use controlled transports. Google's [sandbox launcher for jobs](https://docs.cloud.google.com/run/docs/configuring/jobs/sandboxes) is in Preview. Verify service availability and internal approval in the target project. Production process jobs must keep private execution disabled. The [temporary dev exception](cloud-run.md#temporary-dev-shell-commands) uses the job's own tools and identity. Remove the dev project list before switching to isolated templates.
 
 1. **Prepare the control plane.** Drain active work. Apply migrations through [0037](../packages/db/migrations/0037_analyst_sessions.sql) via the service before saving environments with public package access. Upgrade every queue reader, API replica, dispatcher and runner as one release before opening intake. Earlier queue readers may ignore the new routing or mirror policy. The new remote protocol requires `limits.environments=true` for environment work. Keep the same versioned application image for the service and its runner job.
 2. **Use a separate runner identity.** Configure the API with `AF_WORKER_MODE=dispatch`, `AF_RUNNER=cloud-run-job`, `AF_RUNNER_CLOUD_RUN_JOB=projects/PROJECT/locations/REGION/jobs/JOB`, `AF_RUNNER_API=true` and `AF_RUNNER_SERVICE_ACCOUNT` for the job. Grant the dispatcher job execution only. Set `AF_STORE_URL` on the job to the authenticated runner API. Leave database and service secrets off the job. Keep GitLab personal sign-in and read authorization, GitHub disabled, and route model requests through approved endpoints.

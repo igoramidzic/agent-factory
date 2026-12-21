@@ -4,6 +4,7 @@
  */
 
 import {
+  allowsDevProcessCommand,
   reviewListQuery,
   repositoryRequestsQuery,
   requestNumberSchema,
@@ -167,6 +168,7 @@ export interface AppOptions {
   executionEnabled?: boolean;
   editingEnabled?: boolean;
   gitlabDraftsOnly?: boolean;
+  devProcessRepos?: string[];
   publicationProviders?: string[];
   submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
@@ -352,13 +354,14 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
+  const gitlabOnly = options.gitlabDraftsOnly || !!options.devProcessRepos;
   const hasWorkspace = options.executionEnabled || options.gitlabDraftsOnly;
   const editable = (repo: { scmProvider: string; readOnly?: boolean } | null | undefined) =>
     !!(
       repo &&
       !repo.readOnly &&
       options.editingEnabled &&
-      (options.gitlabDraftsOnly ? repo.scmProvider === "gitlab" : options.executionEnabled)
+      (gitlabOnly ? repo.scmProvider === "gitlab" : options.executionEnabled)
     );
   const autoSelectAvailable = !!(
     options.discovery &&
@@ -504,6 +507,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       task.options.workflow === "conversation" && !task.options.reviewOnly
         ? parseState(task.state)
         : undefined;
+    const execute =
+      !task.options.setupEnvironment &&
+      !!info.repo &&
+      !!options.executionEnabled &&
+      (!options.devProcessRepos ||
+        allowsDevProcessCommand(options.devProcessRepos, info.repo, task.environment));
     const showPins =
       task.requesterId === viewerId && (task.options.setupEnvironment || !!task.environment);
     return {
@@ -545,7 +554,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
                   })),
                 ]
               : [],
-          execute: !task.options.setupEnvironment && !!info.repo && !!options.executionEnabled,
+          execute,
+          ...(execute && options.devProcessRepos && { devProcessCommands: true as const }),
           edit: !task.options.setupEnvironment && editable(info.repo),
           images: !task.options.setupEnvironment && imageModels.includes(task.options.model ?? ""),
         },
@@ -597,6 +607,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       imageModels,
       ...(hasWorkspace && {
         ...(options.executionEnabled && { executionAvailable: true }),
+        ...(options.devProcessRepos && { devProcessCommands: true as const }),
         ...(options.editingEnabled && { editingAvailable: true }),
         ...(options.editingEnabled &&
           options.publicationProviders?.length &&
@@ -737,7 +748,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         "Editing multiple repositories requires private editing.",
       );
     if (body.setupEnvironment) body.turn = { intent: "ask" };
-    if (body.prepareEnvironment && !options.executionEnabled) {
+    if (body.prepareEnvironment && (!options.executionEnabled || options.devProcessRepos)) {
       throw new HttpError(409, "conflict", "Environment preparation requires isolated execution.");
     }
     if (body.model && !options.taskModels?.available.includes(body.model)) {
@@ -1446,11 +1457,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           (action && (!options.editingEnabled || task.options.setupEnvironment))
         )
           throw new HttpError(409, "conflict", "Drafts are unavailable.");
-        if (
-          action &&
-          options.gitlabDraftsOnly &&
-          parseState(task.state).pinnedProvider !== "gitlab"
-        )
+        if (action && gitlabOnly && parseState(task.state).pinnedProvider !== "gitlab")
           throw new HttpError(409, "conflict", "Only GitLab drafts are enabled.");
         const access = options.privateRepositories(task, AbortSignal.timeout(15000));
         const { baseSha, baseBranch } = parseState(task.state);
@@ -1468,8 +1475,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const changes = await options.storeDraft(task.id, task.requesterId, head, action);
         if (
           changes.draft &&
-          (!options.editingEnabled ||
-            (options.gitlabDraftsOnly && changes.draft.base.provider !== "gitlab"))
+          (!options.editingEnabled || (gitlabOnly && changes.draft.base.provider !== "gitlab"))
         )
           changes.draft.editable = false;
         if (

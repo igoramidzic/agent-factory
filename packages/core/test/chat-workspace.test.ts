@@ -65,6 +65,35 @@ function fixture(gitlabDraftsOnly = false) {
   return { open, cancel, task, access, workingDraft, snapshot, command, draft, repo, base };
 }
 
+it("keeps edits available when a dev command is outside the project or offline", async () => {
+  const { task, workingDraft, command, access, repo } = fixture(true);
+  const open = (slug: string) =>
+    managedWorkspaces({
+      workingDraft,
+      repositories: () => access,
+      execution: true,
+      editing: true,
+      devProcessRepos: [slug],
+    }).open(task, { receipts: [] }, new AbortController().signal);
+  expect((await open(repo.slug)).tools.execution.enabled).toBe(true);
+  const other = await open(repo.slug + "-fork");
+  expect(other.tools.execution.enabled).toBe(false);
+  expect(other.tools.drafts.editable).toBe(true);
+  await expect(async () => other.executionHead(command)).rejects.toThrow();
+  task.environment = {
+    id: randomUUID(),
+    name: "Offline",
+    version: 1,
+    profile: "auto",
+    repositories: [{ tla: "DEV", repo: "checkout" }],
+    dependencyAccess: "offline",
+  };
+  const offline = await open(repo.slug);
+  expect(offline.tools.execution.enabled).toBe(false);
+  expect(offline.tools.drafts.editable).toBe(true);
+  await expect(async () => offline.executionHead(command)).rejects.toThrow();
+});
+
 it("permits pinned GitLab edits without ever handing off a shell command", async () => {
   const { open, command, draft, base } = fixture(true);
   const workspace = await open();

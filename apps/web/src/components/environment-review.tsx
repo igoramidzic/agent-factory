@@ -60,8 +60,8 @@ function AccessChoices({ access, onAccessChange }: Pick<ReviewProps, "access" | 
       <div className="flex items-start gap-2 text-muted-foreground">
         <ShieldCheckIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
         <p>
-          Commands always run offline. Git access is limited to selected repositories. Saving this
-          choice affects future chats only.
+          Isolated commands run offline. Shared dev jobs have network access, so choosing Offline
+          only disables their shell commands. This choice applies to future chats.
         </p>
       </div>
     </div>

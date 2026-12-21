@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { gitlabProjectPathSchema } from "./api-contract";
 import { DEFAULT_CONTEXT_BUDGET, EFFORTS } from "./domain";
 
 // ---------------------------------------------------------------------------
@@ -265,6 +266,14 @@ export const envSchema = z.object({
   AF_CONVERSATION_EXECUTION: flag(false),
   AF_CONVERSATION_EDITS: flag(false),
   AF_GITLAB_DRAFTS_ONLY: flag(false),
+  /** Temporary opt-in for trusted development projects on single-use Cloud Run jobs. */
+  AF_DEPLOYMENT_ENV: z.string().optional(),
+  AF_DEV_PROCESS_COMMAND_REPOS: z
+    .string()
+    .transform((value) => [...new Set(value.split(",").map((slug) => slug.trim()))].sort())
+    .pipe(z.array(gitlabProjectPathSchema).min(1).max(100))
+    .optional(),
+  CLOUD_RUN_JOB: z.string().optional(),
   AF_CONVERSATION_PUBLICATION: flag(false),
   AF_CONVERSATION_MAX: int(8),
   /** Trusted API-side base URL, or its full /chat/stream endpoint. Omit to disable. */
@@ -600,6 +609,55 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     env.AF_GITLAB_SIGNIN = false;
     delete env.AF_GITLAB_OAUTH_CLIENT_ID;
     delete env.GITLAB_TOKEN;
+  }
+  if (env.AF_DEV_PROCESS_COMMAND_REPOS) {
+    if (
+      env.AF_DEPLOYMENT_ENV !== "dev" ||
+      profile !== "cloud" ||
+      env.AF_SANDBOX_PROVIDER !== "process" ||
+      env.AF_RUNNER !== "cloud-run-job" ||
+      !env.AF_CONVERSATION_EXECUTION ||
+      !env.AF_CONVERSATION_EDITS ||
+      env.AF_GITLAB_DRAFTS_ONLY ||
+      env.AF_AUTH_PROVIDER !== "token" ||
+      env.AF_SIGNUP !== "allowlist" ||
+      !env.AF_GITLAB_SIGNIN ||
+      env.GITLAB_TOKEN ||
+      env.AF_SCM_GITLAB_GIT_URL_TEMPLATE ||
+      new URL(env.AF_SCM_GITLAB_URL).protocol !== "https:" ||
+      (env.AF_CONVERSATION_PUBLICATION && env.AF_SCM_GITLAB_MODE !== "read-write")
+    )
+      throw new Error(
+        "AF_DEV_PROCESS_COMMAND_REPOS requires dev Cloud Run process jobs, allowlisted sign-in, personal HTTPS GitLab access, execution and edits. Turn off draft-only mode.",
+      );
+    if (env.AF_WORKER_MODE === "dispatch") {
+      if (!env.AF_RUNNER_API || !env.AF_RUNNER_CLOUD_RUN_JOB || env.AF_RUNNER_TOKEN)
+        throw new Error(
+          "Dev commands require the Cloud Run dispatcher and identity-authenticated runner API.",
+        );
+    } else if (
+      env.AF_WORKER_MODE !== "once" ||
+      !env.CLOUD_RUN_JOB ||
+      !env.CLOUD_RUN_EXECUTION ||
+      !env.AF_STORE_URL ||
+      new URL(env.AF_STORE_URL).protocol !== "https:" ||
+      cleaned.DATABASE_URL ||
+      env.AF_DB_HOST ||
+      env.AF_DB_USER ||
+      env.AF_RUNNER_TOKEN ||
+      env.AF_SECRET_KEY ||
+      env.AF_BOOTSTRAP_TOKEN ||
+      env.AF_CODEBASE_ANALYST_SECRET_KEY ||
+      env.AF_JIRA_CLIENT_SECRET ||
+      cleaned.GOOGLE_APPLICATION_CREDENTIALS ||
+      env.AF_SANDBOX_FILES ||
+      env.AF_SANDBOX_ENV ||
+      env.ANTHROPIC_API_KEY ||
+      env.GOOGLE_GENERATIVE_AI_API_KEY
+    )
+      throw new Error(
+        "Dev commands require a one-shot Cloud Run job using HTTPS AF_STORE_URL and workload identity. Remove database settings, shared credentials and sandbox file or environment overrides.",
+      );
   }
   if (env.AF_GITLAB_DRAFTS_ONLY) {
     if (

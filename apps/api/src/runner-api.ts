@@ -131,6 +131,11 @@ export function createRunnerCalls(
         throw new HttpError(403, "forbidden", "Execution disabled.");
       if (!!options.executionLimits.gitlabDraftsOnly !== !!as(call).limits.gitlabDraftsOnly)
         throw new HttpError(409, "conflict", "Runner and service draft modes differ.");
+      if (
+        JSON.stringify(options.executionLimits.devProcessRepos) !==
+        JSON.stringify(as(call).limits.devProcessRepos)
+      )
+        throw new HttpError(409, "conflict", "Runner and service dev command projects differ.");
       const claim = await store.claimWork(workerId, as(call).leaseMs, {
         ...options.executionLimits,
         workspaceRoutes: (as(call).limits.workspaceRoutes ?? [managedWorkspaceRoute]).filter(

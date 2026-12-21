@@ -224,7 +224,8 @@ export class Worker {
     ).finally(() => {
       this.active.delete(taskId);
       // Never reuse a GitLab draft job across private work and legacy process tasks.
-      if (this.options.execution?.limits.gitlabDraftsOnly && this.options.onIdle) {
+      const limits = this.options.execution?.limits;
+      if ((limits?.gitlabDraftsOnly || limits?.devProcessRepos) && this.options.onIdle) {
         this.options.onIdle();
       } else if (!this.stopping) this.pump();
     });

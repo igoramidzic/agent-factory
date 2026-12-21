@@ -36,6 +36,7 @@ type Settings = Pick<
   Partial<
     Pick<
       Env,
+      | "AF_DEV_PROCESS_COMMAND_REPOS"
       | "AF_GITLAB_DRAFTS_ONLY"
       | "AF_CONVERSATION_EXECUTION"
       | "AF_CONVERSATION_EDITS"
@@ -64,6 +65,7 @@ export async function startConversations(
   const hasWorkspace = !!(env.AF_CONVERSATION_EXECUTION || env.AF_GITLAB_DRAFTS_ONLY);
   const workspaces = managedWorkspaces({
     gitlabDraftsOnly: env.AF_GITLAB_DRAFTS_ONLY,
+    devProcessRepos: env.AF_DEV_PROCESS_COMMAND_REPOS,
     publication: env.AF_CONVERSATION_PUBLICATION,
     repositories,
     workingDraft: (task) => store.workingDraft(task),
@@ -176,7 +178,11 @@ export async function startConversations(
             discovery(task.requesterId, signal),
             signal,
           ).catch(() => undefined);
-          if (target && (!env.AF_GITLAB_DRAFTS_ONLY || target.scmProvider === "gitlab")) {
+          if (
+            target &&
+            ((!env.AF_GITLAB_DRAFTS_ONLY && !env.AF_DEV_PROCESS_COMMAND_REPOS) ||
+              target.scmProvider === "gitlab")
+          ) {
             const access = repositories(
               { ...task, tlaId: target.tlaId, repoId: target.id },
               signal,
@@ -219,7 +225,14 @@ export async function startConversations(
         // Preparation is a fixed first turn, never a model request. Leave any
         // concurrently queued steering for the next turn, including after a crash.
         if (turn === 1 && task.options.prepareEnvironment) {
-          if (!task.environment || !execution.enabled || !repository || !repo || draft)
+          if (
+            env.AF_DEV_PROCESS_COMMAND_REPOS ||
+            !task.environment ||
+            !execution.enabled ||
+            !repository ||
+            !repo ||
+            draft
+          )
             throw Error("Preparation unavailable");
           const { revision } = await repository.open();
           if (revision.sha !== state.baseSha) throw Error("Environment changed");
@@ -445,6 +458,8 @@ export async function startConversations(
             slug: repo.slug,
             checkpoint: {
               ...(proposals && { jiraProposals: proposals }),
+              ...(env.AF_DEV_PROCESS_COMMAND_REPOS &&
+                !response.pending.edit && { devProcessCommand: true as const }),
               proposal: response.pending.proposal,
               steps: response.steps,
               editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,

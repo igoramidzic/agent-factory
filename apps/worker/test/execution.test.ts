@@ -622,6 +622,19 @@ describe.skipIf(!hasTestDatabase)("private executions", () => {
     expect(await store.claimWork(owner, 5000, limits)).toBeNull();
     expect((await results()).at(-1)?.failure).toBe("access");
   });
+  it("refuses to run an existing isolated command as a dev process after a mode switch", async () => {
+    const { store, queue, results, repo, pool } = await fixture("gitlab");
+    await pool.query("UPDATE repos SET read_only=false WHERE id=$1", [repo.id]);
+    await queue();
+    const claim = await store.claimWork("dev-job", 30000, {
+      ...limits,
+      drafts: true,
+      devProcessRepos: [repo.slug],
+    });
+    expect(claim).toBeNull();
+    expect((await results()).at(-1)?.failure).toBe("access");
+  });
+
   it("scopes remote GitLab access and result writes to the active command lease", async () => {
     const { pool, task, store, queue, user, results } = await fixture("gitlab");
     const token = "private-runner-test-token-only";

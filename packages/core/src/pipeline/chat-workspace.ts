@@ -7,6 +7,7 @@ import {
   type WorkspaceProvider,
   type WorkspaceRepositories,
 } from "../ports/workspace";
+import { allowsDevProcessCommand } from "../ports/execution";
 import { validateContent } from "./drafts";
 import { initialState, parseState } from "./state";
 
@@ -18,6 +19,7 @@ export function managedWorkspaces(ports: {
   execution: boolean;
   editing: boolean;
   gitlabDraftsOnly?: boolean;
+  devProcessRepos?: string[];
   publication?: boolean;
 }): WorkspaceProvider {
   return {
@@ -31,15 +33,21 @@ export function managedWorkspaces(ports: {
         !!task.repoId &&
         !task.options.setupEnvironment &&
         (!state.intent || state.intent === "edit");
+      const gitlabOnly = ports.gitlabDraftsOnly || !!ports.devProcessRepos;
       const execute =
-        work && ports.execution && !ports.gitlabDraftsOnly && (!draft || ports.editing);
+        work &&
+        ports.execution &&
+        !ports.gitlabDraftsOnly &&
+        (!draft || ports.editing) &&
+        (!ports.devProcessRepos ||
+          allowsDevProcessCommand(ports.devProcessRepos, repo, task.environment));
       const editable =
         work &&
         ports.editing &&
         !!repo &&
         !repo.readOnly &&
         !recovery &&
-        (execute || (ports.gitlabDraftsOnly === true && repo.scmProvider === "gitlab"));
+        (execute || (gitlabOnly && repo.scmProvider === "gitlab"));
       const access = task.repoId ? ports.repositories?.(task, signal) : undefined;
       let opened: RepositoryRevision | undefined;
       const matches = (revision: RepositoryRevision) =>
@@ -116,7 +124,7 @@ export function managedWorkspaces(ports: {
             editable,
             recovery,
             diff,
-            ...(ports.gitlabDraftsOnly && { gitlabOnly: { publication: !!ports.publication } }),
+            ...(gitlabOnly && { gitlabOnly: { publication: !!ports.publication } }),
           },
           execution: { ...context, turn: state.turn, enabled: execute },
         },

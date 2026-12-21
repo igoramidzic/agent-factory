@@ -32,6 +32,7 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import {
   StoreError,
+  allowsDevProcessCommand,
   type BoxLimits,
   type ExecutionCheckpoint,
   type JiraProposals,
@@ -2466,7 +2467,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         );
         const row = result.rows[0]!;
         const repo = await this.executionRepo(db, row);
-        if (!repo) {
+        if (
+          !repo ||
+          (limits?.devProcessRepos &&
+            !row.checkpoint.edit &&
+            (!row.checkpoint.devProcessCommand ||
+              !allowsDevProcessCommand(limits.devProcessRepos, repo, task.environment)))
+        ) {
           await this.closeExecution(db, row, failedExecution("access"));
           return null;
         }
@@ -2503,6 +2510,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
                   digest: row.checkpoint.digest,
                   draftRevision: row.checkpoint.draftRevision,
                 }),
+            ...(row.checkpoint.devProcessCommand && { devProcessCommand: true as const }),
             proposal: row.checkpoint.proposal,
             edit: row.checkpoint.edit,
             toolCallId: row.tool_call_id,

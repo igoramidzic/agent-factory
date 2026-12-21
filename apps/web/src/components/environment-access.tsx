@@ -36,8 +36,8 @@ export function EnvironmentAccess({
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {dependencyOptions.find((option) => option.value === value)?.detail} Commands always run
-        offline.
+        {dependencyOptions.find((option) => option.value === value)?.detail} Offline only disables
+        shell commands on shared dev jobs.
       </p>
     </div>
   );
