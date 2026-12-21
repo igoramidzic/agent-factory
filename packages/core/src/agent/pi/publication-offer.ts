@@ -13,7 +13,7 @@ export const offerArguments = z.strictObject({
 });
 
 export const offerDescription =
-  "Offer the requester a button to publish the current private draft, opening a draft pull or merge request or pushing a commit to the one already open. Call once, alone, after your final edits and checks, only when the requested change is complete and its relevant checks passed, or when the requester asks to publish. Nothing is published by this call: the requester reviews the preview and confirms separately. message: an imperative commit subject under 72 characters. title: a short request title. body: a concise public description of what changed and how it was verified. Public text describes only the change: no private conversation, credentials, internal links, @mentions or slash commands.";
+  "Offer the requester a button to publish the current private draft, opening a ready pull or merge request or pushing a commit to the one already open. Call once, alone, after your final edits and checks, only when the requested change is complete and its relevant checks passed, or when the requester asks to publish. Nothing is published by this call: only the requester can start publication. message: an imperative commit subject under 72 characters. title: a short request title. body: a concise public description of what changed and how it was verified. Public text describes only the change: no private conversation, credentials, internal links, @mentions or slash commands.";
 
 export const offerPolicy =
   "You cannot publish. When the requested change is complete in the draft and its relevant checks pass, or the requester asks to publish, call " +

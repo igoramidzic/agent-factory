@@ -84,11 +84,11 @@ const policy = (
           " Earlier successful edits this turn are already applied. Summarize changes, failures and gaps. Changes become a private draft only on successful turn completion. Never announce a durable save in advance."
         : "Persistent changes are unavailable on this turn. Explain this if asked to modify files. Do not suggest a shell workaround.",
     prepare
-      ? "The requester chose publication for the saved draft. Inspect read_diff if needed, then call prepare_publication once for a preview. Describe only checks actually run on this draft. For GitHub and GitLab, the preview reuses chat results and leaves further checks to repository CI. Plain Git runs local checks and independent review. Do not repeat checks yourself. Nothing is pushed until the requester reviews and confirms. Never claim a push or request has already happened."
+      ? "The requester chose publication for the saved draft. Inspect read_diff if needed, then call prepare_publication once with the public text. Describe only checks actually run on this draft. For GitHub and GitLab, the preview reuses chat results and leaves further checks to repository CI. Plain Git runs local checks and independent review. Do not repeat checks yourself. Create PR and Create MR actions push automatically after preparation. Do not ask for confirmation. Never claim a push or request has already happened."
       : edit && !publish
         ? "Publication is unavailable. Changes stay in this private draft."
         : edit && !execute
-          ? "When the requester asks to publish a completed GitLab draft, call offer_publication for a preview. Disclose that checks did not run and that CI can run after publication. Only the requester may confirm a push."
+          ? "When the requester asks to publish a completed GitLab draft, call offer_publication to show the creation button. Disclose that checks did not run and that CI can run after publication. Only the requester can start publication."
           : edit
             ? offerPolicy
             : "You cannot publish. Private work stays here until the requester publishes it from the chat.",
@@ -335,7 +335,7 @@ export async function answer(input: ConversationOptions) {
   if (editing && publish && draft && !input.drafts?.recovery) {
     const name = prepare ? "prepare_publication" : offerName;
     const description = prepare
-      ? "Prepare a private publication preview of the current draft. Send alone. Supply an imperative commit message, short title and description of the change and testing. No private context, credentials, mentions or slash commands. Does not push."
+      ? "Prepare publication of the saved draft. Send alone. Supply an imperative commit message, short title and description of the change and testing. No private context, credentials, mentions or slash commands. Use a ready request title without a Draft prefix."
       : offerDescription;
     tools.push(
       declareTool(
@@ -350,7 +350,7 @@ export async function answer(input: ConversationOptions) {
           publicationOffer = drafted.offer;
           if (prepare)
             return result(
-              "Preview requested. The requester must confirm before pushing. Never claim CI ran or anything was pushed.",
+              "Publication preparation requested. Do not ask for confirmation. Never claim CI ran or anything was pushed.",
             );
           return result(
             "Offer recorded. After your answer the requester sees a button to publish this draft. Finish with a brief summary. Nothing has been published.",

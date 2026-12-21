@@ -663,7 +663,7 @@ Use `client.publication(id, body)` for `POST /v1/tasks/:id/publication`. The req
 
 ### Prepare and confirm
 
-Wait for a completed, nonempty revision and resolve any partial edit. Use a new branch for the first publication. Set `request` only for the first hosted publication. This example prepares a draft PR or MR.
+Wait for a completed, nonempty revision and resolve any partial edit. Use a new branch for the first publication. Set `request` only for the first hosted publication. This example prepares a preview. To create a ready PR or MR in one step, include `createRequest: true` with the request. After verification the server queues the push directly. Omit the flag for preview and confirmation.
 
 ```json
 {
@@ -679,7 +679,7 @@ Wait for a completed, nonempty revision and resolve any partial edit. Use a new 
 }
 ```
 
-Message and title take 1–180 characters on one line. Body takes 1–8,000. The preview includes the action UUID in the commit trailer and request description, plus the draft title prefix for GitLab. Use only public fields the developer wrote or chose from an [offer](#offered-by-the-agent). Preparing replaces an earlier idle preview. Changing the text or draft requires another preparation.
+Message and title take 1–180 characters on one line. Body takes 1–8,000. The preview includes the action UUID in the commit trailer and request description. Use only public fields the developer wrote or chose from an [offer](#offered-by-the-agent). Preparing replaces an earlier idle preview. Changing the text or draft requires another preparation.
 
 Wait for `preparing` to become `ready`, `blocked` or `stopped`. Show the actual public payload, actor, repository, source and target, expected heads, base, revision, digest, commit and [evidence](../packages/core/src/api-contract.ts). A null `sourceHead` requires a new branch. `evidence.diff` is the complete proposed patch. The Changes panel can have abbreviated hunks. Evidence includes author identity, provider account, tree, policy and separate preparation, verification and review times in milliseconds. Never infer consent from a message, a passed check or a stream event.
 
@@ -704,7 +704,7 @@ The normal sequence is `queued → pushing → pushed → creating → published
 
 When an editing turn ends at a point the agent judges ready to publish, or the requester asks to publish, the final `task.completed` payload can include `publicationOffer: { revision, digest, message, request: { title, body } }`. The server keeps it only when `revision` and `digest` match the draft that the turn leaves current. Show it as a publish action only for the latest turn, while `draft.current` still has that ID and digest and `draft.publishable` is true. Send `request` only for the first hosted publication. The web app labels the action Create PR, Create MR, Push branch or Commit to match.
 
-The primary action sends a regular follow-up with `turn.intent` set to `edit` and `turn.publicationRevision` set to the saved revision ID. The agent can inspect the draft and call `prepare_publication` to draft the public text and prepare the preview. A changed draft, partial edit or queued turn prevents this handoff. Use the chat’s normal Stop action during the reply or checks. The requester can also choose **Edit details first** to submit exact text via `prepare`. Both paths require a separate preview and confirmation before a push.
+The primary action sends a regular follow-up with `turn.intent` set to `edit` and `turn.publicationRevision` set to the saved revision ID. The agent can inspect the draft and call `prepare_publication` to draft the public text and prepare the preview. A changed draft, partial edit or queued turn prevents this handoff. Use the chat’s normal Stop action during the reply or checks. The requester can also choose **Edit details first** to submit exact text via `prepare`. For new hosted requests both paths set `createRequest: true` on the turn or prepare action. The Changes sidebar links to `draft.published.link`. Plain Git pushes and follow-up commits still require confirmation.
 
 ### Recovery and replay
 

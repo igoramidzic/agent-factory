@@ -656,7 +656,7 @@ const requestText = z.strictObject({
 });
 /** Public text the agent drafted when it judged a saved draft ready to
  * publish. The chat offers it as a button bound to that exact revision and
- * content. Preparing and confirming stay separate actions of the requester. */
+ * content. An offer alone never authorizes publication. */
 export const publicationOfferSchema = z.strictObject({
   revision: z.uuid(),
   digest: z.string().min(1),
@@ -673,6 +673,7 @@ export const publicationActionSchema = z.discriminatedUnion("action", [
     branch: repositoryRefSchema,
     message: publicLine,
     request: requestText.optional(),
+    createRequest: z.literal(true).optional(),
   }),
   z.strictObject({
     action: z.enum(["confirm", "finish"]),
@@ -775,6 +776,7 @@ export const publicationSchema = publicationEventSchema.extend({
   createdAt: z.string(),
   updatedAt: z.string(),
   approval: z.uuid().optional(),
+  createRequest: z.literal(true).optional(),
   evidence: publicationEvidenceSchema.optional(),
   issue: z.string().optional(),
   attempted: z.boolean(),
@@ -1040,7 +1042,8 @@ export const archiveTaskRequestSchema = z.strictObject({ archived: z.boolean() }
 
 /** Only a new turn can change the model or thinking effort. */
 const messageTurnSchema = chatTurnSchema.safeExtend({
-  /** Let this follow-up prepare a preview for exactly this saved draft. Never confirms it. */
+  /** Prepare this exact revision. Only an explicit creation action may also push. */
+  createRequest: z.literal(true).optional(),
   publicationRevision: z.uuid().optional(),
   model: createTaskRequestSchema.shape.model,
   effort: createTaskRequestSchema.shape.effort,

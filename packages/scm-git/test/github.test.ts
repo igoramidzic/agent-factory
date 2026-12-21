@@ -193,7 +193,7 @@ it("reads a GitHub tree and regular blob with only fixed GET requests at the res
   });
 });
 
-it("checks the publishing account and sends just the confirmed draft fields", async () => {
+it("checks the publishing account and opens a ready pull request", async () => {
   const adapter = createGitHubScm({
     dataDir: "unused",
     author: { name: "Fixture", email: "test@example.test" },
@@ -216,7 +216,9 @@ it("checks the publishing account and sends just the confirmed draft fields", as
     request: input,
   } as unknown as Publication;
   expect(await adapter.create!(action)).toBe("sent");
-  expect(run.mock.calls.filter((c) => c[1].includes("POST")).map((c) => c[2])).toEqual([input]);
+  expect(run.mock.calls.filter((c) => c[1].includes("POST")).map((c) => c[2])).toEqual([
+    { ...input, draft: false },
+  ]);
   run.mockReturnValueOnce(422);
   expect(await adapter.create!(action)).toBe("rejected");
   run.mockReturnValueOnce(500);

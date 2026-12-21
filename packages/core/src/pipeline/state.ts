@@ -112,6 +112,7 @@ export const pipelineStateSchema = z.object({
   implementationPlan: implementationPlanSchema.optional(),
   approvedPlanId: z.uuid().optional(),
   publicationRevision: z.uuid().optional(),
+  createRequest: z.literal(true).optional(),
   attachment: chatAttachmentSchema.optional(),
   pinnedSlug: z.string().optional(),
   pinnedProvider: z.string().optional(),

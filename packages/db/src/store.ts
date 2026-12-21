@@ -1372,6 +1372,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         state.autoSelect = turn?.autoSelect;
         state.approvedPlanId = turn?.approvedPlanId;
         state.publicationRevision = turn?.publicationRevision;
+        state.createRequest = turn?.publicationRevision ? turn.createRequest : undefined;
         state.attachment = turn?.attachment;
         await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
       }
@@ -2266,6 +2267,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       delete state.attachment;
       delete state.approvedPlanId;
       const publicationRevision = state.publicationRevision;
+      const createRequest = state.createRequest;
+      delete state.createRequest;
       delete state.publicationRevision;
       delete state.reviewFix;
       if (update.kind === "complete" && update.saveDraft) {
@@ -2356,7 +2359,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           revision: publicationRevision,
           branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
           message: publicationOffer.message,
-          ...(!previous && state.pinnedProvider !== "git" && { request: publicationOffer.request }),
+          ...(!previous &&
+            state.pinnedProvider !== "git" && { request: publicationOffer.request, createRequest }),
         });
       }
       return true;

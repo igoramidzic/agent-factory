@@ -439,7 +439,7 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
           requireState(
             pushed &&
               a.request &&
-              found.draft &&
+              !found.draft &&
               found.title === a.request.title &&
               found.body === a.request.body &&
               found.authorLogin === identity.account,

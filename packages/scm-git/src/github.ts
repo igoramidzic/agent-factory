@@ -415,7 +415,7 @@ export function createGitHubScm(
               base: action.target,
               title: action.request!.title,
               body: action.request!.body,
-              draft: true,
+              draft: false,
             });
             return "sent";
           } catch (e) {

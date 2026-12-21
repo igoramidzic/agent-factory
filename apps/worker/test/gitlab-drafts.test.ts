@@ -99,7 +99,7 @@ it("requires personal GitLab access without private command execution", () => {
 });
 
 it.skipIf(!hasTestDatabase).for([false, true])(
-  "edits on a process job and publishes a draft MR only after confirmation (dev commands %s)",
+  "edits on a process job and publishes a ready MR without confirmation (dev commands %s)",
   { timeout: 20000 },
   async (commands, { onTestFinished }) => {
     const f = await publicationFixture("gitlab");
@@ -202,7 +202,7 @@ it.skipIf(!hasTestDatabase).for([false, true])(
                   },
                 },
               ],
-              [{ text: "Preparing the draft MR for confirmation." }],
+              [{ text: "Preparing the MR." }],
             ]
           : r.system.startsWith("Classify user intent")
             ? [[{ text: "EDIT" }], [{ text: "Updated script. Tests did not run." }]]
@@ -292,7 +292,7 @@ it.skipIf(!hasTestDatabase).for([false, true])(
         authorLogin: "Fixture",
         title: a.request!.title,
         body: a.request!.body,
-        draft: true,
+        draft: false,
         sameRepo: true,
         state: "open",
         headBranch: branch,
@@ -355,8 +355,8 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     }
     await api.sendMessage(id, {
       requestId: randomUUID(),
-      text: "Open a draft merge request.",
-      turn: { intent: "edit", publicationRevision: draft!.current!.id },
+      text: "Open a merge request.",
+      turn: { intent: "edit", createRequest: true, publicationRevision: draft!.current!.id },
     });
     const preview = job();
     const pub = (await preview.claim()).publication!;
@@ -368,7 +368,7 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     await preview.worker.publish(pub, signal);
     const ready = (await api.taskChanges(id)).draft!.publication!;
     expect(ready).toMatchObject({
-      phase: "ready",
+      phase: "queued",
       evidence: {
         checks: [],
         chatChecks: commands ? [expect.objectContaining({ exitCode: 0 })] : [],
@@ -377,12 +377,7 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     });
     expect(await transport.head(branch)).toBeNull();
     expect(create).not.toHaveBeenCalled();
-    await api.publication(id, {
-      action: "confirm",
-      id: ready.id,
-      requestId: randomUUID(),
-      approval: ready.approval!,
-    });
+    // Verification queues a separate write job without another user action.
     const send = job();
     const onIdle = vi.fn();
     const legacy = vi.fn();
@@ -407,7 +402,7 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     expect(legacy).not.toHaveBeenCalled();
     expect(claims).toHaveBeenCalledOnce();
     expect(create).toHaveBeenCalledOnce();
-    expect(mr?.title).toBe("Draft: Update script");
+    expect(mr?.title).toBe("Update script");
     expect(f.remote("show", branch + ":script.sh")).toBe("two\n");
     expect(f.remote("rev-parse", "main").trim()).toBe(sha);
     expect((await api.taskChanges(id)).draft!.publication).toMatchObject({

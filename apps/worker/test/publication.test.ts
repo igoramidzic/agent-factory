@@ -366,7 +366,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
         request: { title: "Update script", body: "Match the example." },
       },
     });
-    expect((await view()).request?.title).toBe("Draft: Update script");
+    expect((await view()).request?.title).toBe("Update script");
     await api.sendMessage(id, prompt);
     expect(await store.listMessages(id, 0)).toHaveLength(1);
     const job = await claim();
@@ -702,7 +702,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
                 authorLogin: "Fixture",
                 title: action.request!.title,
                 body: action.request!.body,
-                draft: true,
+                draft: false,
                 sameRepo: true,
                 state: "open",
                 headBranch: branch,
@@ -743,10 +743,15 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
         );
         return view();
       };
-      await submit({ ...prepare(draft.id), request: { title: "Script", body: "Update script" } });
+      const direct = provider === "github";
+      await submit({
+        ...prepare(draft.id),
+        createRequest: direct ? true : undefined,
+        request: { title: "Draft: Script", body: "Update script" },
+      });
       const a = await run();
-      expect(a.phase, a.issue).toBe("ready");
-      expect(a.request!.title).toBe(provider === "gitlab" ? "Draft: Script" : "Script");
+      expect(a.phase, a.issue).toBe(direct ? "queued" : "ready");
+      expect(a.request!.title).toBe("Script");
       expect(a.evidence).toMatchObject({
         checks: [],
         review: "skipped",
@@ -758,7 +763,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       });
       expect(JSON.stringify(a.evidence)).not.toContain("private output");
       expect([creates, pushes]).toEqual([0, 0]);
-      await submit(confirm(a));
+      if (!direct) await submit(confirm(a));
       expect((await run()).phase).toBe("uncertain");
       expect(remote("rev-parse", branch).trim()).toBe(a.commit);
       await submit({ action: "reconcile", id: a.id, requestId: randomUUID() });
@@ -801,7 +806,7 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       expect(events.at(-1)?.payload.operation).toBe("commit");
       expect(events.filter((e) => !e.payload.progress).map((e) => e.payload.phase)).toEqual([
         "preparing",
-        "ready",
+        ...(direct ? [] : ["ready"]),
         "queued",
         "pushing",
         "uncertain",

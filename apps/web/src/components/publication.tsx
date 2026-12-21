@@ -137,7 +137,7 @@ function Preview({ action: a }: { action: Publication }) {
         {a.request && (
           <>
             <strong className="mt-3 block">
-              Draft {a.base.provider === "github" ? "pull" : "merge"} request
+              {a.base.provider === "github" ? "Pull" : "Merge"} request
             </strong>
             <p>{a.request.title}</p>
             <pre className="mt-1 whitespace-pre-wrap">{a.request.body}</pre>
@@ -185,9 +185,9 @@ function Confirm({
         />
         <span>
           {finish
-            ? "Create only the missing draft request. The branch is already public."
+            ? "Create only the missing request. The branch is already public."
             : a.request
-              ? "Push this commit and open this draft request."
+              ? "Push this commit and open this request."
               : a.link
                 ? "Push this commit to the linked request. Its description stays unchanged."
                 : "Push this commit to the branch only."}{" "}
@@ -195,7 +195,7 @@ function Confirm({
         </span>
       </label>
       <Button disabled={disabled || !checked} onClick={onConfirm}>
-        {finish ? "Finish draft request" : "Confirm publication"}
+        {finish ? "Finish request" : "Confirm publication"}
       </Button>
     </div>
   );
@@ -216,8 +216,8 @@ export function publishVerb(draft: Pick<Draft, "base" | "published">) {
   if (draft.base.provider === "git")
     return { label: "Push branch", hint: "Push the draft to a new branch" };
   return github
-    ? { label: "Create PR", hint: "Open a draft pull request" }
-    : { label: "Create MR", hint: "Open a draft merge request" };
+    ? { label: "Create PR", hint: "Open a pull request" }
+    : { label: "Create MR", hint: "Open a merge request" };
 }
 
 /** The agent's offer, while it still describes the saved draft exactly. */
@@ -234,7 +234,7 @@ export function currentOffer(draft: Draft, offer: PublicationOffer | undefined) 
 
 /**
  * The primary action sends a normal chat follow-up. The menu still lets the
- * requester supply exact text manually. Neither path confirms a push.
+ * requester supply exact text manually. Creating a request also authorizes its push.
  */
 export function PublishButton({
   draft,
@@ -378,8 +378,8 @@ export function PublishButton({
       : base.provider === "git"
         ? "Push the current changes to a new branch."
         : base.provider === "github"
-          ? "Create a draft pull request for the current changes."
-          : "Create a draft merge request for the current changes.";
+          ? "Create a pull request for the current changes."
+          : "Create a merge request for the current changes.";
     onPrompt(prompt, current.id);
   };
   const event = (action: "stop" | "reconcile") =>
@@ -425,7 +425,7 @@ export function PublishButton({
         >
           {(variant !== "secondary" || show) && <Icon data-icon="inline-start" />}
           {mutation.isPending && !show
-            ? "Preparing preview…"
+            ? "Preparing…"
             : inline && label === "Blocked"
               ? "Review details and retry"
               : inline && label === "Commit"
@@ -517,7 +517,9 @@ export function PublishButton({
                     : a.phase === "uncertain"
                       ? "A write may have reached the host."
                       : "Nothing has been published from this preview."
-                : "Review the public text and destination. Nothing is sent until you confirm."}
+                : request
+                  ? "Creating the request pushes this commit to a new branch."
+                  : "Review the public text and destination. Nothing is sent until you confirm."}
             </DialogDescription>
           </DialogHeader>
           {show ? (
@@ -586,7 +588,10 @@ export function PublishButton({
                   revision: current.id,
                   branch: published?.branch ?? field("branch"),
                   message: field("message"),
-                  ...(request && { request: { title: field("title"), body: field("body") } }),
+                  ...(request && {
+                    createRequest: true as const,
+                    request: { title: field("title"), body: field("body") },
+                  }),
                 });
               }}
             >
@@ -610,7 +615,7 @@ export function PublishButton({
               {request ? (
                 <>
                   <label>
-                    Draft {base.provider === "github" ? "pull" : "merge"} request title
+                    {base.provider === "github" ? "Pull" : "Merge"} request title
                     <Input name="title" required maxLength={180} defaultValue={text.title} />
                   </label>
                   <label>
@@ -641,7 +646,11 @@ export function PublishButton({
                 </p>
               )}
               <Button disabled={disabled} type="submit">
-                {base.provider === "git" ? "Run checks and review" : "Prepare preview"}
+                {base.provider === "git"
+                  ? "Run checks and review"
+                  : request
+                    ? verb.label
+                    : "Prepare preview"}
               </Button>
             </form>
           )}

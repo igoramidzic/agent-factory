@@ -5,12 +5,12 @@ import { useNow } from "@/hooks/use-now";
 import { formatElapsed } from "@/lib/format";
 
 export const status: Record<Publication["phase"], string> = {
-  preparing: "Preparing the publication preview…",
+  preparing: "Preparing publication…",
   ready: "Ready for your confirmation",
   queued: "Waiting to publish…",
   pushing: "Pushing the commit…",
   pushed: "Branch pushed. Checking the request…",
-  creating: "Creating the draft request…",
+  creating: "Creating the request…",
   finishing: "Finishing the request…",
   reconciling: "Checking the remote…",
   uncertain: "Remote result unknown",

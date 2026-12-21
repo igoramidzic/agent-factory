@@ -124,7 +124,7 @@ export class Publications {
   }
   private async queue(a: Publication) {
     await this.db.query(
-      `UPDATE tasks SET publication_id=$2,status='queued',queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0,dispatch_until=NULL WHERE id=$1`,
+      `UPDATE tasks SET publication_id=$2,status='queued',locked_by=NULL,lease_expires_at=NULL,queued_at=now(),finished_at=NULL,updated_at=now(),cancel_requested=false,attempts=0,dispatch_until=NULL WHERE id=$1`,
       [this.task.id, a.id],
     );
     await this.record(a);
@@ -165,7 +165,8 @@ export class Publications {
       )
         conflict();
       if (Boolean(input.request) !== (base.provider !== "git" && !previous))
-        fail("Supply public text only for a new draft request.");
+        fail("Supply public text only for a new request.");
+      if (input.createRequest && !input.request) conflict();
       const id = randomUUID(),
         now = new Date().toISOString();
       const action: Publication = {
@@ -183,8 +184,9 @@ export class Publications {
         link: previous?.link,
         message: input.message + "\n\nPublication: " + id,
         ...(input.request && {
+          createRequest: input.createRequest,
           request: {
-            title: (base.provider === "gitlab" ? "Draft: " : "") + input.request.title,
+            title: input.request.title.replace(/^(?:(?:draft:|\[draft\]|\(draft\))\s*)+/i, ""),
             body: input.request.body + "\n\n<!-- publication " + id + " -->",
           },
         }),
@@ -194,6 +196,7 @@ export class Publications {
         pushed: false,
         attempted: false,
       };
+      if (action.request && !action.request.title) fail("Supply a request title.");
       validatePublicText(action, draft);
       await db.query(
         "INSERT INTO private_publications(id,task_id,receipt,policy,previous_status) VALUES($1,$2,$3,$4,$5)",
@@ -224,22 +227,26 @@ export class Publications {
       if (["queued", "running"].includes(task.status)) conflict();
       await this.check(last);
       if (input.action === "confirm") {
-        const key = JSON.stringify([a.base.provider, a.repository, a.branch]);
-        const acquired = await db
-          .query(
-            "UPDATE private_publications SET reservation=$2 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM private_publications WHERE reservation=$2)",
-            [a.id, key],
-          )
-          .catch((e: unknown) => {
-            if ((e as { code?: string }).code === "23505") conflict();
-            throw e;
-          });
-        if (!acquired.rowCount) fail("Another publication owns this branch.");
-        a.phase = "queued";
+        await this.reserve(a);
       } else a.phase = "finishing";
     }
     delete a.issue;
     await this.queue(a);
+  }
+  private async reserve(a: Publication) {
+    const db = this.db;
+    const key = JSON.stringify([a.base.provider, a.repository, a.branch]);
+    const acquired = await db
+      .query(
+        "UPDATE private_publications SET reservation=$2 WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM private_publications WHERE reservation=$2)",
+        [a.id, key],
+      )
+      .catch((e: unknown) => {
+        if ((e as { code?: string }).code === "23505") conflict();
+        throw e;
+      });
+    if (!acquired.rowCount) fail("Another publication owns this branch.");
+    a.phase = "queued";
   }
   private async check(row: Row) {
     const { draft, policy } = await this.current();
@@ -292,7 +299,7 @@ export class Publications {
     if (a.pushed && a.request && !a.attempted) {
       a.phase = "missing";
       a.issue =
-        "Branch pushed. The draft request is still missing. Check the destination before finishing.";
+        "Branch pushed. The request is still missing. Check the destination before finishing.";
     } else if (a.pushed || a.phase === "pushing" || a.phase === "reconciling") {
       a.phase = "uncertain";
       a.issue = issues.unknown;
@@ -362,6 +369,12 @@ export class Publications {
       if (publicationReady(a.base.provider, e)) {
         a.phase = "ready";
         a.approval = randomUUID();
+        if (a.createRequest && a.request) {
+          // Release the preview lease. Only a fresh write claim can push.
+          await this.reserve(a);
+          await this.queue(a);
+          return true;
+        }
       } else {
         a.phase = "blocked";
         a.issue = "Resolve the checks or review findings privately, then prepare again.";

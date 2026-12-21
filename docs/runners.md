@@ -309,7 +309,7 @@ Apply [0025](../packages/db/migrations/0025_private_publications.sql) before sta
 
 [Preparation](../packages/core/src/pipeline/publication.ts) builds a candidate commit from durable files in a separate bare Git directory. It compares the original blobs, modes, resulting tree and complete diff. The complete patch must fit the 80,000-character preview limit. Neither setup nor a private command supplies bytes to the push.
 
-For hosted chat drafts and follow-up commits, the service attaches matching private command results to the preview. GitHub and GitLab rely on repository CI for further checks. Preparation skips image resolution, dependency downloads, sandbox checks and independent review. Failed or missing chat checks are advisory. Check the repository’s pipeline triggers and merge rules for draft requests. Upgrade API and workers together before enabling this path.
+For hosted chat drafts and follow-up commits, the service attaches matching private command results to the preview. GitHub and GitLab rely on repository CI for further checks. Preparation skips image resolution, dependency downloads, sandbox checks and independent review. Failed or missing chat checks are advisory. Check the repository’s pipeline triggers and merge rules for ready requests. Upgrade API and workers together before enabling this path.
 
 For plain Git, offline boxes run the plan from the catalog or clean base on the base and on the staged candidate. A fresh third copy is available to the independent reviewer. Failed, skipped, truncated, reduced or unrecognized test evidence blocks publication. Recognized static checks can complete silently. Editing the package manifest or Makefile that drives the selected checks can require a different trusted plan.
 

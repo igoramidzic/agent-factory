@@ -5,7 +5,7 @@ import {
   type PublicationAction,
   type PublicationOffer,
 } from "@af/core/api-contract";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { PublishButton, publishing } from "../src/components/publication";
@@ -92,7 +92,7 @@ function show(action?: Publication, overrides: Partial<Draft> = {}, offer?: Publ
   );
   return { publication, onPrompt, ...page };
 }
-it("prepares the exact public text privately and surfaces failures", async () => {
+it("submits the exact public text for creation and surfaces failures", async () => {
   const u = user();
   const { publication } = show();
   await u.click(button("More publishing options"));
@@ -101,13 +101,14 @@ it("prepares the exact public text privately and surfaces failures", async () =>
   expect(branch).toMatch(/^agent-factory\/[a-f0-9-]{12}$/);
   expect(branch).not.toContain(id.slice(0, 12));
   await u.type(screen.getByLabelText("Commit message"), "Commit");
-  await u.type(screen.getByLabelText("Draft pull request title"), "Title");
+  await u.type(screen.getByLabelText("Pull request title"), "Title");
   await u.type(screen.getByLabelText("Public description"), "Body");
   publication.mockRejectedValueOnce(new Error("Review the destination"));
-  await u.click(button("Prepare preview"));
+  await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Create PR" }));
   await screen.findByText(/Review the destination/);
   expect(publication).toHaveBeenCalledWith(id, {
     action: "prepare",
+    createRequest: true,
     requestId: expect.any(String) as string,
     revision,
     branch,
@@ -181,7 +182,7 @@ it.each(["ready", "missing", "uncertain", "pushing"] as const)(
     const action = phase === "ready" ? "confirm" : phase === "missing" ? "finish" : "reconcile";
     if (action === "confirm" || action === "finish") {
       await u.click(screen.getByRole("checkbox"));
-      await u.click(button(action === "confirm" ? "Confirm publication" : "Finish draft request"));
+      await u.click(button(action === "confirm" ? "Confirm publication" : "Finish request"));
     } else {
       expect(screen.queryByRole("checkbox")).toBeNull();
       await u.click(button("Check remote again"));
@@ -214,10 +215,7 @@ const offer: PublicationOffer = {
 it("asks in chat before preparing a pull request", async () => {
   const { publication, onPrompt } = show(undefined, {}, offer);
   await user().click(button("Create PR"));
-  expect(onPrompt).toHaveBeenCalledWith(
-    "Create a draft pull request for the current changes.",
-    revision,
-  );
+  expect(onPrompt).toHaveBeenCalledWith("Create a pull request for the current changes.", revision);
   expect(publication).not.toHaveBeenCalled();
 });
 it("opens the agent's text for editing first from the menu, and ignores a stale offer", async () => {
@@ -226,7 +224,7 @@ it("opens the agent's text for editing first from the menu, and ignores a stale 
   await u.click(button("More publishing options"));
   await u.click(await screen.findByRole("menuitem", { name: "Edit details first" }));
   expect(screen.getByLabelText<HTMLInputElement>("Commit message").value).toBe(offer.message);
-  expect(screen.getByLabelText<HTMLInputElement>("Draft pull request title").value).toBe(
+  expect(screen.getByLabelText<HTMLInputElement>("Pull request title").value).toBe(
     offer.request.title,
   );
   expect(screen.getByLabelText<HTMLTextAreaElement>("Public description").value).toBe(
@@ -261,7 +259,7 @@ it("commits to the open request after the first publication, and names each host
   const gitlab = show(undefined, { base: { ...base, provider: "gitlab" } });
   await u.click(button("Create MR"));
   expect(gitlab.onPrompt).toHaveBeenCalledWith(
-    "Create a draft merge request for the current changes.",
+    "Create a merge request for the current changes.",
     revision,
   );
   gitlab.unmount();

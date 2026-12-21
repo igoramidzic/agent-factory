@@ -339,7 +339,10 @@ function TaskDetail({ id }: { id: string }) {
   const locked =
     publishingNow || publication?.phase === "uncertain" || publication?.phase === "missing";
   const counts = saved ?? (changes.data && countChanges(changes.data.files));
-  const changed = Boolean(draftEvent) || (counts !== undefined && counts.files > 0);
+  const changed =
+    !!changes.data?.draft?.published?.link ||
+    Boolean(draftEvent) ||
+    (counts !== undefined && counts.files > 0);
   const setupSave = useSetupPublication(task.data?.projectId);
   const [setupEdits, setSetupEdits] = useState<SetupEdits>({});
   const [setupOpen, showSetup] = useState<boolean>();
@@ -633,7 +636,16 @@ function TaskDetail({ id }: { id: string }) {
       : undefined;
   // Both entry points use the same follow-up, including the model, scope and retry key.
   const requestPublication = (text: string, publicationRevision: string) =>
-    send.mutate({ text, turn: { intent: "edit", publicationRevision } });
+    send.mutate({
+      text,
+      turn: {
+        intent: "edit",
+        publicationRevision,
+        ...(publishDraft &&
+          !publishDraft.published &&
+          publishDraft.base.provider !== "git" && { createRequest: true as const }),
+      },
+    });
   const showPublication =
     !!publication &&
     (locked ||
@@ -824,16 +836,33 @@ function TaskDetail({ id }: { id: string }) {
                       </span>
                       {counts && counts.files > 0 && <LineCounts {...counts} />}
                     </button>
-                    <PublishButton
-                      variant="secondary"
-                      draft={publishDraft}
-                      busy={live || send.isPending || !!selection?.unavailable}
-                      onPrompt={requestPublication}
-                      hasChanges={hasChanges}
-                      offer={offer}
-                      onViewChanges={openChanges}
-                    />
+                    {(!publishDraft.published?.link || hasChanges || showPublication) && (
+                      <PublishButton
+                        variant="secondary"
+                        draft={publishDraft}
+                        busy={live || send.isPending || !!selection?.unavailable}
+                        onPrompt={requestPublication}
+                        hasChanges={hasChanges}
+                        offer={offer}
+                        onViewChanges={openChanges}
+                      />
+                    )}
                   </div>
+                  {publishDraft.published?.link && (
+                    <a
+                      href={publishDraft.published.link.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex min-h-8 items-center gap-2.5 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      <GitPullRequestIcon aria-hidden="true" className="size-4 shrink-0" />
+                      <span className="underline underline-offset-4">
+                        {publishDraft.base.provider === "github" ? "PR #" : "MR !"}
+                        {publishDraft.published.link.number}
+                      </span>{" "}
+                      ↗
+                    </a>
+                  )}
                 </section>
               ) : (
                 changed && (

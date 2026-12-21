@@ -115,7 +115,7 @@ it("offers the agent's pull request under its answer and in the details, never i
     sendMessage,
   });
   const inline = within(await screen.findByRole("group", { name: "Publish" }));
-  inline.getByText(/Rename the auth flag in sign-in · Open a draft pull request/);
+  inline.getByText(/Rename the auth flag in sign-in · Open a pull request/);
   const details = within(screen.getByRole("region", { name: "Changes" }));
   details.getByRole("button", { name: "Create PR" });
   expect(
@@ -126,9 +126,9 @@ it("offers the agent's pull request under its answer and in the details, never i
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() =>
     expect(sendMessage).toHaveBeenCalledWith(task.id, {
-      text: "Create a draft pull request for the current changes.",
+      text: "Create a pull request for the current changes.",
       requestId: expect.any(String) as string,
-      turn: { intent: "edit", publicationRevision: revision },
+      turn: { intent: "edit", publicationRevision: revision, createRequest: true },
     }),
   );
   expect(publication).not.toHaveBeenCalled();
@@ -154,6 +154,46 @@ it("dismisses the suggestion without losing the action in Changes", async () => 
   await user.click(await screen.findByRole("button", { name: "Not now" }));
   expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
   screen.getByRole("button", { name: "Create PR" });
+});
+
+it.each([
+  ["github", "PR #15"],
+  ["gitlab", "MR !15"],
+] as const)("links the published %s request in Changes after reload", async (provider, label) => {
+  const base = { ...draft.base, provider };
+  const link = { number: 15, url: "https://example.org/request/15" };
+  const published = {
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    actor: "me",
+    revision,
+    digest: "digest",
+    phase: "published" as const,
+    branch: "topic",
+    target: "main",
+    targetHead: sha,
+    repository: "app",
+    base,
+    sourceHead: null,
+    message: offer.message,
+    pushed: true,
+    attempted: true,
+    createdAt: task.createdAt,
+    updatedAt: task.createdAt,
+    link,
+  };
+  open([saved, finished(2)], {
+    taskChanges: async () => ({
+      ...changes,
+      files: [],
+      draft: { ...draft, base, publication: published, published },
+    }),
+  });
+  const sidebar = within(await screen.findByRole("region", { name: "Changes" }));
+  expect((await sidebar.findByRole("link", { name: new RegExp(label) })).getAttribute("href")).toBe(
+    link.url,
+  );
+  expect(sidebar.queryByRole("button", { name: "Published" })).toBeNull();
 });
 
 it("shows the current tool step in chat and explains blocked checks without a dialog", async () => {
@@ -256,7 +296,9 @@ it("shows the current tool step in chat and explains blocked checks without a di
   await waitFor(() =>
     expect(sendMessage).toHaveBeenCalledWith(
       task.id,
-      expect.objectContaining({ turn: { intent: "edit", publicationRevision: revision } }),
+      expect.objectContaining({
+        turn: { intent: "edit", publicationRevision: revision, createRequest: true },
+      }),
     ),
   );
   expect(screen.queryByRole("dialog")).toBeNull();
