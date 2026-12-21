@@ -1156,10 +1156,11 @@ export function threadEntries(items: readonly TimelineItem[]) {
   }
   const liveFrom = agentStart ?? items.length;
   const thinking =
-    agentStart !== undefined &&
-    !entries
-      .slice(agentStart)
-      .some((entry) => entry.kind === "tools" && entry.tools.some((tool) => !tool.result));
+    items.length === 0 ||
+    (agentStart !== undefined &&
+      !entries
+        .slice(agentStart)
+        .some((entry) => entry.kind === "tools" && entry.tools.some((tool) => !tool.result)));
   return { entries, thinking, liveFrom };
 }
 

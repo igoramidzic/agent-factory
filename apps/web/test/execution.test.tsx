@@ -112,6 +112,24 @@ it("shows confirmed memory pressure even when no test result was captured", asyn
   expect(screen.getByLabelText("Command output").textContent).toBe(output.text);
 });
 
+it.each(["queued", "running"] as const)("shows Thinking before the first %s event", (status) => {
+  renderPage(
+    <TaskView
+      task={taskDetail({ workflow: "conversation", status, finishedAt: null })}
+      items={[]}
+      step={undefined}
+      timing={{ stage: "implement", durations: {} }}
+      loading={false}
+      cancelling={false}
+      error={null}
+    >
+      {null}
+    </TaskView>,
+  );
+  expect(screen.queryByText("No activity yet.")).toBeNull();
+  expect(screen.getByText("Thinking").getAttribute("role")).toBe("status");
+});
+
 it("keeps command progress in the conversation and out of the title bar", () => {
   const log = events({ phase: "checkout" });
   renderPage(

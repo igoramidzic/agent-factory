@@ -296,7 +296,7 @@ export function TaskView({
                   <p role="status" className="text-xs text-muted-foreground">
                     Loading activity…
                   </p>
-                ) : items.length === 0 && !error ? (
+                ) : items.length === 0 && !live && !error ? (
                   <p className="text-xs text-muted-foreground">No activity yet.</p>
                 ) : (
                   <OpenSource value={onSource ?? null}>
