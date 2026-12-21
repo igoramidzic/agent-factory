@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import { commandSchema, type ExecutionResult } from "../src/api-contract";
-import { commandLog } from "../src/pipeline/execution";
+import { commandLog, sanitizeExecutionText } from "../src/pipeline/execution";
 import type { ExecutionUpdate } from "../src/ports/execution";
 it("accepts one bounded command at a relative repository directory", () => {
   const op = { command: "pnpm run build", cwd: "apps/api", timeoutSeconds: 30 };
@@ -47,4 +47,16 @@ it("redacts across chunks, batches output, preserves a middle failure and the ta
   expect(summary.stdout).toContain("15999 passed");
   expect(summary.stdout.length).toBeLessThanOrEqual(8192);
   expect(summary.truncated).toBe(true);
+});
+
+it("hides container runtime messages but not files named after them", () => {
+  const files = "Dockerfile\ndocker-compose.yml\ndocker\npodman.md\nREADME.md";
+  expect(sanitizeExecutionText(files)).toBe(files);
+  for (const line of [
+    "docker: Error response from daemon",
+    "Error: podman secret",
+    "runc create failed: private",
+    "Error: OCI runtime error: private",
+  ])
+    expect(sanitizeExecutionText(line + " ".repeat(10))).toBe("[redacted]");
 });

@@ -13,7 +13,7 @@ function safe(line: string) {
     c === "\t" ? c : "",
   );
   return sensitive.test(text) ||
-    /(?:password|secret|token|api[_-]?key)\s*[:=]\s*\S+|^(?:Error: )?(?:crun|runc|podman|docker|OCI runtime)/i.test(
+    /(?:password|secret|token|api[_-]?key)\s*[:=]\s*\S+|^(?:Error: )?(?:crun|runc|podman|docker|OCI runtime)[\s:]/i.test(
       text,
     )
     ? "[redacted]"
