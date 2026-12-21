@@ -19,6 +19,7 @@ import { projectPath, ScmError, type GitLabDirectory, type GitLabProject } from 
 import { HttpError } from "./errors";
 
 export interface GitLabConnectOptions {
+  devReadableGitLab?: boolean;
   /** The instance, for saying where the factory looks even when it has no token. */
   url: string;
   /**
@@ -41,7 +42,7 @@ export interface GitLabConnect {
     catalog: CatalogTla[],
     query: CatalogQuery,
   ): Promise<Omit<CatalogResponse, "tlas">>;
-  select(userId: string, slug: string): Promise<Repo>;
+  select(userId: string, slug: string, purpose?: "chat"): Promise<Repo>;
   status(userId: string, search?: string): Promise<GitLabStatusResponse>;
   setRepo(userId: string, slug: string, added: boolean): Promise<void>;
 }
@@ -60,9 +61,7 @@ const isPlaceholder = (slug: string): boolean =>
   /(?:^|[@/.])example\.com[:/]/.test(slug) || /^my-group\//.test(slug) || slug === "acme/app";
 
 /** Short names for the task list; the whole path where two projects share a name. */
-export function nameProjects(
-  repos: { slug: string; description: string; defaultBranch: string }[],
-): WorkspaceRepo[] {
+export function nameProjects(repos: Omit<WorkspaceRepo, "name">[]): WorkspaceRepo[] {
   const shortName = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1);
   const counts = new Map<string, number>();
   for (const repo of repos) {
@@ -107,6 +106,7 @@ function blockedReason(project: GitLabProject) {
 
 export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnect {
   const { store } = options;
+  const readable = options.devReadableGitLab && typeof options.directory === "function";
   const directoryFor = async (userId: string): Promise<GitLabDirectory | null> =>
     typeof options.directory === "function" ? options.directory(userId) : options.directory;
 
@@ -125,7 +125,8 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
     }
   }
 
-  async function lookup(userId: string, slug: string, verifyDeveloper: boolean) {
+  async function lookup(userId: string, slug: string, purpose: "save" | "chat" | "task") {
+    const selecting = purpose !== "save";
     let project: GitLabProject | null;
     try {
       const directory = await directoryFor(userId);
@@ -133,18 +134,18 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
         throw new HttpError(
           409,
           "gitlab_not_connected",
-          verifyDeveloper
+          selecting
             ? "Connect your GitLab account in Agent Factory."
             : (options.missingToken ?? "GITLAB_TOKEN is not set."),
         );
       }
-      project = await directory.getProject(slug, { verifyDeveloper });
+      project = await directory.getProject(slug, { verifyDeveloper: selecting || !!readable });
     } catch (error) {
       if (error instanceof HttpError) throw error;
       throw new HttpError(
         502,
         "gitlab_unavailable",
-        verifyDeveloper
+        selecting
           ? "GitLab project lookup failed. Check your connection and retry."
           : explain(error),
       );
@@ -171,9 +172,11 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
       );
     }
     const reason = blockedReason(project);
-    if (verifyDeveloper && reason) throw new HttpError(403, "gitlab_unwritable", reason);
+    if (selecting && reason && !(readable && purpose === "chat"))
+      throw new HttpError(403, "gitlab_unwritable", reason);
     return {
       slug: project.path,
+      ...(readable && { readOnly: !!reason }),
       description: project.description,
       defaultBranch: project.defaultBranch,
     };
@@ -274,7 +277,10 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
 
       try {
         const bySlug = new Map(repos.map((repo) => [repo.slug.toLowerCase(), repo.source]));
-        const projects = await directory.listProjects(search ? { search } : {});
+        const projects = await directory.listProjects({
+          ...(search && { search }),
+          ...(readable && { scope: "all" }),
+        });
         result.projects = projects.map((project) => {
           const source = bySlug.get(project.path.toLowerCase());
           return {
@@ -295,7 +301,7 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
     },
 
     async setRepo(userId, slug, added) {
-      const project = added ? await lookup(userId, slug, false) : null;
+      const project = added ? await lookup(userId, slug, "save") : null;
       await saveSelection(userId, slug, project);
     },
 
@@ -339,8 +345,8 @@ export function createGitLabConnect(options: GitLabConnectOptions): GitLabConnec
       }
     },
 
-    async select(userId, slug) {
-      const project = await lookup(userId, slug, true);
+    async select(userId, slug, purpose) {
+      const project = await lookup(userId, slug, purpose ?? "task");
       const find = async () => {
         const catalog = await store.listCatalogForUser(userId);
         const matches = catalog

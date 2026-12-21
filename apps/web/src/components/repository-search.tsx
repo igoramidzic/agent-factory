@@ -55,6 +55,7 @@ export function useRepositoryOptions({
   const groups = useMemo(
     () =>
       groupRepos({
+        chat,
         tasks: recent ?? [],
         selected,
         checklist,

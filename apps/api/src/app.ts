@@ -5,6 +5,7 @@
 
 import {
   allowsDevProcessCommand,
+  type DevProcessRepos,
   reviewListQuery,
   repositoryRequestsQuery,
   requestNumberSchema,
@@ -168,7 +169,7 @@ export interface AppOptions {
   executionEnabled?: boolean;
   editingEnabled?: boolean;
   gitlabDraftsOnly?: boolean;
-  devProcessRepos?: string[];
+  devProcessRepos?: DevProcessRepos;
   publicationProviders?: string[];
   submitPublication?: PgStore["submitPublication"];
   privateRepositories?: ConversationRepositories;
@@ -608,6 +609,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(hasWorkspace && {
         ...(options.executionEnabled && { executionAvailable: true }),
         ...(options.devProcessRepos && { devProcessCommands: true as const }),
+        ...(options.devProcessRepos === "gitlab:readable" && { devReadableGitLab: true as const }),
         ...(options.editingEnabled && { editingAvailable: true }),
         ...(options.editingEnabled &&
           options.publicationProviders?.length &&
@@ -777,6 +779,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       repo = await taskGitLab.select(
         principal.userId,
         parse(gitlabProjectPathSchema, body.repo.slice("gitlab:".length)),
+        conversation ? "chat" : undefined,
       );
     } else {
       const catalog = (await store.listReposForUser(principal.userId)).filter(enabledRepo);

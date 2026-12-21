@@ -8,9 +8,13 @@
  */
 
 import { publicationUpdateSchema } from "./ports/publication";
-import { executionUpdateSchema, type ExecutionStore } from "./ports/execution";
+import {
+  devProcessReposSchema,
+  executionUpdateSchema,
+  type ExecutionStore,
+} from "./ports/execution";
 import { z } from "zod";
-import { gitlabProjectPathSchema, workspaceRouteSchema } from "./api-contract";
+import { workspaceRouteSchema } from "./api-contract";
 import type { InputRequest, Task, TaskEvent } from "./domain";
 import type { RunnerRegistry } from "./ports/runners";
 import type { PipelineStore, TaskStore, UserMessage } from "./ports/store";
@@ -63,7 +67,7 @@ export const RUNNER_CALLS = {
       environments: z.boolean().optional(),
       drafts: z.boolean().optional(),
       gitlabDraftsOnly: z.boolean().optional(),
-      devProcessRepos: z.array(gitlabProjectPathSchema).min(1).max(100).optional(),
+      devProcessRepos: devProcessReposSchema.optional(),
       publication: z.boolean().optional(),
       publicationRecovery: z.boolean().optional(),
     }),

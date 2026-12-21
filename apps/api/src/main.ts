@@ -165,6 +165,7 @@ const factoryDirectory = env.GITLAB_TOKEN
 const gitlab =
   env.AF_GITLAB_ENABLED && (local || oidcSignIn || gitlabSignIn)
     ? createGitLabConnect({
+        devReadableGitLab: env.AF_DEV_PROCESS_COMMAND_REPOS === "gitlab:readable",
         url: env.AF_SCM_GITLAB_URL,
         directory: gitlabSignIn
           ? (userId) => gitlabSignIn.directoryForUser(userId)

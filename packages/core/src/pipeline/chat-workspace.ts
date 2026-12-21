@@ -7,7 +7,7 @@ import {
   type WorkspaceProvider,
   type WorkspaceRepositories,
 } from "../ports/workspace";
-import { allowsDevProcessCommand } from "../ports/execution";
+import { allowsDevProcessCommand, type DevProcessRepos } from "../ports/execution";
 import { validateContent } from "./drafts";
 import { initialState, parseState } from "./state";
 
@@ -19,7 +19,7 @@ export function managedWorkspaces(ports: {
   execution: boolean;
   editing: boolean;
   gitlabDraftsOnly?: boolean;
-  devProcessRepos?: string[];
+  devProcessRepos?: DevProcessRepos;
   publication?: boolean;
 }): WorkspaceProvider {
   return {

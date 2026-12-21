@@ -69,7 +69,9 @@ export function groupRepos({
   search,
   selected = [],
   checklist = false,
+  chat = false,
 }: {
+  chat?: boolean;
   checklist?: boolean;
   selected?: SelectedRepo[];
   tasks: TaskDto[];
@@ -107,6 +109,7 @@ export function groupRepos({
         // In a chat with a working copy, a saved project is read-only
         // evidence. Discovery alone never grants access.
         const source = selected.length > 0 && bySlug.has(project.slug.toLowerCase());
+        if (chat && catalog?.devReadableGitLab) return !project.defaultBranch;
         return (!project.canPush && !source) || !project.defaultBranch || project.archived;
       })
       .map((project) => project.slug.toLowerCase()),

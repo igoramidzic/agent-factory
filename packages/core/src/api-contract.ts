@@ -1259,6 +1259,7 @@ export const catalogResponseSchema = z.object({
   imageModels: z.array(z.string()).optional(),
   executionAvailable: z.boolean().optional(),
   devProcessCommands: z.literal(true).optional(),
+  devReadableGitLab: z.literal(true).optional(),
   publicationAvailable: z.boolean().optional(),
   editingAvailable: z.boolean().optional(),
   githubAvailable: z.boolean().optional(),

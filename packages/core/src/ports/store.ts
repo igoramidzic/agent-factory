@@ -401,6 +401,7 @@ export interface ScmAccount {
 }
 
 export interface WorkspaceRepo {
+  readOnly?: boolean;
   name: string;
   slug: string;
   description: string;

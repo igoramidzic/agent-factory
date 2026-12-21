@@ -3168,7 +3168,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       let repos = input.repos;
       if (typeof repos === "function") {
         const current = await db.query<WorkspaceRepo>(
-          `SELECT name, slug, description, COALESCE(default_branch, '') AS "defaultBranch"
+          `SELECT name, slug, description, read_only AS "readOnly", COALESCE(default_branch, '') AS "defaultBranch"
            FROM repos WHERE tla_id = $1 AND active ORDER BY lower(name)`,
           [tlaId],
         );
@@ -3188,15 +3188,31 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         // that came or went) updates the row instead of adding a second one.
         const updated = await db.query(
           `UPDATE repos SET name = $3, description = $4, default_branch = $5,
-                            scm_provider = $6, active = true
+                            scm_provider = $6, active = true, read_only = COALESCE($7, read_only)
            WHERE tla_id = $1 AND lower(slug) = lower($2)`,
-          [tlaId, repo.slug, repo.name, repo.description, repo.defaultBranch, input.provider],
+          [
+            tlaId,
+            repo.slug,
+            repo.name,
+            repo.description,
+            repo.defaultBranch,
+            input.provider,
+            repo.readOnly ?? null,
+          ],
         );
         if ((updated.rowCount ?? 0) > 0) continue;
         await db.query(
-          `INSERT INTO repos (tla_id, name, slug, scm_provider, description, default_branch)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [tlaId, repo.name, repo.slug, input.provider, repo.description, repo.defaultBranch],
+          `INSERT INTO repos (tla_id, name, slug, scm_provider, description, default_branch, read_only)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [
+            tlaId,
+            repo.name,
+            repo.slug,
+            input.provider,
+            repo.description,
+            repo.defaultBranch,
+            repo.readOnly ?? false,
+          ],
         );
       }
       if (!input.append)

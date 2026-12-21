@@ -13,6 +13,8 @@ import { ScriptedModel } from "@af/core/testing";
 import { appliedMigrations } from "@af/db";
 import { hasTestDatabase } from "@af/db/testing";
 import { expect, it, vi } from "vitest";
+import { createGitLabDirectory } from "@af/scm-gitlab";
+import { createGitLabConnect } from "../../api/src/gitlab";
 import { startConversations } from "../../api/src/conversations";
 import { conversationRepositories } from "../../api/src/repositories";
 import { executionWorker } from "../src/execution";
@@ -45,6 +47,8 @@ const dev = {
 it("limits process commands to explicitly approved dev jobs and projects", () => {
   expect(loadEnv({}).AF_DEV_PROCESS_COMMAND_REPOS).toBeUndefined();
   expect(loadEnv(dev).AF_DEV_PROCESS_COMMAND_REPOS).toEqual(["team/demo"]);
+  const readable = { ...dev, AF_DEV_PROCESS_COMMAND_REPOS: "gitlab:readable" };
+  expect(loadEnv(readable).AF_DEV_PROCESS_COMMAND_REPOS).toBe("gitlab:readable");
   const service = {
     ...dev,
     AF_WORKER_MODE: "dispatch",
@@ -58,6 +62,7 @@ it("limits process commands to explicitly approved dev jobs and projects", () =>
     { AF_DEPLOYMENT_ENV: "prod" },
     { AF_PROFILE: "local" },
     { AF_DEV_PROCESS_COMMAND_REPOS: "team/*" },
+    { AF_DEV_PROCESS_COMMAND_REPOS: "gitlab:readable,team/demo" },
     { AF_WORKER_MODE: "run" },
     { CLOUD_RUN_EXECUTION: "" },
     { CLOUD_RUN_JOB: "" },
@@ -77,7 +82,8 @@ it("limits process commands to explicitly approved dev jobs and projects", () =>
     { GITLAB_TOKEN: "example" },
     { AF_SCM_GITLAB_GIT_URL_TEMPLATE: "ssh://example.invalid/{slug}" },
   ])
-    expect(() => loadEnv({ ...dev, ...override })).toThrow();
+    for (const profile of [dev, readable])
+      expect(() => loadEnv({ ...profile, ...override })).toThrow();
 });
 
 it("requires personal GitLab access without private command execution", () => {
@@ -98,10 +104,13 @@ it("requires personal GitLab access without private command execution", () => {
   ).toBe(false);
 });
 
-it.skipIf(!hasTestDatabase).for([false, true])(
-  "edits on a process job and publishes a ready MR without confirmation (dev commands %s)",
+it.skipIf(!hasTestDatabase).for(["draft", "listed", "read-only", "revoked"])(
+  "enforces GitLab shell, edit and publication permissions through a process job (%s)",
   { timeout: 20000 },
-  async (commands, { onTestFinished }) => {
+  async (mode, { onTestFinished }) => {
+    const readable = mode === "read-only" || mode === "revoked";
+    const commands = mode !== "draft";
+    let revoked = false;
     const f = await publicationFixture("gitlab");
     onTestFinished(() => f.cleanup());
     const { store, pool, owner, sha } = f;
@@ -111,7 +120,13 @@ it.skipIf(!hasTestDatabase).for([false, true])(
       slug,
       f.repo.id,
     ]);
-    const env = loadEnv(commands ? dev : settings);
+    const env = loadEnv(
+      readable
+        ? { ...dev, AF_DEV_PROCESS_COMMAND_REPOS: "gitlab:readable" }
+        : commands
+          ? dev
+          : settings,
+    );
     const devProcessRepos = env.AF_DEV_PROCESS_COMMAND_REPOS;
     const credential = randomUUID();
     const localFetch = globalThis.fetch;
@@ -124,7 +139,14 @@ it.skipIf(!hasTestDatabase).for([false, true])(
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + credential);
       const path = new URL(url).pathname.split("/repository/")[1];
       reads.push(path ?? "project");
-      if (!path) return Response.json({ default_branch: "main" });
+      if (revoked) return new Response(null, { status: 403 });
+      if (!path)
+        return Response.json({
+          default_branch: "main",
+          path_with_namespace: "outside/library",
+          web_url: "https://gitlab.invalid/outside/library",
+          permissions: { project_access: { access_level: 20 } },
+        });
       if (path === "branches/" + encodeURIComponent(branch))
         return Response.json({ commit: { id: f.remote("rev-parse", branch).trim() } });
       if (path === "branches/main") return Response.json({ commit: { id: sha } });
@@ -149,6 +171,16 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
+      gitlab: createGitLabConnect({
+        store,
+        catalogPath: null,
+        devReadableGitLab: readable,
+        url: env.AF_SCM_GITLAB_URL,
+        directory: async (user) =>
+          user === owner.id
+            ? createGitLabDirectory({ url: env.AF_SCM_GITLAB_URL, token: credential })
+            : null,
+      }),
       editingEnabled: true,
       gitlabDraftsOnly: !commands,
       devProcessRepos,
@@ -173,7 +205,8 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     expect(catalog).toMatchObject({ editingAvailable: true, publicationAvailable: true });
     expect(catalog.executionAvailable).toBe(commands || undefined);
     expect(catalog.devProcessCommands).toBe(commands || undefined);
-    let checking = false;
+    expect(catalog.devReadableGitLab).toBe(readable || undefined);
+    let checking = readable;
     const models = new ScriptedModel((_, __, r) =>
       checking
         ? [
@@ -181,8 +214,9 @@ it.skipIf(!hasTestDatabase).for([false, true])(
               {
                 tool: "run_command",
                 input: {
-                  command:
-                    'test -z "$GITLAB_TOKEN" && test -f ready && cat script.sh && echo transient > script.sh',
+                  command: readable
+                    ? "cat script.sh && echo transient > script.sh"
+                    : 'test -z "$GITLAB_TOKEN" && test -f ready && cat script.sh && echo transient > script.sh',
                   cwd: ".",
                   timeoutSeconds: 10,
                 },
@@ -223,12 +257,11 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     onTestFinished(await startConversations(store, models, env, warn, repositories));
     const { id, chat } = await api.createConversation({
       requestId: randomUUID(),
-      tla: "DEV",
-      repo: "demo",
+      ...(readable ? { repo: "gitlab:outside/library" } : { tla: "DEV", repo: "demo" }),
       turn: { intent: "edit" },
-      prompt: "Change one to two in script.sh.",
+      prompt: readable ? "Run a shell check on script.sh." : "Change one to two in script.sh.",
     });
-    expect(chat).toMatchObject({ edit: true, execute: commands, intent: "edit" });
+    expect(chat).toMatchObject({ edit: !readable, execute: commands, intent: "edit" });
     expect(chat?.devProcessCommands).toBe(commands || undefined);
     const boxes = providers.createSandboxProvider(env);
     const provision = vi.spyOn(boxes, "create");
@@ -250,6 +283,41 @@ it.skipIf(!hasTestDatabase).for([false, true])(
         );
       return { worker, remote, personal, claim };
     }
+    const signal = new AbortController().signal;
+    const git = providers.createScmRegistry(f.env).get("git");
+    if (readable) {
+      const shell = job();
+      await expect(
+        shell.remote.claimWork("", 30000, { ...limits, devProcessRepos: [slug] }),
+      ).rejects.toThrow();
+      const command = (await shell.claim()).execution!;
+      expect(command.repo).toMatchObject({ slug: "outside/library", readOnly: true });
+      expect(command.devProcessCommand).toBe(true);
+      const names = models.requests.flatMap((r) => r.tools.map((t) => t.name));
+      expect(names).toContain("run_command");
+      expect(names).not.toContain("edit_files");
+      expect(names).not.toContain("offer_publication");
+      const clone = vi.fn(() => git.getCloneAccess(f.path));
+      const registry = vi.spyOn(providers, "createScmRegistry").mockImplementation((_, options) => {
+        expect(options?.gitlabToken).toBe(credential);
+        return { get: () => ({ ...git, id: "gitlab", getCloneAccess: clone }) };
+      });
+      onTestFinished(() => {
+        registry.mockRestore();
+      });
+      revoked = mode === "revoked";
+      const before = reads.length;
+      await shell.worker.run(command, signal);
+      expect(reads.slice(before)).toContain("commits/" + sha);
+      const { receipts } = await store.executionContext(id, 1);
+      expect(receipts.at(-1)?.result).toMatchObject(
+        revoked ? { failure: "access", stdout: "" } : { exitCode: 0, stdout: "one\n" },
+      );
+      expect(clone).toHaveBeenCalledTimes(revoked ? 0 : 1);
+      expect(provision).toHaveBeenCalledTimes(revoked ? 0 : 1);
+      expect(f.remote("show", "main:script.sh")).toBe("one\n");
+      return;
+    }
     const editJob = job();
     await expect(
       editJob.remote.claimWork("", 30000, {
@@ -260,7 +328,6 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     ).rejects.toThrow();
     const c = (await editJob.claim()).execution!;
     expect(c.edit).toBeDefined();
-    const signal = new AbortController().signal;
     await expect(
       editJob.worker.run(
         { ...c, edit: undefined, proposal: undefined, repo: { ...c.repo, slug: "other/project" } },
@@ -282,7 +349,6 @@ it.skipIf(!hasTestDatabase).for([false, true])(
     const { draft, files } = await api.taskChanges(id);
     expect(draft).toMatchObject({ publishable: true, checks: [] });
     expect(files[0]?.diff).toContain("+two");
-    const git = providers.createScmRegistry(f.env).get("git");
     const transport = git.publication!(f.path);
     let mr: Awaited<ReturnType<NonNullable<PublicationTransport["requests"]>>>[number] | undefined;
     const create = vi.fn(async (a: Publication) => {

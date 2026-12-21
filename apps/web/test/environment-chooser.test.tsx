@@ -45,6 +45,66 @@ function setup(initial: SelectedRepo[] = [], busy = false) {
 const checkbox = (name: string) => screen.getByRole<HTMLInputElement>("checkbox", { name });
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 
+it.for([false, true])(
+  "allows read-only GitLab selection only in readable dev mode (%s)",
+  async (enabled) => {
+    const onStart = vi.fn();
+    renderPage(
+      <Dialog open>
+        <DialogContent>
+          <ChooseEnvironmentRepos
+            catalog={{
+              ...catalog,
+              chatGitLabDiscovery: true,
+              devProcessCommands: true,
+              devReadableGitLab: enabled || undefined,
+            }}
+            initial={[]}
+            busy={false}
+            onStart={onStart}
+            onManual={vi.fn()}
+            onCancel={vi.fn()}
+          />
+        </DialogContent>
+      </Dialog>,
+      {
+        client: {
+          listTasks: async () => ({ tasks: [] }),
+          gitlabStatus: async () => ({
+            url: "https://gitlab.example",
+            hasToken: true,
+            account: null,
+            token: null,
+            problem: null,
+            warnings: [],
+            repos: [],
+            catalogPath: null,
+            projects: ["library", "empty"].map((name) => ({
+              slug: "other/" + name,
+              description: "",
+              url: "https://gitlab.example/other/" + name,
+              defaultBranch: name === "empty" ? null : "main",
+              role: "reporter" as const,
+              archived: false,
+              canPush: false,
+              state: "available" as const,
+            })),
+          }),
+        },
+      },
+    );
+    await screen.findByRole("checkbox", { name: "other/library" });
+    expect(checkbox("other/library").disabled).toBe(!enabled);
+    expect(checkbox("other/empty").disabled).toBe(true);
+    if (enabled) {
+      const user = userEvent.setup();
+      await user.click(checkbox("other/library"));
+      await user.click(button("Get started"));
+      expect(onStart).toHaveBeenCalledWith([expect.objectContaining({ slug: "other/library" })]);
+    }
+  },
+);
+
 it("keeps choices while searching and filtering by owner, then starts in selection order", async () => {
   const { user, onStart } = setup();
   screen.getByRole("dialog", { name: "Create an environment" });

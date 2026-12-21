@@ -5,6 +5,7 @@ import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
 import { z } from "zod";
 import {
   executionOutputSchema,
+  gitlabProjectPathSchema,
   setupProgressSchema,
   copyingSchema,
   serviceProgressSchema,
@@ -90,23 +91,27 @@ export const executionUpdateSchema = z.discriminatedUnion("phase", [
   }),
 ]);
 export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
-/** The dev process shares the runner identity. Only trusted, writable GitLab
- * projects with an exact path match can opt in. Honor explicit offline environments. */
+export const devProcessReposSchema = z.union([
+  z.literal("gitlab:readable"),
+  z.array(gitlabProjectPathSchema).min(1).max(100),
+]);
+export type DevProcessRepos = z.infer<typeof devProcessReposSchema>;
+
+/** Eligibility only. The job must still read the pinned commit with the requester's token. */
 export function allowsDevProcessCommand(
-  projects: string[],
+  projects: DevProcessRepos,
   repo: (Pick<Repo, "slug" | "scmProvider"> & { readOnly?: boolean }) | null | undefined,
   environment?: Pick<WorkspaceEnvironment, "dependencyAccess"> | null,
 ) {
   return (
     !!repo &&
     repo.scmProvider === "gitlab" &&
-    !repo.readOnly &&
-    projects.includes(repo.slug) &&
+    (projects === "gitlab:readable" || (!repo.readOnly && projects.includes(repo.slug))) &&
     environment?.dependencyAccess !== "offline"
   );
 }
 
-export function isDevProcessCommand(projects: string[] | undefined, claim: ExecutionClaim) {
+export function isDevProcessCommand(projects: DevProcessRepos | undefined, claim: ExecutionClaim) {
   return (
     !!projects &&
     claim.devProcessCommand === true &&
@@ -118,7 +123,7 @@ export function isDevProcessCommand(projects: string[] | undefined, claim: Execu
 }
 
 export interface BoxLimits {
-  devProcessRepos?: string[];
+  devProcessRepos?: DevProcessRepos;
   /** Omission is the legacy managed runner. An explicit empty list declines private work. */
   workspaceRoutes?: WorkspaceRoute[];
   environments?: boolean;

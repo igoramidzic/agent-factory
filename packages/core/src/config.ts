@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { gitlabProjectPathSchema } from "./api-contract";
+import { devProcessReposSchema } from "./ports/execution";
 import { DEFAULT_CONTEXT_BUDGET, EFFORTS } from "./domain";
 
 // ---------------------------------------------------------------------------
@@ -270,8 +270,13 @@ export const envSchema = z.object({
   AF_DEPLOYMENT_ENV: z.string().optional(),
   AF_DEV_PROCESS_COMMAND_REPOS: z
     .string()
-    .transform((value) => [...new Set(value.split(",").map((slug) => slug.trim()))].sort())
-    .pipe(z.array(gitlabProjectPathSchema).min(1).max(100))
+    .trim()
+    .transform((value) =>
+      value === "gitlab:readable"
+        ? value
+        : [...new Set(value.split(",").map((slug) => slug.trim()))].sort(),
+    )
+    .pipe(devProcessReposSchema)
     .optional(),
   CLOUD_RUN_JOB: z.string().optional(),
   AF_CONVERSATION_PUBLICATION: flag(false),

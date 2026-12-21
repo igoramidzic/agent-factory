@@ -65,6 +65,28 @@ function fixture(gitlabDraftsOnly = false) {
   return { open, cancel, task, access, workingDraft, snapshot, command, draft, repo, base };
 }
 
+it("allows dev commands on readable GitLab projects without granting edits", async () => {
+  for (const gitlab of [true, false]) {
+    const { task, workingDraft, command, access, repo } = fixture(gitlab);
+    repo.readOnly = true;
+    const open = (devProcessRepos: "gitlab:readable" | string[]) =>
+      managedWorkspaces({
+        workingDraft,
+        repositories: () => access,
+        execution: true,
+        editing: true,
+        devProcessRepos,
+      }).open(task, { receipts: [] }, new AbortController().signal);
+    expect((await open([repo.slug])).tools.execution.enabled).toBe(false);
+    const workspace = await open("gitlab:readable");
+    expect(workspace.tools.execution.enabled).toBe(gitlab);
+    expect(workspace.tools.drafts.editable).toBe(false);
+    await workspace.tools.repository!.open();
+    if (gitlab) expect(await workspace.executionHead(command)).toBe(command.revision.sha);
+    await expect(async () => workspace.draftHead(command.revision)).rejects.toThrow();
+  }
+});
+
 it("keeps edits available when a dev command is outside the project or offline", async () => {
   const { task, workingDraft, command, access, repo } = fixture(true);
   const open = (slug: string) =>
@@ -73,7 +95,7 @@ it("keeps edits available when a dev command is outside the project or offline",
       repositories: () => access,
       execution: true,
       editing: true,
-      devProcessRepos: [slug],
+      devProcessRepos: slug === "gitlab:readable" ? slug : [slug],
     }).open(task, { receipts: [] }, new AbortController().signal);
   expect((await open(repo.slug)).tools.execution.enabled).toBe(true);
   const other = await open(repo.slug + "-fork");
@@ -88,6 +110,7 @@ it("keeps edits available when a dev command is outside the project or offline",
     repositories: [{ tla: "DEV", repo: "checkout" }],
     dependencyAccess: "offline",
   };
+  expect((await open("gitlab:readable")).tools.execution.enabled).toBe(false);
   const offline = await open(repo.slug);
   expect(offline.tools.execution.enabled).toBe(false);
   expect(offline.tools.drafts.editable).toBe(true);

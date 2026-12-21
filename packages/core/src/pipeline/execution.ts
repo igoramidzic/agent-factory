@@ -2,7 +2,12 @@ import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
 import { sensitive } from "../agent/repository";
 import { commandSchema, commitShaSchema, type ExecutionResult } from "../api-contract";
-import { isDevProcessCommand, type ExecutionClaim, type ExecutionUpdate } from "../ports/execution";
+import {
+  isDevProcessCommand,
+  type DevProcessRepos,
+  type ExecutionClaim,
+  type ExecutionUpdate,
+} from "../ports/execution";
 import {
   privateIsolation,
   PRIVATE_LABEL,
@@ -156,7 +161,7 @@ export function commandLog(send: Send, summary: ExecutionResult, started: number
 
 export interface ExecutionDeps {
   /** Trusted dev job only. Never retain or reuse a process workspace. */
-  devProcessRepos?: string[];
+  devProcessRepos?: DevProcessRepos;
   sandboxes: SandboxProvider;
   image: string;
   setupTimeoutMs: number;

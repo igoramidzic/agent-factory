@@ -295,7 +295,7 @@ Both shared client entry points re-export `ConversationTiming` and parse these a
 
 ## Commands in a private chat
 
-When `catalog.devProcessCommands === true`, show the [shared dev job warning](cloud-run.md#temporary-dev-shell-commands). Use the task's `chat.execute` and `chat.devProcessCommands` to check availability for that specific project and environment. The catalog never includes the dev project allowlist. Dev commands share the job identity and network. Edits and publication keep their usual checks.
+When `catalog.devProcessCommands === true`, show the [shared dev job warning](cloud-run.md#temporary-dev-shell-commands). Use the task's `chat.execute` and `chat.devProcessCommands` to check availability for that specific project and environment. When `catalog.devReadableGitLab === true`, the chat picker can select personal GitLab results with a default branch even without push access. Check `chat.edit` separately. The catalog never includes specific dev project lists. Dev commands share the job identity and network. Edits and publication keep their usual checks.
 
 Check `catalog.executionAvailable === true` before advertising checks. Older catalogs omit this optional boolean. Send a natural language message as usual. Only a service-side Pi call can enqueue a command. There is no public shell or artifact endpoint. Both client entry points export the execution types and `executionPayloadSchema`. CLI and MCP continue to consume the existing task and event envelopes. Clients that ignore unknown event types can still render the answer.
 

@@ -127,6 +127,37 @@ describe("the GitLab connection", () => {
     expect(store.synced).toHaveLength(0);
   });
 
+  it("lists readable projects for personal dev chats and still requires writes for tasks", async () => {
+    const store = fakeStore();
+    const projects = [
+      project("other/library", { canPush: false, role: "reporter" }),
+      project("other/legacy", { canPush: false, archived: true }),
+      project("other/empty", { defaultBranch: null }),
+    ];
+    const directory = fakeDirectory(projects, {
+      listProjects: async (options) => (options?.scope === "all" ? projects : []),
+    });
+    const options = { url: directory.url, store, catalogPath: null, devReadableGitLab: true };
+    const personal = createGitLabConnect({
+      ...options,
+      directory: async (user) => (user === "me" ? directory : null),
+    });
+    expect((await personal.status("me")).projects).toHaveLength(3);
+    expect((await personal.discover("me", [], { scope: "all" })).gitlab).toEqual([
+      { slug: "other/library", blocked: "No push access" },
+      { slug: "other/legacy", blocked: "Archived" },
+      { slug: "other/empty", blocked: "No default branch" },
+    ]);
+    await expect(personal.select("me", "other/library")).rejects.toThrow("No push access");
+    await expect(personal.select("me", "other/empty", "chat")).rejects.toThrow("no branch");
+    await expect(personal.select("someone", "other/library", "chat")).rejects.toThrow("Connect");
+    const shared = createGitLabConnect({ ...options, directory });
+    await expect(shared.select("me", "other/library", "chat")).rejects.toThrow("No push access");
+    await personal.setRepo("me", "other/library", true);
+    await personal.setRepo("me", "other/legacy", true);
+    expect(store.synced.at(-1)?.map((r) => r.readOnly)).toEqual([true, true]);
+  });
+
   it("reports a broken directory cursor instead of looping and refuses ambiguous configured projects", async () => {
     const store = fakeStore([
       {
