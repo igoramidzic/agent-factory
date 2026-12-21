@@ -1102,7 +1102,31 @@ it("discovers repositories lazily and keeps exact source pointers out of general
   expect(answer.revision).toBeUndefined();
 });
 
-it.each(["steered", "conflicting"])(
+it.each([true, false])(
+  "starts in the proposed repository instead of asking when it can be attached: %s",
+  async (attached) => {
+    const { general } = explorer();
+    const selectTarget = vi.fn(async () => attached);
+    const model = new ScriptedModel(() => [
+      [{ tool: "search_repositories", input: { query: "app0" } }],
+      [{ tool: "propose_repository", input: { repository: "github/team/app0" } }],
+      [{ text: "Confirm app0 to continue." }],
+    ]);
+    const answer = await runConversation({
+      ...general,
+      model: model.languageModel("chat"),
+      prompt: "Change app0",
+      selectTarget,
+    });
+    expect(selectTarget).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ provider: "github", slug: "team/app0", sha }),
+    );
+    expect(model.requests).toHaveLength(attached ? 2 : 3);
+    expect(answer.text).toBe(attached ? "" : "Confirm app0 to continue.");
+  },
+);
+
+it.each(["steered", "steered late", "conflicting"])(
   "drops the continuation when a choice is %s",
   async (scenario) => {
     const { general } = explorer();
@@ -1114,13 +1138,20 @@ it.each(["steered", "conflicting"])(
       })),
       [{ text: "Please choose a repository." }],
     ]);
+    // The service refuses to attach while a newer message is waiting.
+    const selectTarget = vi.fn(async () => scenario !== "steered late");
     const answer = await runConversation({
       ...general,
       model: model.languageModel("chat"),
       prompt: "Change app0",
+      selectTarget,
       takeSteering: async () =>
-        scenario === "steered" && model.requests.length === 2 ? "Actually, use app2." : undefined,
+        (scenario === "steered" && model.requests.length === 1) ||
+        (scenario === "steered late" && model.requests.length === 2)
+          ? "Actually, use app2."
+          : undefined,
     });
+    expect(selectTarget).toHaveBeenCalledTimes(scenario === "steered late" ? 1 : 0);
     expect(answer.text).toBe("Please choose a repository.");
     expect(answer).not.toHaveProperty("workIn");
     expect(answer).not.toHaveProperty("continueRequest");

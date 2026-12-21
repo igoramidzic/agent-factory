@@ -208,7 +208,10 @@ export async function answer(input: ConversationOptions) {
         ? repo.discovery
           ? discoveryChat +
             (input.canSelectTarget
-              ? " For an explicit change or test request, call propose_repository once with the unambiguous target so the user can confirm and continue in this chat. If unclear ask which repository. Never propose for mere questions or discussion."
+              ? (input.selectTarget
+                  ? " For an explicit change or test request, call propose_repository once, alone, as soon as search results show the target and before reading its files. Work then starts there without asking the user. A partial or misspelled name is clear when only one writable result fits."
+                  : " For an explicit change or test request, call propose_repository once with the unambiguous target so the user can confirm and continue in this chat.") +
+                " If unclear ask which repository. Never propose for mere questions or discussion."
               : " Private changes are unavailable here.")
           : generalChat + (analyst || connected || web ? "" : " No tools are available.")
         : policy(Boolean(revision && execute), editing && !prepare, prepare, publish)) +
@@ -520,6 +523,7 @@ export async function answer(input: ConversationOptions) {
       );
   }
   let steered = false;
+  let attempted = false;
   const history: ModelMessage[] = transcript.parse(input.history ?? []);
   history.push({ role: "user", content: prompt });
   await repo.checkAccess();
@@ -637,7 +641,12 @@ export async function answer(input: ConversationOptions) {
       model: descriptor,
       convertToLlm: () => [],
       toolExecution: "parallel",
-      finishTurn({ toolResults }) {
+      async finishTurn({ toolResults }) {
+        const target = attempted || steered ? undefined : repo.discovery?.workIn;
+        if (target && input.selectTarget) {
+          attempted = true;
+          if (await input.selectTarget(target)) return { action: "end" };
+        }
         if (pending || implementationPlan || (prepare && publicationOffer) || !toolResults.length)
           return { action: "end" };
         messages.push({

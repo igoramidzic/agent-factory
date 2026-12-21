@@ -187,7 +187,7 @@ it.each([true, false])(
   },
 );
 
-it("registers a proposed GitHub target only on approval and sends the original request in that chat", async () => {
+it("registers a proposed GitHub target only on approval and continues without repeating the request", async () => {
   const addGitHubRepo = vi.fn(async () => refs[0]!);
   const { user, id, setChatRepositories, sendMessage } = existing(0, false, suggestion, {
     addGitHubRepo,
@@ -206,7 +206,7 @@ it("registers a proposed GitHub target only on approval and sends the original r
     expected: { ...suggestion.workIn, turn: 1 },
   });
   expect(sendMessage).toHaveBeenCalledWith(id, {
-    text: suggestion.continueRequest,
+    text: "Go ahead and implement my request in team/api.",
     turn: { intent: "edit" },
     scopeVersion: 1,
     requestId: expect.any(String) as string,

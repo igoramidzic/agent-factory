@@ -15,6 +15,41 @@ it("accepts an exact model selection independent of the words around it", async 
   expect(repo.select).toHaveBeenCalledWith(target);
 });
 it.each([
+  ["pay/api", "org/payments/api"],
+  ["payments/api", "org/payments/api"],
+  ["ORG/pay/api", "org/payments/api"],
+])("accepts %s as a shortened path to %s", async (name, slug) => {
+  const model = new ScriptedModel(() => [[{ ...choice, input: { name } }]]);
+  const match = { ...target, slug };
+  const repo = directory({
+    repositories: [match, { ...target, slug: "org/payments/api-next" }],
+    more: false,
+  });
+  await selectRepository(
+    model.languageModel("test"),
+    "In the " + name + " project, add a unit test",
+    repo,
+    new AbortController().signal,
+  );
+  expect(repo.select).toHaveBeenCalledExactlyOnceWith(match);
+});
+it.each([
+  ["pay/api", ["org/payments/api", "org/payroll/api"]],
+  ["ments/api", ["org/payments/api"]],
+  ["pay/ap", ["org/payments/api"]],
+  ["other/api", ["org/payments/api"]],
+])("does not guess between or beyond shortened paths for %s", async (name, slugs) => {
+  const model = new ScriptedModel(() => [[{ ...choice, input: { name } }]]);
+  const repo = directory({ repositories: slugs.map((slug) => ({ ...target, slug })), more: false });
+  await selectRepository(
+    model.languageModel("test"),
+    "Add a test in " + name,
+    repo,
+    new AbortController().signal,
+  );
+  expect(repo.select).not.toHaveBeenCalled();
+});
+it.each([
   { repositories: [target, { ...target, slug: "other/kualia-oss" }], more: false },
   { repositories: [target], more: true },
   { repositories: [target], more: false, warning: "partial" },

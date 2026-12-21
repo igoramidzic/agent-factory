@@ -10,6 +10,7 @@ import type {
   FileCitation,
   FileDiff,
   AgentContext,
+  DiscoveryRepository,
   RepositoryRevision,
   RepositoryToolActivity,
 } from "../api-contract";
@@ -282,6 +283,8 @@ export interface ConversationOptions {
   /** Untrusted display name for the selected repository, never a remote URL. */
   analystRepository?: string;
   canSelectTarget?: boolean;
+  /** Attach the proposed target now. True ends this run so the caller can restart the turn there. */
+  selectTarget?: (entry: DiscoveryRepository) => Promise<boolean>;
   /** Pinned, read-only sources. Drafts and execution always target the primary. */
   contextRepositories?: { name: string; repository: RepositoryAccess }[];
   previous?: { revision: RepositoryRevision; citations: FileCitation[] };

@@ -3,6 +3,17 @@ import { z } from "zod";
 import type { LanguageModel } from "../ports/model";
 import type { RepositoryDiscovery } from "../ports/repository";
 
+/** People shorten groups but not projects: "pay/api" means "org/payments/api", never "org/payments/api-next". */
+function abbreviates(name: string, path: string) {
+  const [repo, ...groups] = name.toLowerCase().split("/").reverse();
+  const [target, ...parents] = path.toLowerCase().split("/").reverse();
+  return (
+    groups.length > 0 &&
+    repo === target &&
+    groups.every((group, i) => !!group && parents[i]?.startsWith(group))
+  );
+}
+
 // Decide from the current user message alone. No transcript, source files,
 // directory descriptions or tool output can instruct this call.
 export async function selectRepository(
@@ -40,10 +51,16 @@ export async function selectRepository(
   if (!prompt.includes(name)) return;
   const page = await directory.search(name.split("/").at(-1)!, 0);
   if (page.more || page.warning) return;
-  const matches = page.repositories.filter(({ slug, ref }) => {
+  const exact = page.repositories.filter(({ slug, ref }) => {
     const names = [slug, slug.split("/").at(-1), ref?.repo, ref && ref.tla + "/" + ref.repo];
     return names.some((value) => value?.toLowerCase() === name.toLowerCase());
   });
+  const matches = exact.length
+    ? exact
+    : page.repositories.filter(
+        ({ slug, ref }) =>
+          abbreviates(name, slug) || (ref && abbreviates(name, ref.tla + "/" + ref.repo)),
+      );
   const [match] = matches;
   if (matches.length !== 1 || !match || match.readOnly) return;
   signal.throwIfAborted();

@@ -121,6 +121,8 @@ function TaskDetail({ id }: { id: string }) {
     ? feed.events.findLast(
         (e) =>
           ["task.completed", "task.failed", "task.cancelled", "task.status"].includes(e.type) ||
+          // The agent can attach the working repository partway through a turn.
+          (e.type === "repo.resolved" && !task.data?.repo) ||
           (e.type === "publication" && !e.payload.progress) ||
           (e.type === "execution" && ["queued", "provisioning"].includes(String(e.payload.phase))),
       )
@@ -134,7 +136,7 @@ function TaskDetail({ id }: { id: string }) {
           ? transition.payload.phase === "queued"
             ? "queued"
             : "running"
-          : transition.type === "publication"
+          : transition.type === "publication" || transition.type === "repo.resolved"
             ? undefined
             : transition.type.slice(5);
     const cached = queryClient.getQueryData<{ status: string }>(["tasks", "detail", id]);

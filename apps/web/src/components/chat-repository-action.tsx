@@ -19,7 +19,8 @@ import { applyTaskChange } from "@/lib/task-updates";
 interface Target {
   repo: SelectedRepo;
   discovery?: DiscoveryRepository;
-  request?: string | undefined;
+  /** The agent proposed this for a requested change, so attaching also starts the work. */
+  start?: boolean;
 }
 
 /** Bind once, then use the server's updated scope for any confirmed follow-up. */
@@ -33,7 +34,7 @@ export function useAttachRepository(id: string) {
       version,
       turn,
       discovery,
-      request,
+      start,
     }: Target & { version: number; turn: number }) => {
       const { current, refs } = await resolveRepositories(client, [repo]);
       cache.setQueryData(["catalog"], current);
@@ -53,19 +54,20 @@ export function useAttachRepository(id: string) {
       });
       applyTaskChange(cache, { kind: "upsert", task });
       const scopeVersion = task.chat?.scopeVersion;
-      if (scopeVersion !== version + 1 || task.turns !== turn || (request && !task.chat?.edit))
+      if (scopeVersion !== version + 1 || task.turns !== turn || (start && !task.chat?.edit))
         throw new Error("Repository attached. Review this chat before requesting changes.");
-      if (!request) return task;
+      if (!start) return task;
+      // The original request is already in the chat. Point at it instead of repeating it.
       const updated = await client.sendMessage(id, {
         requestId: crypto.randomUUID(),
         scopeVersion,
-        text: request,
+        text: "Go ahead and implement my request in " + targetName(repo) + ".",
         turn: { intent: "edit" },
       });
       applyTaskChange(cache, { kind: "upsert", task: updated });
       return updated;
     },
-    // A lost response or another tab may have changed the target. Never repeat the request.
+    // A lost response or another tab may have changed the target. Never retry the message.
     onError: () => cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),
   });
 }
@@ -96,17 +98,17 @@ function suggestedTargets(event: EventDto | undefined, turn: number) {
   if (result?.type !== "task.completed" || result.payload.turn !== turn) return [];
   const { workIn, continueRequest, citations } = result.payload;
   const choices = new Map<string, Target>();
-  function add(discovery: DiscoveryRepository, request?: string) {
+  function add(discovery: DiscoveryRepository, start = false) {
     const { provider, slug, ref } = discovery;
     const key = provider + "/" + slug;
     if (choices.has(key) || discovery.readOnly || (provider === "git" && !ref)) return;
     choices.set(key, {
       repo: { slug, ref, ...(provider === "github" && { provider }) },
       discovery,
-      request,
+      start,
     });
   }
-  if (workIn) add(workIn, continueRequest);
+  if (workIn) add(workIn, !!continueRequest);
   for (const { discovery, sha } of citations ?? []) {
     if (discovery) add({ ...discovery, sha });
   }
@@ -137,7 +139,7 @@ export function ChatRepositoryAction({
           <Button
             key={target.discovery?.provider + "/" + target.repo.slug}
             size="sm"
-            variant={target.request || selected ? "default" : "outline"}
+            variant={target.start || selected ? "default" : "outline"}
             className="h-auto max-w-full py-1.5 text-left whitespace-normal"
             disabled={busy}
             onClick={() => attach.mutate({ ...target, turn, version })}
@@ -148,7 +150,7 @@ export function ChatRepositoryAction({
               {choices.some(
                 (other) => other !== target && targetName(other.repo) === targetName(target.repo),
               ) && " (" + target.discovery?.provider + ")"}
-              {target.request && " and continue"}
+              {target.start && " and continue"}
             </span>
           </Button>
         ))}
@@ -177,10 +179,7 @@ export function ChatRepositoryAction({
         </Popover>
       </div>
       {choices.length > 0 && (
-        <p className="text-muted-foreground">
-          The working repository stays fixed for this chat.
-          {choices.some((target) => target.request) && " Continuing sends your last request again."}
-        </p>
+        <p className="text-muted-foreground">The working repository stays fixed for this chat.</p>
       )}
     </div>
   );

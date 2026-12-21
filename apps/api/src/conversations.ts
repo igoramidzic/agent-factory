@@ -19,6 +19,9 @@ import {
   gitlabProjectPathSchema,
   type ModelRegistry,
   type DiscoverRepositories,
+  type DiscoveryRepository,
+  type ModelUsage,
+  type Repo,
   type Task,
   type WebFetch,
 } from "@af/core";
@@ -69,8 +72,9 @@ export async function startConversations(
   async function execute(
     task: Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean },
     worker: string,
-  ) {
-    const startedAt = Date.now();
+    earlier?: { startedAt: number; usage: ModelUsage },
+  ): Promise<void> {
+    const startedAt = earlier?.startedAt ?? Date.now();
     const cancel = new AbortController();
     const signal = AbortSignal.any([stop.signal, cancel.signal, AbortSignal.timeout(300_000)]);
     const watching = store
@@ -131,6 +135,7 @@ export async function startConversations(
       );
       let through = updates.at(-1)?.seq ?? lastMessageSeq;
       let answer;
+      const handoff: { task?: typeof task; usage?: ModelUsage } = {};
       try {
         const prompt = [
           ...(history || (turn > 1 && (state.baseSha || context.receipts.length))
@@ -143,6 +148,21 @@ export async function startConversations(
             cancel.abort();
             signal.throwIfAborted();
           }
+        }
+        async function attach(target: Repo | undefined) {
+          if (!target || !repositories) return;
+          const access = repositories({ ...task, tlaId: target.tlaId, repoId: target.id }, signal);
+          const snapshot = await access.open().catch(() => undefined);
+          signal.throwIfAborted();
+          if (!snapshot) return;
+          const selected = await store.selectConversationRepository(
+            task.id,
+            worker,
+            through,
+            target,
+            snapshot.revision,
+          );
+          return selected && { ...task, ...selected };
         }
         // Check only current user messages. History, quoted file contents and generated
         // follow-up suggestions must never silently keep a personal plugin active.
@@ -160,33 +180,17 @@ export async function startConversations(
           (turn === 1 ? updates.length === 0 : updates.length === 1 && !updates[0]?.steer)
         ) {
           // Only a current, direct message may choose a target. A failed lookup
-          // keeps the existing read-only discovery and confirmation flow.
+          // leaves the choice to read-only discovery in the main conversation.
           const target = await selectRepository(
             models.languageModel(task.options.model ?? env.AF_AUTHOR_MODEL),
             turn === 1 ? task.prompt : updates[0]!.text,
             discovery(task.requesterId, signal),
             signal,
           ).catch(() => undefined);
-          if (target) {
-            const access = repositories(
-              { ...task, tlaId: target.tlaId, repoId: target.id },
-              signal,
-            );
-            const snapshot = await access.open().catch(() => undefined);
-            signal.throwIfAborted();
-            if (snapshot) {
-              const selected = await store.selectConversationRepository(
-                task.id,
-                worker,
-                through,
-                target,
-                snapshot.revision,
-              );
-              if (selected) {
-                task = { ...task, ...selected };
-                state = parseState(selected.state);
-              }
-            }
+          const selected = await attach(target);
+          if (selected) {
+            task = selected;
+            state = parseState(selected.state);
           }
         }
         const enabled = !!task.repoId;
@@ -324,6 +328,8 @@ export async function startConversations(
             : useJira
               ? "disconnected"
               : undefined;
+        const directory = discovery?.(task.requesterId, signal);
+        const canSelectTarget = !task.repoId && updates.length <= (turn === 1 ? 0 : 1);
         const response = await runConversation({
           ...(jira && { jira }),
           ...(web && { web }),
@@ -337,11 +343,25 @@ export async function startConversations(
                   ? repo.slug
                   : repo.tlaKey + "/" + repo.name,
             }),
-          ...(discovery &&
+          ...(directory &&
             (!task.repoId || (repo && repository)) && {
-              discovery: discovery(task.requesterId, signal),
+              discovery: directory,
               primaryRepositoryName: repo ? repo.tlaKey + "/" + repo.name : undefined,
-              canSelectTarget: !task.repoId && updates.length <= (turn === 1 ? 0 : 1),
+              canSelectTarget,
+              // The requester asked for a change, so a writable match needs no confirmation.
+              // On any failure the reply still offers the repository.
+              ...(canSelectTarget &&
+                state.autoSelect &&
+                !useJira && {
+                  async selectTarget(entry: DiscoveryRepository) {
+                    const selected = await Promise.resolve(directory.select?.(entry))
+                      .then(attach)
+                      .catch(() => undefined);
+                    signal.throwIfAborted();
+                    handoff.task = selected;
+                    return !!selected;
+                  },
+                }),
             }),
           environmentInstructions: task.environment?.instructions,
           ...(task.options.setupEnvironment &&
@@ -391,6 +411,13 @@ export async function startConversations(
           signal,
           onText: (text) => record({ kind: "delta", text }),
         });
+        if (earlier) {
+          const { usage } = response;
+          usage.inputTokens += earlier.usage.inputTokens;
+          usage.outputTokens += earlier.usage.outputTokens;
+          usage.cachedInputTokens += earlier.usage.cachedInputTokens;
+        }
+        handoff.usage = response.usage;
         // Recheck private selections after inference, before handing off a
         // command or promoting a draft. Interrupted edits retain normal recovery.
         if (fix) await evidence();
@@ -481,6 +508,12 @@ export async function startConversations(
             reason: error instanceof AgentError ? (error.diagnostic ?? error.reason) : "unknown",
           });
       }
+      // The repository is attached. Restart this turn there on the same lease, with no new message.
+      if (handoff.task && !signal.aborted)
+        return await execute(handoff.task, worker, {
+          startedAt,
+          usage: handoff.usage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+        });
       try {
         await store.writeConversation(
           task.id,

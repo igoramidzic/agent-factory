@@ -39,7 +39,18 @@ it.skipIf(!hasTestDatabase)(
     });
     const models = new ScriptedModel((_, __, request) => {
       if (request.tools.some((t) => t.name === "select_repository"))
-        return [[{ tool: "select_repository", input: { name: "app" } }]];
+        return JSON.stringify(request.messages).includes("main service")
+          ? [[{ text: "NONE" }]]
+          : [[{ tool: "select_repository", input: { name: "app" } }]];
+      if (
+        JSON.stringify(request.messages).includes("main service") &&
+        request.tools.some((t) => t.name === "propose_repository")
+      )
+        return [
+          [{ tool: "search_repositories", input: { query: "app", offset: 0 } }],
+          [{ tool: "propose_repository", input: { repository: "DEV/app" } }],
+          [{ text: "Confirm the repository." }],
+        ];
       if (request.tools.some((t) => t.name === "context_1_read_file"))
         return [
           [
@@ -212,6 +223,25 @@ it.skipIf(!hasTestDatabase)(
       });
       expect(await store.getTask(routed.id)).toMatchObject({ state: { baseSha: primary.head } });
       expect(models.requests.at(-1)?.tools.some((t) => t.name === "edit_files")).toBe(true);
+      // A repository found by searching is attached in the same turn, with no confirmation.
+      const searched = await owner.createConversation({
+        requestId: newId(),
+        prompt: "Add a test to our main service",
+        turn: automatic,
+      });
+      await wait(searched.id);
+      expect(await owner.getTask(searched.id)).toMatchObject({
+        repo: "app",
+        turns: 1,
+        chat: { intent: "edit", scopeVersion: 1, edit: true },
+      });
+      expect(models.requests.at(-1)?.tools.some((t) => t.name === "edit_files")).toBe(true);
+      const searchedEvents = await listAllEvents(owner, searched.id);
+      expect(searchedEvents.filter((e) => e.type === "user.message")).toHaveLength(0);
+      const completions = searchedEvents.filter((e) => e.type === "task.completed");
+      expect(completions).toHaveLength(1);
+      expect(completions[0]?.payload).toMatchObject({ summary: "The library exports lib." });
+      expect(completions[0]?.payload).not.toHaveProperty("workIn");
       const followup = await owner.createConversation({ requestId: newId(), prompt, turn: ask });
       await wait(followup.id);
       expect((await owner.getTask(followup.id)).repo).toBeNull();

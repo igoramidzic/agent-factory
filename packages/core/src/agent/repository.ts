@@ -946,15 +946,21 @@ function discoveryTools(
       },
     });
   }
+  const proposeSummary = input.selectTarget
+    ? "Choose working repository"
+    : "Suggest working repository";
   if (!input.repository && input.canSelectTarget)
     tools.push({
       name: "propose_repository",
       description:
-        "Offer the owner one writable repository for a requested change. Does not attach, edit or run anything. Ask for clarification if ambiguous.",
+        (input.selectTarget
+          ? "Start the requested change in one writable repository."
+          : "Offer the owner one writable repository for a requested change. Does not attach, edit or run anything.") +
+        " Ask for clarification if ambiguous.",
       schema: z.strictObject({ repository }),
-      describe: () => "Suggest working repository",
+      describe: () => proposeSummary,
       run: ({ repository }: { repository: string }) =>
-        activity("propose_repository", "Suggest working repository", async () => {
+        activity("propose_repository", proposeSummary, async () => {
           const entry = known.get(repository);
           proposals.add(repository);
           if (!entry || entry.readOnly || proposals.size > 1 || proposed)
