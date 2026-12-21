@@ -52,10 +52,10 @@ export function useAttachRepository(id: string) {
         }),
       });
       applyTaskChange(cache, { kind: "upsert", task });
-      if (!request) return;
       const scopeVersion = task.chat?.scopeVersion;
-      if (!task.chat?.edit || scopeVersion !== version + 1 || task.turns !== turn)
+      if (scopeVersion !== version + 1 || task.turns !== turn || (request && !task.chat?.edit))
         throw new Error("Repository attached. Review this chat before requesting changes.");
+      if (!request) return task;
       const updated = await client.sendMessage(id, {
         requestId: crypto.randomUUID(),
         scopeVersion,
@@ -63,6 +63,7 @@ export function useAttachRepository(id: string) {
         turn: { intent: "edit" },
       });
       applyTaskChange(cache, { kind: "upsert", task: updated });
+      return updated;
     },
     // A lost response or another tab may have changed the target. Never repeat the request.
     onError: () => cache.invalidateQueries({ queryKey: ["tasks", "detail", id] }),

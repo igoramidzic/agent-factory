@@ -228,3 +228,13 @@ it("returns to the recommended default from the model list", async () => {
   expect(readDraft(draft)).toMatchObject({ model: "neon-2", effort: "medium" });
   expect(readDraft(draft).pinned).toBeFalsy();
 });
+
+it("starts work immediately when a request names one writable repository", async () => {
+  const { user, input, client } = setup();
+  await screen.findByRole("button", { name: "Send message" });
+  await user.type(input, "Add a unit test to ledger, where ever you think is best.{Enter}");
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
+    expect.objectContaining({ tla: "FIN", repo: "ledger", turn: { intent: "edit" } }),
+  );
+});

@@ -1,3 +1,4 @@
+import { namedRepository } from "@/components/named-repository";
 import {
   implementationPlanSchema,
   promptSuggestionSchema,
@@ -222,7 +223,7 @@ function TaskDetail({ id }: { id: string }) {
   });
   const currentIntent = live ? chat?.intent : chat && (chat.execute ? "edit" : "ask");
   const send = useMutation({
-    mutationFn: (input: string | { text: string; turn?: ChatTurn; queue?: boolean }) => {
+    mutationFn: async (input: string | { text: string; turn?: ChatTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;
       const queue = typeof input !== "string" && input.queue;
       if (!conversation && !queue) return client.sendMessage(id, { text });
@@ -233,8 +234,30 @@ function TaskDetail({ id }: { id: string }) {
         (currentIntent ? { intent: currentIntent } : undefined);
       if (selection?.changes && !mode)
         throw new Error("Wait for this reply to finish before sending with new settings.");
-      const turn = mode && { ...mode, ...selection?.changes };
-      const scopeVersion = chat?.scopeVersion;
+      let turn = mode && { ...mode, ...selection?.changes };
+      let scopeVersion = chat?.scopeVersion;
+      if (
+        typeof input === "string" &&
+        task.data?.status === "completed" &&
+        !task.data.repo &&
+        !isSetup &&
+        chat?.repositories?.length === 0 &&
+        scopeVersion !== undefined &&
+        !feed.activity.queuedMessages.length
+      ) {
+        const repo = await namedRepository(client, text).catch(() => undefined);
+        if (repo) {
+          const updated = await attach.mutateAsync({
+            repo,
+            version: scopeVersion,
+            turn: task.data.turns,
+          });
+          if (!updated.chat?.edit)
+            throw new Error("Repository attached. Review this chat before requesting changes.");
+          scopeVersion = updated.chat.scopeVersion;
+          turn = { ...turn, intent: "edit" };
+        }
+      }
       const key = JSON.stringify([text, turn, scopeVersion, queue]);
       if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
       return client.sendMessage(id, {
