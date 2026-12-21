@@ -1,6 +1,5 @@
 import type { AgentContext, TaskDto } from "@af/core/api-contract";
 import {
-  ArrowUpRightIcon,
   CloudIcon,
   CopyIcon,
   EllipsisIcon,
@@ -22,7 +21,7 @@ import { toast } from "sonner";
 import { EnvironmentManager } from "@/components/environments";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
-import { environmentChoices, profileLabel } from "@/lib/environments";
+import { environmentChoices } from "@/lib/environments";
 import { ContextMeter } from "@/components/context-meter";
 import { RepositoryLink } from "@/components/repository-link";
 import { TaskOrigin } from "@/components/task-origin";
@@ -38,7 +37,6 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CommandProgress } from "./command-progress";
 import type { StageTiming, CommandItem } from "@/lib/activity";
-import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
 import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
@@ -92,33 +90,23 @@ function CopyBranch({ value }: { value: string }) {
   );
 }
 
-function ResultAction({ result }: { result: NonNullable<TaskDto["result"]> }) {
-  if (result.kind === "no_changes" || result.kind === "patch") {
-    return (
-      <span className="text-muted-foreground">
-        {result.kind === "patch" ? "Patch only" : "No changes"}
-      </span>
-    );
-  }
+/** The pull or merge request the chat published, or the link to open one from its branch. */
+function RequestFact({ result }: { result: NonNullable<TaskDto["result"]> }) {
+  if (result.kind !== "pull_request" && result.kind !== "branch") return null;
   if (!result.url) return null;
   const gitlab = isGitLabRequest(result.url);
-  const RequestIcon = gitlab ? GitlabIcon : GitPullRequestIcon;
-  const request = gitlab ? "merge request" : "pull request";
-  const number = result.kind === "pull_request" ? ` ${gitlab ? "!" : "#"}${result.number}` : "";
-  const action = result.kind === "branch" ? "Open" : result.draft ? "View draft" : "View";
-  const label = `${action} ${request}${number}`;
+  const request = gitlab ? "Merge request" : "Pull request";
+  const label =
+    result.kind === "pull_request"
+      ? `${request} ${gitlab ? "!" : "#"}${result.number}`
+      : `Open ${request.toLowerCase()}`;
   return (
-    <Button asChild size="sm">
-      <a href={result.url} target="_blank" rel="noreferrer" aria-label={label}>
-        <RequestIcon data-icon="inline-start" />
-        <span className="hidden sm:inline">{label}</span>
-        <span className="sm:hidden">
-          {gitlab ? "MR" : "PR"}
-          {number}
-        </span>
-        <ArrowUpRightIcon className="max-sm:hidden" data-icon="inline-end" />
-      </a>
-    </Button>
+    <Fact icon={GitPullRequestIcon} label={request}>
+      <RepositoryLink fullPath label={label} url={result.url} />
+      {result.kind === "pull_request" && result.draft && (
+        <span className="shrink-0 bg-muted px-1.5 py-0.5 text-[0.6875rem]">Draft</span>
+      )}
+    </Fact>
   );
 }
 
@@ -151,10 +139,7 @@ function EnvironmentFacts({
   return (
     <>
       <Fact icon={CloudIcon} label="Environment">
-        <span className="min-w-0 flex-1 wrap-anywhere text-foreground">{environment.name}</span>
-        <span className="shrink-0 bg-muted px-1.5 py-0.5 text-[0.6875rem]">
-          {profileLabel[environment.profile]} · v{environment.version}
-        </span>
+        <span className="min-w-0 flex-1 wrap-anywhere">{environment.name}</span>
         {saved && catalog.data && (
           <>
             <Button
@@ -194,35 +179,64 @@ function EnvironmentFacts({
   );
 }
 
-/** What there is to know about a chat beyond its name: where it works, on what, and for whom. */
-export function TaskFacts({ task }: { task: TaskDto }) {
+/**
+ * What there is to know about a chat beyond its name: where it works and for whom, then, under
+ * a divider, what it has made so far, with `children` listed last among that work.
+ */
+export function TaskFacts({ task, children }: { task: TaskDto; children?: ReactNode }) {
   const target = taskTarget(task);
   const workingRepo = target && (
     <Fact icon={FolderGit2Icon} label="Repository">
       <RepositoryLink fullPath={!!task.environment} label={target} url={taskRepoUrl(task)} />
     </Fact>
   );
+  const place = !!task.environment || !!target || !task.mine;
+  const branch =
+    task.result?.kind === "branch" || task.result?.kind === "pull_request"
+      ? task.result.branch
+      : null;
   return (
-    <dl className="grid grid-cols-1 text-muted-foreground">
-      {task.environment ? (
-        <EnvironmentFacts key={task.id} task={task} environment={task.environment}>
-          {workingRepo}
-        </EnvironmentFacts>
-      ) : (
-        workingRepo
+    <>
+      {place && (
+        <dl className="grid grid-cols-1 text-muted-foreground">
+          {task.environment ? (
+            <EnvironmentFacts key={task.id} task={task} environment={task.environment}>
+              {workingRepo}
+            </EnvironmentFacts>
+          ) : (
+            workingRepo
+          )}
+          {!task.mine && (
+            <Fact icon={UserIcon} label="Asked by">
+              <span className="min-w-0 truncate">
+                {task.requester?.displayName ?? "someone else"}
+              </span>
+            </Fact>
+          )}
+        </dl>
       )}
-      {(task.result?.kind === "branch" || task.result?.kind === "pull_request") && (
-        <Fact icon={GitBranchIcon} label="Branch">
-          <code className="min-w-0 wrap-anywhere select-all">{task.result.branch}</code>
-          <CopyBranch value={task.result.branch} />
-        </Fact>
+      {(branch !== null || !!children) && (
+        <div
+          data-slot="task-work"
+          className={cn("flex flex-col", place && "mt-2 border-t border-input pt-2")}
+        >
+          {branch !== null && (
+            <dl className="grid grid-cols-1 text-muted-foreground">
+              <Fact icon={GitBranchIcon} label="Branch">
+                <code className="min-w-0 wrap-anywhere select-all">{branch}</code>
+                <CopyBranch value={branch} />
+              </Fact>
+              {task.result && <RequestFact result={task.result} />}
+            </dl>
+          )}
+          {children && (
+            <div className="flex min-h-8 flex-col items-start justify-center text-muted-foreground empty:hidden">
+              {children}
+            </div>
+          )}
+        </div>
       )}
-      {!task.mine && (
-        <Fact icon={UserIcon} label="Asked by">
-          <span className="min-w-0 truncate">{task.requester?.displayName ?? "someone else"}</span>
-        </Fact>
-      )}
-    </dl>
+    </>
   );
 }
 
@@ -230,11 +244,10 @@ export function TaskFacts({ task }: { task: TaskDto }) {
 export function TaskDetails({ task, children }: { task: TaskDto; children?: ReactNode }) {
   return (
     <>
-      {task.environment && <h2 className="mb-2 font-medium text-foreground">Environment</h2>}
-      <TaskFacts task={task} />
-      <div className="flex min-h-8 flex-col items-start justify-center text-muted-foreground empty:hidden">
-        {children}
-      </div>
+      {task.environment && (
+        <h2 className="mb-1.5 text-[0.625rem] font-medium text-muted-foreground/60">Environment</h2>
+      )}
+      <TaskFacts task={task}>{children}</TaskFacts>
     </>
   );
 }
@@ -414,9 +427,6 @@ export function TaskSummary({
           {meter && <ContextMeter context={meter} />}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 empty:hidden">
-          {task.unansweredQuestions && (
-            <span className="text-muted-foreground max-sm:hidden">No changes</span>
-          )}
           {actions}
           {onCancel && task.mine && status === "awaiting_input" && !cancelling && (
             <Button variant="outline" size="sm" title="Cancel task" onClick={onCancel}>
@@ -424,7 +434,6 @@ export function TaskSummary({
               <span className="max-[350px]:sr-only">Cancel task</span>
             </Button>
           )}
-          {task.result && !task.unansweredQuestions && <ResultAction result={task.result} />}
         </div>
         {/* Room for the toggles, which are held to the corner. An open panel takes it over. */}
         <div

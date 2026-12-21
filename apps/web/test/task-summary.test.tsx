@@ -50,7 +50,7 @@ it("keeps shared tasks read-only", () => {
   expect(render({ mine: false, status: "completed" })).not.toContain("Delete");
 });
 
-it("links the published result and keeps the branch copyable", () => {
+it("lists the published request with the branch in the details, not in the bar", () => {
   const published = {
     kind: "pull_request",
     url: "https://github.com/team/docs/pull/25",
@@ -60,11 +60,9 @@ it("links the published result and keeps the branch copyable", () => {
     reviewerRequested: null,
   } as const;
   const html = render({ status: "completed", result: published });
-  expect(html).toContain("View pull request #25");
-  // The branch waits with the chat's other details.
-  expect(html).not.toContain("docs-update");
+  expect(html).not.toMatch(/Pull request|pull\/25|docs-update/);
   expect(facts({ status: "completed", result: published })).toMatch(
-    /Branch.*docs-update.*aria-label="Copy branch"/,
+    /Branch.*docs-update.*aria-label="Copy branch".*Pull request.*href="https:\/\/github.com\/team\/docs\/pull\/25".*Pull request #25/,
   );
   // How it ended is in the conversation, not in the bar.
   expect(html).not.toMatch(/Done|data-slot="status-badge"/);
@@ -72,30 +70,34 @@ it("links the published result and keeps the branch copyable", () => {
 
 it("offers to open a merge request only when the branch has a link", () => {
   const branch = { kind: "branch" as const, branch: "docs", commit: "abc123" };
-  expect(
-    render({
-      status: "completed",
-      result: { ...branch, url: "https://gitlab.example/team/docs/-/merge_requests/new" },
-    }),
-  ).toContain("Open merge request");
-  expect(render({ status: "completed", result: { ...branch, url: null } })).not.toContain("href=");
+  const linked = { ...branch, url: "https://gitlab.example/team/docs/-/merge_requests/new" };
+  expect(facts({ status: "completed", result: linked })).toContain("Open merge request");
+  expect(render({ status: "completed", result: linked })).not.toContain("merge request");
+  expect(facts({ status: "completed", result: { ...branch, url: null } })).not.toContain("href=");
 });
 
-it("keeps the result action on a shared task", () => {
-  const html = render({
-    mine: false,
-    status: "completed",
-    result: {
-      kind: "pull_request",
-      url: "https://gitlab.example/team/docs/-/merge_requests/9",
-      branch: "docs",
-      number: 9,
-      draft: true,
-      reviewerRequested: null,
-    },
-  });
-  expect(html).toContain("View draft merge request !9");
-  expect(html).not.toContain("Delete");
+it("lists a draft merge request on a shared task", () => {
+  const result = {
+    kind: "pull_request",
+    url: "https://gitlab.example/team/docs/-/merge_requests/9",
+    branch: "docs",
+    number: 9,
+    draft: true,
+    reviewerRequested: null,
+  } as const;
+  expect(facts({ mine: false, status: "completed", result })).toMatch(/Merge request !9.*Draft/);
+  expect(render({ mine: false, status: "completed", result })).not.toContain("Delete");
+});
+
+it("says nothing in the bar about a chat that changed nothing", () => {
+  const result = { kind: "no_changes", reason: "Answered" } as const;
+  expect(render({ status: "completed", result })).not.toContain("No changes");
+  expect(render({ status: "completed", unansweredQuestions: "Which branch?" })).not.toContain(
+    "No changes",
+  );
+  expect(
+    render({ status: "completed", result: { kind: "patch", reason: "No remote" } }),
+  ).not.toContain("Patch only");
 });
 
 it("says what a working task is doing and for how long, until it pauses or stops", () => {
@@ -153,7 +155,7 @@ it("keeps chat status labels out of the toolbar while showing elapsed time", () 
   expect(done).not.toContain("Answering");
 });
 
-it("puts the page's own actions before the result, and says when work is being stopped", () => {
+it("shows the page's own actions in the bar, and says when work is being stopped", () => {
   const task = taskDetail({
     status: "completed",
     result: {
@@ -177,7 +179,8 @@ it("puts the page's own actions before the result, and says when work is being s
       <span>Started from Jira</span>
     </TaskSummary>,
   );
-  expect(html).toMatch(/>Changes<\/button>.*View pull request #25/);
+  expect(html).toContain(">Changes</button>");
+  expect(html).not.toContain("Pull request #25");
   // What the page adds about the task is listed with its details, not in the line.
   expect(html).not.toContain("Started from Jira");
   expect(render({}, false, true)).toMatch(/role="status"[^>]*>.*Cancelling…/);
@@ -193,4 +196,25 @@ it("offers no chat details when there is nothing to list", () => {
   };
   expect(render(empty)).not.toContain('aria-label="Chat details"');
   expect(render({ ...empty, mine: false })).toContain('aria-label="Chat details"');
+});
+
+it("divides where a chat works from what it made, only when there are both", () => {
+  const result = {
+    kind: "pull_request",
+    url: "https://github.com/team/docs/pull/25",
+    number: 25,
+    branch: "docs-update",
+    draft: false,
+    reviewerRequested: null,
+  } as const;
+  const both = facts({ repoSlug: "team/ledger", status: "completed", result });
+  expect(both).toMatch(
+    /team\/ledger.*data-slot="task-work" class="[^"]*border-t[^"]*".*docs-update/,
+  );
+  // Nothing made yet: nothing to divide.
+  expect(facts({ repoSlug: "team/ledger" })).not.toContain('data-slot="task-work"');
+  // Only the work: no line above it.
+  const alone = facts({ repoSlug: null, tla: null, repo: null, status: "completed", result });
+  expect(alone).toContain("docs-update");
+  expect(alone).toMatch(/data-slot="task-work" class="flex flex-col"/);
 });
