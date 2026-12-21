@@ -82,7 +82,10 @@ RUN RUSTUP_IO_THREADS=1 RUSTUP_UNPACK_RAM=220200960 bash /tmp/install-go-rust.sh
 # A task's commands get a clean environment and a login shell, not this image's
 # variables: what they need is said here. Debian's pip refuses to install outside a
 # virtual environment unless told otherwise; here that only fills the user's own folder.
+# NODE_ENV=production is for the API. As a sandbox template's image, it would reach
+# commands and make package managers skip development dependencies.
 RUN printf '%s\n' \
+      'unset NODE_ENV' \
       "export DOTNET_ROOT=$DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1" \
       'export PIP_BREAK_SYSTEM_PACKAGES=1 PIP_DISABLE_PIP_VERSION_CHECK=1' \
       'export CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup' \
@@ -94,7 +97,8 @@ COPY package.json ./
 RUN npm install -g "$(node -p "require('./package.json').packageManager")"
 
 # Not root: the image's own user (UID 1000 in the official Node images).
-RUN chown node:node $APP_HOME
+# /workspace: checkouts, when this image is also a Cloud Run sandbox template.
+RUN chown node:node $APP_HOME && install -d -o node -g node /workspace
 USER node
 ENV HOME=/home/node \
     PATH=/home/node/.local/bin:$PATH

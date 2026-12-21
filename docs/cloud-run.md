@@ -44,7 +44,7 @@ Each active workspace uses memory for its checkout and installed dependencies. A
 
 ### Set up the service
 
-1. Build the five [toolchain images](../deploy/profiles/Containerfile) and a universal image, such as [the sandbox image](../deploy/sandbox/Containerfile), and push them to a registry the service can pull from. Every image needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`. The service uses Node in each workspace to apply and capture edits. The image's user must be able to create `/workspace`, directly or with passwordless `sudo`.
+1. Build the five [toolchain images](../deploy/profiles/Containerfile) and a universal image, such as [the sandbox image](../deploy/sandbox/Containerfile), and push them to a registry the service can pull from. Every image needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`. The service uses Node in each workspace to apply and capture edits. The image's user must be able to create `/workspace`, directly or with passwordless `sudo`. To avoid building more images, use the service's own image from the root [`Dockerfile`](../Dockerfile) as a single template. It has all the toolchains, and also the application source, which chats can then read.
 2. Enable the sandbox launcher on the API container. In service YAML, set `sandboxLauncher: true` on the container. In Terraform, set `sandbox_launcher = true`. Both need the `BETA` launch stage. With `gcloud`, use `gcloud beta run services update <SERVICE> --sandbox-launcher`.
 3. Declare six templates under `spec.template.spec.sandboxes.templates`, each with a `name` and an `image`. The names are fixed.
 
