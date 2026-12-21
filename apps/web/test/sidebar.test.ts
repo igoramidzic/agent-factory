@@ -37,9 +37,17 @@ it("groups launches by environment and sorts other chats independently of legacy
     other: other.map((task) => task.id),
   });
   expect(ids(sidebarChats(tasks, [launch, empty]))).toEqual({
-    environments: [["environment:launch", ["revived", "planned"]]],
+    // A saved environment with no chats is still listed, after those with chats.
+    environments: [
+      ["environment:launch", ["revived", "planned"]],
+      ["environment:empty", []],
+    ],
     other: ["fresh", "orphan", "old"],
   });
+  expect(sidebarChats([], [empty, launch]).environments).toEqual([
+    { key: "environment:empty", saved: empty, name: "Empty", tasks: [] },
+    { key: "environment:launch", saved: launch, name: "Launch", tasks: [] },
+  ]);
   // Sorted by when they were started, the follow-up no longer counts.
   expect(ids(sidebarChats(tasks, [launch], "created"))).toEqual({
     environments: [["environment:launch", ["planned", "revived"]]],

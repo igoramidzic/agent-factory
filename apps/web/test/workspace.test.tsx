@@ -143,9 +143,9 @@ it("folds Other chats away and remembers it", async () => {
   ).toBe("false");
 });
 
-it("says so when there are no chats yet, and nothing while they load or fail", async () => {
+it("says so when there are no chats, and nothing while they load or fail", async () => {
   const first = workspace([]);
-  await screen.findByText(/No chats yet/);
+  await screen.findByText("No chats");
   first.unmount();
 
   workspace([], {
@@ -154,7 +154,7 @@ it("says so when there are no chats yet, and nothing while they load or fail", a
     },
   });
   await chats();
-  await waitFor(() => expect(screen.queryByText(/No chats yet/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText("No chats")).toBeNull());
 });
 
 it("closes all the way and back, and stays that way after a reload", async () => {

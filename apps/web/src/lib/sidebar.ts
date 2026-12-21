@@ -24,7 +24,8 @@ export function lastActivity(task: Pick<TaskDto, "updatedAt" | "createdAt">): st
 /**
  * Keep launch snapshots intact. The same environment can span many versions and
  * names, and its chats remain available if it is deleted or the list fails.
- * Only show groups with chats, ordered by their first chat in the chosen sort.
+ * Groups with chats come first, ordered by their first chat in the chosen sort.
+ * Saved environments without chats follow, in the order they were saved.
  */
 export function sidebarChats(
   tasks: readonly TaskDto[],
@@ -62,6 +63,14 @@ export function sidebarChats(
         tasks: [task],
       });
   }
+  for (const item of saved)
+    if (!folders.has(item.id))
+      folders.set(item.id, {
+        key: "environment:" + item.id,
+        saved: item,
+        name: item.name,
+        tasks: [],
+      });
   return { environments: [...folders.values()], other };
 }
 

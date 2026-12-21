@@ -520,6 +520,8 @@ function EnvironmentOptions({
     <Command
       shouldFilter={false}
       loop
+      // Highlighted from the start, whether or not the list has loaded by the time this opens.
+      defaultValue="default"
       label="Search environments"
       className="min-h-0 min-w-0 bg-transparent"
     >

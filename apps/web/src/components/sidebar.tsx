@@ -82,6 +82,12 @@ const HEADING = "text-[0.75rem] font-medium text-muted-foreground";
 const ON_HOVER =
   "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100";
 
+/** Starts a row's text under its environment's name, past the icon in front of it. */
+const UNDER_NAME = "pl-7.5";
+
+/** Said in place of a list that has nothing in it. */
+const EMPTY = "flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground";
+
 /** Only states worth a glance get a mark. The rest show nothing. */
 const GLYPH: Partial<Record<ChatState, { icon: LucideIcon; className: string }>> = {
   "needs-you": { icon: CircleHelpIcon, className: "text-primary" },
@@ -158,11 +164,14 @@ function ChatRow({
   task,
   state,
   open,
+  nested = false,
   onArchive,
 }: {
   task: TaskDto;
   state: ChatState;
   open: boolean;
+  /** Listed under an environment. */
+  nested?: boolean;
   onArchive?: (() => void) | undefined;
 }) {
   const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
@@ -181,6 +190,7 @@ function ChatRow({
           ITEM,
           "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
           loud ? "font-medium text-foreground" : "text-foreground/80",
+          nested && UNDER_NAME,
         )}
       >
         <ChatTitle key={task.id} title={task.title} hovered={hovered} archivable={!!onArchive} />
@@ -317,28 +327,33 @@ function EnvironmentFolder({
         )}
       </div>
       <Fold open={!folded}>
-        <ul aria-label={name}>
-          {listed.map((task) => (
-            <ChatRow
-              key={task.id}
-              task={task}
-              state={states.get(task.id) ?? "done"}
-              open={task.id === openId}
-              onArchive={archiveFor(task, onArchive)}
-            />
-          ))}
-          {listed.length < group.tasks.length && (
-            <li>
-              <button
-                type="button"
-                className={cn(ITEM, "text-[0.75rem] text-muted-foreground")}
-                onClick={() => setAll(true)}
-              >
-                Show {group.tasks.length - listed.length} more
-              </button>
-            </li>
-          )}
-        </ul>
+        {group.tasks.length ? (
+          <ul aria-label={name}>
+            {listed.map((task) => (
+              <ChatRow
+                key={task.id}
+                task={task}
+                state={states.get(task.id) ?? "done"}
+                open={task.id === openId}
+                nested
+                onArchive={archiveFor(task, onArchive)}
+              />
+            ))}
+            {listed.length < group.tasks.length && (
+              <li>
+                <button
+                  type="button"
+                  className={cn(ITEM, UNDER_NAME, "text-[0.75rem] text-muted-foreground")}
+                  onClick={() => setAll(true)}
+                >
+                  Show {group.tasks.length - listed.length} more
+                </button>
+              </li>
+            )}
+          </ul>
+        ) : (
+          <p className={cn(EMPTY, UNDER_NAME)}>No chats</p>
+        )}
       </Fold>
     </li>
   );
@@ -461,8 +476,9 @@ function ChatList({
     () => query.data?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])]) ?? [],
     [query.data],
   );
-  // History can render entirely from snapshots, even before a saved list loads.
-  const saved = useEnvironmentList(!!catalog && tasks.some((task) => !!task.environment));
+  // Every saved environment is listed, with or without chats. History can render entirely
+  // from snapshots, even before the saved list loads.
+  const saved = useEnvironmentList(!!catalog);
   const { environments, other } = useMemo(
     () => sidebarChats(tasks, saved.data, sort),
     [tasks, saved.data, sort],
@@ -566,14 +582,7 @@ function ChatList({
                 ))}
               </ul>
             ) : (
-              !query.isPending &&
-              !query.error && (
-                <p className="px-2 py-1 text-[0.8125rem] text-muted-foreground">
-                  {states.size
-                    ? "No other chats yet."
-                    : "No chats yet. Your first one will show up here."}
-                </p>
-              )
+              !query.isPending && !query.error && <p className={EMPTY}>No chats</p>
             )}
           </Fold>
         </section>

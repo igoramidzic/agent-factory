@@ -124,9 +124,8 @@ function setup(initial: WorkspaceEnvironment[] = [], extra: Partial<AgentFactory
 }
 
 it("saves selected repositories, switches target for this chat and submits the exact version with the original project", async () => {
-  const { user, saveEnvironment, createConversation, environments } = setup();
+  const { user, saveEnvironment, createConversation } = setup();
   await button("Default environment");
-  expect(environments).not.toHaveBeenCalled();
   await user.type(prompt(), "Update checkout");
   expect(screen.queryByRole("link", { name: "Environments" })).toBeNull();
   await user.click(await button("Default environment"));
@@ -183,11 +182,10 @@ it("saves selected repositories, switches target for this chat and submits the e
   expect(readDraft(key).environment).toBeUndefined();
 });
 
-it("loads on first open and searches environments by name or repository without changing the draft", async () => {
+it("opens with the list the sidebar loaded and searches by name or repository without changing the draft", async () => {
   const { user, environments, createConversation } = setup([base, inventory]);
   const trigger = await button("Default environment");
   await user.type(prompt(), "Keep this draft");
-  expect(environments).not.toHaveBeenCalled();
   await user.click(trigger);
   const search = await searchEnvironments();
   await option("Checkout");
@@ -449,6 +447,8 @@ it("keeps failed writes editable, refuses missing catalog entries until removed"
 it("keeps the default ready while retrying a failed saved environment list", async () => {
   const environments = vi
     .fn<AgentFactoryClient["environments"]>()
+    // The sidebar asks first, then the picker asks again when it opens.
+    .mockRejectedValueOnce(new Error("Unavailable"))
     .mockRejectedValueOnce(new Error("Unavailable"))
     .mockResolvedValue([base]);
   const { user, createConversation } = setup([], { environments });
@@ -821,13 +821,12 @@ it("only accepts exact recommendation fields and links each target to its own ch
 });
 
 it("sends a default chat without a repository, saved environment or setup", async () => {
-  const { user, createConversation, environments } = setup([], {
+  const { user, createConversation } = setup([], {
     catalog: async () => ({ ...catalog, tlas: [] }),
   });
   await button("Default environment");
   await user.type(prompt(), "Where is checkout handled?{Enter}");
   await screen.findByRole("heading", { name: "Chat opened" });
-  expect(environments).not.toHaveBeenCalled();
   expect(createConversation).toHaveBeenCalledWith({
     prompt: "Where is checkout handled?",
     turn: { intent: "ask" },

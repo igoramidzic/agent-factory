@@ -101,7 +101,11 @@ it("uses current names across versions while keeping setup, direct, legacy and g
   const { user, view, environments, projects } = page({ chats, initial });
   const group = within(await screen.findByRole("list", { name: "Store" }));
   expect(group.getAllByRole("link").map((link) => link.title)).toEqual(["Sketch", "API"]);
-  expect(screen.queryByRole("list", { name: "Billing" })).toBeNull();
+  // An environment without chats is listed too, and says so.
+  const empty = (await button("Billing")).closest("li")!;
+  expect(within(empty).getByText("No chats")).toBeTruthy();
+  expect(within(empty).queryByRole("link")).toBeNull();
+  await button("New chat in Billing");
   const other = within(screen.getByRole("list", { name: "Other chats" }));
   expect(other.getAllByRole("link").map((link) => link.title)).toEqual([
     "Web",
@@ -295,14 +299,13 @@ it.each(["deleted", "offline"] as const)(
 
 it("preserves an explicit legacy link and draft, but new chats never inherit a hidden project", async () => {
   localStorage.setItem("agent-factory.last-project::me", "legacy");
-  const { user, projects, environments } = page({
+  const { user, projects } = page({
     route: "/?project=legacy&ref=main",
     chats: [chat("Past", { projectId: "legacy" })],
   });
   await button("Default environment");
   await screen.findByRole("link", { name: /Past/ });
   expect(projects).not.toHaveBeenCalled();
-  expect(environments).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /project/i })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Projects" })).toBeNull();
   expect(location()).toBe("/?project=legacy&ref=main");
