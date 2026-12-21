@@ -146,16 +146,14 @@ Do this when step 1 found a company module that exposes no `launch_stage`, `sand
 
 Report the module's resource list and pass-through findings. Then continue with the section below.
 
-### Add the sandbox inputs to the shared module
+### Use a trimmed local copy of the module
 
-Use this when the operator's team owns the module. The change is about 30 lines in the module and a few in `<RESOURCES_FOLDER>`. Push nothing in either repository. A push to `<RESOURCES_FOLDER>` can apply to dev.
+Use this when another team owns the shared module. The address `module.<name>` stays unchanged, so no state moves and no other environment changes. Edit `<RESOURCES_FOLDER>` and leave the edits uncommitted. A push can apply to dev, so push nothing.
 
-**Undo the local copy first.** If an earlier run copied the module into `<RESOURCES_FOLDER>`, remove that folder and point the `module` block back at the shared module. Undo only edits that run made. Stop and report if the checkout holds other uncommitted changes. Delete any draft files earlier runs left outside the checkouts.
-
-**In the module's repository**
-
-1. Ask the operator for the path to a clean checkout of the module's repository. Record it as `<MODULE_FOLDER>`. Create a branch from its default branch.
-2. Add four optional inputs. Each default must reproduce today's behavior exactly.
+1. Keep a copy of the module at the pinned tag in a folder in `<RESOURCES_FOLDER>`, such as `modules/cloud_run_service`. If an earlier run copied the whole module, trim that copy instead of copying again.
+2. Keep only the Terraform files the module needs to run: its `.tf` files, and any file they read with `file()` or `templatefile()`. Remove everything else the copy brought along, such as tests, CI and merge request templates, lint and pre-commit settings, changelog, contributor guides and agent instructions. Before removing them, read the copied `CODEOWNERS` and the original `source` line, and report the module's repository and owners.
+3. Add a short `README.md` to the folder. State the repository and tag it was copied from, the four inputs added and that it returns to the shared module once that module offers them.
+4. Add four optional inputs to the copy. Each default must reproduce today's behavior exactly.
 
    | Input               | Default | Effect when set                                                            |
    | ------------------- | ------- | -------------------------------------------------------------------------- |
@@ -164,19 +162,14 @@ Use this when the operator's team owns the module. The change is about 30 lines 
    | `sandbox_templates` | `[]`    | A list of `{ name, image }`. Adds one sandbox template per entry           |
    | `cpu_idle`          | `true`  | Skip this input if the module already has one. `false` keeps CPU allocated |
 
-   Use `dynamic` blocks or `null` values so that the defaults add nothing to the resource. Change nothing else in the module.
+   Use `dynamic` blocks or `null` values so that the defaults add nothing to the resource. Change nothing else in the copied files.
 
-3. Update the module's input documentation and changelog if it keeps them. Check formatting with the tools available and run `git diff --check`.
-4. Commit on the branch, following that repository's commit rules. The operator pushes it, has it reviewed and tags the release. Record the tag as `<MODULE_TAG>`.
+5. Point the service's `module` block at the local folder. For dev only, using the repository's existing per-environment pattern, set `launch_stage = "BETA"`, `sandbox_launcher = true`, `sandbox_templates = [{ name = "workspace", image = "<WORKSPACE_IMAGE>" }]` and `cpu_idle = false`. Every other environment keeps the defaults.
+6. Apply the environment settings from [Prepare the dev change](#prepare-the-dev-change), step 3. Skip its step 2.
+7. Check formatting with the tools available. Inspect the full diff and run `git diff --check`.
+8. Write the four inputs as a patch against the shared module, in a file outside both checkouts, with a short request the operator can send to its owners.
 
-**In `<RESOURCES_FOLDER>`**
-
-5. Change the module's `ref` on the service to `<MODULE_TAG>`. Leave the edit uncommitted until the tag exists.
-6. For dev only, using the repository's existing per-environment pattern, set `launch_stage = "BETA"`, `sandbox_launcher = true`, `sandbox_templates = [{ name = "workspace", image = "<WORKSPACE_IMAGE>" }]` and `cpu_idle = false`. Every other environment keeps the defaults.
-7. Apply the environment settings from [Prepare the dev change](#prepare-the-dev-change), step 3. Skip its step 2.
-8. Inspect the full diff in both repositories and run `git diff --check`.
-
-Report the module diff, the `<RESOURCES_FOLDER>` diff, the values each environment passes and anything you could not check. State what the first plan must show: no changes in any environment except dev, and in dev an update in place to the service with no replacement.
+Report the files kept and removed, the diff of each kept file against the pinned tag, the values each environment passes, the module's owners and anything you could not check. State what the first plan must show: no changes in any environment except dev, and in dev an update in place to the service with no replacement.
 
 **CPU allocation.** If the dev service has CPU throttling on (`cpu_idle = true`), report it as a separate finding. Chat work continues after a response ends and needs CPU always allocated, with or without sandboxes.
 
