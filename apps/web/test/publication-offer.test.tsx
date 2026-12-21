@@ -117,6 +117,7 @@ it("offers the agent's pull request under its answer and in the details, never i
   ).toBeNull();
 
   await user.click(inline.getByRole("button", { name: "Create PR" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() =>
     expect(publication).toHaveBeenCalledWith(
       task.id,
@@ -128,6 +129,114 @@ it("offers the agent's pull request under its answer and in the details, never i
       }),
     ),
   );
+});
+
+it("starts checks with the shortcut and shows submission errors in chat", async () => {
+  const user = userEvent.setup();
+  const publication = vi
+    .fn<AgentFactoryClient["publication"]>()
+    .mockRejectedValue(new Error("Draft moved"));
+  open([saved, finished(2, { publicationOffer: offer })], { publication });
+  await screen.findByRole("group", { name: "Publish" });
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  await screen.findByText("Draft moved");
+  expect(publication).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("dismisses the suggestion without losing the action in Changes", async () => {
+  const user = userEvent.setup();
+  open([saved, finished(2, { publicationOffer: offer })]);
+  await user.click(await screen.findByRole("button", { name: "Not now" }));
+  expect(screen.queryByRole("group", { name: "Publish" })).toBeNull();
+  screen.getByRole("button", { name: "Create PR" });
+});
+
+it("shows the current tool step in chat and explains blocked checks without a dialog", async () => {
+  const action = {
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    actor: "me",
+    revision,
+    digest: "digest",
+    phase: "preparing" as const,
+    branch: "topic",
+    target: "main",
+    targetHead: sha,
+    repository: "app",
+    base: draft.base,
+    sourceHead: null,
+    message: offer.message,
+    pushed: false,
+    attempted: false,
+    createdAt: task.createdAt,
+    updatedAt: task.createdAt,
+  };
+  const progress = { step: "check", target: "draft", index: 2, total: 3, kind: "typecheck" };
+  const run = open(
+    [
+      saved,
+      finished(2),
+      event(21, "publication", { ...action, progress: { step: "building" } }),
+      event(22, "publication", { ...action, progress: { step: "setup", target: "draft" } }),
+      event(23, "publication", { ...action, operation: "pull-request", progress }),
+    ],
+    {
+      taskChanges: async () => ({ ...changes, draft: { ...draft, publication: action } }),
+    },
+  );
+  await screen.findByText("Running draft check 2 of 3 · typecheck");
+  screen.getByText("Create PR");
+  await screen.findByRole("button", { name: "Stop publication" });
+  await userEvent.setup().click(screen.getByText("Publication history"));
+  screen.getByText("Building the candidate commit");
+  screen.getByText("Preparing the draft environment");
+  expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
+  run.unmount();
+  const blocked = {
+    ...action,
+    phase: "blocked" as const,
+    issue: "Resolve the checks or review findings privately, then prepare again.",
+    evidence: {
+      account: "account",
+      repository: "app",
+      identity: "author",
+      tree: sha,
+      commit: sha,
+      diff: "diff",
+      policy: "test",
+      reviewer: "reviewer",
+      review: "skipped" as const,
+      findings: [],
+      checks: [
+        { command: "pnpm run typecheck", base: "failed" as const, outcome: "baseline" as const },
+        {
+          command: "pnpm run test",
+          base: "infrastructure" as const,
+          outcome: "infrastructure" as const,
+        },
+      ],
+      timing: { prepare: 1, verify: 263205, review: 0 },
+    },
+  };
+  open(
+    [
+      saved,
+      finished(2),
+      event(21, "publication", { ...action, progress: { step: "rechecking" } }),
+      event(22, "publication", blocked),
+    ],
+    {
+      taskChanges: async () => ({ ...changes, draft: { ...draft, publication: blocked } }),
+    },
+  );
+  await screen.findByText("pnpm run typecheck");
+  screen.getByText("Rechecking the destination");
+  screen.getByText(/Failed on both the base and draft/);
+  screen.getByText("pnpm run test");
+  screen.getByText(/Infrastructure problem/);
+  screen.getByText(/Independent review · skipped/);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("keeps the offer to the turn and draft it describes", async () => {

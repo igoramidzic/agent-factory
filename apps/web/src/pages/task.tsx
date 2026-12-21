@@ -118,13 +118,8 @@ function TaskDetail({ id }: { id: string }) {
   const transition = conversation
     ? feed.events.findLast(
         (e) =>
-          [
-            "task.completed",
-            "task.failed",
-            "task.cancelled",
-            "task.status",
-            "publication",
-          ].includes(e.type) ||
+          ["task.completed", "task.failed", "task.cancelled", "task.status"].includes(e.type) ||
+          (e.type === "publication" && !e.payload.progress) ||
           (e.type === "execution" && ["queued", "provisioning"].includes(String(e.payload.phase))),
       )
     : undefined;
@@ -178,6 +173,7 @@ function TaskDetail({ id }: { id: string }) {
     return history;
   }, [feed.events, pendingInput, unanswered, recovered]);
   const draft = useDraft(id);
+  const [dismissedOffer, dismissOffer] = useState<number>();
   const [dismissedSuggestion, dismissSuggestion] = useState<number>();
   const picker = useModelCommand();
   const { text: message, setText: setMessage, clear: clearMessage } = draft;
@@ -332,7 +328,7 @@ function TaskDetail({ id }: { id: string }) {
   const draftEvent = conversation
     ? feed.events.findLast(
         (e) =>
-          e.type === "publication" ||
+          (e.type === "publication" && !e.payload.progress) ||
           (e.type === "draft" &&
             ["saved", "partial", "restored", "discarded", "conflict", "failed"].includes(
               String(e.payload.phase),
@@ -381,7 +377,8 @@ function TaskDetail({ id }: { id: string }) {
   const beside = shown !== "closed";
   const { history, showLatest, jumpToLatest } = useFollowLatest(
     feed.loading ? 0 : feed.events.length + 1,
-    live,
+    // The receipt and check results may arrive after the last streamed event.
+    live || publishing(publication) || (transition?.type === "publication" && !publication),
     waiting,
     user.id + ":" + id,
   );
@@ -641,10 +638,12 @@ function TaskDetail({ id }: { id: string }) {
         )
       : undefined;
   // Once publication starts, its progress shows in the same place whichever button began it.
-  const inFlight =
+  const showPublication =
     !!publication &&
     (locked ||
-      (publication.phase === "ready" && publication.revision === publishDraft?.current?.id));
+      (["ready", "blocked"].includes(publication.phase) &&
+        publication.revision === publishDraft?.current?.id &&
+        !publishDraft.partial));
   let placeholder = conversation
     ? "Send a message…"
     : live
@@ -910,22 +909,23 @@ function TaskDetail({ id }: { id: string }) {
                 </Button>
               </div>
             )}
-            {publishDraft && (offer || inFlight) && (
+            {publishDraft && (showPublication || (offer && completed?.seq !== dismissedOffer)) && (
               <div
                 role="group"
                 aria-label="Publish"
-                className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-2"
+                className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border p-3"
               >
                 <PublishButton
                   variant="default"
+                  onDismiss={() => dismissOffer(completed?.seq)}
                   draft={publishDraft}
                   busy={live}
                   hasChanges={hasChanges}
                   offer={offer}
                   onViewChanges={openChanges}
                 />
-                {offer && !inFlight && (
-                  <span className="min-w-0 text-xs text-muted-foreground wrap-anywhere">
+                {offer && !showPublication && (
+                  <span className="w-full text-xs text-muted-foreground wrap-anywhere">
                     {publishDraft.published ? offer.message : offer.request.title} ·{" "}
                     {publishVerb(publishDraft).hint}
                   </span>

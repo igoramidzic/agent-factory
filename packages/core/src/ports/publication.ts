@@ -1,6 +1,11 @@
 import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
 import { z } from "zod";
-import { publicationEvidenceSchema, setupFailureSchema, type Publication } from "../api-contract";
+import {
+  publicationProgressSchema,
+  publicationEvidenceSchema,
+  setupFailureSchema,
+  type Publication,
+} from "../api-contract";
 import type { Repo, Effort } from "../domain";
 import type { DraftContent } from "../pipeline/drafts";
 import type { PullRequestInfo } from "./scm";
@@ -16,7 +21,8 @@ export interface PublicationClaim {
   effort?: Effort;
 }
 export const publicationUpdateSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.enum(["heartbeat", "pushing", "pushed", "creating", "rejected"]) }),
+  z.object({ phase: z.literal("heartbeat"), progress: publicationProgressSchema.optional() }),
+  z.object({ phase: z.enum(["pushing", "pushed", "creating", "rejected"]) }),
   z.object({ phase: z.literal("verified"), evidence: publicationEvidenceSchema }),
   z.object({
     phase: z.literal("published"),

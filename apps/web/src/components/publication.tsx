@@ -15,8 +15,9 @@ import {
   GitCommitHorizontalIcon,
   GitPullRequestCreateArrowIcon,
   PencilIcon,
+  XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,32 +34,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { errorMessage } from "@/lib/format";
+import { publishing, status } from "./publication-step";
+import { errorMessage, formatDuration } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
-const status: Record<Publication["phase"], string> = {
-  preparing: "Checking the base and draft, then running independent review…",
-  ready: "Ready for your confirmation",
-  queued: "Waiting to publish…",
-  pushing: "Pushing the commit…",
-  pushed: "Branch pushed. Checking the request…",
-  creating: "Creating the draft request…",
-  finishing: "Finishing the request…",
-  reconciling: "Checking the remote…",
-  uncertain: "Remote result unknown",
-  missing: "Branch pushed",
-  blocked: "Publication blocked",
-  stopped: "Publication stopped",
-  published: "Published",
-};
-export function publishing(a?: Publication) {
-  return (
-    !!a &&
-    ["preparing", "queued", "pushing", "pushed", "creating", "finishing", "reconciling"].includes(
-      a.phase,
-    )
-  );
-}
+export { publishing } from "./publication-step";
+
 export function PublicationChecks({
   evidence: e,
 }: {
@@ -71,14 +52,28 @@ export function PublicationChecks({
         <div key={i} className="flex flex-wrap justify-between gap-x-2">
           <code>{c.command}</code>
           <span>
-            Base {c.base}
-            {c.baseCount !== undefined && " (" + c.baseCount + ")"} · Draft {c.outcome}
-            {c.count !== undefined && " (" + c.count + ")"}
+            {c.outcome === "baseline" ? (
+              "Failed on both the base and draft"
+            ) : c.outcome === "infrastructure" ? (
+              c.base === "infrastructure" ? (
+                "Infrastructure problem on the base. Draft result unverified."
+              ) : (
+                "Infrastructure problem on the draft"
+              )
+            ) : c.outcome === "regression" ? (
+              "Passed on the base, failed on the draft"
+            ) : (
+              <>
+                Base {c.base}
+                {c.baseCount !== undefined && " (" + c.baseCount + ")"} · Draft {c.outcome}
+                {c.count !== undefined && " (" + c.count + ")"}
+              </>
+            )}
           </span>
         </div>
       ))}
       <p className="mt-1 font-medium">Independent review · {e.review}</p>
-      <p className="text-muted-foreground">{e.reviewer}</p>
+      {e.review !== "skipped" && <p className="text-muted-foreground">{e.reviewer}</p>}
       {e.findings.map((f, i) => (
         <p key={i}>{f}</p>
       ))}
@@ -228,6 +223,7 @@ export function PublishButton({
   offer,
   onViewChanges,
   variant = "outline",
+  onDismiss,
 }: {
   draft: Draft;
   busy: boolean;
@@ -237,6 +233,7 @@ export function PublishButton({
   onViewChanges?: () => void;
   /** Filled where it is the next step, quieter in the details. */
   variant?: "default" | "outline" | "secondary";
+  onDismiss?: () => void;
 }) {
   const { client } = useSession();
   const cache = useQueryClient();
@@ -245,14 +242,16 @@ export function PublishButton({
   const active = publishing(a);
   const recovery = a?.phase === "missing" || a?.phase === "uncertain";
   const [editing, setEditing] = useState<string>();
-  // While a one-click publication starts, the dialog shows that instead of the form.
-  const [starting, setStarting] = useState(false);
+  const primary = useRef<HTMLButtonElement>(null);
   const [suggestedBranch] = useState(() => "agent-factory/" + crypto.randomUUID().slice(0, 12));
   const [open, setOpen] = useState(false);
   const mutation = useMutation({
     mutationFn: (input: PublicationAction) => client.publication(id, input),
-    onSuccess: () => setEditing(undefined),
-    onError: () => setStarting(false),
+    onSuccess: (changes, input) => {
+      setEditing(undefined);
+      if (input.action !== "stop") setOpen(false);
+      cache.setQueryData(["task-changes", id], changes);
+    },
     onSettled: async () => {
       await Promise.all([
         cache.invalidateQueries({ queryKey: ["task-changes", id] }),
@@ -260,7 +259,6 @@ export function PublishButton({
       ]);
     },
   });
-  if (!draft.publishable && !a) return null;
   const drafted = currentOffer(draft, offer);
   const valid =
     !!current && current.id === a?.revision && current.digest === a?.digest && !draft.partial;
@@ -277,6 +275,39 @@ export function PublishButton({
     !hasChanges ||
     !!draft.partial ||
     base.sha !== draft.headSha;
+  const inline = !!onDismiss;
+  const shortcut = inline && !open && !show && !disabled && !!drafted;
+  useEffect(() => {
+    if (!shortcut) return;
+    const keydown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Enter" ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        event.altKey ||
+        event.repeat ||
+        event.isComposing ||
+        event.defaultPrevented
+      )
+        return;
+      const target = event.target;
+      if (
+        target !== document.body &&
+        target !== primary.current &&
+        !(
+          target instanceof HTMLTextAreaElement &&
+          !target.value &&
+          target.closest('[data-slot="task-composer"]')
+        )
+      )
+        return;
+      event.preventDefault();
+      primary.current?.click();
+    };
+    document.addEventListener("keydown", keydown, true);
+    return () => document.removeEventListener("keydown", keydown, true);
+  }, [shortcut]);
+  if (!draft.publishable && !a) return null;
   const request = !published && base.provider !== "git";
   const verb = publishVerb(draft);
   const label = !show
@@ -285,10 +316,12 @@ export function PublishButton({
       ? "Recovery"
       : active
         ? a.phase === "preparing"
-          ? "Checking"
+          ? "Details"
           : "Publishing"
         : a.phase === "ready"
-          ? "Confirm"
+          ? inline
+            ? "Review and confirm"
+            : "Confirm"
           : a.phase === "published" && !hasChanges
             ? "Published"
             : a.phase === "blocked"
@@ -311,15 +344,12 @@ export function PublishButton({
           };
   const openDialog = (form: boolean) => {
     mutation.reset();
-    setStarting(false);
     setEditing(form && a ? a.id : undefined);
     setOpen(true);
   };
   const publish = () => {
     if (show || disabled || !current || !drafted) return openDialog(false);
     setEditing(undefined);
-    setStarting(true);
-    setOpen(true);
     mutation.mutate({
       action: "prepare",
       requestId: crypto.randomUUID(),
@@ -343,19 +373,59 @@ export function PublishButton({
   const quiet = variant === "secondary" && "text-muted-foreground hover:text-foreground";
   return (
     <>
-      <div className="inline-flex shrink-0">
-        <Button
-          type="button"
-          variant={variant}
-          size="sm"
-          title={show ? status[a.phase] : verb.hint}
-          onClick={publish}
-          className={cn(quiet)}
-        >
-          {(variant !== "secondary" || show) && <Icon data-icon="inline-start" />}
-          {label}
-        </Button>
-        {!show && (
+      {inline && show && a.phase === "blocked" && (
+        <div className="w-full space-y-1 text-sm wrap-anywhere">
+          <p role="alert" className="text-warning">
+            {a.issue}
+          </p>
+          {a.evidence && (
+            <>
+              <PublicationChecks evidence={a.evidence} />
+              <p className="text-xs text-muted-foreground">
+                Checks took {formatDuration(a.evidence.timing.verify)} · Nothing was pushed
+              </p>
+            </>
+          )}
+        </div>
+      )}
+      <div className="inline-flex shrink-0 items-center">
+        {inline && active ? (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={mutation.isPending}
+            onClick={() => event("stop")}
+          >
+            Stop publication
+          </Button>
+        ) : (
+          <Button
+            ref={primary}
+            type="button"
+            aria-keyshortcuts={shortcut ? "Meta+Enter Control+Enter" : undefined}
+            disabled={mutation.isPending}
+            variant={variant}
+            size="sm"
+            title={show ? status[a.phase] : verb.hint}
+            onClick={publish}
+            className={cn(quiet)}
+          >
+            {(variant !== "secondary" || show) && <Icon data-icon="inline-start" />}
+            {mutation.isPending && !show
+              ? "Starting checks…"
+              : inline && label === "Blocked"
+                ? "Review details and retry"
+                : inline && label === "Commit"
+                  ? "Commit and push"
+                  : label}
+            {shortcut && (
+              <kbd aria-hidden="true" className="ml-1 opacity-75">
+                {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl"} ↵
+              </kbd>
+            )}
+          </Button>
+        )}
+        {!show && !inline && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -392,25 +462,40 @@ export function PublishButton({
           </DropdownMenu>
         )}
       </div>
+      {inline && !show && onDismiss && !mutation.isPending && (
+        <>
+          <Button type="button" size="sm" variant="secondary" onClick={onDismiss}>
+            Not now
+          </Button>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="ml-auto text-muted-foreground"
+            aria-label="Dismiss publication suggestion"
+            onClick={onDismiss}
+          >
+            <XIcon />
+          </Button>
+        </>
+      )}
+      {!open && mutation.error && (
+        <p role="alert" className="w-full text-negative">
+          {errorMessage(mutation.error)}
+        </p>
+      )}
       <Dialog
         open={open}
         onOpenChange={(value) => {
           setOpen(value);
           if (value) return;
           setEditing(undefined);
-          setStarting(false);
           mutation.reset();
         }}
       >
         <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>
-              {show
-                ? status[a.phase]
-                : starting && mutation.isPending
-                  ? "Starting checks…"
-                  : "Publish draft"}
-            </DialogTitle>
+            <DialogTitle>{show ? status[a.phase] : "Publish draft"}</DialogTitle>
             <DialogDescription>
               {show
                 ? a.pushed
@@ -420,9 +505,7 @@ export function PublishButton({
                     : a.phase === "uncertain"
                       ? "A write may have reached the host."
                       : "Nothing has been published from this preview."
-                : starting && mutation.isPending
-                  ? "Checks and an independent review run before anything is published."
-                  : "Review the public text and destination. Nothing is sent until you confirm."}
+                : "Review the public text and destination. Nothing is sent until you confirm."}
             </DialogDescription>
           </DialogHeader>
           {show ? (
@@ -482,8 +565,6 @@ export function PublishButton({
                 </Button>
               )}
             </>
-          ) : starting && mutation.isPending ? (
-            <p role="status">Submitting…</p>
           ) : (
             <form
               key={current?.id}

@@ -583,12 +583,27 @@ const linkSchema = z.object({
   number: z.number().int().positive(),
   url: z.url({ protocol: /^https?$/ }),
 });
+// Progress is descriptive only. Keep shell commands, output and approval data out of events.
+export const publicationProgressSchema = z.discriminatedUnion("step", [
+  z.object({ step: z.enum(["building", "review", "rechecking"]) }),
+  z.object({ step: z.literal("setup"), target: z.enum(["base", "draft"]) }),
+  z.object({
+    step: z.literal("check"),
+    target: z.enum(["base", "draft"]),
+    index: z.number().int().positive(),
+    total: z.number().int().positive(),
+    kind: z.enum(["lint", "typecheck", "test"]).optional(),
+  }),
+]);
+export type PublicationProgress = z.infer<typeof publicationProgressSchema>;
 export const publicationEventSchema = z.object({
   messageId: z.string().optional(),
   id: z.uuid(),
   actor: z.string(),
   revision: z.uuid(),
   phase: publicationPhase,
+  operation: z.enum(["pull-request", "merge-request", "push", "commit"]).optional(),
+  progress: publicationProgressSchema.optional(),
   branch: repositoryRefSchema,
   target: repositoryRefSchema,
   repository: z.string(),

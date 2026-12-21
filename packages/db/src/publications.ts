@@ -89,6 +89,21 @@ export class Publications {
     };
     return { draft: validateContent(current.base, current), base: current.base, policy };
   }
+  private activity(a: Publication, progress?: Publication["progress"]) {
+    const operation = a.sourceHead
+      ? "commit"
+      : a.base.provider === "git"
+        ? "push"
+        : a.base.provider === "github"
+          ? "pull-request"
+          : "merge-request";
+    return this.emit(
+      this.db,
+      this.task.id,
+      "publication",
+      publicationEventSchema.parse({ ...a, messageId: "publication-" + a.id, operation, progress }),
+    );
+  }
   private async record(a: Publication) {
     const { db, task } = this;
     a.updatedAt = new Date().toISOString();
@@ -103,12 +118,7 @@ export class Publications {
         `UPDATE tasks SET publication_id=NULL,status=(SELECT previous_status FROM private_publications WHERE id=$2),locked_by=NULL,lease_expires_at=NULL,cancel_requested=false,finished_at=now(),updated_at=now() WHERE id=$1 AND publication_id=$2`,
         [task.id, a.id],
       );
-    await this.emit(
-      db,
-      task.id,
-      "publication",
-      publicationEventSchema.parse({ ...a, messageId: "publication-" + a.id }),
-    );
+    await this.activity(a);
   }
   private async queue(a: Publication) {
     await this.db.query(
@@ -321,7 +331,10 @@ export class Publications {
       await this.halt(a, "access");
       return false;
     }
-    if (u.phase === "heartbeat") return true;
+    if (u.phase === "heartbeat") {
+      if (u.progress && a.phase === "preparing") await this.activity(a, u.progress);
+      return true;
+    }
     if (row.read_only_claim && (u.phase === "creating" || u.phase === "pushing")) return false;
     if (u.phase === "verified" && a.phase === "preparing") {
       const e = u.evidence;

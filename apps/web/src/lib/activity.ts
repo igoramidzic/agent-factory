@@ -479,7 +479,11 @@ export type CommandItem = Base & {
   result?: ExecutionResult;
 };
 export type TimelineItem =
-  | (Base & { kind: "publication"; receipt: PublicationEvent })
+  | (Base & {
+      kind: "publication";
+      receipt: PublicationEvent;
+      steps: { at: string; receipt: PublicationEvent }[];
+    })
   | CommandItem
   | (Base &
       (
@@ -661,8 +665,11 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
         const receipt = publicationEventSchema.safeParse(p).data;
         if (receipt) {
           const prior = items.at(-1);
-          if (prior?.kind === "publication" && prior.receipt.id === receipt.id) items.pop();
-          items.push({ ...base, kind: "publication", receipt });
+          if (prior?.kind === "publication" && prior.receipt.id === receipt.id) {
+            prior.steps.push({ at: prior.at, receipt: prior.receipt });
+            prior.receipt = receipt;
+            prior.at = base.at;
+          } else items.push({ ...base, kind: "publication", receipt, steps: [] });
         }
         break;
       }

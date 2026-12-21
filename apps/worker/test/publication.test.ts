@@ -347,6 +347,15 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
     expect(await store.claimConversation("wrong", 30000, 1)).toBeNull();
     expect(await store.claimWork("old", 30000, { max: 1, perUser: 1 })).toBeNull();
     const c = await claim();
+    const progress = { step: "check", target: "base", index: 1, total: 3 } as const;
+    expect(await runner.publicationUpdate(id, "", c.lease, { phase: "heartbeat", progress })).toBe(
+      true,
+    );
+    expect((await api.listEvents(id)).events.at(-1)?.payload).toMatchObject({
+      phase: "preparing",
+      progress,
+    });
+    expect((await view()).phase).toBe("preparing");
     await runner.publicationUpdate(id, "", c.lease, {
       phase: "verified",
       evidence: { ...evidence, review: "blocked", findings: ["major"] },
@@ -649,7 +658,25 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       expect(models.requests).toHaveLength(2);
       expect(remote("rev-parse", branch + "^").trim()).toBe(a.commit);
       const events = (await api.listEvents(id)).events.filter((e) => e.type === "publication");
-      expect(events.map((e) => e.payload.phase)).toEqual([
+      expect(
+        events
+          .filter((e) => e.payload.progress)
+          .slice(0, 7)
+          .map((e) => e.payload.progress),
+      ).toEqual([
+        { step: "building" },
+        { step: "setup", target: "base" },
+        { step: "check", target: "base", index: 1, total: 1 },
+        { step: "setup", target: "draft" },
+        { step: "check", target: "draft", index: 1, total: 1 },
+        { step: "review" },
+        { step: "rechecking" },
+      ]);
+      expect(events[0]?.payload.operation).toBe(
+        provider === "github" ? "pull-request" : "merge-request",
+      );
+      expect(events.at(-1)?.payload.operation).toBe("commit");
+      expect(events.filter((e) => !e.payload.progress).map((e) => e.payload.phase)).toEqual([
         "preparing",
         "ready",
         "queued",

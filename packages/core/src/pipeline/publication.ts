@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import { runAgent } from "../agent/loop";
 import { sensitive } from "../agent/repository";
 import { reviewerTools } from "../agent/tools";
-import type { Publication, PublicationEvidence } from "../api-contract";
+import type { Publication, PublicationEvidence, PublicationProgress } from "../api-contract";
 import type { ModelRegistry } from "../ports/model";
 import type {
   PublicationClaim,
@@ -164,6 +164,7 @@ async function verify(
   evidence: PublicationEvidence,
   signal: AbortSignal,
   bundle: PnpmBundle | undefined,
+  progress: (step: PublicationProgress) => Promise<void>,
 ) {
   const { repo, action: a, draft } = claim;
   const { sandboxes, config } = deps;
@@ -174,7 +175,11 @@ async function verify(
   const bytes = await access.snapshot(sha, signal);
   // Independent pristine boxes. Neither setup nor a check can change the
   // source shown to the reviewer or supply any bytes to the transport.
-  async function isolated<T>(overlay: boolean, work: (box: Sandbox) => Promise<T>) {
+  async function isolated<T>(
+    target: "base" | "draft" | "review",
+    work: (box: Sandbox) => Promise<T>,
+  ) {
+    await progress(target === "review" ? { step: "review" } : { step: "setup", target });
     const box = await sandboxes.create({
       privateWorkspace: "prepare",
       image: repo.sandboxImage ?? config.sandboxImage,
@@ -184,7 +189,7 @@ async function verify(
     try {
       const guarded = privateSandbox(box, signal);
       await checkoutSnapshot(guarded, sha, bytes);
-      if (overlay)
+      if (target !== "base")
         requireState(
           (await materialize(box, a.base, draft, signal, "stage")) === evidence.tree,
           "incomplete",
@@ -239,16 +244,29 @@ async function verify(
         target: baseline ? "candidate" : "base",
         failure: started.failure,
       });
-    const reports = await runChecks(box, plan.verify, baseline, config.verifyTimeoutMs, {
-      env: started.env,
-    });
+    const reports = [];
+    for (const [i, command] of plan.verify.entries()) {
+      const kind = command.replace(/^(?:npm|pnpm|yarn) (?:run )?/, "");
+      await progress({
+        step: "check",
+        target: baseline ? "draft" : "base",
+        index: i + 1,
+        total: plan.verify.length,
+        ...(kind === "test" || kind === "lint" || kind === "typecheck" ? { kind } : {}),
+      });
+      reports.push(
+        ...(await runChecks(box, [command], baseline, config.verifyTimeoutMs, {
+          env: started.env,
+        })),
+      );
+    }
     const stillClean = await box.exec(
       `test "$(git write-tree)" = "$(git rev-parse ${tree})" && git diff --quiet --`,
     );
     requireState(stillClean.exitCode === 0, "incomplete");
     return reports;
   };
-  const { plan, baseline } = await isolated(false, async (box) => {
+  const { plan, baseline } = await isolated("base", async (box) => {
     const plan = await planVerification(box, repo, "private");
     // Resolve only on the pristine base. Both sides must see the same service plan.
     if (deps.automaticServices && !claim.environment)
@@ -266,12 +284,12 @@ async function verify(
       };
     return { plan, baseline: await run(box, plan, null) };
   });
-  const reports = await isolated(true, (box) => run(box, plan, baseline));
+  const reports = await isolated("draft", (box) => run(box, plan, baseline));
   evidence.checks = publicationChecks(baseline, reports);
   evidence.timing.verify = Date.now() - start;
   if (evidence.checks.some((c) => c.outcome !== "passed")) return;
   const reviewStart = Date.now();
-  const review = await isolated(true, async (box) =>
+  const review = await isolated("review", async (box) =>
     runAgent<ReviewSubmission>({
       role: "reviewer",
       model: deps.models.languageModel(evidence.reviewer),
@@ -428,6 +446,8 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
       "incomplete",
     );
     if (a.phase === "preparing") {
+      const progress = (progress: PublicationProgress) => send({ phase: "heartbeat", progress });
+      await progress({ step: "building" });
       const { scm, transport, identity } = await inspect(false);
       stage = "incomplete";
       const built = await transport.build(a, draft, signal);
@@ -446,7 +466,8 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
         timing: { prepare: Date.now() - started, verify: 0, review: 0 },
       };
       stage = "infrastructure";
-      await verify(deps, claim, scm, evidence, signal, bundle);
+      await verify(deps, claim, scm, evidence, signal, bundle, progress);
+      await progress({ step: "rechecking" });
       await inspect(false);
       await checkPolicy();
       await send({ phase: "verified", evidence });
