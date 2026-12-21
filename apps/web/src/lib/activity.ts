@@ -462,6 +462,7 @@ interface AnsweredQuestion {
 export type CommandItem = Base & {
   kind: "execution";
   id: string;
+  messageId?: string;
   baseline?: boolean;
   edits?: { path: string; action: string }[];
   revision?: string;
@@ -695,6 +696,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             ...base,
             kind: "execution",
             id: data.executionId,
+            messageId: data.messageId,
             operation: data.operation,
             edits: edits.get(data.executionId),
             baseline: data.baseline,
@@ -1011,7 +1013,13 @@ export type ThreadEntry =
   | TimelineItem
   | (Base &
       (
-        | { kind: "chatWork"; tools: ToolItem[]; seconds: number; citations: FileCitation[] }
+        | {
+            kind: "chatWork";
+            tools: ToolItem[];
+            commands: CommandItem[];
+            seconds: number;
+            citations: FileCitation[];
+          }
         | { kind: "work"; items: ThreadEntry[]; durationMs: number }
         | { kind: "setup"; items: SetupItem[]; step: string }
         | { kind: "tools"; tools: ToolItem[] }
@@ -1043,15 +1051,24 @@ export function threadEntries(items: readonly TimelineItem[]) {
   // A follow-up can be live while earlier turns are already finished.
   const lastOutcome = items.findLastIndex((item) => item.kind === "outcome");
   // A streamed message can start before its last tool calls. Keep raw log order
-  // intact and fold only the tools for a completed reply in the chat view.
-  const finished = new Map<string, ToolItem[]>();
+  // intact and fold the tools and commands for a completed reply in the chat view.
+  const finished = new Map<string, { tools: ToolItem[]; commands: CommandItem[] }>();
   for (const item of items)
-    if (item.kind === "message" && item.completion) finished.set(item.completion.id, []);
-  for (const item of items)
-    if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.push(item);
+    if (item.kind === "message" && item.completion)
+      finished.set(item.completion.id, { tools: [], commands: [] });
+  for (const item of items) {
+    if (item.kind === "tool" && item.messageId) finished.get(item.messageId)?.tools.push(item);
+    if (item.kind === "execution" && item.messageId)
+      finished.get(item.messageId)?.commands.push(item);
+  }
   let workStart = 0;
   for (const [index, item] of items.entries()) {
-    if (item.kind === "tool" && item.messageId && finished.has(item.messageId)) continue;
+    if (
+      (item.kind === "tool" || item.kind === "execution") &&
+      item.messageId &&
+      finished.has(item.messageId)
+    )
+      continue;
     // Older publication turns included a model-written preview before the worker
     // started. Keep the tool calls, but let the actual receipt answer the request.
     if (item.kind === "publication") {
@@ -1079,14 +1096,19 @@ export function threadEntries(items: readonly TimelineItem[]) {
     }
     if (item.kind === "message" && item.completion) {
       const { seq, at, totalMs, citations, id } = item.completion;
-      const tools = finished.get(id)!;
-      if (tools.length || citations.length) {
-        const elapsed = totalMs ?? Date.parse(at) - Date.parse(tools[0]?.at ?? item.at);
+      const { tools, commands } = finished.get(id)!;
+      if (tools.length || commands.length || citations.length) {
+        const started = [tools[0], commands[0]].flatMap((first) =>
+          first ? [Date.parse(first.at)] : [],
+        );
+        const elapsed =
+          totalMs ?? Date.parse(at) - (started.length ? Math.min(...started) : Date.parse(item.at));
         entries.push({
           kind: "chatWork",
           seq,
           at,
           tools,
+          commands,
           citations,
           seconds: Math.max(1, Math.round(elapsed / 1000)),
         });
@@ -1099,7 +1121,6 @@ export function threadEntries(items: readonly TimelineItem[]) {
     if (
       index <= lastOutcome &&
       ((item.kind === "message" && item.conversation) ||
-        item.kind === "execution" ||
         item.kind === "outcome" ||
         item.kind === "user" ||
         item.kind === "answer" ||

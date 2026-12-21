@@ -153,7 +153,8 @@ function Terminal({ text }: { text: string }) {
     </pre>
   );
 }
-function Command({ item }: { item: CommandItem }) {
+/** In folded work, the parent shows draft warnings and an unfinished command is no longer live. */
+function Command({ item, folded = false }: { item: CommandItem; folded?: boolean }) {
   const { operation, sha, headSha, result } = item;
   const failure = result?.failure;
   const status = failure
@@ -172,9 +173,11 @@ function Command({ item }: { item: CommandItem }) {
       }[failure]
     : result
       ? item.edits
-        ? "Applied"
+        ? "Edited"
         : "Exit " + result.exitCode
-      : commandLabel(item);
+      : folded
+        ? "Did not finish"
+        : commandLabel(item);
   const Icon = !result
     ? SquareTerminalIcon
     : failure || result.exitCode !== 0
@@ -196,17 +199,20 @@ function Command({ item }: { item: CommandItem }) {
                 result && (failure || result.exitCode !== 0 ? "text-negative" : "text-positive"),
               )}
             />
-            <span className="min-w-0 flex-1 truncate text-left font-mono text-foreground">
-              {item.edits
-                ? "Edit · " + item.edits.map((e) => e.path).join(", ")
-                : (item.baseline ? "Base · " : "") + operation.command}
-            </span>
             <span
-              role="status"
-              className={cn("max-w-[60%] shrink-0 text-right", !result && "shimmer")}
+              role={folded ? undefined : "status"}
+              className={cn("shrink-0", !result && !folded && "shimmer")}
             >
               {status}
             </span>
+            {/* While it runs, the status is enough. The command itself is one click away. */}
+            {(result || folded) && (
+              <span className="min-w-0 truncate font-mono">
+                {item.edits
+                  ? item.edits.map((e) => e.path).join(", ")
+                  : (item.baseline ? "Base · " : "") + operation.command}
+              </span>
+            )}
             {!!result?.durationMs && !failure && (
               <span className="shrink-0 tabular-nums">{formatDuration(result.durationMs)}</span>
             )}
@@ -225,7 +231,7 @@ function Command({ item }: { item: CommandItem }) {
             {result?.warm ? " · Reused setup" : ""}
             {headSha && headSha !== sha ? " · Branch moved to " + headSha.slice(0, 10) : ""}
           </span>
-          {!result && (
+          {!result && !folded && (
             <div className="flex flex-wrap gap-x-2">
               <CommandProgress item={item} />
             </div>
@@ -237,8 +243,22 @@ function Command({ item }: { item: CommandItem }) {
           {(tail || item.output) && <Terminal text={tail || item.output} />}
         </div>
       </Disclosure>
-      <DraftWarning changes={result?.changes} />
+      {!folded && <DraftWarning changes={result?.changes} />}
     </Row>
+  );
+}
+
+/** Unsaved edits need attention, so they stay visible when the commands are folded. */
+function FoldedDraftWarning({ commands }: { commands: CommandItem[] }) {
+  const changes = commands.flatMap(({ result }) => result?.changes ?? []);
+  return (
+    <DraftWarning
+      changes={{
+        saved: 0,
+        unsaved: [...new Set(changes.flatMap(({ unsaved }) => unsaved))],
+        ...(changes.some(({ incomplete }) => incomplete) && { incomplete: true }),
+      }}
+    />
   );
 }
 function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
@@ -479,6 +499,7 @@ function Item({
   previous,
   live,
   fresh = false,
+  folded = false,
   requester,
 }: {
   onSideChat?: ((id: string) => void) | undefined;
@@ -487,6 +508,8 @@ function Item({
   live: boolean;
   /** Arrived after the chat opened: its text is revealed from the start. */
   fresh?: boolean;
+  /** Inside finished work rather than directly in the conversation. */
+  folded?: boolean;
   requester: string | undefined;
 }) {
   const sameMinute =
@@ -496,7 +519,7 @@ function Item({
 
   switch (item.kind) {
     case "execution":
-      return <Command item={item} />;
+      return <Command item={item} folded={folded} />;
     case "chatWork":
     case "work":
       if (item.kind === "work" && item.items.every((entry) => entry.kind === "agent")) return null;
@@ -512,6 +535,13 @@ function Item({
               {item.kind === "chatWork" ? (
                 <div className="pl-4 pb-2">
                   {item.tools.length > 0 && <ToolRun tools={item.tools} live={false} completed />}
+                  {item.commands.length > 0 && (
+                    <ol>
+                      {item.commands.map((command) => (
+                        <Command key={command.seq} item={command} folded />
+                      ))}
+                    </ol>
+                  )}
                   <AnswerSources seq={item.seq} citations={item.citations} />
                 </div>
               ) : (
@@ -522,6 +552,7 @@ function Item({
                       item={entry}
                       previous={item.items[index - 1]}
                       live={false}
+                      folded
                       requester={requester}
                     />
                   ))}
@@ -529,6 +560,13 @@ function Item({
               )}
             </CollapsibleContent>
           </Collapsible>
+          <FoldedDraftWarning
+            commands={
+              item.kind === "chatWork"
+                ? item.commands
+                : item.items.filter((entry) => entry.kind === "execution")
+            }
+          />
         </li>
       );
     case "setup": {

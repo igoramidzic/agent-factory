@@ -106,7 +106,7 @@ it("shows confirmed memory pressure even when no test result was captured", asyn
     },
   });
   renderPage(<Timeline items={buildTimeline(log)} />);
-  await user.click(screen.getByRole("button", { name: /pnpm test.*Out of memory/ }));
+  await user.click(screen.getByRole("button", { name: /Out of memory.*pnpm test/ }));
   expect(screen.getByText(/fewer workers/)).toBeTruthy();
   expect(screen.queryByText(/stopped responding/)).toBeNull();
   expect(screen.getByLabelText("Command output").textContent).toBe(output.text);
@@ -145,7 +145,7 @@ it("keeps command progress in the conversation and out of the title bar", () => 
       {null}
     </TaskView>,
   );
-  screen.getByRole("button", { name: /pnpm test.*Checking out the repository/ });
+  screen.getByRole("button", { name: "Checking out the repository" });
   const header = screen.getByRole("banner");
   expect(header.textContent).not.toContain("Checking out the repository");
   expect(header.textContent).toContain("12s");
@@ -170,7 +170,7 @@ it("replays the active step and changes the clock and limit only at launch", asy
   });
   const display = async (count: number) => {
     const view = renderPage(<Timeline items={buildTimeline(log.slice(0, count))} />);
-    await userEvent.setup().click(screen.getByRole("button", { name: /pnpm test/ }));
+    await userEvent.setup().click(screen.getByRole("button"));
     const text = view.container.textContent;
     view.unmount();
     return text;
@@ -221,16 +221,14 @@ it("shows fresh service startup on a reused workspace and records the services t
   );
   const user = userEvent.setup();
   const live = renderPage(<Timeline items={buildTimeline(log.slice(0, 3))} />);
-  await user.click(
-    screen.getByRole("button", { name: /pnpm test.*Starting PostgreSQL and Redis/ }),
-  );
+  await user.click(screen.getByRole("button", { name: "Starting PostgreSQL and Redis" }));
   expect(live.container.textContent).not.toMatch(/limit|Started PostgreSQL/);
   live.unmount();
   const running = renderPage(<Timeline items={buildTimeline(log.slice(0, 4))} />);
   expect(screen.getByRole("status").textContent).toBe("Running command");
   running.unmount();
   const complete = renderPage(<Timeline items={buildTimeline(log)} />);
-  await user.click(screen.getByRole("button", { name: /pnpm test.*Exit 1/ }));
+  await user.click(screen.getByRole("button", { name: /Exit 1.*pnpm test/ }));
   expect(screen.getByText(/Started PostgreSQL and Redis/)).toBeTruthy();
   expect(complete.container.textContent).not.toContain("Starting PostgreSQL");
 });
@@ -269,7 +267,7 @@ it("warns about unsaved shell changes even when a successful command is collapse
     },
   });
   renderPage(<Timeline items={buildTimeline(log)} />);
-  const command = screen.getByRole("button", { name: /pnpm test.*Exit 0/ });
+  const command = screen.getByRole("button", { name: /Exit 0.*pnpm test/ });
   expect(command.getAttribute("aria-expanded")).toBe("false");
   const warning = screen.getByText("Changes not saved to the draft");
   await userEvent.setup().click(warning);
@@ -302,4 +300,62 @@ it("does not warn for fully saved shell changes", () => {
     />,
   );
   expect(screen.queryByText(/not saved to the draft|Check the draft before publishing/)).toBeNull();
+});
+
+const completed = (seq: number): EventDto => ({
+  type: "task.completed",
+  taskId: "t",
+  seq,
+  createdAt: new Date().toISOString(),
+  payload: {
+    messageId: id.messageId,
+    turn: 1,
+    summary: "The box failed.",
+    usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+  },
+});
+const boxFailed = {
+  phase: "failed",
+  result: { ...result, failure: "infrastructure", exitCode: null, durationMs: null, stderr: "" },
+};
+
+it("folds a finished turn's commands under the elapsed time, with the status first", async () => {
+  const log = events(boxFailed);
+  renderPage(<Timeline items={buildTimeline([...log, completed(3)])} />);
+  expect(screen.getByText("The box failed.")).toBeTruthy();
+  expect(screen.queryByText("Box failed")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Worked for/ }));
+  screen.getByRole("button", { name: /^Box failed.*pnpm test/ });
+});
+
+it("folds commands from a turn that failed and does not present unfinished ones as running", async () => {
+  const failed: EventDto = {
+    ...completed(3),
+    type: "task.failed",
+    payload: { error: "Interrupted" },
+  };
+  renderPage(
+    <Timeline items={buildTimeline([...events({ phase: "running", actualSha: sha }), failed])} />,
+  );
+  expect(screen.queryByText("Running command")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Worked for/ }));
+  screen.getByRole("button", { name: /^Did not finish.*pnpm test/ });
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("keeps unsaved change warnings visible when their command is folded", async () => {
+  const log = events({
+    phase: "completed",
+    result: { ...result, exitCode: 0, changes: { saved: 0, unsaved: ["notes.bin"] } },
+  });
+  renderPage(<Timeline items={buildTimeline([...log, completed(3)])} />);
+  expect(screen.queryByText("pnpm test")).toBeNull();
+  expect(screen.getByText("Changes not saved to the draft")).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: /^Worked for/ }));
+  expect(screen.getAllByText("Changes not saved to the draft")).toHaveLength(1);
+});
+
+it("shows only the current status while a command is in progress", () => {
+  renderPage(<Timeline live items={buildTimeline(events({ phase: "setup" }))} />);
+  expect(screen.getByRole("button").textContent).toBe("Preparing dependencies");
 });
