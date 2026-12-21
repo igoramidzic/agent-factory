@@ -135,6 +135,22 @@ Hydrogen, first [identify the source](#identify-the-source) and [update the loca
 4. Report how the service reaches the network: direct VPC egress or a connector, the egress setting and which internal ranges are reachable. Report whether an outbound proxy is configured on the API.
 5. Report which approved registry can hold a workspace image and how images are built and promoted there. Check whether the company build can produce an image from `deploy/sandbox/Containerfile` with the company certificates.
 
+### When the company module lacks the sandbox fields
+
+Do this when step 1 found a company module that exposes no `launch_stage`, `sandbox_launcher` or sandbox templates. It is read-only. Change no file in `<RESOURCES_FOLDER>`. A push to that repository can apply to dev, so push nothing.
+
+1. Skip the provider schema command when `terraform` is unavailable. The `google-beta` provider lists `sandbox_launcher` on the service container from 7.43.0 and sandbox templates on the service from 7.45.0. Report the pinned version against those. The first Terraform plan in the pipeline confirms it.
+2. Read the module's source at the pinned tag. List every resource it creates, with its type and name, and every input the dev service passes. Include service accounts, IAM bindings, secrets access and connectors.
+3. Report whether the module offers any pass-through, such as a free-form annotations or template override input. Sandboxes need container and template fields, so annotations alone do not help.
+4. Write a draft of the dev service as a direct `google_cloud_run_v2_service` resource in a new file outside both checkouts. Reproduce every setting the module applies today. Add `launch_stage = "BETA"`, `sandbox_launcher = true` on the API container, one sandbox template named `workspace` with image `<WORKSPACE_IMAGE>`, CPU always allocated (`cpu_idle = false`) and the second-generation execution environment. Add a `moved` block for each resource the module created, so Terraform keeps the running service instead of replacing it. Scope the draft to dev.
+5. List what the draft could not reproduce and every resource a plan might still destroy or recreate.
+
+Report the draft's path, the module's resource list and the open risks. The operator decides between this draft and a change to the company module.
+
+**CPU allocation.** If the dev service has CPU throttling on (`cpu_idle = true`), report it as a separate finding. Chat work continues after a response ends and needs CPU always allocated, with or without sandboxes.
+
+**Network.** If the service sends all traffic through a VPC connector and an outbound proxy, a sandbox with network on reaches the same internal ranges. Keep `AF_SANDBOX_CLOUD_RUN_EGRESS` unset in the proposal. If it is approved later, sandboxes need the proxy settings by name in `AF_SANDBOX_ENV` (`HTTP_PROXY,HTTPS_PROXY,NO_PROXY`) and the company certificates in the workspace image.
+
 ### Prepare the dev change
 
 Continue only when steps 1 to 5 found no blocker.
