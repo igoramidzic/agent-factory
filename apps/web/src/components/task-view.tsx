@@ -1,4 +1,5 @@
 import { BrandMark } from "@/components/layout/brand-mark";
+import { PluginPreviewReady } from "./plugin-actions";
 import { OpenSource, type Source } from "./source-preview";
 import { ArrowDownIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -71,6 +72,10 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean, 
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, [scroller]);
 
+  const followIfPinned = useCallback(() => {
+    if (pinned.current) jumpToLatest();
+  }, [jumpToLatest]);
+
   // Follow the newest event while the reader is at the end; leave them alone otherwise.
   useEffect(() => {
     if (!scroller) return;
@@ -124,11 +129,11 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean, 
         setShowLatest(true);
       }
     }
-    if ((arriving || live || wasLive.current) && pinned.current) jumpToLatest();
+    if (arriving || live || wasLive.current) followIfPinned();
     wasLive.current = live;
-  }, [count, live, waiting, scroller, jumpToLatest, session]);
+  }, [count, live, waiting, scroller, followIfPinned, session]);
 
-  return { history: setScroller, showLatest, jumpToLatest };
+  return { history: setScroller, showLatest, jumpToLatest, followIfPinned };
 }
 
 const DETAILS_KEY = "agent-factory.chat-details";
@@ -171,6 +176,7 @@ export function TaskView({
   onSource,
   onSideChat,
   onLatest,
+  onPreviewReady,
   history,
   actions,
   menu,
@@ -194,6 +200,7 @@ export function TaskView({
   onCancel?: (() => void) | undefined;
   /** Scrolls to the newest activity. Absent while it is in view. */
   onLatest?: (() => void) | undefined;
+  onPreviewReady?: () => void;
   /** Given the element the conversation scrolls in. */
   history?: ((element: HTMLElement | null) => void) | undefined;
   /** More buttons for the header. */
@@ -300,12 +307,14 @@ export function TaskView({
                   <p className="text-xs text-muted-foreground">No activity yet.</p>
                 ) : (
                   <OpenSource value={onSource ?? null}>
-                    <Timeline
-                      onSideChat={onSideChat}
-                      items={items}
-                      live={live && !context?.compacting}
-                      requester={mine ? undefined : requester}
-                    />
+                    <PluginPreviewReady value={onPreviewReady}>
+                      <Timeline
+                        onSideChat={onSideChat}
+                        items={items}
+                        live={live && !context?.compacting}
+                        requester={mine ? undefined : requester}
+                      />
+                    </PluginPreviewReady>
                   </OpenSource>
                 )}
                 {task.error &&

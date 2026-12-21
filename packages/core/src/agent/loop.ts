@@ -17,6 +17,7 @@ import type { DraftContent } from "../pipeline/drafts";
 import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
 import type { RepositoryAccess, RepositoryDiscovery } from "../ports/repository";
 import type { AgentRole } from "../domain";
+import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
 import type { Effort } from "../ports/model";
 
@@ -271,6 +272,7 @@ export interface ConversationOptions {
   /** Catalog key already available through the primary tools. */
   primaryRepositoryName?: string;
   discovery?: RepositoryDiscovery;
+  jira?: JiraPlugin | "disconnected";
   analyst?: CodebaseAnalyst | "disconnected";
   /** Untrusted display name for the selected repository, never a remote URL. */
   analystRepository?: string;

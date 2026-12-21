@@ -1,4 +1,5 @@
 import type { PublicationOffer, QueuedMessageAction } from "@af/core/api-contract";
+import { PluginActions, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import {
   environmentLaunches,
@@ -33,6 +34,7 @@ import {
   StoreError,
   type BoxLimits,
   type ExecutionCheckpoint,
+  type JiraProposals,
   type ExecutionRequest,
   type ExecutionResult,
   type ExecutionPayload,
@@ -210,6 +212,7 @@ function pgCode(error: unknown): string | undefined {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerRegistry {
+  readonly pluginActions: PluginActions;
   private readonly listener: ChannelListener;
   private readonly taskListeners = new Set<(notice: TaskNotice) => void>();
   private readonly queueListeners = new Set<() => void>();
@@ -218,6 +221,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     private readonly pool: pg.Pool,
     private readonly options: PgStoreOptions = {},
   ) {
+    this.pluginActions = new PluginActions(pool);
     this.listener = new ChannelListener(
       pool,
       ["af_events", "af_queue", "af_cancel", "af_tasks"],
@@ -2040,6 +2044,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           implementationPlan?: ImplementationPlan;
           promptSuggestion?: string;
           publicationOffer?: PublicationOffer;
+          jiraProposals?: JiraProposals;
           workIn?: DiscoveryRepository;
           continueRequest?: string;
           messages: unknown;
@@ -2319,6 +2324,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           messageId,
           summary: update.text,
           promptSuggestion: update.promptSuggestion,
+          ...(update.jiraProposals?.writes.length && {
+            pluginActionIds: await saveProposals(db, taskId, state.turn, update.jiraProposals),
+          }),
           workIn: update.workIn,
           continueRequest: update.continueRequest,
           usage: update.usage,

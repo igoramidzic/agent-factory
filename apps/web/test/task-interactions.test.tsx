@@ -835,6 +835,28 @@ it("does not offer an earlier turn's suggestion while the next reply is pending"
   );
 });
 
+it("distinguishes a file with the same name as a plugin when using the keyboard", async () => {
+  const user = userEvent.setup();
+  openTask(
+    { ...answered, tla: "DEV", repo: "app" },
+    {
+      plugins: async () => ({ plugins: [{ id: "jira", configured: true, connected: true }] }),
+      repositoryFiles: async () => ({ paths: ["Jira"], truncated: false }),
+    },
+  );
+  const box = await screen.findByRole("textbox", { name: "Message the agents" });
+  await user.type(box, "Read @");
+  const plugins = await screen.findByRole("group", { name: "Plugins" });
+  within(plugins).getByRole("option", { name: /Jira Search/ });
+  within(screen.getByRole("group", { name: "Files" })).getByText("Type to search files");
+  await user.keyboard("jira");
+  await screen.findByRole("option", { name: "Jira" });
+  await screen.findByRole("option", { name: /Jira Search/ });
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(screen.getByTitle("Jira").textContent).toBe("Jira");
+  expect(screen.queryByRole("link", { name: "Jira" })).toBeNull();
+});
+
 it("offers pinned primary and context files for follow-ups without queueing a selection", async () => {
   const user = userEvent.setup();
   const repositoryFiles = vi.fn<AgentFactoryClient["repositoryFiles"]>().mockResolvedValue({

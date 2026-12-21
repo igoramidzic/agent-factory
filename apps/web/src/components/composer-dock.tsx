@@ -29,6 +29,7 @@ export interface ComposerConfig {
   onSend: () => void;
   commands?: SlashCommand[] | undefined;
   files?: FileScope | undefined;
+  plugins?: boolean;
   onQueue?: (() => void) | undefined;
   onCancelEdit?: () => void;
   disabled?: boolean;
@@ -99,6 +100,7 @@ export function ComposerForm({
   onChange,
   onSend,
   commands,
+  plugins,
   files,
   onQueue,
   onCancelEdit,
@@ -117,6 +119,7 @@ export function ComposerForm({
     value,
     onChange,
     JSON.stringify([files && "task" in files ? files.task?.taskId : name, focusKey]),
+    !!plugins && !disabled && !readOnly,
   );
   const hint = !value && !disabled && !readOnly ? suggestion : undefined;
   useEffect(() => {
@@ -186,6 +189,7 @@ export function ComposerForm({
         />
         {suggestions.menu}
         <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
+          {!suggestions.open && suggestions.pluginBadge}
           {suggestions.open ? suggestions.footer : footer}
         </div>
       </div>

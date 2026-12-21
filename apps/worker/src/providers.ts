@@ -137,6 +137,7 @@ export function createSandboxProvider(
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "AF_SECRET_KEY",
+    "AF_JIRA_CLIENT_SECRET",
     "DATABASE_URL",
     "AF_BOOTSTRAP_TOKEN",
   ]) {

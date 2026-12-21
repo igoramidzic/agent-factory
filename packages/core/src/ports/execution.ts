@@ -1,3 +1,4 @@
+import type { JiraWrite } from "../jira-plugin";
 import type { PublicationClaim, PublicationUpdate } from "./publication";
 import type { DraftContent, Edits } from "../pipeline/drafts";
 import type { WorkspaceEnvironment, WorkspaceRoute } from "../api-contract";
@@ -28,7 +29,14 @@ export interface ExecutionRequest {
   operation: ExecutionCommand;
   revision: RepositoryRevision;
 }
+export interface JiraProposals {
+  connectionId: string;
+  site: string;
+  writes: JiraWrite[];
+}
+
 export interface ExecutionCheckpoint {
+  jiraProposals?: JiraProposals;
   baseline?: boolean;
   draftRevision?: string;
   digest?: string;

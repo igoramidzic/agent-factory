@@ -13,7 +13,6 @@ import {
 } from "@af/core";
 import {
   PgStore,
-  PgJiraDemo,
   appliedMigrations,
   createPool,
   gcpServiceAccountEmail,
@@ -30,6 +29,7 @@ import { createSideChats } from "./side-chats";
 import { startConversations } from "./conversations";
 import { conversationRepositories } from "./repositories";
 import { createAnalyst } from "./analyst";
+import { configureJira } from "./plugins";
 import { conversationDiscovery } from "./discovery";
 import { buildApp } from "./app";
 import { TOKEN_PREFIX, createAuthProvider, hashToken, type LocalIdentity } from "./auth";
@@ -74,17 +74,19 @@ const containers =
   env.AF_SANDBOX_PROVIDER === "docker" &&
   spawnSync(env.AF_SANDBOX_RUNTIME, ["--version"], { stdio: "ignore" }).status === 0;
 
-// Each person's own GitLab token instead of one for the factory. The key their
-// tokens are sealed under may live in the database, so the schema comes first.
+// Personal OAuth grants share the factory's secret box. The fallback key lives
+// in the database, so the schema comes first.
 let gitlabSignIn: GitLabSignIn | undefined;
 let conversationToken: ((userId: string) => Promise<string | null>) | undefined;
-let secretKeySource: "configured" | "database" | undefined;
-if (env.AF_GITLAB_SIGNIN) {
-  if (local) throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
-  if (env.AF_AUTO_MIGRATE) await migrate(pool);
-  const secret = await resolveSecretKey(pool, env.AF_SECRET_KEY);
-  secretKeySource = secret.source;
-  const secrets = createSecretBox(secret.key);
+if (env.AF_GITLAB_SIGNIN && local)
+  throw new Error("AF_GITLAB_SIGNIN is for AF_AUTH_PROVIDER=token, not local.");
+const needsSecrets =
+  env.AF_GITLAB_SIGNIN || (env.AF_JIRA_PLUGIN_MODE === "cloud" && env.AF_JIRA_CLIENT_ID);
+if (needsSecrets && env.AF_AUTO_MIGRATE) await migrate(pool);
+const secret = needsSecrets ? await resolveSecretKey(pool, env.AF_SECRET_KEY) : undefined;
+const secrets = secret && createSecretBox(secret.key);
+const { board: jiraDemo, plugin: jira } = configureJira(env, pool, secrets);
+if (env.AF_GITLAB_SIGNIN && secrets) {
   conversationToken = (userId) => currentGitLabToken({ store, secrets, userId });
   gitlabSignIn = createGitLabSignIn({
     url: env.AF_SCM_GITLAB_URL,
@@ -250,13 +252,14 @@ const app = await buildApp({
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),
   ...(analyst && { analyst }),
+  plugins: { jira },
   ...(reviews && { reviews }),
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
   }),
   ...(runners && { runners }),
-  ...(env.AF_JIRA_DEMO && {
-    jiraDemo: new PgJiraDemo(pool),
+  ...(jiraDemo && {
+    jiraDemo,
     ...(gitlabSignIn &&
       jiraPersonalGitLab(env) && {
         jiraPersonalGitLab: async (user: string) => !!(await gitlabSignIn.directoryForUser(user)),
@@ -350,9 +353,9 @@ if (env.AF_BOOTSTRAP_TOKEN) {
     app.log.info({ user: user.email }, "registered the bootstrap token");
   }
 }
-if (secretKeySource === "database") {
+if (secret?.source === "database") {
   app.log.warn(
-    "AF_SECRET_KEY is not set: people's GitLab tokens are encrypted under a key kept in this database, so they are only as private as the database is.",
+    "AF_SECRET_KEY is not set: personal tokens are encrypted under a key kept in this database, so they are only as private as the database is.",
   );
 }
 if (local) app.log.info({ user: local.email }, "local auth: every request is this user");
@@ -366,6 +369,7 @@ const stopConversations = await startConversations(
   reviews,
   discovery,
   analyst?.forTask,
+  jira,
 );
 let stopping = false;
 const shutdown = async () => {

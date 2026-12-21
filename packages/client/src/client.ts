@@ -57,6 +57,14 @@ import {
   type ReviewFix,
   type ReviewDiff,
   type DiscussionPage,
+  pluginsResponseSchema,
+  connectPluginResponseSchema,
+  pluginActionSchema,
+  type PluginId,
+  type PluginsResponse,
+  type ConnectPluginResponse,
+  type PluginAction,
+  type PluginDecision,
   jiraBoardSchema,
   jiraResultSchema,
   type JiraBoard,
@@ -166,6 +174,11 @@ export interface StreamOptions {
 }
 
 export interface AgentFactoryClient {
+  plugins(): Promise<PluginsResponse>;
+  connectPlugin(id: PluginId): Promise<ConnectPluginResponse>;
+  disconnectPlugin(id: PluginId): Promise<{ ok: true }>;
+  pluginActions(taskId: string): Promise<PluginAction[]>;
+  decidePluginAction(taskId: string, body: PluginDecision): Promise<PluginAction>;
   jiraBoard(): Promise<JiraBoard>;
   changeJira(change: JiraChange): Promise<{ id: number }>;
   me(): Promise<MeResponse>;
@@ -404,6 +417,13 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
   }
 
   return {
+    plugins: () => request("GET", ROUTES.plugins, pluginsResponseSchema),
+    connectPlugin: (id) => request("POST", ROUTES.connectPlugin(id), connectPluginResponseSchema),
+    disconnectPlugin: (id) =>
+      request("DELETE", ROUTES.plugin(id), z.object({ ok: z.literal(true) })),
+    pluginActions: (id) => request("GET", ROUTES.pluginActions(id), z.array(pluginActionSchema)),
+    decidePluginAction: (id, body) =>
+      request("POST", ROUTES.pluginActions(id), pluginActionSchema, { body }),
     jiraBoard: () => request("GET", ROUTES.jira, jiraBoardSchema),
     changeJira: (body) => request("POST", ROUTES.jira, jiraResultSchema, { body }),
     reviews: (role, page = 1) =>

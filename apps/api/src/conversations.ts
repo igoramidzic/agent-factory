@@ -1,8 +1,12 @@
+import { jiraSession, type JiraPlugin as JiraConnections } from "./plugins";
 import type { ConversationAnalyst } from "./analyst";
 import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
   AgentError,
+  mentionsJira,
+  type JiraProposals,
+  type JiraPlugin,
   StoreError,
   repositoryRevisionSchema,
   setupExplanation,
@@ -46,6 +50,7 @@ export async function startConversations(
   reviews?: Reviews,
   discovery?: DiscoverRepositories,
   analyst?: ConversationAnalyst,
+  jiraConnection?: Pick<JiraConnections, "access">,
 ) {
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
@@ -138,7 +143,15 @@ export async function startConversations(
             signal.throwIfAborted();
           }
         }
+        // Check only current user messages. History, quoted file contents and generated
+        // follow-up suggestions must never silently keep a personal plugin active.
+        const useJira =
+          !task.options.setupEnvironment &&
+          !state.publicationRevision &&
+          state.reviewFix?.turn !== turn &&
+          ((turn === 1 && mentionsJira(task.prompt)) || updates.some((m) => mentionsJira(m.text)));
         if (
+          !useJira &&
           state.autoSelect &&
           !task.repoId &&
           discovery &&
@@ -287,7 +300,32 @@ export async function startConversations(
         const canConnect = analyst && !task.options.setupEnvironment && !fix;
         const research =
           canConnect && task.analystConnected ? analyst(task.id, task.requesterId) : undefined;
+        const access = useJira ? await jiraSession(jiraConnection, task.requesterId) : null;
+        const previous = context.checkpoint?.jiraProposals;
+        if (previous && previous.connectionId !== access?.connectionId)
+          throw Error("Jira connection changed.");
+        const proposals: JiraProposals | undefined =
+          (access && {
+            connectionId: access.connectionId,
+            site: access.site,
+            writes: previous?.writes ?? [],
+          }) ||
+          undefined;
+        const jira: JiraPlugin | "disconnected" | undefined =
+          access && proposals
+            ? {
+                client: access.client,
+                demo: access.site === "demo",
+                async propose(write) {
+                  if (!proposals.writes.some((p) => JSON.stringify(p) === JSON.stringify(write)))
+                    proposals.writes.push(write);
+                },
+              }
+            : useJira
+              ? "disconnected"
+              : undefined;
         const response = await runConversation({
+          ...(jira && { jira }),
           publicationRevision: state.publicationRevision,
           analyst: research?.ask ?? (canConnect ? "disconnected" : undefined),
           ...(research &&
@@ -317,6 +355,14 @@ export async function startConversations(
           reviewEvidence: await evidence(),
           async takeSteering() {
             const messages = await store.listMessages(task.id, through);
+            // A running turn cannot gain tools. Leave a new mention unread so
+            // writeConversation picks it up in a fresh turn with the right grant.
+            if (
+              !useJira &&
+              !task.options.setupEnvironment &&
+              messages.some((m) => mentionsJira(m.text))
+            )
+              return;
             const last = messages.at(-1);
             if (!last) return;
             through = last.seq;
@@ -352,6 +398,11 @@ export async function startConversations(
         // command or promoting a draft. Interrupted edits retain normal recovery.
         if (fix) await evidence();
         await research?.checkAccess();
+        if (
+          access &&
+          (await jiraConnection?.access(task.requesterId))?.connectionId !== access.connectionId
+        )
+          throw Error("Jira connection changed.");
         if (response.pending) {
           const { revision } = response.pending;
           if (!repo) throw new Error("Repository unavailable");
@@ -385,6 +436,7 @@ export async function startConversations(
             headSha,
             slug: repo.slug,
             checkpoint: {
+              ...(proposals && { jiraProposals: proposals }),
               proposal: response.pending.proposal,
               steps: response.steps,
               editAllowed: response.editAllowed ?? context.checkpoint?.editAllowed,
@@ -423,6 +475,7 @@ export async function startConversations(
           });
           answer = { ...response, saveDraft: draft.id };
         } else answer = response;
+        if (proposals?.writes.length) answer = { ...answer, jiraProposals: proposals };
       } catch (error) {
         // Only fixed codes are safe to log. Provider errors may contain prompts and credentials.
         if (!signal.aborted)

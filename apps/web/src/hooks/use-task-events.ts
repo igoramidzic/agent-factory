@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { isAbortError, listAllEvents } from "@af/client/browser";
 import type { EventDto } from "@af/core/api-contract";
 import { useEffect, useState } from "react";
@@ -21,6 +22,7 @@ function initial(taskId: string): TaskEvents {
 /** The detail timeline has its own replayable stream. List rows use the shared feed. */
 export function useTaskEvents(taskId: string): TaskEvents {
   const { client } = useSession();
+  const cache = useQueryClient();
   const [state, setState] = useState<TaskEvents>(() => initial(taskId));
 
   useEffect(() => {
@@ -40,6 +42,8 @@ export function useTaskEvents(taskId: string): TaskEvents {
     const push = (event: EventDto) => {
       if (event.seq <= last) return;
       last = event.seq;
+      if (live && (event.type === "task.status" || event.type === "task.completed"))
+        void cache.invalidateQueries({ queryKey: ["plugin-actions", taskId] });
       events.push(event);
       activity = applyEvent(activity, event);
       if (live && frame === 0) frame = requestAnimationFrame(flush);
@@ -68,7 +72,7 @@ export function useTaskEvents(taskId: string): TaskEvents {
       abort.abort();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [client, taskId]);
+  }, [cache, client, taskId]);
 
   // Another task's events must never be shown under this one, even for a frame.
   return state.taskId === taskId ? state : initial(taskId);

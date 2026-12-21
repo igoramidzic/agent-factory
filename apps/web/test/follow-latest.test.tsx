@@ -10,12 +10,19 @@ function Conversation({
   count,
   live,
   session,
+  preview,
 }: {
   count: number;
   live: boolean;
   session?: string;
+  preview?: boolean;
 }) {
-  const { history, showLatest, jumpToLatest } = useFollowLatest(count, live, false, session);
+  const { history, showLatest, jumpToLatest, followIfPinned } = useFollowLatest(
+    count,
+    live,
+    false,
+    session,
+  );
   return (
     <>
       <div
@@ -31,6 +38,13 @@ function Conversation({
           history(element);
         }}
       />
+      {preview && (
+        <div
+          ref={(el) => {
+            if (el) followIfPinned();
+          }}
+        />
+      )}
       {showLatest && (
         <button type="button" onClick={jumpToLatest}>
           Jump to latest
@@ -122,5 +136,15 @@ it("keeps the bottom visible through queue expansion only when already following
   expect(history().scrollTop).toBe(1000);
   act(() => scrollTo(300));
   shrink(95);
+  expect(history().scrollTop).toBe(300);
+});
+
+it("follows late plugin previews only while the reader is at the end", () => {
+  const view = render(<Conversation count={8} live={false} />);
+  act(() => scrollTo(800));
+  view.rerender(<Conversation count={9} live={false} preview />);
+  expect(history().scrollTop).toBe(1100);
+  act(() => scrollTo(300));
+  view.rerender(<Conversation count={10} live={false} preview />);
   expect(history().scrollTop).toBe(300);
 });

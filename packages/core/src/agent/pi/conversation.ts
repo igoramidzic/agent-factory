@@ -16,6 +16,7 @@ import {
 } from "../../api-contract";
 import type { ExecutionRequest } from "../../ports/execution";
 import { AgentError, type ConversationOptions, type ModelStepOptions } from "../loop";
+import { jiraPolicy, jiraTools } from "../jira";
 import { analystPolicy, analystTool } from "../analyst";
 import { citedAnswer, repositoryTools, sensitive, safePath } from "../repository";
 import { planContentSchema, type ImplementationPlan } from "../../chat";
@@ -139,6 +140,12 @@ export async function answer(input: ConversationOptions) {
   if (analyst) repo.tools.push(analystTool(analyst, signal, timing, repo.activity));
   const planning = input.intent === "plan";
   const freeform = !planning && !input.setupEnvironment;
+  const jira =
+    !input.setupEnvironment && input.reviewEvidence === undefined && !input.publicationRevision
+      ? input.jira
+      : undefined;
+  const connected = jira && jira !== "disconnected";
+  if (connected) repo.tools.push(...jiraTools(jira, signal, repo.activity, !planning));
   // Review, setup and cross-repository evidence is reauthorized after
   // inference. Expose only a successfully completed answer.
   const stream = () =>
@@ -146,6 +153,7 @@ export async function answer(input: ConversationOptions) {
     !input.reviewEvidence &&
     !input.contextRepositories?.length &&
     !repo.discovery?.used &&
+    !connected &&
     timing.analystMs === undefined;
   const execute = execution?.enabled && (!input.intent || input.intent === "edit");
   const editing = Boolean(revision && execute && input.drafts?.editable);
@@ -179,8 +187,13 @@ export async function answer(input: ConversationOptions) {
             (input.canSelectTarget
               ? " For an explicit change or test request, call propose_repository once with the unambiguous target so the user can confirm and continue in this chat. If unclear ask which repository. Never propose for mere questions or discussion."
               : " Private changes are unavailable here.")
-          : generalChat + (analyst ? "" : " No tools are available.")
+          : generalChat + (analyst || connected ? "" : " No tools are available.")
         : policy(Boolean(revision && execute), editing && !prepare, prepare)) +
+    (connected
+      ? " " + jiraPolicy(!planning, jira.demo)
+      : jira === "disconnected"
+        ? " Jira is disconnected. Direct the user to Settings > Plugins > Jira to connect, then ask them to mention @Jira again. Never request credentials."
+        : "") +
     (analyst ? " " + analystPolicy(revision ? input.analystRepository : undefined) : "") +
     (connection === "disconnected"
       ? " If asked to use Codebase Analyst, explain that it requires a personal GitLab sign-in and Connect or Reconnect Codebase Analyst in Account. Never request tokens."

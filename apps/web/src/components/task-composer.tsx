@@ -1,3 +1,4 @@
+import { pluginCatalog, pluginIds } from "@af/core/api-contract";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, LoaderIcon } from "lucide-react";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -151,6 +152,14 @@ export function TaskComposer() {
     if (requested) chooseEnvironment(requested);
   }, [location.key, requested]);
 
+  const insertPlugin = useEffectEvent(() => {
+    const id = pluginIds.find((id) => params.get("plugin") === id);
+    if (id && !prompt.trim()) setPrompt("@" + pluginCatalog[id].name + " ");
+  });
+  useLayoutEffect(() => {
+    if (navigation !== NavigationType.Pop || location.key === "default") insertPlugin();
+  }, [location.key, navigation]);
+
   function send() {
     if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
     if (prompt.trim()) create.mutate(prompt.trim());
@@ -188,6 +197,7 @@ export function TaskComposer() {
         value={prompt}
         disabled={create.isPending}
         commands={commands}
+        plugins
         files={
           environmentSupport && !environments.problem && repositories.every((repo) => repo.ref)
             ? { repositories: repositories.map((repo) => repo.ref!) }

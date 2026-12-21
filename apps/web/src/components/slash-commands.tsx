@@ -13,6 +13,10 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { pluginCatalog, pluginIds, type PluginId } from "@af/core/api-contract";
+import { Link } from "react-router";
+import { JiraLogo } from "@/components/jira-logo";
+import { usePlugins } from "@/hooks/use-plugins";
 import { focusAt, promptLimit, type ComposerField } from "@/components/composer-input";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -26,7 +30,21 @@ import {
   type FileSuggestion,
 } from "@/hooks/use-file-suggestions";
 
-type Suggestion = SlashCommand | FileSuggestion;
+interface PluginSuggestion extends FileSuggestion {
+  plugin: PluginId;
+}
+
+const icons = { jira: JiraLogo };
+
+function PluginIcon({ id, className }: { id: PluginId; className: string }) {
+  const Icon = icons[id];
+  return <Icon brand className={className} />;
+}
+
+type Suggestion = SlashCommand | FileSuggestion | PluginSuggestion;
+
+// A file can have the same name as a plugin.
+const optionKey = (item: Suggestion) => ("plugin" in item ? "plugin:" : "") + item.name;
 
 /** Slash commands run from the start of the prompt. Mentions insert at the caret. */
 export function useComposerSuggestions(
@@ -36,6 +54,7 @@ export function useComposerSuggestions(
   value: string,
   onChange: (value: string) => void,
   historyScope: string,
+  plugins: boolean,
 ) {
   const id = useId();
   const history = useComposerHistory(value, historyScope);
@@ -45,9 +64,28 @@ export function useComposerSuggestions(
   const [caret, setCaret] = useState<number | null>(null);
   const restore = useRef<number | null>(null);
   const mention =
-    files && caret !== null && highlight !== null ? mentionAt(value, caret) : undefined;
+    (files || plugins) && caret !== null && highlight !== null
+      ? mentionAt(value, caret)
+      : undefined;
   const fileResults = useFileSuggestions(files, mention?.query);
+  const used = plugins ? pluginIds.filter((id) => pluginCatalog[id].mention.test(value)) : [];
+  const candidates =
+    plugins && mention ? pluginIds.filter((id) => id.startsWith(mention.query.toLowerCase())) : [];
+  const directory = usePlugins(!!(candidates.length || used.length));
+  const statuses = directory.data?.plugins ?? [];
+  const choices: PluginSuggestion[] = statuses
+    .filter((item) => candidates.includes(item.id))
+    .map(({ id, connected, demo }) => {
+      const { name, description } = pluginCatalog[id];
+      return {
+        plugin: id,
+        name,
+        title: demo ? name + " demo" : name,
+        label: connected ? description : "Connect in Settings",
+      };
+    });
   const groups: { label: string; matches: Suggestion[]; status?: string | undefined }[] = [];
+  if (choices.length) groups.push({ label: "Plugins", matches: choices });
   if (fileResults)
     groups.push({
       label: fileResults.repositories ? "Repositories" : "Files",
@@ -61,9 +99,9 @@ export function useComposerSuggestions(
       ? matchSlashCommands(commands, value)
       : [];
   const available = matches.filter((item) => !("disabled" in item && item.disabled));
-  const active = available.find((command) => command.name === highlight) ?? available[0];
+  const active = available.find((command) => optionKey(command) === highlight) ?? available[0];
   const open = suggestions || matches.length > 0;
-  const activeKey = active?.name;
+  const activeKey = active && optionKey(active);
   useLayoutEffect(() => {
     if (restore.current === null) return;
     const position = restore.current;
@@ -88,7 +126,8 @@ export function useComposerSuggestions(
       return;
     }
     if (!mention) return;
-    const path = command.repository ? command.name : JSON.stringify(command.name);
+    const path =
+      command.repository || "plugin" in command ? command.name : JSON.stringify(command.name);
     const after = value.slice(mention.end);
     const space = command.repository || /^\s/.test(after) ? "" : " ";
     const before = value.slice(0, mention.start) + "@" + path + space;
@@ -118,7 +157,7 @@ export function useComposerSuggestions(
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       if (active) {
         const next = available.indexOf(active) + (event.key === "ArrowUp" ? -1 : 1);
-        setHighlight(available.at(next % available.length)!.name);
+        setHighlight(optionKey(available.at(next % available.length)!));
       }
     } else if (event.key === "Escape") {
       setHighlight(null);
@@ -138,7 +177,7 @@ export function useComposerSuggestions(
   function renderOption(command: Suggestion) {
     return (
       <div
-        key={command.name}
+        key={optionKey(command)}
         id={id + matches.indexOf(command)}
         ref={command === active ? selected : undefined}
         role="option"
@@ -150,14 +189,16 @@ export function useComposerSuggestions(
         title={"title" in command ? command.name : undefined}
         className="flex min-h-8 shrink-0 cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-xs font-normal select-none aria-disabled:cursor-default aria-disabled:opacity-60 aria-selected:bg-accent aria-selected:text-accent-foreground"
         onPointerMove={() => {
-          if (!("disabled" in command && command.disabled)) setHighlight(command.name);
+          if (!("disabled" in command && command.disabled)) setHighlight(optionKey(command));
         }}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => run(command)}
       >
         {"title" in command ? (
           <>
-            {command.repository ? (
+            {"plugin" in command ? (
+              <PluginIcon id={command.plugin} className="size-4 shrink-0" />
+            ) : command.repository ? (
               <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
             ) : (
               <FileIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -186,7 +227,7 @@ export function useComposerSuggestions(
     run,
     handleKey,
     inputProps: {
-      "aria-autocomplete": commands || files ? ("list" as const) : undefined,
+      "aria-autocomplete": commands || files || plugins ? ("list" as const) : undefined,
       "aria-controls": open ? id : undefined,
       "aria-activedescendant": active ? id + matches.indexOf(active) : undefined,
       onCaret: trackCaret,
@@ -198,13 +239,29 @@ export function useComposerSuggestions(
         onChange(text);
       },
     },
+    pluginBadge: statuses
+      .filter((item) => used.includes(item.id) && !item.connected)
+      .map(({ id, demo }) => (
+        <Link
+          key={id}
+          to="/settings/plugins"
+          className="flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          title="Open plugin settings"
+        >
+          <PluginIcon id={id} className="size-3.5" />
+          Connect {pluginCatalog[id].name}
+          {demo && " demo"}
+        </Link>
+      )),
     menu: open && (
       <Popover open onOpenChange={() => setHighlight(null)}>
         <PopoverAnchor virtualRef={input} />
         <PopoverContent
           id={id}
           role="listbox"
-          aria-label={suggestions ? "File suggestions" : "Slash commands"}
+          aria-label={
+            choices.length ? "Mentions" : suggestions ? "File suggestions" : "Slash commands"
+          }
           side="top"
           avoidCollisions={false}
           align="start"

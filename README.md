@@ -346,7 +346,7 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-The web app opens on [New chat](docs/workspace-chat.md). Choose or create a [saved environment](docs/saved-environments.md), type your request and press Enter. Shift+Enter adds a line. Drafts are saved in this browser by account and cleared after a successful send.
+The web app opens on [New chat](docs/workspace-chat.md). Connect [Jira](docs/workspace-chat.md#use-jira-in-chat) in Settings → Plugins to search issues with `@Jira` and review changes before sending them. Choose or create a [saved environment](docs/saved-environments.md), type your request and press Enter. Shift+Enter adds a line. Drafts are saved in this browser by account and cleared after a successful send.
 
 Use the sidebar or search to reopen earlier chats and background tasks, answer questions and follow progress. GitLab [Reviews](docs/workspace-api.md#private-gitlab-reviews) are separate. New chat does not start automatic tasks from merge requests.
 

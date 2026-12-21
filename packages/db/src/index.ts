@@ -1,3 +1,4 @@
+export { PgPluginConnections } from "./plugin-connections";
 export { PgJiraDemo } from "./jira";
 export { PgStore, type PgStoreOptions } from "./store";
 export { syncCatalog, type SyncResult } from "./catalog-sync";

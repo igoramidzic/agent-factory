@@ -497,6 +497,12 @@ export const envSchema = z.object({
   /** Apply pending migrations and sync the catalog file when the API starts. */
   AF_AUTO_MIGRATE: flag(true),
   AF_JIRA_DEMO: flag(false),
+  AF_JIRA_PLUGIN_MODE: z.enum(["cloud", "demo"]).default("cloud"),
+  /** Per-user Jira Cloud OAuth, independent of the sample board. */
+  AF_JIRA_CLIENT_ID: z.string().trim().min(1).optional(),
+  AF_JIRA_CLIENT_SECRET: z.string().trim().min(1).optional(),
+  AF_JIRA_REDIRECT_URI: z.string().optional(),
+  AF_JIRA_SITE: z.string().optional(),
   /** Remove sandboxes left behind by crashed workers once they are this old. */
   AF_SANDBOX_ORPHAN_MINUTES: int(120),
 
@@ -518,6 +524,52 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   const profile = envSchema.shape.AF_PROFILE.parse(cleaned["AF_PROFILE"]);
   // The profile fills in only what was not set.
   const env = envSchema.parse({ ...PROFILES[profile], ...cleaned });
+  // Preserve configured OAuth deployments and the standalone board flag. An
+  // explicit mode also sets board visibility unless the operator overrides it.
+  if (cleaned.AF_JIRA_PLUGIN_MODE === undefined) {
+    if (profile === "local" && env.AF_JIRA_DEMO && !env.AF_JIRA_CLIENT_ID)
+      env.AF_JIRA_PLUGIN_MODE = "demo";
+  } else if (cleaned.AF_JIRA_DEMO === undefined) {
+    env.AF_JIRA_DEMO = env.AF_JIRA_PLUGIN_MODE === "demo";
+  }
+  if (env.AF_JIRA_PLUGIN_MODE === "demo" && !env.AF_JIRA_DEMO)
+    throw new Error("AF_JIRA_PLUGIN_MODE=demo requires the board. Remove AF_JIRA_DEMO=false.");
+  if (
+    env.AF_JIRA_CLIENT_ID ||
+    env.AF_JIRA_CLIENT_SECRET ||
+    env.AF_JIRA_REDIRECT_URI ||
+    env.AF_JIRA_SITE
+  ) {
+    if (!env.AF_JIRA_CLIENT_ID || !env.AF_JIRA_CLIENT_SECRET || !env.AF_JIRA_REDIRECT_URI)
+      throw new Error(
+        "Set AF_JIRA_CLIENT_ID, AF_JIRA_CLIENT_SECRET and AF_JIRA_REDIRECT_URI together.",
+      );
+    const callback = URL.parse(env.AF_JIRA_REDIRECT_URI);
+    if (
+      !callback ||
+      (callback.protocol !== "https:" &&
+        !(
+          callback.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(callback.hostname)
+        )) ||
+      callback.username ||
+      callback.password ||
+      !/^\/(?:[A-Za-z0-9._~-]+\/)*v1\/plugins\/jira\/callback$/.test(callback.pathname) ||
+      env.AF_JIRA_REDIRECT_URI !== callback.origin + callback.pathname
+    )
+      throw new Error(
+        "AF_JIRA_REDIRECT_URI must be an HTTPS callback ending in /v1/plugins/jira/callback. HTTP is allowed on loopback.",
+      );
+    if (env.AF_JIRA_SITE) {
+      const site = URL.parse(env.AF_JIRA_SITE);
+      if (
+        site?.protocol !== "https:" ||
+        ![site.origin, site.origin + "/"].includes(env.AF_JIRA_SITE)
+      )
+        throw new Error("AF_JIRA_SITE must be an HTTPS origin.");
+      env.AF_JIRA_SITE = site.origin;
+    }
+  }
   if (env.AF_CODEBASE_ANALYST_URL) {
     const base = env.AF_CODEBASE_ANALYST_URL;
     const url = URL.parse(base);

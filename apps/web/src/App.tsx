@@ -29,6 +29,7 @@ import {
 import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
 import { SignIn } from "@/pages/sign-in";
+import { SettingsPage } from "@/pages/settings";
 import { TaskPage } from "@/pages/task";
 import { TasksPage } from "@/pages/tasks";
 
@@ -206,6 +207,8 @@ function Signed({
               }
             />
             <Route index element={<TasksPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="settings/plugins" element={<SettingsPage />} />
             <Route path="c/:id" element={<TaskPage />} />
             <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/local/:id" element={<SandboxPage />} />

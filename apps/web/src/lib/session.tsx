@@ -12,7 +12,8 @@ import { createContext, useContext } from "react";
  * dev server passes /v1 on). Under a path of that origin when the page's <base> names one, which is how
  * the app is served behind a load balancer that gives it a path prefix.
  */
-export const API_BASE_URL = new URL(document.baseURI).pathname.replace(/\/+$/, "");
+export const API_BASE_URL =
+  typeof document === "undefined" ? "" : new URL(document.baseURI).pathname.replace(/\/+$/, "");
 
 const TOKEN_KEY = "agent-factory.token";
 

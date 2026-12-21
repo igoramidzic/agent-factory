@@ -1,3 +1,5 @@
+import { PluginActions } from "./plugin-actions";
+import { JiraLogo } from "./jira-logo";
 import { PublicationStep } from "./publication-step";
 import { AnswerSources, CitedAnswer } from "./source-preview";
 import {
@@ -237,6 +239,10 @@ function Command({ item }: { item: CommandItem }) {
 }
 function ToolLine({ item, live = false }: { item: ToolItem; live?: boolean }) {
   const result = item.result;
+  if (item.name === "jira_read" || item.name === "jira_propose") {
+    const running = live && !result;
+    return <ActivityLine icon={JiraLogo} label={toolLabel([item], running)} live={running} />;
+  }
   // Analyst requests have no public arguments or output to expand.
   if (item.name === "ask_codebase_analyst") {
     const running = live && !result;
@@ -313,8 +319,11 @@ function ToolRun({
   live: boolean;
   completed?: boolean;
 }) {
-  if (tools.length === 1 && tools[0]?.name === "ask_codebase_analyst")
-    return <ToolLine item={tools[0]} live={live} />;
+  if (
+    tools.length === 1 &&
+    ["ask_codebase_analyst", "jira_read", "jira_propose"].includes(tools[0]!.name)
+  )
+    return <ToolLine item={tools[0]!} live={live} />;
   const running = live ? tools.filter((tool) => !tool.result) : [];
   return (
     <ActivityLine
@@ -583,6 +592,7 @@ function Item({
           ) : (
             item.text && <AgentUpdate text={item.text} submission={item.submission} />
           )}
+          {item.completion?.pluginActions && <PluginActions {...item.completion.pluginActions} />}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
           )}

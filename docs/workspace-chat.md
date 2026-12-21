@@ -14,6 +14,25 @@ For a [saved setup or multiple edit targets](saved-environments.md#work-across-r
 
 **By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
 
+## Use Jira in chat
+
+Open **Account → Settings → Plugins → Jira → Connect**. If the card says **Demo · CODI**, choose **Connect demo**. This uses the shared board at `/jira` without an Atlassian account. Try `@Jira Summarize CODI-101 and add a comment asking for a review.` Confirm the proposed comment and open the issue link to check it. Everyone with access to the board can see the change. The demo supports [common filters](agent-integrations.md#jira-demo) and has no sprints.
+
+For Jira Cloud, review what Boxes can read and change, continue to Atlassian, and authorize the site you use. Check the connected site in Settings. If you see **Setup required**, the API needs [Jira Cloud configuration](agent-integrations.md#jira-cloud-plugin).
+
+Type `@` and select **Jira** or type `@Jira` directly in a new or existing chat. Include it in each request that needs Jira. A repository is optional.
+
+- `@Jira What issues are assigned to me in the current sprint?`
+- `@Jira Summarize WEB-42 and its recent comments. What still needs a decision?`
+- `@Jira Create a bug in WEB for the search filters resetting on refresh.`
+- `@Jira Add a comment to WEB-42 asking for a review, then move it to In Review.`
+
+Jira receives the searches and issue requests. The chat model sees relevant results. Only ask for information you can share with it. You can search by JQL, inspect issues and comments, look up people, projects and issue types, create issues, edit summaries and descriptions, change assignments, comment and use available workflow transitions. Some projects require additional fields that you must complete in Jira.
+
+Review the exact site, issue and proposed values. Choose **Confirm** or **Dismiss** for each change before continuing the chat. Pending changes expire on the next turn. After a successful write, follow the issue link to check the result. If delivery is uncertain, check Jira first to avoid a duplicate. A new mention while a reply is running queues a separate request. Plan turns only read. Side chats, setup, Reviews and publication preparation do not use the plugin.
+
+Choose **Disconnect** in Plugins to forget this account's grant. Existing chat history and changes already sent to Jira stay in place.
+
 ## Ask Codebase Analyst
 
 If your deployment offers [Codebase Analyst](cloud-run.md#codebase-analyst), sign in with GitLab. If your deployment shares the main site’s sign-in, sign in there first and open Boxes. Analyst connects in the background. If the connection expires, reopen Boxes to try again. If automatic sign-in fails or your deployment uses a dedicated sign-in, choose **Account → Connect Codebase Analyst** and sign in with the same verified email. Signing out of Boxes clears the connection for that session.

@@ -332,3 +332,62 @@ describe("Codebase Analyst", () => {
     expect(() => loadEnv({ ...configured, ...override })).toThrow();
   });
 });
+
+describe("Jira Cloud OAuth", () => {
+  const configured = {
+    AF_JIRA_CLIENT_ID: "client",
+    AF_JIRA_CLIENT_SECRET: "test-secret",
+    AF_JIRA_REDIRECT_URI: "https://app.example.test/boxes/v1/plugins/jira/callback",
+  };
+  it.each(["local", "cloud"])(
+    "is independent of the %s demo board and SCM profile",
+    (AF_PROFILE) => {
+      expect(loadEnv({ AF_PROFILE }).AF_JIRA_CLIENT_ID).toBeUndefined();
+      expect(
+        loadEnv({ AF_PROFILE, ...configured, AF_JIRA_SITE: "https://site.example.test/" }),
+      ).toMatchObject({ ...configured, AF_JIRA_SITE: "https://site.example.test" });
+    },
+  );
+  it("selects the local board without credentials and preserves existing OAuth setups", () => {
+    expect(loadEnv({}).AF_JIRA_PLUGIN_MODE).toBe("cloud");
+    expect(loadEnv({ AF_PROFILE: "local" }).AF_JIRA_PLUGIN_MODE).toBe("demo");
+    expect(loadEnv({ AF_PROFILE: "local", ...configured }).AF_JIRA_PLUGIN_MODE).toBe("cloud");
+    expect(loadEnv({ AF_PROFILE: "local", AF_JIRA_DEMO: "false" }).AF_JIRA_PLUGIN_MODE).toBe(
+      "cloud",
+    );
+    expect(loadEnv({ AF_JIRA_DEMO: "true" }).AF_JIRA_PLUGIN_MODE).toBe("cloud");
+  });
+  it("lets one explicit mode select the demo or cloud, including in a shared deployment", () => {
+    expect(loadEnv({ AF_JIRA_PLUGIN_MODE: "demo", ...configured })).toMatchObject({
+      AF_JIRA_PLUGIN_MODE: "demo",
+      AF_JIRA_DEMO: true,
+    });
+    expect(loadEnv({ AF_PROFILE: "local", AF_JIRA_PLUGIN_MODE: "cloud" })).toMatchObject({
+      AF_JIRA_PLUGIN_MODE: "cloud",
+      AF_JIRA_DEMO: false,
+    });
+    expect(() => loadEnv({ AF_JIRA_PLUGIN_MODE: "demo", AF_JIRA_DEMO: "false" })).toThrow(
+      "AF_JIRA_DEMO",
+    );
+    expect(() => loadEnv({ AF_JIRA_PLUGIN_MODE: "other" })).toThrow();
+  });
+  it("allows loopback and rejects partial or unsafe settings", () => {
+    const local = "http://localhost:5173/v1/plugins/jira/callback";
+    expect(loadEnv({ ...configured, AF_JIRA_REDIRECT_URI: local }).AF_JIRA_REDIRECT_URI).toBe(
+      local,
+    );
+    expect(() => loadEnv({ ...configured, AF_JIRA_CLIENT_ID: "" })).toThrow("AF_JIRA_CLIENT_ID");
+    expect(() => loadEnv({ ...configured, AF_JIRA_SITE: "https://bad@site.test" })).toThrow(
+      "AF_JIRA_SITE",
+    );
+    for (const AF_JIRA_REDIRECT_URI of [
+      "http://remote.test/v1/plugins/jira/callback",
+      "https://remote.test/redirect",
+      configured.AF_JIRA_REDIRECT_URI + "?next=evil",
+      "https://user@remote.test/v1/plugins/jira/callback",
+    ])
+      expect(() => loadEnv({ ...configured, AF_JIRA_REDIRECT_URI })).toThrow(
+        "AF_JIRA_REDIRECT_URI",
+      );
+  });
+});

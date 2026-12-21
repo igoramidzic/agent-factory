@@ -17,6 +17,12 @@ Hydrogen, follow this guide from upstream `main` for the complete handoff. First
 4. Keep existing authorized runner capabilities. For process-based workers, keep `AF_CONVERSATION_EXECUTION`, `AF_CONVERSATION_EDITS` and `AF_CONVERSATION_PUBLICATION` false. If a runner is missing isolation, report the gap. See [runner requirements](../runners.md) and [deployment guidance](../cloud-run.md).
 5. Check versioned deployment references for a matching web, API and worker release and a migration step covering all [migrations](../../packages/db/migrations) before startup. Remove downstream calls to `/v1/suggestions` and its subroutes. Retire any separate automatic MR task scheduler. Preserve existing task history, explicit Reviews and CLI/MCP submissions.
 
+## Optional Jira plugin
+
+Include migrations through `0039_plugin_actions` in the deployment plan. Wire [the Terraform switch](../cloud-run.md#jira-plugin-mode) into the API service in the resources repository. Use `jira_plugin_mode = "demo"` only in an isolated test deployment. Connect the shared CODI board under **Settings → Plugins** and verify a confirmed comment on `CODI-101` through its issue link. Direct board commands can queue real tasks.
+
+The default `jira_plugin_mode = "cloud"` disables the demo board. For Jira Cloud, follow [plugin setup](../agent-integrations.md#jira-cloud-plugin) with secret references and register the callback under the existing web base path. Check that ingress forwards the browser callback and the signed-in plugin routes. Without credentials, verify that **Settings → Plugins** shows setup is required.
+
 ## Configure and verify Codebase Analyst
 
 Preserve personal GitLab sign-in and the existing Boxes base path (`/boxes`). Confirm the migration step includes `0037_analyst_sessions` in every deployment, including where Analyst is disabled. For each approved environment, inspect the effective company configuration and set these values on the Boxes API.

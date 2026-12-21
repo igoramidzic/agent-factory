@@ -1,6 +1,7 @@
 import type { CatalogResponse, TaskDto } from "@af/core/api-contract";
 import {
   ArchiveIcon,
+  ArrowLeftIcon,
   CloudIcon,
   ArrowDownUpIcon,
   ChevronDownIcon,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useMatch, useNavigate, useSearchParams } from "react-router";
+import { Link, NavLink, useMatch, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
@@ -46,6 +47,7 @@ import { readSeenResults } from "@/lib/seen-results";
 import { environmentChoices } from "@/lib/environments";
 import { errorMessage } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { SETTINGS_SECTIONS } from "@/lib/settings";
 import { isActive } from "@/lib/task-list";
 import { applyTaskChange } from "@/lib/task-updates";
 import {
@@ -157,14 +159,11 @@ function ChatRow({
   state,
   open,
   onArchive,
-  inEnvironment = false,
 }: {
   task: TaskDto;
   state: ChatState;
   open: boolean;
   onArchive?: (() => void) | undefined;
-  /** Lined up under its environment's name. */
-  inEnvironment?: boolean;
 }) {
   const loud = state === "needs-you" || state === "new-result" || state === "new-failure";
   const [hovered, setHovered] = useState(false);
@@ -181,7 +180,6 @@ function ChatRow({
         className={cn(
           ITEM,
           "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
-          inEnvironment && "pl-7.5",
           loud ? "font-medium text-foreground" : "text-foreground/80",
         )}
       >
@@ -327,14 +325,13 @@ function EnvironmentFolder({
               state={states.get(task.id) ?? "done"}
               open={task.id === openId}
               onArchive={archiveFor(task, onArchive)}
-              inEnvironment
             />
           ))}
           {listed.length < group.tasks.length && (
             <li>
               <button
                 type="button"
-                className={cn(ITEM, "pl-7.5 text-[0.75rem] text-muted-foreground")}
+                className={cn(ITEM, "text-[0.75rem] text-muted-foreground")}
                 onClick={() => setAll(true)}
               >
                 Show {group.tasks.length - listed.length} more
@@ -619,10 +616,33 @@ function useWhere() {
   };
 }
 
+/** In place of the chats while settings are open: the way back, and each settings page. */
+function SettingsList() {
+  return (
+    <div className="grid shrink-0 gap-2 px-2 pb-2">
+      <Link to="/" className={cn(ITEM, "text-muted-foreground hover:text-foreground")}>
+        <ArrowLeftIcon aria-hidden="true" className="size-4 shrink-0" />
+        Back to chats
+      </Link>
+      <nav aria-labelledby="sidebar-settings" className="grid">
+        <h2 id="sidebar-settings" className={cn("flex h-8 items-center px-2", HEADING)}>
+          Settings
+        </h2>
+        {SETTINGS_SECTIONS.map(({ to, label, icon: Icon }) => (
+          <NavLink key={to} to={to} end className={cn(ITEM, CURRENT)}>
+            <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            {label}
+          </NavLink>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
 /**
  * The way around the app, down its left edge: a new chat, search, chats grouped by
- * environment and their account. Below the width where it fits beside a chat it is a drawer
- * that `open` slides over the page.
+ * environment and their account. On the settings pages it lists those pages instead. Below
+ * the width where it fits beside a chat it is a drawer that `open` slides over the page.
  */
 export function Sidebar({
   open,
@@ -651,6 +671,7 @@ export function Sidebar({
   hasUnread: boolean;
 }) {
   const where = useWhere();
+  const settings = !!useMatch("/settings/*");
   const selected = useComposerEnvironmentId();
   const environmentId = where.home ? selected : undefined;
   const catalog = useWorkspaceCatalog(true);
@@ -704,42 +725,58 @@ export function Sidebar({
             <XIcon />
           </Button>
         </div>
-        <div className="grid shrink-0 gap-2 px-2 pb-2">
-          <div className="flex min-w-0 items-center gap-1">{search}</div>
-          <nav aria-label="Main" className="grid">
-            <Link
-              to="/"
-              aria-label={homeLabel}
-              aria-current={where.home && !environmentId ? "page" : undefined}
-              className={cn(ITEM, CURRENT)}
-            >
-              <SquarePenIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">New chat</span>
-              {hasUnread && <span aria-hidden="true" className="size-2 rounded-full bg-positive" />}
-            </Link>
-            {where.reviewsAvailable && (
-              <Link
-                to="/reviews"
-                aria-current={where.reviews ? "page" : undefined}
-                className={cn(ITEM, CURRENT)}
-              >
-                <GitPullRequestIcon className="size-4 text-muted-foreground" />
-                Reviews
-              </Link>
-            )}
-          </nav>
-        </div>
-        <ChatList
-          environmentId={environmentId}
-          catalog={
-            catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace
-              ? catalog.data
-              : undefined
-          }
-          folded={folded}
-          sort={sort}
-          onPrefs={onPrefs}
-        />
+        {settings ? (
+          <>
+            <SettingsList />
+            {/* Kept mounted for its shortcut, ⌘K, though its button is not shown here. */}
+            <div hidden>{search}</div>
+            <div className="flex-1" />
+          </>
+        ) : (
+          <>
+            <div className="grid shrink-0 gap-2 px-2 pb-2">
+              <div className="flex min-w-0 items-center gap-1">{search}</div>
+              <nav aria-label="Main" className="grid">
+                <Link
+                  to="/"
+                  aria-label={homeLabel}
+                  aria-current={where.home && !environmentId ? "page" : undefined}
+                  className={cn(ITEM, CURRENT)}
+                >
+                  <SquarePenIcon
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  />
+                  <span className="min-w-0 flex-1 truncate">New chat</span>
+                  {hasUnread && (
+                    <span aria-hidden="true" className="size-2 rounded-full bg-positive" />
+                  )}
+                </Link>
+                {where.reviewsAvailable && (
+                  <Link
+                    to="/reviews"
+                    aria-current={where.reviews ? "page" : undefined}
+                    className={cn(ITEM, CURRENT)}
+                  >
+                    <GitPullRequestIcon className="size-4 text-muted-foreground" />
+                    Reviews
+                  </Link>
+                )}
+              </nav>
+            </div>
+            <ChatList
+              environmentId={environmentId}
+              catalog={
+                catalog.data?.workspaceEnvironments && catalog.data.chatWorkspace
+                  ? catalog.data
+                  : undefined
+              }
+              folded={folded}
+              sort={sort}
+              onPrefs={onPrefs}
+            />
+          </>
+        )}
         <div className="shrink-0 border-t p-2">{account}</div>
       </div>
     </div>

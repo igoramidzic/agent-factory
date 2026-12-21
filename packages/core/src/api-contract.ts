@@ -4,6 +4,8 @@
  */
 
 import { z } from "zod";
+import { jiraWriteSchema, jiraIssueKey } from "./jira-plugin";
+export type { JiraWrite } from "./jira-plugin";
 import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./chat";
 export * from "./chat";
 import {
@@ -16,6 +18,66 @@ import {
 } from "./domain";
 
 export const API_PREFIX = "/v1";
+
+export const pluginIds = ["jira"] as const;
+const pluginId = z.enum(pluginIds);
+export type PluginId = z.infer<typeof pluginId>;
+const pluginStatusSchema = z.object({
+  id: pluginId,
+  configured: z.boolean(),
+  connected: z.boolean(),
+  demo: z.literal(true).optional(),
+  site: z.url({ protocol: /^https$/ }).optional(),
+});
+export type PluginStatus = z.infer<typeof pluginStatusSchema>;
+export const pluginsResponseSchema = z.object({ plugins: z.array(pluginStatusSchema) });
+export type PluginsResponse = z.infer<typeof pluginsResponseSchema>;
+export const connectPluginResponseSchema = z.union([
+  z.object({ url: z.url({ protocol: /^https$/, hostname: /^auth\.atlassian\.com$/ }) }),
+  z.object({ demo: z.literal(true) }),
+]);
+export type ConnectPluginResponse = z.infer<typeof connectPluginResponseSchema>;
+
+export const pluginActionSchema = z.object({
+  id: z.uuid(),
+  plugin: z.literal("jira"),
+  site: z.union([z.literal("demo"), z.url({ protocol: /^https$/ })]),
+  write: jiraWriteSchema,
+  status: z.enum([
+    "pending",
+    "dismissed",
+    "sending",
+    "completed",
+    "rejected",
+    "uncertain",
+    "expired",
+  ]),
+  result: z
+    .object({
+      key: jiraIssueKey,
+      url: z.union([z.url({ protocol: /^https$/ }), z.string().regex(/^\/jira\?issue=[1-9]\d*$/)]),
+    })
+    .nullable(),
+});
+export type PluginAction = z.infer<typeof pluginActionSchema>;
+export const pluginDecisionSchema = z.strictObject({
+  id: z.uuid(),
+  decision: z.enum(["confirm", "dismiss"]),
+});
+export type PluginDecision = z.infer<typeof pluginDecisionSchema>;
+
+/** Only stand-alone mentions activate a plugin. File paths and email addresses remain text. */
+export const pluginCatalog = {
+  jira: {
+    name: "Jira",
+    description: "Search and update issues",
+    mention: /(?:^|[\s(])@jira(?=$|\s|[),!?:;]|\.(?=$|\s))/i,
+  },
+} satisfies Record<PluginId, { name: string; description: string; mention: RegExp }>;
+
+export function mentionsJira(text: string) {
+  return pluginCatalog.jira.mention.test(text);
+}
 
 /** A project on the configured instance. Never accept an arbitrary clone URL or a numeric ID. */
 export const gitlabProjectPathSchema = z
@@ -316,6 +378,8 @@ export const fileCitationSchema = z
 export type FileCitation = z.infer<typeof fileCitationSchema>;
 const repositoryTool = z.enum([
   "ask_codebase_analyst",
+  "jira_read",
+  "jira_propose",
   "search_repositories",
   "propose_repository",
   "resolve_revision",
@@ -750,6 +814,7 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
       timing: conversationTiming.optional(),
       implementationPlan: implementationPlanSchema.optional(),
       publicationOffer: publicationOfferSchema.optional(),
+      pluginActionIds: z.array(z.uuid()).optional(),
     }),
   }),
 ]);
@@ -1552,6 +1617,11 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  */
 export const ROUTES = {
   jira: "/jira",
+  plugins: "/plugins",
+  plugin: (id: PluginId) => `/plugins/${encodeURIComponent(id)}`,
+  connectPlugin: (id: PluginId) => `/plugins/${encodeURIComponent(id)}/connect`,
+  pluginCallback: (id: PluginId) => `/plugins/${encodeURIComponent(id)}/callback`,
+  pluginActions: (id: string) => `/tasks/${encodeURIComponent(id)}/plugin-actions`,
   me: "/me",
   analyst: "/me/codebase-analyst",
   mcp: "/mcp",

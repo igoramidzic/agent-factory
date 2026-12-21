@@ -85,6 +85,11 @@ describe("worker configuration", () => {
     expect(() => createSandboxProvider(env, {})).toThrow(/AF_RUNNER_TOKEN/);
   });
 
+  it("keeps Jira credentials out of task commands", () => {
+    const env = loadEnv({ AF_SANDBOX_ENV: "AF_JIRA_CLIENT_SECRET=test-only" });
+    expect(() => createSandboxProvider(env, {})).toThrow(/AF_JIRA_CLIENT_SECRET/);
+  });
+
   it("honors local verification and model overrides", () => {
     const env = loadEnv({
       AF_PROFILE: "local",

@@ -115,6 +115,8 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0035_side_chat_titles",
       "0036_public_dependencies",
       "0037_analyst_sessions",
+      "0038_plugin_connections",
+      "0039_plugin_actions",
     ]);
   });
 
@@ -729,6 +731,8 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0035_side_chat_titles",
         "0036_public_dependencies",
         "0037_analyst_sessions",
+        "0038_plugin_connections",
+        "0039_plugin_actions",
       ]);
     } finally {
       await fresh.cleanup();

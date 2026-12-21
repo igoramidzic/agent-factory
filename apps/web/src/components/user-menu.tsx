@@ -5,9 +5,11 @@ import {
   PackageOpenIcon,
   PaletteIcon,
   PlugIcon,
+  SettingsIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { NotificationsMenu } from "@/components/notifications-menu";
 import { ThemeSwatch } from "@/components/themes";
 import {
@@ -128,6 +130,11 @@ export function UserMenu({
         <DropdownMenuSeparator />
         <NotificationsMenu />
         <ThemeMenu />
+        <DropdownMenuItem asChild>
+          <Link to="/settings">
+            <SettingsIcon /> Settings
+          </Link>
+        </DropdownMenuItem>
         {analyst && (
           <DropdownMenuItem disabled={connecting} onSelect={() => void connectAnalyst()}>
             <NetworkIcon />

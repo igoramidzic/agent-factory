@@ -37,6 +37,16 @@ await client.sendMessage(chat.id, {
 
 Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messages`. Both return `TaskDetailDto`. Wait for the first answer before sending a separate follow-up. Concurrent unread messages can be grouped. The opening prompt lives on the task. Later prompts appear in `user.message` events.
 
+### Plugins
+
+Use the signed-in browser client. `client.plugins()` lists connection status from `GET /v1/plugins`, including the selected site when connected. `client.connectPlugin("jira")` starts consent with `POST /v1/plugins/jira/connect`. In demo mode the Jira status includes `demo: true`. Connect returns `{ "demo": true }` immediately. Refresh status and stay in Settings. Demo proposals identify the site as `demo` and link to `/jira?issue=<id>` under the web app’s base path. The deployment controls the provider. A connected account and pending approvals apply only to their original provider.
+
+In Cloud mode, navigate to the returned Atlassian URL in the same browser. The API binds a short-lived, single-use state to the initiating account and an HTTP-only cookie. The provider returns to `GET /v1/plugins/jira/callback`, which redirects to plugin settings. Refresh status from the API. `client.disconnectPlugin("jira")` removes the personal grant with `DELETE /v1/plugins/jira`. See [configuration](agent-integrations.md#jira-cloud-plugin).
+
+Include `@Jira` in the chat prompt or follow-up text to request access for that turn. The agent can read and propose changes. A successful `task.completed` event can include `pluginActionIds`. Use `client.pluginActions(taskId)` to read the proposals and their current status from `GET /v1/tasks/:id/plugin-actions`. Display the original site, target and all fields before offering a choice.
+
+Only after the requester chooses, call `client.decidePluginAction(taskId, { id, decision })` with `confirm` or `dismiss`. This posts to the same path. The API accepts only a pending ID from the current completed turn and checks the original grant before writing. Each ID is consumed once. On a conflict or a lost response, reload the proposals. A completed change has an issue key and URL. Check Jira directly for an uncertain outcome, including an interrupted send. Never automatically resubmit a write.
+
 ### Side chats
 
 Apply migrations through [0031](../packages/db/migrations/0031_side_chat_models.sql) before upgrading the API. The requester's task detail advertises `sideChatAvailable` for conversations and background tasks outside Reviews. Only the requester can read the main chat and its side chats. Deleting the task deletes its side chats.

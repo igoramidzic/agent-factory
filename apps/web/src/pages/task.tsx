@@ -1,5 +1,6 @@
 import {
   implementationPlanSchema,
+  mentionsJira,
   promptSuggestionSchema,
   publicationOfferSchema,
   type MessageTurn,
@@ -362,7 +363,7 @@ function TaskDetail({ id }: { id: string }) {
     showSetup(true);
   };
   const beside = shown !== "closed";
-  const { history, showLatest, jumpToLatest } = useFollowLatest(
+  const { history, showLatest, jumpToLatest, followIfPinned } = useFollowLatest(
     feed.loading ? 0 : feed.events.length + 1,
     // The receipt and check results may arrive after the last streamed event.
     live || publishingNow || (transition?.type === "publication" && !publication),
@@ -586,7 +587,8 @@ function TaskDetail({ id }: { id: string }) {
           if (canSend && text) send.mutate({ text, queue: true });
         }
       : undefined;
-  const queueNext = queue && !!selection?.changes;
+  const queueNext =
+    queue && (!!selection?.changes || (conversation && !isSetup && mentionsJira(text)));
   const proposal =
     chat && data.status === "completed" && mine
       ? implementationPlanSchema.safeParse(
@@ -765,6 +767,7 @@ function TaskDetail({ id }: { id: string }) {
         onCancel={send.isPending ? undefined : () => cancel.mutate()}
         onLatest={showLatest ? jumpToLatest : undefined}
         history={history}
+        onPreviewReady={followIfPinned}
         panel={{
           open: beside,
           onToggle: () => {
@@ -1075,6 +1078,7 @@ function TaskDetail({ id }: { id: string }) {
                 value={message}
                 onChange={setMessage}
                 commands={commands}
+                plugins={conversation && !isSetup}
                 files={files}
                 setup={
                   feed.activity.queuedMessages.length > 0 && (

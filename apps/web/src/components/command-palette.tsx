@@ -11,6 +11,7 @@ import {
   LogOutIcon,
   PaletteIcon,
   PlugIcon,
+  PuzzleIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
@@ -118,6 +119,12 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
       run: () => go("/containers"),
     },
     ...(jiraDemo ? [{ label: "Go to Jira", icon: Columns3Icon, run: () => go("/jira") }] : []),
+    {
+      label: "Manage plugins",
+      keywords: ["settings", "jira", "apps", "integrations"],
+      icon: PuzzleIcon,
+      run: () => go("/settings/plugins"),
+    },
     {
       label: "Change theme",
       icon: PaletteIcon,

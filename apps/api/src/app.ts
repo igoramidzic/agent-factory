@@ -98,6 +98,10 @@ import {
   type LanguageModel,
   type MeResponse,
   type Principal,
+  pluginCatalog,
+  pluginIds,
+  type PluginId,
+  type PluginsResponse,
   type MachineUsage,
   type RunnerDetailResponse,
   type RunnerDto,
@@ -138,12 +142,18 @@ import { EventHub } from "./events";
 import { registerRunnerApi, type RunnerApiOptions } from "./runner-api";
 import type { createGitHubConnect } from "./github";
 import { registerJiraDemo } from "./jira";
+import type { JiraPlugin } from "./plugins";
+import { registerPluginActions } from "./plugin-actions";
 import type { WebApp } from "./web";
 
 export interface AppOptions {
   jiraDemo?: JiraDemoStore;
+  plugins?: { jira: JiraPlugin | undefined };
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
-  store: TaskStore & DirectoryStore & RunnerRegistry & Pick<PgStore, "workingDraft">;
+  store: TaskStore &
+    DirectoryStore &
+    RunnerRegistry &
+    Pick<PgStore, "workingDraft" | "pluginActions">;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
   executionEnabled?: boolean;
@@ -377,6 +387,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     // Behind the platform's proxy, so `request.ip` is the caller and not the proxy.
     trustProxy: true,
   });
+  function configuredPlugin(id: PluginId) {
+    const plugin = options.plugins?.[id];
+    if (!plugin)
+      throw new HttpError(503, "plugin_disabled", pluginCatalog[id].name + " is not configured.");
+    return plugin;
+  }
   const loginStarts = new RateLimiter(20, 10 * 60_000);
 
   const openStreams = new Set<() => void>();
@@ -1024,6 +1040,44 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
             }),
         });
       });
+
+      registerPluginActions(api, ownTask, store, options.plugins?.jira);
+      api.get(ROUTES.plugins, async (request, reply): Promise<PluginsResponse> => {
+        reply.header("cache-control", "private, no-store");
+        const user = principalOf(request).userId;
+        const plugins = await Promise.all(
+          pluginIds.map(
+            async (id) =>
+              (await options.plugins?.[id]?.status(user)) ?? {
+                id,
+                configured: false,
+                connected: false,
+              },
+          ),
+        );
+        return { plugins };
+      });
+      for (const id of pluginIds) {
+        api.post(ROUTES.connectPlugin(id), async (request, reply) => {
+          const plugin = configuredPlugin(id);
+          const user = principalOf(request).userId;
+          if (!loginStarts.take(user))
+            throw new HttpError(
+              429,
+              "rate_limited",
+              "Too many connection attempts. Try again later.",
+            );
+          const result = await plugin.connect(user);
+          reply.header("cache-control", "private, no-store");
+          if ("demo" in result) return result;
+          reply.header("set-cookie", result.cookie);
+          return { url: result.url };
+        });
+        api.delete(ROUTES.plugin(id), async (request) => {
+          await configuredPlugin(id).disconnect(principalOf(request).userId);
+          return { ok: true };
+        });
+      }
 
       if (demo && deliver) {
         api.get(ROUTES.jira, async (request, reply) => {
@@ -2001,9 +2055,27 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     { prefix: API_PREFIX },
   );
 
-  // Signing in: the only routes that take no token, because they hand one out.
+  // Browser callbacks and sign-in cannot carry an API bearer token.
   await app.register(
     async (open) => {
+      // Suppress routine request logging so the OAuth code stays out of logs.
+      for (const id of pluginIds)
+        open.get(
+          ROUTES.pluginCallback(id),
+          { logLevel: "warn", exposeHeadRoute: false },
+          async (request, reply) => {
+            const plugin = configuredPlugin(id);
+            if (!("callback" in plugin))
+              throw new HttpError(404, "not_found", "OAuth is disabled.");
+            const { url, cookie } = await plugin.callback(request.query, request.headers.cookie);
+            return reply
+              .header("cache-control", "no-store")
+              .header("referrer-policy", "no-referrer")
+              .header("set-cookie", cookie)
+              .redirect(url);
+          },
+        );
+
       open.post("/auth/gitlab", async (request): Promise<GitLabLoginResponse> => {
         if (!options.gitlabSignIn) throw signinDisabled();
         if (!loginStarts.take(request.ip)) {

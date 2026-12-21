@@ -499,6 +499,7 @@ export type TimelineItem =
               at: string;
               totalMs?: number | undefined;
               citations: FileCitation[];
+              pluginActions?: { taskId: string; ids: string[] };
             };
             submitted?: boolean;
             submission?: string;
@@ -943,6 +944,9 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             id: answer.id,
             totalMs: payload?.timing?.totalMs,
             citations: payload?.citations ?? [],
+            ...(payload?.pluginActionIds?.length && {
+              pluginActions: { taskId: event.taskId, ids: payload.pluginActionIds },
+            }),
           };
           answer = undefined;
           break;
@@ -1223,6 +1227,14 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
 
 function actionLabel(kind: string, first: ToolItem, count: number, active: boolean): string {
   switch (kind) {
+    case "jira_read":
+      return active ? "Reading Jira" : first.result?.failed ? "Couldn’t read Jira" : "Read Jira";
+    case "jira_propose":
+      return active
+        ? "Drafting a Jira change"
+        : first.result?.failed
+          ? "Couldn’t draft a Jira change"
+          : "Drafted a Jira change";
     case "ask_codebase_analyst":
       if (active) return "Asking Codebase Analyst";
       return count === 1 && first.result?.failed

@@ -1,13 +1,23 @@
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import { Link } from "react-router";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
 /** Sized for the activity: small text, tight spacing, code in the mono face. */
 const components: Components = {
   p: ({ node: _node, ...props }) => <p className="whitespace-pre-wrap" {...props} />,
-  a: ({ node: _node, ...props }) => (
-    <a {...props} target="_blank" rel="noreferrer" className="underline underline-offset-4" />
-  ),
+  a: ({ node: _node, href, ...props }) =>
+    href && /^\/jira\?issue=[1-9]\d*$/.test(href) ? (
+      <Link {...props} to={href} className="underline underline-offset-4" />
+    ) : (
+      <a
+        {...props}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="underline underline-offset-4"
+      />
+    ),
   h1: ({ node: _node, ...props }) => <h3 className="font-semibold" {...props} />,
   h2: ({ node: _node, ...props }) => <h3 className="font-semibold" {...props} />,
   h3: ({ node: _node, ...props }) => <h3 className="font-semibold" {...props} />,

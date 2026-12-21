@@ -16,6 +16,33 @@ Before any private publication pilot, follow the [runner rollout](runners.md#pub
 
 Private drafts require a separate isolated worker with a trusted offline Node 24 image. Upgrade all readers with the flags off. A compatible runner and service both advertise support in the [runner protocol](runners.md#reconstructing-private-drafts). Check response limits for two complete deltas plus operation metadata. Keep GitLab authorization scoped to the requester. Never enable a GitHub CLI connector here. Drain in-flight operations before disabling capable workers. Retain the schema and draft-aware service readers for existing chats.
 
+## Jira plugin mode
+
+The [Terraform module](../deploy/terraform/jira-plugin/main.tf) maps one variable to the API environment. The resources repository owns the service. Copy the module directory into that configuration, declare the input at the root and merge its output into the existing API environment map. For example, with the module under `modules/jira-plugin` and existing environment values in `local.api_environment`, use `local.api_environment_with_jira` for the service.
+
+```hcl
+variable "jira_plugin_mode" {
+  type    = string
+  default = "cloud"
+}
+
+module "jira_plugin" {
+  source           = "./modules/jira-plugin"
+  jira_plugin_mode = var.jira_plugin_mode
+}
+
+locals {
+  api_environment_with_jira = merge(local.api_environment, module.jira_plugin.api_environment)
+}
+```
+
+| Terraform input                 | API environment                                   | Result                                                                                                      |
+| ------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `TF_VAR_jira_plugin_mode=demo`  | `AF_JIRA_PLUGIN_MODE=demo`, `AF_JIRA_DEMO=true`   | [Shared CODI board](agent-integrations.md#jira-demo) with local consent. No Atlassian credentials required. |
+| `TF_VAR_jira_plugin_mode=cloud` | `AF_JIRA_PLUGIN_MODE=cloud`, `AF_JIRA_DEMO=false` | [Jira Cloud](agent-integrations.md#jira-cloud-plugin) with per-user OAuth. Requires API secret references.  |
+
+Set the value in the deployment’s Terraform inputs and review the plan. Keep credentials outside this module. Apply migrations through `0039_plugin_actions` and keep all API replicas on the same mode. Avoid splitting traffic across modes. Each provider has separate connections. Switching back restores the previous provider’s saved connections. Disconnect in the active mode to clear a connection. Demo data is shared with all signed-in users, so use an isolated test deployment. Direct board commands can queue real tasks.
+
 ## Codebase Analyst
 
 This optional chat tool uses a conversational HTTP endpoint. Apply [migration 0037](../packages/db/migrations/0037_analyst_sessions.sql) before starting this version, including when the tool is off. Deploy matching web and API versions. Keep personal GitLab sign-in and its existing restrictions. Existing sessions need a fresh GitLab sign-in to become eligible. The [connection](workspace-chat.md#ask-codebase-analyst) is separate from the primary login.

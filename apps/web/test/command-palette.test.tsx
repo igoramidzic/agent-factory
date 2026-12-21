@@ -153,6 +153,7 @@ it.each([
   ["home", "New chat", "/"],
   ["containers", "Go to boxes", "/containers"],
   ["jira", "Go to Jira", "/jira"],
+  ["settings", "Manage plugins", "/settings/plugins"],
 ])("finds %s from the palette", async (term, label, path) => {
   const { user } = setup("/c/123", null, true);
   await user.click(screen.getByRole("button", { name: "Search tasks and commands" }));
