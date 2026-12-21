@@ -1,4 +1,9 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { useContext, useMemo } from "react";
 import { TasksReady } from "@/hooks/use-task-updates";
 import { useSession } from "@/lib/session";
@@ -37,6 +42,15 @@ export function useAllTasks() {
 export function useRecentTasks() {
   const first = useAllTasks().data?.pages[0];
   return useMemo(() => first && [...first.tasks, ...(first.olderActive ?? [])], [first]);
+}
+
+/** A chat's row in the list as already loaded, for what to expect before the chat itself arrives. */
+export function useListedTask(id: string) {
+  const cache = useQueryClient();
+  return cache
+    .getQueryData<InfiniteData<TaskPage>>(["tasks", "all", "mine"])
+    ?.pages.flatMap((page) => [...page.tasks, ...(page.olderActive ?? [])])
+    .find((task) => task.id === id);
 }
 
 export function useTask(id: string) {

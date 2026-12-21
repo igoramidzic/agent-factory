@@ -68,7 +68,7 @@ import { ThreadSwitcher } from "@/components/environment-targets";
 import { useSideBySide } from "@/hooks/use-changes";
 import { SLIDE_MS, TaskSplit } from "@/components/task-split";
 import { copyChatLink } from "@/components/task-summary";
-import { TaskView, useFollowLatest } from "@/components/task-view";
+import { TaskLoading, TaskView, useFollowLatest } from "@/components/task-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -542,41 +542,26 @@ function TaskDetail({ id }: { id: string }) {
   if (!task.data)
     return (
       <TaskSplit state={panel} panel={sidePanel(null)}>
-        <div className="flex h-full min-h-0 flex-col">
-          <Page className="max-w-3xl content-start">
-            <p role="status" className="text-xs text-muted-foreground">
-              Loading task…
-            </p>
-          </Page>
+        <TaskLoading id={id} panelOpen={panel !== "closed"}>
           {/* The shared box stays on screen while the chat arrives. */}
           {docked && (
-            <div className="mt-auto shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
-              <div className="mx-auto w-full max-w-3xl">
-                <Composer
-                  name="Send a message"
-                  label="Message the agents"
-                  placeholder="Send a message…"
-                  value={message}
-                  onChange={setMessage}
-                  // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
-                  readOnly
-                  onSend={() => undefined}
-                  footer={
-                    <div className="ml-auto flex">
-                      <ComposerAction
-                        text=""
-                        busy={false}
-                        disabled
-                        resume={false}
-                        canSend={false}
-                      />
-                    </div>
-                  }
-                />
-              </div>
-            </div>
+            <Composer
+              name="Send a message"
+              label="Message the agents"
+              placeholder="Send a message…"
+              value={message}
+              onChange={setMessage}
+              // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
+              readOnly
+              onSend={() => undefined}
+              footer={
+                <div className="ml-auto flex">
+                  <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
+                </div>
+              }
+            />
           )}
-        </div>
+        </TaskLoading>
       </TaskSplit>
     );
 

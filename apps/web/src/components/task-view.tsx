@@ -1,4 +1,5 @@
 import { BrandMark } from "@/components/layout/brand-mark";
+import { Page } from "@/components/layout/page";
 import { PluginPreviewReady } from "./plugin-actions";
 import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
@@ -16,6 +17,7 @@ import { RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-changes";
+import { useListedTask } from "@/hooks/use-tasks";
 import type { StageTiming, TimelineItem } from "@/lib/activity";
 import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
@@ -161,6 +163,61 @@ function useDetailsShown() {
 }
 
 /**
+ * The conversation ends where the details begin (w-80, 20rem), so its scroll bar stays
+ * beside them instead of under them. Its centred column (max-w-3xl, 48rem) moves back
+ * right by as much of that as the room allows, staying centred in the whole width until
+ * it would run into the details, and then just clear of them.
+ */
+const chatRoom = (railOpen: boolean) =>
+  cn(
+    "@container flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
+    railOpen && "pr-80 [--rail-shift:clamp(0px,calc(100cqw-48rem),20rem)]",
+  );
+const RAIL_SHIFT =
+  "pl-(--rail-shift) transition-[padding] duration-300 ease-panel motion-reduce:transition-none";
+
+/**
+ * A chat on its way, holding the shared chat box where the loaded chat will put it. Its row in
+ * the list says whether it has details. Without one, it is taken to, as nearly all do.
+ */
+export function TaskLoading({
+  id,
+  panelOpen,
+  children,
+}: {
+  id: string;
+  panelOpen: boolean;
+  /** The chat box, where it is shared between pages. */
+  children?: ReactNode;
+}) {
+  const task = useListedTask(id);
+  const wide = useSideBySide();
+  const [detailsShown] = useDetailsShown();
+  // Only a conversation can have nothing to list: other tasks always list their containers.
+  const detailed = task?.workflow !== "conversation" || hasTaskDetails(task);
+  return (
+    <div className="flex h-full min-h-0">
+      <div className={chatRoom(wide && !panelOpen && detailsShown && detailed)}>
+        <div className={RAIL_SHIFT}>
+          <Page className="max-w-3xl content-start">
+            <p role="status" className="text-xs text-muted-foreground">
+              Loading task…
+            </p>
+          </Page>
+        </div>
+        {children && (
+          <div className="mt-auto shrink-0 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:px-6">
+            <div className={RAIL_SHIFT}>
+              <div className="mx-auto w-full max-w-3xl">{children}</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * A chat, from what is known about its task: what it is and how far along, the conversation,
  * which scrolls by itself, and the composer under it. Its details are listed to the right
  * while there is room and no panel has taken it.
@@ -260,22 +317,13 @@ export function TaskView({
       </TaskSummary>
 
       <div className="flex min-h-0 flex-1">
-        {/* The conversation ends where the details begin (w-80, 20rem), so its scroll bar stays
-            beside them instead of under them. Its centred column (max-w-3xl, 48rem) moves back
-            right by as much of that as the room allows, staying centred in the whole width until
-            it would run into the details, and then just clear of them. */}
-        <div
-          className={cn(
-            "@container flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
-            railOpen && "pr-80 [--rail-shift:clamp(0px,calc(100cqw-48rem),20rem)]",
-          )}
-        >
+        <div className={chatRoom(railOpen)}>
           <div
             ref={history}
             data-slot="task-history"
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-(--thread-bg) [scrollbar-gutter:stable_both-edges] [&_:is(button,a,textarea)]:scroll-mt-8 [&_:is(button,a,textarea)]:scroll-mb-8"
           >
-            <div className="pl-(--rail-shift) transition-[padding] duration-300 ease-panel motion-reduce:transition-none">
+            <div className={RAIL_SHIFT}>
               <div
                 data-slot="task-thread"
                 className="mx-auto grid w-full max-w-3xl grid-cols-1 content-start gap-3 px-4 pt-4 pb-8 md:px-6"
@@ -367,7 +415,7 @@ export function TaskView({
                 <ArrowDownIcon />
               </Button>
             )}
-            <div className="pl-(--rail-shift) transition-[padding] duration-300 ease-panel motion-reduce:transition-none">
+            <div className={RAIL_SHIFT}>
               <div className="mx-auto w-full max-w-3xl">{children}</div>
             </div>
           </div>
