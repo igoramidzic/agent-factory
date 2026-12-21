@@ -761,11 +761,12 @@ export class PgStore
   }
 
   async finishOpeningTitle(taskId: string, provisional: string, title: string): Promise<void> {
-    // A runner may already be saving checkpoints. Only touch the display name.
+    // A short chat can finish before its title arrives. Only touch the display name.
     await this.pool.query(
       `UPDATE tasks SET title = $3, updated_at = now()
-       WHERE id = $1 AND title = $2 AND status IN ('queued', 'running')
-         AND NOT cancel_requested AND state->>'turn' = '1'`,
+       WHERE id = $1 AND title = $2 AND state->>'turn' = '1'
+         AND NOT cancel_requested AND archived_at IS NULL
+         AND (status IN ('queued', 'running') OR (${SERVICE} AND status = 'completed'))`,
       [taskId, provisional, title],
     );
   }

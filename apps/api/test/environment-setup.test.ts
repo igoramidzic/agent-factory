@@ -172,8 +172,12 @@ it.skipIf(!hasTestDatabase)(
       AF_GITLAB_ENABLED: "false",
     });
     const repositories = conversationRepositories(store, env);
+    const titleModel = vi.fn(async () => {
+      throw new Error("Unexpected title request");
+    });
     const app = await buildApp({
       store,
+      titleModel,
       auth: createTokenAuth(store),
       conversationsEnabled: true,
       executionEnabled: true,
@@ -229,6 +233,7 @@ it.skipIf(!hasTestDatabase)(
         owner.createConversation({ ...setup, contextRepos: [{ ...service, repo: "hidden" }] }),
       ).rejects.toMatchObject({ status: 403 });
       const task = await owner.createConversation(setup);
+      expect(titleModel).not.toHaveBeenCalled();
       const { id } = task;
       expect(task).toMatchObject({
         setupEnvironment: true,

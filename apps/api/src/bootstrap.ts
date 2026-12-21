@@ -16,10 +16,11 @@ export function titleOptions(
 ): Pick<AppOptions, "titleModel"> {
   if (env.AF_TITLE_MODEL === "off") return {};
   return {
-    titleModel: async (tlaId) =>
+    titleModel: async (tlaId, chatModel) =>
       models.languageModel(
         env.AF_TITLE_MODEL ??
-          (await store.getTla(tlaId))?.settings.authorModel ??
+          chatModel ??
+          (tlaId ? (await store.getTla(tlaId))?.settings.authorModel : undefined) ??
           env.AF_AUTHOR_MODEL,
       ),
   };

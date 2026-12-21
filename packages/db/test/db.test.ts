@@ -42,9 +42,32 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
     await db.store.finishOpeningTitle(task.id, "Help", "Fix retries");
     await db.store.finishOpeningTitle(task.id, "Help", "Stale");
     expect(await db.store.getTask(task.id)).toMatchObject({ title: "Fix retries", state: running });
+    await db.store.updateTask(task.id, { status: "completed" });
+    await db.store.finishOpeningTitle(task.id, "Fix retries", "Late task title");
+    expect((await db.store.getTask(task.id))?.title).toBe("Fix retries");
     await db.store.updateTask(task.id, { status: "cancelled" });
     await db.store.finishOpeningTitle(task.id, "Fix retries", "Too late");
     expect((await db.store.getTask(task.id))?.title).toBe("Fix retries");
+  });
+
+  it("ignores a late opening title after archiving or starting another chat turn", async () => {
+    const user = await seedUser(db, "chat-titles@example.com");
+    const chat = await db.store.createTask({
+      requesterId: user.id,
+      prompt: "Help",
+      title: "Help",
+      options: { workflow: "conversation" },
+      state: { ...initialState(), hasOpeningTitle: true },
+    });
+    await db.store.updateTask(chat.id, { status: "completed" });
+    await db.store.setArchived(chat.id, true);
+    await db.store.finishOpeningTitle(chat.id, "Help", "Archived");
+    expect((await db.store.getTask(chat.id))?.title).toBe("Help");
+    await db.store.setArchived(chat.id, false);
+    await db.store.postMessage(chat.id, "More details");
+    await db.store.finishOpeningTitle(chat.id, "Help", "Stale");
+    expect((await db.store.getTask(chat.id))?.title).toBe("Help");
+    await db.store.deleteTask(chat.id);
   });
 
   it("migrations are idempotent", async () => {

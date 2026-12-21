@@ -380,6 +380,87 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     }
   });
 
+  it.each(["repository", "general"])(
+    "names a new %s chat once even if the first answer finishes before the title",
+    async (kind) => {
+      let respond!: (response: Response) => void;
+      const response = new Promise<Response>((resolve) => {
+        respond = resolve;
+      });
+      const selected = "anthropic:claude-opus-5-5";
+      const env = loadEnv({
+        AF_AUTHOR_MODEL: "anthropic:claude-sonnet-5-5",
+        ANTHROPIC_API_KEY: "test",
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>(() => response);
+      const service = await buildApp({
+        store: db.store,
+        auth: createTokenAuth(db.store),
+        conversationsEnabled: true,
+        ...(kind === "repository" && { taskModels: { available: [selected], default: selected } }),
+        ...titleOptions(env, db.store, createModelRegistry(env, { fetch })),
+      });
+      try {
+        const baseUrl = await service.listen({ host: "127.0.0.1", port: 0 });
+        const client = createClient({ baseUrl, token: adaToken });
+        const prompt = "How do payment retreis work?";
+        const request = {
+          ...(kind === "repository" && { repo: "books" }),
+          prompt,
+          turn: {
+            intent: "ask",
+            attachment: { kind: "excerpt", text: "Private excerpt" },
+          } as const,
+          requestId: crypto.randomUUID(),
+        };
+        const chat = await client.createConversation(request);
+        expect(chat.title).toBe("How do payment retreis work");
+        expect((await client.createConversation(request)).id).toBe(chat.id);
+        const worker = "conversation:titles";
+        expect((await db.store.claimConversation(worker, 30_000, 1))?.id).toBe(chat.id);
+        await db.store.writeConversation(chat.id, worker, {
+          kind: "complete",
+          through: 0,
+          text: "Each payment has three attempts.",
+          messages: [],
+          usage: { inputTokens: 10, outputTokens: 5, cachedInputTokens: 0 },
+        });
+        expect(fetch).toHaveBeenCalledTimes(1);
+        const body = fetch.mock.calls[0]![1]?.body as string;
+        const model = kind === "repository" ? "claude-opus-5-5" : "claude-sonnet-5-5";
+        expect(JSON.parse(body)).toMatchObject({ model });
+        expect(body).toContain(prompt);
+        expect(body).not.toContain("Private excerpt");
+        const title = "Explain payment retries";
+        respond(
+          Response.json({
+            id: "msg_title",
+            type: "message",
+            role: "assistant",
+            model,
+            content: [{ type: "text", text: title }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 40, output_tokens: 5 },
+          }),
+        );
+        await vi.waitFor(async () =>
+          expect(await client.getTask(chat.id)).toMatchObject({
+            title,
+            prompt,
+            status: "completed",
+          }),
+        );
+        expect((await client.listTasks()).tasks.find((t) => t.id === chat.id)?.title).toBe(title);
+        expect(await status(eve.getTask(chat.id))).toBe(404);
+        await client.deleteTask(chat.id);
+      } finally {
+        respond(new Response(null, { status: 503 }));
+        await service.close();
+      }
+    },
+  );
+
   it.each(["off", "anthropic:unconfigured"])(
     "keeps the API title with AF_TITLE_MODEL=%s",
     async (AF_TITLE_MODEL) => {

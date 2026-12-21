@@ -59,6 +59,7 @@ Each review is independent. Read only the assigned task and use the [source comp
 | [46 · Saved environment runners](46-environment-runners.md)                           | Company template overrides and filters on pinned environment settings   |
 | [47 · Account preferences](47-account-preferences.md)                                 | Private consumers of the removed tour completion field and endpoint     |
 | [48 · Task and chat privacy](48-task-privacy.md)                                      | Private task readers and overrides for team visibility                  |
+| [49 · Chat title routing](49-chat-title-routing.md)                                   | Service title overrides and private chat model restrictions             |
 
 ## Report
 

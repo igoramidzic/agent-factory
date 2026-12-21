@@ -150,7 +150,7 @@ export interface AppOptions {
   storeDraft?: PgStore["taskDraft"];
   taskModels?: CatalogResponse["taskModels"];
   ticketPattern?: string;
-  titleModel?: (tlaId: string) => Promise<LanguageModel>;
+  titleModel?: (tlaId: string | null, chatModel?: string) => Promise<LanguageModel>;
   /** Tasks one person may have queued, running or waiting at once. Admins are exempt. */
   maxActiveTasks?: number;
   /**
@@ -381,8 +381,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     await Promise.all(naming);
   });
 
-  async function nameTask(task: Task, tlaId: string, ticket: string | null) {
-    const model = await options.titleModel?.(tlaId).catch(() => {
+  async function nameTask(task: Task, ticket: string | null) {
+    const chatModel = task.options.workflow === "conversation" ? task.options.model : undefined;
+    const model = await options.titleModel?.(task.tlaId, chatModel).catch(() => {
       app.log.warn({ taskId: task.id }, "Title model unavailable. Keeping the prompt title.");
     });
     if (!model) return;
@@ -816,8 +817,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...(body.pr !== undefined && { pullRequest: body.pr }),
       },
     });
-    if (repo && !conversation && options.titleModel && !task.replayed) {
-      const pending = nameTask(task, repo.tlaId, ticket)
+    // Setup, preparation and linked edits have explicit environment or repository labels.
+    const fixedTitle = body.setupEnvironment || body.prepareEnvironment || body.editRepos;
+    if (options.titleModel && !task.replayed && !fixedTitle) {
+      const pending = nameTask(task, ticket)
         .catch(() => app.log.warn({ taskId: task.id }, "Could not save task title"))
         .finally(() => naming.delete(pending));
       naming.add(pending);

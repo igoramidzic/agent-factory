@@ -323,7 +323,7 @@ export const envSchema = z.object({
   GOOGLE_VERTEX_PROJECT: z.string().optional(),
   GOOGLE_VERTEX_LOCATION: z.string().default("global"),
   AF_AUTHOR_MODEL: z.string().default("gemini-3-pro"),
-  /** The API uses the TLA's author model unless overridden or set to "off". */
+  /** Defaults to the chat model or the team's author model. "off" skips naming. */
   AF_TITLE_MODEL: z.string().optional(),
   AF_REVIEWER_MODEL: z.string().default("gemini-3-pro"),
   AF_MODEL_EFFORT: z.enum(EFFORTS).default("medium"),

@@ -22,7 +22,9 @@ The runner needs [worker model access](pi-sdk.md#configure-the-worker) for both 
 
 ## Task titles during startup
 
-The API saves a title from the prompt and ticket as soon as it queues a new request. By default it asks the team's author model for a shorter title in parallel with job startup. This adds one tool-free request using up to the first 4,000 characters of the prompt, with a ten-second timeout. The task list and detail page receive the result through the live task feed, even while the task is queued.
+The API saves a title from the prompt and ticket as soon as it queues a new request. In parallel, it asks for a shorter title using the team's author model for background tasks or the opening model for chats. This adds one tool-free request with up to the first 4,000 characters of the opening prompt and a ten-second timeout. The request excludes attachments, repository contents and replies. The live task feed updates the list and detail page.
+
+For general and repository chats, the title can arrive after the first answer. It replaces only the original placeholder, before a follow-up or archive. Environment setup, preparation and linked multi-repository edits keep their fixed labels.
 
 Set `AF_TITLE_MODEL` on the **service** to a fast approved model, for example `vertex:<model>`. Configure its provider there too. Vertex uses `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` and the service identity. Runner credentials do not configure the API.
 

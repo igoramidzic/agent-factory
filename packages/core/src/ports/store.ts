@@ -293,7 +293,7 @@ export interface TaskStore extends PipelineStore {
   ): Promise<Task>;
   /** Inserts the task as `queued` in phase `resolve` and appends `task.created`. */
   createTask(input: NewTask): Promise<Task & { replayed?: boolean }>;
-  /** Replace the provisional name while the first turn is queued or running. */
+  /** Replace the provisional name during the first turn or after a chat's first answer. */
   finishOpeningTitle(taskId: string, provisional: string, title: string): Promise<void>;
   /** Null when the task does not exist or belongs to someone else. */
   getTaskForUser(taskId: string, userId: string): Promise<Task | null>;

@@ -70,8 +70,12 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
     AF_GITHUB_ENABLED: "false",
   });
   const repositories = conversationRepositories(store, env);
+  const titleModel = vi.fn(async () => {
+    throw new Error("Title model unavailable");
+  });
   const app = await buildApp({
     store,
+    titleModel,
     auth: createTokenAuth(store),
     conversationsEnabled: true,
     maxActiveTasks,
@@ -93,6 +97,7 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
   };
   return {
     store,
+    titleModel,
     pool,
     backend,
     frontend,
@@ -271,7 +276,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
   });
 
   it("accepts only an explicit preparation request and distinguishes retries from a normal chat", async () => {
-    const { owner, store } = await setup();
+    const { owner, store, titleModel } = await setup();
     const { id, version } = await owner.saveEnvironment(template);
     const request = {
       ...service,
@@ -291,6 +296,8 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       owner.createConversation({ ...request, turn: { intent: "ask" } }),
     ).rejects.toMatchObject({ status: 400 });
     const chat = await owner.createConversation(request);
+    expect(titleModel).not.toHaveBeenCalled();
+    expect(chat.title).toBe("Prepare Website · service");
     expect((await store.getTask(chat.id))?.options.prepareEnvironment).toBe(true);
     expect((await owner.createConversation(request)).id).toBe(chat.id);
     await expect(
@@ -412,10 +419,8 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
   );
 
   it("starts a linked edit per target from one pinned set and deduplicates concurrent retries", async () => {
-    const { owner, admin, pool, store, backend, frontend, env, repositories } = await setup(
-      true,
-      2,
-    );
+    const { owner, admin, pool, store, backend, frontend, env, repositories, titleModel } =
+      await setup(true, 2);
     await pool.query("UPDATE repos SET read_only=false");
     const saved = await owner.saveEnvironment(template);
     const request = {
@@ -432,6 +437,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       owner.createConversation(request),
     ]);
     expect(retry.id).toEqual(root.id);
+    expect(titleModel).not.toHaveBeenCalled();
     expect((await owner.listTasks()).tasks).toHaveLength(2);
     const links = root.environmentThreads!;
     expect(links).toMatchObject([{ ...web, taskId: root.id }, service]);
@@ -574,7 +580,7 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
   });
 
   it("pins both repos, uses the chosen target and supplies the original snapshot through publication", async () => {
-    const { owner, admin, store, backend, frontend, env, repositories } = await setup();
+    const { owner, admin, store, backend, frontend, env, repositories, titleModel } = await setup();
     const saved = await owner.saveEnvironment({ ...template, dependencyAccess: "offline" });
     const environment = { id: saved.id, version: saved.version };
     const request = {
@@ -587,7 +593,9 @@ describe.skipIf(!hasTestDatabase)("Personal environments", () => {
       contextRepos: [service],
     };
     const chat = await owner.createConversation(request);
+    expect(titleModel).toHaveBeenCalledTimes(1);
     expect(chat).toMatchObject({
+      title: request.prompt,
       environment: saved,
       repo: web.repo,
       chat: {

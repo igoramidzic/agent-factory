@@ -105,7 +105,7 @@ Set by the image (change only with a reason):
 
 Set by the platform:
 
-The API uses the team's author model for [task titles](runners.md#task-titles-during-startup) by default. Give the service identity access to that provider, select another approved model with `AF_TITLE_MODEL` or set it to `off` to skip the request.
+The API generates [titles](runners.md#task-titles-during-startup) using the chat model for chats and the team's author model for background tasks by default. Give the service identity access to those providers. An `AF_TITLE_MODEL` override receives opening prompts from both workflows. Choose an approved model or set it to `off` to skip the request.
 
 | Variable                                                                                  | Secret | Value                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
