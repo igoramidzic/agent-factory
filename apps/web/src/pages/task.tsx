@@ -424,6 +424,7 @@ function TaskDetail({ id }: { id: string }) {
     },
     [setPanel, openTab],
   );
+  const tabIds = panelTabs.tabs.map((t) => t.id);
   const chatTitle = (chatId: string) => side.title(chatId) ?? "New side chat";
   const tabs: SidePanelTab[] = isSetup
     ? [{ id: "environment", label: "Environment", icon: CloudIcon }]
@@ -432,7 +433,12 @@ function TaskDetail({ id }: { id: string }) {
         .filter((t) => !(source && t.id === "new"))
         .map((t) =>
           t.tool === "side-chat"
-            ? { id: t.id, label: chatTitle(t.id), icon: MessageCircleIcon }
+            ? {
+                id: t.id,
+                label: chatTitle(t.id),
+                icon: MessageCircleIcon,
+                state: side.state(t.id),
+              }
             : t.tool === "changes"
               ? { id: t.id, label: "Changes", icon: FileDiffIcon }
               : t.tool === "requests" && requestsProvider
@@ -476,6 +482,7 @@ function TaskDetail({ id }: { id: string }) {
           }
         } else if (tabId === "environment" || !panelTabs.close(tabId)) closePanel();
       }}
+      newTabState={side.leadState(tabIds, true)}
       onNewTab={
         isSetup
           ? undefined
@@ -742,7 +749,11 @@ function TaskDetail({ id }: { id: string }) {
         ) : tab?.tool === null ? (
           <NewTab
             tools={panelTools}
-            chats={sideChatAvailable ? side.chats : undefined}
+            chats={
+              sideChatAvailable
+                ? side.chats.map((c) => ({ ...c, state: side.state(c.id) }))
+                : undefined
+            }
             onTool={(tool) => panelTabs.pick(tab.id, tool)}
             onChat={(chatId) => panelTabs.pick(tab.id, "side-chat", chatId)}
           />
@@ -807,6 +818,7 @@ function TaskDetail({ id }: { id: string }) {
             else setPanel(beside ? "closed" : "open");
           },
           ref: panelButton,
+          state: sideChatAvailable ? side.leadState(tabIds) : undefined,
         }}
         menu={
           mine && (

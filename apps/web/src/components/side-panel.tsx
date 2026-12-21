@@ -10,7 +10,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
+import { ChatMark, GroupMark } from "@/components/chat-mark";
 import { Button } from "@/components/ui/button";
+import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
 
 /** What the panel beside a chat can show. Each opens as a tab. */
@@ -31,7 +33,13 @@ export const PANEL_TOOLS = [
 ] as const satisfies readonly { id: string; label: string; hint: string; icon: LucideIcon }[];
 export type PanelTool = (typeof PANEL_TOOLS)[number]["id"];
 
-export type SidePanelTab = { id: string; label: string; icon: LucideIcon };
+export type SidePanelTab = {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  /** Shown as a dot, for a side chat with something new. */
+  state?: ChatState | undefined;
+};
 export const NEW_TAB_ICON = PlusIcon;
 
 /**
@@ -44,6 +52,7 @@ export function SidePanel({
   onSelect,
   onCloseTab,
   onNewTab,
+  newTabState,
   full,
   onFull,
   onClose,
@@ -56,6 +65,8 @@ export function SidePanel({
   onCloseTab: (id: string) => void;
   /** Without it, no other tab can be opened. */
   onNewTab?: (() => void) | undefined;
+  /** Shown as a dot, for side chats that a new tab lists but none has open. */
+  newTabState?: ChatState | undefined;
   full: boolean;
   onFull: (full: boolean) => void;
   onClose: () => void;
@@ -100,7 +111,7 @@ export function SidePanel({
           aria-label="Open tools"
           className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
         >
-          {tabs.map(({ id, label, icon: Icon }) => {
+          {tabs.map(({ id, label, icon: Icon, state }) => {
             const selected = id === active;
             return (
               <div
@@ -133,9 +144,10 @@ export function SidePanel({
                   )}
                 >
                   <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span title={label} className="truncate">
+                  <span title={label} className="min-w-0 flex-1 truncate text-left">
                     {label}
                   </span>
+                  <GroupMark state={state} />
                 </button>
                 <Button
                   type="button"
@@ -157,12 +169,15 @@ export function SidePanel({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="New tab"
+            aria-label={
+              newTabState ? `New tab, side chat: ${CHAT_STATE_LABEL[newTabState]}` : "New tab"
+            }
             title="New tab"
-            className="shrink-0 text-muted-foreground"
+            className="relative shrink-0 text-muted-foreground"
             onClick={onNewTab}
           >
             <PlusIcon />
+            {newTabState && <ChatMark state={newTabState} className="absolute top-0 right-0" />}
           </Button>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
@@ -204,7 +219,7 @@ export function NewTab({
   onChat,
 }: {
   tools: readonly { id: PanelTool; label: string; hint: string; icon: LucideIcon }[];
-  chats?: readonly { id: string; title: string }[] | undefined;
+  chats?: readonly { id: string; title: string; state?: ChatState | undefined }[] | undefined;
   onTool: (tool: PanelTool) => void;
   onChat: (chatId: string) => void;
 }) {
@@ -236,7 +251,7 @@ export function NewTab({
               Side chats
             </h2>
             <ul aria-labelledby="panel-side-chats" className="flex flex-col">
-              {chats.map(({ id, title }) => (
+              {chats.map(({ id, title, state }) => (
                 <li key={id}>
                   <button type="button" title={title} onClick={() => onChat(id)} className={item}>
                     <MessageCircleIcon
@@ -244,6 +259,7 @@ export function NewTab({
                       className="size-4 shrink-0 text-muted-foreground"
                     />
                     <span className="chat-title min-w-0 flex-1 whitespace-nowrap">{title}</span>
+                    <GroupMark state={state} />
                   </button>
                 </li>
               ))}

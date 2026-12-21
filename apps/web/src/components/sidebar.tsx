@@ -33,6 +33,7 @@ import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { useComposerEnvironmentId } from "@/components/composer-dock";
+import { ChatMark, GroupMark, UNREAD_DOT } from "@/components/chat-mark";
 import { LoadMore } from "@/components/load-more";
 import { TaskTitle } from "@/components/task-title";
 import { Button } from "@/components/ui/button";
@@ -98,51 +99,6 @@ const UNDER_NAME = "pl-7.5";
 
 /** Said in place of a list that has nothing in it. */
 const EMPTY = "flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground";
-
-/** Gray and fading in and out while there is work under way. */
-const BUSY_DOT = "bg-muted-foreground motion-safe:animate-breathe";
-/** Blue, since the default themes' `primary` is only black or white. */
-const UNREAD_DOT = "bg-blue-500 dark:bg-info";
-/** Like `info`, the light themes darken `warning` for text, too dull for a dot. */
-const QUESTION_DOT = "bg-yellow-500 dark:bg-warning";
-/** Only states worth a glance get a dot. A finished chat that has been read shows nothing. */
-const DOT: Partial<Record<ChatState, string>> = {
-  working: BUSY_DOT,
-  queued: BUSY_DOT,
-  "new-result": UNREAD_DOT,
-  "needs-you": QUESTION_DOT,
-  waiting: QUESTION_DOT,
-  "new-failure": "bg-negative",
-  failed: "bg-negative",
-};
-
-function ChatMark({ state }: { state: ChatState }) {
-  const dot = DOT[state];
-  if (!dot) return null;
-  return (
-    <span
-      aria-hidden="true"
-      title={CHAT_STATE_LABEL[state]}
-      className="grid size-3.5 shrink-0 place-items-center"
-    >
-      <span
-        data-slot="chat-dot"
-        className={cn("size-1.75 rounded-full motion-safe:transition-colors", dot)}
-      />
-    </span>
-  );
-}
-
-/** A folded group's dot, for the most pressing chat it hides. */
-function GroupMark({ state }: { state: ChatState | undefined }) {
-  if (!state) return null;
-  return (
-    <>
-      <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-      <ChatMark state={state} />
-    </>
-  );
-}
 
 /** How wide the options button opens on a row, which the title makes room for. */
 const OPTIONS_WIDTH = 24;

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
+import { ChatMark } from "@/components/chat-mark";
 import { EnvironmentManager } from "@/components/environments";
 import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
@@ -37,6 +38,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { StageTiming } from "@/lib/activity";
 import { isGitLabRequest, formatElapsed, taskRepoUrl, taskTarget } from "@/lib/format";
+import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
@@ -289,6 +291,8 @@ export interface PanelToggle {
   open: boolean;
   onToggle: () => void;
   ref?: Ref<HTMLButtonElement>;
+  /** Shown as a dot while the panel is closed, for side chats with something new. */
+  state?: ChatState | undefined;
 }
 
 /**
@@ -338,6 +342,7 @@ export function TaskSummary({
       ? task.result.branch
       : undefined;
   const hasDetails = hasTaskDetails(task, children);
+  const panelNews = panel?.open ? undefined : panel?.state;
   const detailsButton = (
     <Button
       variant="ghost"
@@ -498,12 +503,15 @@ export function TaskSummary({
               variant="ghost"
               size="icon-sm"
               title="Show panel"
-              aria-label="Show panel"
+              aria-label={
+                panelNews ? `Show panel, side chat: ${CHAT_STATE_LABEL[panelNews]}` : "Show panel"
+              }
               aria-expanded={panel.open}
               onClick={panel.onToggle}
-              className="shrink-0 text-muted-foreground"
+              className="relative shrink-0 text-muted-foreground"
             >
               <PanelRightIcon />
+              {panelNews && <ChatMark state={panelNews} className="absolute top-0 right-0" />}
             </Button>
           )}
         </div>

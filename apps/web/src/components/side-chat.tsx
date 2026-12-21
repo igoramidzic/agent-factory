@@ -10,7 +10,10 @@ import { ModelPicker } from "@/components/model-picker";
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/format";
 import { chatChoice, modelName, type ModelChoice } from "@/lib/models";
+import { inFront, whenInFront } from "@/lib/in-front";
 import { useSession } from "@/lib/session";
+import { pressingState, type ChatState } from "@/lib/sidebar";
+import { setSideNews, useSideNews } from "@/lib/side-news";
 
 export function SideRequest({
   text,
@@ -64,6 +67,27 @@ export function useSideChat(
   const [choices, setChoices] = useState<Record<string, Partial<ModelChoice>>>({});
   const [review, setReview] = useState<Record<string, boolean>>({});
   const key = ["side-chats", user.id, taskId];
+  const news = useSideNews(user.id, taskId);
+  // A question that failed out of sight. Only this page still has it to send again.
+  const [failed, setFailed] = useState<string>();
+  // The side chat on screen when an answer comes, or none once the page is left.
+  const onScreen = useRef<string>(undefined);
+  useEffect(() => {
+    onScreen.current = chatId;
+    return () => {
+      onScreen.current = undefined;
+    };
+  }, [chatId]);
+  const beingRead = (id: string) => onScreen.current === id && inFront();
+  const unread = !!chatId && (news.has(chatId) || failed === chatId);
+  useEffect(() => {
+    const id = chatId;
+    if (!unread || !id) return;
+    return whenInFront(() => {
+      setSideNews(user.id, taskId, id);
+      setFailed(undefined);
+    });
+  }, [unread, chatId, user.id, taskId]);
   const history = useQuery({
     queryKey: [...key, chatId],
     queryFn: () => client.sideChats(taskId, chatId),
@@ -94,7 +118,17 @@ export function useSideChat(
   };
   const ask = useMutation({
     mutationFn: (input: SideQuestion) => client.askSideChat(taskId, input),
+    onMutate: (input) => {
+      setFailed((id) => (id === input.chatId ? undefined : id));
+    },
     onSuccess: (turn, input) => {
+      if (!beingRead(input.chatId))
+        setSideNews(
+          user.id,
+          taskId,
+          input.chatId,
+          turn.kind === "request" ? "needs-you" : "new-result",
+        );
       setDrafts((values) => ({ ...values, [input.chatId]: "" }));
       setChoices((values) => ({
         ...values,
@@ -123,7 +157,10 @@ export function useSideChat(
       // A new chat's clearer name is ready with its first answer.
       if (!input.after) void cache.invalidateQueries({ queryKey: [...key, "list"] });
     },
-    onError,
+    onError: (error, input) => {
+      if (!beingRead(input.chatId)) setFailed(input.chatId);
+      onError(error);
+    },
   });
   const send = useMutation({
     mutationFn: ({ chatId, turn }: { chatId: string; turn: SideTurn }) =>
@@ -147,8 +184,23 @@ export function useSideChat(
   const error =
     (ask.variables?.chatId === chatId && ask.error) ||
     (send.variables?.chatId === chatId && send.error);
+  const asking = ask.isPending ? ask.variables.chatId : undefined;
+  const stateOf = (id: string): ChatState | undefined =>
+    id === asking ? "working" : id === failed ? "new-failure" : news.get(id);
   return {
     history,
+    /** What a side chat's dot says, or nothing where there is nothing new. */
+    state: stateOf,
+    /** One dot for all of the task's side chats, or for only those without an open tab. */
+    leadState: (tabs: readonly string[], untabbed = false) => {
+      // A first question that failed is listed nowhere once its tab is closed.
+      const reachable = failed && (tabs.includes(failed) || chats.some((c) => c.id === failed));
+      return pressingState(
+        [asking, reachable ? failed : undefined, ...news.keys()].flatMap((id) =>
+          id && !(untabbed && tabs.includes(id)) ? (stateOf(id) ?? []) : [],
+        ),
+      );
+    },
     chats,
     turns,
     chatId,

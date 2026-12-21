@@ -1,5 +1,6 @@
 import type { TaskDto } from "@af/core/api-contract";
 import { useMemo, useSyncExternalStore } from "react";
+import { whenInFront } from "@/lib/in-front";
 import { API_BASE_URL } from "@/lib/session";
 
 /**
@@ -88,19 +89,7 @@ export function markSeen(userId: string, tasks: readonly Finished[]): SeenResult
  * another tab or window would otherwise clear the mark everywhere, since tabs share it.
  */
 export function markSeenInFront(userId: string, task: Finished): () => void {
-  const stop = () => {
-    window.removeEventListener("focus", look);
-    document.removeEventListener("visibilitychange", look);
-  };
-  const look = () => {
-    if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-    stop();
-    markSeen(userId, [task]);
-  };
-  window.addEventListener("focus", look);
-  document.addEventListener("visibilitychange", look);
-  look();
-  return stop;
+  return whenInFront(() => markSeen(userId, [task]));
 }
 
 /** Makes a finished task news again until it is next opened, however old it is. */

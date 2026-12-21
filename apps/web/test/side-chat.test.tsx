@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient, type SideTurn } from "@af/client/browser";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TaskPage } from "../src/pages/task";
@@ -342,7 +342,7 @@ it("titles a new side chat's tab with its first question at once, then with its 
   await user.click(button("Side chat"));
   expect(tabs()).toEqual([["New side chat", "true"]]);
   await user.type(await input(), "how many times do paymnts retry?{Enter}");
-  expect(tabs()).toEqual([["how many times do paymnts retry?", "true"]]);
+  expect(tabs()).toEqual([["how many times do paymnts retry?, Working", "true"]]);
   answer({ ...proposal, kind: "answer", text: "Three times." });
   await waitFor(() => expect(tabs()).toEqual([["Explain retry limits", "true"]]));
 });
@@ -377,4 +377,111 @@ it("keeps side questions available without offering to forward them to a read-on
   expect(history().getByText(proposal.text)).toBeTruthy();
   expect(history().getByText("An answer")).toBeTruthy();
   expect(history().queryByRole("button", { name: /main chat|Review request/ })).toBeNull();
+});
+
+function answering() {
+  const turns: SideTurn[] = [];
+  let chats: { id: string; title: string }[] = [];
+  const waiting: ((turn: Partial<SideTurn> | Error) => void)[] = [];
+  const askSideChat = vi.fn<AgentFactoryClient["askSideChat"]>(
+    (_, input) =>
+      new Promise((resolve, reject) =>
+        waiting.push((turn) => {
+          if (turn instanceof Error) return reject(turn);
+          const saved = { ...proposal, id: input.id, question: input.question, ...turn };
+          turns.push(saved);
+          chats = [{ id: input.chatId, title: turns[0]!.question }];
+          resolve(saved);
+        }),
+      ),
+  );
+  return {
+    client: { askSideChat, sideChats: async () => ({ chats, turns: [...turns] }) },
+    reply: (turn: Partial<SideTurn> | Error) => waiting.shift()!(turn),
+  };
+}
+const answer = { kind: "answer", text: "Use one retry." } as const;
+const dot = (element: HTMLElement) =>
+  element.querySelector("[data-slot=chat-dot]")?.className ?? "none";
+
+it("marks the panel button and the tab until an answer that came out of sight is looked at", async () => {
+  const user = userEvent.setup();
+  let focused = true;
+  vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+  const { client, reply } = answering();
+  open(client);
+  await user.click(await screen.findByRole("button", { name: "Show panel" }));
+  await user.click(button("Side chat"));
+  await user.type(await input(), "What helps?{Enter}");
+  await screen.findByRole("tab", { name: "What helps?, Working" });
+
+  // Hidden while it works, then answered.
+  await user.click(button("Hide panel"));
+  expect(dot(button("Show panel, side chat: Working"))).toContain("animate-breathe");
+  reply(answer);
+  const show = await screen.findByRole("button", { name: "Show panel, side chat: New result" });
+  expect(dot(show)).toContain("bg-blue-500");
+  await user.click(show);
+  await history().findByText(answer.text);
+  await screen.findByRole("tab", { name: "What helps?" });
+  expect(dot(button("Show panel"))).toBe("none");
+
+  // Behind another tab, a request to confirm is a question.
+  await user.type(await input(), "Do that{Enter}");
+  await user.click(button("New tab"));
+  reply({});
+  const tab = await screen.findByRole("tab", { name: "What helps?, Needs your answer" });
+  expect(dot(tab)).toContain("bg-yellow-500");
+  await user.click(tab);
+  await screen.findByRole("tab", { name: "What helps?" });
+
+  // On screen, but in a window nobody is in.
+  await user.click(button("Keep here"));
+  await user.type(await input(), "And then?{Enter}");
+  focused = false;
+  reply(answer);
+  await screen.findByRole("tab", { name: "What helps?, New result" });
+  focused = true;
+  fireEvent.focus(window);
+  await screen.findByRole("tab", { name: "What helps?" });
+});
+
+it("says a side question failed out of sight, and does not mark one answered on screen", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { client, reply } = answering();
+  open(client);
+  await user.click(await screen.findByRole("button", { name: "Show panel" }));
+  await user.click(button("Side chat"));
+  await user.type(await input(), "What helps?{Enter}");
+  reply(answer);
+  await history().findByText(answer.text);
+  expect(localStorage.getItem("agent-factory.side-news::me")).toBeNull();
+
+  await user.type(await input(), "And now?{Enter}");
+  await user.click(button("Hide panel"));
+  reply(new Error("Model unavailable"));
+  const show = await screen.findByRole("button", { name: "Show panel, side chat: Failed" });
+  expect(dot(show)).toContain("bg-negative");
+  await user.click(show);
+  await screen.findByText("Model unavailable");
+  await screen.findByRole("tab", { name: "What helps?" });
+});
+
+it("still has the dot when an answer came after leaving the task", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { client, reply } = answering();
+  const page = open(client);
+  await user.click(await screen.findByRole("button", { name: "Show panel" }));
+  await user.click(button("Side chat"));
+  await user.type(await input(), "What helps?{Enter}");
+  await user.click(button("Hide panel"));
+  page.unmount();
+  reply(answer);
+  await waitFor(() =>
+    expect(localStorage.getItem("agent-factory.side-news::me")).toContain("new-result"),
+  );
+  open(client);
+  await screen.findByRole("button", { name: "Show panel, side chat: New result" });
 });
