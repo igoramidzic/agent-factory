@@ -17,7 +17,7 @@ Local mode enables the [GitHub CLI connector](#source-control-github) and disabl
 
 [Personal GitLab reviews](cloud-run.md#read-only-gitlab-reviews) require token authentication and a linked GitLab sign-in. Leave `AF_GITLAB_REVIEWS=false` in the single-user local setup. A shared GitLab token does not enable Reviews.
 
-To try [web chat](pi-sdk.md#private-chat-in-the-api), enable `AF_CONVERSATIONS_ENABLED=true` on the API after upgrading the local stack. The API needs model access. You can send a general message with an empty catalog. Adding code requires [read access to each selected repository](pi-sdk.md#repository-reads). Chat reads committed files even when every box is busy. Use a local path for plain git or enable the appropriate hosting connector for network repositories.
+The [web chat](pi-sdk.md#private-chat-in-the-api) needs API model access and [read access to the selected repositories](pi-sdk.md#repository-reads). Chat reads committed files even when every box is busy. Use a local path for plain git or enable the appropriate hosting connector for network repositories.
 
 ### Run checks in private chat
 
@@ -101,15 +101,15 @@ tlas:
 
 The slug is anything `git clone` accepts: an SSH or HTTPS URL, or a path on this machine. The file is read again whenever you save it. Restart `pnpm dev` after changing `.env`.
 
-The repository picker on **Tasks** reads this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
+The repository picker in environment setup reads this file. With a GitLab token it also finds the GitLab projects you can push to: see [GitLab](#source-control-gitlab-with-merge-requests).
 
-On **Tasks**, type a request and press Enter. When chat is enabled, use [environments and repository selection](workspace-chat.md#environments-and-repositories) as needed. Older task submissions require a repository. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
+On **New chat**, [choose or create an environment](workspace-chat.md#environments-and-repositories), type a request and press Enter. Shift+Enter adds a line. This browser saves the unsent prompt and repository in local storage, with a separate draft for each task’s follow-up. Sending clears the corresponding draft.
 
 ## The web app
 
 `http://localhost:5173`, opened by `pnpm dev`. There is no sign-in with the local profile.
 
-- **Tasks** shows active work and recent results. **Show more** expands the list. Open a task to see the request, live activity, commands, checks and review rounds. You can answer questions, send follow-ups or cancel an active task. **Changes** shows the files changed so far, with their diffs against the base branch. It opens by itself when the author starts writing, and updates as it goes. When the task stops, the conversation ends with the files it edited. Select one to open its diff.
+- The sidebar shows your chats and background tasks. **Load older chats** expands the list. Open a task to see the request, live activity, commands, checks and review rounds. You can answer questions, send follow-ups or cancel an active task. **Changes** shows the files changed so far, with their diffs against the base branch. It opens by itself when the author starts writing, and updates as it goes. When the task stops, the conversation ends with the files it edited. Select one to open its diff.
 - **Containers** lists local sandboxes. Click a container’s status here or on its task to see the full name, image, resource usage and task logs. **Kill** removes the container and cancels its task.
 - Open the profile menu to change **Notifications** or **Theme**.
 - **Talking to a task.** The box at the bottom of a task's page sends it a message:
@@ -149,7 +149,7 @@ Choose a model available to your account for each role. An explicit prefix selec
 
 Use your personal GitHub.com account with the local profile and local authentication. Run `gh auth status --hostname github.com` on the worker. If needed, sign in with `gh auth login --hostname github.com`. The CLI uses its active account, so check for `GH_TOKEN` or `GITHUB_TOKEN` overrides in the worker environment.
 
-Open **Tasks → Choose repository**. The picker shows the signed-in GitHub login and searches repository names and descriptions locally. Archived repositories and repositories without push access appear disabled. Submitting a task for a new repository adds it to your personal GitHub workspace. If both connectors are enabled, their workspaces stay separate.
+Open **Environment → Create environment**. The picker shows the signed-in GitHub login and searches repository names and descriptions locally. Archived repositories and repositories without push access appear disabled. Saving an environment with a new repository adds it to your personal GitHub workspace. If both connectors are enabled, their workspaces stay separate.
 
 MCP `list_repos` reads the saved catalog and the same GitHub directory as the picker. New GitHub choices use `github:owner/repo`. It labels archived repositories, projects without a default branch and repositories without push access. Listing saves nothing. On explicit selection, `submit_task` takes the full `github:owner/repo` value as `repo` with no `tla`. The picker and MCP use the same permission check and workspace. A GitHub lookup failure leaves the catalog visible with a warning.
 
@@ -172,7 +172,7 @@ tlas:
 
 An HTTPS clone URL such as `https://github.com/your-login/demo.git` works too. With `readOnly: true` the task ends with a patch. Remove that line to allow publishing when `AF_SCM_GIT_MODE=read-write`. The worker uses the same Git mirrors, author settings and bundle transfer as plain git. It runs `gh` on the host for HTTPS credentials and API calls. Leave credentials out of sandbox files and environment variables.
 
-A publishing task pushes a branch and opens or reuses a pull request. Follow-ups can update the branch and post comments. Use `pnpm af submit --repo DEV/demo --pr 12 "Update the tests"` to work on a same-repository PR. GitLab discussion threads and automatic suggestions remain GitLab-specific.
+A publishing task pushes a branch and opens or reuses a pull request. Follow-ups can update the branch and post comments. Use `pnpm af submit --repo DEV/demo --pr 12 "Update the tests"` to work on a same-repository PR. GitLab discussion threads remain GitLab-specific.
 
 ## Source control: plain git
 
@@ -198,7 +198,7 @@ The worker uses the `git` on this machine with your own credentials: whatever le
    AF_SCM_GITLAB_URL=https://gitlab.example.com   # leave out for gitlab.com
    ```
 
-3. Restart `pnpm dev` and open **Choose repository** on **Tasks**. The repository field searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A project picked for the first time is given to the factory when the task starts (as `gitlab/<name>`).
+3. Restart `pnpm dev` and open **Environment → Create environment** on **New chat**. The repository field searches the GitLab projects you are a member of, as well as the catalog. Those you cannot push to are shown with the reason. A project picked for the first time is given to the factory when saving the environment (as `gitlab/<name>`).
 
    Listing repositories in `config/factory.yaml` works as well, and is where `setup`, `verify` and `readOnly` are set: `scmProvider: gitlab`, with the project path as the slug, subgroups included (`my-group/payments/api`), or a clone URL of the project.
 

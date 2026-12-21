@@ -4,7 +4,6 @@ import type {
   ExecutionPayload,
   ExecutionResult,
   RepositoryRevision,
-  DismissedSuggestion,
   InputAnswer,
   InputKind,
   InputOption,
@@ -22,21 +21,6 @@ import type {
   TlaSettings,
   User,
 } from "@af/core";
-
-export type DismissedSuggestionRow = {
-  project: string;
-  mr_number: string;
-} & (
-  | { kind: "comment"; note_id: string; revision: null }
-  | { kind: "conflict" | "security"; note_id: null; revision: string }
-);
-
-export function mapDismissedSuggestion(row: DismissedSuggestionRow): DismissedSuggestion {
-  const mr = { project: row.project, number: Number(row.mr_number) };
-  return row.kind === "comment"
-    ? { ...mr, noteId: Number(row.note_id) }
-    : { ...mr, kind: row.kind, revision: row.revision };
-}
 
 export interface ExecutionRow {
   id: string;

@@ -43,7 +43,7 @@ struct NewChatView: View {
             if showsContext { contextStrip }
             ComposerBox(
               text: $model.draft.text,
-              placeholder: placeholder,
+              placeholder: "Do anything",
               focusToken: model.focusComposer,
               isEnabled: !model.creating,
               onSubmit: { Task { await model.createChat() } }
@@ -52,7 +52,7 @@ struct NewChatView: View {
               if model.catalog?.taskModels != nil {
                 ModelPicker(
                   read: { model.draftModel },
-                  inChat: model.catalog?.conversationsAvailable == true,
+                  inChat: true,
                   disabled: model.creating,
                   onChange: { choice in
                     model.draft.selection = ModelSelection(choice)
@@ -64,6 +64,7 @@ struct NewChatView: View {
               SendButton(busy: model.creating) { Task { await model.createChat() } }
                 .disabled(
                   model.creating
+                    || model.draft.environment == nil
                     || model.draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             }
@@ -73,7 +74,7 @@ struct NewChatView: View {
                 .font(.app(13))
                 .foregroundStyle(palette.negative.color)
                 .fixedSize(horizontal: false, vertical: true)
-            } else if !model.draft.repos.isEmpty {
+            } else if model.draft.environment != nil {
               selectedRepositories
             }
           }
@@ -88,13 +89,12 @@ struct NewChatView: View {
     .background(palette.background.color, ignoresSafeAreaEdges: [])
   }
 
-  private var showsContext: Bool { model.hasRepositoryPicker }
+  private var showsContext: Bool { model.hasEnvironmentPicker }
 
   /// What the chat will work in, chosen in a strip that sits on top of the box.
   private var contextStrip: some View {
     HStack(spacing: 2) {
-      if model.catalog?.workspaceEnvironments == true { EnvironmentPicker() }
-      RepositoryPicker()
+      EnvironmentPicker()
       Spacer()
     }
     .padding(.horizontal, 4)
@@ -103,11 +103,7 @@ struct NewChatView: View {
     .padding(.horizontal, 8)
   }
 
-  private var placeholder: String {
-    model.catalog?.conversationsAvailable == false ? "What would you like to change?" : "Do anything"
-  }
-
-  /// What the chat will work in, under the box, with a way to drop each one.
+  /// Repositories included in the selected environment.
   private var selectedRepositories: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 6) {
@@ -115,13 +111,6 @@ struct NewChatView: View {
           HStack(spacing: 6) {
             Image(systemName: index == 0 ? "folder.fill" : "folder").font(.system(size: 10))
             Text(repo.slug).font(.app(12))
-            Button {
-              model.toggle(repo: repo)
-            } label: {
-              Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
-            }
-            .buttonStyle(.plain)
-            .help("Remove")
           }
           .foregroundStyle(palette.mutedForeground.color)
           .padding(.horizontal, 6)

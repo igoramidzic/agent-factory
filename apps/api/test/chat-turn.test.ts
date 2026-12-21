@@ -54,7 +54,6 @@ it.skipIf(!hasTestDatabase)(
       taskModels: { available: [model, "unknown"], default: model },
       store,
       auth: createTokenAuth(store),
-      conversationsEnabled: true,
       executionEnabled: true,
       editingEnabled: true,
       privateRepositories: repositories,

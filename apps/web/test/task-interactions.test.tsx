@@ -43,7 +43,28 @@ it.each(["Enter", "Send message"])("keeps focus after the first message via %s",
     {
       path: "*",
       client: {
-        catalog: async () => ({ tlas: [], conversationsAvailable: true, chatWorkspace: true }),
+        catalog: async () => ({
+          tlas: [
+            {
+              key: "DEV",
+              name: "Development",
+              description: "",
+              repos: [{ name: "api", slug: "team/api", description: "", aliases: [] }],
+            },
+          ],
+          conversationsAvailable: true,
+          chatWorkspace: true,
+          workspaceEnvironments: true,
+        }),
+        environments: async () => [
+          {
+            id: "alpha",
+            name: "Launch",
+            profile: "auto",
+            version: 1,
+            repositories: [{ tla: "DEV", repo: "api" }],
+          },
+        ],
         createConversation: async () => chat,
         getTask: async () => chat,
         listEvents: async () => ({ events: [] }),
@@ -53,6 +74,8 @@ it.each(["Enter", "Send message"])("keeps focus after the first message via %s",
       },
     },
   );
+  await user.click(await screen.findByRole("button", { name: "Environment" }));
+  await user.click(await screen.findByRole("option", { name: "Launch" }));
   await user.type(await screen.findByRole("textbox", { name: "Message" }), "Hello");
   if (send === "Enter") await user.keyboard("{Enter}");
   else await user.click(screen.getByRole("button", { name: send }));

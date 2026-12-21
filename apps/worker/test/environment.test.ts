@@ -76,7 +76,6 @@ it.skipIf(!hasTestDatabase || !process.env.AF_TEST_SANDBOX_RUNTIME)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      conversationsEnabled: true,
       executionEnabled: true,
       editingEnabled: true,
       privateRepositories: repositories,

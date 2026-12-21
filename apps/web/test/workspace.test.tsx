@@ -35,7 +35,6 @@ function workspace(tasks: TaskDto[], client: Partial<AgentFactoryClient> = {}, r
     {
       path: "*",
       route,
-      session: { suggestionsAvailable: false },
       client: {
         async *streamTaskUpdates() {
           yield { kind: "sync" };

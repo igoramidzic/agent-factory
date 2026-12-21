@@ -1,12 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  draftKey,
-  EMPTY_DRAFT,
-  prepareTask,
-  readDraft,
-  saveDraft,
-  selectedRef,
-} from "../src/lib/drafts";
+import { draftKey, EMPTY_DRAFT, readDraft, saveDraft, selectedRef } from "../src/lib/drafts";
 
 const key = draftKey("/factory", "ada");
 const repo = { slug: "demo/shop", ref: { tla: "WEB", repo: "shop" } };
@@ -49,13 +42,6 @@ describe("task drafts", () => {
     saveDraft(key, EMPTY_DRAFT);
     expect(entries.has(key)).toBe(false);
     expect(readDraft(first).text).toBe("Please add a test");
-  });
-
-  it("keeps repeated submits in the composer until a repository is chosen", () => {
-    const promptOnly = { text: "Change WEB/shop", repo: null };
-    for (let i = 0; i < 3; i++) expect(prepareTask(promptOnly).kind).toBe("missing-repo");
-    expect(prepareTask({ text: "  ", repo }).kind).toBe("empty");
-    expect(prepareTask(draft)).toEqual({ kind: "ready", prompt: draft.text, repo });
   });
 
   it("saves text without guessing a repo and a GitLab choice without text", () => {

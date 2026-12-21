@@ -4,11 +4,9 @@ Open **New chat** and type a question or request at the bottom of the screen. Pr
 
 ## Environments and repositories
 
-Open **Environment** above the message box. Search by environment name or repository and choose a result with the mouse or the arrow keys and Enter. **New environment** opens guided setup. **Manage environments** opens the full editor. See [working across repositories](saved-environments.md#work-across-repositories) for choosing multiple edit targets.
+Open **Environment** above the message box. Search by environment name or repository and choose a result with the mouse or the arrow keys and Enter. **Create environment** opens guided setup. **Manage environments** opens the full editor. See [working across repositories](saved-environments.md#work-across-repositories) for choosing multiple edit targets.
 
-For a one-off chat, choose **Add repositories**. The first selection is the working repository for changes, checks and publication. Select up to four more for read-only comparison. Leave both selectors empty to ask a general question.
-
-Both selectors disappear after the first message. Start another chat to change the selection. Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
+The environment picker disappears after the first message. Start another chat to change the selection. Expand **Worked for** above a reply to see its sources. Select a file to open the highlighted passages, or expand the tool count to see individual calls.
 
 **By environment** groups chats across versions of the same saved environment. Renaming it updates the group label. After deletion the group uses the latest available name in chat history. Open **Other chats** for setup, direct repository and general chats, including chats previously organized in project folders. Search and **Load older chats** also reach earlier conversations. Grouping never changes a chat's permissions or launch settings.
 
@@ -46,8 +44,8 @@ The web composer accepts text only. API clients can still send a validated sourc
 
 ## Compatibility
 
-Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) for workspace routing. The catalog advertises `chatWorkspace` for optional repository selection, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
+Deploy matching API and conversation workers together before offering the new controls. An older worker cannot enforce a requested mode. Apply migrations through [0033](../packages/db/migrations/0033_workspace_route.sql) for workspace routing. The catalog advertises `chatWorkspace` for chat, `workspaceEnvironments` for saved environments, plus `chatModes` and `imageModels`. Each conversation request can carry a `turn` with `intent`, an optional `attachment` or an approved plan ID, and a separate request ID for safe retry. A mode change, attachment or approval requires an idle chat. Older API clients can omit the turn. Once a chat uses explicit modes, omitting one on a new turn defaults to Ask.
 
-The web composer uses chat whenever available. On older servers without chat, the composer warns that repository settings may allow automatic publication. An unsent chat prompt stays blocked if chat support disappears. Existing task integrations retain their API behavior.
+New chat requires saved environment support. If the API is incompatible, the composer keeps the unsent prompt and blocks submission. Existing background task integrations retain their API behavior.
 
 [Project and repository test](../apps/api/test/chat-workspace.test.ts) · [PostgreSQL test](../apps/api/test/chat-turn.test.ts) · [Repository and plan tests](../packages/core/test/repository.test.ts) · [Chat controls](../apps/web/test/chat-turn.test.tsx) · [Navigation](../apps/web/test/workspace.test.tsx) · [Scroll restoration](../apps/web/test/follow-latest.test.tsx)

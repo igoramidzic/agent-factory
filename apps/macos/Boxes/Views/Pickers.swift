@@ -150,13 +150,12 @@ struct EnvironmentPicker: View {
   var body: some View {
     @Bindable var model = model
     Button {
-      model.repositoryPickerOpen = false
       if !model.floating.closedByThisPress("environments") { model.environmentPickerOpen.toggle() }
     } label: {
       ContextLabel(icon: "shippingbox", title: chosen?.name ?? "Environment")
     }
     .buttonStyle(StripButtonStyle(open: model.environmentPickerOpen))
-    .help("Start from a saved environment")
+    .help("Choose environment (⇧⌘O)")
     .floating(
       isPresented: $model.environmentPickerOpen, id: "environments", placement: .below(.leading)
     ) {
@@ -227,98 +226,5 @@ private struct EnvironmentPanel: View {
         .padding(12)
     }
     .frame(width: 380)
-  }
-}
-
-/// Chooses the repositories a new chat works in. Opened with ⇧⌘O.
-struct RepositoryPicker: View {
-  @Environment(AppModel.self) private var model
-
-  var body: some View {
-    @Bindable var model = model
-    Button {
-      model.environmentPickerOpen = false
-      if !model.floating.closedByThisPress("repositories") { model.repositoryPickerOpen.toggle() }
-    } label: {
-      ContextLabel(icon: "folder", title: label)
-    }
-    .buttonStyle(StripButtonStyle(open: model.repositoryPickerOpen))
-    .help("Choose repositories (⇧⌘O)")
-    .floating(
-      isPresented: $model.repositoryPickerOpen, id: "repositories", placement: .below(.leading)
-    ) {
-      RepositoryPanel()
-    }
-  }
-
-  private var label: String {
-    let repos = model.draft.repos
-    guard let first = repos.first else { return "Add repositories" }
-    return repos.count == 1 ? first.shortName : "\(first.shortName) +\(repos.count - 1)"
-  }
-}
-
-private struct RepositoryPanel: View {
-  @Environment(AppModel.self) private var model
-  @Environment(\.palette) private var palette
-  @State private var search = ""
-
-  private var matches: [SelectedRepo] {
-    let needle = search.trimmingCharacters(in: .whitespaces).lowercased()
-    let all = model.repositories
-    guard !needle.isEmpty else { return all }
-    return all.filter { $0.slug.lowercased().contains(needle) || $0.repo.lowercased().contains(needle) }
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      PickerSearch(prompt: "Search repositories", text: $search) {
-        model.repositoryPickerOpen = false
-      }
-      Hairline()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 0) {
-          let repos = matches
-          if repos.isEmpty {
-            Text(model.catalog == nil ? "Loading…" : "No repositories match.")
-              .font(.app(13))
-              .foregroundStyle(palette.mutedForeground.color)
-              .padding(12)
-          } else {
-            PickerHeading(title: "You can work on")
-          }
-          ForEach(repos) { repo in
-            let position = model.draft.repos.firstIndex(of: repo)
-            PickerRow(
-              icon: nil,
-              title: repo.shortName,
-              detail: position == 0 && model.draft.repos.count > 1 ? "Working repository" : nil,
-              checked: position != nil
-            ) {
-              model.toggle(repo: repo)
-            }
-            .help(repo.slug)
-          }
-        }
-        .padding(.vertical, 4)
-      }
-      .frame(maxHeight: 300)
-      Hairline()
-      HStack(spacing: 12) {
-        Text(
-          model.draft.repos.isEmpty
-            ? "Without a repository the chat just answers."
-            : "The first is the working repository. Up to \(NewChatDraft.maxContextRepos) more for context."
-        )
-        .font(.app(12))
-        .foregroundStyle(palette.mutedForeground.color)
-        .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
-        Button("Done") { model.repositoryPickerOpen = false }
-          .buttonStyle(.app(.primary, height: 28, padding: 12, fontSize: 13))
-      }
-      .padding(12)
-    }
-    .frame(width: 340)
   }
 }

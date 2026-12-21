@@ -148,6 +148,4 @@ struct NewChatDraft: Codable, Equatable {
   var repos: [SelectedRepo] = []
   var environment: EnvironmentRef?
   var selection = ModelSelection()
-
-  static let maxContextRepos = 4
 }

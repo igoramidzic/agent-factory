@@ -19,7 +19,7 @@ Check team model overrides too. The registry also supports Google and Anthropic.
 
 ## Private chat in the API
 
-Enable the [web chat](workspace-chat.md) on the API. Apply migrations through [0028](../packages/db/migrations/0028_chat_projects.sql) and upgrade every API, dispatcher and runner sharing the database before setting `AF_CONVERSATIONS_ENABLED=true` on the API. Older services can expose task data in shared views. Keep the updated readers in place when turning the flag off. Turning it off stops new chat submissions and processing. Pending turns wait until it is enabled again.
+The API runs [web chat](workspace-chat.md) on every deployment. Apply all [migrations](../packages/db/migrations) and upgrade every API, dispatcher and runner sharing the database together. Older services can expose task data in shared views.
 
 The API needs access to the selected model, including team author defaults. New chats use the opening model for a separate [title request](runners.md#task-titles-during-startup) by default. `AF_TITLE_MODEL` overrides or disables that request without changing which model answers the chat. Keep the service running with CPU available between requests so it can finish a turn after the browser disconnects. `AF_CONVERSATION_MAX` defaults to 8 concurrent turns across replicas sharing a schema. The new-task limit per user applies separately to chats and box tasks. The two queues still share database and model resources.
 

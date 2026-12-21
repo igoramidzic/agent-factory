@@ -46,7 +46,7 @@ Public text is entered explicitly to avoid carrying private context into the req
 
 **PR 5 verification.** The [focused suite](testing.md#run-the-integrations) passed all 97 tests. `pnpm check` and `pnpm build` passed. `pnpm test:coverage` passed 1,232 tests in 120 files with PostgreSQL, process and Podman integrations enabled. V8 covered 565 of 605 changed executable lines (93.39%) against `e8b6631`, including new source files. Overall line coverage was 93.08%.
 
-**PR 5 constraints at delivery.** [Migration 0025](../packages/db/migrations/0025_private_publications.sql) and compatible queue readers are required even when publication is off. Follow [the rollout order](runners.md#publishing-private-drafts). Keep private execution, edits and publication off on process-based deployments. Hosted writes used controlled GitHub and GitLab fixtures. Live hosted publication, live reviewer behavior and Cloud Run are unverified. [Hydrogen 42](hydrogen/42-private-draft-transport.md) covers draft transport. [Hydrogen 43](hydrogen/43-private-publication-routing.md) is ready for comparison against upstream `main`. Company routing and lease checks remain unverified.
+**PR 5 constraints at delivery.** [Migration 0025](../packages/db/migrations/0025_private_publications.sql) and compatible queue readers are required even when publication is off. Follow [the rollout order](runners.md#publishing-private-drafts). Keep private execution, edits and publication off on process-based deployments. Hosted writes used controlled GitHub and GitLab fixtures. Live hosted publication, live reviewer behavior and Cloud Run are unverified.
 
 **PR 6 · Read and discuss a GitLab MR · Delivered on `main` · `4cf1d18`**
 
@@ -56,7 +56,7 @@ The [service](../apps/api/src/reviews.ts) and [turn store](../packages/db/src/re
 
 **Verification.** The [focused suite](testing.md#run-the-integrations) passed 158 tests. `pnpm check`, `pnpm build` and `pnpm test:coverage` passed. Both full test runs passed 1,241 tests across 122 files with PostgreSQL, process and Podman integrations. V8 covered 537 of 564 changed executable lines (95.21%) against `c8e008e`, including new files. Overall line coverage was 93.15%. [Browser and API trials](workspace-v1.md#verified-gitlab-reviews) used two fixture accounts and scripted Pi. The browser used the built app on a separate prefixed test server because the development server was already active. No shared service was restarted.
 
-**PR 6 constraints at delivery.** Apply [0026](../packages/db/migrations/0026_private_reviews.sql) and upgrade compatible conversation readers even when Reviews is off. Follow the [rollout and rollback guidance](cloud-run.md#read-only-gitlab-reviews). Fork review, public actions and job logs remain unavailable. The first answer required 24 local provider GETs. Live GitLab, real model quality, Cloud Run and company restrictions remain unverified. [Hydrogen 44](hydrogen/44-personal-review-scope.md) asks whether private project restrictions also apply outside catalog selection. The review is ready for comparison with upstream `main`.
+**PR 6 constraints at delivery.** Apply [0026](../packages/db/migrations/0026_private_reviews.sql) and upgrade compatible conversation readers even when Reviews is off. Follow the [rollout and rollback guidance](cloud-run.md#read-only-gitlab-reviews). Fork review, public actions and job logs remain unavailable. The first answer required 24 local provider GETs. Live GitLab, real model quality, Cloud Run and company restrictions remain unverified.
 
 ### Workspace v1
 
@@ -76,7 +76,7 @@ The expanded scope included the optional [approved mirror](runners.md#optional-a
 
 **Verification.** Node 24 passed `pnpm check`, `pnpm build` and `pnpm test:coverage`. Each full run passed 1,308 tests across 131 files with no skipped tests. The [integration suites](testing.md#run-the-integrations) used disposable PostgreSQL, process tests, local Git, real Podman, the prepared pnpm image and an approved bundle fixture. V8 reported 93.32% line coverage, 85.15% branch coverage and 95.63% of changed executable lines (941 of 984 LCOV lines against `4cf1d18`). Vite warned about the main bundle size. The local app was refreshed with the additive migration. A browser check confirmed one composer with Ask, Plan and Edit, with GitLab still disabled in the local profile.
 
-**Rollout.** Apply [0027](../packages/db/migrations/0027_discussion_actions.sql), drain incompatible workers and upgrade all readers before enabling actions. [Feature switches](cloud-run.md#optional-review-actions) default off. The v1 commits reached upstream `main` through `a473236`. No hosted rollout, live GitLab write or production mirror request was made. [Hydrogen 45](hydrogen/45-personal-gitlab-actions.md) asks about company-only routing and distinct write and trace permissions. The v1 changes are available for comparison.
+**Rollout.** Apply [0027](../packages/db/migrations/0027_discussion_actions.sql), drain incompatible workers and upgrade all readers before enabling actions. [Feature switches](cloud-run.md#optional-review-actions) default off. The v1 commits reached upstream `main` through `a473236`. No hosted rollout, live GitLab write or production mirror request was made.
 
 ### Chat projects and optional repositories
 
@@ -84,7 +84,7 @@ The user prioritized general chat and project folders ahead of the deferred back
 
 Verification against `a473236` used Node 24, PostgreSQL, local Git, process tests and real Podman with offline pnpm fixtures. The coverage run passed all 1,331 tests across 134 files. V8 measured 93.37% line coverage, 85.44% branch coverage and 96.79% of changed executable lines (453 of 468). The build passed with the existing bundle size warning. At 320 and 1440 pixels, the bundled app with a scripted model handled empty, single and multiple selections, attaching repositories to an existing chat, and project creation, moves, renames and deletion. The local app also loaded the new controls after migration.
 
-**Composer follow-up.** The user asked for a bottom-aligned text box with no activity feed, attachment controls or mode switch. Environment and repository choices appear above the first prompt and disappear after sending. The web app groups history by environment and preserves existing project associations. The task board remains available at `/?tasks=mine`. Older API turn formats remain compatible.
+**Composer follow-up.** The user asked for a bottom-aligned text box with no activity feed, attachment controls or mode switch. Environment and repository choices appear above the first prompt and disappear after sending. The web app groups history by environment and preserves existing project associations. Older task board links open New chat. Older API turn formats remain compatible.
 
 Apply [migration 0033](../packages/db/migrations/0033_workspace_route.sql) and upgrade conversation readers together. The new controls use the catalog capability. Older clients still submit repository-backed work. See the [test record](workspace-v1.md#start-a-chat-without-a-repository). Hosted rollout and live provider checks remain pending.
 

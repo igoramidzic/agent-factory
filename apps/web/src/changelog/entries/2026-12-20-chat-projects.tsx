@@ -37,7 +37,7 @@ function Demo() {
           ? "Work in " +
             selected[0] +
             (selected.length > 1 ? " · Read " + selected.slice(1).join(", ") : "")
-          : "Ask a question without a repository."}
+          : "Select repositories for this environment."}
       </p>
     </div>
   );
@@ -47,10 +47,10 @@ export const entry: ChangelogNote = {
   sequence: 1,
   kind: "new",
   icon: FolderOpenIcon,
-  title: "Start a chat with or without code",
-  summary: "Ask a general question or give a chat access to one or more repositories.",
+  title: "Work across repositories in chat",
+  summary: "Group repositories in an environment to compare their code in one chat.",
   points: [
-    "Send a question right away or select repositories before your first message.",
+    "Choose an environment before your first message.",
     "Edit in the first repository and compare code from up to four more.",
   ],
   Demo,

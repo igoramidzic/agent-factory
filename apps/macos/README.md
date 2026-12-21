@@ -1,7 +1,7 @@
 # Boxes for macOS
 
 A native SwiftUI client for the Agent Factory API. It covers the chat side of the web app: start a
-chat, pick an environment or repositories, follow the work as it streams, answer questions, queue
+chat, pick a saved environment, follow the work as it streams, answer questions, queue
 and steer messages, and look at what changed. It talks to the same `/v1` API as the web app, so the
 two can be used side by side.
 
@@ -29,31 +29,31 @@ you want to archive or distribute it.
 
 ⌘/ shows this list in the app, and ⌘K searches chats and commands.
 
-| Shortcut   | Action                             |
-| ---------- | ---------------------------------- |
-| ⌘N         | New chat                           |
-| ⌘K         | Search chats and commands          |
-| ⌘,         | Settings                           |
-| ⇧⌘T        | Change theme, with a live preview  |
-| ⌃⌘S        | Show or hide the sidebar           |
-| ⌥⌘B        | Show or hide the side panel        |
-| ⌘R         | Refresh                            |
-| ⌘/         | Keyboard shortcuts                 |
-| ⌥⌘↓ or ⌃⇥  | Next chat                          |
-| ⌥⌘↑ or ⌃⇧⇥ | Previous chat                      |
-| ⌘1 to ⌘9   | Open that chat in the sidebar      |
-| ⌘L         | Focus the message box              |
-| ⌘.         | Stop the running chat              |
-| ⌘J         | Jump to the latest message         |
-| ⇧⌘M        | Choose a model                     |
-| ⇧⌘O        | Choose repositories, in a new chat |
-| ⌘I         | Show or hide details               |
-| ⇧⌘C        | Copy the chat as Markdown          |
-| ⇧⌘A        | Archive the chat                   |
-| ↵          | Send                               |
-| ⇧↵         | New line                           |
-| ⌘↵         | Queue a message for the next turn  |
-| Esc        | Cancel editing a queued message    |
+| Shortcut   | Action                              |
+| ---------- | ----------------------------------- |
+| ⌘N         | New chat                            |
+| ⌘K         | Search chats and commands           |
+| ⌘,         | Settings                            |
+| ⇧⌘T        | Change theme, with a live preview   |
+| ⌃⌘S        | Show or hide the sidebar            |
+| ⌥⌘B        | Show or hide the side panel         |
+| ⌘R         | Refresh                             |
+| ⌘/         | Keyboard shortcuts                  |
+| ⌥⌘↓ or ⌃⇥  | Next chat                           |
+| ⌥⌘↑ or ⌃⇧⇥ | Previous chat                       |
+| ⌘1 to ⌘9   | Open that chat in the sidebar       |
+| ⌘L         | Focus the message box               |
+| ⌘.         | Stop the running chat               |
+| ⌘J         | Jump to the latest message          |
+| ⇧⌘M        | Choose a model                      |
+| ⇧⌘O        | Choose an environment in a new chat |
+| ⌘I         | Show or hide details                |
+| ⇧⌘C        | Copy the chat as Markdown           |
+| ⇧⌘A        | Archive the chat                    |
+| ↵          | Send                                |
+| ⇧↵         | New line                            |
+| ⌘↵         | Queue a message for the next turn   |
+| Esc        | Cancel editing a queued message     |
 
 Each command is defined once, in `Boxes/Commands.swift`. The menu bar lists it and a key handler
 runs it as the key goes down, so a shortcut works even in the moment before the menu bar has
@@ -61,7 +61,7 @@ caught up with a change in the app.
 
 ## What stays in the web app
 
-Reviews, creating and managing environments, publishing a chat's changes, the task board and
+Reviews, creating and managing environments, publishing a chat's changes,
 container pages, and sign-in through a browser redirect. The side panel's Changes tab shows what a
 chat changed, but drafts are kept, discarded and published in the web app.
 

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import type { GitLabProjectDto, GitLabStatusResponse } from "@af/core/api-contract";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
@@ -14,52 +13,34 @@ const ledger = { name: "ledger", slug: "team/ledger", description: "Accounts", a
 const catalog = {
   tlas: [{ key: "FIN", name: "Finance", description: "", repos: [ledger] }],
 };
-function project(slug: string, overrides: Partial<GitLabProjectDto> = {}): GitLabProjectDto {
-  return {
-    slug,
-    description: "",
-    url: "https://gitlab.example/" + slug,
-    defaultBranch: "main",
-    role: "developer",
-    archived: false,
-    canPush: true,
-    state: "available",
-    ...overrides,
-  };
-}
-
 function Destination() {
   return <h1>{useLocation().pathname}</h1>;
 }
 
 function setup(
-  projects: GitLabProjectDto[] = [],
   taskModels?: { available: string[]; default: string; effort?: "low" | "medium" | "high" },
-  chat = false,
-  editing = false,
-  chatModes = false,
+  workspaceEnvironments = true,
 ) {
+  const environment = {
+    id: crypto.randomUUID(),
+    version: 1,
+    name: "Finance",
+    profile: "node" as const,
+    repositories: [{ tla: "FIN", repo: "ledger" }],
+  };
   const client = {
+    environments: async () => [environment],
     createConversation: vi.fn(async () => taskDetail({ id: "chat", workflow: "conversation" })),
-    listTasks: async () => ({ tasks: [taskDetail({ tla: "FIN", repo: "ledger" })] }),
-    gitlabStatus: async (): Promise<GitLabStatusResponse> => ({
-      projects,
-      url: "https://gitlab.example",
-      hasToken: true,
-      account: null,
-      token: null,
-      problem: null,
-      warnings: [],
-      repos: [],
-      catalogPath: null,
-    }),
     catalog: vi.fn(async () => ({
       ...catalog,
       ...(taskModels && { taskModels }),
-      ...(chat && { conversationsAvailable: true, chatModes }),
-      ...(editing && { executionAvailable: true, editingAvailable: true }),
+      workspaceEnvironments,
+      chatWorkspace: true,
+      chatModes: true,
+      conversationsAvailable: true,
+      executionAvailable: true,
+      editingAvailable: true,
     })),
-    setGitLabRepo: vi.fn(async () => {}),
     createTask: vi.fn(async () => taskDetail({ id: "created" })),
   };
   renderPage(
@@ -72,12 +53,12 @@ function setup(
   return {
     client,
     user: userEvent.setup(),
-    input: screen.getByLabelText(/Describe a task|Message/),
+    input: screen.getByLabelText("Message"),
   };
 }
 
 it("opens the model picker from a slash command before a repository is selected", async () => {
-  const { user, input, client } = setup([], { available: ["only"], default: "only" }, true);
+  const { user, input, client } = setup({ available: ["only"], default: "only" });
   await screen.findByRole("button", { name: "Task model" });
   await user.type(input, "/");
   expect(screen.queryByRole("option", { name: /archive/i })).toBeNull();
@@ -94,16 +75,13 @@ it("opens the model picker from a slash command before a repository is selected"
 });
 
 it("uses a single text input for questions and changes without modes or attachments", async () => {
-  const { user, input, client } = setup([], undefined, true, true, true);
+  const { user, input, client } = setup();
   await screen.findByRole("button", { name: "Send message" });
   for (const name of ["Ask", "Plan", "Edit", "Attach context"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   await user.type(input, "Fix the retry logic");
   expect(readDraft(draft)).not.toHaveProperty("intent");
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(
-    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("option"),
-  );
+  await chooseEnvironment(user);
   await user.type(input, "{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
@@ -113,12 +91,12 @@ it("uses a single text input for questions and changes without modes or attachme
 });
 
 it("carries an explicit pin into the created chat without saving its prompt", async () => {
-  const { user, input } = setup([], { available: ["a", "b", "c"], default: "b" }, true);
+  const { user, input } = setup({ available: ["a", "b", "c"], default: "b" });
   await user.click(await screen.findByRole("button", { name: "Task model" }));
   await user.click(screen.getByRole("button", { name: "Choose a model" }));
   await user.click(screen.getByRole("option", { name: "B" }));
   await user.keyboard("{Escape}");
-  await chooseRecent(user);
+  await chooseEnvironment(user);
   await user.type(input, "Help{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(readDraft(draftKey("", "me", "chat"))).toEqual({ text: "", repo: null, pinned: true });
@@ -126,11 +104,11 @@ it("carries an explicit pin into the created chat without saving its prompt", as
 });
 
 it("lets a chat start with light thinking even when only one model is listed", async () => {
-  const { user, input, client } = setup([], { available: ["only"], default: "only" }, true);
+  const { user, input, client } = setup({ available: ["only"], default: "only" });
   await user.click(await screen.findByRole("button", { name: "Task model" }));
   await screen.findByRole("slider", { name: "Thinking" });
   await user.keyboard("{Home}{Escape}");
-  await chooseRecent(user);
+  await chooseEnvironment(user);
   await user.type(input, "Explain retries{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
   expect(client.createConversation).toHaveBeenCalledWith(
@@ -139,114 +117,55 @@ it("lets a chat start with light thinking even when only one model is listed", a
   expect(screen.queryByLabelText("About switching models")).toBeNull();
 });
 
-it("retains an unsent message if the server stops offering chat", async () => {
-  localStorage.setItem(
-    draft,
-    JSON.stringify({ text: "Ask a question", conversation: true, repo: { slug: ledger.slug } }),
-  );
-  const { user, input, client } = setup();
-  await screen.findByText(/Chat is unavailable/);
+async function chooseEnvironment(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Environment" }));
+  await user.click(await screen.findByRole("option", { name: "Finance" }));
+}
+
+it("preserves unsent text on an incompatible server without falling back to a task", async () => {
+  localStorage.setItem(draft, JSON.stringify({ text: "Keep this", repo: { slug: ledger.slug } }));
+  const { client, user, input } = setup(undefined, false);
+  await screen.findByText(/Could not load the chat workspace/);
+  expect(
+    screen.queryByRole("button", { name: /Choose repository|Add repositories|Start task/ }),
+  ).toBeNull();
   await user.type(input, "{Enter}");
+  expect(readDraft(draft).text).toBe("Keep this");
   expect(client.createTask).not.toHaveBeenCalled();
-  expect(readDraft(draft).text).toEqual("Ask a question");
-  await user.clear(input);
-  await screen.findByText(/can publish changes automatically/);
+  expect(client.createConversation).not.toHaveBeenCalled();
 });
 
-it("uses chat on older chat servers even when editing is unavailable", async () => {
-  const { client, user, input } = setup([], undefined, true);
-  await screen.findByRole("button", { name: "Send message" });
-  await user.type(input, "Explain backoff");
-  expect(readDraft(draft).conversation).toBe(true);
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(
-    within(await screen.findByRole("group", { name: "Recently used" })).getByRole("option"),
-  );
-  await user.click(screen.getByRole("button", { name: "Send message" }));
+it("requires an environment and retries a failed chat with the same request ID", async () => {
+  const { client, user, input } = setup();
+  await user.type(input, "Try this{Enter}");
+  expect(client.createConversation).not.toHaveBeenCalled();
+  await chooseEnvironment(user);
+  client.createConversation.mockRejectedValueOnce(new Error("Try later"));
+  await user.type(input, "{Enter}");
+  await screen.findByText(/Try later/);
+  expect(readDraft(draft).text).toBe("Try this");
+  await user.type(input, "{Enter}");
   await screen.findByRole("heading", { name: "/c/chat" });
-  expect(client.createTask).not.toHaveBeenCalled();
-  expect(client.createConversation).toHaveBeenCalledWith({
-    prompt: "Explain backoff",
-    repo: "ledger",
-    tla: "FIN",
-    requestId: expect.any(String) as string,
-  });
-});
-
-it("shows the configured default and sends the chosen model with the task", async () => {
-  const { user, client, input } = setup([], {
-    available: ["gemini-a", "claude-b"],
-    default: "claude-b",
-  });
-  const picker = await screen.findByRole("combobox", { name: "Task model" });
-  expect(picker.textContent).toContain("Claude B");
-  await user.click(picker);
-  await user.click(await screen.findByRole("option", { name: "Gemini A" }));
-  await user.type(input, "Change exports");
-  expect(readDraft(draft).model).toBe("gemini-a");
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  const recent = await screen.findByRole("group", { name: "Recently used" });
-  await user.click(within(recent).getByRole("option"));
-  await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/c/created" });
-  expect(client.createTask).toHaveBeenCalledWith({
-    tla: "FIN",
-    repo: "ledger",
-    prompt: "Change exports",
-    model: "gemini-a",
-  });
+  expect(client.createConversation).toHaveBeenCalledTimes(2);
+  expect(client.createConversation.mock.calls[1]).toEqual(client.createConversation.mock.calls[0]);
   expect(localStorage.getItem(draft)).toBeNull();
 });
 
-it("refreshes a removed model before submitting the draft", async () => {
-  const { client, user, input } = setup([], {
-    available: ["gemini-a", "claude-b"],
-    default: "gemini-a",
-  });
-  await user.click(await screen.findByRole("combobox", { name: "Task model" }));
-  await user.click(await screen.findByRole("option", { name: "Claude B" }));
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("option", { name: /^ledger/ }));
-  client.catalog.mockResolvedValue({
-    ...catalog,
-    taskModels: { available: ["gemini-a"], default: "gemini-a" },
-  });
-  await user.type(input, "Update docs{Enter}");
+it("rechecks the selected model before submitting", async () => {
+  const { client, user, input } = setup({ available: ["a", "b", "c"], default: "b" });
+  await chooseEnvironment(user);
+  const current = await client.catalog();
+  client.catalog.mockResolvedValue({ ...current, taskModels: { available: ["a"], default: "a" } });
+  await user.type(input, "Change this{Enter}");
   await screen.findByText(/model is no longer available/);
-  expect(client.createTask).not.toHaveBeenCalled();
-  expect(screen.getByLabelText("Task model").textContent).toContain("Gemini A");
-  await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/c/created" });
-  expect(client.createTask).toHaveBeenCalledWith(expect.objectContaining({ model: "gemini-a" }));
-});
-
-async function chooseRecent(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  const recent = await screen.findByRole("group", { name: "Recently used" });
-  await user.click(within(recent).getByRole("option"));
-}
-
-it("shows a lone model as text and sends it without a choice to make", async () => {
-  const { user, client, input } = setup([], {
-    available: ["vertex:gemini-3-pro"],
-    default: "vertex:gemini-3-pro",
-  });
-  const label = await screen.findByLabelText("Task model");
-  expect(label.textContent).toBe("Gemini 3 Pro");
-  expect(screen.queryByRole("combobox", { name: "Task model" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Task model" })).toBeNull();
-  await user.type(input, "Change exports");
-  await chooseRecent(user);
-  await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/c/created" });
-  expect(JSON.stringify(client.createTask.mock.calls)).not.toContain("effort");
-  expect(client.createTask).toHaveBeenCalledWith(
-    expect.objectContaining({ model: "vertex:gemini-3-pro" }),
-  );
+  expect(client.createConversation).not.toHaveBeenCalled();
+  await user.type(input, "{Enter}");
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(expect.objectContaining({ model: "a" }));
 });
 
 it("slides through the recommended set, then through one chosen model's thinking", async () => {
-  const { user, client, input } = setup([], {
+  const { user, client, input } = setup({
     available: ["hydrogen-1", "neon-2", "argon-3"],
     default: "neon-2",
     effort: "medium",
@@ -283,11 +202,11 @@ it("slides through the recommended set, then through one chosen model's thinking
   await user.keyboard("{Escape}");
   expect(picker.textContent).toBe("Hydrogen 1High");
 
+  await chooseEnvironment(user);
   await user.type(input, "Change exports");
-  await chooseRecent(user);
-  await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/c/created" });
-  expect(client.createTask).toHaveBeenCalledWith(
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await screen.findByRole("heading", { name: "/c/chat" });
+  expect(client.createConversation).toHaveBeenCalledWith(
     expect.objectContaining({ model: "hydrogen-1", effort: "high" }),
   );
 });
@@ -297,7 +216,7 @@ it("returns to the recommended default from the model list", async () => {
     draft,
     JSON.stringify({ text: "", repo: null, model: "argon-3", effort: "low", pinned: true }),
   );
-  const { user } = setup([], { available: ["hydrogen-1", "neon-2", "argon-3"], default: "neon-2" });
+  const { user } = setup({ available: ["hydrogen-1", "neon-2", "argon-3"], default: "neon-2" });
   const picker = await screen.findByRole("button", { name: "Task model" });
   expect(picker.textContent).toBe("Argon 3Light");
   await user.click(picker);
@@ -308,151 +227,4 @@ it("returns to the recommended default from the model list", async () => {
   ).toBe("Neon 2, Medium");
   expect(readDraft(draft)).toMatchObject({ model: "neon-2", effort: "medium" });
   expect(readDraft(draft).pinned).toBeFalsy();
-});
-
-it("requires an explicit repository, preserves a failed request and clears it only on success", async () => {
-  const { client, user, input } = setup();
-  await user.type(input, "  Change{Shift>}{Enter}{/Shift}exports {Enter}");
-  expect(screen.getByRole("alert").textContent).toContain("Choose a repository");
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  const search = screen.getByRole("combobox", { name: "Search repositories" });
-  await user.type(search, "accounts");
-  expect(client.createTask).not.toHaveBeenCalled();
-  // The search keeps the focus while the arrows move through the results.
-  const recent = await screen.findByRole("group", { name: "Recently used" });
-  const ledgerOption = within(recent).getByRole("option");
-  await waitFor(() => expect(ledgerOption.getAttribute("aria-selected")).toBe("true"));
-  await user.keyboard("{ArrowDown}{ArrowUp}");
-  expect(document.activeElement).toBe(search);
-  expect(ledgerOption.getAttribute("aria-selected")).toBe("true");
-  await user.keyboard("{Enter}");
-  expect(client.createTask).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(input);
-
-  client.createTask.mockRejectedValueOnce(new Error("Queue full"));
-  await user.keyboard("{Enter}");
-  await screen.findByText("Queue full");
-  expect(readDraft(draft)).toMatchObject({
-    text: "  Change\nexports ",
-    repo: { slug: ledger.slug },
-  });
-  await user.click(screen.getByRole("button", { name: "Start task" }));
-  await screen.findByRole("heading", { name: "/c/created" });
-  expect(client.createTask).toHaveBeenLastCalledWith({
-    tla: "FIN",
-    repo: "ledger",
-    prompt: "Change\nexports",
-  });
-  expect(client.setGitLabRepo).not.toHaveBeenCalled();
-  expect(localStorage.getItem(draft)).toBeNull();
-});
-
-it("keeps blocked recent projects out of the picker’s eligible results and adds a new project before submitting", async () => {
-  const { client, user, input } = setup([
-    project("TEAM/ledger", { canPush: false, role: "reporter" }),
-    project("team/old", { archived: true }),
-    project("team/blank", { defaultBranch: null }),
-    project("team/fresh"),
-  ]);
-  await user.type(input, "Add release notes");
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  const blocked = await screen.findByRole("group", { name: "No access to push" });
-  expect(
-    within(blocked)
-      .getAllByRole("option")
-      .map((option) => option.getAttribute("aria-disabled")),
-  ).toEqual(["true", "true", "true"]);
-  expect(screen.queryByRole("group", { name: "Recently used" })).toBeNull();
-  await user.click(screen.getByRole("option", { name: "fresh" }));
-  client.setGitLabRepo.mockImplementationOnce(async () => {
-    client.catalog.mockResolvedValue({
-      tlas: [{ ...catalog.tlas[0]!, repos: [{ ...ledger, slug: "team/fresh", name: "fresh" }] }],
-    });
-  });
-  await user.click(screen.getByRole("button", { name: "Start task" }));
-  await waitFor(() =>
-    expect(client.createTask).toHaveBeenCalledWith({
-      prompt: "Add release notes",
-      tla: "FIN",
-      repo: "fresh",
-    }),
-  );
-  expect(client.setGitLabRepo).toHaveBeenCalledWith("team/fresh", true);
-});
-
-it("refuses to submit if the selected catalog entry was reassigned", async () => {
-  const { client, user, input } = setup();
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await user.click(await screen.findByRole("option", { name: /^ledger/ }));
-  client.catalog.mockResolvedValue({
-    tlas: [{ ...catalog.tlas[0]!, repos: [{ ...ledger, slug: "other/ledger" }] }],
-  });
-  await user.type(input, "Update docs{Enter}");
-  await screen.findByText(/team\/ledger is unavailable/);
-  expect(client.createTask).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Clear repository" }));
-  expect(readDraft(draft)).toEqual({ text: "Update docs", repo: null });
-});
-
-it("searches the local GitHub account, saves the provider and submits the exact workspace ref", async () => {
-  const user = userEvent.setup();
-  const item = {
-    slug: "me/fresh",
-    description: "Calendar",
-    canPush: true,
-    archived: false,
-    defaultBranch: "main",
-  };
-  const gitlabStatus = vi.fn();
-  const addGitHubRepo = vi.fn(async () => ({ tla: "github", repo: "me/fresh" }));
-  const createTask = vi.fn(async () => taskDetail({ id: "created" }));
-  const githubStatus = vi.fn(async () => ({
-    login: "me",
-    projects: [item, { ...item, slug: "me/old", archived: true }, { ...item, slug: "me/listed" }],
-  }));
-  renderPage(
-    <Routes>
-      <Route path="/" element={<TaskComposer />} />
-      <Route path="/c/:id" element={<Destination />} />
-    </Routes>,
-    {
-      path: "*",
-      session: { gitlabAvailable: false },
-      client: {
-        listTasks: async () => ({ tasks: [] }),
-        catalog: async () => ({
-          githubAvailable: true,
-          tlas: [
-            {
-              ...catalog.tlas[0]!,
-              repos: [
-                { ...ledger, scmProvider: "github", slug: "https://github.com/me/listed.git" },
-              ],
-            },
-          ],
-        }),
-        githubStatus,
-        addGitHubRepo,
-        createTask,
-        gitlabStatus,
-      },
-    },
-  );
-  expect(githubStatus).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Choose repository" }));
-  await screen.findByRole("option", { name: /^fresh/ });
-  expect(screen.queryByText(/@me/)).toBeNull();
-  expect(gitlabStatus).not.toHaveBeenCalled();
-  expect(screen.getAllByRole("option", { name: /listed/ })).toHaveLength(1);
-  expect(screen.getByRole("option", { name: /Archived/ }).getAttribute("aria-disabled")).toBe(
-    "true",
-  );
-  await user.type(screen.getByRole("combobox", { name: "Search repositories" }), "fresh");
-  expect(screen.queryByText("me/old")).toBeNull();
-  await user.click(screen.getByRole("option", { name: /^fresh/ }));
-  expect(readDraft(draft).repo).toEqual({ slug: "me/fresh", provider: "github" });
-  await user.type(screen.getByLabelText("Describe a task"), "Fix dates{Enter}");
-  await screen.findByText("/c/created");
-  expect(addGitHubRepo).toHaveBeenCalledWith("me/fresh");
-  expect(createTask).toHaveBeenCalledWith({ tla: "github", repo: "me/fresh", prompt: "Fix dates" });
 });

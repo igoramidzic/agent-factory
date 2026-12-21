@@ -87,7 +87,6 @@ function setup(initial: WorkspaceEnvironment[] = [], extra: Partial<AgentFactory
     {
       path: "*",
       route: "/?project=" + projectId,
-      session: { suggestionsAvailable: false },
       client: {
         async *streamTaskUpdates() {
           yield { kind: "sync" };

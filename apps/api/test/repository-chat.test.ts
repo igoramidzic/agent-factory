@@ -35,7 +35,6 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      conversationsEnabled: true,
       gitlabEnabled: false,
       maxActiveTasks: 1,
     });

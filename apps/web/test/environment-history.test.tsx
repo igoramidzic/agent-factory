@@ -57,7 +57,6 @@ function page({
     {
       path: "*",
       route,
-      session: { suggestionsAvailable: false },
       client: {
         async *streamTaskUpdates() {
           yield { kind: "sync" };

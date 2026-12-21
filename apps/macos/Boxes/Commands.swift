@@ -27,7 +27,7 @@ extension FocusedValues {
 enum AppCommand: CaseIterable {
   case newChat, search
   case toggleSidebar, toggleDetails, togglePanel, changeTheme, refresh
-  case focusMessage, chooseModel, chooseRepositories, stop, jumpToLatest, copyMarkdown, archive
+  case focusMessage, chooseModel, chooseEnvironment, stop, jumpToLatest, copyMarkdown, archive
   case nextChat, previousChat
   case shortcuts
 
@@ -42,7 +42,7 @@ enum AppCommand: CaseIterable {
     case .refresh: "r"
     case .focusMessage: "l"
     case .chooseModel: "m"
-    case .chooseRepositories: "o"
+    case .chooseEnvironment: "o"
     case .stop: "."
     case .jumpToLatest: "j"
     case .copyMarkdown: "c"
@@ -56,7 +56,7 @@ enum AppCommand: CaseIterable {
   var modifiers: EventModifiers {
     switch self {
     case .toggleSidebar: [.control, .command]
-    case .changeTheme, .chooseModel, .chooseRepositories, .copyMarkdown, .archive:
+    case .changeTheme, .chooseModel, .chooseEnvironment, .copyMarkdown, .archive:
       [.shift, .command]
     case .nextChat, .previousChat, .togglePanel: [.option, .command]
     default: .command
@@ -74,7 +74,7 @@ enum AppCommand: CaseIterable {
     case .refresh: "Refresh"
     case .focusMessage: "Focus Message Box"
     case .chooseModel: "Choose Model…"
-    case .chooseRepositories: "Choose Repositories…"
+    case .chooseEnvironment: "Choose Environment…"
     case .stop: "Stop"
     case .jumpToLatest: "Jump to Latest"
     case .copyMarkdown: "Copy as Markdown"
@@ -89,7 +89,7 @@ enum AppCommand: CaseIterable {
     switch self {
     case .changeTheme, .shortcuts: true
     case .toggleDetails, .togglePanel, .jumpToLatest, .copyMarkdown: state.chatOpen
-    case .chooseRepositories: state.ready && !state.chatOpen
+    case .chooseEnvironment: state.ready && !state.chatOpen
     case .stop: state.live
     case .archive: state.canArchive
     case .nextChat, .previousChat: !state.chats.isEmpty
@@ -102,7 +102,7 @@ enum AppCommand: CaseIterable {
     // Anything but the two commands that open the search box closes it.
     if self != .search && self != .changeTheme { model.palette = nil }
     // The commands that open a popover close it again themselves.
-    if ![.chooseModel, .chooseRepositories, .toggleDetails].contains(self) {
+    if ![.chooseModel, .chooseEnvironment, .toggleDetails].contains(self) {
       model.floating.dismiss()
     }
     switch self {
@@ -115,13 +115,11 @@ enum AppCommand: CaseIterable {
     case .refresh: Task { await model.refresh() }
     case .focusMessage: model.focusComposer += 1
     case .chooseModel:
-      model.repositoryPickerOpen = false
       model.environmentPickerOpen = false
       if model.hasModelPicker { model.modelPickerOpen.toggle() }
-    case .chooseRepositories:
+    case .chooseEnvironment:
       model.modelPickerOpen = false
-      model.environmentPickerOpen = false
-      if model.hasRepositoryPicker { model.repositoryPickerOpen.toggle() }
+      if model.hasEnvironmentPicker { model.environmentPickerOpen.toggle() }
     case .stop: Task { await model.currentChat?.cancel() }
     case .jumpToLatest: model.jumpToLatest += 1
     case .copyMarkdown:
@@ -230,7 +228,7 @@ struct AppCommands: Commands {
     CommandMenu("Chat") {
       item(.focusMessage, state)
       item(.chooseModel, state)
-      item(.chooseRepositories, state)
+      item(.chooseEnvironment, state)
       Divider()
       item(.stop, state)
       item(.jumpToLatest, state)

@@ -11,7 +11,6 @@ export interface SelectedRepo {
 export const MAX_CONTEXT_REPOS = 4;
 
 export interface Draft {
-  conversation?: boolean;
   model?: string;
   effort?: Effort;
   /** A specific model rather than the recommended set. */
@@ -23,14 +22,6 @@ export interface Draft {
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", repo: null };
-
-/** An incomplete draft stays in the composer, even on repeated Enter presses. */
-export function prepareTask({ text, repo }: Draft, general = false) {
-  const prompt = text.trim();
-  if (!prompt) return { kind: "empty" } as const;
-  if (!repo && !general) return { kind: "missing-repo" } as const;
-  return { kind: "ready", prompt, repo } as const;
-}
 
 export function draftKey(base: string, user: string, taskId?: string) {
   return `agent-factory.draft:${base}:${user}:${taskId ?? "new"}`;
@@ -65,7 +56,6 @@ export function readDraft(key: string): Draft {
             : [];
         return {
           text: saved.text,
-          ...(typeof saved.conversation === "boolean" && { conversation: saved.conversation }),
           repo,
           ...(contextRepos.length && { contextRepos }),
           ...(repo &&
@@ -87,7 +77,7 @@ export function readDraft(key: string): Draft {
 
 export function saveDraft(key: string, draft: Draft) {
   try {
-    if (!draft.text && !draft.repo && !draft.model && !draft.pinned && !draft.conversation)
+    if (!draft.text && !draft.repo && !draft.model && !draft.pinned)
       window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, JSON.stringify(draft));
   } catch {

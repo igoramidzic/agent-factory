@@ -179,7 +179,6 @@ it.skipIf(!hasTestDatabase)(
       store,
       titleModel,
       auth: createTokenAuth(store),
-      conversationsEnabled: true,
       executionEnabled: true,
       editingEnabled: true,
       privateRepositories: repositories,

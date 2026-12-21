@@ -74,10 +74,6 @@ import {
   sideQuestionSchema,
   sendMessageRequestSchema,
   queuedMessageActionSchema,
-  automationChangeSchema,
-  startSuggestionRequestSchema,
-  suggestionThreadsQuerySchema,
-  suggestionDismissalSchema,
   validateEscalationAnswer,
   type AuthProvider,
   type CatalogQuery,
@@ -128,7 +124,6 @@ import type { GitLabSignIn } from "./gitlab-signin";
 import type { Reviews } from "./reviews";
 import type { TaskRequests } from "./requests";
 import type { createSideChats } from "./side-chats";
-import type { Suggestions } from "./suggestions";
 import type { OidcSignIn } from "./oidc-signin";
 import { generateMcpToken, hashToken } from "./auth";
 import { HttpError, publicError } from "./errors";
@@ -144,7 +139,6 @@ export interface AppOptions {
   jiraPersonalGitLab?: (user: string) => Promise<boolean>;
   store: TaskStore & DirectoryStore & RunnerRegistry;
   auth: AuthProvider;
-  conversationsEnabled?: boolean;
   sideChats?: ReturnType<typeof createSideChats>;
   executionEnabled?: boolean;
   editingEnabled?: boolean;
@@ -167,7 +161,6 @@ export interface AppOptions {
   github?: ReturnType<typeof createGitHubConnect>;
   /** The configured project directory. Absent: the GitLab routes answer 404. */
   gitlab?: GitLabConnect;
-  suggestions?: Suggestions;
   reviews?: Reviews;
   /** Lists a repository's pull or merge requests. Absent: the route answers 404. */
   requests?: TaskRequests;
@@ -332,9 +325,7 @@ class RateLimiter {
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
-  const imageModels = options.conversationsEnabled
-    ? await chatImageModels(options.taskModels?.available ?? [])
-    : [];
+  const imageModels = await chatImageModels(options.taskModels?.available ?? []);
   function checkTurn(turn: ChatTurn | undefined, model: string | undefined, repo: Repo | null) {
     if (!turn) return;
     if (!repo && (turn.intent !== "ask" || turn.attachment?.kind === "source"))
@@ -356,14 +347,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       if (problem) throw new HttpError(422, "invalid_attachment", problem);
     }
   }
-  if (
-    options.gitlabEnabled === false &&
-    (options.gitlab || options.gitlabSignIn || options.suggestions)
-  ) {
+  if (options.gitlabEnabled === false && (options.gitlab || options.gitlabSignIn)) {
     throw new Error("GitLab services cannot be registered while GitLab is disabled.");
   }
-  const reviews =
-    options.gitlabEnabled && options.conversationsEnabled ? options.reviews : undefined;
+  const reviews = options.gitlabEnabled ? options.reviews : undefined;
   const github = auth.id === "local" ? options.github : undefined;
   const enabledRepo = (repo: Pick<Repo, "scmProvider">) =>
     repo.scmProvider === "github"
@@ -451,7 +438,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     return task;
   };
 
-  const sideChats = options.conversationsEnabled ? options.sideChats : undefined;
+  const sideChats = options.sideChats;
   /** Only the requester is told: listing reads with their access to the repository. */
   const requestsProvider = (
     task: Task,
@@ -471,9 +458,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     const pending = task.status === "awaiting_input" ? await store.getPendingInput(task.id) : null;
     const info = names ?? (await new NameLookup(store).forTask(task));
     const state =
-      options.conversationsEnabled &&
-      task.options.workflow === "conversation" &&
-      !task.options.reviewOnly
+      task.options.workflow === "conversation" && !task.options.reviewOnly
         ? parseState(task.state)
         : undefined;
     const showPins =
@@ -564,23 +549,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
     const search = query.search?.toLowerCase();
     return {
-      ...(options.conversationsEnabled && {
-        conversationsAvailable: true,
-        chatModes: true,
-        chatWorkspace: true,
-        workspaceRoutes: [managedWorkspaceRoute],
-        ...(options.privateRepositories && { workspaceEnvironments: true }),
-        chatGitLabDiscovery: !!taskGitLab,
-        imageModels,
+      conversationsAvailable: true,
+      chatModes: true,
+      chatWorkspace: true,
+      workspaceRoutes: [managedWorkspaceRoute],
+      ...(options.privateRepositories && { workspaceEnvironments: true }),
+      chatGitLabDiscovery: !!taskGitLab,
+      imageModels,
+      ...(options.executionEnabled && {
+        executionAvailable: true,
+        ...(options.editingEnabled && { editingAvailable: true }),
+        ...(options.editingEnabled &&
+          options.publicationProviders?.length &&
+          options.submitPublication && { publicationAvailable: true }),
       }),
-      ...(options.conversationsEnabled &&
-        options.executionEnabled && {
-          executionAvailable: true,
-          ...(options.editingEnabled && { editingAvailable: true }),
-          ...(options.editingEnabled &&
-            options.publicationProviders?.length &&
-            options.submitPublication && { publicationAvailable: true }),
-        }),
       ...(github && { githubAvailable: true }),
       ...additional,
       ...(options.taskModels && { taskModels: options.taskModels }),
@@ -1057,7 +1039,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           ...(options.gitlabEnabled === false && { gitlabAvailable: false }),
           ...(demo && { jiraDemo: true }),
           seesAllTasks: false,
-          suggestionsAvailable: !!options.suggestions,
           ...(reviews && (await reviews.available(principal.userId)) && { reviewsAvailable: true }),
         };
       });
@@ -1115,132 +1096,78 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         });
       }
 
-      api.get("/suggestions", async (request, reply) => {
+      api.get("/environments", async (request, reply) => {
         reply.header("cache-control", "private, no-store");
-        return options.suggestions?.list(principalOf(request).userId) ?? { suggestions: [] };
+        return store.environments(principalOf(request).userId);
       });
-
-      api.get("/suggestions/threads", (request, reply) => {
-        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
-        reply.header("cache-control", "private, no-store");
-        return options.suggestions.threads(
-          principalOf(request).userId,
-          parse(suggestionThreadsQuerySchema, request.query),
-        );
+      api.post("/environments", async (request) => {
+        const user = principalOf(request).userId;
+        const body = parse(saveEnvironmentSchema, request.body);
+        const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
+        const repos = body.repositories.map((ref) => selectedRepository(catalog, ref));
+        await Promise.all(repos.map((repo) => pin(user, repo)));
+        return store.saveEnvironment(user, body, repos);
       });
-
-      api.get("/suggestions/automation", async (request, reply) => {
-        reply.header("cache-control", "private, no-store");
-        if (!options.suggestions) return null;
-        return { enabled: await options.suggestions.automationKinds(principalOf(request).userId) };
-      });
-
-      api.put("/suggestions/automation", async (request) => {
-        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
-        return {
-          enabled: await options.suggestions.automationKinds(
-            principalOf(request).userId,
-            parse(automationChangeSchema, request.body),
-          ),
-        };
-      });
-
-      api.put("/suggestions/dismissal", async (request) => {
-        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
-        const input = parse(suggestionDismissalSchema, request.body);
-        await options.suggestions.setDismissed(principalOf(request).userId, input);
+      api.delete("/environments/:id", async (request) => {
+        const { id } = parse(idParams, request.params);
+        const { version } = parse(deleteEnvironmentQuerySchema, request.query);
+        await store.deleteEnvironment(principalOf(request).userId, id, version);
         return { ok: true };
       });
-
-      api.post("/suggestions/start", async (request) => {
-        if (!options.suggestions) throw new HttpError(404, "not_found", "Not found.");
-        const principal = principalOf(request);
-        const body = parse(startSuggestionRequestSchema, request.body);
-        if (body.model && !options.taskModels?.available.includes(body.model)) {
-          throw new HttpError(400, "invalid_request", "Choose an available task model.");
-        }
-        const task = await options.suggestions.start(
-          principal.userId,
-          body,
-          principal.isAdmin ? undefined : options.maxActiveTasks,
+      api.get("/chat-projects", async (request) => ({
+        projects: await store.chatProjects(principalOf(request).userId),
+      }));
+      api.post("/chat-projects", async (request) =>
+        store.saveChatProject(
+          principalOf(request).userId,
+          parse(saveChatProjectSchema, request.body),
+        ),
+      );
+      api.delete("/chat-projects/:id", async (request) => {
+        await store.deleteChatProject(
+          principalOf(request).userId,
+          parse(idParams, request.params).id,
         );
-        return detail(task, request);
+        return { ok: true };
       });
-
-      if (options.conversationsEnabled) {
-        api.get("/environments", async (request, reply) => {
-          reply.header("cache-control", "private, no-store");
-          return store.environments(principalOf(request).userId);
-        });
-        api.post("/environments", async (request) => {
-          const user = principalOf(request).userId;
-          const body = parse(saveEnvironmentSchema, request.body);
-          const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
-          const repos = body.repositories.map((ref) => selectedRepository(catalog, ref));
-          await Promise.all(repos.map((repo) => pin(user, repo)));
-          return store.saveEnvironment(user, body, repos);
-        });
-        api.delete("/environments/:id", async (request) => {
-          const { id } = parse(idParams, request.params);
-          const { version } = parse(deleteEnvironmentQuerySchema, request.query);
-          await store.deleteEnvironment(principalOf(request).userId, id, version);
-          return { ok: true };
-        });
-        api.get("/chat-projects", async (request) => ({
-          projects: await store.chatProjects(principalOf(request).userId),
-        }));
-        api.post("/chat-projects", async (request) =>
-          store.saveChatProject(
-            principalOf(request).userId,
-            parse(saveChatProjectSchema, request.body),
-          ),
+      api.put("/conversations/:id/repositories", async (request) => {
+        const task = await ownTask(request);
+        if (task.options.workflow !== "conversation" || task.options.reviewOnly)
+          throw new HttpError(404, "not_found", "No such chat.");
+        if (task.options.setupEnvironment)
+          throw new HttpError(409, "conflict", "Start a new setup chat to change repositories.");
+        const { version, repositories } = parse(setChatRepositoriesSchema, request.body);
+        if (
+          !TERMINAL_STATUSES.includes(task.status) ||
+          (task.options.scopeVersion ?? 0) !== version
+        )
+          throw new HttpError(
+            409,
+            "conflict",
+            "Wait for the chat to finish and review the latest repositories.",
+          );
+        const user = task.requesterId;
+        const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
+        const primary = selectedRepository(catalog, repositories[0]!);
+        if (task.repoId && task.repoId !== primary.id)
+          throw new HttpError(409, "conflict", "The working repository cannot change.");
+        const context = await sources(
+          user,
+          primary,
+          repositories.slice(1),
+          catalog,
+          task.options.contextRepos,
         );
-        api.delete("/chat-projects/:id", async (request) => {
-          await store.deleteChatProject(
-            principalOf(request).userId,
-            parse(idParams, request.params).id,
-          );
-          return { ok: true };
-        });
-        api.put("/conversations/:id/repositories", async (request) => {
-          const task = await ownTask(request);
-          if (task.options.workflow !== "conversation" || task.options.reviewOnly)
-            throw new HttpError(404, "not_found", "No such chat.");
-          if (task.options.setupEnvironment)
-            throw new HttpError(409, "conflict", "Start a new setup chat to change repositories.");
-          const { version, repositories } = parse(setChatRepositoriesSchema, request.body);
-          if (
-            !TERMINAL_STATUSES.includes(task.status) ||
-            (task.options.scopeVersion ?? 0) !== version
-          )
-            throw new HttpError(
-              409,
-              "conflict",
-              "Wait for the chat to finish and review the latest repositories.",
-            );
-          const user = task.requesterId;
-          const catalog = (await store.listReposForUser(user)).filter(enabledRepo);
-          const primary = selectedRepository(catalog, repositories[0]!);
-          if (task.repoId && task.repoId !== primary.id)
-            throw new HttpError(409, "conflict", "The working repository cannot change.");
-          const context = await sources(
-            user,
-            primary,
-            repositories.slice(1),
-            catalog,
-            task.options.contextRepos,
-          );
-          const revision = task.repoId ? undefined : await pin(user, primary);
-          return detail(
-            await store.setChatRepositories(user, task.id, version, primary, context, revision),
-            request,
-          );
-        });
-        api.post("/conversations", async (request, reply) => {
-          const { task, created } = await submit(principalOf(request), request.body, true);
-          return reply.status(created ? 201 : 200).send(task);
-        });
-      }
+        const revision = task.repoId ? undefined : await pin(user, primary);
+        return detail(
+          await store.setChatRepositories(user, task.id, version, primary, context, revision),
+          request,
+        );
+      });
+      api.post("/conversations", async (request, reply) => {
+        const { task, created } = await submit(principalOf(request), request.body, true);
+        return reply.status(created ? 201 : 200).send(task);
+      });
 
       api.post("/tasks", async (request, reply) => {
         const { task, created } = await submit(principalOf(request), request.body);
@@ -1334,7 +1261,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         if (changes.draft && !options.editingEnabled) changes.draft.editable = false;
         if (
           changes.draft?.editable &&
-          options.conversationsEnabled &&
           options.executionEnabled &&
           options.editingEnabled &&
           options.submitPublication &&
@@ -1566,8 +1492,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           (body.turn.intent !== "ask" || body.turn.approvedPlanId || body.turn.attachment)
         )
           throw new HttpError(409, "conflict", "Environment setup accepts read-only questions.");
-        if (task.options.workflow === "conversation" && !options.conversationsEnabled)
-          throw new HttpError(409, "conflict", "Conversations are disabled.");
         if (task.status === "awaiting_input") {
           throw new HttpError(
             409,
@@ -1607,8 +1531,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages/queue", async (request) => {
         const task = await ownTask(request);
         const input = parse(queuedMessageActionSchema, request.body);
-        if (task.options.workflow === "conversation" && !options.conversationsEnabled)
-          throw new HttpError(409, "conflict", "Conversations are disabled.");
         return detail(await store.actOnQueuedMessage(task.id, input), request);
       });
 

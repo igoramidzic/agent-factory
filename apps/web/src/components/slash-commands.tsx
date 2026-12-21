@@ -28,7 +28,6 @@ export function useSlashCommands(
   const available = matches.filter((command) => !command.disabled);
   const active = available.find((command) => command.name === highlight) ?? available[0];
   const open = matches.length > 0;
-  // On a scrolled task board the input can be right against the top edge.
   useLayoutEffect(() => {
     if (open) input.current?.scrollIntoView({ block: "nearest" });
   }, [input, open]);

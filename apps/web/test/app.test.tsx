@@ -19,7 +19,7 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
         return Response.json({ token: "af_verified", login: "pat", user: identity });
       case "/v1/me":
         return new Headers(options?.headers).get("authorization") === "Bearer af_verified"
-          ? Response.json({ user: identity, suggestionsAvailable: false })
+          ? Response.json({ user: identity })
           : new Response(null, { status: 401 });
       case "/v1/tasks/stream":
         return new Response('data: {"kind":"sync"}\n\n', {
@@ -58,7 +58,7 @@ it("recovers from an expired session, exchanges and verifies a token, then revok
   );
   expect(readToken()).toBe("af_verified");
 
-  const composer = await screen.findByRole("textbox", { name: "Describe a task" });
+  const composer = await screen.findByRole("textbox", { name: "Message" });
   expect(window.location).toMatchObject({ pathname: "/", search: "?scope=mine", hash: "#chat" });
   await user.type(composer, "Draft a change");
   expect((composer as HTMLTextAreaElement).value).toBe("Draft a change");

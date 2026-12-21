@@ -23,7 +23,7 @@ function Corner({ onAction }: { onAction: (to: string) => void }) {
   return <ChangelogCorner changelog={useChangelog()} onAction={onAction} />;
 }
 
-function setup({ route = "/" } = {}) {
+function setup({ route = "/containers" } = {}) {
   const onAction = vi.fn();
   renderPage(<Corner onAction={onAction} />, {
     path: "*",

@@ -91,7 +91,6 @@ export function useSetupPublication(projectId: TaskDetailDto["projectId"]) {
       const [primary, ...contextRepos] = environmentChoices(saved, current);
       saveDraft(key, {
         ...readDraft(key),
-        conversation: true,
         repo: primary!,
         contextRepos,
         environment: { id: saved.id, version: saved.version },

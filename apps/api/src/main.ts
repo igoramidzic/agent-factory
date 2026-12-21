@@ -41,7 +41,6 @@ import { createGoogleRunnerAuth, createSecretRunnerAuth } from "./runner-auth";
 import { createSecretBox } from "./secrets";
 import { createReviews } from "./reviews";
 import { taskRequests } from "./requests";
-import { createSuggestions } from "./suggestions";
 import { createWebApp } from "./web";
 
 loadDotEnv();
@@ -173,25 +172,8 @@ const gitlab =
       })
     : undefined;
 
-// Use the same credential as the worker. A shared token can only surface a
-// person's own factory work or an MR authored by their configured GitLab login.
-const suggestions =
-  env.AF_SCM_GITLAB_MODE === "read-write" && (factoryDirectory || gitlabSignIn)
-    ? createSuggestions({
-        ...(env.AF_DEFAULT_MODEL && { defaultModel: env.AF_DEFAULT_MODEL }),
-        store,
-        shared: !local && !!factoryDirectory,
-        directoryFor: async (userId) =>
-          factoryDirectory ?? gitlabSignIn?.directoryForUser(userId) ?? null,
-        ...(gitlab && { connect: gitlab }),
-      })
-    : undefined;
-
 const reviews =
-  env.AF_GITLAB_ENABLED &&
-  env.AF_GITLAB_REVIEWS &&
-  env.AF_CONVERSATIONS_ENABLED &&
-  conversationToken
+  env.AF_GITLAB_ENABLED && env.AF_GITLAB_REVIEWS && conversationToken
     ? createReviews(store, env.AF_SCM_GITLAB_URL, conversationToken, undefined, {
         fixes:
           env.AF_GITLAB_REVIEW_FIXES && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
@@ -202,11 +184,9 @@ const reviews =
     : undefined;
 const models = createModelRegistry(env);
 const app = await buildApp({
-  conversationsEnabled: env.AF_CONVERSATIONS_ENABLED,
   sideChats: createSideChats(store, models, env, titleOptions(env, store, models).titleModel),
   executionEnabled: env.AF_CONVERSATION_EXECUTION,
-  editingEnabled:
-    env.AF_CONVERSATIONS_ENABLED && env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
+  editingEnabled: env.AF_CONVERSATION_EXECUTION && env.AF_CONVERSATION_EDITS,
   privateRepositories: conversationRepositories(store, env, conversationToken),
   requests: taskRequests(store, env, conversationToken),
   storeDraft: store.taskDraft.bind(store),
@@ -259,7 +239,6 @@ const app = await buildApp({
   ...(gitlab && { gitlab }),
   ...(gitlabSignIn && { gitlabSignIn }),
   ...(oidcSignIn && { oidcSignIn }),
-  ...(suggestions && { suggestions }),
   ...(reviews && { reviews }),
   ...(env.AF_WEB_DIR && {
     web: createWebApp(resolve(projectRoot(), env.AF_WEB_DIR), env.AF_WEB_BASE_PATH),
@@ -367,37 +346,20 @@ if (secretKeySource === "database") {
 }
 if (local) app.log.info({ user: local.email }, "local auth: every request is this user");
 
-// PostgreSQL schedules each opted-in user and coordinates API replicas.
-let timer: NodeJS.Timeout | undefined;
-let scanning: Promise<void> | undefined;
-function pollSuggestions() {
-  if (!suggestions || stopping || scanning) return;
-  const warn = () => app.log.warn("Could not check automatic merge request tasks");
-  scanning = suggestions
-    .checkDue(env.AF_USER_MAX_ACTIVE_TASKS, warn, local?.email)
-    .catch(warn)
-    .finally(() => {
-      scanning = undefined;
-    });
-}
-const stopConversations = env.AF_CONVERSATIONS_ENABLED
-  ? await startConversations(
-      store,
-      models,
-      env,
-      () => app.log.warn("Conversation processing failed"),
-      conversationRepositories(store, env, conversationToken),
-      reviews,
-    )
-  : undefined;
+const stopConversations = await startConversations(
+  store,
+  models,
+  env,
+  () => app.log.warn("Conversation processing failed"),
+  conversationRepositories(store, env, conversationToken),
+  reviews,
+);
 let stopping = false;
 const shutdown = async () => {
   if (stopping) return;
   stopping = true;
-  clearInterval(timer);
   watcher?.close();
-  await Promise.all([app.close(), stopConversations?.()]);
-  await scanning;
+  await Promise.all([app.close(), stopConversations()]);
   await store.close();
   await pool.end();
 };
@@ -405,7 +367,3 @@ process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
 await app.listen({ host: env.AF_API_HOST, port: env.AF_API_PORT });
-if (suggestions) {
-  timer = setInterval(pollSuggestions, 10_000);
-  pollSuggestions();
-}

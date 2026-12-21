@@ -76,13 +76,6 @@ import {
   taskUpdateSchema,
   type TaskUpdate,
   eventsResponseSchema,
-  suggestionAutomationSchema,
-  type SuggestionAutomation,
-  type AutomationChange,
-  listSuggestionsResponseSchema,
-  suggestionThreadsSchema,
-  type SuggestionThreads,
-  type SuggestionThreadsQuery,
   listTasksResponseSchema,
   meResponseSchema,
   githubStatusSchema,
@@ -103,9 +96,6 @@ import {
   type CreateTaskRequest,
   type EventDto,
   type EventsResponse,
-  type ListSuggestionsResponse,
-  type StartSuggestionRequest,
-  type SuggestionDismissal,
   type ListTasksResponse,
   type MeResponse,
   type ReplyRequest,
@@ -186,13 +176,6 @@ export interface AgentFactoryClient {
   fixReview(body: ReviewFix): Promise<{ taskId: string }>;
   askReview(body: ReviewQuestion): Promise<{ taskId: string; turn: number }>;
   catalog(query?: CatalogQuery): Promise<CatalogResponse>;
-  suggestionAutomation(): Promise<SuggestionAutomation>;
-  setSuggestionAutomation(change: AutomationChange): Promise<SuggestionAutomation>;
-  listSuggestions(): Promise<ListSuggestionsResponse>;
-  /** The discussions behind one comment suggestion, in full. */
-  suggestionThreads(query: SuggestionThreadsQuery): Promise<SuggestionThreads>;
-  startSuggestion(request: StartSuggestionRequest): Promise<TaskDetailDto>;
-  setSuggestionDismissed(request: SuggestionDismissal): Promise<void>;
   environments(): Promise<WorkspaceEnvironment[]>;
   saveEnvironment(request: SaveEnvironmentRequest): Promise<WorkspaceEnvironment>;
   deleteEnvironment(id: string, version: number): Promise<void>;
@@ -435,19 +418,6 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     askReview: (body) => request("POST", ROUTES.reviewAsk, reviewReceiptSchema, { body }),
     me: () => request("GET", ROUTES.me, meResponseSchema),
     catalog: (query) => request("GET", ROUTES.catalog, catalogResponseSchema, { query }),
-    suggestionAutomation: () =>
-      request("GET", ROUTES.suggestionAutomation, suggestionAutomationSchema),
-    setSuggestionAutomation: (body) =>
-      request("PUT", ROUTES.suggestionAutomation, suggestionAutomationSchema, { body }),
-    listSuggestions: () => request("GET", ROUTES.suggestions, listSuggestionsResponseSchema),
-    suggestionThreads: ({ repoId, number, noteId }) =>
-      request("GET", ROUTES.suggestionThreads, suggestionThreadsSchema, {
-        query: { repoId, number, noteId },
-      }),
-    startSuggestion: (body) => request("POST", ROUTES.startSuggestion, taskDetailSchema, { body }),
-    setSuggestionDismissed: async (body) => {
-      await request("PUT", ROUTES.suggestionDismissal, z.object({ ok: z.literal(true) }), { body });
-    },
     environments: () => request("GET", ROUTES.environments, z.array(workspaceEnvironmentSchema)),
     saveEnvironment: (body) =>
       request("POST", ROUTES.environments, workspaceEnvironmentSchema, { body }),

@@ -76,8 +76,8 @@
       check("⌃⌘S shows sidebar", !model.sidebarCollapsed)
 
       await press("o", [.command, .shift])
-      check("⇧⌘O opens repositories", model.repositoryPickerOpen)
-      model.repositoryPickerOpen = false
+      check("⇧⌘O opens environments", model.environmentPickerOpen)
+      model.environmentPickerOpen = false
       await pause(0.3)
 
       await press("m", [.command, .shift])
@@ -179,16 +179,16 @@
       await pause(0.3)
       check("Esc twice closes themes", model.palette == nil && composerFocused)
 
-      if model.hasRepositoryPicker {
+      if model.hasEnvironmentPicker {
         await press("o", [.command, .shift])
         await pause(0.4)
         await press("q")
         check(
-          "repositories take the keyboard",
-          model.floating.isShowing("repositories") && model.draft.text.isEmpty && !composerFocused)
+          "environments take the keyboard",
+          model.floating.isShowing("environments") && model.draft.text.isEmpty && !composerFocused)
         await press(DebugInput.escape)
         await pause(0.3)
-        check("Esc closes repositories", !model.repositoryPickerOpen && !model.floating.isOpen)
+        check("Esc closes environments", !model.environmentPickerOpen && !model.floating.isOpen)
         check("the message box has the keyboard again", composerFocused)
       }
 

@@ -646,6 +646,7 @@ export type ConversationEvent = z.infer<typeof conversationEventSchema>;
 export type ConversationPayloads = { [E in ConversationEvent as E["type"]]: E["payload"] };
 
 const automationKind = z.enum(AUTOMATION_KINDS);
+export type AutomationKind = z.infer<typeof automationKind>;
 const taskSource = z.enum(TASK_SOURCES);
 export const taskSchema = z.object({
   /** Latest activity for list rows, only when requested. */
@@ -798,113 +799,6 @@ export const listTasksResponseSchema = z.object({
   olderActive: z.array(taskSchema).optional(),
 });
 export type ListTasksResponse = z.infer<typeof listTasksResponseSchema>;
-
-// Older clients omitted the kind for comments. A check has its own revision
-// because a failing pipeline or a conflicting branch need not have any notes.
-const commentKey = z.object({
-  kind: z.literal("comment").optional(),
-  noteId: z.number().int().positive(),
-});
-const checkKey = z.object({
-  kind: z.enum(["conflict", "security"]),
-  revision: z
-    .string()
-    .min(1)
-    .max(256)
-    .regex(/^[a-zA-Z0-9._:-]+$/),
-});
-const suggestionTarget = z.object({
-  repoId: z.string().min(1).max(1024),
-  number: z.number().int().positive(),
-});
-/**
- * What else on the same merge request the one task takes on, and the model to run a
- * new task with. An older server ignores these and starts the first need alone.
- */
-const startOptions = {
-  also: z
-    .array(z.union([commentKey, checkKey]))
-    .max(2)
-    .optional(),
-  model: z.string().min(1).optional(),
-  effort: z.enum(EFFORTS).optional(),
-};
-/** The server rechecks these identifiers against GitLab when starting work. */
-export const startSuggestionRequestSchema = z.union([
-  suggestionTarget.extend(commentKey.shape).extend(startOptions),
-  suggestionTarget.extend(checkKey.shape).extend(startOptions),
-]);
-export type StartSuggestionRequest = z.infer<typeof startSuggestionRequestSchema>;
-
-export type AutomationKind = z.infer<typeof automationKind>;
-export const automationChangeSchema = z.strictObject({
-  kind: automationKind,
-  enabled: z.boolean(),
-});
-export type AutomationChange = z.infer<typeof automationChangeSchema>;
-export const suggestionAutomationSchema = z.object({ enabled: z.array(automationKind) }).nullable();
-export type SuggestionAutomation = z.infer<typeof suggestionAutomationSchema>;
-
-const suggestion = suggestionTarget.extend({
-  project: z.string(),
-  title: z.string(),
-  /** A self-hosted GitLab may use an IP address or a single-label hostname. */
-  url: z.url({ protocol: /^https?$/ }),
-  followUpId: z.string().nullable(),
-});
-export const suggestionSchema = z.union([
-  suggestion.extend({
-    ...commentKey.shape,
-    author: z.string(),
-    excerpt: z.string(),
-    count: z.number().int().positive(),
-  }),
-  suggestion.extend({ ...checkKey.shape, summary: z.string() }),
-]);
-export type SuggestionDto = z.infer<typeof suggestionSchema>;
-export const listSuggestionsResponseSchema = z.object({ suggestions: z.array(suggestionSchema) });
-export type ListSuggestionsResponse = z.infer<typeof listSuggestionsResponseSchema>;
-
-/** The comment suggestion whose discussions to read in full. */
-export const suggestionThreadsQuerySchema = z.object({
-  repoId: z.string().min(1).max(1024),
-  number: z.coerce.number().int().positive(),
-  noteId: z.coerce.number().int().positive(),
-});
-export type SuggestionThreadsQuery = z.infer<typeof suggestionThreadsQuerySchema>;
-export const suggestionThreadsSchema = z.object({
-  threads: z.array(
-    z.object({
-      id: z.string(),
-      /** Where on the diff it was started. Null for a comment on the whole merge request. */
-      path: z.string().nullable(),
-      line: z.number().int().nullable(),
-      /** The whole conversation, oldest first, without the code host's own notes. */
-      notes: z.array(
-        z.object({
-          id: z.number().int(),
-          author: z.string(),
-          body: z.string(),
-          createdAt: z.string().optional(),
-        }),
-      ),
-    }),
-  ),
-});
-export type SuggestionThreads = z.infer<typeof suggestionThreadsSchema>;
-
-const dismissal = suggestionTarget.omit({ repoId: true }).extend({
-  project: z
-    .string()
-    .max(1024)
-    .regex(/^\w[\w.-]*(?:\/\w[\w.-]*)+$/),
-  dismissed: z.boolean(),
-});
-export const suggestionDismissalSchema = z.union([
-  dismissal.extend(commentKey.shape),
-  dismissal.extend(checkKey.shape),
-]);
-export type SuggestionDismissal = z.infer<typeof suggestionDismissalSchema>;
 
 export const replyRequestSchema = z
   .object({
@@ -1091,7 +985,6 @@ export const meResponseSchema = z.object({
   /** Always false. Retained for older clients. */
   seesAllTasks: z.boolean().default(false),
   reviewsAvailable: z.boolean().optional(),
-  suggestionsAvailable: z.boolean().optional(),
   jiraDemo: z.boolean().optional(),
   gitlabAvailable: z.boolean().optional(),
 });
@@ -1476,12 +1369,6 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *   DELETE /me/mcp-tokens/:id     -> { ok: true }
  *   POST /mcp                     -> Streamable HTTP MCP (also accepts MCP-only tokens)
  *   GET  /catalog                 -> CatalogResponse      optional discover=gitlab, scope, search, cursor, limit
- *   GET  /suggestions             -> ListSuggestionsResponse  the caller's GitLab review feedback
- *   GET  /suggestions/threads     -> SuggestionThreads    query: SuggestionThreadsQuery. The
- *                                    discussions behind one comment suggestion, in full
- *   GET/PUT /suggestions/automation -> SuggestionAutomation  PUT body: AutomationChange
- *   POST /suggestions/start       -> TaskDetailDto        body: StartSuggestionRequest
- *   PUT  /suggestions/dismissal   -> { ok: true }         body: SuggestionDismissal
  *   POST /tasks                   -> TaskDetailDto (201, 200 on replay)  body: CreateTaskRequest
  *   GET  /tasks                   -> ListTasksResponse    query: scope, status (comma list), limit, cursor, before, includeActive
  *   GET  /tasks/:id               -> TaskDetailDto
@@ -1554,11 +1441,6 @@ export const ROUTES = {
   reviewAsk: "/reviews/ask",
   reviewFix: "/reviews/fix",
   reviewTrace: "/reviews/trace",
-  suggestions: "/suggestions",
-  suggestionThreads: "/suggestions/threads",
-  suggestionAutomation: "/suggestions/automation",
-  startSuggestion: "/suggestions/start",
-  suggestionDismissal: "/suggestions/dismissal",
   conversations: "/conversations",
   environments: "/environments",
   environment: (id: string) => `/environments/${encodeURIComponent(id)}`,

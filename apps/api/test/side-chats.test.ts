@@ -27,7 +27,6 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      conversationsEnabled: true,
       sideChats: createSideChats(store, models, env),
       taskModels,
     });
@@ -244,7 +243,6 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      conversationsEnabled: true,
       sideChats: createSideChats(store, models, env, naming.titleModel),
     });
     try {

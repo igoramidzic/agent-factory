@@ -51,10 +51,7 @@ import {
   type Checkpoint,
   type TranscriptKey,
   type AccountStore,
-  type AutomationKind,
-  type AutomationChange,
   type DirectoryStore,
-  type DismissedSuggestion,
   type Heartbeat,
   type InputAnswer,
   type InputKind,
@@ -80,15 +77,12 @@ import {
   type NewTask,
   type QueueSnapshot,
   type Repo,
-  type ReviewTask,
-  type ReviewTaskStore,
   type RunnerHistoryPage,
   type RunnerRecord,
   type RunnerRegistry,
   type RunnerReport,
   type RunnerSample,
   type ScmAccount,
-  type StartReviewTaskInput,
   type StepStart,
   type Task,
   type TaskEvent,
@@ -108,7 +102,6 @@ import type pg from "pg";
 import { acknowledgeJira } from "./jira";
 import { ChannelListener } from "./listener";
 import {
-  mapDismissedSuggestion,
   executionIdentity,
   type ExecutionRow,
   mapEvent,
@@ -118,7 +111,6 @@ import {
   mapTla,
   mapUser,
   toJson,
-  type DismissedSuggestionRow,
   type EventRow,
   type InputRow,
   type RepoRow,
@@ -151,19 +143,6 @@ const REPO_COLUMNS = `r.id, r.tla_id, t.key AS tla_key, r.name, r.slug, r.scm_pr
   r.aliases, r.default_branch, r.setup, r.verify, r.sandbox_image, r.read_only`;
 
 const isTerminal = (status: Task["status"]) => TERMINAL_STATUSES.includes(status);
-
-// The current target wins over an earlier turn's result. A task waiting for
-// its first worker has only the pull request number from the submission.
-const REVIEW_NUMBER = `COALESCE(
-  state #>> '{pullRequest,number}',
-  CASE WHEN result->>'kind' = 'pull_request' THEN result->>'number' END,
-  CASE WHEN phase = 'resolve' THEN options->>'pullRequest' END
-)`;
-const REVIEW_URL = `COALESCE(
-  state #>> '{pullRequest,url}',
-  CASE WHEN result->>'kind' = 'pull_request' THEN result->>'url' END,
-  CASE WHEN phase = 'resolve' THEN options #>> '{review,url}' END
-)`;
 
 const SERVICE = "options->>'workflow' = 'conversation'";
 const BOX = "options->>'workflow' IS DISTINCT FROM 'conversation'";
@@ -229,9 +208,7 @@ function pgCode(error: unknown): string | undefined {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export class PgStore
-  implements TaskStore, ReviewTaskStore, DirectoryStore, AccountStore, RunnerRegistry
-{
+export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerRegistry {
   private readonly listener: ChannelListener;
   private readonly taskListeners = new Set<(notice: TaskNotice) => void>();
   private readonly queueListeners = new Set<() => void>();
@@ -2736,221 +2713,6 @@ export class PgStore
       }
       if (requeued) await this.notifyQueued(db);
       return rows.length;
-    });
-  }
-
-  // ---- ReviewTaskStore ----------------------------------------------------
-
-  async automationKinds(userId: string, change?: AutomationChange): Promise<AutomationKind[]> {
-    const { rows } = change
-      ? await this.pool.query<{ kinds: AutomationKind[] }>(
-          `INSERT INTO suggestion_automation AS a (user_id,kinds)
-       VALUES ($1, CASE WHEN $3 THEN ARRAY[$2::text] ELSE '{}'::text[] END)
-       ON CONFLICT (user_id) DO UPDATE SET kinds =
-         CASE WHEN NOT $3 THEN array_remove(a.kinds,$2)
-              WHEN $2 = ANY(a.kinds) THEN a.kinds ELSE array_append(a.kinds,$2) END
-       RETURNING kinds`,
-          [userId, change.kind, change.enabled],
-        )
-      : await this.pool.query<{ kinds: AutomationKind[] }>(
-          "SELECT kinds FROM suggestion_automation WHERE user_id=$1",
-          [userId],
-        );
-    return rows[0]?.kinds ?? [];
-  }
-
-  async claimSuggestionChecks(localEmail?: string) {
-    const { rows } = await this.pool.query<{
-      userId: string;
-      kinds: AutomationKind[];
-      isAdmin: boolean;
-    }>(
-      `WITH due AS (
-         SELECT a.user_id,u.is_admin FROM suggestion_automation a JOIN users u ON u.id=a.user_id
-         WHERE cardinality(a.kinds)>0 AND a.next_check<=now()
-           AND ($1::text IS NULL OR lower(u.email)=lower($1))
-         ORDER BY a.next_check LIMIT 12 FOR UPDATE OF a SKIP LOCKED
-       )
-       UPDATE suggestion_automation a SET next_check=now()+interval '2 minutes'
-       FROM due WHERE due.user_id=a.user_id
-       RETURNING a.user_id AS "userId",a.kinds,due.is_admin AS "isAdmin"`,
-      [localEmail ?? null],
-    );
-    return rows;
-  }
-
-  async setSuggestionDismissed(
-    userId: string,
-    input: DismissedSuggestion & { dismissed: boolean },
-  ): Promise<void> {
-    const target = [userId, input.project.toLowerCase(), input.number];
-    if ("revision" in input) {
-      await this.pool.query(
-        input.dismissed
-          ? `INSERT INTO suggestion_check_dismissals (user_id, project, mr_number, kind, revision)
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`
-          : `DELETE FROM suggestion_check_dismissals
-             WHERE user_id = $1 AND project = $2 AND mr_number = $3 AND kind = $4 AND revision = $5`,
-        [...target, input.kind, input.revision],
-      );
-      return;
-    }
-    await this.pool.query(
-      input.dismissed
-        ? `INSERT INTO suggestion_dismissals (user_id, project, mr_number, note_id)
-           VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
-        : `DELETE FROM suggestion_dismissals
-           WHERE user_id = $1 AND project = $2 AND mr_number = $3 AND note_id = $4`,
-      [...target, input.noteId],
-    );
-  }
-
-  async dismissedSuggestions(
-    userId: string,
-    projects: string[],
-    includeStarted = false,
-  ): Promise<DismissedSuggestion[]> {
-    if (!projects.length) return [];
-    const { rows } = await this.pool.query<DismissedSuggestionRow>(
-      `SELECT project, mr_number, 'comment' AS kind, max(note_id) AS note_id, NULL AS revision
-       FROM suggestion_dismissals
-       WHERE user_id = $1 AND project = ANY($2::text[])
-       GROUP BY project, mr_number
-       UNION ALL
-       SELECT project, mr_number, kind, NULL AS note_id, revision
-       FROM suggestion_check_dismissals
-       WHERE user_id = $1 AND project = ANY($2::text[])
-       UNION ALL
-       SELECT project,mr_number,kind,CASE WHEN kind='comment' THEN revision::bigint END,revision
-       FROM suggestion_starts WHERE $3 AND user_id=$1 AND project=ANY($2::text[])`,
-      [userId, projects.map((project) => project.toLowerCase()), includeStarted],
-    );
-    return rows.map(mapDismissedSuggestion);
-  }
-
-  async listReviewTasks(userId: string, repoIds: string[]): Promise<ReviewTask[]> {
-    if (!repoIds.length) return [];
-    // Tasks predating conversations recorded pull requests only in the result.
-    // Back then every pull request was opened by the factory.
-    const { rows } = await this.pool.query<{
-      id: string;
-      repo_id: string;
-      number: string;
-      url: string | null;
-      status: Task["status"];
-      last_note_id: string | null;
-      owned: boolean;
-    }>(
-      `SELECT id, repo_id, ${REVIEW_NUMBER} AS number, status,
-              ${REVIEW_URL} AS url,
-              state #>> '{threads,lastNoteId}' AS last_note_id,
-              COALESCE((state #>> '{pullRequest,owned}')::boolean,
-                       result->>'kind' = 'pull_request' AND options->>'pullRequest' IS NULL,
-                       false) AS owned
-       FROM tasks WHERE requester_id = $1 AND repo_id = ANY($2::uuid[])
-         AND ${REVIEW_NUMBER} IS NOT NULL
-       ORDER BY updated_at DESC, id DESC`,
-      [userId, repoIds],
-    );
-    return rows.map((row) => ({
-      id: row.id,
-      repoId: row.repo_id,
-      number: Number(row.number),
-      url: row.url,
-      status: row.status,
-      lastNoteId: Number(row.last_note_id ?? 0),
-      owned: row.owned,
-    }));
-  }
-
-  async startReviewTask(input: StartReviewTaskInput): Promise<Task> {
-    const { requesterId, repo, number, review, followUpId, maxActiveTasks, prompt, title } = input;
-    return this.tx(async (db) => {
-      // Two clicks can reach different API processes before a task exists to
-      // lock. Serialize starts for this requester, including on different MRs
-      // competing for the last available task slot.
-      // The catalog might have changed while the host was fetching comments.
-      const requester = await db.query(
-        `SELECT id FROM users WHERE id = $1 AND EXISTS (
-           SELECT 1 FROM repos r JOIN tlas t ON t.id = r.tla_id
-           WHERE r.id = $2 AND r.slug = $3 AND r.scm_provider = $4 AND r.tla_id = $5
-             AND r.active AND t.active AND NOT r.read_only AND ${USER_MAY_USE_TLA}
-         ) FOR UPDATE`,
-        [requesterId, repo.id, repo.slug, repo.scmProvider, repo.tlaId],
-      );
-      if (!requester.rowCount) {
-        throw new StoreError("conflict", "This repository is no longer available for changes.");
-      }
-      const { rows } = await db.query<{ active: number; duplicate: boolean | null }>(
-        `SELECT count(*)::int AS active,
-                bool_or(repo_id = $2 AND ${REVIEW_NUMBER} = $3) AS duplicate
-         FROM tasks WHERE requester_id = $1 AND ${ACTIVE_TASK} AND ${BOX}`,
-        [requesterId, repo.id, number],
-      );
-      const { active, duplicate } = rows[0]!;
-      if (duplicate) {
-        throw new StoreError("conflict", "You already have a task working on this merge request.");
-      }
-      checkCapacity(active, maxActiveTasks);
-      if (input.trigger) {
-        const { project, kind, revision, automatic } = input.trigger;
-        if (automatic) {
-          const enabled = await db.query(
-            "SELECT user_id FROM suggestion_automation WHERE user_id=$1 AND $2=ANY(kinds) FOR UPDATE",
-            [requesterId, kind],
-          );
-          if (!enabled.rowCount) throw new StoreError("conflict", "Automation disabled.");
-        }
-        const started = await db.query(
-          `INSERT INTO suggestion_starts(user_id,project,mr_number,kind,revision)
-           VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-          [requesterId, project.toLowerCase(), number, kind, revision],
-        );
-        if (automatic && !started.rowCount)
-          throw new StoreError("conflict", "Suggestion already started.");
-        for (const other of input.trigger.also ?? []) {
-          await db.query(
-            `INSERT INTO suggestion_starts(user_id,project,mr_number,kind,revision)
-             VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-            [requesterId, project.toLowerCase(), number, other.kind, other.revision],
-          );
-        }
-      }
-      const source = input.trigger?.automatic ? "automatic" : "manual";
-      if (followUpId === null) {
-        return this.insertTask(db, {
-          ...(input.defaultModel && { defaultModel: input.defaultModel }),
-          requesterId,
-          repo,
-          prompt,
-          title,
-          state: { ...initialState(), hasOpeningTitle: true },
-          options: {
-            startSource: source,
-            ...(input.model && { model: input.model }),
-            ...(input.effort && { effort: input.effort }),
-            pullRequest: number,
-            review: { ...review, turn: 1 },
-            ...(input.trigger?.automatic && { startTrigger: input.trigger.kind }),
-          },
-        });
-      }
-      // Bind the selected comments to the next turn only. The conditional
-      // update locks the task and rejects a concurrent restart or target change.
-      const match = await db.query(
-        `UPDATE tasks SET options = jsonb_set(options, '{review}',
-           $5::jsonb || jsonb_build_object('turn', COALESCE((state->>'turn')::int, 1) + 1))
-         WHERE id = $1 AND requester_id = $2 AND repo_id = $3
-           AND status = 'completed' AND ${REVIEW_NUMBER} = $4 AND ${REVIEW_URL} = $6`,
-        [followUpId, requesterId, repo.id, number, JSON.stringify(review), review.url],
-      );
-      if (!match.rowCount) {
-        throw new StoreError(
-          "conflict",
-          "The original task is no longer available for this merge request.",
-        );
-      }
-      return this.followUp(db, followUpId, prompt, source);
     });
   }
 

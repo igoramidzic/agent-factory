@@ -116,7 +116,6 @@ final class AppModel {
   var paletteQuery = ""
   var shortcutsOpen = false
   var modelPickerOpen = false
-  var repositoryPickerOpen = false
   var environmentPickerOpen = false
   /// The details behind the header's button, where they do not fit beside the chat.
   var detailsPopoverOpen = false
@@ -427,8 +426,7 @@ final class AppModel {
   /// Whether the page on screen has a model control for ⇧⌘M to open.
   var hasModelPicker: Bool {
     if case .chat(let id) = route { return chats[id]?.task?.chat?.models != nil }
-    guard let models = catalog?.taskModels else { return false }
-    return catalog?.conversationsAvailable == true || models.available.count > 1
+    return catalog?.taskModels != nil
   }
 
   /// What the new chat will be sent with.
@@ -515,9 +513,8 @@ final class AppModel {
     return true
   }
 
-  /// Whether the new-chat page offers repositories for ⇧⌘O to open.
-  var hasRepositoryPicker: Bool {
-    route == .newChat && (catalog?.chatWorkspace == true || catalog?.conversationsAvailable != true)
+  var hasEnvironmentPicker: Bool {
+    route == .newChat && catalog?.workspaceEnvironments == true
   }
 
   /// What the menu bar needs to know, as one value the window publishes for it.
@@ -597,49 +594,33 @@ final class AppModel {
       createError = "Still loading. Try again in a moment."
       return
     }
-    let primary = draft.repos.first
-    let context = Array(draft.repos.dropFirst().prefix(NewChatDraft.maxContextRepos))
-    // The web sends the model whenever there is a choice of them, and the thinking level
-    // where the control offers one.
-    let choice = draftModel
-    let conversation = catalog.conversationsAvailable == true
-    let model = choice?.choice.model
-    let effort =
-      conversation || (choice?.models.available.count ?? 0) > 2 ? choice?.choice.effort : nil
+    guard catalog.workspaceEnvironments == true, let environment = draft.environment,
+      let primary = draft.repos.first else {
+      createError = "Choose a saved environment before sending."
+      return
+    }
+    let context = draft.repos.dropFirst()
+    let choice = draftModel?.choice
     creating = true
     createError = nil
     defer { creating = false }
     do {
-      let task: TaskDto
-      if catalog.conversationsAvailable == true {
-        var input = ConversationInput(
-          requestId: "",
-          prompt: text,
-          repo: primary?.repo,
-          tla: primary?.tla,
-          model: model,
-          effort: effort,
-          contextRepos: primary == nil || context.isEmpty ? nil : context.map(\.ref),
-          environment: primary == nil ? nil : draft.environment
-        )
-        if catalog.chatModes == true {
-          input.turn = TurnInput(
-            intent: primary != nil && catalog.executionAvailable == true ? "edit" : "ask")
-        }
-        // Sending the same request again must not start a second chat.
-        let key = String(decoding: (try? JSONEncoder().encode(input)) ?? Data(), as: UTF8.self)
-        if retry?.key != key { retry = (key, UUID().uuidString.lowercased()) }
-        input.requestId = retry?.id ?? UUID().uuidString.lowercased()
-        task = try await client.createConversation(input)
-      } else {
-        guard let primary else {
-          createError = "Choose a repository before sending."
-          return
-        }
-        task = try await client.createTask(
-          TaskInput(
-            prompt: text, repo: primary.repo, tla: primary.tla, model: model, effort: effort))
-      }
+      var input = ConversationInput(
+        requestId: "",
+        prompt: text,
+        repo: primary.repo,
+        tla: primary.tla,
+        model: choice?.model,
+        effort: choice?.effort,
+        contextRepos: context.isEmpty ? nil : context.map(\.ref),
+        environment: environment
+      )
+      input.turn = TurnInput(intent: catalog.executionAvailable == true ? "edit" : "ask")
+      // Sending the same request again must not start a second chat.
+      let key = String(decoding: (try? JSONEncoder().encode(input)) ?? Data(), as: UTF8.self)
+      if retry?.key != key { retry = (key, UUID().uuidString.lowercased()) }
+      input.requestId = retry?.id ?? UUID().uuidString.lowercased()
+      let task = try await client.createConversation(input)
       retry = nil
       // Only the picker's mode carries into the chat. The server owns the model from here.
       let pinned = draft.selection.pinned == true
@@ -698,27 +679,14 @@ final class AppModel {
     }
   }
 
-  func select(environment: WorkspaceEnvironment?) {
-    guard let environment else {
-      draft.environment = nil
-      return
-    }
+  func select(environment: WorkspaceEnvironment) {
     let known = repositories
     draft.repos = environment.repositories.map { ref in
       known.first { $0.tla == ref.tla && $0.repo == ref.repo }
         ?? SelectedRepo(tla: ref.tla, repo: ref.repo, slug: ref.repo)
     }
     draft.environment = environment.ref
-  }
-
-  func toggle(repo: SelectedRepo) {
-    // A saved environment is a fixed set. Changing it means leaving the environment.
-    draft.environment = nil
-    if let index = draft.repos.firstIndex(of: repo) {
-      draft.repos.remove(at: index)
-    } else if draft.repos.count <= NewChatDraft.maxContextRepos {
-      draft.repos.append(repo)
-    }
+    createError = nil
   }
 
   // MARK: Toasts and notifications

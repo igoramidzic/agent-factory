@@ -64,7 +64,6 @@ async function setup(provider: "git" | "github" | "gitlab" = "git", offline = fa
   const app = await buildApp({
     store,
     auth: createTokenAuth(store),
-    conversationsEnabled: true,
     editingEnabled: true,
     executionEnabled: true,
     publicationProviders: providers,

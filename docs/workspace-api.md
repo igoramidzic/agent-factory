@@ -39,7 +39,7 @@ Creation uses `POST /v1/conversations`. Follow-ups use `POST /v1/tasks/:id/messa
 
 ### Side chats
 
-Apply migrations through [0031](../packages/db/migrations/0031_side_chat_models.sql) before upgrading the API. With `AF_CONVERSATIONS_ENABLED=true`, the requester's task detail advertises `sideChatAvailable` for conversations and background tasks outside Reviews. Only the requester can read the main chat and its side chats. Deleting the task deletes its side chats.
+Apply migrations through [0031](../packages/db/migrations/0031_side_chat_models.sql) before upgrading the API. The requester's task detail advertises `sideChatAvailable` for conversations and background tasks outside Reviews. Only the requester can read the main chat and its side chats. Deleting the task deletes its side chats.
 
 - `client.sideChats(taskId, chatId?)` reads `GET /v1/tasks/:id/side-chats`. It returns the main model, the model catalog when available, a list of chat titles and the turns for the specified chat or the most recent one. A fresh UUID selects an empty chat.
 - `client.askSideChat(taskId, { chatId, id, after, question, model?, effort? })` posts to the same path. Supply a new turn UUID, the number of turns already read and up to 20,000 characters. Optional settings apply only to this side chat. Choose a model from `models.available`. Omitted settings inherit the previous side turn’s model and effort, falling back to the main task’s settings. Retry with the same IDs and body. Reload history on a 409. The API makes one tool-free model call with bounded task activity and side history. This never enqueues work or appends task events.

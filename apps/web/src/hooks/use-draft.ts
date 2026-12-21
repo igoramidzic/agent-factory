@@ -17,8 +17,7 @@ export function useDraft(taskId?: string) {
     ...draft,
     setModel: (choice: Pick<Draft, "model" | "effort" | "pinned">) =>
       update({ ...draft, ...choice }),
-    setText: (text: string, conversation = false) =>
-      update({ ...draft, text, ...(conversation && { conversation: !!text }) }),
+    setText: (text: string) => update({ ...draft, text }),
     setRepositories: (
       [repo, ...contextRepos]: NonNullable<Draft["contextRepos"]>,
       environment?: Draft["environment"],
@@ -28,7 +27,6 @@ export function useDraft(taskId?: string) {
         repo: repo ?? null,
         contextRepos,
         environment,
-        ...(environment && { conversation: true }),
       }),
     clear: (createdChatId?: string) => {
       // Keep only the picker mode. The server owns the model and effort after sending.

@@ -597,8 +597,13 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       );
       const user = await seedUser(existing, "existing@example.com");
       expect(await migrate(existing.pool)).toEqual(["0011_suggestion_automation"]);
-      expect(await existing.store.automationKinds(user.id)).toEqual([]);
-      expect(await existing.store.claimSuggestionChecks()).toEqual([]);
+      expect(
+        (
+          await existing.pool.query("SELECT 1 FROM suggestion_automation WHERE user_id=$1", [
+            user.id,
+          ])
+        ).rows,
+      ).toEqual([]);
     } finally {
       await existing.cleanup();
     }
@@ -619,9 +624,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0010_check_dismissals",
       ]);
       expect(await existing.store.getTaskForUser(task.id, user.id)).toEqual(task);
-      const note = { project: "acme/app", number: 1, noteId: 18 };
-      await existing.store.setSuggestionDismissed(user.id, { ...note, dismissed: true });
-      expect(await existing.store.dismissedSuggestions(user.id, [note.project])).toEqual([note]);
+      expect((await existing.pool.query("SELECT 1 FROM suggestion_dismissals")).rows).toEqual([]);
     } finally {
       await existing.cleanup();
     }
@@ -634,16 +637,19 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "DROP TABLE suggestion_check_dismissals; DELETE FROM schema_migrations WHERE version = '0010_check_dismissals'",
       );
       const user = await seedUser(existing, "check-upgrade@example.com");
-      const target = { project: "acme/app", number: 1 };
-      const note = { ...target, noteId: 18 };
-      await existing.store.setSuggestionDismissed(user.id, { ...note, dismissed: true });
+      await existing.pool.query(
+        "INSERT INTO suggestion_dismissals(user_id,project,mr_number,note_id) VALUES ($1,'acme/app',1,18)",
+        [user.id],
+      );
       expect(await migrate(existing.pool)).toEqual(["0010_check_dismissals"]);
-      const check = { ...target, kind: "security" as const, revision: "18" };
-      await existing.store.setSuggestionDismissed(user.id, { ...check, dismissed: true });
-      const list = () => existing.store.dismissedSuggestions(user.id, [target.project]);
-      expect(await list()).toEqual(expect.arrayContaining([note, check]));
-      await existing.store.setSuggestionDismissed(user.id, { ...check, dismissed: false });
-      expect(await list()).toEqual([note]);
+      expect(
+        (
+          await existing.pool.query(
+            "SELECT project FROM suggestion_dismissals WHERE user_id=$1 AND mr_number=1 AND note_id=18",
+            [user.id],
+          )
+        ).rows,
+      ).toEqual([{ project: "acme/app" }]);
     } finally {
       await existing.cleanup();
     }

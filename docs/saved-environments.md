@@ -4,7 +4,7 @@ An environment is a private, reusable setup for one to five repositories. Choose
 
 ## Start with a project
 
-1. Open **Environments → New environment**. Search by name or filter by account. Select the storefront, API and design system, for example. The picker keeps its size and shows a count. **Get started** opens a read-only setup chat. **Manual setup** opens the editor directly without a model call.
+1. Open **Environment → Create environment**. Search by name or filter by account. Select the storefront, API and design system, for example. The picker keeps its size and shows a count. **Get started** opens a read-only setup chat. **Manual setup** opens the editor directly without a model call.
 2. The setup agent reads the pinned repositories and proposes a project type and setup notes. Tell it about a required SDK, a subdirectory or an unusual test command. Check its recommendations against the project documentation. The setup chat cannot run commands, make edits or publish changes.
 3. Use **Edit environment** above the message box to show the environment panel. Choose a name and default working repository. Use **Automatic** for mixed languages or choose an explicit runtime. Your edits take precedence over later suggestions. **Use latest suggestions** replaces the edited profile and notes. Notes guide future chats. Keep secrets out of them.
 4. Choose **Needs attention** above the message box to review dependency access and repository commits. Review is optional. It never grants access to a running job.
@@ -104,7 +104,6 @@ Set these values for the local app, keeping publishing off until a writable test
 
 ```dotenv
 AF_PROFILE=local
-AF_CONVERSATIONS_ENABLED=true
 AF_CONVERSATION_EXECUTION=true
 AF_CONVERSATION_EDITS=true
 AF_CONVERSATION_PUBLICATION=false
@@ -173,7 +172,7 @@ AF_RUNNER_IDLE_SECONDS=0
 
 5. **Verify isolation before caching.** Leave host mounts, inherited sandbox variables and egress disabled. Confirm `sandbox run`, `exec`, `tar`, `--import-tar` and `delete --force` in a disposable job with the assigned identity. Follow the [sandbox CLI reference](https://docs.cloud.google.com/run/docs/reference/sandbox-cli). The template must run `/bin/sleep infinity` and support `/workspace`. Do not mount a container socket. Confirm the template cannot read worker credentials, metadata, other tenants' files or reach the network. Test background work too, since those commands also use the offline template.
 6. **Enable optional two-day reuse.** Set `AF_PREPARED_CACHE_BUCKET` on the job only. Use a dedicated private bucket per deployment with public access prevention, approved encryption and restricted audit access. Grant the runner object get and create only under `prepared-v1/`. Keep object writes away from users and repo code. Configure a [lifecycle delete rule](https://docs.cloud.google.com/storage/docs/lifecycle) at age two days with that prefix. Review backups, versioning and soft delete separately. The runner enforces the age limit on reads, pins the object generation and uses create-only writes. Cleanup is asynchronous. An expired key can miss until its old object is deleted. Unavailable storage or an archive above 256 MiB disables reuse for that preparation. GCS capacity uses bucket policy, independent of the local entry limit. Never unpack guest archives on the worker.
-7. **Stage access.** Enable chat first. After the isolation checks, enable execution on workers and API, then edits, then publication for an approved writable test repository. Use the existing provider-specific read/write configuration and the GitLab HTTPS connector. Retain branch protections, review and explicit confirmation. Never give a process-only runner access to the cache bucket.
+7. **Stage access.** Verify read-only chat first. After the isolation checks, enable execution on workers and API, then edits, then publication for an approved writable test repository. Use the existing provider-specific read/write configuration and the GitLab HTTPS connector. Retain branch protections, review and explicit confirmation. Never give a process-only runner access to the cache bucket.
 
 ## Acceptance and rollback
 

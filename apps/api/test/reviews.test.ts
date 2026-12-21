@@ -118,7 +118,6 @@ run(
         auth: createTokenAuth(f.db.store),
         gitlabEnabled: false,
         reviews: f.reviews,
-        conversationsEnabled: true,
       });
       try {
         expect(

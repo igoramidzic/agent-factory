@@ -18,7 +18,6 @@ import {
   writeToken,
   type Session,
 } from "@/lib/session";
-import { clearSuggestions, persistSuggestions } from "@/lib/suggestion-cache";
 import { ContainerPage, SandboxPage } from "@/pages/container";
 import { ContainersPage } from "@/pages/containers";
 import { SignIn } from "@/pages/sign-in";
@@ -36,8 +35,6 @@ const queryClient = new QueryClient({
     },
   },
 });
-
-persistSuggestions(queryClient);
 
 function LegacyTasksRedirect() {
   const { search, hash } = useLocation();
@@ -77,7 +74,6 @@ function Signed({
             jiraDemo: me.data.jiraDemo,
             gitlabAvailable: me.data.gitlabAvailable,
             reviewsAvailable: me.data.reviewsAvailable,
-            suggestionsAvailable: me.data.suggestionsAvailable,
             ...clients,
             signOut: token
               ? () => {
@@ -165,7 +161,6 @@ export function App() {
     writeToken(null);
     // Nothing one person loaded may be shown to the next.
     toast.dismiss();
-    clearSuggestions();
     queryClient.clear();
     setNotice(why);
     setToken(null);

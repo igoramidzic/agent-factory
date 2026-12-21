@@ -9,12 +9,7 @@ export type {
   GitLabTokenInfo,
 } from "./directory";
 export { createGitLabScm, gitAuthEnv, projectPath } from "./gitlab";
-export type {
-  AuthoredMergeRequest,
-  GitLabReviews,
-  GitLabScmOptions,
-  MergeRequestChecks,
-} from "./gitlab";
+export type { GitLabScmOptions } from "./gitlab";
 export {
   currentGitLabToken,
   exchangeGitLabCode,

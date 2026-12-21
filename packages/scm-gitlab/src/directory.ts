@@ -5,7 +5,6 @@
  */
 
 import { createGitLabApi, ScmError, type GitLabApiOptions } from "./api";
-import { createGitLabReviews, type GitLabReviews } from "./gitlab";
 
 export interface GitLabAccount {
   /** GitLab's own id for the account: it stays when the username changes. */
@@ -42,8 +41,6 @@ export interface GitLabProject {
 
 export interface GitLabDirectory {
   readonly url: string;
-  /** Read merge request feedback with this same account. */
-  readonly reviews?: GitLabReviews;
   whoami(): Promise<GitLabAccount>;
   /** Null where the instance does not say (an old GitLab, or not a personal token). */
   tokenInfo(): Promise<GitLabTokenInfo | null>;
@@ -101,9 +98,7 @@ function toProject(project: ProjectPayload): GitLabProject {
   };
 }
 
-export function createGitLabDirectory(
-  options: GitLabApiOptions,
-): GitLabDirectory & { reviews: GitLabReviews } {
+export function createGitLabDirectory(options: GitLabApiOptions): GitLabDirectory {
   const api = createGitLabApi(options);
   function developerProjects(query: URLSearchParams) {
     const pushable = new URLSearchParams(query);
@@ -116,7 +111,6 @@ export function createGitLabDirectory(
   }
   return {
     url: api.instance,
-    reviews: createGitLabReviews(api),
 
     async whoami() {
       const user = await api.request<{

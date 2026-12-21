@@ -77,7 +77,6 @@ async function setup(executionEnabled = true, maxActiveTasks?: number) {
     store,
     titleModel,
     auth: createTokenAuth(store),
-    conversationsEnabled: true,
     maxActiveTasks,
     executionEnabled,
     editingEnabled: executionEnabled,

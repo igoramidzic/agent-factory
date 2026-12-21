@@ -41,8 +41,6 @@ struct CatalogTla: Codable, Hashable, Sendable {
 }
 
 struct CatalogResponse: Codable, Equatable, Sendable {
-  var conversationsAvailable: Bool?
-  var chatModes: Bool?
   var chatWorkspace: Bool?
   var workspaceEnvironments: Bool?
   var executionAvailable: Bool?
@@ -239,14 +237,6 @@ struct ConversationInput: Codable, Equatable, Sendable {
   var contextRepos: [RepoRef]?
   var environment: EnvironmentRef?
   var turn: TurnInput?
-}
-
-struct TaskInput: Codable, Equatable, Sendable {
-  var prompt: String
-  var repo: String
-  var tla: String?
-  var model: String?
-  var effort: String?
 }
 
 struct MessageInput: Codable, Equatable, Sendable {

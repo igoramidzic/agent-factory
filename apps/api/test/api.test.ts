@@ -156,17 +156,19 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
     expect(await status(eve.addGitHubRepo("me/repo"))).toBe(404);
   });
 
-  it("leaves the conversation endpoint disabled by default", async () => {
-    expect((await ada.catalog()).conversationsAvailable).toBeUndefined();
-    expect(
-      await status(
-        ada.createConversation({
-          repo: "ledger",
-          prompt: "Private",
-          requestId: crypto.randomUUID(),
-        }),
-      ),
-    ).toBe(404);
+  it("always serves the chat workspace and retires automatic MR tasks", async () => {
+    expect(await ada.catalog()).toMatchObject({
+      conversationsAvailable: true,
+      chatWorkspace: true,
+      chatModes: true,
+    });
+    expect(await ada.environments()).toEqual([]);
+    for (const path of ["suggestions", "suggestions/automation", "suggestions/threads"]) {
+      const response = await fetch(`${baseUrl}/v1/${path}`, {
+        headers: { authorization: `Bearer ${adaToken}` },
+      });
+      expect(response.status).toBe(404);
+    }
   });
 
   it("answers health checks without credentials and nothing else", async () => {
@@ -396,7 +398,6 @@ describe.skipIf(!hasTestDatabase)("public API", () => {
       const service = await buildApp({
         store: db.store,
         auth: createTokenAuth(db.store),
-        conversationsEnabled: true,
         ...(kind === "repository" && { taskModels: { available: [selected], default: selected } }),
         ...titleOptions(env, db.store, createModelRegistry(env, { fetch })),
       });
@@ -1383,7 +1384,6 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
     const local = await buildApp({
       store: localDb.store,
       auth: createLocalAuth(localDb.store, { email: "chat@laptop.test", displayName: "Chat" }),
-      conversationsEnabled: true,
       gitlabEnabled: false,
       github: createGitHubConnect(localDb.store, {
         status: async () => ({ login: "chat", projects: [] }),
@@ -1583,7 +1583,6 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     app = await buildApp({
       store: db.store,
       auth: createTokenAuth(db.store),
-      conversationsEnabled: true,
       taskModels: { available: ["first", "second"], default: "first" },
       maxActiveTasks: 1,
     });
@@ -1701,7 +1700,8 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     let cursor = 0;
     for await (const event of owner.streamEvents(chat.id, { signal })) {
       if (event.type === "agent.message") {
-        expect(event.payload.text).toBe("Answer ");
+        // The source marker parser holds trailing whitespace until the next chunk.
+        expect(event.payload.text).toBe("Answer");
         cursor = event.seq;
         break;
       }
@@ -1712,7 +1712,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       if (event.type === "agent.message") parts.push(String(event.payload.text));
       if (event.type === "task.completed") break;
     }
-    expect(parts.join("")).toBe("1");
+    expect(parts.join("")).toBe(" 1");
     await stop();
     const message = { text: "Give an example", requestId: crypto.randomUUID() };
     await owner.sendMessage(chat.id, message);

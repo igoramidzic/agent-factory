@@ -167,7 +167,6 @@ struct APIClient: Sendable {
     try await post("/conversations", input)
   }
 
-  func createTask(_ input: TaskInput) async throws -> TaskDto { try await post("/tasks", input) }
 
   func sendMessage(_ id: String, _ input: MessageInput) async throws {
     _ = try await send(

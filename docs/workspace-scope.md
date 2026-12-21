@@ -98,7 +98,7 @@ Revisit [queueing, search, forks and conflict assistance](workspace-v1.md#web-en
 
 - **[Saved searches](https://docs.factory.com/factory-app/code-review)** — Save common inbox filters and expose only supported GitLab search options.
 - **[Start a new discussion](https://docs.gitlab.com/api/discussions/)** — Leave a new review comment anchored to the correct version of the diff.
-- **[Resolve merge conflicts](https://docs.factory.com/workstreams/pull-requests)** — Keep existing conflict suggestions and show the proposed resolution before pushing.
+- **[Resolve merge conflicts](https://docs.factory.com/workstreams/pull-requests)** — Show the proposed resolution before pushing.
 - **[Approve or withdraw approval](https://docs.gitlab.com/api/merge_request_approvals/)** — Record the reviewer’s own decision under GitLab’s current project rules.
 - **[Merge from the review](https://docs.factory.com/factory-app/code-review)** — Complete an eligible MR after explicit confirmation and a fresh revision check.
 

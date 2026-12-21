@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError, type AgentFactoryClient } from "@af/client/browser";
 import type { TaskUpdate } from "@af/core/api-contract";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { toast } from "sonner";
@@ -31,7 +31,6 @@ function dashboard(client: Partial<AgentFactoryClient>, route = "/") {
     {
       path: "*",
       route,
-      session: { suggestionsAvailable: false },
       client: {
         async *streamTaskUpdates() {
           yield { kind: "sync" };
@@ -51,7 +50,12 @@ it("opens new chat with the setup card already in place on a cold load", async (
   const catalog = deferred<Awaited<ReturnType<AgentFactoryClient["catalog"]>>>();
   dashboard({ catalog: () => catalog.promise });
   expect(screen.queryByRole("form", { name: "Start a task" })).toBeNull();
-  catalog.resolve({ tlas: [], conversationsAvailable: true, chatWorkspace: true });
+  catalog.resolve({
+    tlas: [],
+    conversationsAvailable: true,
+    chatWorkspace: true,
+    workspaceEnvironments: true,
+  });
   const setup = await screen.findByRole("group", { name: "Chat setup" });
   expect(setup.closest("[inert]")).toBeNull();
 });
@@ -77,7 +81,7 @@ it.each([
         yield { kind: "upsert", task: { ...other, status } };
       },
     });
-    await user.click(await screen.findByRole("link", { name: current.title }));
+    await user.click(await screen.findByRole("link", { name: /Current task/ }));
     await screen.findByText("Selected task");
     update.resolve();
     await waitFor(() =>
@@ -115,101 +119,19 @@ it("waits for sync, applies a live request for input and reconciles deleted task
   });
   expect(listTasks).not.toHaveBeenCalled();
   ready.resolve();
-  await screen.findByRole("link", { name: task.title });
+  await screen.findByRole("link", { name: /Update docs/ });
   expect(document.title).not.toContain("(1)");
   update.resolve({ kind: "upsert", task: { ...task, status: "awaiting_input" } });
-  await screen.findByRole("heading", { name: /Needs your answer/ });
+  await waitFor(() => expect(warning).toHaveBeenCalledOnce());
   expect(document.title).toContain("(1)");
   expect(warning).toHaveBeenCalledOnce();
   expect(listTasks).toHaveBeenCalledOnce();
   reconnect.resolve();
-  await screen.findByText(/No tasks yet/);
+  await waitFor(() => expect(screen.queryByRole("link", { name: /Update docs/ })).toBeNull());
   expect(document.title).not.toContain("(1)");
   expect(listTasks).toHaveBeenCalledTimes(2);
   page.unmount();
   expect(closed).toHaveBeenCalledOnce();
-});
-
-it("keeps a result new until it is marked as seen, and moves a task that asks a question", async () => {
-  const user = userEvent.setup();
-  const animate = vi.fn(() => ({}) as Animation);
-  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
-  Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
-  try {
-    const fresh = taskDetail({
-      id: "fresh",
-      title: "Fresh result",
-      status: "completed",
-      finishedAt: "2999-01-01T00:00:00.000Z",
-    });
-    const going = taskDetail({ id: "going", title: "Going", status: "running", finishedAt: null });
-    const update = deferred<TaskUpdate>();
-    dashboard({
-      listTasks: async () => ({ tasks: [fresh, going] }),
-      async *streamTaskUpdates() {
-        yield { kind: "sync" };
-        yield await update.promise;
-      },
-    });
-    const results = await screen.findByRole("region", { name: /New results/ });
-    expect(within(results).getByRole("link", { name: "Fresh result" })).toBeTruthy();
-    expect(animate).not.toHaveBeenCalled();
-
-    update.resolve({ kind: "upsert", task: { ...going, status: "awaiting_input" } });
-    const answer = await screen.findByRole("region", { name: /Needs your answer/ });
-    expect(within(answer).getByRole("link", { name: "Going" })).toBeTruthy();
-    // The row lights up where it lands.
-    await waitFor(() => expect(animate).toHaveBeenCalled());
-
-    await user.click(screen.getByRole("button", { name: "Mark all as seen" }));
-    expect(screen.queryByRole("region", { name: /New results/ })).toBeNull();
-    const earlier = screen.getByRole("region", { name: "Earlier" });
-    expect(within(earlier).getByRole("link", { name: "Fresh result" })).toBeTruthy();
-  } finally {
-    if (original) Object.defineProperty(HTMLElement.prototype, "animate", original);
-    else Reflect.deleteProperty(HTMLElement.prototype, "animate");
-  }
-});
-
-it("searches past a full page with no matches and uses the last task as the cursor", async () => {
-  const disconnect = vi.fn();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(private readonly visible: (entries: { isIntersecting: boolean }[]) => void) {}
-      observe() {
-        this.visible([{ isIntersecting: true }]);
-      }
-      disconnect = disconnect;
-    },
-  );
-  const tasks = Array.from({ length: 50 }, (_, i) =>
-    taskDetail({ id: String(i), createdAt: new Date((50 - i) * 1000).toISOString() }),
-  );
-  const url = "https://gitlab.example/team/repo/-/merge_requests/new";
-  const older = taskDetail({
-    title: "Historical export",
-    result: {
-      kind: "branch",
-      branch: "feature/export",
-      commit: "abc",
-      url,
-    },
-  });
-  const listTasks = vi
-    .fn<AgentFactoryClient["listTasks"]>()
-    .mockResolvedValueOnce({ tasks })
-    .mockResolvedValue({ tasks: [older] });
-  dashboard({ listTasks }, "/?q=historical");
-  await screen.findByRole("link", { name: older.title });
-  expect(screen.getByRole("link", { name: "feature/export" }).getAttribute("href")).toBe(url);
-  expect(listTasks).toHaveBeenLastCalledWith({
-    scope: "mine",
-    limit: 50,
-    includeActivity: true,
-    before: tasks.at(-1)!.createdAt,
-  });
-  expect(disconnect).toHaveBeenCalled();
 });
 
 it("requests browser notification permission only when enabled and delivers a background update once", async () => {
@@ -235,7 +157,7 @@ it("requests browser notification permission only when enabled and delivers a ba
       yield event;
     },
   });
-  await screen.findByRole("link", { name: task.title });
+  await screen.findByRole("link", { name: /Update docs/ });
   const menu = async () => {
     await user.click(screen.getByRole("button", { name: "Account" }));
     const item = screen.getByRole("menuitem", { name: /Notifications/ });
@@ -271,7 +193,7 @@ it("requests only the signed-in user's tasks even from an old team link", async 
     olderActive: [{ ...foreign, id: "older", title: "Older project" }],
   });
   dashboard({ listTasks }, "/?tasks=team");
-  await screen.findByText(/No tasks yet/);
+  await waitFor(() => expect(listTasks).toHaveBeenCalledOnce());
   expect(listTasks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: "mine" }));
   expect(screen.queryByRole("link", { name: /Team tasks/ })).toBeNull();
   expect(screen.queryByText(/Team project|Older project/)).toBeNull();

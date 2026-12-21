@@ -1,6 +1,4 @@
 import type {
-  AutomationChange,
-  AutomationKind,
   MessageTurn,
   QueuedMessageAction,
   ChatProject,
@@ -15,7 +13,6 @@ import type { PipelineState } from "../pipeline/state";
 import type {
   AgentRole,
   ChatSource,
-  Effort,
   InputAnswer,
   InputKind,
   InputOption,
@@ -138,74 +135,6 @@ export interface NewTask {
   prompt: string;
   title: string;
   options: Task["options"];
-}
-
-/** The part of a task needed to match an open pull request to its conversation. */
-export interface ReviewTask {
-  id: string;
-  repoId: string;
-  number: number;
-  /** Unknown until the worker has looked up a pull request specified by number. */
-  url: string | null;
-  status: TaskStatus;
-  lastNoteId: number;
-  /** The factory opened this pull request for this requester. */
-  owned: boolean;
-}
-
-export interface StartReviewTaskInput {
-  /** Applied only at insertion, independent of the request fingerprint. */
-  defaultModel?: string;
-  requesterId: string;
-  repo: Repo;
-  number: number;
-  review: Omit<NonNullable<Task["options"]["review"]>, "turn">;
-  prompt: string;
-  title: string;
-  /** A completed task to continue, or null to start a task on the existing pull request. */
-  followUpId: string | null;
-  trigger?: {
-    project: string;
-    kind: AutomationKind;
-    revision: string;
-    automatic: boolean;
-    /** The other needs of the merge request that this one task takes on. */
-    also?: { kind: AutomationKind; revision: string }[];
-  };
-  /** The person's choice for a new task. A continued task keeps its own. */
-  model?: string;
-  effort?: Effort;
-  maxActiveTasks?: number;
-}
-
-export type DismissedSuggestion = {
-  project: string;
-  number: number;
-} & (
-  | { kind?: "comment" | undefined; noteId: number }
-  | { kind: "conflict" | "security"; revision: string }
-);
-
-export interface ReviewTaskStore {
-  automationKinds(userId: string, change?: AutomationChange): Promise<AutomationKind[]>;
-  claimSuggestionChecks(
-    localEmail?: string,
-  ): Promise<{ userId: string; kinds: AutomationKind[]; isAdmin: boolean }[]>;
-  /** The requester's conversations in these repositories, most recently updated first. */
-  listReviewTasks(userId: string, repoIds: string[]): Promise<ReviewTask[]>;
-  /** Check for active work and queue the new task or follow-up in one transaction. */
-  startReviewTask(input: StartReviewTaskInput): Promise<Task>;
-  /** Dismiss or undo just this note or check revision, leaving earlier dismissals in place. */
-  setSuggestionDismissed(
-    userId: string,
-    input: DismissedSuggestion & { dismissed: boolean },
-  ): Promise<void>;
-  /** The requester's highest dismissed note id and individual check revisions per merge request. */
-  dismissedSuggestions(
-    userId: string,
-    projects: string[],
-    includeStarted?: boolean,
-  ): Promise<DismissedSuggestion[]>;
 }
 
 /** A wakeup, or null when the listener has reconnected and changes may be missing. */

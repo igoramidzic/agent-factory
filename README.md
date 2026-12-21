@@ -248,7 +248,7 @@ pnpm admin token revoke <email>
    - The checks and the adversarial review run again. The reviewer is fresh as always, but is told the conversation and shown what this turn changed.
    - The result is one more commit on the same branch and the same pull request. No second pull request is opened. If the earlier pull request was merged or closed in the meantime, the turn starts a new one.
    - On GitLab the message is posted on the merge request as a thread when the turn starts, and the turn's answer is a reply in it, so the merge request reads as the conversation. Elsewhere the answer is one comment.
-   - **Comments on the merge request.** Choose **Follow up** under **Suggestions** on the Tasks page, or send the task a message ("read the MR comments"). A suggested turn reads the selected threads and skips posting a separate request. A manual follow-up reads new comments since the last turn. The author replies in each thread. It resolves the threads it started itself once they are dealt with, and leaves people's own threads for them to resolve.
+   - **Comments on the merge request.** Send the task a message such as “read the MR comments” to review new comments since the last turn. The author replies in each thread. It resolves the threads it started itself once they are dealt with, and leaves people's own threads for them to resolve.
    - A follow-up that is only a question is answered without touching the branch, in its thread.
    - A task that failed or was cancelled can be continued the same way; work it had not published yet is picked up from its checkpoint.
 
@@ -344,29 +344,9 @@ Per TLA: `scmProvider`, `maxReviewRounds`, `authorModel`, `reviewerModel`, `sand
 
 ## Web app
 
-The web app opens on **Tasks**.
+The web app opens on [New chat](docs/workspace-chat.md). Choose or create a [saved environment](docs/saved-environments.md), type your request and press Enter. Shift+Enter adds a line. Drafts are saved in this browser by account and cleared after a successful send.
 
-With [web chat](docs/workspace-chat.md) enabled, ask a question and press Enter. Use the sidebar to create projects and organize chats. Choose a working repository for code changes and add up to four more to read alongside it. Without chat enabled, choose a repository before sending. Shift+Enter adds a line. In the repository search, click a result or use the arrow keys and Enter. A draft and its repository selection survive navigation and reloads in this browser. Each task has its own follow-up draft. The app stores drafts in local storage by account and clears them on successful submission.
-
-Open `/?tasks=mine` to see activity and earlier results. **Suggestions** appears there when an open GitLab merge request needs attention. Each row has a tag and a link to GitLab.
-
-- **Comment** shows one line from the latest unanswered discussion. **View thread** opens that comment in GitLab. A task can address up to 30 threads together. The latest non-system comment in an unresolved thread or standalone note counts unless it came from the author or factory, was already read by a completed task, or was dismissed.
-- **Merge conflict** shows the target branch. The worker merges it into the existing branch, resolves conflicts and checks for leftover markers.
-- **Security** links to the failed pipeline for the current source commit. When [GitLab security findings](https://docs.gitlab.com/api/vulnerability_findings/#replace-vulnerability-findings-rest-api-with-graphql) are available, the worker receives up to five high or critical findings with available package, file, advisory and suggested version details. Otherwise a failed security job can trigger an investigation without claiming a particular vulnerability. The app reads no job logs. It skips pipelines for other commits, including synthetic merge commits.
-
-**Follow up** continues your most recent completed task on the merge request. **Start task** works on the existing branch when there is no completed task to continue, including merge requests opened outside the factory. A click rechecks GitLab before queueing work. Conflict and security tasks leave unrelated comments unanswered. Dismiss a suggestion with **×**, or choose **Undo** in the notification. Dismissals are private and independent. A new comment, source commit or failed pipeline can surface fresh work.
-
-On **Tasks → Automatic MR tasks**, enable merge conflicts, failed security checks or review comments independently. All three start off. The API checks opted-in accounts about every two minutes, including after sign-out or while your browser is closed. It needs a running server and a valid GitLab credential. A local server pauses when the machine sleeps. Disable a category to stop future starts. Cancel queued or running work separately.
-
-The task list and details show **Manual** or **Automatic** for the original request and identify the latest follow-up separately. Older tasks without a recorded source have no start label.
-
-Each scan can start tasks across multiple merge requests in connected, writable projects, up to your active task limit. Comments on the same merge request are grouped into one task. Other issues on that merge request wait until its active task finishes. Existing suggestions qualify immediately. Tasks can push to the existing branch and reply to reviewers. They do not merge the request. Each comment batch, conflicting head commit or failed security pipeline is attempted automatically at most once, even after a failure or cancellation. You can still retry manually.
-
-While Tasks is visible, the app refreshes suggestions about every two minutes when available, regardless of automation settings. GitLab [filters by author across projects](https://docs.gitlab.com/api/merge_requests/#list-merge-requests). The API looks at up to 200 recently updated open merge requests per author. It checks up to 12 uncached merge requests per poll, three at a time, sharing unchanged previews for five minutes. It skips discussion reads on merge requests with no comments and reads at most 200 discussion items per request. Closed requests, forks, read-only repositories and merge requests with your work in progress are excluded.
-
-With local auth or a personal GitLab connection, the app can add a writable project to your workspace when you start the task. With a shared factory token, suggestions use your authorized catalog repositories and match either your configured `scm.gitlab` login or merge requests the factory opened for your tasks. Suggestions and dismissals are private to each requester.
-
-Your task list shows tasks waiting for input, active work and recent results together. Open a task to read its request and activity, answer questions, send follow-ups or cancel an active run. Your profile menu contains **Notifications** and **Theme**.
+Use the sidebar or search to reopen earlier chats and background tasks, answer questions and follow progress. GitLab [Reviews](docs/workspace-api.md#private-gitlab-reviews) are separate. New chat does not start automatic tasks from merge requests.
 
 Where containers are available, open one from **Containers** or from its task to inspect its resource usage. Local sandboxes show task logs and command output. Deployed runners link to container logs when configured. The web app uses `@af/client` to access the public API.
 

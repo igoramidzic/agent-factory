@@ -56,7 +56,6 @@
               .item("Created", checked: model.sort == "created") {},
             ])
         case "settings": openSettings()
-        case "repositories": model.repositoryPickerOpen = true
         case "environments": model.environmentPickerOpen = true
         case "models": model.modelPickerOpen = true
         case "archive":
