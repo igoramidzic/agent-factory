@@ -691,6 +691,10 @@ export async function answer(input: ConversationOptions) {
   const limit = calls.some((c) => c.edit && !c.result.failure)
     ? conversationLimits.afterEdit
     : conversationLimits.steps;
+  const reading = new Set(repo.tools.map((t) => t.name));
+  const actions = Object.fromEntries(
+    Object.entries(declarations).filter(([name]) => !reading.has(name)),
+  );
   // Only older checkpoints need an estimate. Exclude their known intent check.
   let discarded = 0;
   let steps =
@@ -743,9 +747,13 @@ export async function answer(input: ConversationOptions) {
             history.push({ role: "user", content: steering });
           }
         }
+        const exhausted = steps < limit && !!repo.exhausted?.();
+        // Reading has its own limit. Reaching it must not take away the edit it was for.
         const available =
-          tools.length && steps < limit && !repo.exhausted?.()
-            ? declarations
+          tools.length && steps < limit && (!exhausted || Object.keys(actions).length)
+            ? exhausted
+              ? actions
+              : declarations
             : planning
               ? { submit_plan: declarations.submit_plan! }
               : undefined;
@@ -753,7 +761,10 @@ export async function answer(input: ConversationOptions) {
           tools.length && !available
             ? system +
               " This is the final response. No further tools are available. Answer from the evidence and identify any checks that did not run."
-            : system;
+            : exhausted && available
+              ? system +
+                " The reading limit for this reply is used up, so the tools that read and search files are gone. Finish the request with the remaining tools and the evidence you have. Say what you could not check."
+              : system;
         const context = estimateContext(
           { ...options, system: instructions },
           available ?? {},
@@ -780,10 +791,13 @@ export async function answer(input: ConversationOptions) {
         }
         timing.firstAnswerMs = null;
         const kept = messages.length;
-        function discard(code: "output_limit" | "malformed_tool_call") {
+        function discard(code: "output_limit" | "malformed_tool_call" | "unexpected_tool_call") {
           // Its tool calls were never run and its text is half a thought: neither may
           // look like something that happened.
           messages.length = kept;
+          const words = code === "unexpected_tool_call" && !available;
+          // The last step is kept for the answer, which this one did not give.
+          if (words && steps >= limit) steps--;
           if (++discarded > MAX_DISCARDED || steps >= limit)
             throw new AgentError(
               "no_result",
@@ -795,14 +809,16 @@ export async function answer(input: ConversationOptions) {
             role: "user",
             content:
               STEP_DISCARDED +
-              (code === "output_limit"
-                ? " it reached the output limit before it was complete."
-                : " its tool call could not be read.") +
-              " Nothing from it was applied. Continue the same request in smaller steps." +
-              (declarations.edit_files
-                ? " Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace."
-                : "") +
-              " Keep any written answer short.",
+              (words
+                ? " it called a tool. No tools are available now. Answer in words from what you have, and say what is left undone."
+                : (code === "output_limit"
+                    ? " it reached the output limit before it was complete."
+                    : " its tool call could not be read.") +
+                  " Nothing from it was applied. Continue the same request in smaller steps." +
+                  (declarations.edit_files
+                    ? " Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace."
+                    : "") +
+                  " Keep any written answer short."),
           });
           return undefined;
         }
@@ -823,11 +839,15 @@ export async function answer(input: ConversationOptions) {
             timing.firstTokenMs ??= elapsed();
           },
         ).catch((error: unknown) => {
-          if (error instanceof AgentError && error.diagnostic === "malformed_tool_call")
-            return undefined;
+          if (
+            error instanceof AgentError &&
+            (error.diagnostic === "malformed_tool_call" ||
+              error.diagnostic === "unexpected_tool_call")
+          )
+            return error.diagnostic;
           throw error;
         });
-        if (!response) return discard("malformed_tool_call");
+        if (typeof response === "string") return discard(response);
         const reply = freeform ? splitReply(output, true) : { text: output };
         text = reply.text;
         sources = reply.sources;

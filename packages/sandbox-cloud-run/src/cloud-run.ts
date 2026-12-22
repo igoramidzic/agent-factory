@@ -19,6 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   ExecOptions,
   ExecResult,
@@ -46,6 +47,10 @@ export type CloudRunSandboxOptions = {
   /** Where this provider records the sandboxes it made: a directory on this instance. */
   root: string;
   workdir?: string;
+  /** Used when the image's user cannot write to `workdir`. */
+  fallbackWorkdir?: string;
+  /** How long a started sandbox may take to accept its first command. */
+  readyMs?: number;
   /**
    * Environment for every command in every sandbox: what the network needs (a
    * proxy, a certificate bundle's path). Not for secrets.
@@ -79,11 +84,13 @@ const RECORD_AND_RUN =
   'echo $$ > "$1"; command="PATH=\\"\\$AF_IMAGE_PATH:\\$PATH\\"; unset AF_IMAGE_PATH; $2"; AF_IMAGE_PATH="$PATH" exec bash -lc "$command"';
 // The CLI reports every failure as exit status 1, so the command's own status is
 // left in a file for the caller to fetch. A sandbox inherits no environment:
-// PATH and HOME get a value when the image gives none.
+// PATH and HOME get a value when the image gives none. The sandbox's user need not
+// be the image's, so a HOME it cannot write to is replaced too.
 const EXEC_WRAPPER = `
 export PATH="\${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 export HOME="\${HOME:-/tmp/af-home}"
 mkdir -p -- "$HOME" 2>/dev/null
+[ -w "$HOME" ] || { export HOME=/tmp/af-home; mkdir -p -- "$HOME"; }
 if cd -- "$3"; then
   if command -v setsid >/dev/null 2>&1; then setsid -w bash -c '${RECORD_AND_RUN}' af-inner "$1" "$4"
   else bash -c '${RECORD_AND_RUN}' af-inner "$1" "$4"; fi
@@ -108,10 +115,23 @@ kill_tree "$pid"
 kill -KILL -- "-$pid" 2>/dev/null
 exit 0
 `;
+// What a sandbox runs while it waits for commands. Without one it would run the
+// image's own program, and stop taking commands when that program ends.
+const IDLE = ["/bin/sh", "-c", "while :; do sleep 3600; done"];
+/** Printed first, so a script that ran and failed differs from one that never ran. */
+const READY = "af-ready";
+const WORKDIR = "af-workdir=";
 // The image's user may not be allowed to make a directory at the top of the
-// filesystem. Cloud Run sandboxes document passwordless sudo for that user.
-const PREPARE =
-  '{ mkdir -p -- "$1" 2>/dev/null || { sudo -n mkdir -p -- "$1" && sudo -n chown "$(id -u):$(id -g)" -- "$1"; }; } && touch -- "$1/.af-probe" && rm -f -- "$1/.af-probe"';
+// filesystem, or to write to one that is already there. Cloud Run sandboxes
+// document passwordless sudo for that user. Where that fails too, a directory
+// under /tmp serves as well: sandbox files live in memory either way.
+const PREPARE = `
+echo ${READY}
+usable() { mkdir -p -- "$1" && touch -- "$1/.af-probe" && rm -f -- "$1/.af-probe"; }
+own() { sudo -n mkdir -p -- "$1" && sudo -n chown "$(id -u):$(id -g)" -- "$1"; }
+usable "$1" 2>/dev/null || { own "$1" 2>/dev/null; usable "$1"; } || { shift; usable "$1"; } || exit 1
+echo "${WORKDIR}$1"
+`;
 
 interface Meta {
   createdAt: number;
@@ -130,6 +150,8 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
   const bin = options.bin ?? CLOUD_RUN_SANDBOX_BIN;
   const spawn = options.spawn ?? defaultSpawn;
   const workdir = posix.resolve("/", options.workdir ?? "/workspace");
+  const fallbackWorkdir = posix.resolve("/", options.fallbackWorkdir ?? "/tmp/af-workspace");
+  const readyMs = options.readyMs ?? 10_000;
   const maxOutputBytes = options.maxOutputBytes ?? 10 * 1024 * 1024;
   const sandboxEnv = options.env ?? {};
   const templates = new Map(Object.entries(options.templates ?? {}));
@@ -187,7 +209,33 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
     await rm(record(id), { force: true });
   }
 
-  function makeSandbox(id: string): Sandbox {
+  /**
+   * `run --detach` can return before the sandbox takes commands. Wait for the first
+   * one to run, then settle on a directory. Returns why it failed, or the directory.
+   */
+  async function prepare(id: string, signal?: AbortSignal) {
+    const command = ["/bin/sh", "-c", PREPARE, "af-prepare", workdir, fallbackWorkdir];
+    const deadline = Date.now() + readyMs;
+    for (let wait = 100; ; wait = Math.min(wait * 2, 1000)) {
+      const result = await inside(id, command, { signal, timeoutMs: 30000 });
+      const lines = text(result.stdout).split("\n");
+      if (result.exitCode === 0) {
+        const line = lines.findLast((l) => l.startsWith(WORKDIR));
+        return { workdir: line?.slice(WORKDIR.length) || workdir };
+      }
+      if (lines.includes(READY)) {
+        const why = text(result.stderr).trim() || `exit code ${result.exitCode}`;
+        return {
+          error: `Could not prepare ${workdir} in ${id}: ${why}. The template image's user must be able to write there.`,
+        };
+      }
+      if (signal?.aborted || Date.now() + wait > deadline)
+        return { error: `Sandbox ${id} did not become ready: ${describe(result)}` };
+      await delay(wait);
+    }
+  }
+
+  function makeSandbox(id: string, workdir: string): Sandbox {
     const resolvePath = (path: string): string => posix.resolve(workdir, path);
     let destroyed: Promise<void> | undefined;
 
@@ -300,8 +348,8 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
       await mkdir(options.root, { recursive: true });
       await writeFile(record(id), JSON.stringify(meta));
 
-      // No command: an idle sandbox that waits for exec. Without --workdir the
-      // CLI would use this process's own directory, which the template lacks.
+      // Without --workdir the CLI would use this process's own directory, which
+      // the template lacks.
       const args = [
         "run",
         "--detach",
@@ -311,33 +359,31 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         "--workdir=/",
         ...(options.egress ? ["--allow-egress"] : []),
         id,
+        "--",
+        ...IDLE,
       ];
       const fail = async (message: string): Promise<never> => {
         await removeSandbox(id).catch(() => undefined);
         throw new CloudRunSandboxError(message);
       };
-      const started = await cli(args, { signal: spec.signal, timeoutMs: 120000 }).catch(
-        async (error: unknown) => {
-          await rm(record(id), { force: true });
-          throw new CloudRunSandboxError(
-            `The Cloud Run sandbox CLI did not start (${bin}). Deploy the service with the sandbox launcher.`,
-            { cause: error },
-          );
-        },
-      );
+      const started = await cli(args, {
+        signal: spec.signal,
+        timeoutMs: 120000,
+        maxOutputBytes: 64 * 1024,
+        detaches: true,
+      }).catch(async (error: unknown) => {
+        await rm(record(id), { force: true });
+        throw new CloudRunSandboxError(
+          `The Cloud Run sandbox CLI did not start (${bin}). Deploy the service with the sandbox launcher.`,
+          { cause: error },
+        );
+      });
       if (started.exitCode !== 0) {
         return fail(`sandbox run failed for template ${template}: ${describe(started)}`);
       }
-      const prepared = await inside(id, ["/bin/sh", "-c", PREPARE, "af-prepare", workdir], {
-        signal: spec.signal,
-        timeoutMs: 30000,
-      });
-      if (prepared.exitCode !== 0) {
-        return fail(
-          `Could not prepare ${workdir} in ${id}: ${describe(prepared)}. The template image's user must be able to write there.`,
-        );
-      }
-      return makeSandbox(id);
+      const prepared = await prepare(id, spec.signal);
+      if (prepared.error !== undefined) return fail(prepared.error);
+      return makeSandbox(id, prepared.workdir);
     },
 
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {

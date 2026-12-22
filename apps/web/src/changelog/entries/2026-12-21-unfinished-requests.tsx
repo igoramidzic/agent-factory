@@ -12,7 +12,7 @@ export const entry: ChangelogNote = {
   title: "Chats finish larger edits and remember requests",
   summary: "Long edits now continue in smaller steps, and “try again” picks up what you asked.",
   points: [
-    "A reply that is too long for one step no longer fails right away.",
+    "Reading a lot of code or writing a long reply no longer stops an edit.",
     "A request that failed or was stopped stays in the conversation.",
     "Failed replies and commands now say what went wrong.",
   ],

@@ -572,7 +572,8 @@ describe("service chat", () => {
   });
   it("rejects a tool call and an empty answer", async () => {
     for (const part of [echo, { text: " " }, { text: "AF_NEXT: Show an example" }]) {
-      const model = new ScriptedModel(() => [[part]]);
+      // A call to a tool it does not have is answered three times before the turn fails.
+      const model = new ScriptedModel(() => Array.from({ length: 4 }, () => [part]));
       await expect(
         runConversation({
           model: model.languageModel("chat"),

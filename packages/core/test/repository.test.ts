@@ -1736,3 +1736,36 @@ it("says why a box failed and allows one more try, since nothing ran", async () 
     expect(request.tools.some((t) => t.name === "run_command")).toBe(receipts.length === 1);
   }
 });
+
+it("still edits and runs commands after the reading limit is used up", async () => {
+  const reads = (from: number) =>
+    Array.from({ length: 13 }, (_, i) => ({
+      tool: "read_file",
+      input: { path: "src/a.ts", startLine: 1, endLine: from + i },
+    }));
+  const model = new ScriptedModel((_, __, r) =>
+    r.system.startsWith("Classify user intent")
+      ? [[{ text: "EDIT" }]]
+      : [reads(1), reads(20), [helper]],
+  );
+  const answer = await runConversation(editable(model, "Write a test for src/a.ts"));
+  expect(answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);
+  const last = model.requests.find((r) => r.system.includes("reading limit"))!;
+  const names = last.tools.map((t) => t.name);
+  expect(names).toEqual(expect.arrayContaining(["edit_files", "run_command"]));
+  expect(names).not.toContain("read_file");
+});
+
+it("asks for words when the model calls a tool it does not have", async () => {
+  const call = [{ tool: "edit_files", input: {} }];
+  const model = new ScriptedModel(() => [call, [{ text: "I cannot edit here." }]]);
+  const { repository: _, ...input } = fixture().input;
+  const answer = await runConversation({ ...input, model: model.languageModel("chat") });
+  expect(answer.text).toBe("I cannot edit here.");
+  expect(JSON.stringify(model.requests[1]!.messages)).toContain("No tools are available");
+  const stuck = new ScriptedModel(() => Array.from({ length: 9 }, () => call));
+  await expect(
+    runConversation({ ...input, model: stuck.languageModel("chat") }),
+  ).rejects.toMatchObject({ diagnostic: "unexpected_tool_call" });
+  expect(stuck.requests).toHaveLength(4);
+});

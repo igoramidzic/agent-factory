@@ -1,6 +1,14 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -85,6 +93,10 @@ describe("create", () => {
       "--write",
       "--workdir=/",
       sandbox.id,
+      "--",
+      "/bin/sh",
+      "-c",
+      expect.stringContaining("sleep"),
     ]);
     expect(sandbox.id).toMatch(/^af-sbx-[0-9a-f]{16}$/);
     expect(sandbox.workdir).toBe("/workspace");
@@ -97,7 +109,7 @@ describe("create", () => {
       sandbox.id,
       "--",
     ]);
-    expect(calls[1]?.args.slice(-2)).toEqual(["af-prepare", "/workspace"]);
+    expect(calls[1]?.args.slice(-3)).toEqual(["af-prepare", "/workspace", "/tmp/af-workspace"]);
     const saved = JSON.parse(readFileSync(join(root, `${sandbox.id}.json`), "utf8")) as {
       createdAt: number;
       labels: Record<string, string>;
@@ -162,9 +174,41 @@ describe("create", () => {
     expect(records()).toEqual([]);
   });
 
+  it("keeps the sandbox running with a program of its own, not the image's", async () => {
+    const { spawn, calls } = harness();
+    await createCloudRunSandboxProvider({ template: "t", root, spawn }).create({});
+    const { args } = calls[0]!;
+    const end = args.indexOf("--");
+    expect(args[end - 1]).toMatch(/^af-sbx-/);
+    expect(args.slice(end + 1).join(" ")).toContain("sleep");
+  });
+
+  it("waits for a sandbox that does not take commands yet", async () => {
+    let tries = 0;
+    const { spawn, calls } = harness((call, child) =>
+      is(call, "af-prepare") && ++tries < 3
+        ? child.finish(128, "", "FetchSpec failed: loading container: file does not exist")
+        : child.finish(0),
+    );
+    await createCloudRunSandboxProvider({ template: "t", root, spawn }).create({});
+    expect(tries).toBe(3);
+    expect(calls.filter((call) => call.args[0] === "run")).toHaveLength(1);
+  });
+
+  it("gives up on a sandbox that never takes commands", async () => {
+    const { spawn, calls } = harness((call, child) =>
+      is(call, "af-prepare")
+        ? child.finish(128, "", "loading container: file does not exist")
+        : child.finish(0),
+    );
+    const provider = createCloudRunSandboxProvider({ template: "t", root, spawn, readyMs: 300 });
+    await expect(provider.create({})).rejects.toThrow(/did not become ready.*does not exist/);
+    expect(calls.some((call) => call.args[0] === "delete")).toBe(true);
+  });
+
   it("removes the sandbox when its workdir cannot be prepared", async () => {
     const { spawn, calls } = harness((call, child) =>
-      is(call, "af-prepare") ? child.finish(1, "", "Permission denied") : child.finish(0),
+      is(call, "af-prepare") ? child.finish(1, "af-ready\n", "Permission denied") : child.finish(0),
     );
     const provider = createCloudRunSandboxProvider({ template: "t", root, spawn });
     await expect(provider.create({})).rejects.toThrow(/Could not prepare.*Permission denied/);
@@ -464,6 +508,61 @@ describe.skipIf(process.platform === "win32")("the scripts, run by a stand-in CL
     expect(result).toMatchObject({ exitCode: 0, stdout: "[][yes][1]\nhello stdin" });
     expect((await sandbox.exec('echo "[$ONCE]"')).stdout).toBe("[]\n");
   });
+
+  it("does not wait for a started sandbox to let go of the CLI's output", async () => {
+    const cli = emulatedCli();
+    let left: number | undefined;
+    const spawn: SpawnFn = (command, args, env) => {
+      if (args[0] !== "run") return cli.spawn(command, args, env);
+      cli.spawn(command, args, env);
+      // The CLI exits at once. What it started keeps its output open.
+      const child = nodeSpawn("/bin/sh", ["-c", "sleep 20 & echo $!"], { stdio: "pipe" });
+      child.stdout.on("data", (chunk: Buffer) => (left = Number(chunk.toString())));
+      return child;
+    };
+    const provider = createCloudRunSandboxProvider({
+      template: "workspace",
+      root: join(root, "records"),
+      workdir: join(root, "work"),
+      spawn,
+    });
+    try {
+      const started = Date.now();
+      await provider.create({});
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      if (left) process.kill(left);
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)("gives a command a home it can write to", async () => {
+    const { sandbox } = await real();
+    const locked = join(root, "home");
+    mkdirSync(locked, { mode: 0o555 });
+    const result = await sandbox.exec('touch "$HOME/.probe" && rm "$HOME/.probe" && echo "$HOME"', {
+      env: { HOME: locked },
+    });
+    expect(result).toMatchObject({ exitCode: 0, stdout: "/tmp/af-home\n" });
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "works in a directory of its own when the usual one is not writable",
+    async () => {
+      const workdir = join(root, "locked");
+      mkdirSync(workdir, { mode: 0o555 });
+      const provider = createCloudRunSandboxProvider({
+        template: "workspace",
+        root: join(root, "records"),
+        workdir,
+        fallbackWorkdir: join(root, "own"),
+        spawn: emulatedCli().spawn,
+      });
+      const sandbox = await provider.create({});
+      expect(sandbox.workdir).toBe(join(root, "own"));
+      await sandbox.writeFile("a.txt", "saved");
+      expect(await sandbox.exec("cat a.txt")).toMatchObject({ exitCode: 0, stdout: "saved" });
+    },
+  );
 
   it("round-trips bytes through nested paths and names a missing file", async () => {
     const { sandbox } = await real();

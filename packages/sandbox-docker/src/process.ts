@@ -57,6 +57,11 @@ export interface RunOptions {
   /** Called once if the process is being cut short (timeout or abort), before it is killed. */
   onInterrupt?: () => Promise<void>;
   timeoutMs?: number;
+  /**
+   * The command starts something that outlives it and may keep its output open.
+   * Settle soon after the command itself exits.
+   */
+  detaches?: boolean;
 }
 
 export interface RunResult {
@@ -69,6 +74,8 @@ export interface RunResult {
 
 /** Grace for the in-container kill to take effect before the local client is killed. */
 const KILL_GRACE_MS = 3000;
+/** Time for the last output of a command that has exited to arrive. */
+const DRAIN_MS = 250;
 
 /** Rejects when the command cannot start. A non-zero exit is a result. */
 export function run(
@@ -145,6 +152,16 @@ export function run(
       reject(new Error(`Failed to start "${command}": ${error.message}`, { cause: error }));
     });
     child.on("close", (code: number | null) => finish(code));
+    if (options.detaches) {
+      child.on("exit", (code: number | null) => {
+        setTimeout(() => {
+          finish(code);
+          // Keep reading, so what is still running never writes to a closed pipe.
+          for (const stream of [child.stdout, child.stderr])
+            (stream as { unref?: () => void } | null)?.unref?.();
+        }, DRAIN_MS).unref();
+      });
+    }
 
     options.signal?.addEventListener("abort", onAbort, { once: true });
     if (timeout !== undefined) {

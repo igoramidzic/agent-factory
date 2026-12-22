@@ -1931,7 +1931,9 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     const { store } = db;
     const workerModels = new ScriptedModel((_, run) =>
       run === 3
-        ? [[{ tool: "unexpected", input: { secret: "sensitive detail" } }]]
+        ? Array.from({ length: 4 }, () => [
+            { tool: "unexpected", input: { secret: "sensitive detail" } },
+          ])
         : [[{ text: "partial" }, { text: " answer" }]],
     );
     const warning = vi.fn();

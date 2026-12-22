@@ -44,7 +44,7 @@ Each active workspace uses memory for its checkout and installed dependencies. A
 
 ### Set up the service
 
-1. Build the five [toolchain images](../deploy/profiles/Containerfile) and a universal image, such as [the sandbox image](../deploy/sandbox/Containerfile), and push them to a registry the service can pull from. Every image needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`. The service uses Node in each workspace to apply and capture edits. The image's user must be able to create `/workspace`, directly or with passwordless `sudo`. To avoid building more images, use the service's own image from the root [`Dockerfile`](../Dockerfile) as a single template. It has all the toolchains, and also the application source, which chats can then read.
+1. Build the five [toolchain images](../deploy/profiles/Containerfile) and a universal image, such as [the sandbox image](../deploy/sandbox/Containerfile), and push them to a registry the service can pull from. Every image needs `bash`, `git`, Node, `ps`, `pgrep` and `setsid`. The service uses Node in each workspace to apply and capture edits. The image's user should be able to write to `/workspace`, directly or with passwordless `sudo`. Otherwise the workspace is `/tmp/af-workspace`. The image's own start command never runs. To avoid building more images, use the service's own image from the root [`Dockerfile`](../Dockerfile) as a single template. It has all the toolchains, and also the application source, which chats can then read.
 2. Enable the sandbox launcher on the API container. In service YAML, set `sandboxLauncher: true` on the container. In Terraform, set `sandbox_launcher = true`. Both need the `BETA` launch stage. With `gcloud`, use `gcloud beta run services update <SERVICE> --sandbox-launcher`.
 3. Declare six templates under `spec.template.spec.sandboxes.templates`, each with a `name` and an `image`. The names are fixed.
 
@@ -90,7 +90,7 @@ Local tests use a stand-in for Google's command line. Check these on a real serv
 4. Ask for a command that exits with status 3 and confirm the chat reports 3.
 5. Start a long command and stop it. Confirm the next command starts in a fresh workspace.
 
-**Box failed** means the command never ran. A box that does not start is tried three times, and an idle workspace is removed first to free its memory. Expand the command in the chat for the general cause. The service log has the specific one, in a line that starts with `Chat command`. `failed (infrastructure: create)` is a sandbox that did not start. `failed (infrastructure: prepare)` is a repository that could not be set up in it. A process without boxes leaves commands in the queue for one that has them.
+**Box failed** means the command never ran. A box that does not start is tried three times, and an idle workspace is removed first to free its memory. Expand the command in the chat for the general cause. The service log has the specific one, in a line that starts with `Chat command`. `failed (infrastructure: create)` is a sandbox that did not start. It says `did not become ready` when the sandbox started but accepted no command within 10 seconds. `failed (infrastructure: prepare)` is a repository that could not be set up in it. A process without boxes leaves commands in the queue for one that has them.
 
 ## Jira plugin mode
 
