@@ -111,6 +111,20 @@ export function sandboxCommandEnv(
   return { ...(offline && OFFLINE_ENV), ...parseEnvList(env.AF_SANDBOX_ENV, source) };
 }
 
+/** For the operator at startup: what commands will miss that this service has. No values. */
+export function sandboxNetworkNotice(
+  env: Env,
+  source: Record<string, string | undefined> = process.env,
+): string | undefined {
+  if (env.AF_SANDBOX_PROVIDER === "cloud-run" && !env.AF_SANDBOX_CLOUD_RUN_EGRESS)
+    return "Chat boxes start without network, so dependency installs fail. AF_SANDBOX_CLOUD_RUN_EGRESS=true turns it on. See docs/cloud-run.md.";
+  const proxied = (values: Record<string, string | undefined>) =>
+    ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].some((name) => values[name]);
+  if (proxied(source) && !proxied(sandboxCommandEnv(env, source)))
+    return "This service uses a proxy that chat boxes do not get, so their downloads can fail. Name its variables in AF_SANDBOX_ENV: HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy,NO_PROXY,no_proxy.";
+  return undefined;
+}
+
 export function createSandboxProvider(
   env: Env,
   source: Record<string, string | undefined> = process.env,

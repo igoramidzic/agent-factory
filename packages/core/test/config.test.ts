@@ -77,6 +77,7 @@ describe("profiles", () => {
   it("treats Cloud Run sandboxes as isolated: a shell by default, outside dev too", () => {
     const env = loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_DEPLOYMENT_ENV: "prod" });
     expect(chatCapabilities(env)).toMatchObject({ shell: true, unisolated: false });
+    expect(env.AF_VERIFY_TIMEOUT_SECONDS).toBe(300);
     expect(env.AF_SANDBOX_CLOUD_RUN_EGRESS).toBe(false);
     expect(
       chatCapabilities(loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", AF_CHAT_SHELL: "true" })),

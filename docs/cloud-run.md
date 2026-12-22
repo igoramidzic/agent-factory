@@ -74,7 +74,11 @@ A template holds only what its image holds. A Python script fails in `node`, `do
 
 Without `AF_SANDBOX_CLOUD_RUN_EGRESS=true` a sandbox has no network. The checkout still works, because the service sends the repository snapshot into the sandbox. Dependency installs and anything else that downloads will fail, so tests run only if the template's image already holds their packages. Commands get offline settings for npm, pnpm, Yarn, pip, uv, Cargo and NuGet, so an install stops quickly instead of retrying for minutes. The chat is told that the box has no network. Name a variable in `AF_SANDBOX_ENV` to replace one of these settings.
 
-With it, a sandbox reaches every address the service can reach, including internal ones on its VPC. There is no per-host allowlist. Restrict what the service itself can reach, or leave network off, where repository code must not reach internal systems.
+With it, name the service's proxy variables in `AF_SANDBOX_ENV` if it has any: `HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy,NO_PROXY,no_proxy`. A sandbox gets no other setting of the service. Without them a network that requires the proxy usually resets the connection (`Connection reset by peer`). The service logs a warning at startup when boxes have no network or lack its proxy.
+
+When setup shows many failed connections, the service checks from inside the box whether that server can be reached. If not, it stops setup, tells the chat, and keeps package managers offline in that box until the server answers.
+
+A sandbox with network reaches every address the service can reach, including internal ones on its VPC. There is no per-host allowlist. Restrict what the service itself can reach, or leave network off, where repository code must not reach internal systems.
 
 ### Size the service
 
@@ -95,7 +99,7 @@ Local tests use a stand-in for Google's command line. Check these on a real serv
 **Logs for boxes.** Search Cloud Logging for `jsonPayload.msg=~"^Chat (box|command|edit)"`. Entries carry a `severity`, and `chat` and `command` tie them together.
 
 - `Chat box started` and `Chat box did not start` cover one attempt each, with its duration, the memory still available to the service and `steps`. The `start` step has the template and what the sandbox program answered. The `prepare` step has the number of tries, whether the box took a command at all (`tookCommands`), the user and home inside it, the folder in use and any error. `firstOutput` appears when the first error differed from the last.
-- `Chat box setup finished` and `Chat box setup failed` have the setup step reached, its exit code, whether it hit the time limit and the time spent. A failed setup does not stop the command. Its output is in the chat, at the top of the first command.
+- `Chat box setup finished` and `Chat box setup failed` have the setup step reached, its exit code, whether it hit the time limit and the time spent. `unreachable` names a server the box could not connect to. A failed setup does not stop the command. Its output is in the chat, at the top of the first command.
 - `network` on the entries above says whether the box was started with network.
 - `Chat command finished` has the outcome, exit code and time spent on each stage.
 - `Chat edit <id> failed` has the stage and the error.

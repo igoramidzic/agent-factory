@@ -9,6 +9,7 @@ import {
 import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
 import {
   CHAT_LABEL,
+  OFFLINE_ENV,
   TASK_LABEL,
   type Sandbox,
   type SandboxProvider,
@@ -73,6 +74,8 @@ interface Workspace {
   setupNote?: string;
   /** The chat was told that this workspace has no network. */
   toldOffline?: boolean;
+  /** A server that setup needed and the box could not reach. */
+  unreachable?: string;
   busy: boolean;
   used: number;
   timer?: NodeJS.Timeout;
@@ -142,6 +145,57 @@ for (const path of paths) {
 }
 console.log(JSON.stringify({ files, skipped }));
 `;
+
+// A package manager tries every package several times, minutes apart. This many
+// failed connections are worth a look at whether the server can be reached at all.
+const CONNECTION_FAILURES = 20;
+const CONNECTION_ERROR =
+  /connection reset|connection refused|socket hang up|network is unreachable|no route to host|could not resolve host|name resolution|name or service not known|connection timed out|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH/i;
+// Any answer counts as reached, a refused certificate included: only the
+// connection is in question. Uses the proxy that commands in the box use.
+const PROBE = String.raw`
+const [url, tries] = process.argv.slice(1);
+const failed = /^(ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/;
+(async () => {
+  for (let i = 0; i < Number(tries); i++) {
+    if (i) await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      await fetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(5000) });
+    } catch (error) {
+      const codes = [error.cause?.code, ...(error.cause?.errors ?? []).map((e) => e.code)];
+      if (error.name === "TimeoutError" || codes.some((code) => failed.test(code))) continue;
+    }
+    return console.log("reached");
+  }
+  console.log("unreachable");
+})().then(() => process.exit(0));
+`;
+
+/** Notices when a command's output is mostly failed connections, and to where. */
+function connectionWatch(onMany: (origin: string) => void) {
+  const rest = { stdout: "", stderr: "" };
+  let count = 0;
+  let origin: string | undefined;
+  return {
+    /** The server the last failed connection was for. */
+    get origin() {
+      return origin;
+    },
+    push(stream: "stdout" | "stderr", chunk: Uint8Array) {
+      const lines = (rest[stream] + Buffer.from(chunk).toString("utf8")).split("\n");
+      rest[stream] = lines.pop()!.slice(-4000);
+      for (const line of lines) {
+        if (!CONNECTION_ERROR.test(line)) continue;
+        const url = /https?:\/\/[^\s"'<>()]+/.exec(line)?.[0];
+        // The origin alone: a registry address can carry a sign-in.
+        if (url && URL.canParse(url)) origin = new URL(url).origin;
+        if (++count < CONNECTION_FAILURES || !origin) continue;
+        count = 0;
+        onMany(origin);
+      }
+    },
+  };
+}
 
 const node = (program: string, ...args: string[]) =>
   ["node", "--input-type=commonjs", "-e", shellQuote(program), ...args.map(shellQuote)].join(" ");
@@ -259,6 +313,56 @@ export class ChatWorkspaces {
     }
   }
 
+  /** Whether the box can connect to a server. True when that cannot be told. */
+  private async reaches(box: Sandbox, origin: string, tries: number, signal: AbortSignal) {
+    const probe = await box
+      .exec(node(PROBE, origin, String(tries)), {
+        signal,
+        timeoutMs: tries * 7000,
+        env: { NODE_USE_ENV_PROXY: "1" },
+      })
+      .catch(() => undefined);
+    return probe?.exitCode !== 0 || probe.stdout.trim() !== "unreachable";
+  }
+
+  /**
+   * One setup command. It is stopped when the server it downloads from proves to
+   * be out of reach: left alone it would retry until its time limit.
+   */
+  private async setupStep(box: Sandbox, command: string, timeoutMs: number, signal: AbortSignal) {
+    const stop = new AbortController();
+    const either = AbortSignal.any([signal, stop.signal]);
+    let checking: Promise<string | undefined> | undefined;
+    const check = (origin: string) =>
+      (checking ??= this.reaches(box, origin, 3, signal).then((reached) => {
+        checking = undefined;
+        if (reached) return undefined;
+        stop.abort();
+        return origin;
+      }));
+    let found: Promise<string | undefined> | undefined;
+    const watch = connectionWatch((origin) => {
+      found = check(origin);
+    });
+    const run = await box.exec(command, {
+      signal: either,
+      timeoutMs,
+      env: NON_INTERACTIVE_ENV,
+      onOutput: (stream, chunk) => {
+        if (!this.options.sandboxes.offline) watch.push(stream, chunk);
+      },
+    });
+    signal.throwIfAborted();
+    const stopped = stop.signal.aborted;
+    const failed = stopped || run.exitCode !== 0 || run.timedOut;
+    // A command that gave up by itself may have met the same wall.
+    const unreachable = failed
+      ? ((await found) ?? (watch.origin && (await check(watch.origin))))
+      : undefined;
+    signal.throwIfAborted();
+    return { run, failed, stopped, unreachable };
+  }
+
   private async write(
     box: Sandbox,
     from: DraftContent | undefined,
@@ -359,9 +463,12 @@ export class ChatWorkspaces {
           progress: { step: index + 1, total: setup.length, timeoutMs },
         });
         const begun = now();
-        const run = await box.exec(command, { signal, timeoutMs, env: NON_INTERACTIVE_ENV });
-        signal.throwIfAborted();
-        const failed = run.exitCode !== 0 || run.timedOut;
+        const { run, failed, stopped, unreachable } = await this.setupStep(
+          box,
+          command,
+          timeoutMs,
+          signal,
+        );
         if (failed || index === setup.length - 1)
           this.options.log?.(
             failed ? "warn" : "info",
@@ -372,6 +479,7 @@ export class ChatWorkspaces {
               steps: setup.length,
               exitCode: run.exitCode,
               timedOut: run.timedOut,
+              unreachable,
               stepMs: elapsed(begun),
               ms: elapsed(started),
               network: !this.options.sandboxes.offline,
@@ -383,13 +491,20 @@ export class ChatWorkspaces {
           workspace.setupNote =
             "[workspace setup] " +
             command +
-            (run.timedOut ? " timed out" : " exited with " + run.exitCode) +
+            (stopped
+              ? " was stopped"
+              : run.timedOut
+                ? " timed out"
+                : " exited with " + run.exitCode) +
             "\n" +
             (run.stdout + "\n" + run.stderr).trim().slice(-1200) +
             "\n";
           if (this.options.sandboxes.offline) {
             workspace.setupNote += NO_NETWORK;
             workspace.toldOffline = true;
+          } else if (unreachable) {
+            workspace.setupNote += `[box] This box cannot reach ${unreachable}, so trying again will not help. Package managers run offline here until it can: only packages already in the box can be used.\n`;
+            workspace.unreachable = unreachable;
           }
           break;
         }
@@ -479,6 +594,13 @@ export class ChatWorkspaces {
       await authorize();
       signal.throwIfAborted();
       stage("infrastructure");
+      // It may have been a passing fault. Setup itself has just looked.
+      if (
+        result.warm &&
+        workspace.unreachable &&
+        (await this.reaches(box, workspace.unreachable, 1, signal))
+      )
+        delete workspace.unreachable;
       await send({ phase: "running", actualSha: sha });
       signal.throwIfAborted();
       stage("uncertain");
@@ -493,7 +615,7 @@ export class ChatWorkspaces {
           cwd: path,
           signal,
           timeoutMs: op.timeoutSeconds * 1000,
-          env: NON_INTERACTIVE_ENV,
+          env: { ...(workspace.unreachable && OFFLINE_ENV), ...NON_INTERACTIVE_ENV },
           onOutput: (stream, chunk) => log.push(stream, chunk),
         });
         result.durationMs = elapsed(start);

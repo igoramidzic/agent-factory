@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadEnv } from "@af/core";
 import { describe, expect, it } from "vitest";
-import { createSandboxProvider, createScmRegistry, sandboxCommandEnv } from "../src/providers";
+import {
+  createSandboxProvider,
+  createScmRegistry,
+  sandboxCommandEnv,
+  sandboxNetworkNotice,
+} from "../src/providers";
 
 describe("service configuration", () => {
   it("does not require GitLab credentials for plain git, and respects each host's write policy", () => {
@@ -100,6 +105,19 @@ describe("service configuration", () => {
       ...offline,
       PIP_RETRIES: "2",
     });
+  });
+
+  it("says at startup when boxes lack the network or the proxy the service has", () => {
+    const notice = (values: Record<string, string>, source: Record<string, string> = {}) =>
+      sandboxNetworkNotice(loadEnv({ AF_SANDBOX_PROVIDER: "cloud-run", ...values }), source);
+    const proxy = { HTTPS_PROXY: "http://user:hidden@proxy.example.com:80" };
+    const on = { AF_SANDBOX_CLOUD_RUN_EGRESS: "true" };
+    expect(notice({}, proxy)).toMatch(/without network/);
+    expect(notice(on, proxy)).toMatch(/proxy.*AF_SANDBOX_ENV/);
+    expect(notice(on, proxy)).not.toContain("hidden");
+    expect(notice({ ...on, AF_SANDBOX_ENV: "HTTPS_PROXY,NO_PROXY" }, proxy)).toBeUndefined();
+    expect(notice(on)).toBeUndefined();
+    expect(notice({ AF_SANDBOX_PROVIDER: "process" }, proxy)).toMatch(/AF_SANDBOX_ENV/);
   });
 
   it("keeps factories in separate database schemas out of each other's sandbox sweeps", async () => {

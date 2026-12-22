@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { resolve } from "node:path";
-import { createSandboxProvider, discoverLocalImages } from "@af/adapters";
+import { createSandboxProvider, sandboxNetworkNotice, discoverLocalImages } from "@af/adapters";
 import {
   ChatWorkspaces,
   chatCapabilities,
@@ -311,6 +311,8 @@ const workspaces =
         log: (level, fields, message) => app.log[level](fields, message),
       })
     : undefined;
+const boxNetwork = workspaces && sandboxNetworkNotice(env);
+if (boxNetwork) app.log.warn(boxNetwork);
 if (chat.web && !web) {
   app.log.info("Web pages are not offered to chats: this service sends requests through a proxy.");
 }

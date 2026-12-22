@@ -235,15 +235,25 @@ Hydrogen, do this after the operator deploys a snapshot that contains `logSettin
 
 Report counts, reasons and those answers only. Omit project identifiers, addresses, repository names and message contents.
 
-### Report what box network access would open
+### Prepare box network access for dev
 
-Boxes in dev start without network, so dependency installs fail. Turning it on is the operator's decision, with approval for what boxes could then reach. Hydrogen, collect what that decision needs. Read only. Change nothing.
+Dependency installs in dev fail with `Connection reset by peer`. The earlier Cloud Run job ran commands in its own container, on the job's network, with the company proxy passed on through `AF_SANDBOX_ENV`. Boxes start with network off and get only the variables named there. Hydrogen, compare the two and draft the settings that restore it. Change no file in either checkout. The operator decides whether to apply the draft.
 
 1. Report the effective value of `AF_SANDBOX_CLOUD_RUN_EGRESS` on the running dev revision and every place that could set it: service definitions, the image and deploy scripts.
 2. Report what the dev service can reach: the connector or direct VPC egress, the egress setting, the internal ranges its firewall rules allow and what the outbound proxy permits. A box with network reaches the same.
-3. List the names, without values, of the proxy and certificate variables the service sets. Boxes get only those named in `AF_SANDBOX_ENV`. Report which are missing there.
+3. List the names, without values, of the proxy and certificate variables that the service sets and that the job's last definition set. Look in the job's Terraform history too. Report `AF_SANDBOX_ENV` for both, and the job's connector and egress setting next to the service's.
 4. For npm, Python, NuGet, Cargo and Go, report whether packages must come from an internal registry, whether it needs a sign-in, and whether the workspace image or the repositories already point to it. Never report a credential.
-5. Draft the smallest settings change that would turn network on in dev only, as a patch outside both checkouts.
+5. Draft this change for the dev service only, as a patch outside both checkouts. Keep names already in `AF_SANDBOX_ENV`. Leave out proxy variables the service does not set, and add any the job had and the service lacks.
+
+   ```dotenv
+   AF_SANDBOX_CLOUD_RUN_EGRESS=true
+   AF_SANDBOX_ENV=HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy,NO_PROXY,no_proxy
+   ```
+
+6. Report every place that sets `AF_VERIFY_TIMEOUT_SECONDS`. The default for each setup command is now 300 seconds. Include removing an override of 900 in the draft.
+7. Confirm that the workspace image holds the company certificates. Boxes do not get them from the service.
+
+After the operator applies it, `Chat box started` must show `network: true` and the startup warning about the proxy must be gone. Then repeat the metadata check under [Operator checks in dev](#operator-checks-in-dev).
 
 Report the answers and the patch path to the operator in chat. Put no address, project identifier or registry name in either repository.
 

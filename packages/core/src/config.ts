@@ -378,7 +378,7 @@ export const envSchema = z.object({
   // Chat recovery and setup limits
   AF_WORKER_MAX_ATTEMPTS: int(3),
   AF_CONTEXT_BUDGET: int(DEFAULT_CONTEXT_BUDGET),
-  AF_VERIFY_TIMEOUT_SECONDS: int(900),
+  AF_VERIFY_TIMEOUT_SECONDS: int(300),
   /**
    * A regular expression for the ticket a requester names in a task (AIC-1234).
    * It goes into the branch, and the commit and merge request title as

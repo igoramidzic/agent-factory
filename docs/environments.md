@@ -31,6 +31,6 @@ setup:
   - pnpm install --frozen-lockfile
 ```
 
-Detection considers installed toolchain helpers and root manifests. Examples include `npm ci` for a package lock, `pnpm install --frozen-lockfile` for a pnpm lock, `cargo fetch`, `dotnet restore` and Python environment setup. A step has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 900). A failure stops the setup sequence and adds a diagnostic to the first command. Check its output before relying on results.
+Detection considers installed toolchain helpers and root manifests. Examples include `npm ci` for a package lock, `pnpm install --frozen-lockfile` for a pnpm lock, `cargo fetch`, `dotnet restore` and Python environment setup. A step has `AF_VERIFY_TIMEOUT_SECONDS` seconds (default 300). A failure stops the setup sequence and adds a diagnostic to the first command. Check its output before relying on results.
 
 Ask chat to run focused checks. A `verify` list does not start a separate publication test run. Publication records matching chat checks. The repository's CI configuration decides what runs after a push.

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -329,4 +331,77 @@ it("does not blame the network for a failure in a box that has one", async ({ on
   const { run, cleanup } = await setup();
   onTestFinished(cleanup);
   expect((await run("exit 3")).result.stderr).not.toContain("no network access");
+});
+
+const failures = (origin: string, count: number) =>
+  `for i in $(seq ${count}); do echo "GET ${origin}/pkg-$i.tgz error (Connection reset by peer)" >&2; done`;
+
+it("stops setup once the registry proves unreachable, and keeps later commands from retrying", async ({
+  onTestFinished,
+}) => {
+  const log = vi.fn();
+  const { run, claim, cleanup } = await setup({ log });
+  onTestFinished(cleanup);
+  // A port that was just closed refuses connections. Without the check this step
+  // runs into its 5 s limit.
+  const closed = createServer();
+  await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+  await new Promise((resolve) => closed.close(resolve));
+  const repo = {
+    ...claim.repo,
+    setup: [`${failures(origin, 40)}; sleep 60`, "echo never > cache"],
+  };
+  const first = await run('cat cache; echo "offline=$npm_config_offline"', { repo });
+  expect(first.result.stdout).toBe("offline=true\n");
+  expect(first.result.stderr).toContain(`[box] This box cannot reach ${origin}`);
+  expect(first.result.stderr).not.toContain("timed out");
+  expect(first.result.timing.setupMs).toBeLessThan(4500);
+  expect(log).toHaveBeenCalledWith(
+    "warn",
+    expect.objectContaining({ step: 1, timedOut: false, unreachable: origin }),
+    "Chat box setup failed",
+  );
+  expect((await run('echo "offline=$npm_config_offline"', { repo })).result.stdout).toBe(
+    "offline=true\n",
+  );
+});
+
+it("lets setup go on when the registry answers, and drops the offline settings once it does", async ({
+  onTestFinished,
+}) => {
+  let answered = 0;
+  const server = createServer((_request, response) => {
+    answered++;
+    response.end();
+  });
+  const listen = (port: number) =>
+    new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const close = () => new Promise((resolve) => server.close(resolve));
+  await listen(0);
+  const { port } = server.address() as AddressInfo;
+  const origin = `http://127.0.0.1:${port}`;
+  const { run, claim, workspaces, cleanup } = await setup();
+  onTestFinished(async () => {
+    await cleanup();
+    await close();
+  });
+  const show = 'cat cache; echo "offline=$npm_config_offline"';
+  const flaky = { ...claim.repo, setup: [`${failures(origin, 40)}; sleep 1; echo ok > cache`] };
+  expect((await run(show, { repo: flaky })).result.stdout).toBe("ok\noffline=\n");
+  expect(answered).toBeGreaterThan(0);
+
+  // Down during setup, back for the second command.
+  await workspaces.release(claim.taskId);
+  await close();
+  // As npm words it: once, when it gives up.
+  const failing = {
+    ...claim.repo,
+    setup: [`echo "npm error request to ${origin}/x failed, reason: socket hang up" >&2; exit 1`],
+  };
+  const down = await run(show, { repo: failing });
+  expect(down.result.stdout).toBe("offline=true\n");
+  expect(down.result.stderr).toContain(`cannot reach ${origin}`);
+  await listen(port);
+  expect((await run(show, { repo: failing })).result.stdout).toBe("offline=\n");
 });
