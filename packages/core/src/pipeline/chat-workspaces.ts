@@ -13,6 +13,7 @@ import {
   type Sandbox,
   type SandboxProvider,
   type SandboxSpec,
+  type SandboxStep,
 } from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { captureContent, content, validateContent, type DraftContent } from "./drafts";
@@ -38,6 +39,8 @@ export interface ChatWorkspaceOptions {
   abandoned?: (owner: string) => boolean;
   /** Told why a command failed. The chat only learns at which stage. */
   warn?: (message: string) => void;
+  /** How boxes started and commands ended, for the operator. Never what a command was or printed. */
+  log?: (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
   /** Wait before starting a box again. Default one second, then two. */
   startRetryMs?: number;
 }
@@ -207,10 +210,38 @@ export class ChatWorkspaces {
   private async start(claim: ExecutionClaim, spec: SandboxSpec, signal: AbortSignal) {
     const started = now();
     for (let attempt = 1; ; attempt++) {
+      const begun = now();
+      const steps: SandboxStep[] = [];
+      const log = (level: "info" | "warn", message: string, error?: unknown) =>
+        this.options.log?.(
+          level,
+          {
+            chat: claim.taskId,
+            command: claim.id,
+            attempt,
+            ms: elapsed(begun),
+            boxes: this.live.size,
+            // Boxes can share this service's memory.
+            availableMemoryMb: Math.round(process.availableMemory() / 1024 / 1024),
+            steps: steps.map((step) =>
+              Object.fromEntries(
+                Object.entries(step).map(([k, v]) => [k, typeof v === "string" ? text(v) : v]),
+              ),
+            ),
+            ...(error !== undefined && { error: text(error) }),
+          },
+          message,
+        );
       try {
-        return await this.options.sandboxes.create(spec);
+        const box = await this.options.sandboxes.create({
+          ...spec,
+          onStep: (step) => steps.push(step),
+        });
+        log("info", "Chat box started");
+        return box;
       } catch (error) {
         signal.throwIfAborted();
+        log("warn", "Chat box did not start", error);
         if (attempt >= START_ATTEMPTS || elapsed(started) > START_LIMIT_MS)
           throw new BoxError("create", text(error));
         this.warn(
@@ -509,6 +540,20 @@ export class ChatWorkspaces {
         }
       }
     }
+    this.options.log?.(
+      result.failure && result.failure !== "cancelled" ? "warn" : "info",
+      {
+        chat: taskId,
+        command: claim.id,
+        failure: result.failure,
+        boxFailure: result.boxFailure,
+        exitCode: result.exitCode,
+        durationMs: result.durationMs,
+        reusedBox: result.warm,
+        timing: result.timing,
+      },
+      "Chat command finished",
+    );
     const saves = draft && (!result.failure || result.failure === "timeout");
     if (!saves && result.changes) result.changes.saved = claim.draft?.files.length ?? 0;
     return { result, ...(saves && { draft }) };

@@ -6,6 +6,7 @@ import {
   CHAT_LABEL,
   TASK_LABEL,
   ChatWorkspaces,
+  type ChatWorkspaceOptions,
   content,
   loadEnv,
   type ExecutionClaim,
@@ -17,7 +18,12 @@ import { it, expect, vi } from "vitest";
 import { createSandboxProvider, createScmRegistry } from "../src";
 
 async function setup(
-  options: { sandboxes?: SandboxProvider; warn?: (m: string) => void; max?: number } = {},
+  options: {
+    sandboxes?: SandboxProvider;
+    warn?: (m: string) => void;
+    log?: ChatWorkspaceOptions["log"];
+    max?: number;
+  } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
   const git = await createGitFixture({ value: "original\n", ".gitignore": "cache\n" });
@@ -26,6 +32,7 @@ async function setup(
   const workspaces = new ChatWorkspaces({
     sandboxes,
     ...(options.warn && { warn: options.warn }),
+    ...(options.log && { log: options.log }),
     owner: randomUUID(),
     image: "test",
     max: options.max ?? 1,
@@ -215,4 +222,48 @@ it("never sweeps a live neighbor's workspace at startup", async () => {
   });
   expect(await workspaces.sweep(true)).toBe(1);
   expect(await workspaces.sweep()).toBe(1);
+});
+
+it("logs how each box started and each command ended, without the command or a token", async ({
+  onTestFinished,
+}) => {
+  const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
+  const real = createSandboxProvider(
+    loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" }),
+  );
+  let tries = 0;
+  const token = "glpat-" + "a".repeat(20);
+  const sandboxes: SandboxProvider = {
+    id: "test",
+    cleanup: async () => 0,
+    create: async (spec) => {
+      const failed = ++tries === 1;
+      spec.onStep?.({ step: "start", ms: 5, exitCode: failed ? 1 : 0, output: "using " + token });
+      if (failed) throw new Error("no memory\nused " + token);
+      return real.create(spec);
+    },
+  };
+  const log = vi.fn();
+  const { run, claim, cleanup } = await setup({ sandboxes, log });
+  onTestFinished(async () => {
+    await cleanup();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await run("echo private-words");
+  await run("exit 3");
+  const ids = { chat: claim.taskId, command: claim.id };
+  expect(log.mock.calls).toMatchObject([
+    [
+      "warn",
+      { ...ids, attempt: 1, steps: [{ step: "start", exitCode: 1 }] },
+      "Chat box did not start",
+    ],
+    ["info", { ...ids, attempt: 2, steps: [{ step: "start", exitCode: 0 }] }, "Chat box started"],
+    ["info", { ...ids, exitCode: 0, reusedBox: false }, "Chat command finished"],
+    ["info", { ...ids, exitCode: 3, reusedBox: true }, "Chat command finished"],
+  ]);
+  const written = JSON.stringify(log.mock.calls);
+  expect(written).toContain("no memory");
+  expect(written).not.toContain(token);
+  expect(written).not.toContain("private-words");
 });

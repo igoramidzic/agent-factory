@@ -121,12 +121,15 @@ const IDLE = ["/bin/sh", "-c", "while :; do sleep 3600; done"];
 /** Printed first, so a script that ran and failed differs from one that never ran. */
 const READY = "af-ready";
 const WORKDIR = "af-workdir=";
+const ABOUT = "af-about=";
 // The image's user may not be allowed to make a directory at the top of the
 // filesystem, or to write to one that is already there. Cloud Run sandboxes
 // document passwordless sudo for that user. Where that fails too, a directory
 // under /tmp serves as well: sandbox files live in memory either way.
 const PREPARE = `
 echo ${READY}
+[ -w "\${HOME:-/nonexistent}" ] && home=writable || home="not writable"
+echo "${ABOUT}user $(id -u):$(id -g), home \${HOME:-unset} ($home)"
 usable() { mkdir -p -- "$1" && touch -- "$1/.af-probe" && rm -f -- "$1/.af-probe"; }
 own() { sudo -n mkdir -p -- "$1" && sudo -n chown "$(id -u):$(id -g)" -- "$1"; }
 usable "$1" 2>/dev/null || { own "$1" 2>/dev/null; usable "$1"; } || { shift; usable "$1"; } || exit 1
@@ -213,24 +216,48 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
    * `run --detach` can return before the sandbox takes commands. Wait for the first
    * one to run, then settle on a directory. Returns why it failed, or the directory.
    */
-  async function prepare(id: string, signal?: AbortSignal) {
+  async function prepare(id: string, { signal, onStep }: SandboxSpec) {
+    const started = Date.now();
+    let tries = 0;
+    let first: string | undefined;
     const command = ["/bin/sh", "-c", PREPARE, "af-prepare", workdir, fallbackWorkdir];
     const deadline = Date.now() + readyMs;
     for (let wait = 100; ; wait = Math.min(wait * 2, 1000)) {
       const result = await inside(id, command, { signal, timeoutMs: 30000 });
       const lines = text(result.stdout).split("\n");
+      const value = (name: string) =>
+        lines.findLast((l) => l.startsWith(name))?.slice(name.length) || undefined;
+      tries++;
+      const output = result.exitCode === 0 ? text(result.stderr).trim() : describe(result);
+      first ??= output;
+      const report = () =>
+        onStep?.({
+          step: "prepare",
+          ms: Date.now() - started,
+          tries,
+          exitCode: result.exitCode,
+          tookCommands: lines.includes(READY),
+          workdir: value(WORKDIR),
+          about: value(ABOUT),
+          output: output || undefined,
+          // A box that is going away can fail in more than one way.
+          firstOutput: first && first !== output ? first : undefined,
+        });
       if (result.exitCode === 0) {
-        const line = lines.findLast((l) => l.startsWith(WORKDIR));
-        return { workdir: line?.slice(WORKDIR.length) || workdir };
+        report();
+        return { workdir: value(WORKDIR) ?? workdir };
       }
       if (lines.includes(READY)) {
+        report();
         const why = text(result.stderr).trim() || `exit code ${result.exitCode}`;
         return {
           error: `Could not prepare ${workdir} in ${id}: ${why}. The template image's user must be able to write there.`,
         };
       }
-      if (signal?.aborted || Date.now() + wait > deadline)
+      if (signal?.aborted || Date.now() + wait > deadline) {
+        report();
         return { error: `Sandbox ${id} did not become ready: ${describe(result)}` };
+      }
       await delay(wait);
     }
   }
@@ -366,6 +393,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
         await removeSandbox(id).catch(() => undefined);
         throw new CloudRunSandboxError(message);
       };
+      const begun = Date.now();
       const started = await cli(args, {
         signal: spec.signal,
         timeoutMs: 120000,
@@ -378,10 +406,19 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
           { cause: error },
         );
       });
+      spec.onStep?.({
+        step: "start",
+        ms: Date.now() - begun,
+        sandbox: id,
+        template,
+        exitCode: started.exitCode,
+        timedOut: started.timedOut || undefined,
+        output: text(started.stderr).trim() || text(started.stdout).trim() || undefined,
+      });
       if (started.exitCode !== 0) {
         return fail(`sandbox run failed for template ${template}: ${describe(started)}`);
       }
-      const prepared = await prepare(id, spec.signal);
+      const prepared = await prepare(id, spec);
       if (prepared.error !== undefined) return fail(prepared.error);
       return makeSandbox(id, prepared.workdir);
     },

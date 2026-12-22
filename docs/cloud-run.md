@@ -92,6 +92,14 @@ Local tests use a stand-in for Google's command line. Check these on a real serv
 
 **Box failed** means the command never ran. A box that does not start is tried three times, and an idle workspace is removed first to free its memory. Expand the command in the chat for the general cause. The service log has the specific one, in a line that starts with `Chat command`. `failed (infrastructure: create)` is a sandbox that did not start. It says `did not become ready` when the sandbox started but accepted no command within 10 seconds. `failed (infrastructure: prepare)` is a repository that could not be set up in it. A process without boxes leaves commands in the queue for one that has them.
 
+**Logs for boxes.** Search Cloud Logging for `jsonPayload.msg=~"^Chat (box|command|edit)"`. Entries carry a `severity`, and `chat` and `command` tie them together.
+
+- `Chat box started` and `Chat box did not start` cover one attempt each, with its duration, the memory still available to the service and `steps`. The `start` step has the template and what the sandbox program answered. The `prepare` step has the number of tries, whether the box took a command at all (`tookCommands`), the user and home inside it, the folder in use and any error. `firstOutput` appears when the first error differed from the last.
+- `Chat command finished` has the outcome, exit code and time spent on each stage.
+- `Chat edit <id> failed` has the stage and the error.
+
+These entries leave out commands, their output and file contents. Error text is cleaned of recognized credentials.
+
 ## Jira plugin mode
 
 The [Terraform module](../deploy/terraform/jira-plugin/main.tf) maps one variable to the API environment. The resources repository owns the service. Copy the module directory into that configuration, declare the input at the root and merge its output into the existing API environment map. For example, with the module under `modules/jira-plugin` and existing environment values in `local.api_environment`, use `local.api_environment_with_jira` for the service.

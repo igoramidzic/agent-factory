@@ -226,11 +226,11 @@ To roll back, restore the previous dev settings and remove the launcher and temp
 
 ### Check failed replies and boxes in dev
 
-Hydrogen, do this after the operator deploys a snapshot that contains `fallbackWorkdir` in [the Cloud Run sandbox provider](../../packages/sandbox-cloud-run/src/cloud-run.ts), removes older revisions and tries a few edits and commands in a chat. Read only. Change nothing.
+Hydrogen, do this after the operator deploys a snapshot that contains `logSettings` in [the API](../../apps/api/src/app.ts), removes older revisions and tries a few edits and commands in a chat. Read only. Change nothing.
 
 1. List the dev service's revisions that still have running instances, with their traffic, tags and minimum instances. Only the current one should. An older revision keeps taking chat work from the shared database, even with no traffic.
 2. In the current revision's log, count `Conversation processing failed` by `reason` and `finishReason` since the deployment. `unexpected_tool_call` should be gone.
-3. In the same log, report each distinct message that starts with `Chat command`, with its count. `did not become ready` and `Could not prepare` should be gone. If either remains, include its full text without identifiers.
+3. In the same log, count `Chat box started`, `Chat box did not start` and `Chat command finished`, the last by `failure`. For each different way a box did not start, report one entry in full: `attempt`, `ms`, `availableMemoryMb`, `error` and every field of `steps`. Do the same for one `Chat box started` entry. [What the fields mean](../cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes).
 4. For each sandbox template, report whether it uses the service's own image and whether that image sets a start command.
 
 Report counts, reasons and those answers only. Omit project identifiers, addresses, repository names and message contents.

@@ -195,6 +195,32 @@ describe("create", () => {
     expect(calls.filter((call) => call.args[0] === "run")).toHaveLength(1);
   });
 
+  it("reports each step of a start, and every way a box failed", async () => {
+    let tries = 0;
+    const { spawn } = harness((call, child) => {
+      if (!is(call, "af-prepare")) return child.finish(0);
+      if (++tries === 1) return child.finish(1, "", "exec was cut off");
+      child.finish(128, "", "loading container: file does not exist");
+    });
+    const provider = createCloudRunSandboxProvider({ template: "t", root, spawn, readyMs: 300 });
+    const onStep = vi.fn();
+    await expect(provider.create({ onStep })).rejects.toThrow();
+    expect(onStep.mock.calls).toMatchObject([
+      [{ step: "start", template: "t", exitCode: 0 }],
+      [
+        {
+          step: "prepare",
+          exitCode: 128,
+          tookCommands: false,
+          output: "loading container: file does not exist",
+          firstOutput: "exec was cut off",
+        },
+      ],
+    ]);
+    const { tries: count } = onStep.mock.calls[1]![0] as { tries: number };
+    expect(count).toBe(tries);
+  });
+
   it("gives up on a sandbox that never takes commands", async () => {
     const { spawn, calls } = harness((call, child) =>
       is(call, "af-prepare")
@@ -557,8 +583,17 @@ describe.skipIf(process.platform === "win32")("the scripts, run by a stand-in CL
         fallbackWorkdir: join(root, "own"),
         spawn: emulatedCli().spawn,
       });
-      const sandbox = await provider.create({});
+      const onStep = vi.fn();
+      const sandbox = await provider.create({ onStep });
       expect(sandbox.workdir).toBe(join(root, "own"));
+      expect(onStep).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          step: "prepare",
+          workdir: join(root, "own"),
+          about: expect.stringMatching(/^user \d+:\d+, home /) as unknown,
+          output: expect.stringContaining("Permission denied") as unknown,
+        }),
+      );
       await sandbox.writeFile("a.txt", "saved");
       expect(await sandbox.exec("cat a.txt")).toMatchObject({ exitCode: 0, stdout: "saved" });
     },

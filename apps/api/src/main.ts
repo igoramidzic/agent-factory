@@ -308,6 +308,7 @@ const workspaces =
         owner: `${hostname()}-${process.pid}`,
         abandoned: abandonedChatOwner,
         warn: (message) => app.log.warn(message),
+        log: (level, fields, message) => app.log[level](fields, message),
       })
     : undefined;
 if (chat.web && !web) {

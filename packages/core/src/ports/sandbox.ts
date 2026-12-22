@@ -44,7 +44,15 @@ export const TASK_LABEL = "agent-factory.task";
  */
 export const CHAT_LABEL = "agent-factory.chat";
 
+/** What one step of starting a sandbox did, for the operator's log. No secrets. */
+export type SandboxStep = { step: string; ms: number } & Record<
+  string,
+  string | number | boolean | undefined
+>;
+
 export interface SandboxSpec {
+  /** Told about each step of the start, the failed one included. */
+  onStep?: (step: SandboxStep) => void;
   signal?: AbortSignal;
   /**
    * Give the sandbox a home and temp directory of its own. Containers always

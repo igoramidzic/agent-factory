@@ -273,7 +273,9 @@ it.each(["gitlab", "github"] as const)(
     );
     expect(recorded.map((update) => update.phase)).toEqual(["checkout", "finish"]);
     if (provider === "gitlab") expect(personalToken).toHaveBeenCalledWith(claim.requesterId);
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([
+      [expect.stringMatching(`^Chat edit ${claim.id} failed \\(access\\): `)],
+    ]);
   },
 );
 

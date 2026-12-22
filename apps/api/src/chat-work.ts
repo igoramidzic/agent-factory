@@ -14,6 +14,7 @@ import {
   projectRoot,
   publishDraft,
   replayEdit,
+  sanitizeExecutionText,
   type Env,
   type ExecutionClaim,
   type ExecutionResult,
@@ -179,8 +180,12 @@ export async function startChatWork(options: ChatWorkOptions) {
         result.actualSha = revision.sha;
         result.exitCode = 0;
         result.durationMs = result.timing.editMs;
-      } catch {
+      } catch (error) {
         result.failure = signal.aborted ? "cancelled" : stage;
+        if (!signal.aborted)
+          warn(
+            `Chat edit ${claim.id} failed (${stage}): ${sanitizeExecutionText(errorMessage(error)).slice(0, 1000)}`,
+          );
       }
       return result;
     }

@@ -359,6 +359,22 @@ class RateLimiter {
   }
 }
 
+/** Google Cloud reads `severity`. The other fields are Pino's own. */
+const SEVERITY: Record<string, string> = {
+  trace: "DEBUG",
+  debug: "DEBUG",
+  info: "INFO",
+  warn: "WARNING",
+  error: "ERROR",
+  fatal: "CRITICAL",
+};
+export const logSettings = (level: string) => ({
+  level,
+  formatters: {
+    level: (label: string, value: number) => ({ level: value, severity: SEVERITY[label] }),
+  },
+});
+
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const { store, auth } = options;
   const { chat } = options;
@@ -394,7 +410,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       : repo.scmProvider !== "gitlab" || options.gitlabEnabled !== false;
   const pingIntervalMs = options.pingIntervalMs ?? 15_000;
   const app = Fastify({
-    logger: options.logLevel ? { level: options.logLevel } : false,
+    logger: options.logLevel ? logSettings(options.logLevel) : false,
     forceCloseConnections: true,
     // Behind the platform's proxy, so `request.ip` is the caller and not the proxy.
     trustProxy: true,
