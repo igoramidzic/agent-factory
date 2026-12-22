@@ -230,10 +230,22 @@ Hydrogen, do this after the operator deploys a snapshot that contains `logSettin
 
 1. List the dev service's revisions that still have running instances, with their traffic, tags and minimum instances. Only the current one should. An older revision keeps taking chat work from the shared database, even with no traffic.
 2. In the current revision's log, count `Conversation processing failed` by `reason` and `finishReason` since the deployment. `unexpected_tool_call` should be gone.
-3. In the same log, count `Chat box started`, `Chat box did not start` and `Chat command finished`, the last by `failure`. For each different way a box did not start, report one entry in full: `attempt`, `ms`, `availableMemoryMb`, `error` and every field of `steps`. Do the same for one `Chat box started` entry. [What the fields mean](../cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes).
+3. In the same log, count `Chat box started`, `Chat box did not start` and `Chat command finished`, the last by `failure`. For each different way a box did not start, report one entry in full: `attempt`, `ms`, `availableMemoryMb`, `error` and every field of `steps`. Do the same for one `Chat box started` entry. Count `Chat box setup finished` and `Chat box setup failed` by `network`, and report `ms`, `step`, `exitCode` and `timedOut` for one of each. [What the fields mean](../cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes).
 4. For each sandbox template, report whether it uses the service's own image and whether that image sets a start command.
 
 Report counts, reasons and those answers only. Omit project identifiers, addresses, repository names and message contents.
+
+### Report what box network access would open
+
+Boxes in dev start without network, so dependency installs fail. Turning it on is the operator's decision, with approval for what boxes could then reach. Hydrogen, collect what that decision needs. Read only. Change nothing.
+
+1. Report the effective value of `AF_SANDBOX_CLOUD_RUN_EGRESS` on the running dev revision and every place that could set it: service definitions, the image and deploy scripts.
+2. Report what the dev service can reach: the connector or direct VPC egress, the egress setting, the internal ranges its firewall rules allow and what the outbound proxy permits. A box with network reaches the same.
+3. List the names, without values, of the proxy and certificate variables the service sets. Boxes get only those named in `AF_SANDBOX_ENV`. Report which are missing there.
+4. For npm, Python, NuGet, Cargo and Go, report whether packages must come from an internal registry, whether it needs a sign-in, and whether the workspace image or the repositories already point to it. Never report a credential.
+5. Draft the smallest settings change that would turn network on in dev only, as a patch outside both checkouts.
+
+Report the answers and the patch path to the operator in chat. Put no address, project identifier or registry name in either repository.
 
 ## Optional Jira plugin
 

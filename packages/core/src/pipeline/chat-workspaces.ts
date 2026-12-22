@@ -71,10 +71,15 @@ interface Workspace {
   applied?: DraftContent;
   /** Shown once, with the first command: why setup stopped early. */
   setupNote?: string;
+  /** The chat was told that this workspace has no network. */
+  toldOffline?: boolean;
   busy: boolean;
   used: number;
   timer?: NodeJS.Timeout;
 }
+
+const NO_NETWORK =
+  "[box] This box has no network access. Nothing can be downloaded, so trying again will not help. Only packages already in the box can be used.\n";
 
 // Fixed programs. Paths and file contents travel on stdin or come from git, never in the script.
 const WRITE = String.raw`
@@ -221,6 +226,7 @@ export class ChatWorkspaces {
             attempt,
             ms: elapsed(begun),
             boxes: this.live.size,
+            network: !this.options.sandboxes.offline,
             // Boxes can share this service's memory.
             availableMemoryMb: Math.round(process.availableMemory() / 1024 / 1024),
             steps: steps.map((step) =>
@@ -352,9 +358,27 @@ export class ChatWorkspaces {
           phase: "setup",
           progress: { step: index + 1, total: setup.length, timeoutMs },
         });
+        const begun = now();
         const run = await box.exec(command, { signal, timeoutMs, env: NON_INTERACTIVE_ENV });
         signal.throwIfAborted();
-        if (run.exitCode !== 0 || run.timedOut) {
+        const failed = run.exitCode !== 0 || run.timedOut;
+        if (failed || index === setup.length - 1)
+          this.options.log?.(
+            failed ? "warn" : "info",
+            {
+              chat: taskId,
+              command: claim.id,
+              step: index + 1,
+              steps: setup.length,
+              exitCode: run.exitCode,
+              timedOut: run.timedOut,
+              stepMs: elapsed(begun),
+              ms: elapsed(started),
+              network: !this.options.sandboxes.offline,
+            },
+            failed ? "Chat box setup failed" : "Chat box setup finished",
+          );
+        if (failed) {
           // The checkout is still useful. The model sees why and can install by hand.
           workspace.setupNote =
             "[workspace setup] " +
@@ -363,6 +387,10 @@ export class ChatWorkspaces {
             "\n" +
             (run.stdout + "\n" + run.stderr).trim().slice(-1200) +
             "\n";
+          if (this.options.sandboxes.offline) {
+            workspace.setupNote += NO_NETWORK;
+            workspace.toldOffline = true;
+          }
           break;
         }
       }
@@ -469,6 +497,15 @@ export class ChatWorkspaces {
           onOutput: (stream, chunk) => log.push(stream, chunk),
         });
         result.durationMs = elapsed(start);
+        if (
+          this.options.sandboxes.offline &&
+          !workspace.toldOffline &&
+          (output.exitCode !== 0 || output.timedOut)
+        ) {
+          const gap = output.stderr && !output.stderr.endsWith("\n") ? "\n" : "";
+          log.push("stderr", Buffer.from(gap + NO_NETWORK));
+          workspace.toldOffline = true;
+        }
         if (output.timedOut) result.failure = "timeout";
         else if (output.exitCode === 125 || output.exitCode === 137) result.failure = "uncertain";
         else {

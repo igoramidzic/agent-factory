@@ -365,6 +365,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
     // Images are fixed when the service is deployed. Without a template per
     // image, every sandbox runs the one template's.
     ignoresImages: templates.size === 0,
+    offline: !options.egress,
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const id = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;

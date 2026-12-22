@@ -44,6 +44,22 @@ export const TASK_LABEL = "agent-factory.task";
  */
 export const CHAT_LABEL = "agent-factory.chat";
 
+/**
+ * For commands in a sandbox without a network. Package managers take a missing
+ * network for a passing fault and retry for minutes, some for longer than any
+ * limit here. Told so, they use what is on disk and otherwise fail at once.
+ * Go and Corepack already do.
+ */
+export const OFFLINE_ENV: Readonly<Record<string, string>> = {
+  npm_config_offline: "true",
+  pnpm_config_offline: "true",
+  YARN_ENABLE_NETWORK: "false",
+  PIP_RETRIES: "0",
+  UV_OFFLINE: "1",
+  CARGO_NET_OFFLINE: "true",
+  NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT: "1",
+};
+
 /** What one step of starting a sandbox did, for the operator's log. No secrets. */
 export type SandboxStep = { step: string; ms: number } & Record<
   string,
@@ -94,6 +110,8 @@ export interface SandboxProvider {
   readonly id: string;
   /** True when `image` in a spec means nothing here: every sandbox is the worker's own machine. */
   readonly ignoresImages?: boolean;
+  /** True when its sandboxes are started without any network. */
+  readonly offline?: boolean;
   create(spec: SandboxSpec): Promise<Sandbox>;
   /**
    * Removes sandboxes that `abandoned` says nobody is using any more, and those

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadEnv } from "@af/core";
 import { describe, expect, it } from "vitest";
-import { createSandboxProvider, createScmRegistry } from "../src/providers";
+import { createSandboxProvider, createScmRegistry, sandboxCommandEnv } from "../src/providers";
 
 describe("service configuration", () => {
   it("does not require GitLab credentials for plain git, and respects each host's write policy", () => {
@@ -71,6 +71,35 @@ describe("service configuration", () => {
     expect(() =>
       createSandboxProvider(loadEnv({ ...named, AF_SANDBOX_CLOUD_RUN_TEMPLATE: "--rootfs" }), {}),
     ).toThrow(/Invalid sandbox template/);
+  });
+
+  it("tells package managers to stay offline exactly where boxes have no network", () => {
+    const config = (values: Record<string, string>) => {
+      const env = loadEnv(values);
+      return {
+        offline: createSandboxProvider(env, {}).offline === true,
+        env: sandboxCommandEnv(env, { PIP_RETRIES: "2" }),
+      };
+    };
+    const cloudRun = { AF_SANDBOX_PROVIDER: "cloud-run" };
+    const docker = { AF_SANDBOX_PROVIDER: "docker" };
+    const offline = { npm_config_offline: "true", pnpm_config_offline: "true", PIP_RETRIES: "0" };
+    expect(config(cloudRun)).toMatchObject({ offline: true, env: offline });
+    expect(config({ ...docker, AF_SANDBOX_NETWORK: "none" })).toMatchObject({
+      offline: true,
+      env: offline,
+    });
+    for (const online of [
+      { ...cloudRun, AF_SANDBOX_CLOUD_RUN_EGRESS: "true" },
+      docker,
+      { AF_SANDBOX_PROVIDER: "process" },
+    ])
+      expect(config(online)).toEqual({ offline: false, env: {} });
+    // What the operator names wins.
+    expect(config({ ...cloudRun, AF_SANDBOX_ENV: "PIP_RETRIES" }).env).toMatchObject({
+      ...offline,
+      PIP_RETRIES: "2",
+    });
   });
 
   it("keeps factories in separate database schemas out of each other's sandbox sweeps", async () => {

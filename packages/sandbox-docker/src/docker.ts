@@ -209,6 +209,7 @@ export function createDockerSandboxProvider(options: DockerSandboxOptions): Sand
 
   return {
     id: "docker",
+    offline: options.network === "none",
 
     async create(spec: SandboxSpec): Promise<Sandbox> {
       const name = `${NAME_PREFIX}${randomUUID().replaceAll("-", "").slice(0, 16)}`;

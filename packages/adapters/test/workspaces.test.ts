@@ -259,6 +259,7 @@ it("logs how each box started and each command ended, without the command or a t
       "Chat box did not start",
     ],
     ["info", { ...ids, attempt: 2, steps: [{ step: "start", exitCode: 0 }] }, "Chat box started"],
+    ["warn", { ...ids, step: 2, exitCode: 1, network: true }, "Chat box setup failed"],
     ["info", { ...ids, exitCode: 0, reusedBox: false }, "Chat command finished"],
     ["info", { ...ids, exitCode: 3, reusedBox: true }, "Chat command finished"],
   ]);
@@ -266,4 +267,66 @@ it("logs how each box started and each command ended, without the command or a t
   expect(written).toContain("no memory");
   expect(written).not.toContain(token);
   expect(written).not.toContain("private-words");
+});
+
+/** The process provider, posing as one whose boxes have no network. */
+async function offlineSetup() {
+  const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
+  const real = createSandboxProvider(
+    loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" }),
+  );
+  const log = vi.fn();
+  const workspace = await setup({ sandboxes: { ...real, offline: true }, log });
+  return {
+    ...workspace,
+    log,
+    cleanup: async () => {
+      await workspace.cleanup();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+it("logs a failed setup step, and tells the agent when the box has no network", async ({
+  onTestFinished,
+}) => {
+  const { run, claim, log, cleanup } = await offlineSetup();
+  onTestFinished(cleanup);
+  const first = await run("cat value");
+  expect(first.result.exitCode).toBe(0);
+  expect(first.result.stderr).toContain("[workspace setup] echo failed && exit 1 exited with 1");
+  expect(first.result.stderr.match(/no network access/g)).toHaveLength(1);
+  // Said once: the chat keeps the first command's output.
+  expect((await run("exit 3")).result.stderr).not.toContain("no network access");
+
+  const ids = { chat: claim.taskId, command: claim.id };
+  expect(log.mock.calls.slice(0, 2)).toMatchObject([
+    ["info", { ...ids, network: false }, "Chat box started"],
+    [
+      "warn",
+      { ...ids, step: 2, steps: 2, exitCode: 1, timedOut: false, network: false },
+      "Chat box setup failed",
+    ],
+  ]);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("echo failed");
+});
+
+it("explains a missing network with the first command that fails, after a clean setup", async ({
+  onTestFinished,
+}) => {
+  const { run, claim, log, cleanup } = await offlineSetup();
+  onTestFinished(cleanup);
+  const repo = { ...claim.repo, setup: ["true"] };
+  expect((await run("cat value", { repo })).result.stderr).toBe("");
+  const failed = await run("printf broken >&2; exit 4", { repo });
+  expect(failed.result).toMatchObject({ exitCode: 4 });
+  expect(failed.result.stderr).toMatch(/^broken\n\[box\] .*no network access/);
+  expect((await run("exit 4", { repo })).result.stderr).toBe("");
+  expect(log.mock.calls.map((call) => call[2] as string)).toContain("Chat box setup finished");
+});
+
+it("does not blame the network for a failure in a box that has one", async ({ onTestFinished }) => {
+  const { run, cleanup } = await setup();
+  onTestFinished(cleanup);
+  expect((await run("exit 3")).result.stderr).not.toContain("no network access");
 });

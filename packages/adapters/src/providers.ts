@@ -6,6 +6,7 @@
 
 import { join } from "node:path";
 import {
+  OFFLINE_ENV,
   parseEnvList,
   parseFileList,
   projectRoot,
@@ -99,11 +100,22 @@ export function createScmRegistry(env: Env, overrides: ScmOverrides = {}): ScmRe
   };
 }
 
+/** What every command in a sandbox gets. A setting the operator names wins over ours. */
+export function sandboxCommandEnv(
+  env: Env,
+  source: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const offline =
+    (env.AF_SANDBOX_PROVIDER === "cloud-run" && !env.AF_SANDBOX_CLOUD_RUN_EGRESS) ||
+    (env.AF_SANDBOX_PROVIDER === "docker" && env.AF_SANDBOX_NETWORK === "none");
+  return { ...(offline && OFFLINE_ENV), ...parseEnvList(env.AF_SANDBOX_ENV, source) };
+}
+
 export function createSandboxProvider(
   env: Env,
   source: Record<string, string | undefined> = process.env,
 ): SandboxProvider {
-  const sandboxEnv = parseEnvList(env.AF_SANDBOX_ENV, source);
+  const sandboxEnv = sandboxCommandEnv(env, source);
   const files = parseFileList(env.AF_SANDBOX_FILES, projectRoot());
   // Reject common credential mounts. Trusted operators still control file contents.
   const credentials =
