@@ -47,6 +47,23 @@ export interface RepositoryDiscovery {
 }
 export type DiscoverRepositories = (user: string, signal: AbortSignal) => RepositoryDiscovery;
 
+/**
+ * How much one stretch of model work may read before the reading tools are taken
+ * away. A turn starts a new stretch after each command or edit it waits for.
+ */
+export const readLimits = {
+  /** Tool calls, the opening reads included. */
+  calls: 60,
+  /** Listings and searches among them. */
+  discoveries: 30,
+  /** Characters of listing and search output. */
+  discovery: 40_000,
+  /** Characters of all output. */
+  output: 160_000,
+  /** Requests to the code host. */
+  requests: 250,
+} as const;
+
 /** Only fixed, public errors can cross the repository boundary. */
 export const readErrors = {
   unavailable: "Repository or revision unavailable. Check your access and the selected branch.",

@@ -159,3 +159,106 @@ it.each(["opened later", "less motion"])("does not animate a finished turn: %s",
   screen.getByText("It is fixed.");
   expect(document.querySelector("[inert]")).toBeNull();
 });
+
+const note = (text: string): [EventDto["type"], EventDto["payload"]] => [
+  "agent.message",
+  { role: "author", messageId: id, text, note: true },
+];
+const exec = (
+  toolCallId: string,
+  command: string,
+  step: Record<string, unknown>,
+): [EventDto["type"], EventDto["payload"]] => [
+  "execution",
+  {
+    executionId: "00000000-0000-4000-8000-00000000000" + toolCallId,
+    toolCallId,
+    turn: 1,
+    messageId: id,
+    revision: { provider: "git", sha: "a".repeat(40), ref: "main" },
+    operation: { command, cwd: ".", timeoutSeconds: 30 },
+    ...step,
+  },
+];
+const asked = { phase: "requested", requestedMs: 5, headSha: "a".repeat(40) };
+const ran = (exitCode: number) => ({
+  phase: "completed",
+  result: {
+    durationMs: 900,
+    exitCode,
+    stdout: "",
+    stderr: "",
+    warm: true,
+    truncated: false,
+    timing: {},
+    actualSha: "a".repeat(40),
+  },
+});
+const restarted: [EventDto["type"], EventDto["payload"]] = [
+  "task.status",
+  { status: "running", messageId: id },
+];
+const working = script(
+  says("I will read the file, "),
+  says("then run its tests."),
+  note("I will read the file, then run its tests."),
+  tool("a", "started"),
+  tool("a", "finished"),
+  exec("1", "pnpm test a", asked),
+  exec("1", "pnpm test a", ran(0)),
+  restarted,
+  exec("2", "pnpm lint", asked),
+  exec("2", "pnpm lint", ran(0)),
+  restarted,
+  note("The tests pass, so I am formatting the file."),
+  exec("3", "pnpm format", asked),
+);
+
+it("keeps what the agent said between collapsed lines of work, across restarts", () => {
+  render(view(working, true));
+  // Said once, not once as streamed text and again as the note.
+  expect(screen.getAllByText("I will read the file, then run its tests.")).toHaveLength(1);
+  // Three steps are one line. Their rows are a click away.
+  const run = screen.getByRole("button", { name: "Read a.ts and ran 2 commands", expanded: false });
+  expect(screen.queryByText("pnpm lint")).toBeNull();
+  fireEvent.click(run);
+  screen.getByText("pnpm lint");
+  screen.getByText("The tests pass, so I am formatting the file.");
+  // The command still running stays in view, and nothing claims to be thinking.
+  expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual([
+    "Requesting a box",
+  ]);
+});
+
+it("keeps a failed command in view and counts failures in the line above it", () => {
+  const events = script(
+    exec("1", "pnpm test a", asked),
+    exec("1", "pnpm test a", ran(1)),
+    exec("2", "pnpm test b", asked),
+    exec("2", "pnpm test b", ran(1)),
+  );
+  render(view(events, true));
+  screen.getByRole("button", { name: /^Ran a command\s*1 failed$/ });
+  screen.getByRole("button", { name: /^Exit 1.*pnpm test b/ });
+  screen.getByText("Thinking");
+});
+
+it("lists a finished turn's notes and work in the order they happened", () => {
+  const events = script(
+    ...working.map((event): [EventDto["type"], EventDto["payload"]] => [event.type, event.payload]),
+    exec("3", "pnpm format", ran(0)),
+    completed("Added the test."),
+  );
+  const { container } = render(view(events, false));
+  fireEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+  const text = container.textContent;
+  const order = [
+    "I will read the file, then run its tests.",
+    "Read a.ts and ran 2 commands",
+    "The tests pass, so I am formatting the file.",
+    "Ran a command",
+    "Added the test.",
+  ].map((part) => text.indexOf(part));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order.every((at) => at >= 0)).toBe(true);
+});

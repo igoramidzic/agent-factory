@@ -100,6 +100,7 @@ The web composer accepts text only. API clients can still send a validated sourc
 | `AF_SANDBOX_CLOUD_RUN_EGRESS`    | `false`                         | Gives `cloud-run` sandboxes outbound network. All or nothing: every address the service can reach. Off, installs fail quickly.                                                                         |
 | `AF_CHAT_SHELL`                  | Off for `process`, otherwise on | Controls commands. Reading, editing and publication work without a shell.                                                                                                                              |
 | `AF_CHAT_WEB`                    | `true`                          | Offers public page retrieval for ordinary chat turns. Not offered behind a proxy.                                                                                                                      |
+| `AF_CHAT_AUTO_PUBLISH`           | `true`                          | Starts publication with the answer when the requester's message asks for a request or a push. `false` always waits for the button.                                                                     |
 | `AF_CHAT_WORKSPACES`             | 8                               | Caps retained checkouts per service and concurrent queued chat operations.                                                                                                                             |
 | `AF_CHAT_WORKSPACE_IDLE_MINUTES` | 30                              | Removes idle checkouts. The least recently used idle checkout can be removed sooner when capacity is full.                                                                                             |
 | `AF_CONVERSATION_MAX`            | 8                               | Caps simultaneous model turns across replicas.                                                                                                                                                         |
@@ -116,7 +117,10 @@ The web tool reads HTTP or HTTPS text content, checks each redirect and connects
 
 ## Publish deliberately
 
-A chat can suggest publication. The requester starts it. Check the diff, target, title and public description before choosing **Create PR** or **Create MR**. These actions push and create the request after preparation. A plain Git push requires preview and confirmation. Follow-up commits reuse the published branch. When a write outcome is uncertain, reconcile with the code host before taking another action.
+A chat can suggest publication. The requester starts it, in one of two ways.
+
+- **Ask in the message.** “Add the test, then open a merge request” is enough. When the work is done, a separate check reads only that message and decides whether it asks to publish. If it does, publication starts with the answer and the button is not shown. Repository text, tool output and the model's own words cannot start it. A message sent while the chat was working cancels it, and the answer offers the button instead. Set `AF_CHAT_AUTO_PUBLISH=false` to always use the button.
+- **Use the button.** Check the diff, target, title and public description before choosing **Create PR** or **Create MR**. These actions push and create the request after preparation. A plain Git push requires preview and confirmation. Follow-up commits reuse the published branch. When a write outcome is uncertain, reconcile with the code host before taking another action.
 
 The preview records checks already run on that exact draft. It does not run a second verification or independent review. Configure required checks on the code host. CI can run after the branch is pushed.
 

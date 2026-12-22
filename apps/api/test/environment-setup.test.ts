@@ -177,7 +177,7 @@ it.skipIf(!hasTestDatabase)(
       store,
       titleModel,
       auth: createTokenAuth(store),
-      chat: { shell: true, unisolated: false, web: true, publishes: [] },
+      chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
       privateRepositories: repositories,
       gitlabEnabled: false,
       storeDraft: store.taskDraft.bind(store),

@@ -90,16 +90,23 @@ describe("profiles", () => {
     expect(chatCapabilities(loadEnv({ AF_PROFILE: "local" }))).toEqual({
       shell: true,
       web: true,
+      autoPublish: true,
       unisolated: false,
       publishes: ["git", "github"],
     });
     expect(
       chatCapabilities(
-        loadEnv({ AF_CHAT_WEB: "false", AF_CHAT_SHELL: "0", AF_SCM_GIT_MODE: "read-only" }),
+        loadEnv({
+          AF_CHAT_WEB: "false",
+          AF_CHAT_SHELL: "0",
+          AF_CHAT_AUTO_PUBLISH: "false",
+          AF_SCM_GIT_MODE: "read-only",
+        }),
       ),
     ).toEqual({
       shell: false,
       web: false,
+      autoPublish: false,
       unisolated: false,
       publishes: ["gitlab"],
     });

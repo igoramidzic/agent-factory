@@ -1908,7 +1908,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     const real = AbortSignal.timeout.bind(AbortSignal);
     const timeout = vi
       .spyOn(AbortSignal, "timeout")
-      .mockImplementation((ms) => (ms === 300_000 ? limit.signal : real(ms)));
+      .mockImplementation((ms) => (ms === 600_000 ? limit.signal : real(ms)));
     const worker = new ScriptedModel(() => {
       limit.abort(new DOMException("private detail", "TimeoutError"));
       return [[{ text: "Too late" }]];

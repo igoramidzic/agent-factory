@@ -2,6 +2,7 @@ import {
   parseState,
   projectRoot,
   RepositoryError,
+  readLimits,
   type Env,
   type Repo,
   type WorkspaceRepositories,
@@ -170,7 +171,7 @@ export function repositoryRequests(signal: AbortSignal) {
   const waiting: (() => void)[] = [];
   const request: ProviderRequest = async (read) => {
     signal.throwIfAborted();
-    if (++reserved > 100) {
+    if (++reserved > readLimits.requests) {
       metrics.limited = true;
       throw new RepositoryError("limit");
     }

@@ -25,7 +25,7 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      chat: { shell: true, unisolated: false, web: true, publishes: [] },
+      chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
       privateRepositories: repositories,
       storeDraft: store.taskDraft.bind(store),
       citedDraft: store.citedDraft.bind(store),
@@ -179,6 +179,80 @@ it.skipIf(!hasTestDatabase)(
       const last = await completed();
       expect(last.seq).toBeGreaterThan(answer.seq);
       expect(last.payload.publicationOffer).toBeUndefined();
+
+      // The requester asked for the request in the message this turn answered.
+      const finish = async (
+        text: string,
+        during?: () => Promise<unknown>,
+        message = "Rename the auth flag",
+      ) => {
+        await owner.sendMessage(id, { text, requestId: requestId() });
+        expect((await store.claimConversation("conversation:offer-test", 30000, 1))!.id).toBe(id);
+        const seen = (await listAllEvents(owner, id)).findLast(
+          (e) => e.type === "user.message",
+        )!.seq;
+        await during?.();
+        expect(
+          await store.writeConversation(id, "conversation:offer-test", {
+            kind: "complete",
+            through: seen,
+            text: "Opening the request.",
+            messages: [
+              { role: "user", content: text },
+              { role: "assistant", content: "Opening the request." },
+            ],
+            usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+            publicationOffer: {
+              ...publicationOfferSchema.parse(answer.payload.publicationOffer),
+              message,
+            },
+            publish: true,
+          }),
+        ).toBe(true);
+        return completed();
+      };
+      // A message sent while it worked may have changed that: the button is offered instead.
+      const interrupted = await finish("Publish it", () =>
+        owner.sendMessage(id, { text: "Wait", requestId: requestId() }),
+      );
+      expect(interrupted.payload.publicationOffer).toMatchObject({ revision: current.id });
+      expect((await owner.taskChanges(id)).draft!.publication).toBeUndefined();
+      expect((await store.claimConversation("conversation:offer-test", 30000, 1))!.id).toBe(id);
+      const waited = (await listAllEvents(owner, id)).findLast(
+        (e) => e.type === "user.message",
+      )!.seq;
+      await store.writeConversation(id, "conversation:offer-test", {
+        kind: "complete",
+        through: waited,
+        text: "Waiting.",
+        messages: [{ role: "assistant", content: "Waiting." }],
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 },
+      });
+
+      // Public text the code host would refuse starts nothing. The answer and the button stand.
+      const refused = await finish("Publish it", undefined, "Ping @maintainers");
+      expect(refused.payload).toMatchObject({
+        summary: "Opening the request.",
+        publicationOffer: { message: "Ping @maintainers" },
+      });
+      expect((await owner.taskChanges(id)).draft!.publication).toBeUndefined();
+
+      const started = await finish("Publish it", () =>
+        store.writeConversation(id, "conversation:offer-test", {
+          kind: "note",
+          text: "The tests pass, so I am opening the request.",
+        }),
+      );
+      // What it said along the way is kept apart from the answer's own text.
+      expect(
+        (await listAllEvents(owner, id)).findLast((e) => e.type === "agent.message")!.payload,
+      ).toMatchObject({ note: true, text: "The tests pass, so I am opening the request." });
+      // Publication is under way, so there is no button to press.
+      expect(started.payload.publicationOffer).toBeUndefined();
+      expect((await owner.taskChanges(id)).draft!.publication).toMatchObject({
+        revision: current.id,
+        phase: "preparing",
+      });
     } finally {
       await stop?.();
       await app.close();

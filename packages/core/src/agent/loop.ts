@@ -292,6 +292,44 @@ export async function chatImageModels(models: string[]) {
   return models.filter(acceptsImages);
 }
 
+/**
+ * A turn stops at each command or edit and starts again with its result. This holds
+ * the model's messages in between, so it need not read the same files again. It lives
+ * in the process only: source excerpts and provider reasoning are never stored.
+ */
+export interface TurnMemory {
+  /** The messages kept at the last stop, once. Absent after a restart or on another replica. */
+  take(): ModelMessage[] | undefined;
+  keep(messages: ModelMessage[]): void;
+}
+
+/** One process's turn memories. The oldest are dropped beyond `max` waiting turns. */
+export function turnMemories(max = 64) {
+  const waiting = new Map<string, { turn: number; messages: ModelMessage[] }>();
+  return {
+    of(taskId: string, turn: number): TurnMemory {
+      return {
+        take() {
+          const kept = waiting.get(taskId);
+          waiting.delete(taskId);
+          return kept?.turn === turn ? kept.messages : undefined;
+        },
+        keep(messages) {
+          waiting.delete(taskId);
+          waiting.set(taskId, { turn, messages });
+          for (const oldest of waiting.keys()) {
+            if (waiting.size <= max) break;
+            waiting.delete(oldest);
+          }
+        },
+      };
+    },
+    forget(taskId: string) {
+      waiting.delete(taskId);
+    },
+  };
+}
+
 export interface ConversationOptions {
   /** Display name of the primary repository for a read-only setup consultation. */
   setupEnvironment?: string;
@@ -319,6 +357,8 @@ export interface ConversationOptions {
     enabled: boolean;
     receipts: ExecutionReceipt[];
     checkpoint?: ExecutionCheckpoint;
+    /** Carries what the model read and said across the commands and edits of one turn. */
+    memory?: TurnMemory;
   };
   repository?: RepositoryAccess;
   /** Catalog key already available through the primary tools. */
@@ -348,6 +388,10 @@ export interface ConversationOptions {
   signal: AbortSignal;
   takeSteering?: () => Promise<string | undefined>;
   onText: (text: string) => Promise<void>;
+  /** A sentence the model wrote before a group of tool calls, to show beside the work. */
+  onNote?: (text: string) => Promise<void>;
+  /** Publication may start with this answer when the requester's own message asked for it. */
+  autoPublish?: boolean;
 }
 
 export async function runConversation(options: ConversationOptions) {

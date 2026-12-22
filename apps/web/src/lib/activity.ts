@@ -424,6 +424,8 @@ export type TimelineItem =
             };
             /** While it streams: where the text after its latest tool call or command starts. */
             answer?: { id: string; from: number; at: string };
+            /** A sentence the agent wrote before a group of tool calls, with the reply it belongs to. */
+            note?: string;
             submitted?: boolean;
             submission?: string;
             unanswered?: string;
@@ -688,6 +690,26 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
       }
       case "agent.message": {
         const id = str(p, "messageId");
+        if (id && typeof p["text"] === "string" && p["note"] === true) {
+          // The sentence streamed as if it were the answer. It stays where it was said,
+          // and a fresh lease no longer takes it away.
+          if (answer?.id === id) {
+            answer.item.text = p["text"];
+            answer.item.note = id;
+            delete answer.item.answer;
+            answer = undefined;
+          } else
+            items.push({
+              ...base,
+              kind: "message",
+              role: "author",
+              conversation: true,
+              text: p["text"],
+              note: id,
+            });
+          worked.add(id);
+          break;
+        }
         if (id && typeof p["text"] === "string") {
           if (answer?.id === id) {
             const { item } = answer;
@@ -963,7 +985,13 @@ export type ThreadEntry =
           }
         | { kind: "work"; items: ThreadEntry[]; durationMs: number }
         | { kind: "setup"; items: SetupItem[]; step: string }
-        | { kind: "tools"; tools: ToolItem[] }
+        | {
+            kind: "tools";
+            tools: ToolItem[];
+            /** Commands and edits of the same run, and everything in the order it happened. */
+            commands?: CommandItem[];
+            rows?: (ToolItem | CommandItem)[];
+          }
         | { kind: "agent" }
         | { kind: "verification"; checks: CheckResult[] }
       ));
@@ -991,12 +1019,40 @@ export const publicationPrompts = {
  */
 const NARRATION_MAX = 160;
 
+/** One more tool call or command for the run that `last` sums up, or the start of a new run. */
+function gather(last: ThreadEntry | undefined, item: ToolItem | CommandItem) {
+  const run = last?.kind === "tools" ? last : undefined;
+  const first = run?.tools[0] ?? run?.commands?.[0];
+  if (
+    !run ||
+    first?.messageId !== item.messageId ||
+    (item.kind === "tool" && run.tools[0] && run.tools[0].role !== item.role)
+  )
+    return start(item);
+  if (item.kind === "tool") {
+    run.tools.push(item);
+    run.rows?.push(item);
+  } else {
+    run.rows ??= [...run.tools];
+    run.rows.push(item);
+    (run.commands ??= []).push(item);
+  }
+  return undefined;
+}
+function start(item: ToolItem | CommandItem): ThreadEntry {
+  const base = { kind: "tools" as const, seq: item.seq, at: item.at };
+  return item.kind === "tool"
+    ? { ...base, tools: [item] }
+    : { ...base, tools: [], commands: [item], rows: [item] };
+}
+
 /** A turn's work, listed the way it was while the agent was still at it. */
 function workRows(items: readonly TimelineItem[], id: string, narration?: string) {
   const rows: ThreadEntry[] = [];
   for (const item of items) {
     if (item.kind === "message") {
-      if (narration && (item.completion?.id ?? item.answer?.id) === id)
+      if (item.note === id) rows.push(item);
+      else if (narration && (item.completion?.id ?? item.answer?.id) === id)
         rows.push({
           kind: "message",
           role: "author",
@@ -1005,11 +1061,9 @@ function workRows(items: readonly TimelineItem[], id: string, narration?: string
           at: item.at,
           text: narration,
         });
-    } else if (item.kind === "execution" && item.messageId === id) rows.push(item);
-    else if (item.kind === "tool" && item.messageId === id) {
-      const last = rows.at(-1);
-      if (last?.kind === "tools") last.tools.push(item);
-      else rows.push({ kind: "tools", seq: item.seq, at: item.at, tools: [item] });
+    } else if ((item.kind === "execution" || item.kind === "tool") && item.messageId === id) {
+      const run = gather(rows.at(-1), item);
+      if (run) rows.push(run);
     }
   }
   return rows;
@@ -1057,6 +1111,8 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       finished.has(item.messageId)
     )
       continue;
+    // What it said along the way is listed with the work, under the line that sums it up.
+    if (item.kind === "message" && item.note && finished.has(item.note)) continue;
     // Older publication turns included a model-written preview before the worker
     // started. Keep the tool calls, but let the actual receipt answer the request.
     if (item.kind === "publication") {
@@ -1201,10 +1257,11 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       if (role) entries.push({ ...base, kind: "agent" });
       else if (item.step === "verify") entries.push({ ...base, kind: "verification", checks: [] });
       else entries.push(item);
-    } else if (item.kind === "tool") {
+    } else if (item.kind === "tool" || (item.kind === "execution" && item.messageId)) {
+      // A chat's reads, edits and commands between two things it said are one line.
       agentStart ??= entries.length;
-      if (last?.kind === "tools" && last.tools[0]?.role === item.role) last.tools.push(item);
-      else entries.push({ ...base, kind: "tools", tools: [item] });
+      const run = gather(last, item);
+      if (run) entries.push(run);
     } else if (item.kind === "checks" && last?.kind === "verification") {
       last.checks.push(...item.checks);
     } else {
@@ -1221,7 +1278,11 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
     (agentStart !== undefined &&
       !entries
         .slice(agentStart)
-        .some((entry) => entry.kind === "tools" && entry.tools.some((tool) => !tool.result)));
+        .some(
+          (entry) =>
+            entry.kind === "tools" &&
+            [...entry.tools, ...(entry.commands ?? [])].some((work) => !work.result),
+        ));
   return { entries, thinking, liveFrom };
 }
 
@@ -1284,6 +1345,21 @@ export function toolLabel(tools: ToolItem[], active: boolean): string {
   if (!second) return first ?? "";
   const more = groups.size > 2 ? ` +${groups.size - 2} more` : "";
   return `${first} and ${second[0]!.toLowerCase()}${second.slice(1)}${more}`;
+}
+
+/** One line for a finished run of tool calls, edits and commands. */
+export function workLabel(tools: ToolItem[], commands: CommandItem[]): string {
+  const edited = new Set(commands.flatMap((command) => command.edits?.map((e) => e.path) ?? []));
+  const ran = commands.filter((command) => !command.edits).length;
+  const parts = [
+    tools.length ? toolLabel(tools, false) : "",
+    edited.size
+      ? "Edited " + (edited.size === 1 ? [...edited][0]!.split("/").at(-1) : edited.size + " files")
+      : "",
+    ran ? "Ran " + (ran === 1 ? "a command" : ran + " commands") : "",
+  ].filter(Boolean);
+  const rest = parts.slice(1).map((part) => part[0]!.toLowerCase() + part.slice(1));
+  return [parts[0], ...rest].join(", ").replace(/, ([^,]*)$/, " and $1");
 }
 
 function actionLabel(kind: string, first: ToolItem, count: number, active: boolean): string {

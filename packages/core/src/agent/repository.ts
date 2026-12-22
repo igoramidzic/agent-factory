@@ -11,6 +11,7 @@ import { repositoryRevisionSchema, repositoryRefSchema } from "../api-contract";
 import {
   MAX_FILE_BYTES,
   readErrors,
+  readLimits,
   RepositoryError,
   type RepositorySnapshot,
   type RepositoryAccess,
@@ -23,6 +24,9 @@ import { repositoryIndex, parent, priority, regular, type Entry } from "./reposi
 const pathInput = z.string().max(480);
 const directory = z.strictObject({
   path: pathInput.default("").describe("Relative directory. Use an empty string for root."),
+});
+const listing = directory.extend({
+  recursive: z.boolean().default(false).describe("Every file below the directory"),
 });
 const search = directory.extend({ query: z.string().trim().min(1).max(128) });
 const range = z.strictObject({
@@ -150,7 +154,12 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
   ) {
     throw new RepositoryError("unavailable");
   }
-  const budget = { calls: 0, discoveries: 0, discoveryLeft: 16000, remaining: 64000 };
+  const budget = {
+    calls: 0,
+    discoveries: 0,
+    discoveryLeft: readLimits.discovery,
+    remaining: readLimits.output,
+  };
   const evidence: FileCitation[] = [];
   const primary = await sourceTools(input, firstRead, budget, evidence);
   const sources = [primary];
@@ -223,9 +232,10 @@ export async function repositoryTools(input: ConversationOptions, firstRead: () 
       ? primary.context + "\nRead-only repositories\n" + labels.join("\n")
       : primary.context,
     exhausted: () =>
-      budget.calls >= 26 ||
+      budget.calls >= readLimits.calls ||
       budget.remaining < 256 ||
-      repositories.reduce((sum, repo) => sum + (repo.metrics?.providerMs.length ?? 0), 0) >= 100,
+      repositories.reduce((sum, repo) => sum + (repo.metrics?.providerMs.length ?? 0), 0) >=
+        readLimits.requests,
     checkReporting() {
       for (const source of sources) source.checkReporting?.();
     },
@@ -278,7 +288,7 @@ async function sourceTools(
   ): Promise<ToolOutput> {
     signal.throwIfAborted();
     if (metrics) metrics.toolCalls++;
-    if (++budget.calls > 26) {
+    if (++budget.calls > readLimits.calls) {
       if (metrics) metrics.limited = true;
       return { content: readErrors.limit, isError: true };
     }
@@ -296,7 +306,7 @@ async function sourceTools(
     try {
       signal.throwIfAborted();
       const broad = tool === "search_code" || tool === "search_files" || tool === "list_files";
-      if (broad && (++budget.discoveries > 12 || budget.discoveryLeft < 256))
+      if (broad && (++budget.discoveries > readLimits.discoveries || budget.discoveryLeft < 256))
         throw new RepositoryError("discovery");
       if (budget.remaining < 256) throw new RepositoryError("limit");
       if (snapshot) await repository!.authorize();
@@ -386,7 +396,7 @@ async function sourceTools(
     if (end < start || start > rows.length) throw new RepositoryError("range");
     let text = path + "\n";
     let next = start;
-    for (; next <= Math.min(rows.length, end, start + 199); next++) {
+    for (; next <= Math.min(rows.length, end, start + 399); next++) {
       const line = next + ": " + rows[next - 1] + "\n";
       if (text.length + line.length > max) break;
       text += line;
@@ -684,24 +694,29 @@ async function sourceTools(
   );
   add(
     "list_files",
-    "List files and child directories, up to 100.",
-    directory,
+    "List files and child directories, up to 100. Set recursive to list every file below the directory in one call, up to 400, source first: prefer that to walking directories one at a time.",
+    listing,
     label("List files"),
     async (args) => {
-      const { entries, truncated } = await tree(dir(args.path));
-      const shown = entries
-        .slice(0, 100)
+      const folder = dir(args.path);
+      const { entries, truncated } = await (args.recursive ? discover(folder) : tree(folder));
+      const [most, room] = args.recursive ? [400, 16000] : [100, 9000];
+      const listed = args.recursive
+        ? entries.filter(regular).sort((a, b) => priority(b.path) - priority(a.path))
+        : entries;
+      const shown = listed
+        .slice(0, most)
         .map((e) => e.path + (regular(e) ? "" : "/"))
         .join("\n");
       return (
-        (shown.slice(0, 9000) || "No readable entries.") +
-        (truncated || entries.length > 100 || shown.length > 9000 ? partial : "")
+        (shown.slice(0, room) || "No readable entries.") +
+        (truncated || listed.length > most || shown.length > room ? partial : "")
       );
     },
   );
   add(
     "read_file",
-    "Read numbered lines with applicable guidance. Inclusive, one-based startLine and endLine. Null for default. Up to 200 lines.",
+    "Read numbered lines with applicable guidance. Inclusive, one-based startLine and endLine. Null for default. Up to 400 lines. Read a whole file in one call rather than in pieces.",
     range,
     label("Read"),
     async (args, ranges) => {
@@ -714,7 +729,7 @@ async function sourceTools(
       const guidance =
         folder && !path.endsWith("/AGENTS.md") ? await instructions(folder, ranges, true) : "";
       return (
-        excerpt(ranges, path, rows, args.startLine ?? 1, args.endLine ?? rows.length, 9000) +
+        excerpt(ranges, path, rows, args.startLine ?? 1, args.endLine ?? rows.length, 20000) +
         "\n" +
         guidance
       );
@@ -743,7 +758,7 @@ async function sourceTools(
   );
   add(
     "search_code",
-    "Literal text in one file or up to 8 likely files under a directory. Use a file path for reliable coverage. Up to 20 lines including context.",
+    "Literal text in one file or up to 16 likely files under a directory. Use a file path for reliable coverage. Up to 40 lines including context.",
     search.extend({ path: pathInput.default("").describe("File or directory, empty for root") }),
     () => "Search code",
     async ({ path, query }, ranges) => {
@@ -763,12 +778,12 @@ async function sourceTools(
         Number(e.path.toLowerCase().includes(needle)) * 4 +
         Number(index.has(e));
       const files = entries.filter(regular).sort((a, b) => rank(b) - rank(a));
-      let skipped = truncated || files.length > 8;
+      let skipped = truncated || files.length > 16;
       const output: string[] = [];
       let length = 0;
       for (
         let i = 0;
-        i < Math.min(8, files.length) && output.length < 20 && length < 4200;
+        i < Math.min(16, files.length) && output.length < 40 && length < 8400;
         i += 4
       ) {
         const batch = await Promise.all(
@@ -795,8 +810,8 @@ async function sourceTools(
               const row = rows[j]!;
               const start = Math.max(0, row.toLowerCase().indexOf(needle) - 90);
               const result = path + ":" + (j + 1) + " " + row.slice(start, start + 300);
-              if (output.length >= 20 || length + result.length > 4200) {
-                length = 4200;
+              if (output.length >= 40 || length + result.length > 8400) {
+                length = 8400;
                 skipped = true;
                 break;
               }
@@ -805,7 +820,7 @@ async function sourceTools(
               last = j;
               ranges.push({ path, startLine: j + 1, endLine: j + 1, sha: revision.sha });
             }
-            if (output.length >= 20 || length >= 4200) {
+            if (output.length >= 40 || length >= 8400) {
               skipped = true;
               break;
             }
@@ -918,13 +933,13 @@ function discoveryTools(
     return source;
   }
   for (const [name, schema, description] of [
-    ["read_file", range, "Read up to 200 numbered lines. Use null for default bounds."],
+    ["read_file", range, "Read up to 400 numbered lines. Use null for default bounds."],
     ["list_files", directory, "List files and child directories."],
     ["search_files", search, "Find files by path substring."],
     [
       "search_code",
       search,
-      "Search literal text in a file or up to eight likely files under a directory. Coverage can be partial.",
+      "Search literal text in a file or up to sixteen likely files under a directory. Coverage can be partial.",
     ],
     ["read_instructions", directory, "Read applicable AGENTS.md files."],
   ] as const) {

@@ -71,12 +71,13 @@ Review `AF_GITLAB_REVIEWS` before enabling it. With personal GitLab sign-in it n
 
 Check each environment and report what users will be able to do.
 
-| Ability        | Decided by           | Note                                                                                                                                                                     |
-| -------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Read and edit  | Repository access    | A writable project supports private drafts without a shell. Read-only projects allow inspection.                                                                         |
-| Merge requests | `AF_SCM_GITLAB_MODE` | Unset means `read-write`. With write mode and no `AF_SCM_GITLAB_GIT_URL_TEMPLATE`, a chat can open an MR as the signed-in user. There is no separate publication switch. |
-| Shell commands | `AF_CHAT_SHELL`      | Unset means off with the `process` provider and on with `cloud-run`.                                                                                                     |
-| Web pages      | `AF_CHAT_WEB`        | Defaults to on. Not offered while the service sends requests through a Node environment proxy: the destination address cannot be pinned.                                 |
+| Ability        | Decided by             | Note                                                                                                                                                                     |
+| -------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Read and edit  | Repository access      | A writable project supports private drafts without a shell. Read-only projects allow inspection.                                                                         |
+| Merge requests | `AF_SCM_GITLAB_MODE`   | Unset means `read-write`. With write mode and no `AF_SCM_GITLAB_GIT_URL_TEMPLATE`, a chat can open an MR as the signed-in user. There is no separate publication switch. |
+| Shell commands | `AF_CHAT_SHELL`        | Unset means off with the `process` provider and on with `cloud-run`.                                                                                                     |
+| Web pages      | `AF_CHAT_WEB`          | Defaults to on. Not offered while the service sends requests through a Node environment proxy: the destination address cannot be pinned.                                 |
+| Opening the MR | `AF_CHAT_AUTO_PUBLISH` | Defaults to on: a chat opens the MR itself when the requester's message asks for one. Set `false` only if every MR must start from the button.                           |
 
 **Review write access per environment.** The old publication switch is gone. Where GitLab writes are not approved, propose `AF_SCM_GITLAB_MODE=read-only`. Confirm any impact on Reviews. Preserve personal sign-in and existing project restrictions.
 

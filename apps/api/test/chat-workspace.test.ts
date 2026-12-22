@@ -33,7 +33,7 @@ it.skipIf(!hasTestDatabase)(
       discovery,
       store,
       auth: createTokenAuth(store),
-      chat: { shell: true, unisolated: false, web: true, publishes: [] },
+      chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
       privateRepositories: repositories,
       gitlabEnabled: false,
     });

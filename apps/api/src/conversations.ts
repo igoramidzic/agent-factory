@@ -14,6 +14,7 @@ import {
   parseState,
   managedWorkspaces,
   chatCapabilities,
+  turnMemories,
   runConversation,
   selectRepository,
   type Env,
@@ -31,7 +32,7 @@ import type { ConversationRepositories } from "./repositories";
 
 const LEASE_MS = 30_000;
 /** Longest stretch of model work between two commands. */
-const TURN_MS = 300_000;
+const TURN_MS = 600_000;
 
 /** Fixed codes only. Provider errors may contain prompts and credentials. */
 function failureOf(error: unknown): { reason: string; finishReason?: string } {
@@ -83,6 +84,7 @@ export async function startConversations(
     shell: chat.shell,
     publishes: (provider) => chat.publishes.includes(provider),
   });
+  const memories = turnMemories();
   let scanning: Promise<void> | undefined;
   let requested = false;
 
@@ -409,6 +411,7 @@ export async function startConversations(
           attachment: state.attachment,
           onContext: (context) => record({ kind: "context", context }),
           ...workspace.tools,
+          execution: { ...execution, memory: memories.of(task.id, turn) },
           startedAt: start,
           queueMs: task.queueMs,
           onRevision: (revision) =>
@@ -428,6 +431,8 @@ export async function startConversations(
           prompt,
           signal,
           onText: (text) => record({ kind: "delta", text }),
+          onNote: (text) => record({ kind: "note", text }),
+          autoPublish: chat.autoPublish,
         });
         if (earlier) {
           const { usage } = response;
@@ -531,6 +536,8 @@ export async function startConversations(
           startedAt,
           usage: handoff.usage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
         });
+      // The turn is over, or starts again from its receipts.
+      memories.forget(task.id);
       try {
         await store.writeConversation(
           task.id,

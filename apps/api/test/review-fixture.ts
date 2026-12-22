@@ -314,7 +314,7 @@ export async function reviewFixture(
     store,
     auth: createTokenAuth(store),
     ...(options.fixes && {
-      chat: { shell: true, unisolated: false, web: true, publishes: [] },
+      chat: { shell: true, unisolated: false, web: true, autoPublish: true, publishes: [] },
     }),
     ...(options.fixes && {
       privateRepositories: repositories,

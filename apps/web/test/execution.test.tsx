@@ -264,7 +264,7 @@ it("warns about unsaved shell changes even when a successful command is collapse
     },
   });
   renderPage(<Timeline items={buildTimeline(log)} />);
-  const command = screen.getByRole("button", { name: /Exit 0.*pnpm test/ });
+  const command = screen.getByRole("button", { name: "Ran a command" });
   expect(command.getAttribute("aria-expanded")).toBe("false");
   const warning = screen.getByText("Changes not saved to the draft");
   await userEvent.setup().click(warning);

@@ -628,7 +628,7 @@ export const executionPayloadSchema = z
     ]),
   );
 export type ExecutionPayload = z.infer<typeof executionPayloadSchema>;
-export const conversationLimits = { steps: 32, afterEdit: 36, edits: 12, commands: 20 } as const;
+export const conversationLimits = { steps: 64, afterEdit: 72, edits: 16, commands: 32 } as const;
 // Each handoff can reopen history and require up to two summary requests.
 // The independent edit decision runs at most once per turn.
 const maxClaims = 1 + conversationLimits.edits + conversationLimits.commands;
@@ -857,7 +857,9 @@ export const conversationEventSchema = z.discriminatedUnion("type", [
   }),
   eventSchema.extend({
     type: z.literal("agent.message"),
-    payload: author.extend({ text: z.string() }),
+    // A note is a whole sentence written before a group of tool calls. It stays beside
+    // that work. Any other text is a piece of the answer as it streams.
+    payload: author.extend({ text: z.string(), note: z.literal(true).optional() }),
   }),
   eventSchema.extend({
     type: z.literal("task.completed"),

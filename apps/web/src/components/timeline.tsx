@@ -31,6 +31,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import {
   threadEntries,
   toolLabel,
+  workLabel,
   updatePreview,
   type ToolItem,
   type CommandItem,
@@ -387,6 +388,62 @@ function ToolRun({
   );
 }
 
+/**
+ * A run of reads, edits and commands as one line, with its rows one click away. A command
+ * that is still running or failed stays in view below it.
+ */
+function WorkRun({
+  rows,
+  live,
+  folded,
+}: {
+  rows: (ToolItem | CommandItem)[];
+  live: boolean;
+  folded: boolean;
+}) {
+  const last = rows.at(-1);
+  const shown =
+    last?.kind === "execution" &&
+    (!last.result || last.result.failure || last.result.exitCode !== 0)
+      ? last
+      : undefined;
+  const rest = shown ? rows.slice(0, -1) : rows;
+  const tools = rest.filter((row) => row.kind === "tool");
+  const commands = rest.filter((row) => row.kind === "execution");
+  const running = live ? tools.findLast((tool) => !tool.result) : undefined;
+  const failed = commands.filter(
+    ({ result }) => result && (result.failure || result.exitCode !== 0),
+  ).length;
+  return (
+    <>
+      {rest.length > 0 && (
+        <Row at={undefined}>
+          <ActivityLine
+            icon={SquareTerminalIcon}
+            label={running ? toolLabel([running], true) : workLabel(tools, commands)}
+            live={!!running}
+            warning={failed ? failed + " failed" : undefined}
+          >
+            <ol>
+              {rest.map((row) =>
+                row.kind === "execution" ? (
+                  <Command key={row.seq} item={row} folded />
+                ) : (
+                  <li key={row.seq} className="py-1.5">
+                    <ToolLine item={row} live={live} />
+                  </li>
+                ),
+              )}
+            </ol>
+          </ActivityLine>
+          <FoldedDraftWarning commands={commands} />
+        </Row>
+      )}
+      {shown && <Command item={shown} folded={folded} />}
+    </>
+  );
+}
+
 function Checks({ checks }: { checks: CheckResult[] }) {
   return (
     <ul className="grid grid-cols-1 gap-1">
@@ -634,7 +691,14 @@ function Item({
               </div>
             </div>
             <CollapsibleContent>
-              {item.kind === "chatWork" ? (
+              {item.kind === "chatWork" &&
+              item.rows.some((row) => row.kind === "message" && row.note) ? (
+                // It said what it was doing: the work reads in the order it happened.
+                <div className="pl-4 pb-2">
+                  <Rows items={item.rows} folded requester={requester} />
+                  <AnswerSources seq={item.seq} citations={item.citations} />
+                </div>
+              ) : item.kind === "chatWork" ? (
                 <div className="pl-4 pb-2">
                   {item.narration && (
                     <Markdown text={item.narration} className="py-1 text-[0.9375rem]/relaxed" />
@@ -767,6 +831,7 @@ function Item({
         </Row>
       );
     case "tools":
+      if (item.rows) return <WorkRun rows={item.rows} live={live} folded={folded} />;
       return (
         <Row at={undefined}>
           <ToolRun tools={item.tools} live={live} />

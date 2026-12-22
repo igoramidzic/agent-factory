@@ -2091,6 +2091,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         }
       | { kind: "review"; answer?: ReviewAnswer; usage?: ModelUsage }
       | { kind: "delta"; text: string }
+      | { kind: "note"; text: string }
       | { kind: "context"; context: AgentContext }
       | { kind: "revision"; revision: RepositoryRevision; pin?: boolean; slug?: string }
       | { kind: "activity"; activity: RepositoryToolActivity }
@@ -2101,6 +2102,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           implementationPlan?: ImplementationPlan;
           promptSuggestion?: string;
           publicationOffer?: PublicationOffer;
+          /** The requester's own message asked for the request to be opened with this answer. */
+          publish?: true;
           jiraProposals?: JiraProposals;
           workIn?: DiscoveryRepository;
           continueRequest?: string;
@@ -2298,11 +2301,12 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         });
         return true;
       }
-      if (update.kind === "delta") {
+      if (update.kind === "delta" || update.kind === "note") {
         await this.insertEvent(db, taskId, "agent.message", {
           role: "author",
           messageId,
           text: update.text,
+          ...(update.kind === "note" && { note: true }),
         });
         return true;
       }
@@ -2378,7 +2382,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           toJson({ ...state, autoSelect: undefined, lastMessageSeq: update.through }),
         ],
       );
-      if (success)
+      const completed = async (offer?: PublicationOffer) => {
+        if (update.kind !== "complete") return;
         await this.insertEvent(db, taskId, "task.completed", {
           turn: state.turn,
           messageId,
@@ -2394,31 +2399,60 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           citations: update.citations,
           timing: update.timing,
           implementationPlan: update.implementationPlan,
-          publicationOffer: publicationRevision ? undefined : publicationOffer,
+          publicationOffer: offer,
         });
-      else await this.insertEvent(db, taskId, "task.failed", { error });
-      // Ordered against postMessage by the same row lock. Never strand a late steering message.
-      const choice = await this.flushQueue(db, taskId);
-      const unread = await db.query(
-        `SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1`,
-        [taskId, update.through],
-      );
-      if (unread.rowCount) await this.requeue(db, taskId, "manual", choice);
-      else if (publicationOffer && publicationRevision === publicationOffer.revision) {
-        // Hand off the tool call under the same task lock as completion. Stop can
-        // cancel either lease, and no later message can accidentally start a push.
+      };
+      // Hand off under the same task lock as completion. Stop can cancel either
+      // lease, and no later message can accidentally start a push.
+      const submit = async (offer: PublicationOffer, create: true | undefined) => {
         const previous = (await latest(db, taskId, true))?.receipt;
         const finished = await this.lockTask(db, taskId);
         await this.publications(db, finished).submit({
           action: "prepare",
           requestId: randomUUID(),
-          revision: publicationRevision,
+          revision: offer.revision,
           branch: previous?.branch ?? "agent-factory/" + randomUUID().slice(0, 12),
-          message: publicationOffer.message,
+          message: offer.message,
           ...(!previous &&
-            state.pinnedProvider !== "git" && { request: publicationOffer.request, createRequest }),
+            state.pinnedProvider !== "git" && { request: offer.request, createRequest: create }),
         });
+      };
+      const waiting = async () =>
+        (
+          await db.query(
+            `SELECT 1 FROM task_events WHERE task_id=$1 AND type='user.message' AND seq>$2 LIMIT 1`,
+            [taskId, update.through],
+          )
+        ).rowCount;
+      // The requester asked for the request in the message this turn answered. A message
+      // sent since may have changed that, and then the answer only offers the button.
+      let started = false;
+      if (
+        update.kind === "complete" &&
+        update.publish &&
+        publicationOffer &&
+        !publicationRevision &&
+        !(await this.pendingMessages(db, taskId)).length &&
+        !(await waiting())
+      ) {
+        await db.query("SAVEPOINT publish_on_request");
+        try {
+          await completed();
+          await submit(publicationOffer, true);
+          started = true;
+        } catch (error) {
+          // The answer stands either way. A refused publication leaves the button.
+          if (!(error instanceof StoreError)) throw error;
+          await db.query("ROLLBACK TO SAVEPOINT publish_on_request");
+        }
       }
+      if (success && !started) await completed(publicationRevision ? undefined : publicationOffer);
+      if (!success) await this.insertEvent(db, taskId, "task.failed", { error });
+      // Ordered against postMessage by the same row lock. Never strand a late steering message.
+      const choice = await this.flushQueue(db, taskId);
+      if (await waiting()) await this.requeue(db, taskId, "manual", choice);
+      else if (publicationOffer && publicationRevision === publicationOffer.revision)
+        await submit(publicationOffer, createRequest);
       return true;
     });
   }

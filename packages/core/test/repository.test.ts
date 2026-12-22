@@ -5,9 +5,19 @@ import { splitSources } from "../src/agent/citations";
 import { expect, it, vi } from "vitest";
 import { content, draftDiff } from "../src/pipeline/drafts";
 import { promptOf, ScriptedModel } from "../src/testing";
-import { runConversation, type ConversationOptions } from "../src/agent/loop";
+import {
+  runConversation,
+  turnMemories,
+  type ConversationOptions,
+  type TurnMemory,
+} from "../src/agent/loop";
 import { citedAnswer, listRepositoryFiles, repositoryTools } from "../src/agent/repository";
-import { MAX_FILE_BYTES, readErrors, type RepositorySnapshot } from "../src/ports/repository";
+import {
+  MAX_FILE_BYTES,
+  readErrors,
+  readLimits,
+  type RepositorySnapshot,
+} from "../src/ports/repository";
 import { conversationEventSchema, type RepositoryToolActivity } from "../src/api-contract";
 
 const sha = "a".repeat(40);
@@ -191,7 +201,7 @@ it("does not follow links, accept paths outside the tree or expose sensitive con
 
 it("limits the returned lines, search results, calls and exact evidence at a revision", async () => {
   const files = Object.fromEntries(
-    Array.from({ length: 120 }, (_, i) => ["file " + i + ".ts", "needle\n".repeat(300)]),
+    Array.from({ length: 120 }, (_, i) => ["file " + i + ".ts", "needle\n".repeat(500)]),
   );
   const { input, blob } = fixture(files);
   const repo = await open(input);
@@ -200,23 +210,23 @@ it("limits the returned lines, search results, calls and exact evidence at a rev
   ).toHaveLength(40);
   expect((await repo.run("list_files", { path: "" })).content.match(/\.ts/g)).toHaveLength(100);
   const code = await repo.run("search_code", { path: "", query: "NEEDLE" });
-  expect(code.content.match(/needle/g)).toHaveLength(20);
+  expect(code.content.match(/needle/g)).toHaveLength(40);
   expect(code.content).toContain("Partial");
   expect(blob.mock.calls.length).toBeLessThanOrEqual(24);
   const path = "file 1.ts";
   const read = await repo.run("read_file", { path });
-  expect(read.content).toContain("200: needle");
-  expect(read.content).not.toContain("201: needle");
+  expect(read.content).toContain("400: needle");
+  expect(read.content).not.toContain("401: needle");
   expect((await repo.run("read_file", { path, startLine: 22, endLine: 4 })).content).toEqual(
     readErrors.range,
   );
   const specific = citedAnswer(
-    "See \x60file 1.ts:39-44\x60 and (file 1.ts:39-44) or file 1.ts:200-201.",
+    "See \x60file 1.ts:39-44\x60 and (file 1.ts:39-44) or file 1.ts:400-401.",
     repo.evidence,
   );
   expect(specific.citations).toEqual([{ path, startLine: 39, endLine: 44, sha }]);
   expect(citedAnswer("No reference.", repo.evidence).text).toBe("No reference.");
-  for (let i = 0; i < 27; i++) await repo.run("resolve_revision", {});
+  for (let i = 0; i <= readLimits.calls; i++) await repo.run("resolve_revision", {});
   expect((await repo.run("list_files", { path: "" })).content).toEqual(readErrors.limit);
 });
 
@@ -412,9 +422,9 @@ it("bounds directory discovery, favors source and preserves targeted reads after
     "src/module0.ts:1 before\nsrc/module0.ts:2 needle0\nsrc/module0.ts:3 after",
   );
   expect(result.content).toContain("Partial");
-  expect(blob.mock.calls.length).toBeLessThanOrEqual(8);
+  expect(blob.mock.calls.length).toBeLessThanOrEqual(16);
   for (let i = 0; i < 9; i++) await repo.run("search_code", { query: "module" + i, path: "src" });
-  expect(blob.mock.calls.length).toBeLessThanOrEqual(24);
+  expect(blob.mock.calls.length).toBeLessThanOrEqual(48);
   expect((await repo.run("read_file", { path: "src/module89.ts" })).content).toContain("needle89");
   expect((await repo.run("search_code", { path: "/", query: "needle" })).isError).toBe(true);
 });
@@ -479,7 +489,9 @@ it("limits successful concurrent context and never cites rejected excerpts", asy
     Object.keys(files).map((path) => repo.run("read_file", { path })),
   );
   const success = results.filter((r) => !r.isError);
-  expect(success.reduce((sum, r) => sum + r.content.length, 0)).toBeLessThanOrEqual(64000);
+  expect(success.reduce((sum, r) => sum + r.content.length, 0)).toBeLessThanOrEqual(
+    readLimits.output,
+  );
   expect(success.length).toBeLessThan(results.length);
   expect(repo.evidence.map((c) => c.path).sort()).toEqual(
     success.map((r) => r.content.split("\n")[0]).sort(),
@@ -528,7 +540,7 @@ it("falls back to partial shallow results on oversized recursive responses", asy
 it("keeps targeted reads available when the discovery call quota is used", async () => {
   const { input } = fixture();
   const repo = await open(input);
-  for (let i = 0; i < 12; i++) await repo.run("list_files", { path: "src" });
+  for (let i = 0; i < readLimits.discoveries; i++) await repo.run("list_files", { path: "src" });
   expect((await repo.run("search_files", { query: "a" })).content).toBe(readErrors.discovery);
   expect((await repo.run("read_file", { path: "src/a.ts" })).content).toContain("second");
 });
@@ -939,7 +951,7 @@ it("bounds and validates the full repository selection before exposing model too
   ).rejects.toThrow(readErrors.unavailable);
   const repo = await open({ ...input, contextRepositories: four });
   expect(repo.context).toContain("context_4_");
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < readLimits.discoveries; i++) {
     const tool = i % 2 ? "list_files" : "context_3_search_files";
     expect((await repo.run(tool, i % 2 ? {} : { query: "src" })).isError).toBe(false);
   }
@@ -947,7 +959,7 @@ it("bounds and validates the full repository selection before exposing model too
   expect((await repo.run("context_4_read_file", { path: "only.ts" })).content).toContain(
     "also secondary",
   );
-  for (let i = 0; i < 6; i++) await repo.run("resolve_revision", {});
+  for (let i = 0; i < readLimits.calls; i++) await repo.run("resolve_revision", {});
   expect(repo.exhausted()).toBe(true);
   expect((await repo.run("context_2_read_file", { path: "only.ts" })).content).toBe(
     readErrors.limit,
@@ -1739,14 +1751,14 @@ it("says why a box failed and allows one more try, since nothing ran", async () 
 
 it("still edits and runs commands after the reading limit is used up", async () => {
   const reads = (from: number) =>
-    Array.from({ length: 13 }, (_, i) => ({
+    Array.from({ length: readLimits.calls / 2 }, (_, i) => ({
       tool: "read_file",
       input: { path: "src/a.ts", startLine: 1, endLine: from + i },
     }));
   const model = new ScriptedModel((_, __, r) =>
     r.system.startsWith("Classify user intent")
       ? [[{ text: "EDIT" }]]
-      : [reads(1), reads(20), [helper]],
+      : [reads(1), reads(40), [helper]],
   );
   const answer = await runConversation(editable(model, "Write a test for src/a.ts"));
   expect(answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);
@@ -1768,4 +1780,213 @@ it("asks for words when the model calls a tool it does not have", async () => {
     runConversation({ ...input, model: stuck.languageModel("chat") }),
   ).rejects.toMatchObject({ diagnostic: "unexpected_tool_call" });
   expect(stuck.requests).toHaveLength(4);
+});
+
+const checkCommand = { command: "pnpm test", cwd: ".", timeoutSeconds: 30 };
+const passed = {
+  exitCode: 0,
+  durationMs: 100,
+  timing: {},
+  stdout: "1 passed",
+  stderr: "",
+  warm: true,
+  truncated: false,
+};
+/** A turn that reads a file, waits for a command, then answers. */
+async function readThenRun(memory: (turn: number) => TurnMemory | undefined) {
+  const { input } = fixture();
+  const model = new ScriptedModel(() => [
+    [{ tool: "read_file", input: { path: "src/a.ts" } }],
+    [{ tool: "run_command", input: checkCommand }],
+    [{ text: "Tests pass." }],
+  ]);
+  const receipts: ExecutionReceipt[] = [];
+  const resume = () =>
+    runConversation({
+      ...input,
+      model: model.languageModel("chat"),
+      execution: { turn: 1, enabled: true, receipts, memory: memory(1) },
+    });
+  const first = await resume();
+  receipts.push({ ...first.pending!, turn: 1, completedAt: Date.now(), result: passed });
+  const answer = await resume();
+  expect(answer.text).toBe("Tests pass.");
+  const results = model.requests
+    .at(-1)!
+    .messages.flatMap((message) => (message.role === "tool" ? message.content : []))
+    .flatMap((part) => (part.type === "tool-result" ? [part.toolName] : []));
+  return results;
+}
+
+it("keeps what the model read across a command while the process has it", async () => {
+  const memories = turnMemories();
+  expect(await readThenRun((turn) => memories.of("task", turn))).toEqual([
+    "read_file",
+    "run_command",
+  ]);
+});
+
+it("starts again from the stored command results when the memory is gone", async () => {
+  expect(await readThenRun(() => undefined)).toEqual(["run_command"]);
+  // Another turn's memory, or another command's, is never used.
+  const memories = turnMemories();
+  let claims = 0;
+  expect(await readThenRun((turn) => memories.of("task", turn + claims++))).toEqual([
+    "run_command",
+  ]);
+  const stale = turnMemories();
+  expect(
+    await readThenRun(() => ({
+      take: () => [
+        { role: "user", content: "Something else" },
+        {
+          role: "assistant",
+          content: [{ type: "tool-call", toolCallId: "other", toolName: "run_command", input: {} }],
+        },
+      ],
+      keep: (messages) => stale.of("task", 1).keep(messages),
+    })),
+  ).toEqual(["run_command"]);
+});
+
+it("holds a bounded number of waiting turns and gives each back once", () => {
+  const memories = turnMemories(2);
+  for (const id of ["a", "b", "c"]) memories.of(id, 1).keep([{ role: "user", content: id }]);
+  expect(memories.of("a", 1).take()).toBeUndefined();
+  expect(memories.of("b", 1).take()).toEqual([{ role: "user", content: "b" }]);
+  expect(memories.of("b", 1).take()).toBeUndefined();
+  memories.forget("c");
+  expect(memories.of("c", 1).take()).toBeUndefined();
+});
+
+it("drops the oldest results rather than fail when a turn outgrows the model", async () => {
+  const { input } = fixture({ "src/a.ts": ("x".repeat(79) + "\n").repeat(100) });
+  const read = [{ tool: "read_file", input: { path: "src/a.ts" } }];
+  const run = async (contextBudget?: number) => {
+    const used: number[] = [];
+    const model = new ScriptedModel(() => [read, read, read, [{ text: "Done." }]]);
+    const answer = await runConversation({
+      ...input,
+      intent: "ask",
+      contextBudget,
+      onContext: async (context) => {
+        used.push(context.used);
+      },
+      model: model.languageModel("chat"),
+    });
+    return { used, answer, last: JSON.stringify(model.requests.at(-1)!.messages) };
+  };
+  const roomy = await run();
+  expect(roomy.last).not.toContain("Dropped to make room");
+  // Room for two of the three reads.
+  const [start, afterOne] = roomy.used;
+  const tight = await run(Math.ceil((start! + 2.5 * (afterOne! - start!)) / 0.9));
+  expect(tight.answer.text).toBe("Done.");
+  expect(tight.last).toContain("Dropped to make room");
+  expect(tight.last).toContain("x".repeat(79));
+});
+
+it("lists every file below a directory in one call, source first", async () => {
+  const files: Record<string, string> = { "docs/guide.md": "", "pnpm-lock.yaml": "" };
+  for (let i = 0; i < 450; i++) files["src/deep/dir" + (i % 9) + "/file" + i + ".ts"] = "";
+  const repo = await open(fixture(files).input);
+  const all = await repo.run("list_files", { path: "", recursive: true });
+  expect(all.content.match(/\.ts$/gm)).toHaveLength(400);
+  expect(all.content).toContain("Partial");
+  const some = await repo.run("list_files", { path: "src/deep/dir1", recursive: true });
+  expect(some.content.split("\n")).toHaveLength(50);
+  expect(some.content).not.toContain("Partial");
+});
+
+const saved = content(revision, "11111111-1111-4111-8111-111111111111", [
+  { path: "src/a.ts", mode: "100644", before: "first\nsecond\nthird\n", after: "draft line\n" },
+]);
+const offering = {
+  tool: "offer_publication",
+  input: { message: "Add a helper", title: "Add a helper", body: "Adds it. Tests pass." },
+};
+function publishing(verdict: string, more: Partial<ConversationOptions> = {}) {
+  const model = new ScriptedModel((_, __, r) =>
+    r.system.startsWith("Classify user intent")
+      ? [[{ text: verdict }]]
+      : [[offering], [{ text: "Added the helper." }]],
+  );
+  const input = editable(model, "Add a helper, then open a PR");
+  return {
+    model,
+    input: { ...input, drafts: { ...input.drafts, current: saved }, autoPublish: true, ...more },
+  };
+}
+
+it("starts publication with the answer when the requester's own message asks for it", async () => {
+  const { model, input } = publishing("PUBLISH");
+  const answer = await runConversation(input);
+  expect(answer).toMatchObject({
+    publish: true,
+    publicationOffer: { revision: saved.id, message: "Add a helper" },
+  });
+  const check = model.requests.find((r) => r.system.startsWith("Classify user intent"))!;
+  // The check sees the requester's words and nothing the repository or the model said.
+  expect(check.system).toContain("Return exactly PUBLISH");
+  expect(check.tools).toEqual([]);
+  expect(check.messages).toEqual([
+    { role: "user", content: [{ type: "text", text: "Add a helper, then open a PR" }] },
+  ]);
+  expect(JSON.stringify(model.requests.at(-1)!.messages)).toContain(
+    "Publication starts when your answer is complete",
+  );
+  expect(model.requests[0]!.system).toContain("without asking first");
+});
+
+it.each([
+  { when: "the check says no", verdict: "DENY" },
+  { when: "the check answers anything else", verdict: "PUBLISH it" },
+  { when: "the deployment keeps the button", verdict: "PUBLISH", autoPublish: false },
+  { when: "a later message arrived", verdict: "PUBLISH", steered: true },
+])("only offers the button when $when", async ({ verdict, autoPublish = true, steered }) => {
+  let taken = false;
+  const { model, input } = publishing(verdict, {
+    autoPublish,
+    // One later message, read once.
+    ...(steered && {
+      takeSteering: () => Promise.resolve(taken ? undefined : ((taken = true), "Wait, not yet")),
+    }),
+  });
+  const answer = await runConversation(input);
+  if (answer.pending) throw new Error("Expected an answer");
+  expect(answer.publish).toBeUndefined();
+  if (!steered) expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
+  if (!autoPublish) {
+    expect(model.requests.some((r) => r.system.includes("PUBLISH"))).toBe(false);
+    expect(model.requests[0]!.system).not.toContain("without asking first");
+  }
+});
+
+it("shows a sentence written before tool calls as a note and keeps it out of the answer", async () => {
+  const notes: string[] = [];
+  const text: string[] = [];
+  const model = new ScriptedModel(() => [
+    [
+      { text: "The helper is missing, so I am checking the tests first." },
+      { tool: "run_command", input: checkCommand },
+    ],
+  ]);
+  const input = {
+    ...editable(model, "Run the tests"),
+    onNote: async (note: string) => void notes.push(note),
+    onText: async (piece: string) => void text.push(piece),
+  };
+  const answer = await runConversation(input);
+  expect(answer.pending?.operation).toEqual(checkCommand);
+  expect(notes).toEqual(["The helper is missing, so I am checking the tests first."]);
+  expect(model.requests[0]!.system).toContain("keep the requester informed");
+  // Ask and Plan answer directly, as before.
+  const plain = new ScriptedModel(() => [[{ text: "It is in src/a.ts." }]]);
+  await runConversation({
+    ...fixture().input,
+    model: plain.languageModel("chat"),
+    onNote: input.onNote,
+  });
+  expect(plain.requests[0]!.system).toContain("without preamble or exploration narration");
+  expect(notes).toHaveLength(1);
 });

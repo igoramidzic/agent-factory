@@ -214,6 +214,11 @@ export const envSchema = z.object({
     .transform((value) => (value === undefined ? undefined : value === "true" || value === "1")),
   /** Whether a chat can read public web pages. They are fetched by the service. */
   AF_CHAT_WEB: flag(true),
+  /**
+   * Whether a chat opens the pull or merge request itself when the requester's own
+   * message asks for one. Off: it always waits for the button under the answer.
+   */
+  AF_CHAT_AUTO_PUBLISH: flag(true),
   /** Names the deployment. Only `dev` may run chat commands without a container. */
   AF_DEPLOYMENT_ENV: z.string().optional(),
   /** Chat workspaces kept at once. Also how many chat commands run at once. */
@@ -438,6 +443,8 @@ export interface ChatCapabilities {
   unisolated: boolean;
   /** Chats read public web pages. */
   web: boolean;
+  /** Opens the request when the requester's message asks for one, without the button. */
+  autoPublish: boolean;
   /** Code hosts this deployment can push a chat's draft to. */
   publishes: string[];
 }
@@ -453,6 +460,7 @@ export function chatCapabilities(
     Env,
     | "AF_CHAT_SHELL"
     | "AF_CHAT_WEB"
+    | "AF_CHAT_AUTO_PUBLISH"
     | "AF_SANDBOX_PROVIDER"
     | "AF_PROFILE"
     | "AF_AUTH_PROVIDER"
@@ -469,6 +477,7 @@ export function chatCapabilities(
     shell,
     unisolated: shell && env.AF_SANDBOX_PROVIDER === "process",
     web: env.AF_CHAT_WEB,
+    autoPublish: env.AF_CHAT_AUTO_PUBLISH,
     publishes: [
       ...(git ? ["git"] : []),
       // The GitHub CLI's account is this machine's user.

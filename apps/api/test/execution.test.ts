@@ -23,7 +23,7 @@ it.skipIf(!hasTestDatabase)(
     const app = await buildApp({
       store,
       auth: createTokenAuth(store),
-      chat: { shell: true, unisolated: false, web: false, publishes: [] },
+      chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: [] },
       maxActiveTasks: 1,
       sandboxes: {
         runtime: "podman",

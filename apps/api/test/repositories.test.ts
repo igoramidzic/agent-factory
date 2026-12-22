@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { initialState, loadEnv, type Repo } from "@af/core";
+import { initialState, loadEnv, readLimits, type Repo } from "@af/core";
 import * as github from "@af/scm-git";
 import * as gitlab from "@af/scm-gitlab";
 import { conversationRepositories } from "../src/repositories";
@@ -167,10 +167,11 @@ it("bounds concurrent provider operations, accounts for each request and cancels
   await fresh.blob(keys[0]!);
   await fresh.blob(keys[0]!);
   expect(other.metrics).toMatchObject({ cacheMisses: 1, cacheHits: 1 });
-  for (let i = 0; i < 98; i++) await fresh.blob((i + 1).toString(16).padStart(40, "0"));
+  for (let i = 0; i < readLimits.requests - 2; i++)
+    await fresh.blob((i + 1).toString(16).padStart(40, "0"));
   await expect(fresh.blob(id)).rejects.toMatchObject({ code: "limit" });
-  expect(other.metrics?.providerMs).toHaveLength(100);
-  expect(get).toHaveBeenCalledTimes(105);
+  expect(other.metrics?.providerMs).toHaveLength(readLimits.requests);
+  expect(get).toHaveBeenCalledTimes(readLimits.requests + 5);
 });
 
 it("partitions identical object IDs by repository and team for the same requester", async () => {

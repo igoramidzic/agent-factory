@@ -59,7 +59,7 @@ async function setup(provider: "git" | "github" | "gitlab" = "git") {
   const app = await buildApp({
     store,
     auth: createTokenAuth(store),
-    chat: { shell: true, unisolated: false, web: false, publishes: providers },
+    chat: { shell: true, unisolated: false, web: false, autoPublish: true, publishes: providers },
     submitPublication: store.submitPublication.bind(store),
     storeDraft: store.taskDraft.bind(store),
     privateRepositories: (task, signal) => ({

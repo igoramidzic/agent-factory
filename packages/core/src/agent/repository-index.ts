@@ -133,11 +133,11 @@ export function repositoryIndex(
     if (!regular(entry)) throw new RepositoryError("blocked");
     if (entry.size !== undefined && entry.size > MAX_FILE_BYTES) throw new RepositoryError("size");
     if (discovery && !files.has(entry.id) && !broad.has(entry.id)) {
-      if (broad.size >= 24) return undefined;
+      if (broad.size >= 48) return undefined;
       broad.add(entry.id);
     }
     const rows = await memo(files, entry.id, async () => {
-      if (bytesLeft <= 0 || files.size >= 80) throw new RepositoryError("limit");
+      if (bytesLeft <= 0 || files.size >= 160) throw new RepositoryError("limit");
       const bytes = await snapshot.blob(entry.id);
       signal.throwIfAborted();
       if (bytes.byteLength > bytesLeft) throw new RepositoryError("limit");
