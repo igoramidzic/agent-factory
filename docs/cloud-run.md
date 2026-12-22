@@ -80,6 +80,18 @@ When setup shows many failed connections, the service checks from inside the box
 
 A sandbox with network reaches every address the service can reach, including internal ones on its VPC. There is no per-host allowlist. Restrict what the service itself can reach, or leave network off, where repository code must not reach internal systems.
 
+### Find out why downloads fail
+
+Ask a chat to run exactly this, in a repository without a Node.js project so that no install runs first. It changes nothing. It prints no proxy address, but the registry line can show an internal one.
+
+```bash
+for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do [ -n "${!v}" ] && echo "$v set" || echo "$v missing"; done; u=https://registry.npmjs.org/; echo "npm through the proxy: $(curl -sS -m 10 -o /dev/null -w '%{http_code}' $u 2>&1 | tr '\n' ' ')"; echo "npm directly: $(curl -sS -m 10 -o /dev/null -w '%{http_code}' --noproxy '*' $u 2>&1 | tr '\n' ' ')"; echo "registry in use: $(npm config get registry)"; for f in "$HOME/.npmrc" /home/node/.npmrc; do [ -e "$f" ] && echo "$f exists" || echo "$f missing"; done; echo "user $(id -un 2>/dev/null || id -u), home $HOME"
+```
+
+- **`HTTPS_PROXY missing`**: the box does not get the proxy. Check `AF_SANDBOX_ENV` and the proxy variables on the revision that serves traffic.
+- **`HTTPS_PROXY set`, and npm through the proxy fails**: the network does not allow the public registry. Point the box at an internal one.
+- **npm through the proxy answers `200`**: downloads work now.
+
 ### Size the service
 
 Sandboxes share the instance's CPU and memory, and templates cannot set their own limits. A sandbox's files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories. Sandboxes belong to one instance and are lost when it stops. The next command rebuilds the workspace from the pinned commit and saved draft.
