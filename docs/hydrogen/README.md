@@ -224,6 +224,16 @@ The operator applies the change and runs the checks under [Verify on the deploym
 
 To roll back, restore the previous dev settings and remove the launcher and template from the service definition.
 
+### Check failed replies and boxes in dev
+
+Hydrogen, do this after the operator deploys a snapshot that contains `boxExplanation` in [the API contract](../../packages/core/src/api-contract.ts). Read only. Change nothing.
+
+1. List the dev service's revisions with running instances or a traffic tag. Report any besides the current one. An older revision still takes chat commands from the shared queue and does not have the fixes. The operator removes it.
+2. Search the dev service's log for the last day for the message `Conversation processing failed`. Count the entries by `reason` and `finishReason`, before and after the deployment. Before it, `incomplete_answer` is a reply cut off at the old output limit.
+3. Search the same log for messages that start with `Chat command`. Report each distinct reason, its count and the revision that logged it. Older builds that lack boxes log `this process is not set up to run commands`.
+
+Report counts and reasons only. Omit project identifiers, addresses, repository names and message contents.
+
 ## Optional Jira plugin
 
 Include migrations through `0040_environment_rust_go` in the deployment plan. Wire [the Terraform switch](../cloud-run.md#jira-plugin-mode) into the API service in the resources repository. Use `jira_plugin_mode = "demo"` only in an isolated test deployment. Connect the shared CODI board under **Settings → Plugins** and verify a confirmed comment on `CODI-101` through its issue link. Direct board commands can queue real tasks.

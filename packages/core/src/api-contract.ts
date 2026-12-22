@@ -522,6 +522,22 @@ export function setupExplanation(problem?: SetupFailure) {
 export const memoryKillExplanation =
   "The runner ran out of memory and stopped a process in this box. The command result is unknown. Use fewer workers, select a single test project or give the runner more memory before trying again.";
 
+/** Why a command never started. Each is a fixed word: the box's own message is only logged. */
+const boxFailures = ["create", "prepare", "busy", "unsupported", "interrupted"] as const;
+export type BoxFailure = (typeof boxFailures)[number];
+
+/** For the requester and the model. */
+export function boxExplanation(problem?: BoxFailure) {
+  const reason = {
+    create: "A box could not be started, after several tries.",
+    prepare: "The box started, but the repository could not be prepared in it.",
+    busy: "Every box is in use.",
+    unsupported: "The server that took this command cannot run commands.",
+    interrupted: "The server stopped while it was preparing the box.",
+  };
+  return (problem ? reason[problem] + " " : "The box failed. ") + "The command did not run.";
+}
+
 export const executionResultSchema = z.object({
   // oomKilled, setupFailure and services are only in results that older chats saved.
   oomKilled: z.literal(true).optional(),
@@ -547,6 +563,8 @@ export const executionResultSchema = z.object({
       "expired",
     ])
     .optional(),
+  /** Set with an `infrastructure` failure. Older results have none. */
+  boxFailure: z.enum(boxFailures).optional(),
   actualSha: commitShaSchema.optional(),
   warm: z.boolean(),
   /** Files the command left changed: how many the draft now holds, and paths it cannot hold. */
@@ -626,7 +644,7 @@ const conversationTiming = z.object({
   analystMs: tokens.optional(),
   modelMs: z
     .array(tokens)
-    .max(conversationLimits.afterEdit + 1 + 2 * maxClaims)
+    .max(conversationLimits.afterEdit + 2 + 2 * maxClaims)
     .optional(),
   repository: z
     .object({

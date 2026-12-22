@@ -14,7 +14,7 @@ import { syncCatalog } from "@af/db";
 import { createModelRegistry } from "@af/models";
 import { createTestDatabase, hasTestDatabase, type TestDatabase } from "@af/db/testing";
 import type { FastifyInstance } from "fastify";
-import { ScriptedModel } from "@af/core/testing";
+import { promptOf, ScriptedModel } from "@af/core/testing";
 import { startConversations } from "../src/conversations";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createGitHubConnect } from "../src/github";
@@ -1828,6 +1828,105 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     await stop();
     stop = undefined;
   }, 15000);
+  it.each(["fails", "is stopped", "fails on the first message"])(
+    "still knows what was asked after a turn %s",
+    async (how) => {
+      const { store } = db;
+      const ask = "WRITE_TESTS for the ledger";
+      let broken = true;
+      const worker = new ScriptedModel((_, __, r) =>
+        broken && promptOf(r).includes(ask)
+          ? Array.from({ length: 9 }, () => [{ stop: "MAX_TOKENS" as const }])
+          : [[{ text: "This explains the ledger." }]],
+      );
+      const until = (id: string, status: string) =>
+        vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe(status), {
+          timeout: 5000,
+        });
+      const send = (id: string, text: string) =>
+        owner.sendMessage(id, { text, requestId: crypto.randomUUID() });
+      const warn = vi.fn();
+      stop = await startConversations(store, worker, settings, warn);
+      const first = how === "fails on the first message";
+      const { id } = await owner.createConversation({
+        prompt: first ? ask : "Explain the ledger",
+        requestId: crypto.randomUUID(),
+      });
+      await until(id, first ? "failed" : "completed");
+      if (how === "is stopped") {
+        await stop();
+        await send(id, ask);
+        await owner.cancel(id);
+        await until(id, "cancelled");
+        stop = await startConversations(store, worker, settings, warn);
+      } else if (!first) {
+        await send(id, ask);
+        await until(id, "failed");
+      }
+      if (how !== "is stopped") {
+        expect((await owner.getTask(id)).error).toContain("cut off");
+        expect(warn.mock.calls).toEqual([
+          [{ taskId: id, reason: "output_limit", finishReason: "MAX_TOKENS" }],
+        ]);
+      }
+      broken = false;
+      await send(id, "can you try again");
+      await until(id, "completed");
+      const seen = worker.requests.at(-1)!.messages;
+      expect(JSON.stringify(seen).split(ask)).toHaveLength(2);
+      expect(seen.map((m) => m.role)).toEqual(
+        first ? ["user", "assistant", "user"] : ["user", "assistant", "user", "assistant", "user"],
+      );
+      expect(JSON.stringify(seen)).toContain(how === "is stopped" ? "stopped" : "cut off");
+      await owner.deleteTask(id);
+      await stop();
+      stop = undefined;
+    },
+  );
+  it("keeps the request of a turn that was given up after repeated crashes", async () => {
+    const { store, pool } = db;
+    const { id } = await owner.createConversation({
+      prompt: "Explain the ledger",
+      requestId: crypto.randomUUID(),
+    });
+    const worker = "conversation:crashed";
+    expect((await store.claimConversation(worker, 30_000, 5))?.id).toBe(id);
+    await pool.query(
+      "UPDATE tasks SET attempts=3, lease_expires_at=now()-interval '1 second' WHERE id=$1",
+      [id],
+    );
+    await store.recoverConversations(3);
+    expect((await owner.getTask(id)).status).toBe("failed");
+    expect(await store.loadTranscript(id, "author")).toMatchObject([
+      { role: "user", content: "Explain the ledger" },
+      { role: "assistant", unfinished: true },
+    ]);
+    await owner.deleteTask(id);
+  });
+  it("logs and reports a reply that ran out of time", async () => {
+    const limit = new AbortController();
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => (ms === 300_000 ? limit.signal : real(ms)));
+    const worker = new ScriptedModel(() => {
+      limit.abort(new DOMException("private detail", "TimeoutError"));
+      return [[{ text: "Too late" }]];
+    });
+    const warn = vi.fn();
+    stop = await startConversations(db.store, worker, settings, warn);
+    try {
+      const { id } = await owner.createConversation({ prompt, requestId: crypto.randomUUID() });
+      await vi.waitFor(async () => expect((await owner.getTask(id)).status).toBe("failed"));
+      expect((await owner.getTask(id)).error).toContain("took too long");
+      expect(warn.mock.calls).toEqual([[{ taskId: id, reason: "timeout" }]]);
+      await owner.deleteTask(id);
+    } finally {
+      timeout.mockRestore();
+      await stop();
+      stop = undefined;
+    }
+  });
   it("stops an in-flight answer, resumes from saved context and keeps failures private", async () => {
     const { store } = db;
     const workerModels = new ScriptedModel((_, run) =>
@@ -1854,17 +1953,35 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       await owner.cancel(chat.id);
       release();
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("cancelled"));
-      expect(await store.loadTranscript(chat.id, "author")).toBeNull();
+      const stopped = [
+        { role: "user", content: prompt },
+        {
+          role: "assistant",
+          unfinished: true,
+          content: expect.stringContaining("user stopped") as unknown,
+        },
+      ];
+      expect(await store.loadTranscript(chat.id, "author")).toEqual(stopped);
       await owner.sendMessage(chat.id, { text: "Please resume" });
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("completed"));
       const saved = await store.loadTranscript(chat.id, "author");
       expect(saved).toEqual([
-        { role: "user", content: prompt + "\n\nPlease resume" },
+        { role: "user", content: prompt },
+        { role: "assistant", content: expect.stringContaining("user stopped") as unknown },
+        { role: "user", content: "Please resume" },
         { role: "assistant", content: "partial answer" },
       ]);
       await owner.sendMessage(chat.id, { text: "Another question" });
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
-      expect(await store.loadTranscript(chat.id, "author")).toEqual(saved);
+      expect(await store.loadTranscript(chat.id, "author")).toEqual([
+        ...(saved as unknown[]),
+        { role: "user", content: "Another question" },
+        {
+          role: "assistant",
+          unfinished: true,
+          content: expect.stringContaining("not completed") as unknown,
+        },
+      ]);
       expect(JSON.stringify(await owner.listEvents(chat.id))).not.toContain("sensitive detail");
       expect(warning.mock.calls).toEqual([[{ taskId: chat.id, reason: "unexpected_tool_call" }]]);
       await owner.deleteTask(chat.id);

@@ -30,9 +30,17 @@ export const descriptor: Model<string> = {
 
 export class ContextOverflow extends AgentError {
   constructor() {
-    super("no_result", "The model's context window is too small for this request.");
+    super(
+      "no_result",
+      "The model's context window is too small for this request.",
+      "context_limit",
+    );
   }
 }
+
+/** Providers name finish reasons with one short word. Anything else is not logged. */
+const finishCode = (reason: string | undefined) =>
+  reason && /^[\w-]{1,40}$/.test(reason) ? reason : undefined;
 
 const args = z.record(z.string(), z.json());
 
@@ -100,10 +108,14 @@ export async function request(
   }
   options.signal?.throwIfAborted();
   const reason = await result.finishReason;
+  const finish = finishCode(await result.rawFinishReason);
+  options.onFinish?.(finish);
   if (reason === "content-filter")
     throw new AgentError("refusal", "The model declined to continue.");
-  if (reason === "error")
-    throw new AgentError("no_result", "The model request failed.", "model_request_failed");
+  // Gemini reports a tool call it could not write this way. The request itself worked.
+  const malformed = reason === "error" && finish === "MALFORMED_FUNCTION_CALL";
+  if (reason === "error" && !malformed)
+    throw new AgentError("no_result", "The model request failed.", "model_request_failed", finish);
   const totals = await result.totalUsage;
   const input = totals.inputTokens ?? 0;
   const output = totals.outputTokens ?? 0;
@@ -111,6 +123,13 @@ export async function request(
   usage.inputTokens += input;
   usage.outputTokens += output;
   usage.cachedInputTokens += cacheRead;
+  if (malformed)
+    throw new AgentError(
+      "no_result",
+      "The model sent a malformed tool call.",
+      "malformed_tool_call",
+      finish,
+    );
 
   const response = await result.response;
   if (step) options.modelMs![step - 1] = Math.max(0, Date.now() - timestamp);

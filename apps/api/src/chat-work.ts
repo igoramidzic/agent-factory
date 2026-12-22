@@ -73,7 +73,12 @@ const empty = (): ExecutionResult => ({
 export async function startChatWork(options: ChatWorkOptions) {
   const { env, store, workspaces, warn } = options;
   const workerId = `chat-${hostname()}-${process.pid}-${randomUUID().slice(0, 8)}`;
-  const limits = { max: env.AF_CHAT_WORKSPACES, perUser: env.AF_USER_MAX_ACTIVE_TASKS };
+  const limits = {
+    max: env.AF_CHAT_WORKSPACES,
+    perUser: env.AF_USER_MAX_ACTIVE_TASKS,
+    // Another replica or revision may have boxes. Leave commands for it.
+    commands: !!workspaces,
+  };
   const stop = new AbortController();
   const active = new Set<Promise<void>>();
 
@@ -214,7 +219,14 @@ export async function startChatWork(options: ChatWorkOptions) {
         ? { result: await edit(), draft: undefined }
         : workspaces
           ? await workspaces.run(claim, authorize, send, signal)
-          : { result: { ...empty(), failure: "infrastructure" as const }, draft: undefined };
+          : {
+              result: {
+                ...empty(),
+                failure: "infrastructure" as const,
+                boxFailure: "unsupported" as const,
+              },
+              draft: undefined,
+            };
       if (signal.reason === "access") {
         result.failure = "access";
         result.stdout = "";

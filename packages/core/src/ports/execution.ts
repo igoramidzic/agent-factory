@@ -92,6 +92,8 @@ export type ExecutionUpdate = z.infer<typeof executionUpdateSchema>;
 export interface BoxLimits {
   max: number;
   perUser: number;
+  /** False where the claiming process has no boxes: it takes edits and publication only. */
+  commands?: boolean;
 }
 export interface WorkClaim {
   id: string;

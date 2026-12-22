@@ -1,7 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { commandSchema, commitShaSchema, type ExecutionResult } from "../api-contract";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  commandSchema,
+  commitShaSchema,
+  type BoxFailure,
+  type ExecutionResult,
+} from "../api-contract";
 import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
-import { CHAT_LABEL, TASK_LABEL, type Sandbox, type SandboxProvider } from "../ports/sandbox";
+import {
+  CHAT_LABEL,
+  TASK_LABEL,
+  type Sandbox,
+  type SandboxProvider,
+  type SandboxSpec,
+} from "../ports/sandbox";
 import type { ScmProvider } from "../ports/scm";
 import { captureContent, content, validateContent, type DraftContent } from "./drafts";
 import { checkoutSnapshot, commandLog, sanitizeExecutionText } from "./execution";
@@ -26,6 +38,21 @@ export interface ChatWorkspaceOptions {
   abandoned?: (owner: string) => boolean;
   /** Told why a command failed. The chat only learns at which stage. */
   warn?: (message: string) => void;
+  /** Wait before starting a box again. Default one second, then two. */
+  startRetryMs?: number;
+}
+
+const START_ATTEMPTS = 3;
+/** A start this slow is not tried again: the requester has waited long enough. */
+const START_LIMIT_MS = 60_000;
+
+class BoxError extends Error {
+  constructor(
+    readonly problem: BoxFailure,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 /** What the caller verified for this command: the provider, and the image the chat runs in. */
@@ -112,6 +139,9 @@ const node = (program: string, ...args: string[]) =>
   ["node", "--input-type=commonjs", "-e", shellQuote(program), ...args.map(shellQuote)].join(" ");
 const now = () => Date.now();
 const elapsed = (start: number) => Math.max(0, Math.round(Date.now() - start));
+/** Sanitized for the log. */
+const text = (error: unknown) =>
+  sanitizeExecutionText(error instanceof Error ? error.message : String(error)).slice(0, 1000);
 
 /**
  * One checkout per chat, kept between commands. A command sees what the last
@@ -133,7 +163,14 @@ export class ChatWorkspaces {
     if (!workspace) return;
     this.live.delete(taskId);
     clearTimeout(workspace.timer);
-    await workspace.box.destroy().catch(() => undefined);
+    // Whatever is left keeps its memory until the next sweep, so say so.
+    await workspace.box
+      .destroy()
+      .catch((error: unknown) => this.warn(`Could not remove a chat workspace: ${text(error)}`));
+  }
+
+  private warn(message: string) {
+    this.options.warn?.(message);
   }
 
   async close() {
@@ -152,9 +189,36 @@ export class ChatWorkspaces {
 
   private async evict() {
     while (this.live.size >= this.options.max) {
-      const idle = [...this.live].filter(([, w]) => !w.busy).sort((a, b) => a[1].used - b[1].used);
-      if (!idle[0]) throw new Error("Every workspace is busy");
-      await this.release(idle[0][0]);
+      if (!(await this.releaseIdle())) throw new BoxError("busy", "Every workspace is busy");
+    }
+  }
+
+  /** Remove the idle workspace that was used longest ago. */
+  private async releaseIdle() {
+    const [idle] = [...this.live].filter(([, w]) => !w.busy).sort((a, b) => a[1].used - b[1].used);
+    if (idle) await this.release(idle[0]);
+    return !!idle;
+  }
+
+  /**
+   * Nothing has run yet, so a box that did not start is safe to try again. Boxes
+   * can share one machine's memory, so an idle one makes room first.
+   */
+  private async start(claim: ExecutionClaim, spec: SandboxSpec, signal: AbortSignal) {
+    const started = now();
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.options.sandboxes.create(spec);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (attempt >= START_ATTEMPTS || elapsed(started) > START_LIMIT_MS)
+          throw new BoxError("create", text(error));
+        this.warn(
+          `Chat command ${claim.id}: box start ${attempt} of ${START_ATTEMPTS} failed: ${text(error)}`,
+        );
+        await this.releaseIdle();
+        await sleep(attempt * (this.options.startRetryMs ?? 1000), undefined, { signal });
+      }
     }
   }
 
@@ -190,7 +254,6 @@ export class ChatWorkspaces {
     stage: (next: NonNullable<ExecutionResult["failure"]>) => void,
   ): Promise<Workspace> {
     const { repo, revision, taskId, environment } = claim;
-    const { sandboxes } = this.options;
     const image = repo.sandboxImage ?? access.image ?? this.options.image;
     const key = JSON.stringify([
       repo.id,
@@ -203,7 +266,7 @@ export class ChatWorkspaces {
       environment?.version,
     ]);
     const existing = this.live.get(taskId);
-    if (existing?.busy) throw new Error("Workspace busy");
+    if (existing?.busy) throw new BoxError("busy", "Workspace busy");
     if (existing?.key === key) {
       clearTimeout(existing.timer);
       existing.busy = true;
@@ -226,12 +289,16 @@ export class ChatWorkspaces {
     signal.throwIfAborted();
     await this.evict();
     const provision = now();
-    const box = await sandboxes.create({
-      image,
+    const box = await this.start(
+      claim,
+      {
+        image,
+        signal,
+        ownHome: true,
+        labels: { [TASK_LABEL]: taskId, [CHAT_LABEL]: this.options.owner },
+      },
       signal,
-      ownHome: true,
-      labels: { [TASK_LABEL]: taskId, [CHAT_LABEL]: this.options.owner },
-    });
+    );
     const workspace: Workspace = { key, box, busy: true, used: now() };
     this.live.set(taskId, workspace);
     try {
@@ -414,9 +481,10 @@ export class ChatWorkspaces {
     } catch (error) {
       result.failure = signal.aborted ? "cancelled" : failure;
       if (!signal.aborted) {
-        const reason = error instanceof Error ? error.message : String(error);
-        this.options.warn?.(
-          `Chat command ${claim.id} failed (${failure}): ${sanitizeExecutionText(reason).slice(0, 1000)}`,
+        if (failure === "infrastructure")
+          result.boxFailure = error instanceof BoxError ? error.problem : "prepare";
+        this.warn(
+          `Chat command ${claim.id} failed (${[failure, result.boxFailure].filter(Boolean).join(": ")}): ${text(error)}`,
         );
       }
     } finally {

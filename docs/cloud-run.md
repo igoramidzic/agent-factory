@@ -90,6 +90,8 @@ Local tests use a stand-in for Google's command line. Check these on a real serv
 4. Ask for a command that exits with status 3 and confirm the chat reports 3.
 5. Start a long command and stop it. Confirm the next command starts in a fresh workspace.
 
+**Box failed** means the command never ran. A box that does not start is tried three times, and an idle workspace is removed first to free its memory. Expand the command in the chat for the general cause. The service log has the specific one, in a line that starts with `Chat command`. `failed (infrastructure: create)` is a sandbox that did not start. `failed (infrastructure: prepare)` is a repository that could not be set up in it. A process without boxes leaves commands in the queue for one that has them.
+
 ## Jira plugin mode
 
 The [Terraform module](../deploy/terraform/jira-plugin/main.tf) maps one variable to the API environment. The resources repository owns the service. Copy the module directory into that configuration, declare the input at the root and merge its output into the existing API environment map. For example, with the module under `modules/jira-plugin` and existing environment values in `local.api_environment`, use `local.api_environment_with_jira` for the service.

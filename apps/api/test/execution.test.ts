@@ -162,6 +162,8 @@ it.skipIf(!hasTestDatabase)(
       expect(remove).not.toHaveBeenCalled();
       expect((await store.queueSnapshot(1)).queued).toEqual([]);
       expect(await store.claimWork("full", 30000, { ...limits, max: 0 })).toBeNull();
+      // A process without boxes leaves the command for one that has them.
+      expect(await store.claimWork("bare", 30000, { ...limits, commands: false })).toBeNull();
       const question = await create("What command would I run?");
       await wait(question.id, "completed");
       expect((await listAllEvents(owner, question.id)).some((e) => e.type === "execution")).toBe(

@@ -44,6 +44,7 @@ import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/l
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
 import { cn, reducedMotion } from "@/lib/utils";
+import { boxExplanation } from "@af/core/api-contract";
 import {
   CommandProgress,
   commandLabel,
@@ -245,6 +246,7 @@ function Command({ item, folded = false }: { item: CommandItem; folded?: boolean
             </div>
           )}
           {!item.edits && <CheckTiming result={result} timing={result?.timing ?? item} />}
+          {failure === "infrastructure" && <p>{boxExplanation(result?.boxFailure)}</p>}
           {failure === "setup" && <SetupIssue failure={result?.setupFailure} />}
           {result?.failure === "uncertain" && <UncertainIssue result={result} />}
           {result?.truncated && <p>Output shortened. Only partial output is available.</p>}

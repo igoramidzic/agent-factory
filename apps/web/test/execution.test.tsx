@@ -313,7 +313,14 @@ const completed = (seq: number): EventDto => ({
 });
 const boxFailed = {
   phase: "failed",
-  result: { ...result, failure: "infrastructure", exitCode: null, durationMs: null, stderr: "" },
+  result: {
+    ...result,
+    failure: "infrastructure",
+    boxFailure: "create",
+    exitCode: null,
+    durationMs: null,
+    stderr: "",
+  },
 };
 
 it("folds a finished turn's commands under the elapsed time, with the status first", async () => {
@@ -321,8 +328,10 @@ it("folds a finished turn's commands under the elapsed time, with the status fir
   renderPage(<Timeline items={buildTimeline([...log, completed(3)])} />);
   expect(screen.getByText("The box failed.")).toBeTruthy();
   expect(screen.queryByText("Box failed")).toBeNull();
-  await userEvent.setup().click(screen.getByRole("button", { name: /^Worked for/ }));
-  screen.getByRole("button", { name: /^Box failed.*pnpm test/ });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: /^Worked for/ }));
+  await user.click(screen.getByRole("button", { name: /^Box failed.*pnpm test/ }));
+  screen.getByText("A box could not be started, after several tries. The command did not run.");
 });
 
 it("folds commands from a turn that failed and does not present unfinished ones as running", async () => {

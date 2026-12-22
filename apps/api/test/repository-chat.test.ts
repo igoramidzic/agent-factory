@@ -293,7 +293,7 @@ it.skipIf(!hasTestDatabase)(
       await owner.sendMessage(chat.id, { text: "Check again" });
       await vi.waitFor(async () => expect((await owner.getTask(chat.id)).status).toBe("failed"));
       expect(models.requests).toHaveLength(count);
-      expect(warn).toHaveBeenCalledWith({ taskId: chat.id, reason: "unknown" });
+      expect(warn).toHaveBeenCalledWith({ taskId: chat.id, reason: "store_conflict" });
       await store.updateTask(box.id, { status: "completed" });
     } finally {
       await stop?.();

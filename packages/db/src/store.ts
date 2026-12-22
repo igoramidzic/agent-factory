@@ -28,6 +28,7 @@ import {
   validateContent,
   draftDiff,
   editSchema,
+  turnFailureMessage,
 } from "@af/core";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -158,6 +159,8 @@ const SLOT_USED =
   " AND (status='running' OR (status='queued' AND (dispatch_until>now() OR (warm_granted AND warm_until>now())))))";
 const failedExecution = (failure: ExecutionResult["failure"]): ExecutionResult => ({
   failure,
+  // Only a lost lease ends an execution this way here.
+  ...(failure === "infrastructure" && { boxFailure: "interrupted" }),
   exitCode: null,
   stdout: "",
   stderr: "",
@@ -1537,11 +1540,73 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     });
   }
 
+  /**
+   * A turn that ends without an answer still marks its messages as read. Save them
+   * in the same transaction, with why the turn ended: the model's history is the only
+   * thing the next turn sees, and "try again" means nothing without the request.
+   */
+  private async keepUnfinished(db: Queryable, task: TaskRow, reason: string, through?: number) {
+    // A review keeps its own questions and answers.
+    if (
+      task.options.workflow !== "conversation" ||
+      task.options.reviewOnly ||
+      (await reviewTurn(db, task))
+    )
+      return;
+    const saved = (
+      await db.query<{ messages: unknown }>(
+        "SELECT messages FROM task_transcripts WHERE task_id=$1 AND role='author'",
+        [task.id],
+      )
+    ).rows[0]?.messages;
+    const history: unknown[] = Array.isArray(saved) ? saved : [];
+    const unread = await db.query<{ text: string | null }>(
+      `SELECT payload->>'text' AS text FROM task_events
+       WHERE task_id=$1 AND type='user.message' AND seq>$2 AND ($3::bigint IS NULL OR seq<=$3)
+       ORDER BY seq`,
+      [task.id, parseState(task.state).lastMessageSeq, through ?? null],
+    );
+    const asked = [
+      ...(history.length ? [] : [task.prompt]),
+      ...unread.rows.map(({ text }) => text ?? ""),
+    ].join("\n\n");
+    if (!asked.trim()) return;
+    // The next turn reads the pinned revision and its sources from the last message.
+    const last = history.at(-1);
+    const { revision, citations } = (last && typeof last === "object" ? last : {}) as {
+      revision?: unknown;
+      citations?: unknown;
+    };
+    await this.saveTranscript(
+      task.id,
+      "author",
+      [
+        ...history,
+        { role: "user", content: asked },
+        {
+          role: "assistant",
+          content: `[This turn ended without an answer. ${reason} The request above was not completed.]`,
+          unfinished: true,
+          revision,
+          citations,
+        },
+      ],
+      db,
+    );
+  }
+
   private async cancelTask(
     db: Queryable,
     taskId: string,
     reason = "cancelled by request",
   ): Promise<Task> {
+    const current = await db.query<TaskRow>("SELECT * FROM tasks WHERE id=$1", [taskId]);
+    if (current.rows[0])
+      await this.keepUnfinished(
+        db,
+        current.rows[0],
+        "The user stopped it. Do not continue it unless they ask.",
+      );
     const pending = await db.query<ExecutionRow>(
       "SELECT e.* FROM conversation_executions e JOIN tasks t ON e.id=t.execution_id WHERE t.id=$1",
       [taskId],
@@ -2046,7 +2111,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           citations?: FileCitation[];
           timing?: ConversationTiming;
         }
-      | { kind: "failed"; through: number }
+      | { kind: "failed"; through: number; reason?: string }
       | { kind: "shutdown" },
   ): Promise<boolean> {
     return this.tx(async (db) => {
@@ -2300,8 +2365,9 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         ? null
         : publicationRevision
           ? "Could not prepare publication. Check the saved draft and repository access before retrying."
-          : "Could not finish the answer. Please try again.";
+          : turnFailureMessage(update.reason);
       if (success) await this.saveTranscript(taskId, "author", update.messages, db);
+      else await this.keepUnfinished(db, task, turnFailureMessage(update.reason), update.through);
       await db.query(
         `UPDATE tasks SET status=$2, error=$3, state=$4, locked_by=NULL, lease_expires_at=NULL,
         updated_at=now(), finished_at=now() WHERE id=$1`,
@@ -2420,7 +2486,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
              ${
                limits
                  ? `AND (SELECT count(*) FROM tasks b WHERE b.status='running' AND ${CHAT_WORK})<$4
-              AND (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND b.status='running' AND ${CHAT_WORK})<$5`
+              AND (SELECT count(*) FROM tasks b WHERE b.requester_id=tasks.requester_id AND b.status='running' AND ${CHAT_WORK})<$5
+              ${
+                limits.commands === false
+                  ? `AND (execution_id IS NULL OR EXISTS (SELECT 1 FROM conversation_executions c
+                     WHERE c.id=tasks.execution_id AND c.checkpoint?'edit'))`
+                  : ""
+              }`
                  : ""
              }
            ORDER BY ${limits || conversationLimit !== undefined ? "queued_at" : "created_at"}, id
@@ -2799,6 +2871,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
              WHERE id = $1`,
             [task.id, error, attempts],
           );
+          await this.keepUnfinished(db, task, "The service stopped several times while working.");
           await this.interruptedDraft(db, task.id);
           await this.insertEvent(db, task.id, "task.failed", { error });
         } else {

@@ -1614,3 +1614,125 @@ it("reports the opening reads once per turn, and again only when one fails", asy
     { tool: "read_instructions", phase: "finished", isError: true },
   ]);
 });
+
+function editable(model: ScriptedModel, prompt = "Add a helper to src/a.ts") {
+  const { input } = fixture();
+  return {
+    ...input,
+    prompt,
+    execution: { turn: 1, enabled: true, receipts: [] },
+    drafts: { editable: true, recovery: false, diff: async () => [] },
+    model: model.languageModel("chat"),
+  };
+}
+const helper = {
+  tool: "edit_files",
+  input: {
+    edits: [{ action: "create", path: "src/b.ts", old_text: null, new_text: "export {};\n" }],
+  },
+};
+
+it.each([
+  ["MAX_TOKENS", "output limit"],
+  ["MALFORMED_FUNCTION_CALL", "could not be read"],
+] as const)("continues in smaller steps after %s", async (stop, notice) => {
+  const model = new ScriptedModel((_, __, r) =>
+    r.system.startsWith("Classify user intent")
+      ? [[{ text: "EDIT" }]]
+      : [[{ text: "Half an answer" }, { stop }], [helper]],
+  );
+  const answer = await runConversation(editable(model));
+  expect(answer.pending?.proposal?.files).toMatchObject([{ path: "src/b.ts" }]);
+  const next = JSON.stringify(model.requests[1]!.messages);
+  expect(next).toContain(notice);
+  // Nothing of the discarded step is replayed as if it had happened.
+  expect(next).not.toContain("Half an answer");
+  // The cut-off step used up tokens too.
+  expect(answer.usage.outputTokens).toBe(15);
+});
+
+it.each([
+  ["MAX_TOKENS", "output_limit"],
+  ["MALFORMED_FUNCTION_CALL", "malformed_tool_call"],
+] as const)("gives up when every step ends with %s, and says which it was", async (stop, code) => {
+  const model = new ScriptedModel(() => Array.from({ length: 40 }, () => [{ stop }]));
+  await expect(runConversation(editable(model))).rejects.toMatchObject({
+    diagnostic: code,
+    finishReason: stop,
+  });
+  expect(model.requests).toHaveLength(4);
+});
+
+it("leaves room for thinking and a whole file in one step", async () => {
+  const model = new ScriptedModel(() => [[{ text: "Done." }]]);
+  await runConversation(editable(model));
+  expect(model.requests[0]!.maxOutputTokens).toBe(32_000);
+});
+
+it("asks again when the edit check is cut off, and never takes that for a refusal", async () => {
+  let checks = 0;
+  const model = new ScriptedModel((_, __, r) => {
+    if (r.system.startsWith("Classify user intent"))
+      return ++checks === 1 ? [[{ stop: "MAX_TOKENS" }]] : [[{ text: "EDIT" }]];
+    return [[helper]];
+  });
+  expect((await runConversation(editable(model))).pending?.edit).toBeTruthy();
+  const stuck = new ScriptedModel((_, __, r) =>
+    r.system.startsWith("Classify user intent") ? [[{ stop: "MAX_TOKENS" }]] : [[helper]],
+  );
+  await expect(runConversation(editable(stuck))).rejects.toMatchObject({
+    diagnostic: "output_limit",
+  });
+});
+
+it("lets a retry stand for the unfinished request it follows, and nothing older", async () => {
+  const model = new ScriptedModel((_, __, r) =>
+    r.system.startsWith("Classify user intent") ? [[{ text: "EDIT" }]] : [[helper]],
+  );
+  await runConversation({
+    ...editable(model, "can you try again"),
+    history: [
+      { role: "user", content: "Rename everything" },
+      { role: "assistant", content: "I would not." },
+      { role: "user", content: "Write a test for a.ts" },
+      { role: "assistant", content: "[This turn did not finish.]", unfinished: true },
+    ],
+  });
+  const decision = promptOf(model.requests[1]!);
+  expect(decision).toContain("Write a test for a.ts");
+  expect(decision).toContain("can you try again");
+  expect(decision).not.toContain("Rename everything");
+});
+
+it("says why a box failed and allows one more try, since nothing ran", async () => {
+  const { input } = fixture();
+  const model = new ScriptedModel(() => [[{ text: "The box failed." }]]);
+  const receipt = (toolCallId: string): ExecutionReceipt => ({
+    turn: 1,
+    toolCallId,
+    revision,
+    completedAt: Date.now(),
+    operation: { command: "pnpm test", cwd: ".", timeoutSeconds: 30 },
+    result: {
+      failure: "infrastructure",
+      boxFailure: "create",
+      exitCode: null,
+      durationMs: null,
+      timing: {},
+      stdout: "",
+      stderr: "",
+      warm: false,
+      truncated: false,
+    },
+  });
+  for (const receipts of [[receipt("a")], [receipt("a"), receipt("b")]]) {
+    await runConversation({
+      ...input,
+      model: model.languageModel("chat"),
+      execution: { turn: 1, enabled: true, receipts },
+    });
+    const request = model.requests.at(-1)!;
+    expect(JSON.stringify(request.messages)).toContain("could not be started");
+    expect(request.tools.some((t) => t.name === "run_command")).toBe(receipts.length === 1);
+  }
+});

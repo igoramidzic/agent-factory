@@ -49,7 +49,7 @@ Use the same text box for questions, planning and requests for changes. After se
 
 When a reply finishes, the empty message box may suggest a short follow-up. Press **Tab** to insert it, then edit it or press Enter to send. Clearing the box brings the suggestion back. Press Escape while the box is empty to dismiss it.
 
-Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
+Messages sent while work is running steer the current turn. Stop work, review any partial edits and send new guidance to resume. The chat remembers a request that failed or was stopped, so “try again” is enough. A previously saved plan can still offer **Implement this plan** when it matches the current draft.
 
 ## Reference a file
 

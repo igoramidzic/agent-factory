@@ -4,6 +4,7 @@ import type { Reviews } from "./reviews";
 import { randomUUID } from "node:crypto";
 import {
   AgentError,
+  RepositoryError,
   mentionsJira,
   type JiraProposals,
   type JiraPlugin,
@@ -29,6 +30,20 @@ import type { PgStore, ReviewRow } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
 
 const LEASE_MS = 30_000;
+/** Longest stretch of model work between two commands. */
+const TURN_MS = 300_000;
+
+/** Fixed codes only. Provider errors may contain prompts and credentials. */
+function failureOf(error: unknown): { reason: string; finishReason?: string } {
+  if (error instanceof AgentError)
+    return {
+      reason: error.diagnostic ?? error.reason,
+      ...(error.finishReason && { finishReason: error.finishReason }),
+    };
+  if (error instanceof StoreError) return { reason: "store_" + error.code };
+  if (error instanceof RepositoryError) return { reason: "repository_" + error.code };
+  return { reason: "unknown" };
+}
 
 type Settings = Pick<
   Env,
@@ -47,7 +62,9 @@ export async function startConversations(
   env: Settings,
   warn: (failure?: {
     taskId: string;
-    reason: AgentError["reason"] | NonNullable<AgentError["diagnostic"]> | "unknown";
+    reason: string;
+    /** The provider's own finish reason for the step that ended the turn. */
+    finishReason?: string;
   }) => void,
   repositories?: ConversationRepositories,
   reviews?: Reviews,
@@ -76,7 +93,8 @@ export async function startConversations(
   ): Promise<void> {
     const startedAt = earlier?.startedAt ?? Date.now();
     const cancel = new AbortController();
-    const signal = AbortSignal.any([stop.signal, cancel.signal, AbortSignal.timeout(300_000)]);
+    const deadline = AbortSignal.timeout(TURN_MS);
+    const signal = AbortSignal.any([stop.signal, cancel.signal, deadline]);
     const watching = store
       .waitForCancel(task.id, worker, signal)
       .then((requested) => {
@@ -135,12 +153,12 @@ export async function startConversations(
       );
       let through = updates.at(-1)?.seq ?? lastMessageSeq;
       let answer;
+      let failure: ReturnType<typeof failureOf> | undefined;
       const handoff: { task?: typeof task; usage?: ModelUsage } = {};
       try {
         const prompt = [
-          ...(history || (turn > 1 && (state.baseSha || context.receipts.length))
-            ? []
-            : [task.prompt]),
+          // Without a history, the first request was never answered, whatever the turn.
+          ...(history ? [] : [task.prompt]),
           ...updates.map((m) => m.text),
         ].join("\n\n");
         async function record(update: Parameters<PgStore["writeConversation"]>[2]) {
@@ -480,7 +498,7 @@ export async function startConversations(
             !response.revision ||
             context.receipts.some((r) => r.turn === turn && r.edit && r.result.failure)
           )
-            throw new Error("Incomplete edit");
+            throw new AgentError("no_result", "Incomplete edit", "incomplete_edit");
           const headSha = await workspace.draftHead(response.revision);
           if (headSha !== response.revision.sha) {
             await record({
@@ -489,7 +507,7 @@ export async function startConversations(
               headSha,
               revision: draft.id,
             });
-            throw new Error("Branch changed");
+            throw new AgentError("no_result", "Branch changed", "branch_changed");
           }
           await record({
             kind: "draft",
@@ -501,12 +519,11 @@ export async function startConversations(
         } else answer = response;
         if (proposals?.writes.length) answer = { ...answer, jiraProposals: proposals };
       } catch (error) {
-        // Only fixed codes are safe to log. Provider errors may contain prompts and credentials.
-        if (!signal.aborted)
-          warn({
-            taskId: task.id,
-            reason: error instanceof AgentError ? (error.diagnostic ?? error.reason) : "unknown",
-          });
+        const timedOut = deadline.aborted && !stop.signal.aborted && !cancel.signal.aborted;
+        if (timedOut || !signal.aborted) {
+          failure = timedOut ? { reason: "timeout" } : failureOf(error);
+          warn({ taskId: task.id, ...failure });
+        }
       }
       // The repository is attached. Restart this turn there on the same lease, with no new message.
       if (handoff.task && !signal.aborted)
@@ -522,7 +539,7 @@ export async function startConversations(
             ? { kind: "shutdown" }
             : answer && !signal.aborted
               ? { kind: "complete", through, ...answer }
-              : { kind: "failed", through },
+              : { kind: "failed", through, ...(failure && { reason: failure.reason }) },
         );
       } catch (error) {
         // A refused preview rolls back completion. End this turn on its original

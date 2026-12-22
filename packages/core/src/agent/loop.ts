@@ -115,16 +115,60 @@ export interface AgentTiming {
   toolCalls: number;
 }
 
+/** Fixed codes: safe to log and to show, unlike a provider's message. */
+export type AgentDiagnostic =
+  | "unexpected_tool_call"
+  | "model_request_failed"
+  | "incomplete_answer"
+  /** The step used all its output tokens, thinking included, before it was done. */
+  | "output_limit"
+  | "malformed_tool_call"
+  | "context_limit"
+  | "timeout"
+  | "incomplete_edit"
+  | "branch_changed";
+
+/** What the requester reads when a chat turn fails. */
+export function turnFailureMessage(code?: string): string {
+  if (code?.startsWith("repository_"))
+    return "The repository could not be read. Check your access, then try again.";
+  switch (code) {
+    case "output_limit":
+      return "The model’s reply was cut off at its output limit. Try again, or ask for a smaller change.";
+    case "malformed_tool_call":
+      return "The model sent an action that could not be read. Please try again.";
+    case "model_request_failed":
+      return "The request to the model failed. Please try again.";
+    case "context_limit":
+      return "This chat is too long for the model. Start a new chat to continue.";
+    case "timeout":
+      return "The reply took too long and was stopped. Try again, or ask for a smaller change.";
+    case "max_turns":
+      return "The reply needed too many steps. Ask for a smaller part of the work.";
+    case "refusal":
+      return "The model declined to answer.";
+    case "branch_changed":
+      return "The branch moved while the reply was being written. Review Changes before trying again.";
+    default:
+      return "Could not finish the answer. Please try again.";
+  }
+}
+
 export class AgentError extends Error {
   constructor(
     readonly reason: "refusal" | "max_turns" | "no_result" | "aborted",
     message: string,
-    readonly diagnostic?: "unexpected_tool_call" | "model_request_failed" | "incomplete_answer",
+    readonly diagnostic?: AgentDiagnostic,
+    /** The provider's own word for how the step ended, where it gave one. */
+    readonly finishReason?: string,
   ) {
     super(message);
     this.name = "AgentError";
   }
 }
+
+/** Opens the message that follows a step whose output could not be used. */
+export const STEP_DISCARDED = "Your last step was discarded:";
 
 export const SUBMIT_REMINDER = "You have not submitted a result.";
 
@@ -235,7 +279,11 @@ export type ModelStepOptions = Pick<
   | "signal"
   | "onEvent"
   | "onContext"
-> & { modelMs?: number[] };
+> & {
+  modelMs?: number[];
+  /** Told the provider's own finish reason for each step. */
+  onFinish?: (reason: string | undefined) => void;
+};
 
 /** Only advertise image input for an explicit, recognized model. */
 export async function chatImageModels(models: string[]) {

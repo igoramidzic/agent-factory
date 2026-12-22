@@ -18,7 +18,7 @@ import type {
   LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
-import { isInboxMessage, SUBMIT_REMINDER } from "../agent/loop";
+import { isInboxMessage, STEP_DISCARDED, SUBMIT_REMINDER } from "../agent/loop";
 import type {
   InputAnswer,
   InputKind,
@@ -230,8 +230,15 @@ export async function createGitFixture(files: Record<string, string>): Promise<G
 // Model
 // ---------------------------------------------------------------------------
 
-/** One assistant turn: text and/or tool calls (ids are assigned for you). */
-export type ScriptedTurn = ({ text: string } | { tool: string; input: unknown })[];
+/**
+ * One assistant turn: text and/or tool calls (ids are assigned for you). `stop` ends
+ * it as Gemini does at the output limit, or after a tool call it could not write.
+ */
+export type ScriptedTurn = (
+  | { text: string }
+  | { tool: string; input: unknown }
+  | { stop: "MAX_TOKENS" | "MALFORMED_FUNCTION_CALL" }
+)[];
 
 export type AgentKind = "author" | "reviewer" | "other";
 
@@ -245,6 +252,7 @@ export interface ScriptedRequest {
   /** The input schema each tool was declared with, by name. */
   toolSchemas: Record<string, unknown>;
   reasoning?: LanguageModelV4CallOptions["reasoning"];
+  maxOutputTokens?: number;
 }
 
 /**
@@ -297,6 +305,7 @@ export class ScriptedModel implements ModelRegistry {
     const request: ScriptedRequest = {
       model,
       ...(options.reasoning && { reasoning: options.reasoning }),
+      ...(options.maxOutputTokens && { maxOutputTokens: options.maxOutputTokens }),
       system: options.prompt
         .flatMap((message) => (message.role === "system" ? [message.content] : []))
         .join("\n"),
@@ -331,7 +340,7 @@ export class ScriptedModel implements ModelRegistry {
           { type: "text-delta", id, delta: part.text },
           { type: "text-end", id },
         );
-      } else {
+      } else if ("tool" in part) {
         parts.push({
           type: "tool-call",
           toolCallId: id,
@@ -341,9 +350,12 @@ export class ScriptedModel implements ModelRegistry {
       }
     }
     const calls = turn.some((part) => "tool" in part);
+    const stopped = turn.find((part) => "stop" in part)?.stop;
     parts.push({
       type: "finish",
-      finishReason: { unified: calls ? "tool-calls" : "stop", raw: undefined },
+      finishReason: stopped
+        ? { unified: stopped === "MAX_TOKENS" ? "length" : "error", raw: stopped }
+        : { unified: calls ? "tool-calls" : "stop", raw: undefined },
       usage: {
         inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
         outputTokens: { total: 5, text: 5, reasoning: undefined },
@@ -356,7 +368,10 @@ export class ScriptedModel implements ModelRegistry {
 function textOf(message: ScriptedRequest["messages"][number]): string[] {
   if (message.role !== "user") return [];
   return message.content.flatMap((part) =>
-    part.type === "text" && !part.text.startsWith(SUBMIT_REMINDER) && !isInboxMessage(part.text)
+    part.type === "text" &&
+    !part.text.startsWith(SUBMIT_REMINDER) &&
+    !part.text.startsWith(STEP_DISCARDED) &&
+    !isInboxMessage(part.text)
       ? [part.text]
       : [],
   );

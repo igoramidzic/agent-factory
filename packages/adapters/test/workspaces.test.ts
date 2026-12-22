@@ -16,7 +16,9 @@ import { createGitFixture } from "@af/core/testing";
 import { it, expect, vi } from "vitest";
 import { createSandboxProvider, createScmRegistry } from "../src";
 
-async function setup(options: { sandboxes?: SandboxProvider; warn?: (m: string) => void } = {}) {
+async function setup(
+  options: { sandboxes?: SandboxProvider; warn?: (m: string) => void; max?: number } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), "chat-boxes-"));
   const git = await createGitFixture({ value: "original\n", ".gitignore": "cache\n" });
   const env = loadEnv({ AF_PROFILE: "local", AF_DATA_DIR: dir, AF_SANDBOX_PROVIDER: "process" });
@@ -26,7 +28,8 @@ async function setup(options: { sandboxes?: SandboxProvider; warn?: (m: string) 
     ...(options.warn && { warn: options.warn }),
     owner: randomUUID(),
     image: "test",
-    max: 1,
+    max: options.max ?? 1,
+    startRetryMs: 1,
     setupTimeoutMs: 5000,
     idleMs: 60000,
   });
@@ -132,8 +135,9 @@ it("logs why a command failed, without secrets, and stays quiet when one is stop
   const { run, claim, workspaces, cleanup } = await setup({ sandboxes, warn });
   onTestFinished(cleanup);
   expect((await run("cat value")).result.failure).toBe("infrastructure");
-  expect(warn).toHaveBeenCalledOnce();
-  const message = warn.mock.calls[0]![0];
+  // Two retries and the outcome.
+  expect(warn).toHaveBeenCalledTimes(3);
+  const message = warn.mock.calls.at(-1)![0];
   expect(message).toContain(claim.id);
   expect(message).toContain("infrastructure");
   expect(message).toContain("no capacity");
@@ -145,7 +149,36 @@ it("logs why a command failed, without secrets, and stays quiet when one is stop
     AbortSignal.abort(),
   );
   expect(stopped.result.failure).toBe("cancelled");
+  expect(warn).toHaveBeenCalledTimes(3);
+});
+it("starts a box again after a failed start, making room first", async ({ onTestFinished }) => {
+  const env = loadEnv({ AF_PROFILE: "local", AF_SANDBOX_PROVIDER: "process" });
+  const real = createSandboxProvider(env);
+  let failing = 0;
+  const sandboxes: SandboxProvider = {
+    id: "flaky",
+    create: (spec) =>
+      failing-- > 0 ? Promise.reject(new Error("sandbox run failed")) : real.create(spec),
+    cleanup: (...args) => real.cleanup(...args),
+  };
+  const warn = vi.fn<(message: string) => void>();
+  const { run, workspaces, cleanup } = await setup({ sandboxes, warn, max: 2 });
+  onTestFinished(cleanup);
+  await run("true", { taskId: randomUUID() });
+  expect(workspaces.size).toBe(1);
+  failing = 1;
+  expect((await run("cat value")).result).toMatchObject({ exitCode: 0, stdout: "original\n" });
+  // The idle chat's box shared the memory the new one needed. Its draft is in the database.
+  expect(workspaces.size).toBe(1);
   expect(warn).toHaveBeenCalledOnce();
+  expect(warn.mock.calls[0]![0]).toContain("sandbox run failed");
+  await workspaces.close();
+  failing = 9;
+  expect((await run("cat value")).result).toMatchObject({
+    failure: "infrastructure",
+    boxFailure: "create",
+  });
+  expect(failing).toBe(6);
 });
 it("evicts idle workspaces and resets the base after comparisons", async ({ onTestFinished }) => {
   const { run, cleanup, workspaces } = await setup();
