@@ -14,6 +14,7 @@ import {
   projectRoot,
   publishDraft,
   replayEdit,
+  RepositoryError,
   sanitizeExecutionText,
   type Env,
   type ExecutionClaim,
@@ -181,7 +182,9 @@ export async function startChatWork(options: ChatWorkOptions) {
         result.exitCode = 0;
         result.durationMs = result.timing.editMs;
       } catch (error) {
-        result.failure = signal.aborted ? "cancelled" : stage;
+        const silent = error instanceof RepositoryError && error.code === "unreachable";
+        result.failure = signal.aborted ? "cancelled" : silent ? "infrastructure" : stage;
+        if (result.failure === "infrastructure") result.boxFailure = "unreachable";
         if (!signal.aborted)
           warn(
             `Chat edit ${claim.id} failed (${stage}): ${sanitizeExecutionText(errorMessage(error)).slice(0, 1000)}`,

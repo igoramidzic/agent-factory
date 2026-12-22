@@ -10,6 +10,7 @@ import {
   ChatWorkspaces,
   chatCapabilities,
   loadEnv,
+  RepositoryError,
 } from "@af/core";
 import { createGitFixture, readFromFixture, ScriptedModel, promptOf } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
@@ -18,6 +19,7 @@ import { it, expect, vi, onTestFinished } from "vitest";
 import { buildApp } from "../src/app";
 import { createLocalAuth } from "../src/auth";
 import { abandonedChatOwner, startChatWork } from "../src/chat-work";
+import * as github from "@af/scm-git";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
 
@@ -212,11 +214,19 @@ it("only treats a locally verifiable, exited process as an abandoned workspace o
   expect(abandonedChatOwner(hostname() + "-99999999")).toBe(true);
 });
 
-it.each(["gitlab", "github"] as const)(
-  "refuses a queued %s edit when access is unavailable",
-  async (provider) => {
+it.each([
+  ["gitlab", "cloud", { failure: "access" }],
+  ["github", "cloud", { failure: "access" }],
+  ["github", "local", { failure: "infrastructure", boxFailure: "unreachable" }],
+] as const)(
+  "refuses a queued %s edit in the %s profile when the repository cannot be checked",
+  async (provider, profile, outcome) => {
+    const open = vi
+      .spyOn(github, "openGitHubRepository")
+      .mockRejectedValue(new RepositoryError("unreachable"));
+    onTestFinished(() => open.mockRestore());
     const env = loadEnv({
-      AF_PROFILE: "cloud",
+      AF_PROFILE: profile,
       AF_GITLAB_SIGNIN: "true",
       GITLAB_TOKEN: "unused-service-token",
     });
@@ -268,7 +278,7 @@ it.each(["gitlab", "github"] as const)(
     await vi.waitFor(() =>
       expect(recorded.at(-1)).toMatchObject({
         phase: "finish",
-        result: { failure: "access", stdout: "", stderr: "" },
+        result: { ...outcome, stdout: "", stderr: "" },
       }),
     );
     expect(recorded.map((update) => update.phase)).toEqual(["checkout", "finish"]);

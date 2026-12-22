@@ -1,5 +1,5 @@
 import type { Publication } from "@af/core";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createGitHubScm, githubDirectory, openGitHubRepository } from "../src";
 
 const { run } = vi.hoisted(() => ({
@@ -10,7 +10,7 @@ vi.mock("node:child_process", () => ({
     binary: string,
     args: string[],
     _options: unknown,
-    done: (error: Error | null, stdout: string, stderr: string) => void,
+    done: (error: unknown, stdout: string, stderr: string) => void,
   ) {
     return {
       stdin: {
@@ -19,6 +19,7 @@ vi.mock("node:child_process", () => ({
           const result = run(binary, args, body && JSON.parse(body));
           if (typeof result === "number")
             done(new Error(), "", "gh: failure (HTTP " + result + ")");
+          else if (result instanceof Error) done(result, "", result.message);
           else done(null, JSON.stringify(result), "");
         },
       },
@@ -41,6 +42,12 @@ const pr = {
 beforeEach(() => {
   run.mockReset();
 });
+afterEach(() => {
+  vi.useRealTimers();
+});
+/** What Node reports when it stops a CLI that ran past its time limit. */
+const hung = () => Object.assign(new Error(), { killed: true, code: null });
+const offline = () => new Error("error connecting to api.github.com");
 
 it("uses the host git bundle for GitHub and rejects other hosts", async () => {
   expect(await scm.getCloneAccess(slug)).toMatchObject({
@@ -191,6 +198,49 @@ it("reads a GitHub tree and regular blob with only fixed GET requests at the res
   await expect(openGitHubRepository(slug, sha, signal)).rejects.toMatchObject({
     code: "unavailable",
   });
+});
+
+it("retries a read that GitHub did not answer, then says the host was unreachable", async () => {
+  vi.useFakeTimers();
+  const sha = "a".repeat(40);
+  const signal = new AbortController().signal;
+  const commit = { sha, tree: { sha: "b".repeat(40) } };
+  run.mockReturnValueOnce(hung()).mockReturnValueOnce(offline()).mockReturnValueOnce(commit);
+  const opened = openGitHubRepository(slug, sha, signal);
+  await vi.runAllTimersAsync();
+  expect((await opened).revision.sha).toBe(sha);
+  expect(run).toHaveBeenCalledTimes(3);
+
+  run.mockReset().mockImplementation(offline);
+  const failed = expect(openGitHubRepository(slug, sha, signal)).rejects.toMatchObject({
+    code: "unreachable",
+  });
+  await vi.runAllTimersAsync();
+  await failed;
+  expect(run).toHaveBeenCalledTimes(3);
+});
+
+it("never repeats a refused read, a signed-out CLI, a cancelled read or a write", async () => {
+  vi.useFakeTimers();
+  const sha = "a".repeat(40);
+  run.mockReturnValueOnce(404);
+  await expect(openGitHubRepository(slug, sha, new AbortController().signal)).rejects.toThrow(
+    /404/,
+  );
+  run.mockReturnValueOnce(new Error("To get started with GitHub CLI, please run: gh auth login"));
+  await expect(openGitHubRepository(slug, sha, new AbortController().signal)).rejects.toThrow(
+    /gh auth status/,
+  );
+  const cancel = new AbortController();
+  run.mockImplementationOnce(() => {
+    cancel.abort();
+    return hung();
+  });
+  await expect(openGitHubRepository(slug, sha, cancel.signal)).rejects.toThrow();
+  run.mockReturnValueOnce(hung());
+  await expect(scm.commentOnPullRequest(slug, 3, "once")).rejects.toThrow();
+  await vi.runAllTimersAsync();
+  expect(run).toHaveBeenCalledTimes(4);
 });
 
 it("checks the publishing account and opens a ready pull request", async () => {

@@ -369,6 +369,72 @@ describe.skipIf(!hasTestDatabase)("publication fencing", () => {
       git.build({ ...preview, sourceHead: "a".repeat(40) }, draft, signal),
     ).rejects.toThrow();
   });
+  it("offers a request again once a check shows the first attempt never arrived", async () => {
+    const { env, repo, submit, view, draft, claim, id, runner } = await setup("github");
+    const git = createScmRegistry(env).get("git");
+    const adapter = git.publication!(repo.slug);
+    let creates = 0;
+    let online = false;
+    let request: Awaited<ReturnType<NonNullable<typeof adapter.requests>>>[number] | undefined;
+    const run = async () => {
+      const c = await claim();
+      await publishDraft(
+        {
+          authorize: async () => ({
+            ...git,
+            id: "github",
+            opensPullRequests: true,
+            publication: () => ({
+              ...adapter,
+              async requests() {
+                if (creates && !online) throw Error("offline");
+                return request ? [request] : [];
+              },
+              async create(action: Publication) {
+                creates++;
+                if (!online) throw Error("offline");
+                request = {
+                  url: "https://host.test/repo/pull/1",
+                  number: 1,
+                  authorLogin: "Fixture",
+                  title: action.request!.title,
+                  body: action.request!.body,
+                  draft: false,
+                  sameRepo: true,
+                  state: "open",
+                  headBranch: branch,
+                  baseBranch: "main",
+                  headSha: action.commit!,
+                };
+                return "sent";
+              },
+            }),
+          }),
+          update: (u) => runner.publicationUpdate(id, "runner", c.lease, u),
+        },
+        c,
+        new AbortController().signal,
+      );
+      return view();
+    };
+    await submit({
+      ...prepare(draft.id),
+      createRequest: true,
+      request: { title: "Script", body: "Update script" },
+    });
+    const a = await run();
+    expect(await run()).toMatchObject({ phase: "uncertain", pushed: true, attempted: true });
+    // A check that cannot reach the host proves nothing.
+    await submit({ action: "reconcile", id: a.id, requestId: randomUUID() });
+    expect(await run()).toMatchObject({ phase: "uncertain", attempted: true });
+    online = true;
+    await submit({ action: "reconcile", id: a.id, requestId: randomUUID() });
+    expect(await run()).toMatchObject({ phase: "missing", attempted: false });
+    expect(creates).toBe(1);
+    await submit({ ...confirm(a), action: "finish" });
+    expect(await run()).toMatchObject({ phase: "published", link: { number: 1 } });
+    expect(creates).toBe(2);
+  });
   it.each(["github", "gitlab"] as const)(
     "reconciles a lost push and lost %s creation response without a second write",
     async (provider) => {

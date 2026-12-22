@@ -386,7 +386,10 @@ export class Publications {
     ) {
       a.attempted = true;
       a.phase = "creating";
-    } else if (u.phase === "rejected" && a.phase === "creating") {
+    } else if (
+      (u.phase === "rejected" && a.phase === "creating") ||
+      (u.phase === "absent" && a.phase === "reconciling" && a.attempted)
+    ) {
       a.attempted = false;
       await this.halt(a, "unknown");
       return true;

@@ -16,7 +16,7 @@ import type {
 } from "../api-contract";
 import type { DraftContent } from "../pipeline/drafts";
 import type { ExecutionReceipt, ExecutionCheckpoint } from "../ports/execution";
-import type { RepositoryAccess, RepositoryDiscovery } from "../ports/repository";
+import type { RepositoryAccess, RepositoryDiscovery, RepositoryError } from "../ports/repository";
 import type { AgentRole } from "../domain";
 import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
@@ -126,10 +126,13 @@ export type AgentDiagnostic =
   | "context_limit"
   | "timeout"
   | "incomplete_edit"
-  | "branch_changed";
+  | "branch_changed"
+  | `repository_${RepositoryError["code"]}`;
 
 /** What the requester reads when a chat turn fails. */
 export function turnFailureMessage(code?: string): string {
+  if (code === "repository_unreachable")
+    return "The code host did not respond, so the repository could not be read. Please try again in a moment.";
   if (code?.startsWith("repository_"))
     return "The repository could not be read. Check your access, then try again.";
   switch (code) {

@@ -170,8 +170,9 @@ export async function answer(input: ConversationOptions) {
     },
   );
   const { revision } = repo;
+  const failure = repo.failure && (`repository_${repo.failure}` as const);
   const draft = input.drafts?.current;
-  if (draft && !revision) throw new AgentError("no_result", "Repository unavailable.");
+  if (draft && !revision) throw new AgentError("no_result", "Repository unavailable.", failure);
   if (
     input.setupEnvironment &&
     (!revision || input.intent !== "ask" || input.approvedPlanId || draft)
@@ -233,7 +234,7 @@ export async function answer(input: ConversationOptions) {
         input.reviewEvidence
       : input.intent || input.attachment)
   )
-    throw new AgentError("no_result", "The selected repository is unavailable.");
+    throw new AgentError("no_result", "The selected repository is unavailable.", failure);
   if (
     input.approvedPlanId &&
     (!editing || priorPlan?.id !== input.approvedPlanId || priorPlan.sha !== revision?.sha)

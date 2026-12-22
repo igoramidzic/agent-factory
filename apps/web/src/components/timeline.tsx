@@ -173,7 +173,8 @@ function Command({ item, folded = false }: { item: CommandItem; folded?: boolean
         restore: "Could not restore draft",
         edit: "Edit failed",
         setup: setupStatus(result?.setupFailure),
-        infrastructure: "Box failed",
+        infrastructure:
+          result?.boxFailure === "unreachable" ? "Code host did not respond" : "Box failed",
         timeout: "Timed out",
         start: "Could not start",
         access: "Access unavailable",

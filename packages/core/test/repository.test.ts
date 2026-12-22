@@ -7,6 +7,7 @@ import { content, draftDiff } from "../src/pipeline/drafts";
 import { promptOf, ScriptedModel } from "../src/testing";
 import {
   runConversation,
+  turnFailureMessage,
   turnMemories,
   type ConversationOptions,
   type TurnMemory,
@@ -16,6 +17,7 @@ import {
   MAX_FILE_BYTES,
   readErrors,
   readLimits,
+  RepositoryError,
   type RepositorySnapshot,
 } from "../src/ports/repository";
 import { conversationEventSchema, type RepositoryToolActivity } from "../src/api-contract";
@@ -644,6 +646,27 @@ it("requires a complete safe proposal, suppresses partial plan tokens and reject
       intent: "ask",
     }),
   ).rejects.toThrow(/repository is unavailable/);
+});
+
+it.each([
+  [new RepositoryError("unreachable"), "repository_unreachable", /did not respond/],
+  [new Error("raw provider failure"), "repository_unavailable", /Check your access/],
+] as const)("says why an edit could not open its repository: %s", async (error, code, message) => {
+  const { input, events } = fixture();
+  await expect(
+    runConversation({
+      ...input,
+      intent: "edit",
+      repository: {
+        ...input.repository!,
+        open: async () => {
+          throw error;
+        },
+      },
+    }),
+  ).rejects.toMatchObject({ diagnostic: code });
+  expect(events.at(-1)).toMatchObject({ isError: true });
+  expect(turnFailureMessage(code)).toMatch(message);
 });
 
 it("keeps general Ask turns tool-free and attachments out of saved history", async () => {

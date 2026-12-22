@@ -21,7 +21,7 @@ export interface PublicationClaim {
 }
 export const publicationUpdateSchema = z.discriminatedUnion("phase", [
   z.object({ phase: z.literal("heartbeat"), progress: publicationProgressSchema.optional() }),
-  z.object({ phase: z.enum(["pushing", "pushed", "creating", "rejected"]) }),
+  z.object({ phase: z.enum(["pushing", "pushed", "creating", "rejected", "absent"]) }),
   z.object({ phase: z.literal("verified"), evidence: publicationEvidenceSchema }),
   z.object({
     phase: z.literal("published"),

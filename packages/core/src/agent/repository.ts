@@ -355,10 +355,14 @@ async function sourceTools(
   function checkReporting() {
     if (reportError) throw reportError;
   }
+  let failure: RepositoryError["code"] | undefined;
   const resolved =
     repository &&
     (await activity("resolve_revision", "Resolve repository revision", async () => {
-      const opened = await repository.open();
+      const opened = await repository.open().catch((error: unknown) => {
+        failure = error instanceof RepositoryError ? error.code : "unavailable";
+        throw error;
+      });
       const revision = repositoryRevisionSchema.parse(opened.revision);
       if (sensitive.test(revision.ref)) throw new RepositoryError("blocked");
       base = opened;
@@ -368,7 +372,15 @@ async function sourceTools(
   const revision = snapshot?.revision;
   if (!revision) {
     opening = false;
-    return { tools, evidence, activity, checkReporting, context: resolved?.content, revision };
+    return {
+      tools,
+      evidence,
+      activity,
+      checkReporting,
+      context: resolved?.content,
+      revision,
+      failure,
+    };
   }
   await input.onRevision?.(revision);
 

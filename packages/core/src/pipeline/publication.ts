@@ -200,6 +200,12 @@ export async function publishDraft(deps: Deps, claim: PublicationClaim, stop: Ab
     const { transport, link: existing } = await inspect(true);
     let link = existing;
     if (a.request && !link) {
+      if (reconcile && a.attempted) {
+        // The host answered and has no request for this branch. Another try needs the
+        // requester's confirmation, and checks the branch again before it writes.
+        await send({ phase: "absent" });
+        return;
+      }
       requireState(!reconcile && !a.attempted, "unknown");
       await send({ phase: "creating" });
       stage = "unknown";

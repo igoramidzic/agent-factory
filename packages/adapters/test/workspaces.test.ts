@@ -13,6 +13,7 @@ import {
   loadEnv,
   type ExecutionClaim,
   type ExecutionUpdate,
+  RepositoryError,
   type SandboxProvider,
 } from "@af/core";
 import { createGitFixture } from "@af/core/testing";
@@ -161,6 +162,29 @@ it("logs why a command failed, without secrets, and stays quiet when one is stop
   );
   expect(stopped.result.failure).toBe("cancelled");
   expect(warn).toHaveBeenCalledTimes(3);
+});
+it("tells a silent code host from withdrawn access before a command starts", async ({
+  onTestFinished,
+}) => {
+  const { claim, workspaces, cleanup } = await setup({ warn: () => {} });
+  onTestFinished(cleanup);
+  const fail = async (error: Error) =>
+    (
+      await workspaces.run(
+        claim,
+        () => Promise.reject(error),
+        async () => {},
+        new AbortController().signal,
+      )
+    ).result;
+  expect(await fail(new RepositoryError("unreachable"))).toMatchObject({
+    failure: "infrastructure",
+    boxFailure: "unreachable",
+    exitCode: null,
+  });
+  const denied = await fail(new RepositoryError("unavailable"));
+  expect(denied.failure).toBe("access");
+  expect(denied.boxFailure).toBeUndefined();
 });
 it("starts a box again after a failed start, making room first", async ({ onTestFinished }) => {
   const env = loadEnv({ AF_PROFILE: "local", AF_SANDBOX_PROVIDER: "process" });

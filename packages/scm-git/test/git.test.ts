@@ -372,3 +372,29 @@ it("pins local object reads across a moving branch without creating a mirror", a
   ).rejects.toMatchObject({ code: "unsupported" });
   await expect(openGitRepository(origin, "--help", signal)).rejects.toThrow();
 });
+
+it("asks for a branch head again when the host does not answer, but not when it refuses", async () => {
+  const count = path.join(root, "count");
+  const fake = path.join(root, "flaky-git");
+  const head = async (failures: number, message: string) => {
+    await writeFile(count, "");
+    await writeFile(
+      fake,
+      `#!/bin/sh
+echo x >> "${count}"
+if [ $(wc -l < "${count}") -le ${failures} ]; then echo "fatal: ${message}" >&2; exit 128; fi
+exec git "$@"
+`,
+    );
+    await chmod(fake, 0o755);
+    const adapter = createGitScm({ dataDir, git: fake }).publication!(origin);
+    return adapter.head("trunk");
+  };
+  const calls = async () => (await readFile(count, "utf8")).trim().split("\n").length;
+  expect(await head(1, "Could not resolve host: example.test")).toBe(
+    await git(origin, "rev-parse", "HEAD"),
+  );
+  expect(await calls()).toBe(2);
+  await expect(head(9, "Authentication failed")).rejects.toThrow(/Cannot inspect remote/);
+  expect(await calls()).toBe(1);
+});

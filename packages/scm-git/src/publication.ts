@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   commitShaSchema,
+  RepositoryError,
   repositoryRefSchema,
   validateContent,
   type PublicationTransport,
 } from "@af/core";
 import type { GitScmOptions } from "./git";
 import { runGit } from "./git";
+import { hostUnreachable, retryRead } from "./retry";
 
 export function gitPublication(
   options: GitScmOptions,
@@ -53,11 +55,19 @@ export function gitPublication(
     identity,
     async head(branch) {
       const target = ref(branch);
-      const result = await runGit(
-        options.git ?? "git",
-        ["ls-remote", "--refs", "--", await remote(), target],
-        { cwd: "/", env, signal: AbortSignal.timeout(30000) },
-      );
+      const destination = await remote();
+      const result = await retryRead(async () => {
+        const limit = AbortSignal.timeout(30000);
+        const read = await runGit(
+          options.git ?? "git",
+          ["ls-remote", "--refs", "--", destination, target],
+          { cwd: "/", env, signal: limit },
+        ).catch((error: unknown) => {
+          throw limit.aborted ? new RepositoryError("unreachable") : error;
+        });
+        if (read.exitCode && hostUnreachable(read.stderr)) throw new RepositoryError("unreachable");
+        return read;
+      });
       if (result.exitCode) throw Error("Cannot inspect remote");
       if (!result.stdout.length) return null;
       const [sha, name] = result.stdout.toString().trim().split("\t");

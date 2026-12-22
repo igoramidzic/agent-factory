@@ -3,6 +3,7 @@ import {
   REQUEST_PAGE_SIZE,
   type PullRequestInfo,
   REQUEST_TEXT_LIMIT,
+  RepositoryError,
   type RepositoryRequest,
   type RepositoryRequestDetail,
   type RepositoryRequests,
@@ -10,6 +11,7 @@ import {
   type ScmProvider,
 } from "@af/core";
 import { createGitScm, type GitScmOptions } from "./git";
+import { hostUnreachable, retryRead } from "./retry";
 
 export function githubProject(slug: string): string {
   const path = slug.replace(/^https:\/\/github\.com\//i, "").replace(/\.git$/, "");
@@ -56,8 +58,20 @@ class GitHubError extends Error {
   }
 }
 
-// Keep PR bodies off the command line and credentials in the host's gh session.
 function request(
+  path: string,
+  method: string,
+  body?: unknown,
+  paginate = false,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const call = () => send(path, method, body, paginate, signal);
+  // A write may have arrived even when its answer did not.
+  return method === "GET" && !paginate ? retryRead(call, signal) : call();
+}
+
+// Keep PR bodies off the command line and credentials in the host's gh session.
+function send(
   path: string,
   method: string,
   body?: unknown,
@@ -73,8 +87,19 @@ function request(
       args,
       { signal, timeout: signal ? 15000 : 60000, maxBuffer: (signal ? 4 : 16) * 1024 * 1024 },
       (error, stdout, stderr) => {
-        if (error)
-          return reject(new GitHubError(Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined));
+        if (error) {
+          const status = Number(/HTTP (\d{3})/.exec(stderr)?.[1]) || undefined;
+          // Node also kills a CLI whose output is too long, and gives that a code.
+          const expired = error.killed && !error.code;
+          const silent = status
+            ? [502, 503, 504].includes(status)
+            : expired || hostUnreachable(stderr);
+          return reject(
+            silent && !signal?.aborted
+              ? new RepositoryError("unreachable")
+              : new GitHubError(status),
+          );
+        }
         try {
           resolve(JSON.parse(stdout));
         } catch {

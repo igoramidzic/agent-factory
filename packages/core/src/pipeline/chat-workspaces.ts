@@ -7,6 +7,7 @@ import {
   type ExecutionResult,
 } from "../api-contract";
 import type { ExecutionClaim, ExecutionUpdate } from "../ports/execution";
+import { RepositoryError } from "../ports/repository";
 import {
   CHAT_LABEL,
   OFFLINE_ENV,
@@ -703,10 +704,17 @@ export class ChatWorkspaces {
         }
       }
     } catch (error) {
+      // The host is asked only before a command starts. Silence is not a refusal.
+      const silent = error instanceof RepositoryError && error.code === "unreachable";
+      if (silent) failure = "infrastructure";
       result.failure = signal.aborted ? "cancelled" : failure;
       if (!signal.aborted) {
         if (failure === "infrastructure")
-          result.boxFailure = error instanceof BoxError ? error.problem : "prepare";
+          result.boxFailure = silent
+            ? "unreachable"
+            : error instanceof BoxError
+              ? error.problem
+              : "prepare";
         this.warn(
           `Chat command ${claim.id} failed (${[failure, result.boxFailure].filter(Boolean).join(": ")}): ${text(error)}`,
         );

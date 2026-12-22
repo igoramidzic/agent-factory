@@ -49,6 +49,7 @@ import {
   type CreateConversationRequest,
   type DiscoverRepositories,
   type ChatSource,
+  readErrors,
   RepositoryError,
   repositoryRevisionSchema,
   conversationEventSchema,
@@ -674,6 +675,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   async function pin(user: string, repo: Repo, baseBranch?: string) {
     if (!options.privateRepositories)
       throw new HttpError(409, "conflict", "Repository access is unavailable.");
+    const limit = AbortSignal.timeout(15000);
+    let silent = false;
     try {
       const access = options.privateRepositories(
         {
@@ -683,7 +686,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           state: initialState(),
           options: { workflow: "conversation", ...(baseBranch && { baseBranch }) },
         },
-        AbortSignal.timeout(15000),
+        limit,
       );
       const revision = repositoryRevisionSchema.parse((await access.open()).revision);
       await access.authorize();
@@ -697,12 +700,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           : error instanceof Error
             ? error.name
             : "unknown";
+      silent = limit.aborted || reason === "unreachable";
       app.log.warn({ repoId: repo.id, reason }, "could not open a repository");
     }
     throw new HttpError(
       409,
       "conflict",
-      "Could not open the selected repository. Check access and retry.",
+      silent
+        ? readErrors.unreachable
+        : "Could not open the selected repository. Check access and retry.",
     );
   }
 

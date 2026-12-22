@@ -1,5 +1,5 @@
 import { createClient, listAllEvents } from "@af/client/browser";
-import { loadEnv } from "@af/core";
+import { loadEnv, RepositoryError } from "@af/core";
 import { commitToFixture, createGitFixture, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
 import { createTestDatabase, hasTestDatabase } from "@af/db/testing";
@@ -207,6 +207,16 @@ it.skipIf(!hasTestDatabase)(
       ).rejects.toMatchObject({ status: 400 });
       // Opt in to directory tools after first exercising a legacy worker.
       await stop();
+      for (const [code, message] of [
+        ["unreachable", /did not respond/],
+        ["unavailable", /Check access/],
+      ] as const) {
+        const refuse = () => Promise.reject(new RepositoryError(code));
+        repositories.mockReturnValueOnce({ open: refuse, authorize: refuse, resolve: refuse });
+        await expect(
+          owner.setChatRepositories(id, { version: 0, repositories: [ref] }),
+        ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(message) as string });
+      }
       stop = await startConversations(store, models, env, warn, repositories, undefined, discovery);
       const automatic = { ...ask, autoSelect: true } as const;
       const prompt = "Please put a test wherever it belongs iin app";

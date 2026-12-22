@@ -523,7 +523,14 @@ export const memoryKillExplanation =
   "The runner ran out of memory and stopped a process in this box. The command result is unknown. Use fewer workers, select a single test project or give the runner more memory before trying again.";
 
 /** Why a command never started. Each is a fixed word: the box's own message is only logged. */
-const boxFailures = ["create", "prepare", "busy", "unsupported", "interrupted"] as const;
+const boxFailures = [
+  "create",
+  "prepare",
+  "busy",
+  "unsupported",
+  "interrupted",
+  "unreachable",
+] as const;
 export type BoxFailure = (typeof boxFailures)[number];
 
 /** For the requester and the model. */
@@ -534,6 +541,7 @@ export function boxExplanation(problem?: BoxFailure) {
     busy: "Every box is in use.",
     unsupported: "The server that took this command cannot run commands.",
     interrupted: "The server stopped while it was preparing the box.",
+    unreachable: "The code host did not respond, so repository access could not be checked.",
   };
   return (problem ? reason[problem] + " " : "The box failed. ") + "The command did not run.";
 }
