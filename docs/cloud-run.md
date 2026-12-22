@@ -121,6 +121,30 @@ other=""; r=$(npm config get registry); for p in "${https_proxy:-$HTTPS_PROXY}" 
 - **`401`, `403` or `407`**: something answered, but it wants a sign-in or refuses access.
 - **Only timeouts and resets**: the network blocks the box. Ask the network's owners which proxy the service may use.
 
+### Ask for network access
+
+Use this when boxes reach other internal hosts, but not the package registry or a proxy. Fill in the capitals and send it to the network's owners. Leave out any username or password. Never commit a filled-in copy.
+
+```text
+curl fails from inside our Cloud Run sandbox, but the same sandbox reaches GitLab fine. So the network works, and it looks like the registry and proxies are blocked. Can you check the firewall, or point me to who can?
+
+From: Cloud Run service SERVICE, project PROJECT, REGION
+VPC connector: CONNECTOR (all traffic goes to the VPC)
+
+What fails:
+- REGISTRY_HOST:443 directly: connection reset
+- LAPTOP_PROXY: times out
+- SERVICE_PROXY: times out
+
+What works:
+- GitLab over HTTPS, directly: answers with a 301
+
+What I need: npm installs from REGISTRY_HOST. Can this connector be allowed to reach it on 443? If it should go through a proxy instead, which one, and can the connector be allowed to reach that?
+
+An earlier Cloud Run job of ours could install packages, so something may differ between the two.
+Time of a failed attempt: TIME AND TIME ZONE
+```
+
 ### Size the service
 
 Sandboxes share the instance's CPU and memory, and templates cannot set their own limits. A sandbox's files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories. Sandboxes belong to one instance and are lost when it stops. The next command rebuilds the workspace from the pinned commit and saved draft.
