@@ -228,9 +228,12 @@ To roll back, restore the previous dev settings and remove the launcher and temp
 
 Hydrogen, do this after the operator deploys a snapshot that contains `boxExplanation` in [the API contract](../../packages/core/src/api-contract.ts). Read only. Change nothing.
 
-1. List the dev service's revisions with running instances or a traffic tag. Report any besides the current one. An older revision still takes chat commands from the shared queue and does not have the fixes. The operator removes it.
+1. Find every process that uses the dev database, not just the current revision. A command that failed with only "The box failed. The command did not run." was taken by a build older than this one, because the current build always adds a cause.
+   - List the dev service's revisions with their creation time, traffic, tags, minimum instances and running instances.
+   - List any other Cloud Run service, job or worker pool, in any environment, whose configuration points at the same database. Compare the setting's name and secret reference. Do not print the value.
+   - Report the build each one runs, and whether it was running when the command failed. The operator removes or updates the old ones.
 2. Search the dev service's log for the last day for the message `Conversation processing failed`. Count the entries by `reason` and `finishReason`, before and after the deployment. Before it, `incomplete_answer` is a reply cut off at the old output limit.
-3. Search the same log for messages that start with `Chat command`. Report each distinct reason, its count and the revision that logged it. Older builds that lack boxes log `this process is not set up to run commands`.
+3. Search the logs of every process from step 1 for messages that start with `Chat command`. Report each distinct reason, its count and the revision that logged it. Older builds that lack boxes log `this process is not set up to run commands`.
 
 Report counts and reasons only. Omit project identifiers, addresses, repository names and message contents.
 
