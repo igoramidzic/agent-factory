@@ -108,6 +108,19 @@ r=$(npm config get registry); r=${r%/}; h=${r#*://}; h=${h%%/*}; h=${h##*@}; p=$
 - **`401` or `403`**: the registry wants a sign-in or refuses access. Do not put a token in `AF_SANDBOX_ENV`, because every command in a box can read it.
 - **A certificate error**: the workspace image lacks the company certificates.
 
+### Find out which proxy works
+
+Use this when a box cannot reach the registry directly. It sends every request through the proxy, even for hosts in `NO_PROXY`. To try a second proxy as well, put its address between the quotes of `other=""`, such as `other="http://proxy.example.com:80"`. Leave out any password. Ask a chat to run exactly this. It takes about 30 seconds and changes nothing. It prints internal addresses, so keep the output private.
+
+```bash
+other=""; r=$(npm config get registry); for p in "${https_proxy:-$HTTPS_PROXY}" "$other"; do [ -n "$p" ] || continue; echo "== through ${p##*@}"; for u in "${r%/}" https://registry.npmjs.org; do echo "$u: $(curl -sS -m 8 -o /dev/null -w '%{http_code}' --noproxy '' -x "$p" "$u/left-pad" 2>&1 | tr '\n' ' ')"; done; done
+```
+
+- **`200` only through the second proxy**: use that proxy's address in the proxy variables that boxes get.
+- **The internal registry answers `200` through the service's proxy**: remove its host from the `NO_PROXY` and `no_proxy` that boxes get.
+- **`401`, `403` or `407`**: something answered, but it wants a sign-in or refuses access.
+- **Only timeouts and resets**: the network blocks the box. Ask the network's owners which proxy the service may use.
+
 ### Size the service
 
 Sandboxes share the instance's CPU and memory, and templates cannot set their own limits. A sandbox's files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories. Sandboxes belong to one instance and are lost when it stops. The next command rebuilds the workspace from the pinned commit and saved draft.
