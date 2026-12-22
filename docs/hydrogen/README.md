@@ -237,7 +237,7 @@ Report counts, reasons and those answers only. Omit project identifiers, address
 
 ### Prepare box network access for dev
 
-Dependency installs in dev fail. A check inside a box found that boxes have network and get the proxy variables, but the proxy never answers (the connection times out). Connecting to the public npm registry without the proxy is reset. Installs worked in the earlier Cloud Run job. Hydrogen, find what differs. Change no file in either checkout. The operator decides what to apply.
+Dependency installs in dev fail. A check inside a box found that boxes have network and get the proxy variables, but the proxy never answers (the connection times out). Connecting to the public npm registry without the proxy is reset. Installs worked in the earlier Cloud Run job. The operator found the same VPC connector and proxy settings on the service and the job, and boxes do reach GitLab. After a build that logs it is deployed, start with the result of `Box and service network compared` and [what it means](../cloud-run.md#see-whether-only-boxes-are-blocked). Hydrogen, find what differs. Change no file in either checkout. The operator decides what to apply.
 
 1. Compare the dev service with the job's last definition, from the Terraform history if the job is gone. For each, report the VPC connector or direct VPC network and subnet, the egress setting, the network tags and the service account.
 2. Report whether `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` have the same values in both. Answer same or different, without the values.

@@ -36,6 +36,7 @@ export * from "./ports/workspace";
 export * from "./ports/execution";
 export * from "./pipeline/execution";
 export * from "./pipeline/chat-workspaces";
+export * from "./pipeline/network-check";
 export * from "./pipeline/drafts";
 export * from "./ports/publication";
 export * from "./pipeline/publication";

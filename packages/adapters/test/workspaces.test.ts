@@ -24,6 +24,7 @@ async function setup(
     sandboxes?: SandboxProvider;
     warn?: (m: string) => void;
     log?: ChatWorkspaceOptions["log"];
+    network?: ChatWorkspaceOptions["network"];
     max?: number;
   } = {},
 ) {
@@ -35,6 +36,7 @@ async function setup(
     sandboxes,
     ...(options.warn && { warn: options.warn }),
     ...(options.log && { log: options.log }),
+    ...(options.network && { network: options.network }),
     owner: randomUUID(),
     image: "test",
     max: options.max ?? 1,
@@ -340,7 +342,10 @@ it("stops setup once the registry proves unreachable, and keeps later commands f
   onTestFinished,
 }) => {
   const log = vi.fn();
-  const { run, claim, cleanup } = await setup({ log });
+  // The service gets through where the box does not.
+  const service = vi.fn(async () => JSON.stringify(["connected"]));
+  const network = { targets: { registries: ["https://registry.invalid"] }, service };
+  const { run, claim, cleanup } = await setup({ log, network });
   onTestFinished(cleanup);
   // A port that was just closed refuses connections. Without the check this step
   // runs into its 5 s limit.
@@ -361,6 +366,19 @@ it("stops setup once the registry proves unreachable, and keeps later commands f
     "warn",
     expect.objectContaining({ step: 1, timedOut: false, unreachable: origin }),
     "Chat box setup failed",
+  );
+  expect(first.result.stderr).toMatch(
+    /registry\.invalid:443 directly: box (ENOTFOUND|EAI_AGAIN), service connected\n/,
+  );
+  // What a command printed never decides where the service connects.
+  expect(JSON.stringify(service.mock.calls)).not.toContain(new URL(origin).port);
+  expect(log).toHaveBeenCalledWith(
+    "warn",
+    expect.objectContaining({
+      chat: claim.taskId,
+      results: [expect.objectContaining({ service: "connected" })],
+    }),
+    "Box and service network compared",
   );
   expect((await run('echo "offline=$npm_config_offline"', { repo })).result.stdout).toBe(
     "offline=true\n",

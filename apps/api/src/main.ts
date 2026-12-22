@@ -3,7 +3,13 @@ import { spawnSync } from "node:child_process";
 import { watch } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { resolve } from "node:path";
-import { createSandboxProvider, sandboxNetworkNotice, discoverLocalImages } from "@af/adapters";
+import {
+  boxNetworkTargets,
+  createSandboxProvider,
+  discoverLocalImages,
+  runHere,
+  sandboxNetworkNotice,
+} from "@af/adapters";
 import {
   ChatWorkspaces,
   chatCapabilities,
@@ -309,6 +315,7 @@ const workspaces =
         abandoned: abandonedChatOwner,
         warn: (message) => app.log.warn(message),
         log: (level, fields, message) => app.log[level](fields, message),
+        network: { targets: boxNetworkTargets(env), service: runHere },
       })
     : undefined;
 const boxNetwork = workspaces && sandboxNetworkNotice(env);

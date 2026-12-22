@@ -80,6 +80,16 @@ When setup shows many failed connections, the service checks from inside the box
 
 A sandbox with network reaches every address the service can reach, including internal ones on its VPC. There is no per-host allowlist. Restrict what the service itself can reach, or leave network off, where repository code must not reach internal systems.
 
+### See whether only boxes are blocked
+
+When setup stops because a box cannot reach its package registry, the app tries the same connections from the box and from the service. It tests the registries and the proxy named in `AF_SANDBOX_ENV`, directly and through the proxy. The chat shows the results with its first command, and the service logs `Box and service network compared`. Passwords are left out, but the hosts can be internal.
+
+- **The service connects and the box does not**: the sandbox is the difference, not the service's network.
+- **Neither connects**: the network blocks the whole service.
+- **Both connect**: the network is open. Look at sign-ins, certificates and `NO_PROXY`.
+
+`connected` and `answered` mean the other side replied, even if it then refused access.
+
 ### Find out why downloads fail
 
 Ask a chat to run exactly this, in a repository without a Node.js project so that no install runs first. It changes nothing. It prints no proxy address, but the registry line can show an internal one.

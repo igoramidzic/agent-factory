@@ -11,6 +11,7 @@ import {
   parseFileList,
   projectRoot,
   resolveDataDir,
+  type NetworkTargets,
   type Env,
   type SandboxProvider,
   type ScmProvider,
@@ -123,6 +124,30 @@ export function sandboxNetworkNotice(
   if (proxied(source) && !proxied(sandboxCommandEnv(env, source)))
     return "This service uses a proxy that chat boxes do not get, so their downloads can fail. Name its variables in AF_SANDBOX_ENV: HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy,NO_PROXY,no_proxy.";
   return undefined;
+}
+
+/** The registries and proxy that boxes are told to use, for comparing networks. */
+export function boxNetworkTargets(
+  env: Env,
+  source: Record<string, string | undefined> = process.env,
+): NetworkTargets {
+  const values = sandboxCommandEnv(env, source);
+  const usable = (value: string | undefined): value is string =>
+    value !== undefined && /^https?:\/\//i.test(value) && URL.canParse(value);
+  const seen = new Set<string>();
+  const registries = Object.entries(values)
+    .filter(([name]) => /registry|index_url/i.test(name))
+    .map(([, value]) => value)
+    .filter((value) => {
+      if (!usable(value) || seen.has(new URL(value).host)) return false;
+      return Boolean(seen.add(new URL(value).host));
+    });
+  return {
+    proxy: [values.https_proxy, values.HTTPS_PROXY, values.http_proxy, values.HTTP_PROXY].find(
+      usable,
+    ),
+    registries: registries.length ? registries : ["https://registry.npmjs.org"],
+  };
 }
 
 export function createSandboxProvider(

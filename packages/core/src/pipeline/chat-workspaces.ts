@@ -19,6 +19,12 @@ import {
 import type { ScmProvider } from "../ports/scm";
 import { captureContent, content, validateContent, type DraftContent } from "./drafts";
 import { checkoutSnapshot, commandLog, sanitizeExecutionText } from "./execution";
+import {
+  compareNetwork,
+  NETWORK_CHECK_MS,
+  type NetworkSide,
+  type NetworkTargets,
+} from "./network-check";
 import { shellQuote } from "./shell";
 import { NON_INTERACTIVE_ENV, planVerification } from "./verify";
 
@@ -42,6 +48,8 @@ export interface ChatWorkspaceOptions {
   warn?: (message: string) => void;
   /** How boxes started and commands ended, for the operator. Never what a command was or printed. */
   log?: (level: "info" | "warn", fields: Record<string, unknown>, message: string) => void;
+  /** What to try from the service too when a box cannot reach its package registry. */
+  network?: { targets: NetworkTargets; service: NetworkSide };
   /** Wait before starting a box again. Default one second, then two. */
   startRetryMs?: number;
 }
@@ -325,6 +333,31 @@ export class ChatWorkspaces {
     return probe?.exitCode !== 0 || probe.stdout.trim() !== "unreachable";
   }
 
+  /** The same connections from the box and from this service: which of them is blocked? */
+  private async compare(box: Sandbox, claim: ExecutionClaim, signal: AbortSignal) {
+    const { network } = this.options;
+    if (!network) return "";
+    const results = await compareNetwork(
+      network.targets,
+      async (program, input) =>
+        (await box.exec(node(program), { signal, stdin: input, timeoutMs: NETWORK_CHECK_MS }))
+          .stdout,
+      network.service,
+      signal,
+    );
+    signal.throwIfAborted();
+    this.options.log?.(
+      "warn",
+      { chat: claim.taskId, command: claim.id, results },
+      "Box and service network compared",
+    );
+    return [
+      "[box] The same connections from this box and from the service that runs it:",
+      ...results.map((r) => `  ${r.route}: box ${r.box}, service ${r.service}`),
+      "",
+    ].join("\n");
+  }
+
   /**
    * One setup command. It is stopped when the server it downloads from proves to
    * be out of reach: left alone it would retry until its time limit.
@@ -505,6 +538,7 @@ export class ChatWorkspaces {
           } else if (unreachable) {
             workspace.setupNote += `[box] This box cannot reach ${unreachable}, so trying again will not help. Package managers run offline here until it can: only packages already in the box can be used.\n`;
             workspace.unreachable = unreachable;
+            workspace.setupNote += await this.compare(box, claim, signal);
           }
           break;
         }
