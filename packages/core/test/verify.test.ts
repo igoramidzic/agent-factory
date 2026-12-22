@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ExecResult, Sandbox } from "../src";
 import { runChecks } from "../src/pipeline/verify";
 
@@ -24,6 +24,20 @@ function fakeSandbox(fails: (command: string, running: number) => boolean) {
 }
 
 describe("runChecks", () => {
+  it("fails a timed-out check even when the command exits with code zero", async () => {
+    const { sandbox } = fakeSandbox(() => false);
+    vi.spyOn(sandbox, "exec").mockResolvedValue({
+      exitCode: 0,
+      timedOut: true,
+      stdout: "",
+      stderr: "",
+    });
+
+    const [report] = await runChecks(sandbox, ["test"], null, 1000);
+
+    expect(report).toMatchObject({ passed: false, timedOut: true, failedOnBase: false });
+  });
+
   it("runs one check after another unless asked otherwise", async () => {
     const fake = fakeSandbox(() => false);
     const reports = await runChecks(fake.sandbox, ["lint", "test"], null, 1000);
