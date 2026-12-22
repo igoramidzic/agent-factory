@@ -89,7 +89,8 @@ for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do [ -
 ```
 
 - **`HTTPS_PROXY missing`**: the box does not get the proxy. Check `AF_SANDBOX_ENV` and the proxy variables on the revision that serves traffic.
-- **`HTTPS_PROXY set`, and npm through the proxy fails**: the network does not allow the public registry. Point the box at an internal one.
+- **`HTTPS_PROXY set`, and npm through the proxy times out**: the box cannot reach the proxy. Check its address and whether the service's network may connect to it.
+- **`HTTPS_PROXY set`, and npm through the proxy is reset or refused**: the proxy most likely does not allow the public registry. Point the box at an internal one.
 - **npm through the proxy answers `200`**: downloads work now.
 
 ### Size the service

@@ -237,25 +237,17 @@ Report counts, reasons and those answers only. Omit project identifiers, address
 
 ### Prepare box network access for dev
 
-Dependency installs in dev fail with `Connection reset by peer`. The earlier Cloud Run job ran commands in its own container, on the job's network, with the company proxy passed on through `AF_SANDBOX_ENV`. Boxes start with network off and get only the variables named there. Hydrogen, compare the two and draft the settings that restore it. Change no file in either checkout. The operator decides whether to apply the draft.
+Dependency installs in dev fail. A check inside a box found that boxes have network and get the proxy variables, but the proxy never answers (the connection times out). Connecting to the public npm registry without the proxy is reset. Installs worked in the earlier Cloud Run job. Hydrogen, find what differs. Change no file in either checkout. The operator decides what to apply.
 
-1. Report the effective value of `AF_SANDBOX_CLOUD_RUN_EGRESS` on the running dev revision and every place that could set it: service definitions, the image and deploy scripts.
-2. Report what the dev service can reach: the connector or direct VPC egress, the egress setting, the internal ranges its firewall rules allow and what the outbound proxy permits. A box with network reaches the same.
-3. List the names, without values, of the proxy and certificate variables that the service sets and that the job's last definition set. Look in the job's Terraform history too. Report `AF_SANDBOX_ENV` for both, and the job's connector and egress setting next to the service's.
-4. For npm, Python, NuGet, Cargo and Go, report whether packages must come from an internal registry, whether it needs a sign-in, and whether the workspace image or the repositories already point to it. Never report a credential.
-5. Draft this change for the dev service only, as a patch outside both checkouts. Keep names already in `AF_SANDBOX_ENV`. Leave out proxy variables the service does not set, and add any the job had and the service lacks.
+1. Compare the dev service with the job's last definition, from the Terraform history if the job is gone. For each, report the VPC connector or direct VPC network and subnet, the egress setting, the network tags and the service account.
+2. Report whether `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` have the same values in both. Answer same or different, without the values.
+3. Search the resources repository for firewall rules and routes that mention the proxy or the connector's range. Report whether the dev service's network may reach the proxy's address and port.
+4. For npm, Python, NuGet, Cargo and Go, report how company projects get packages: an internal registry or the proxy, whether it needs a sign-in, and whether `NO_PROXY` covers its host. Look in the build files of other company projects and in the build arguments of this image. Never report a credential.
+5. Report whether the workspace image or the repositories already point to that registry, and whether the image holds the company certificates.
+6. Report every place that sets `AF_VERIFY_TIMEOUT_SECONDS`. The default for each setup command is now 300 seconds.
+7. Draft the smallest change for the dev service only, as a patch outside both checkouts. If an internal registry needs no sign-in, add its address to `AF_SANDBOX_ENV` as `npm_config_registry=<REGISTRY_URL>` and `pnpm_config_registry=<REGISTRY_URL>`, and keep the names already there. If it needs a sign-in, draft nothing for it and report that: commands in a box can read every variable they get.
 
-   ```dotenv
-   AF_SANDBOX_CLOUD_RUN_EGRESS=true
-   AF_SANDBOX_ENV=HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy,NO_PROXY,no_proxy
-   ```
-
-6. Report every place that sets `AF_VERIFY_TIMEOUT_SECONDS`. The default for each setup command is now 300 seconds. Include removing an override of 900 in the draft.
-7. Confirm that the workspace image holds the company certificates. Boxes do not get them from the service.
-
-After the operator applies it, `Chat box started` must show `network: true` and the startup warning about the proxy must be gone. Then repeat the metadata check under [Operator checks in dev](#operator-checks-in-dev).
-
-Report the answers and the patch path to the operator in chat. Put no address, project identifier or registry name in either repository.
+Report the answers and the patch path to the operator in chat. Put no address, project identifier or registry name in the upstream repository.
 
 ## Optional Jira plugin
 
