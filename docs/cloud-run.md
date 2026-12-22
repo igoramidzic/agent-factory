@@ -93,6 +93,21 @@ for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do [ -
 - **`HTTPS_PROXY set`, and npm through the proxy is reset or refused**: the proxy most likely does not allow the public registry. Point the box at an internal one.
 - **npm through the proxy answers `200`**: downloads work now.
 
+### Find out which addresses a box can reach
+
+Use this when installs fail with an internal registry. Ask a chat to run exactly this. It takes under a minute and changes nothing. It prints internal host names and addresses, so keep the output private. It leaves out any proxy password.
+
+```bash
+r=$(npm config get registry); r=${r%/}; h=${r#*://}; h=${h%%/*}; h=${h##*@}; p=${https_proxy:-$HTTPS_PROXY}; p=${p#*://}; p=${p##*@}; p=${p%/}; echo "proxy: ${p:-none}"; echo "no_proxy: ${no_proxy:-$NO_PROXY}"; case $h in *:*) ;; *) h=$h:443;; esac; for a in $h $p; do n=${a%:*}; i=$(getent ahostsv4 "$n" | awk '{print $1}' | sort -u | tr '\n' ' '); if [ -z "$i" ]; then echo "$a: name not found"; elif timeout 8 bash -c "exec 3<>/dev/tcp/$n/${a##*:}" 2>/dev/null; then echo "$a: connects ($i)"; else echo "$a: no connection ($i)"; fi; done; echo "registry as installs use it: $(curl -sS -m 10 -o /dev/null -w '%{http_code}' $r/left-pad 2>&1 | tr '\n' ' ')"; echo "registry without the proxy: $(curl -sS -m 10 -o /dev/null -w '%{http_code}' --noproxy '*' $r/left-pad 2>&1 | tr '\n' ' ')"
+```
+
+- **The registry answers `200` only without the proxy**: add its host to `NO_PROXY` and `no_proxy` on the service.
+- **The registry answers `200` as installs use it**: the box can download from it now.
+- **`no connection` for the registry**: the service's network does not let the box reach it. Compare its VPC settings and firewall rules with a service that can.
+- **`name not found`**: the box cannot look up internal names. Check the VPC settings and DNS.
+- **`401` or `403`**: the registry wants a sign-in or refuses access. Do not put a token in `AF_SANDBOX_ENV`, because every command in a box can read it.
+- **A certificate error**: the workspace image lacks the company certificates.
+
 ### Size the service
 
 Sandboxes share the instance's CPU and memory, and templates cannot set their own limits. A sandbox's files live in memory. Each workspace holds a checkout, its installed dependencies and its running command. Raise the memory limit to fit `AF_CHAT_WORKSPACES` workspaces beside the API, or lower that setting. Measure with real repositories. Sandboxes belong to one instance and are lost when it stops. The next command rebuilds the workspace from the pinned commit and saved draft.
