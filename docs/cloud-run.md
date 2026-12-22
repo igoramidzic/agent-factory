@@ -80,11 +80,19 @@ When setup shows many failed connections, the service checks from inside the box
 
 A sandbox with network reaches every address the service can reach, including internal ones on its VPC. There is no per-host allowlist. Restrict what the service itself can reach, or leave network off, where repository code must not reach internal systems.
 
+#### Packet size
+
+A sandbox's network interface takes 1,500 byte packets, but Cloud Run's route out carries 1,280. Larger ones are lost. Short exchanges work, and most TLS connections hang and end in `Connection reset by peer`. [Google lists this as a known issue](https://docs.cloud.google.com/run/docs/known-issues).
+
+The [Dockerfile](../Dockerfile) builds Google's workaround, a small [library](../deploy/sandbox/tcp-mss.c) that caps the packet size of new connections. The service loads it into every box that has network, so the template images need no change. The `packets` step of `Chat box started` says `limited: true` when it is in use. Otherwise its `output` says why not.
+
+It covers curl, git, Node.js, Python, npm, pnpm and other programs that use the system's C library. It does not cover programs that bypass it: Go programs, including `go mod download`, and statically linked ones.
+
 ### See whether only boxes are blocked
 
 When setup stops because a box cannot reach its package registry, the app tries the same connections from the box and from the service. It tests the registries and the proxy named in `AF_SANDBOX_ENV`, directly and through the proxy. The chat shows the results with its first command, and the service logs `Box and service network compared`. Passwords are left out, but the hosts can be internal.
 
-- **The service connects and the box does not**: the sandbox is the difference, not the service's network.
+- **The service connects and the box does not**: the sandbox is the difference, not the service's network. Check [packet size](#packet-size) first.
 - **Neither connects**: the network blocks the whole service.
 - **Both connect**: the network is open. Look at sign-ins, certificates and `NO_PROXY`.
 
@@ -133,10 +141,10 @@ other=""; r=$(npm config get registry); for p in "${https_proxy:-$HTTPS_PROXY}" 
 
 ### Ask for network access
 
-Use this when boxes reach other internal hosts, but not the package registry or a proxy. Fill in the capitals and send it to the network's owners. Leave out any username or password. Never commit a filled-in copy.
+Use this only when [the comparison](#see-whether-only-boxes-are-blocked) shows that the service cannot connect either. If only the box fails, the network is not the cause. Fill in the capitals and send it to the network's owners. Leave out any username or password. Never commit a filled-in copy.
 
 ```text
-curl fails from inside our Cloud Run sandbox, but the same sandbox reaches GitLab fine. So the network works, and it looks like the registry and proxies are blocked. Can you check the firewall, or point me to who can?
+Our Cloud Run service cannot reach the package registry or the proxies, but it reaches GitLab fine. It looks like the registry and proxies are blocked. Can you check the firewall, or point me to who can?
 
 From: Cloud Run service SERVICE, project PROJECT, REGION
 VPC connector: CONNECTOR (all traffic goes to the VPC)

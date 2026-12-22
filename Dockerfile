@@ -38,6 +38,12 @@ RUN update-ca-certificates
 ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
+# Loaded into every Cloud Run sandbox that has network. The source says why.
+COPY deploy/sandbox/tcp-mss.c /tmp/tcp-mss.c
+RUN gcc -shared -fPIC -O2 -nostdlib -o /usr/local/lib/af-tcp-mss.so /tmp/tcp-mss.c && \
+    rm /tmp/tcp-mss.c && \
+    test -z "$(LD_PRELOAD=/usr/local/lib/af-tcp-mss.so /bin/true 2>&1)"
+
 # SITE 5: the .NET SDKs tasks can use, as release channels, installed side by side.
 # DOTNET_INSTALL_URL is Microsoft's install script and DOTNET_FEED where it downloads
 # the SDKs from: name a mirror of each where the build cannot reach Microsoft, or set

@@ -34,6 +34,9 @@ import type { RunOptions, RunResult, SpawnFn } from "@af/sandbox-docker";
 /** Where Cloud Run mounts the CLI in a container that has the sandbox launcher. */
 export const CLOUD_RUN_SANDBOX_BIN = "/usr/local/gcp/bin/sandbox";
 
+/** Built from deploy/sandbox/tcp-mss.c, which says what it is for. */
+const PACKET_LIBRARY = "/usr/local/lib/af-tcp-mss.so";
+
 export type CloudRunSandboxOptions = {
   /** The sandbox template, by the name it has in the service's configuration. */
   template: string;
@@ -60,6 +63,8 @@ export type CloudRunSandboxOptions = {
   maxOutputBytes?: number;
   /** The CLI. Default: where Cloud Run mounts it. */
   bin?: string;
+  /** The library that keeps a sandbox's packets small. Default: where the Dockerfile builds it. */
+  packetLibrary?: string;
   /** Test seam: replaces child_process.spawn. */
   spawn?: SpawnFn;
 };
@@ -91,6 +96,7 @@ export PATH="\${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/b
 export HOME="\${HOME:-/tmp/af-home}"
 mkdir -p -- "$HOME" 2>/dev/null
 [ -w "$HOME" ] || { export HOME=/tmp/af-home; mkdir -p -- "$HOME"; }
+[ -z "\${5:-}" ] || [ ! -e "$5" ] || export LD_PRELOAD="$5\${LD_PRELOAD:+ $LD_PRELOAD}"
 if cd -- "$3"; then
   if command -v setsid >/dev/null 2>&1; then setsid -w bash -c '${RECORD_AND_RUN}' af-inner "$1" "$4"
   else bash -c '${RECORD_AND_RUN}' af-inner "$1" "$4"; fi
@@ -114,6 +120,14 @@ kill_tree() {
 kill_tree "$pid"
 kill -KILL -- "-$pid" 2>/dev/null
 exit 0
+`;
+// Kept only if it loads without a word: the loader would otherwise complain in the
+// output of every command.
+const ADD_LIBRARY = `
+cat > "$1" && said=$(LD_PRELOAD="$1" /bin/sh -c : 2>&1) && [ -z "$said" ] && exit 0
+rm -f -- "$1"
+echo "\${said:-could not be loaded}" >&2
+exit 1
 `;
 // What a sandbox runs while it waits for commands. Without one it would run the
 // image's own program, and stop taking commands when that program ends.
@@ -262,7 +276,31 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
     }
   }
 
-  function makeSandbox(id: string, workdir: string): Sandbox {
+  /**
+   * Cloud Run's way out drops packets that a sandbox takes to be fine, so its
+   * downloads hang. Returns the library in the sandbox that prevents it. Without
+   * one the sandbox still works, so a failure is reported and not thrown.
+   */
+  async function limitPackets(id: string, { signal, onStep }: SandboxSpec) {
+    const started = Date.now();
+    const path = `/tmp/${id}.so`;
+    const report = (limited: boolean, output?: string) =>
+      onStep?.({ step: "packets", ms: Date.now() - started, limited, output });
+    const library = await readFile(options.packetLibrary ?? PACKET_LIBRARY).catch(() => undefined);
+    if (!library) {
+      report(false, "This service's image lacks the library that limits packet size.");
+      return undefined;
+    }
+    const added = await inside(id, ["/bin/sh", "-c", ADD_LIBRARY, "af-packets", path], {
+      signal,
+      stdin: library,
+      timeoutMs: 15000,
+    });
+    report(added.exitCode === 0, added.exitCode === 0 ? undefined : describe(added));
+    return added.exitCode === 0 ? path : undefined;
+  }
+
+  function makeSandbox(id: string, workdir: string, library = ""): Sandbox {
     const resolvePath = (path: string): string => posix.resolve(workdir, path);
     let destroyed: Promise<void> | undefined;
 
@@ -293,6 +331,7 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
           statusFile,
           resolvePath(execOptions.cwd ?? "."),
           command,
+          ...(library ? [library] : []),
         );
 
         const result = await cli(args, {
@@ -421,7 +460,8 @@ export function createCloudRunSandboxProvider(options: CloudRunSandboxOptions): 
       }
       const prepared = await prepare(id, spec);
       if (prepared.error !== undefined) return fail(prepared.error);
-      return makeSandbox(id, prepared.workdir);
+      const library = options.egress ? await limitPackets(id, spec) : undefined;
+      return makeSandbox(id, prepared.workdir, library);
     },
 
     async cleanup(olderThanMs: number, abandoned?: SandboxAbandoned): Promise<number> {

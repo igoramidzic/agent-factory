@@ -535,6 +535,45 @@ describe.skipIf(process.platform === "win32")("the scripts, run by a stand-in CL
     expect((await sandbox.exec('echo "[$ONCE]"')).stdout).toBe("[]\n");
   });
 
+  it("limits packet size in a sandbox with network, and says when it could not", async () => {
+    const packetLibrary = join(root, "small.so");
+    const start = async (options: { egress?: boolean; packetLibrary: string }) => {
+      const steps: Record<string, unknown>[] = [];
+      const provider = createCloudRunSandboxProvider({
+        template: "workspace",
+        root: join(root, "records"),
+        workdir: join(root, "work"),
+        spawn: emulatedCli().spawn,
+        ...options,
+      });
+      const sandbox = await provider.create({ onStep: (step) => steps.push(step) });
+      const { stdout } = await sandbox.exec('printf "[%s]" "$LD_PRELOAD"', {
+        env: { LD_PRELOAD: "" },
+      });
+      rmSync(`/tmp/${sandbox.id}.so`, { force: true });
+      return { stdout, packets: steps.find((step) => step.step === "packets"), id: sandbox.id };
+    };
+
+    expect(await start({ egress: true, packetLibrary })).toMatchObject({
+      stdout: "[]",
+      packets: { limited: false, output: expect.stringContaining("lacks the library") as unknown },
+    });
+    // macOS ignores the variable. Linux refuses this file, and says so.
+    writeFileSync(packetLibrary, "not a library");
+    const refused = await start({ egress: true, packetLibrary });
+    if (process.platform === "linux") {
+      expect(refused).toMatchObject({ stdout: "[]", packets: { limited: false } });
+    } else {
+      expect(refused).toMatchObject({
+        stdout: `[/tmp/${refused.id}.so]`,
+        packets: { limited: true },
+      });
+    }
+    // Nothing leaves a sandbox without network, so there is nothing to limit.
+    const offline = await start({ packetLibrary });
+    expect(offline).toMatchObject({ stdout: "[]", packets: undefined });
+  });
+
   it("does not wait for a started sandbox to let go of the CLI's output", async () => {
     const cli = emulatedCli();
     let left: number | undefined;

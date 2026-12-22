@@ -237,17 +237,15 @@ Report counts, reasons and those answers only. Omit project identifiers, address
 
 ### Prepare box network access for dev
 
-Dependency installs in dev fail. A check inside a box found that boxes have network and get the proxy variables, but the proxy never answers (the connection times out). Connecting to the public npm registry without the proxy is reset. Installs worked in the earlier Cloud Run job. The operator found the same VPC connector and proxy settings on the service and the job, and boxes do reach GitLab. After a build that logs it is deployed, start with the result of `Box and service network compared` and [what it means](../cloud-run.md#see-whether-only-boxes-are-blocked). Hydrogen, find what differs. Change no file in either checkout. The operator decides what to apply.
+Dependency installs in dev failed because boxes lost large packets on the way out, a [known Cloud Run issue](../cloud-run.md#packet-size). The comparison in the chat showed that the service reaches the package registry and the box does not. The network, the connector and the proxy are not the cause, so ask for no firewall change. The fix needs a new image, because the Dockerfile builds the library.
 
-1. Compare the dev service with the job's last definition, from the Terraform history if the job is gone. For each, report the VPC connector or direct VPC network and subnet, the egress setting, the network tags and the service account.
-2. Report whether `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` have the same values in both. Answer same or different, without the values.
-3. Search the resources repository for firewall rules and routes that mention the proxy or the connector's range. Report whether the dev service's network may reach the proxy's address and port.
-4. For npm, Python, NuGet, Cargo and Go, report how company projects get packages: an internal registry or the proxy, whether it needs a sign-in, and whether `NO_PROXY` covers its host. Look in the build files of other company projects and in the build arguments of this image. Never report a credential.
-5. Report whether the workspace image or the repositories already point to that registry, and whether the image holds the company certificates.
-6. Report every place that sets `AF_VERIFY_TIMEOUT_SECONDS`. The default for each setup command is now 300 seconds.
-7. Draft the smallest change for the dev service only, as a patch outside both checkouts. If an internal registry needs no sign-in, add its address to `AF_SANDBOX_ENV` as `npm_config_registry=<REGISTRY_URL>` and `pnpm_config_registry=<REGISTRY_URL>`, and keep the names already there. If it needs a sign-in, draft nothing for it and report that: commands in a box can read every variable they get.
+1. Hydrogen, [update the local snapshot](#update-the-local-snapshot). Keep the company's edits to the Dockerfile and confirm it still has the step that builds `/usr/local/lib/af-tcp-mss.so` from `deploy/sandbox/tcp-mss.c`. That step needs `gcc`, which an earlier step installs.
+2. Report whether `AF_SANDBOX_ENV` still names the internal registry and the proxy variables. Keep them.
+3. Report every place that sets `AF_VERIFY_TIMEOUT_SECONDS`. The default for each setup command is now 300 seconds.
 
-Report the answers and the patch path to the operator in chat. Put no address, project identifier or registry name in the upstream repository.
+After the operator deploys it and no older revision runs, start a new chat on a Node.js repository and ask for its tests. In the log entry `Chat box started`, the `packets` step must say `limited: true`, and `Chat box setup finished` must follow. If setup still fails, report the comparison from the chat.
+
+Put no address, project identifier or registry name in the upstream repository.
 
 ## Optional Jira plugin
 
