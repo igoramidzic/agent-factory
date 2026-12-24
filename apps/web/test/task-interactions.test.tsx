@@ -1154,7 +1154,7 @@ const detailsRoom = () =>
   screen
     .getByRole("textbox", { name: "Message the agents" })
     .closest('[class*="@container"][class*="transition-[--rail]"]')
-    ?.classList.contains("[--rail:20rem]") ?? false;
+    ?.classList.contains("[--rail:1]") ?? false;
 
 it.each([
   { name: "makes room for open details", expected: true },

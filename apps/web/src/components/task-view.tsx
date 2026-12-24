@@ -27,6 +27,7 @@ import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timelin
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-changes";
+import { STILL } from "@/components/task-split";
 import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/activity";
 import { knownAgents } from "@/lib/agents";
@@ -180,16 +181,20 @@ function useDetailsShown() {
  * side) moves back right by as much of that as the room allows, staying centred in the whole
  * width until it would run into the details, and then just clear of them.
  *
- * Only `--rail`, the room the details take, is animated. The rest follows from it and the width
- * at that moment: the column never narrows on the way while it has room, and keeps up with a
- * window being resized. A transition on the padding itself would trail behind it.
+ * Only `--rail`, how far the details are open from 0 to 1, is animated. The rest follows from it
+ * and the width at that moment: the column never narrows on the way while it has room, and keeps
+ * up with a window being resized. A transition on the padding itself would trail behind it.
  */
 const chatRoom = (railOpen: boolean) =>
   cn(
-    "@container flex min-h-0 min-w-0 flex-1 flex-col pr-(--rail) transition-[--rail] duration-300 ease-panel motion-reduce:transition-none",
-    railOpen ? "[--rail:20rem]" : "[--rail:0px]",
+    "@container flex min-h-0 min-w-0 flex-1 flex-col pr-[calc(var(--rail)*20rem)] transition-[--rail] duration-300 ease-panel motion-reduce:transition-none",
+    STILL,
+    railOpen ? "[--rail:1]" : "[--rail:0]",
   );
-const RAIL_SHIFT = "pl-[clamp(0px,100cqw-51rem,var(--rail))]";
+// The shift it has with the details open (71rem is their width and the column's), in proportion
+// to how far they are. Limiting it to the room there is right now instead would spend the whole
+// move at the start or the end, as a jump.
+const RAIL_SHIFT = "pl-[calc(var(--rail)*clamp(0px,100cqw+var(--rail)*20rem-71rem,20rem))]";
 
 /**
  * A chat on its way, holding the shared chat box where the loaded chat will put it. Its row in
@@ -496,7 +501,10 @@ export function TaskView({
             aria-label="Chat details"
             inert={!railOpen}
             data-state={listed ? "open" : "closed"}
-            className="absolute right-0 max-h-[calc(100%-3.5rem)] w-80 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none"
+            className={cn(
+              "absolute right-0 max-h-[calc(100%-3.5rem)] w-80 overflow-y-auto bg-(--thread-bg) px-5 pt-5 pb-8 text-xs transition-opacity duration-200 data-[state=closed]:opacity-0 motion-reduce:transition-none",
+              STILL,
+            )}
           >
             {!task.environment && <h2 className="mb-2 text-muted-foreground/80">Details</h2>}
             <TaskDetails task={task}>{details}</TaskDetails>

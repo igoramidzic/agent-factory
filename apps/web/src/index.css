@@ -380,12 +380,12 @@
   --selection: #3e3b70;
 }
 
-/* Typed, so they can be animated: the room a chat's details take, and how far its side panel is
-   open and fills the window. */
+/* Typed, so they can be animated: how far a chat's details are open, and how far its side panel
+   is open and fills the window. */
 @property --rail {
-  syntax: "<length>";
+  syntax: "<number>";
   inherits: true;
-  initial-value: 0px;
+  initial-value: 0;
 }
 @property --panel-open {
   syntax: "<number>";

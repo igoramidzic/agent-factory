@@ -503,6 +503,14 @@ function TaskDetail({ id }: { id: string }) {
     if (wideSetup && !isSetup && panel !== "full" && !typing) openDocument(documentId);
   });
   const settledFeed = !feed.loading && !!task.data;
+  // What the chat arrives with, such as a sub-agent its address names, opens just after its
+  // history is in. Only what opens or closes from then on slides.
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    if (!settledFeed) return;
+    const timer = setTimeout(() => setArrived(true), 150);
+    return () => clearTimeout(timer);
+  }, [settledFeed]);
   useEffect(() => {
     if (!settledFeed) return;
     const seen = seenDocuments.current;
@@ -653,7 +661,7 @@ function TaskDetail({ id }: { id: string }) {
   // While the chat arrives, its panel and the shared box already stand where they will be.
   if (!task.data)
     return (
-      <TaskSplit state={panel} panel={sidePanel(null)}>
+      <TaskSplit still state={panel} panel={sidePanel(null)}>
         <TaskLoading id={id} panelOpen={panel !== "closed"}>
           {/* The shared box stays on screen while the chat arrives. */}
           {docked && (
@@ -838,6 +846,7 @@ function TaskDetail({ id }: { id: string }) {
 
   return (
     <TaskSplit
+      still={!arrived}
       state={shown}
       panel={sidePanel(
         data.setupEnvironment && !source ? (

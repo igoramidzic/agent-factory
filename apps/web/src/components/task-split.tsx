@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 export const SLIDE_MS = 300;
 // A little under half of what the sidebar leaves: the page keeps the larger share.
 const WIDTH = "clamp(26rem, 45cqw, 64rem)";
+/** For anything that slides as the panel or the details open: not while the page arrives. */
+export const STILL = "group-data-still/split:transition-none";
 /** Neither side is dragged narrower than this, in pixels. */
 const NARROWEST = 352;
 const KEY_STEP = 32;
@@ -35,11 +37,17 @@ function rememberedWidth(): number | null {
  * `full` gives the panel all of it. Where there is no room for both, the panel covers the page.
  */
 export function TaskSplit({
+  still = false,
   state,
   panel,
   width = WIDTH,
   children,
 }: {
+  /**
+   * The page is still arriving: whatever opens or makes room now is simply there. Everything in
+   * it that slides (`STILL`) waits for this to end, so it moves only for someone on the page.
+   */
+  still?: boolean;
   state: PanelState;
   panel: ReactNode;
   /** How wide the panel is beside the page until it is dragged. Just under half unless given. */
@@ -109,8 +117,9 @@ export function TaskSplit({
     <div
       ref={root}
       style={style}
+      data-still={still || undefined}
       className={cn(
-        "@container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden",
+        "group/split @container relative flex h-full min-h-0 w-full min-w-0 overflow-hidden",
         dragging && "cursor-col-resize select-none",
       )}
     >
@@ -124,6 +133,7 @@ export function TaskSplit({
           aria-hidden="true"
           className={cn(
             "h-full w-[calc(var(--panel-open)*var(--panel-width))] shrink-0 transition-[--panel-open] duration-300 ease-panel motion-reduce:transition-none",
+            STILL,
             openness,
           )}
         />
@@ -140,6 +150,7 @@ export function TaskSplit({
             !arrived &&
               (docked ? "starting:[--panel-open:0]" : "starting:translate-x-6 starting:opacity-0"),
             // It grows from its place to the whole window and back.
+            STILL,
             docked && openness,
             docked && (full ? "border-l-transparent [--panel-full:1]" : "[--panel-full:0]"),
           )}

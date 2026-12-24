@@ -23,6 +23,7 @@ import { ChatMark } from "@/components/chat-mark";
 import { EnvironmentManager } from "@/components/environments";
 import { GithubIcon } from "@/components/github-icon";
 import { GitlabIcon } from "@/components/gitlab-icon";
+import { STILL } from "@/components/task-split";
 import { useEnvironmentList } from "@/hooks/use-environments";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { RepositoryLink } from "@/components/repository-link";
@@ -473,6 +474,7 @@ export function TaskSummary({
           aria-hidden="true"
           className={cn(
             "-ml-2 shrink-0 transition-[width] duration-300 ease-panel motion-reduce:transition-none",
+            STILL,
             // Each toggle is 1.75rem with a 0.25rem gap, held 0.5rem from the edge: leave
             // room for every one shown, and a little more, so the actions never touch them.
             panel?.open

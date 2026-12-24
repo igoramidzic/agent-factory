@@ -234,7 +234,10 @@ it("opens the sub-agent its address names beside the chat, and names none once t
   others.set(ID(1), { task: mapChat, events: mapEvents() });
   // Where the sidebar leads for a sub-agent: the chat that started it, naming it.
   openTask(parent, parentEvents(), {}, `?agent=${ID(1)}`);
-  await screen.findByRole("region", { name: "Side panel" });
+  const side = await screen.findByRole("region", { name: "Side panel" });
+  // The chat arrives with it: it is simply there. Only what opens or closes later slides.
+  expect(side.closest("[data-still]")).not.toBeNull();
+  await waitFor(() => expect(side.closest("[data-still]")).toBeNull());
   await panel().findByRole("region", { name: "Session map, read-only" });
   expect(openTabs()).toEqual([["Sub-agents", "true"]]);
   // The main chat is open as ever, to write in.
