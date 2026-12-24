@@ -1,0 +1,124 @@
+import { SnowflakeIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { createSnow, drawSnow, stepSnow, type Ledge } from "@/lib/snow";
+import { cn, reducedMotion } from "@/lib/utils";
+
+const SNOW_KEY = "agent-factory.snow";
+/** About 30 frames a second: plenty for something this slow, at half the work. */
+const FRAME = 1000 / 30;
+
+/** Whether it snows. It does until turned off, unless this device asks for less motion. */
+function useSnowing() {
+  const [snowing, setSnowing] = useState(() => {
+    try {
+      const saved = localStorage.getItem(SNOW_KEY);
+      return saved ? saved === "on" : !reducedMotion();
+    } catch {
+      return false;
+    }
+  });
+  const toggle = () => {
+    setSnowing(!snowing);
+    try {
+      localStorage.setItem(SNOW_KEY, snowing ? "off" : "on");
+    } catch {
+      // It still holds until the page is left.
+    }
+  };
+  return [snowing, toggle] as const;
+}
+
+/** Snow behind the new chat page, and the button that turns it on and off. */
+export function Snow() {
+  const [snowing, toggle] = useSnowing();
+  return (
+    <>
+      {snowing && <SnowCanvas />}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Snow"
+        aria-pressed={snowing}
+        title={snowing ? "Turn snow off" : "Turn snow on"}
+        onClick={toggle}
+        className={cn(
+          "absolute top-2 right-2 z-10",
+          snowing ? "text-foreground" : "text-muted-foreground",
+        )}
+      >
+        <SnowflakeIcon />
+      </Button>
+    </>
+  );
+}
+
+function SnowCanvas() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    const context = canvas?.getContext("2d");
+    const page = canvas?.parentElement;
+    if (!canvas || !context || !page) return;
+
+    let snow = createSnow(0, 0);
+    const resize = () => {
+      const { clientWidth: width, clientHeight: height } = canvas;
+      if (width === snow.width && height === snow.height) return;
+      const scale = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      snow = createSnow(width, height);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    resize();
+
+    // Read every frame, since the box grows with its text and slides in from other pages.
+    const ledges = (): Ledge[] => {
+      const origin = canvas.getBoundingClientRect();
+      return Array.from(page.querySelectorAll("[data-snow-ledge]"), (element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          left: box.left - origin.left,
+          right: box.right - origin.left,
+          top: box.top - origin.top,
+          bottom: box.bottom - origin.top,
+        };
+      }).filter((ledge) => ledge.right > ledge.left);
+    };
+
+    let last = performance.now();
+    let color = "";
+    let colored = -Infinity;
+    // The browser stops asking for frames while the tab is hidden, so it costs nothing there.
+    let request = requestAnimationFrame(function frame(now) {
+      request = requestAnimationFrame(frame);
+      // A little early is on time: screens rarely refresh at an exact multiple.
+      if (now - last < FRAME - 4) return;
+      const seconds = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      // Follows a change of theme. Resizing the canvas also resets its colour.
+      if (now - colored > 500) {
+        colored = now;
+        color = getComputedStyle(canvas).color;
+      }
+      context.fillStyle = color;
+      const on = ledges();
+      stepSnow(snow, on, seconds);
+      drawSnow(context, snow, on);
+    });
+    return () => {
+      cancelAnimationFrame(request);
+      observer.disconnect();
+    };
+  }, []);
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 size-full text-foreground/20 dark:text-foreground/60"
+    />
+  );
+}

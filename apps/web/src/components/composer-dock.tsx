@@ -91,6 +91,7 @@ function Setup({ children }: { children: ReactNode }) {
     <div ref={outer} inert={!open} className={cn("overflow-hidden", !open && "h-0")}>
       <div
         ref={inner}
+        data-snow-ledge
         className={cn("mx-3 border border-b-0 border-input text-xs", !open && "translate-y-full")}
       >
         {shown}
@@ -198,7 +199,10 @@ export function ComposerForm({
       }}
     >
       <Setup>{setup}</Setup>
-      <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
+      <div
+        data-snow-ledge
+        className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
+      >
         {attachments && (
           <FileTray
             files={attachments}
