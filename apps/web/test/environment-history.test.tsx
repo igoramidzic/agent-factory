@@ -174,6 +174,30 @@ it("starts a chat from a folded row with the current environment and keeps the u
   );
 });
 
+it("starts a chat without an environment from Other chats and keeps the unsent message", async () => {
+  const createConversation = vi.fn<AgentFactoryClient["createConversation"]>(async () =>
+    chat("Started"),
+  );
+  const { user } = page({
+    chats: [chat("Old", { environment: first })],
+    client: { createConversation },
+  });
+  await user.click(await button("New chat in Launch"));
+  await button("Environment, Launch");
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await user.type(message, "Look around");
+  await user.click(await button("New chat without an environment"));
+  await button("Default environment");
+  expect(message.value).toBe("Look around");
+  expect(document.activeElement).toBe(message);
+  await user.click(await button("Send message"));
+  await waitFor(() => expect(createConversation).toHaveBeenCalledTimes(1));
+  const sent = createConversation.mock.calls[0]![0];
+  expect(sent).toMatchObject({ prompt: "Look around" });
+  expect(sent).not.toHaveProperty("environment");
+  expect(sent).not.toHaveProperty("repo");
+});
+
 it("highlights the environment chosen in the composer and restores it with the draft", async () => {
   const chats = [chat("Old", { environment: first })];
   const { user, view } = page({ chats });

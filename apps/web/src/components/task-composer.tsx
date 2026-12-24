@@ -149,20 +149,24 @@ export function TaskComposer() {
     create.reset();
   }
 
-  // Apply a sidebar choice once, never on Back or when the saved list refreshes.
+  // Null starts without an environment. Apply a sidebar choice once, never on Back or when the saved list refreshes.
   const location = useLocation();
   const navigation = useNavigationType();
   const requested =
     navigation === NavigationType.Push
-      ? (location.state as { newChatEnvironment?: string } | null)?.newChatEnvironment
+      ? (location.state as { newChatEnvironment?: string | null } | null)?.newChatEnvironment
       : undefined;
-  const chooseEnvironment = useEffectEvent((id: string) => {
+  const chooseEnvironment = useEffectEvent((id: string | null) => {
+    if (id === null) {
+      if (!create.isPending) selectRepositories([]);
+      return;
+    }
     const saved = environments.list.data?.find((item) => item.id === id);
     if (saved && catalog.data && !create.isPending)
       selectRepositories(environmentChoices(saved, catalog.data), { id, version: saved.version });
   });
   useLayoutEffect(() => {
-    if (requested) chooseEnvironment(requested);
+    if (requested !== undefined) chooseEnvironment(requested);
   }, [location.key, requested]);
 
   const insertPlugin = useEffectEvent(() => {
@@ -213,7 +217,7 @@ export function TaskComposer() {
         name="Start a chat"
         label="Message"
         placeholder="Do anything"
-        focusKey={requested ? location.key : "new-chat"}
+        focusKey={requested !== undefined ? location.key : "new-chat"}
         environmentId={environmentSupport ? environments.selected?.id : undefined}
         value={prompt}
         disabled={create.isPending}

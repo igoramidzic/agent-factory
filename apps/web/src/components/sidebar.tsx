@@ -667,7 +667,6 @@ function SectionToggle({
   open,
   onFold,
   state,
-  controls = false,
   children,
 }: {
   id: string;
@@ -675,8 +674,6 @@ function SectionToggle({
   onFold: () => void;
   /** The most pressing state among its chats, shown while they are folded away. */
   state: ChatState | undefined;
-  /** Whether controls take its dot's place on hover. */
-  controls?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -695,7 +692,7 @@ function SectionToggle({
           aria-hidden="true"
           className={cn("mr-auto size-3 motion-safe:transition-transform", !open && "-rotate-90")}
         />
-        {!open && <GroupMark state={state} className={cn(controls && SWAPPED)} />}
+        {!open && <GroupMark state={state} className={SWAPPED} />}
       </button>
     </h2>
   );
@@ -791,6 +788,7 @@ function ChatList({
     () => sidebarChats(tasks, saved.data, sort),
     [tasks, saved.data, sort],
   );
+  const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const seen = useSeenResults(user.id);
@@ -862,7 +860,6 @@ function ChatList({
                   open={sectionOpen}
                   onFold={() => fold(ENVIRONMENTS_SECTION)}
                   state={lead(environments.flatMap((group) => group.tasks))}
-                  controls
                 >
                   By environment
                 </SectionToggle>
@@ -907,10 +904,21 @@ function ChatList({
                 open={otherOpen}
                 onFold={() => fold(OTHER_SECTION)}
                 state={lead(other)}
-                controls={!environments.length}
               >
                 Other chats
               </SectionToggle>
+              <div className={ON_HOVER}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="New chat without an environment"
+                  title="New chat without an environment"
+                  onClick={() => void navigate("/", { state: { newChatEnvironment: null } })}
+                >
+                  <PlusIcon />
+                </Button>
+              </div>
               {!environments.length && options}
             </div>
             <Fold open={otherOpen}>
