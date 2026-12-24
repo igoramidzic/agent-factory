@@ -1763,6 +1763,31 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     }
   });
 
+  it("answers soon after a chat that was being written when its turn was claimed", async () => {
+    const { id } = await owner.createConversation({ prompt, requestId: crypto.randomUUID() });
+    // Holds the chat as a message being saved does.
+    const writer = await db.pool.connect();
+    try {
+      await writer.query("BEGIN");
+      await writer.query("SELECT 1 FROM tasks WHERE id=$1 FOR UPDATE", [id]);
+      const claim = vi.spyOn(db.store, "claimConversation");
+      stop = await startConversations(db.store, new ScriptedModel(() => []), settings, warn);
+      await vi.waitFor(() => expect(claim).toHaveBeenCalled());
+      expect(await claim.mock.results[0]!.value).toBeNull();
+      await writer.query("COMMIT");
+      // Well before the next scan of the whole queue, five seconds after the first.
+      await vi.waitFor(async () => expect((await owner.getTask(id)).status).not.toBe("queued"), {
+        timeout: 2500,
+      });
+    } finally {
+      vi.restoreAllMocks();
+      writer.release();
+      await stop?.();
+      stop = undefined;
+      await owner.deleteTask(id).catch(() => {});
+    }
+  });
+
   it("streams and resumes a private chat with the only box occupied and the task quota full", async () => {
     const { store } = db;
     const box = await owner.createTask({ repo: "ledger", prompt: "busy" });

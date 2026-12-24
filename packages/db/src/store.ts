@@ -3107,6 +3107,20 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     return this.claim(workerId, leaseMs, false, limit);
   }
 
+  /**
+   * Whether a chat turn could be claimed now. True right after a claim found nothing:
+   * the turn's row was being written at that instant and the claim skipped it.
+   */
+  async conversationWaiting(limit: number): Promise<boolean> {
+    const { rows } = await this.pool.query<{ waiting: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM tasks WHERE status='queued' AND NOT cancel_requested AND ${INFERENCE}
+                        AND (warm_until IS NULL OR warm_until <= now()))
+          AND (SELECT count(*) FROM tasks WHERE status='running' AND ${INFERENCE}) < $1 AS waiting`,
+      [limit],
+    );
+    return rows[0]!.waiting;
+  }
+
   async claimWork(workerId: string, leaseMs: number, limits: BoxLimits): Promise<WorkClaim | null> {
     const claim = await this.claim(workerId, leaseMs, false, undefined, limits);
     return claim

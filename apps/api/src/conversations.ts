@@ -35,6 +35,8 @@ import type { PgStore, ReviewRow } from "@af/db";
 import type { ConversationRepositories } from "./repositories";
 
 const LEASE_MS = 30_000;
+/** How soon to look again for a turn whose chat was being written when it was claimed. */
+const RETRY_MS = 50;
 /** Longest stretch of model work between two commands. */
 const TURN_MS = 600_000;
 
@@ -108,6 +110,7 @@ export async function startConversations(
   const agentLimit = env.AF_CHAT_SUBAGENTS ?? 0;
   let scanning: Promise<void> | undefined;
   let requested = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   async function execute(
     task: Task & { privateReview?: ReviewRow | undefined; analystConnected?: boolean },
@@ -711,7 +714,14 @@ export async function startConversations(
       requested = false;
       const worker = "conversation:" + randomUUID();
       const task = await store.claimConversation(worker, LEASE_MS, limit);
-      if (!task) break;
+      if (!task) {
+        // A message still being saved holds its chat, and nothing else announces its turn.
+        if (await store.conversationWaiting(limit)) {
+          clearTimeout(retry);
+          retry = setTimeout(wake, RETRY_MS);
+        }
+        break;
+      }
       const job = execute(task, worker)
         .catch(() => warn())
         .finally(() => {
@@ -757,6 +767,7 @@ export async function startConversations(
     await unsubscribe();
     await recovering;
     await scanning;
+    clearTimeout(retry);
     await Promise.all(active);
   };
 }
