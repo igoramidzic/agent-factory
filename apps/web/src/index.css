@@ -528,15 +528,18 @@
     }
   }
 
-  /* A sub-agent's blob turns and squeezes while that sub-agent works. */
-  --animate-wobble: wobble 1.3s ease-in-out infinite alternate;
+  /* A sub-agent's blob grows and shrinks a little, fading as it does, while that sub-agent
+   * works; set animation-duration and animation-delay so that no two keep time. */
+  --animate-swell: swell 1.5s ease-in-out infinite alternate;
 
-  @keyframes wobble {
+  @keyframes swell {
     from {
-      transform: rotate(-12deg);
+      opacity: 1;
+      transform: scale(1.06);
     }
     to {
-      transform: rotate(24deg) scale(0.78);
+      opacity: 0.4;
+      transform: scale(0.8);
     }
   }
 

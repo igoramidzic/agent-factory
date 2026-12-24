@@ -1,4 +1,4 @@
-import { agentShape, type AgentShapeName } from "@/lib/agents";
+import { agentPace, agentShape, type AgentShapeName } from "@/lib/agents";
 import { cn } from "@/lib/utils";
 
 /**
@@ -32,8 +32,8 @@ const SHAPES: Record<AgentShapeName, string> = {
 
 /**
  * A sub-agent's mark: a small solid blob, the same wherever that sub-agent is named. The
- * name always stands beside it, so it is left out of what a screen reader reads. It moves
- * while its sub-agent works.
+ * name always stands beside it, so it is left out of what a screen reader reads. It swells
+ * and fades while its sub-agent works, each at a pace of its own.
  */
 export function AgentShape({
   ordinal,
@@ -45,6 +45,7 @@ export function AgentShape({
   className?: string | undefined;
 }) {
   const { shape, color } = agentShape(ordinal);
+  const { duration, offset } = agentPace(ordinal);
   return (
     <svg
       aria-hidden="true"
@@ -52,7 +53,10 @@ export function AgentShape({
       data-shape={shape}
       viewBox="0 0 16 16"
       fill="currentColor"
-      className={cn("size-4 shrink-0", color, working && "motion-safe:animate-wobble", className)}
+      className={cn("size-4 shrink-0", color, working && "motion-safe:animate-swell", className)}
+      style={
+        working ? { animationDuration: `${duration}ms`, animationDelay: `${-offset}ms` } : undefined
+      }
     >
       <path d={SHAPES[shape]} />
     </svg>

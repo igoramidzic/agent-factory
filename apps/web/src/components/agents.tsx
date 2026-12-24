@@ -244,8 +244,10 @@ export function AgentReport({ item }: { item: Extract<TimelineItem, { kind: "age
   );
 }
 
+/** One sub-agent in the details. What it is doing while it works is said in the chat. */
 function ListedAgent({ agent }: { agent: KnownAgent }) {
   const { title, status, line } = useAgent(agent.taskId);
+  const running = status === "running";
   return (
     <ChatLink
       id={agent.taskId}
@@ -253,16 +255,12 @@ function ListedAgent({ agent }: { agent: KnownAgent }) {
     >
       {/* As wide as the icons of the facts above it, so the names line up. */}
       <span className="grid size-4 shrink-0 place-items-center">
-        <AgentShape ordinal={agent.ordinal} working={status === "running"} />
+        <AgentShape ordinal={agent.ordinal} working={running} />
       </span>
       <span className="min-w-0 flex-1 truncate">{title ?? agent.name}</span>
-      {line && (
+      {!running && line && (
         <span
-          className={cn(
-            "max-w-[55%] shrink-0 truncate",
-            status === "failed" && "text-negative",
-            status === "running" && "shimmer",
-          )}
+          className={cn("max-w-[55%] shrink-0 truncate", status === "failed" && "text-negative")}
         >
           {line}
         </span>

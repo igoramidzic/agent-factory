@@ -192,6 +192,28 @@ it("lists a chat's sub-agents with its details, leaving out the archived", async
   ]);
 });
 
+it("names a working sub-agent in the details without what it is doing", async () => {
+  const user = userEvent.setup();
+  openTask(
+    taskDetail({
+      ...parent,
+      agents: [
+        { ...MAP, title: "Session map", status: "running" },
+        { ...AUDIT, title: "Audit of tokens", status: "awaiting_input" },
+      ],
+    }),
+    parentEvents(),
+  );
+  await user.click(await screen.findByRole("button", { name: "Chat details" }));
+  const details = within(await screen.findByRole("dialog", { name: "Chat details" }));
+  const listed = within(details.getByRole("region", { name: "Sub-agents" }));
+  const [working, waiting] = listed.getAllByRole("link");
+  expect(working!.textContent).toBe("Session map");
+  expect(working!.querySelector("[class*=animate-swell]")).not.toBeNull();
+  // One that is held up still says so.
+  expect(waiting!.textContent).toBe("Audit of tokensWaiting for an answer");
+});
+
 it("says in a sub-agent's chat which chat started it and what that chat wrote", async () => {
   const agent = taskDetail({
     id: ID(1),
@@ -342,7 +364,7 @@ it("keeps each sub-agent at the end of the chat, with what it is doing, until it
     "Token auditWaiting to start",
   ]);
   // Only the one at work moves.
-  expect(lines().map((line) => !!line.querySelector("[class*=animate-wobble]"))).toEqual([
+  expect(lines().map((line) => !!line.querySelector("[class*=animate-swell]"))).toEqual([
     true,
     false,
   ]);

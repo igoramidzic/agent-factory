@@ -27,9 +27,24 @@ export type AgentShapeName = (typeof AGENT_SHAPES)[number]["shape"];
 
 /** The ninth sub-agent starts over with the first shape. */
 export function agentShape(ordinal: number): (typeof AGENT_SHAPES)[number] {
+  return AGENT_SHAPES[shapeIndex(ordinal)]!;
+}
+
+function shapeIndex(ordinal: number): number {
   const count = AGENT_SHAPES.length;
-  const index = Number.isFinite(ordinal) ? ((Math.trunc(ordinal) % count) + count) % count : 0;
-  return AGENT_SHAPES[index]!;
+  return Number.isFinite(ordinal) ? ((Math.trunc(ordinal) % count) + count) % count : 0;
+}
+
+/**
+ * How a sub-agent's blob moves while it works, in milliseconds: how long one swell takes and
+ * how far into it the blob starts. Stepping by the golden ratio keeps neighbours well apart,
+ * so blobs that appear together never move as one.
+ */
+export function agentPace(ordinal: number): { duration: number; offset: number } {
+  const step = (shapeIndex(ordinal) * 0.618) % 1;
+  const duration = Math.round(1300 + step * 700);
+  // There and back is two swells.
+  return { duration, offset: Math.round(step * 2 * duration) };
 }
 
 type Status = TaskDto["status"];

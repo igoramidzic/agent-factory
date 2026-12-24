@@ -4,6 +4,7 @@ import { buildTimeline } from "../src/lib/activity";
 import {
   AGENT_SHAPES,
   agentDoing,
+  agentPace,
   agentShape,
   agentsSummary,
   agentStatus,
@@ -38,6 +39,14 @@ it("gives each of a chat's first eight sub-agents its own shape and colour", () 
   expect(agentShape(21)).toBe(AGENT_SHAPES[5]);
   expect(agentShape(-1)).toBe(AGENT_SHAPES[7]);
   expect(agentShape(Number.NaN)).toBe(AGENT_SHAPES[0]);
+});
+
+it("moves each of a chat's first eight sub-agents at its own pace, from its own point", () => {
+  const paces = Array.from({ length: 8 }, (_, ordinal) => agentPace(ordinal));
+  expect(new Set(paces.map(({ duration }) => duration)).size).toBe(8);
+  expect(new Set(paces.map(({ duration, offset }) => offset / duration)).size).toBe(8);
+  expect(agentPace(8)).toEqual(agentPace(0));
+  expect(agentPace(Number.NaN)).toEqual(agentPace(0));
 });
 
 it("says what a sub-agent is doing, or how it ended", () => {
