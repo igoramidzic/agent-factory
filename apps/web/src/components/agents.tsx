@@ -15,6 +15,9 @@ import { cn } from "@/lib/utils";
  */
 export const KnownAgents = createContext<readonly KnownAgent[]>([]);
 
+/** The ID of the chat whose sub-agents are named here, which decides the marks they wear. */
+export const MainChat = createContext("");
+
 /**
  * Shows a chat's sub-agents beside it: the one named, or all of them. Absent where there
  * is nowhere to show them, and then nothing said of a sub-agent can be opened.
@@ -31,12 +34,14 @@ export function ChatLink({ id, ...props }: { id: string } & Omit<ComponentProps<
 export function useAgentsNow(refs: readonly AgentRef[]) {
   const rows = useLiveRows(refs.map((ref) => ref.taskId));
   const known = useContext(KnownAgents);
+  const chatId = useContext(MainChat);
   return refs.map((ref, index) => {
     const row = rows[index];
     const last = known.find((agent) => agent.taskId === ref.taskId);
     const status = row?.status ?? last?.status;
     return {
       ...ref,
+      chatId: row?.agent?.parentId ?? chatId,
       row,
       title: row?.title ?? last?.title ?? ref.name,
       status,
@@ -54,7 +59,7 @@ function AgentMarks({
   agents,
   most = 8,
 }: {
-  agents: readonly { taskId: string; ordinal: number; working: boolean }[];
+  agents: readonly { taskId: string; chatId: string; ordinal: number; working: boolean }[];
   most?: number;
 }) {
   if (!agents.length) return null;
@@ -62,7 +67,12 @@ function AgentMarks({
   return (
     <span className="flex shrink-0 items-center gap-1">
       {agents.slice(0, most).map((agent) => (
-        <AgentShape key={agent.taskId} ordinal={agent.ordinal} working={agent.working} />
+        <AgentShape
+          key={agent.taskId}
+          chatId={agent.chatId}
+          ordinal={agent.ordinal}
+          working={agent.working}
+        />
       ))}
       {more > 0 && <span>+{more}</span>}
     </span>
@@ -173,7 +183,7 @@ export function AgentNotice({ item }: { item: Extract<TimelineItem, { kind: "age
   const sent = report ? SENT[report.outcome] : note ? "sent a message" : "asked a question";
   return (
     <AgentsLine onOpen={open && !agent!.archived ? () => open(from.taskId) : undefined}>
-      <AgentShape ordinal={from.ordinal} />
+      <AgentShape chatId={agent!.chatId} ordinal={from.ordinal} />
       <span className="min-w-0 truncate">
         {agent!.title}{" "}
         <span className={cn(report?.outcome === "failed" && "text-negative")}>{sent}</span>
@@ -261,7 +271,10 @@ export function AgentFacts({ task }: { task: TaskDto & Pick<TaskDetailDto, "pare
     >
       <h2 className="mb-1 font-medium text-muted-foreground/70">Sub-agent</h2>
       <dl className="grid grid-cols-1">
-        <AgentFact label="Name" icon={<AgentShape ordinal={agent.ordinal} />}>
+        <AgentFact
+          label="Name"
+          icon={<AgentShape chatId={agent.parentId} ordinal={agent.ordinal} />}
+        >
           <span className="min-w-0 truncate">{agent.name}</span>
         </AgentFact>
         <AgentFact

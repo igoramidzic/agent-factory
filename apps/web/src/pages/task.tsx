@@ -834,7 +834,13 @@ function TaskDetail({ id }: { id: string }) {
             <RequestsPanel taskId={id} provider={requestsProvider} />
           )
         ) : tab?.tool === "sub-agents" ? (
-          <AgentsPanel agents={agents} news={news} selected={agentShown} onSelect={showAgent} />
+          <AgentsPanel
+            chatId={id}
+            agents={agents}
+            news={news}
+            selected={agentShown}
+            onSelect={showAgent}
+          />
         ) : tab?.tool === "side-chat" ? (
           <SideChat
             key={tab.id}

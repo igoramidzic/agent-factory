@@ -2,7 +2,7 @@ import type { TaskDto } from "@af/core/api-contract";
 import { ShapesIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
-import { KnownAgents } from "@/components/agents";
+import { KnownAgents, MainChat } from "@/components/agents";
 import { ChatFamily } from "@/components/sidebar";
 import { Timeline } from "@/components/timeline";
 import type { KnownAgent } from "@/lib/agents";
@@ -94,34 +94,36 @@ function Demo() {
           }}
         />
       </ul>
-      <KnownAgents value={known}>
-        <Timeline
-          items={[
-            {
-              kind: "user",
-              seq: 1,
-              at,
-              text: "How does sign-in work? Split it across sub-agents, and use Argon 3 for the token audit.",
-              steer: false,
-              automatic: false,
-            },
-            {
-              kind: "agents",
-              seq: 2,
-              at,
-              agents: known.map((agent, index) => ({ seq: 2 + index, name: agent.name, agent })),
-            },
-            {
-              kind: "agentMessage",
-              seq: 5,
-              at,
-              from: known[0]!,
-              text: "A session starts in `createSession` once the password check passes. It lasts 30 days and is renewed on each visit.",
-              report: { outcome: "completed", turn: 1 },
-            },
-          ]}
-        />
-      </KnownAgents>
+      <MainChat value={main.id}>
+        <KnownAgents value={known}>
+          <Timeline
+            items={[
+              {
+                kind: "user",
+                seq: 1,
+                at,
+                text: "How does sign-in work? Split it across sub-agents, and use Argon 3 for the token audit.",
+                steer: false,
+                automatic: false,
+              },
+              {
+                kind: "agents",
+                seq: 2,
+                at,
+                agents: known.map((agent, index) => ({ seq: 2 + index, name: agent.name, agent })),
+              },
+              {
+                kind: "agentMessage",
+                seq: 5,
+                at,
+                from: known[0]!,
+                text: "A session starts in `createSession` once the password check passes. It lasts 30 days and is renewed on each visit.",
+                report: { outcome: "completed", turn: 1 },
+              },
+            ]}
+          />
+        </KnownAgents>
+      </MainChat>
     </div>
   );
 }

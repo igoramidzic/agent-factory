@@ -7,6 +7,7 @@ import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
 import { AppShell } from "../src/components/app-shell";
 import { Toaster } from "../src/components/ui/sonner";
+import { agentShape } from "../src/lib/agents";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -436,9 +437,9 @@ it("lists sub-agents under the chat that started them, each on one line with its
   const under = within(list.getByRole("list", { name: "Sub-agents of Sign-in" }));
   const rows = under.getAllByRole("link");
   expect(rows.map((link) => [link.getAttribute("href"), shape(link)])).toEqual([
-    [`/c/${PARENT}?agent=Session%20map`, "clover"],
-    [`/c/${PARENT}?agent=Token%20audit`, "lattice"],
-    [`/c/${PARENT}?agent=Login%20tests`, "compass"],
+    [`/c/${PARENT}?agent=Session%20map`, agentShape(PARENT, 0)],
+    [`/c/${PARENT}?agent=Token%20audit`, agentShape(PARENT, 1)],
+    [`/c/${PARENT}?agent=Login%20tests`, agentShape(PARENT, 2)],
   ]);
   // Only a screen reader is told its state. What it is doing is left to its chat.
   expect(under.queryByText("Reading tokens.ts")).toBeNull();
@@ -532,7 +533,7 @@ it("keeps a sub-agent listed as a chat while the one that started it is not load
   workspace(tasks, { listTasks: async () => ({ tasks, agents: [orphan] }) });
   const list = within(await chats());
   const row = await list.findByRole("link", { name: "Token audit, Working" });
-  expect(shape(row)).toBe("lattice");
+  expect(shape(row)).toBe(agentShape(PARENT, 1));
   expect(list.queryByRole("list", { name: /^Sub-agents of/ })).toBeNull();
   expect(list.getAllByRole("link").map((link) => link.title)).toEqual([
     "Token audit",

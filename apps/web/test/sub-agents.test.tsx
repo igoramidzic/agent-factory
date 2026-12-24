@@ -11,6 +11,7 @@ import { AgentShape } from "../src/components/agent-shape";
 import { AgentsSection, KnownAgents } from "../src/components/agents";
 import { AgentsPanel } from "../src/components/agents-panel";
 import { Timeline } from "../src/components/timeline";
+import { AGENT_SHAPES, agentShape } from "../src/lib/agents";
 import { applyTaskChange } from "../src/lib/task-updates";
 import { TaskPage } from "../src/pages/task";
 import { renderPage } from "./render";
@@ -21,6 +22,8 @@ const at = "2026-12-24T12:00:00.000Z";
 const ref = (n: number, name: string) => ({ taskId: ID(n), name, ordinal: n - 1 });
 const MAP = ref(1, "Session map");
 const AUDIT = ref(2, "Token audit");
+/** The shape a sub-agent of the chat `ID(0)` wears, wherever it is shown. */
+const shapeOf = ({ ordinal }: { ordinal: number }) => agentShape(ID(0), ordinal);
 
 let seq = 0;
 const event = (type: EventDto["type"], payload: Record<string, unknown>): EventDto => ({
@@ -158,8 +161,8 @@ it("says in one line which sub-agents a chat started and how each one ended", as
   // Its chat was renamed since: the line uses the name it has now.
   const line = list.getByRole("button", { name: "Session map finished, Audit of tokens failed" });
   expect(marks(line)).toEqual([
-    ["clover", false],
-    ["lattice", false],
+    [shapeOf(MAP), false],
+    [shapeOf(AUDIT), false],
   ]);
   expect(within(line).getByText("Audit of tokens failed").className).toContain("text-negative");
   expect(within(line).getByText("Session map finished").className).not.toContain("text-negative");
@@ -192,7 +195,7 @@ it("opens the sub-agents beside the chat from that line, each with the start of 
   // What each one reported, as one plain line. The one put away is not listed.
   const map = done.getByRole("button", { name: /^Session map/ });
   expect(map.textContent).toContain("Sessions. They last 30 days. Renewal. On every visit.");
-  expect(marks(map)).toEqual([["clover", false]]);
+  expect(marks(map)).toEqual([[shapeOf(MAP), false]]);
   const audit = failed.getByText("Tokens are minted in mintToken after the session check.");
   expect(audit.className).toContain("text-negative");
   expect(panel().getAllByRole("listitem")).toHaveLength(2);
@@ -278,8 +281,8 @@ it("keeps a working sub-agent where it was started, with later messages after it
     name: "Audit of tokens finished, Session map started working",
   });
   expect(marks(line)).toEqual([
-    ["clover", true],
-    ["lattice", false],
+    [shapeOf(MAP), true],
+    [shapeOf(AUDIT), false],
   ]);
   const next = list.getByText("And how does sign-out work?");
   expect(line.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -300,8 +303,8 @@ it("counts a chat's sub-agents in one line of its details, which opens them besi
   const line = listed.getByRole("button", { name: "1 done, 1 failed" });
   expect(line.title).toBe("Show sub-agents");
   expect(marks(line)).toEqual([
-    ["clover", false],
-    ["lattice", false],
+    [shapeOf(MAP), false],
+    [shapeOf(AUDIT), false],
   ]);
   expect(listed.queryByRole("link")).toBeNull();
   await user.click(line);
@@ -326,8 +329,8 @@ it("counts one that waits for an answer as still at work, without moving its mar
   const line = within(details.getByRole("region", { name: "Sub-agents" })).getByRole("button");
   expect(line.textContent).toBe("2 working");
   expect(marks(line)).toEqual([
-    ["clover", true],
-    ["lattice", false],
+    [shapeOf(MAP), true],
+    [shapeOf(AUDIT), false],
   ]);
   // In the list, the one held up says so.
   await user.click(line);
@@ -408,7 +411,9 @@ it("shows a sub-agent's own chat to read: who started it, what that chat wrote, 
   const back = header.getByRole("link", { name: "How does sign-in work?" });
   expect(back.getAttribute("href")).toBe(`/c/${ID(0)}`);
   const title = header.getByRole("heading", { name: "Session map" });
-  expect(title.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape")).toBe("clover");
+  expect(title.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape")).toBe(
+    shapeOf(MAP),
+  );
   // Its brief and the later word are the main chat's. Only the last message is the person's.
   expect(screen.getAllByText("From the main chat")).toHaveLength(2);
   expect(screen.getAllByText("You")).toHaveLength(1);
@@ -464,7 +469,7 @@ it("lists with a sub-agent's details its name, the chat that started it and its 
   // Its own shape beside its name, and the way back to the chat that started it.
   expect(
     facts.getByText("Name").parentElement!.querySelector("[data-slot=agent-shape]"),
-  ).toHaveProperty("dataset.shape", "lattice");
+  ).toHaveProperty("dataset.shape", shapeOf(AUDIT));
   expect(facts.getByRole("link", { name: "How does sign-in work?" }).getAttribute("href")).toBe(
     `/c/${ID(0)}`,
   );
@@ -575,6 +580,7 @@ it("lists sub-agents by how far along they are, and stops one from its chat", as
   };
   const show = (selected?: string) => (
     <AgentsPanel
+      chatId={ID(0)}
       agents={agents}
       news={new Map([[ID(3), { at, report: "Left **early**." }]])}
       selected={selected}
@@ -608,7 +614,9 @@ it("lists sub-agents by how far along they are, and stops one from its chat", as
 });
 
 it("says so where a chat has no sub-agents left to list", () => {
-  renderPage(<AgentsPanel agents={[]} news={new Map()} selected={ID(1)} onSelect={vi.fn()} />);
+  renderPage(
+    <AgentsPanel chatId={ID(0)} agents={[]} news={new Map()} selected={ID(1)} onSelect={vi.fn()} />,
+  );
   screen.getByText("This chat has started no sub-agents.");
 });
 
@@ -652,13 +660,11 @@ it("draws without the app around it, as in a changelog demo, and says when a sta
 
 it("draws each sub-agent's mark in the one colour, out of a screen reader's way", () => {
   const shape = (ordinal: number, working = false) =>
-    renderToStaticMarkup(<AgentShape ordinal={ordinal} working={working} />);
-  expect(shape(0)).toMatch(/^<svg aria-hidden="true"[^>]*data-shape="clover"[^>]*text-chart-4/);
-  expect(shape(1)).toMatch(/data-shape="lattice"[^>]*text-chart-4/);
-  expect(shape(9)).toBe(shape(1));
-  const drawn = Array.from({ length: 8 }, (_, ordinal) => shape(ordinal));
-  expect(new Set(drawn).size).toBe(8);
+    renderToStaticMarkup(<AgentShape chatId={ID(0)} ordinal={ordinal} working={working} />);
+  const drawn = AGENT_SHAPES.map((_, ordinal) => shape(ordinal));
+  expect(new Set(drawn).size).toBe(AGENT_SHAPES.length);
   for (const svg of drawn) {
+    expect(svg).toMatch(/^<svg aria-hidden="true"[^>]*text-chart-4/);
     // Each is a pattern in two tones, inside its box, and still until its sub-agent works.
     expect(svg).toContain('viewBox="0 0 16 16"');
     expect(svg).toContain('opacity="0.4"');

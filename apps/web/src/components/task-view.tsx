@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AgentContext, TaskDetailDto, TaskDto } from "@af/core/api-contract";
-import { AgentFacts, AgentsSection, KnownAgents, OpenAgents } from "@/components/agents";
+import { AgentFacts, AgentsSection, KnownAgents, MainChat, OpenAgents } from "@/components/agents";
 import {
   hasTaskDetails,
   TaskDetails,
@@ -320,10 +320,12 @@ export function TaskView({
   const listedAgents = agents.filter((agent) => !agent.archived);
   if (listedAgents.length)
     details = (
-      <KnownAgents value={agents}>
-        {details}
-        <AgentsSection agents={listedAgents} onOpen={onAgents && (() => onAgents())} />
-      </KnownAgents>
+      <MainChat value={task.id}>
+        <KnownAgents value={agents}>
+          {details}
+          <AgentsSection agents={listedAgents} onOpen={onAgents && (() => onAgents())} />
+        </KnownAgents>
+      </MainChat>
     );
   // With nothing to list, the details stay out of the way and nothing offers to show them.
   const detailed = hasTaskDetails(task, details);
@@ -409,16 +411,18 @@ export function TaskView({
                     <PluginPreviewReady value={onPreviewReady}>
                       <RevealGrew value={onPreviewReady}>
                         <OpenRequest value={onRequest}>
-                          <KnownAgents value={agents}>
-                            <OpenAgents value={onAgents ?? null}>
-                              <Timeline
-                                onSideChat={onSideChat}
-                                items={items}
-                                live={live && !context?.compacting}
-                                requester={mine ? undefined : requester}
-                              />
-                            </OpenAgents>
-                          </KnownAgents>
+                          <MainChat value={task.id}>
+                            <KnownAgents value={agents}>
+                              <OpenAgents value={onAgents ?? null}>
+                                <Timeline
+                                  onSideChat={onSideChat}
+                                  items={items}
+                                  live={live && !context?.compacting}
+                                  requester={mine ? undefined : requester}
+                                />
+                              </OpenAgents>
+                            </KnownAgents>
+                          </MainChat>
                         </OpenRequest>
                       </RevealGrew>
                     </PluginPreviewReady>

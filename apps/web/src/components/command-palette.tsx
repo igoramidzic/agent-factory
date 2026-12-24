@@ -205,7 +205,7 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
                 {task.agent ? (
                   // Inside a span, so the item does not paint the shape in its own colour.
                   <span className="flex size-4 shrink-0 items-center justify-center">
-                    <AgentShape ordinal={task.agent.ordinal} />
+                    <AgentShape chatId={task.agent.parentId} ordinal={task.agent.ordinal} />
                   </span>
                 ) : (
                   <StatusIcon />

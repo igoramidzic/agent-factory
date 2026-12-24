@@ -388,7 +388,7 @@ export function TaskSummary({
               task.agent && "flex items-center gap-2",
             )}
           >
-            {task.agent && <AgentShape ordinal={task.agent.ordinal} />}
+            {task.agent && <AgentShape chatId={task.agent.parentId} ordinal={task.agent.ordinal} />}
             <TaskTitle key={task.id} title={task.title} className="block truncate" />
           </h1>
           <DropdownMenu modal={false}>

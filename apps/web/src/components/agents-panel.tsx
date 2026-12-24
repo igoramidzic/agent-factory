@@ -3,7 +3,7 @@ import { ArrowLeftIcon, SquareIcon } from "lucide-react";
 import { useMemo } from "react";
 import { toast } from "sonner";
 import { AgentShape } from "@/components/agent-shape";
-import { KnownAgents, useAgentsNow } from "@/components/agents";
+import { KnownAgents, MainChat, useAgentsNow } from "@/components/agents";
 import { Request, useFollowLatest } from "@/components/task-view";
 import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -61,7 +61,12 @@ function AgentEntry({
       onClick={onOpen}
       className="flex w-full min-w-0 cursor-pointer items-center gap-3 px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
     >
-      <AgentShape ordinal={agent.ordinal} working={agent.working} className="size-6" />
+      <AgentShape
+        chatId={agent.chatId}
+        ordinal={agent.ordinal}
+        working={agent.working}
+        className="size-6"
+      />
       <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
         <span className="flex min-w-0 items-baseline gap-3">
           <span className="min-w-0 flex-1 truncate text-sm">{agent.title}</span>
@@ -163,7 +168,12 @@ function AgentChat({ agent, onBack }: { agent: AgentNow; onBack: () => void }) {
         >
           <ArrowLeftIcon />
         </Button>
-        <AgentShape ordinal={agent.ordinal} working={agent.working} className="size-5" />
+        <AgentShape
+          chatId={agent.chatId}
+          ordinal={agent.ordinal}
+          working={agent.working}
+          className="size-5"
+        />
         <h2 title={agent.title} className="min-w-0 flex-1 truncate text-sm font-medium">
           {agent.title}
         </h2>
@@ -245,7 +255,11 @@ function Shown({
  * The sub-agents a chat started, beside it: all of them listed, or the chat of the one
  * `selected`, which leads back to the list.
  */
-export function AgentsPanel(props: {
+export function AgentsPanel({
+  chatId,
+  ...props
+}: {
+  chatId: string;
   /** Those that still have a chat to open, oldest first. */
   agents: readonly KnownAgent[];
   /** What the chat's own events say of each. */
@@ -254,8 +268,10 @@ export function AgentsPanel(props: {
   onSelect: (agentId: string | undefined) => void;
 }) {
   return (
-    <KnownAgents value={props.agents}>
-      <Shown {...props} />
-    </KnownAgents>
+    <MainChat value={chatId}>
+      <KnownAgents value={props.agents}>
+        <Shown {...props} />
+      </KnownAgents>
+    </MainChat>
   );
 }

@@ -30,15 +30,20 @@ const tool = (name: string, summary: string, phase = "started") =>
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 
-it("gives each of a chat's first eight sub-agents its own shape", () => {
-  const first = Array.from({ length: 8 }, (_, ordinal) => agentShape(ordinal));
-  expect(new Set(first).size).toBe(8);
-  expect(first.slice(0, 3)).toEqual(["clover", "lattice", "compass"]);
-  // The ninth starts over, and a number that makes no sense still gets a shape.
-  expect(agentShape(8)).toBe(AGENT_SHAPES[0]);
-  expect(agentShape(21)).toBe(AGENT_SHAPES[5]);
-  expect(agentShape(-1)).toBe(AGENT_SHAPES[7]);
-  expect(agentShape(Number.NaN)).toBe(AGENT_SHAPES[0]);
+it("deals each chat's sub-agents the shapes in a random order of its own", () => {
+  const count = AGENT_SHAPES.length;
+  const dealt = (chatId: string) => AGENT_SHAPES.map((_, ordinal) => agentShape(chatId, ordinal));
+  const chats = Array.from({ length: 200 }, (_, n) => `chat-${n}`);
+  // No shape comes twice before all have been dealt, and a chat always deals them alike.
+  for (const chat of chats) expect(new Set(dealt(chat)).size).toBe(count);
+  expect(dealt(chats[0]!)).toEqual(dealt(chats[0]!));
+  // Chats differ, and any shape can come first.
+  expect(new Set(chats.map((chat) => dealt(chat).join())).size).toBe(chats.length);
+  expect(new Set(chats.map((chat) => agentShape(chat, 0))).size).toBe(count);
+  // Once all are dealt it starts over, and a number that makes no sense still gets a shape.
+  expect(agentShape("a", count)).toBe(agentShape("a", 0));
+  expect(agentShape("a", -1)).toBe(agentShape("a", count - 1));
+  expect(agentShape("a", Number.NaN)).toBe(agentShape("a", 0));
 });
 
 it("starts a mark's fade where the shared clock is, so marks fade in step", () => {

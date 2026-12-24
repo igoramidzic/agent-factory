@@ -4,12 +4,13 @@
  */
 import type { AgentRef, TaskDetailDto, TaskDto } from "@af/core/api-contract";
 import { summarize, toolLabel, type TimelineItem } from "./activity";
+import { random } from "./box-art";
 import { STEP_LABEL } from "./steps";
 import { isActive } from "./task-list";
 
 /**
- * A chat's sub-agents each get a mark of their own, in the order it started them: a small
- * pattern of two tones. The outline alone tells them apart, so they all share one colour.
+ * The marks sub-agents wear: small patterns of two tones. The outline alone tells them
+ * apart, so they all share one colour.
  */
 export const AGENT_SHAPES = [
   "clover",
@@ -20,6 +21,14 @@ export const AGENT_SHAPES = [
   "bars",
   "halves",
   "burst",
+  "petals",
+  "hourglass",
+  "crescent",
+  "chevrons",
+  "cross",
+  "pyramid",
+  "cube",
+  "fan",
 ] as const;
 
 export type AgentShapeName = (typeof AGENT_SHAPES)[number];
@@ -27,9 +36,28 @@ export type AgentShapeName = (typeof AGENT_SHAPES)[number];
 /** The one colour every sub-agent's mark is drawn in. */
 export const AGENT_COLOR = "text-chart-4";
 
-/** The ninth sub-agent starts over with the first shape. */
-export function agentShape(ordinal: number): AgentShapeName {
-  return AGENT_SHAPES[shapeIndex(ordinal)]!;
+/**
+ * The shape of the sub-agent a chat started as its `ordinal`th. Each chat deals the shapes
+ * in a random order of its own, drawn from its ID, so a sub-agent looks the same wherever
+ * and whenever it is shown. None comes twice until all have been dealt.
+ */
+export function agentShape(chatId: string, ordinal: number): AgentShapeName {
+  return shuffled(AGENT_SHAPES, chatId)[shapeIndex(ordinal)]!;
+}
+
+/** The items in an order that looks random and is always the same for the same seed. */
+function shuffled<T>(items: readonly T[], seed: string): T[] {
+  // FNV-1a, to make a number of the seed.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < seed.length; index++)
+    hash = Math.imul(hash ^ seed.charCodeAt(index), 0x01000193);
+  const next = random(hash);
+  const order = [...items];
+  for (let last = order.length - 1; last > 0; last--) {
+    const pick = Math.floor(next() * (last + 1));
+    [order[last], order[pick]] = [order[pick]!, order[last]!];
+  }
+  return order;
 }
 
 function shapeIndex(ordinal: number): number {

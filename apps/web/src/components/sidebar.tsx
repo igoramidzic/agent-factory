@@ -337,7 +337,13 @@ function ChatRow({
   const agent = task.agent;
   const dotted = !agent || (state !== "working" && state !== "queued");
   const indent = under ? (nested ? UNDER_NAMED_CHAT : UNDER_CHAT) : nested && UNDER_NAME;
-  const shape = agent && <AgentShape ordinal={agent.ordinal} working={task.status === "running"} />;
+  const shape = agent && (
+    <AgentShape
+      chatId={agent.parentId}
+      ordinal={agent.ordinal}
+      working={task.status === "running"}
+    />
+  );
   return (
     <div
       onPointerEnter={() => setHovered(true)}

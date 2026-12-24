@@ -6,6 +6,7 @@ import { useLocation } from "react-router";
 import { expect, it, vi } from "vitest";
 import { CommandPalette } from "../src/components/command-palette";
 import { AppThemes } from "../src/components/themes";
+import { agentShape } from "../src/lib/agents";
 import { renderPage } from "./render";
 import { taskDetail } from "./task-detail";
 
@@ -198,7 +199,7 @@ it("finds a sub-agent by name once something is typed, marked with its shape", a
   await user.keyboard("sign-in");
   const found = await screen.findByRole("option", { name: /Sub-agent, .*Sign-in token audit/ });
   expect(found.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape")).toBe(
-    "lattice",
+    agentShape("chat", 1),
   );
   const own = screen.getByRole("option", { name: /How does sign-in work\?/ });
   expect(own.querySelector("[data-slot=agent-shape]")).toBeNull();
