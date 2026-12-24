@@ -8,6 +8,8 @@ import { jiraWriteSchema, jiraIssueKey } from "./jira-plugin";
 export type { JiraWrite } from "./jira-plugin";
 import { chatTurnSchema, chatIntentSchema, implementationPlanSchema } from "./chat";
 export * from "./chat";
+import { documentRefSchema } from "./document-contract";
+export * from "./document-contract";
 import {
   AUTOMATION_KINDS,
   EFFORTS,
@@ -422,6 +424,9 @@ const repositoryTool = z.enum([
   "spawn_agent",
   "message_agent",
   "message_parent",
+  "write_document",
+  "edit_document",
+  "read_document",
 ]);
 export type RepositoryTool = z.infer<typeof repositoryTool>;
 
@@ -475,6 +480,8 @@ const activity = z.object({
   summary: z.string(),
   /** Set by spawn_agent and message_agent once the sub-agent is known. */
   agent: agentRefSchema.optional(),
+  /** Set by write_document and edit_document: the version they saved. A new one is also in the start. */
+  document: documentRefSchema.optional(),
 });
 export const repositoryToolActivitySchema = z.discriminatedUnion("phase", [
   activity.extend({ phase: z.literal("started") }),
@@ -1752,6 +1759,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    which batches messages for the next turn. 409 while the
  *                                    task waits for an answer (answer with /reply instead).
  *   GET  /tasks/:id/messages/:seq/files -> ChatFile[]    Private previews of the sent files.
+ *   GET  /tasks/:id/documents     -> DocumentDto[]       What the chat's agent wrote, oldest first.
+ *   GET  /tasks/:id/documents/:documentId -> DocumentContent  query: version, the latest by default.
  *   POST /tasks/:id/messages/queue -> TaskDetailDto       body: QueuedMessageAction
  *   POST /tasks/:id/cancel        -> TaskDetailDto
  *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
@@ -1833,6 +1842,9 @@ export const ROUTES = {
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
   messageFiles: (id: string, seq: number) =>
     `/tasks/${encodeURIComponent(id)}/messages/${seq}/files`,
+  documents: (id: string) => `/tasks/${encodeURIComponent(id)}/documents`,
+  document: (id: string, documentId: string) =>
+    `/tasks/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`,
   extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,

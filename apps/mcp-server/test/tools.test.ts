@@ -53,6 +53,8 @@ function fakeClient(overrides: Partial<Record<keyof AgentFactoryClient, unknown>
     reply: vi.fn(() => Promise.resolve(makeTask({ status: "queued" }))),
     actOnQueuedMessage: vi.fn(),
     sideChats: vi.fn(),
+    documents: vi.fn(),
+    document: vi.fn(),
     askSideChat: vi.fn(),
     sendMessage: vi.fn(() => Promise.resolve(makeTask({ status: "queued", turns: 2 }))),
     extendWorkspace: vi.fn(() => Promise.resolve(makeTask())),

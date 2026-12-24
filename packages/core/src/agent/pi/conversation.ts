@@ -45,6 +45,7 @@ import {
 } from "./publication-offer";
 import { declareTool, result } from "./tools";
 import { webFetchTool, webPolicy } from "../web";
+import { documentPolicy, documentTools } from "../documents";
 import {
   parentAgentTools,
   parentMessageTool,
@@ -299,6 +300,7 @@ export async function answer(input: ConversationOptions) {
   const delegating = freeform && !prepare && input.reviewEvidence === undefined;
   const subagents = delegating ? input.subagents : undefined;
   const parentAgent = delegating ? input.parentAgent : undefined;
+  const documents = delegating ? input.documents : undefined;
   if (
     !revision &&
     (general
@@ -328,7 +330,7 @@ export async function answer(input: ConversationOptions) {
                 " If unclear ask which repository. Never propose for mere questions or discussion."
               : " Private changes are unavailable here.")
           : generalChat +
-            (analyst || connected || web || subagents || parentAgent
+            (analyst || connected || web || subagents || parentAgent || documents
               ? ""
               : " No tools are available.")
         : policy(
@@ -348,6 +350,7 @@ export async function answer(input: ConversationOptions) {
     (web ? " " + webPolicy : "") +
     (subagents ? " " + subagentPolicy(subagents, editing) : "") +
     (parentAgent ? " " + subagentRole : "") +
+    (documents ? " " + documentPolicy(documents) : "") +
     (connection === "disconnected"
       ? " If asked to use Codebase Analyst, explain that it requires a personal GitLab sign-in and Connect or Reconnect Codebase Analyst in Account. Never request tokens."
       : "") +
@@ -826,12 +829,17 @@ export async function answer(input: ConversationOptions) {
       );
   }
   // Declared apart from the reading tools, so they stay when the reading limit is reached.
-  const delegate = <Input>(definition: AgentToolDefinition<Input>) =>
+  const delegate = <Input>(definition: AgentToolDefinition<Input>, strict = true) =>
     tools.push(
-      declareTool(declarations, definition, async (toolCallId, args) => {
-        const output = await definition.run(toolCallId, definition.schema.parse(args));
-        return result(output.content, output.isError);
-      }),
+      declareTool(
+        declarations,
+        definition,
+        async (toolCallId, args) => {
+          const output = await definition.run(toolCallId, definition.schema.parse(args));
+          return result(output.content, output.isError);
+        },
+        strict,
+      ),
     );
   if (subagents) {
     const work = Boolean(revision && (execute || editing));
@@ -844,6 +852,13 @@ export async function answer(input: ConversationOptions) {
     delegate(message);
   }
   if (parentAgent) delegate(parentMessageTool(parentAgent, input.onActivity));
+  const writing = documents && documentTools(documents, input.onActivity);
+  if (writing) {
+    // Not strict: with the tools above, the provider's grammar would grow too large.
+    delegate(writing.write, false);
+    delegate(writing.edit, false);
+    delegate(writing.read, false);
+  }
   let steered = false;
   let attempted = false;
   const history: ModelMessage[] = transcript.parse(input.history ?? []);
@@ -989,6 +1004,7 @@ export async function answer(input: ConversationOptions) {
       convertToLlm: () => [],
       toolExecution: "parallel",
       async finishTurn({ toolResults }) {
+        await writing?.settle();
         const target = attempted || steered ? undefined : repo.discovery?.workIn;
         if (target && input.selectTarget) {
           attempted = true;
@@ -1084,7 +1100,10 @@ export async function answer(input: ConversationOptions) {
         }
         timing.firstAnswerMs = null;
         const kept = messages.length;
-        function discard(code: "output_limit" | "malformed_tool_call" | "unexpected_tool_call") {
+        async function discard(
+          code: "output_limit" | "malformed_tool_call" | "unexpected_tool_call",
+        ) {
+          await writing?.settle();
           // Its tool calls were never run and its text is half a thought: neither may
           // look like something that happened.
           messages.length = kept;
@@ -1111,6 +1130,9 @@ export async function answer(input: ConversationOptions) {
                   (declarations.edit_files
                     ? " Send a small edit_files batch at a time. For a long file, create the first part, then extend it with replace."
                     : "") +
+                  (writing
+                    ? " For a long document, write the first part, then extend it with edit_document."
+                    : "") +
                   " Keep any written answer short."),
           });
           return undefined;
@@ -1131,6 +1153,7 @@ export async function answer(input: ConversationOptions) {
           () => {
             timing.firstTokenMs ??= elapsed();
           },
+          writing?.onInput,
         ).catch((error: unknown) => {
           if (
             error instanceof AgentError &&

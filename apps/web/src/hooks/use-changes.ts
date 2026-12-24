@@ -40,12 +40,13 @@ function remembered(taskId: string): PanelState | undefined {
 const tabKey = (taskId: string) => `agent-factory.panel-tabs:${taskId}`;
 
 /**
- * A tab in a task's panel. A side chat's tab is that chat, so each side chat has its own.
+ * A tab in a task's panel. A side chat's tab is that chat, and a document's that document,
+ * so each has its own.
  * A tab with no tool yet is a new tab, which lists what it can become.
  */
 export type PanelTab = {
   id: string;
-  tool: "changes" | "side-chat" | "requests" | "sub-agents" | null;
+  tool: "changes" | "side-chat" | "requests" | "sub-agents" | "document" | null;
 };
 /** `closed` is the last tab, kept on screen while the panel slides away. */
 type Tabs = { tabs: PanelTab[]; active: string | null; closed?: string };
@@ -53,15 +54,15 @@ const CHANGES: PanelTab = { id: "changes", tool: "changes" };
 const REQUESTS: PanelTab = { id: "requests", tool: "requests" };
 const AGENTS: PanelTab = { id: "sub-agents", tool: "sub-agents" };
 type Tool = NonNullable<PanelTab["tool"]>;
-/** Changes, requests and sub-agents have one tab each. Every side chat has its own. */
-const tabFor = (tool: Tool, chatId?: string): PanelTab =>
+/** Changes, requests and sub-agents have one tab each. Every side chat and document has its own. */
+const tabFor = (tool: Tool, id?: string): PanelTab =>
   tool === "changes"
     ? CHANGES
     : tool === "requests"
       ? REQUESTS
       : tool === "sub-agents"
         ? AGENTS
-        : { id: chatId ?? crypto.randomUUID(), tool };
+        : { id: id ?? crypto.randomUUID(), tool };
 const isTab = (tab: unknown): tab is PanelTab => {
   const t = tab as PanelTab | null;
   return (
@@ -70,7 +71,8 @@ const isTab = (tab: unknown): tab is PanelTab => {
       t.tool === "changes" ||
       t.tool === "side-chat" ||
       t.tool === "requests" ||
-      t.tool === "sub-agents")
+      t.tool === "sub-agents" ||
+      t.tool === "document")
   );
 };
 
@@ -144,8 +146,8 @@ export function usePanelTabs(
     tabs,
     active,
     select: useCallback((id: string) => update((s) => ({ ...s, active: id })), [update]),
-    /** Opens the changes, the requests or the sub-agents, or a side chat in its own tab. */
-    open: useCallback((tool: Tool, chatId?: string) => show(tabFor(tool, chatId)), [show]),
+    /** Opens the changes, the requests or the sub-agents, or a side chat or document in its own tab. */
+    open: useCallback((tool: Tool, id?: string) => show(tabFor(tool, id)), [show]),
     /** Opens a new tab, or shows the one already open. */
     add: useCallback(
       () =>
@@ -157,9 +159,9 @@ export function usePanelTabs(
         }),
       [update],
     ),
-    /** Makes a new tab into a tool, or a side chat already started. */
+    /** Makes a new tab into a tool, a side chat already started or a document. */
     pick: useCallback(
-      (tabId: string, tool: Tool, chatId?: string) => show(tabFor(tool, chatId), tabId),
+      (tabId: string, tool: Tool, id?: string) => show(tabFor(tool, id), tabId),
       [show],
     ),
     /** Closes a tab. Says whether any are left; the last stays on screen as the panel goes. */

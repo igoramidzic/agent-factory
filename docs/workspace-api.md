@@ -88,6 +88,19 @@ type AgentMessage = {
 
 Text with `from` never authorizes an edit, a publication, Jira or a repository selection. Only the requester's own messages do. A sub-agent may change files only when the requester's message in the parent chat asked for changes. That permission also covers the parent's `combine_changes` tool, which merges those sub-agents' saved drafts into the parent's draft. It appears as an ordinary private edit (`draft` and `execution` events), not as `agent.tool` activity.
 
+### Documents
+
+Apply migration [0043](../packages/db/migrations/0043_documents.sql) before upgrading the API. A conversation's agent writes documents with its own tools. No route creates or changes one. Only the requester can read them, and deleting the task deletes them.
+
+- `client.documents(taskId)` reads `GET /v1/tasks/:id/documents`: `{ id, name, title, version, pending?, characters, createdAt, updatedAt }[]`, oldest first, each at its latest version.
+- `client.document(taskId, documentId, version?)` reads `GET /v1/tasks/:id/documents/:documentId`. It returns one version with its `content` and a list of all `versions`. Without `version` it returns the latest. A missing document or version returns 404.
+
+`name` is unique in its chat regardless of case, and its extension sets the format. Use `documentKind(name)` to choose a view. Treat `content` as untrusted: never add an `.html` or `.svg` document to a page of your own origin.
+
+A line of a Markdown document that holds only `<!-- pending: … -->` marks a part still to be written, and `pending` counts them. A version with any is filled in place, so its content can change while `version` stays the same. Read it again after every `agent.tool` event that names it. A version without any never changes.
+
+`write_document`, `edit_document` and `read_document` appear as `agent.tool` activity. The `finished` event of a save carries `document`. The `started` event of a new Markdown document carries it too, because the document opens at its title while the call is still being written.
+
 ### Model and thinking changes
 
 When `detail.chat.models` is present, follow-up turns accept an optional `turn.model` from its `available` list and an optional `turn.effort` of `low`, `medium` or `high`. The chat keeps each setting until it changes. Include a fresh request ID if you change the settings on a retry. An unlisted selection returns 400. Check `catalog.imageModels` or `detail.chat.imageModels` before attaching images to the selected model.
@@ -273,7 +286,10 @@ type RepositoryTool =
   | "search_files"
   | "search_code"
   | "read_diff"
-  | "read_instructions";
+  | "read_instructions"
+  | "write_document"
+  | "edit_document"
+  | "read_document";
 type RepositoryToolActivity = {
   tool: RepositoryTool;
   toolCallId: string;
@@ -285,6 +301,7 @@ type RepositoryToolActivity = {
     model?: string;
     effort?: "low" | "medium" | "high";
   };
+  document?: { id: string; name: string; title: string; version: number; pending?: number };
 } & (
   { phase: "started" } | { phase: "finished"; durationMs: number; isError: boolean; error?: string }
 );

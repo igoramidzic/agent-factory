@@ -3,6 +3,7 @@ import { Page } from "@/components/layout/page";
 import { PluginPreviewReady } from "./plugin-actions";
 import { RevealGrew } from "./reveal";
 import { OpenSource, type Source } from "./source-preview";
+import { DocumentsSection, OpenDocument } from "./documents";
 import { ArrowDownIcon } from "lucide-react";
 import {
   useCallback,
@@ -29,6 +30,7 @@ import { useSideBySide } from "@/hooks/use-changes";
 import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/activity";
 import { knownAgents } from "@/lib/agents";
+import { knownDocuments } from "@/lib/documents";
 import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
@@ -247,6 +249,7 @@ export function TaskView({
   onSource,
   onSideChat,
   onAgents,
+  onDocument,
   onRequest,
   onLatest,
   onPreviewReady,
@@ -263,6 +266,8 @@ export function TaskView({
   onSideChat?: ((id: string) => void) | undefined;
   /** Shows the chat's sub-agents beside it: the one named, or all of them. */
   onAgents?: ((agentId?: string) => void) | undefined;
+  /** Shows a document beside the chat, at the version given or the latest. */
+  onDocument?: ((id: string, version?: number) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto &
     Pick<TaskDetailDto, "parent" | "agents"> & {
@@ -326,6 +331,14 @@ export function TaskView({
           <AgentsSection agents={listedAgents} onOpen={onAgents && (() => onAgents())} />
         </KnownAgents>
       </MainChat>
+    );
+  const documents = useMemo(() => knownDocuments(items), [items]);
+  if (documents.length)
+    details = (
+      <>
+        {details}
+        <DocumentsSection documents={documents} onOpen={onDocument} />
+      </>
     );
   // With nothing to list, the details stay out of the way and nothing offers to show them.
   const detailed = hasTaskDetails(task, details);
@@ -414,12 +427,14 @@ export function TaskView({
                           <MainChat value={task.id}>
                             <KnownAgents value={agents}>
                               <OpenAgents value={onAgents ?? null}>
-                                <Timeline
-                                  onSideChat={onSideChat}
-                                  items={items}
-                                  live={live && !context?.compacting}
-                                  requester={mine ? undefined : requester}
-                                />
+                                <OpenDocument value={onDocument ?? null}>
+                                  <Timeline
+                                    onSideChat={onSideChat}
+                                    items={items}
+                                    live={live && !context?.compacting}
+                                    requester={mine ? undefined : requester}
+                                  />
+                                </OpenDocument>
                               </OpenAgents>
                             </KnownAgents>
                           </MainChat>

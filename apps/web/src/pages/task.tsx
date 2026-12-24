@@ -3,6 +3,7 @@ import {
   mentionsJira,
   promptSuggestionSchema,
   publicationOfferSchema,
+  type DocumentRef,
   type MessageTurn,
   type QueuedMessageAction,
 } from "@af/core/api-contract";
@@ -45,6 +46,7 @@ import { ChatLink } from "@/components/agents";
 import { AgentsPanel } from "@/components/agents-panel";
 import { ChatRepositoryAction, useAttachRepository } from "@/components/chat-repository-action";
 import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
+import { DocumentPanel, documentIcon } from "@/components/documents";
 import { PublishButton, currentOffer, publishVerb, publishing } from "@/components/publication";
 import { EditedFiles } from "@/components/edited-files";
 import { Page } from "@/components/layout/page";
@@ -100,13 +102,21 @@ import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
-import { buildTimeline, messageFiles } from "@/lib/activity";
+import { buildTimeline, messageFiles, type WrittenDocument } from "@/lib/activity";
 import { AGENT_PARAM, agentNews, knownAgents } from "@/lib/agents";
+import { knownDocuments } from "@/lib/documents";
 import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import { markSeenInFront } from "@/lib/seen-results";
 import { useSession } from "@/lib/session";
 import { applyTaskChange } from "@/lib/task-updates";
+
+const NO_DOCUMENTS: WrittenDocument[] = [];
+const documentTab = ({ id, name, title }: DocumentRef): SidePanelTab => ({
+  id,
+  label: title,
+  icon: documentIcon(name),
+});
 
 export function TaskPage() {
   const { id = "" } = useParams();
@@ -302,6 +312,11 @@ function TaskDetail({ id }: { id: string }) {
   );
   const news = useMemo(() => agentNews(items), [items]);
   const agentsAvailable = !!task.data?.mine && agents.length > 0;
+  // What this chat's agent wrote, each opened in a tab of its own. One shows its latest
+  // version, also as it changes, until another is chosen.
+  const written = useMemo(() => knownDocuments(items), [items]);
+  const documents = task.data?.mine ? written : NO_DOCUMENTS;
+  const [versions, setVersions] = useState<Readonly<Record<string, number | undefined>>>({});
   // The address names the sub-agent shown beside the chat, so a link can lead to one.
   const [search, setSearch] = useSearchParams();
   const agentShown = search.get(AGENT_PARAM) ?? undefined;
@@ -324,6 +339,7 @@ function TaskDetail({ id }: { id: string }) {
     (t) =>
       (t.tool !== "side-chat" || sideChatAvailable) &&
       (t.tool !== "requests" || !!requestsProvider) &&
+      (t.tool !== "document" || documents.some(({ id }) => id === t.id)) &&
       (t.tool !== "sub-agents" || agentsAvailable),
     panel !== "closed",
   );
@@ -468,6 +484,32 @@ function TaskDetail({ id }: { id: string }) {
     },
     [openTab, setPanel, panel, showAgent, agentShown],
   );
+  const openDocument = useCallback(
+    (documentId: string, version?: number) => {
+      setSource(undefined);
+      setVersions((shown) => ({ ...shown, [documentId]: version }));
+      openTab("document", documentId);
+      setPanel(panel === "full" ? "full" : "open");
+    },
+    [openTab, setPanel, panel],
+  );
+  // A document opens by itself as it is written, where it leaves the chat in view. Not those
+  // the chat already had, and never over something being typed in the panel.
+  const seenDocuments = useRef<Set<string>>(undefined);
+  const showWritten = useEffectEvent((documentId: string) => {
+    const typing = document.activeElement?.matches(
+      '[aria-label="Side panel"] :is(textarea, input, [role="textbox"])',
+    );
+    if (wideSetup && !isSetup && panel !== "full" && !typing) openDocument(documentId);
+  });
+  const settledFeed = !feed.loading && !!task.data;
+  useEffect(() => {
+    if (!settledFeed) return;
+    const seen = seenDocuments.current;
+    seenDocuments.current = new Set(documents.map(({ id }) => id));
+    const added = seen && documents.findLast(({ id }) => !seen.has(id));
+    if (added) showWritten(added.id);
+  }, [settledFeed, documents]);
   // Going to an address that names a sub-agent opens it beside the chat, each time: the
   // panel may have been closed since the last visit.
   const showNamedAgent = useEffectEvent(() => openAgents(agentShown));
@@ -507,7 +549,9 @@ function TaskDetail({ id }: { id: string }) {
                   }
                 : t.tool === "sub-agents"
                   ? { id: t.id, label: "Sub-agents", icon: BotIcon }
-                  : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
+                  : t.tool === "document"
+                    ? documentTab(documents.find(({ id }) => id === t.id)!)
+                    : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
         );
   if (source) tabs.push({ id: "source", label: source.label, icon: FileTextIcon });
 
@@ -818,6 +862,8 @@ function TaskDetail({ id }: { id: string }) {
                 ? side.chats.map((c) => ({ ...c, state: side.state(c.id) }))
                 : undefined
             }
+            documents={documents}
+            onDocument={(documentId) => panelTabs.pick(tab.id, "document", documentId)}
             onTool={(tool) => panelTabs.pick(tab.id, tool)}
             onChat={(chatId) => panelTabs.pick(tab.id, "side-chat", chatId)}
           />
@@ -833,6 +879,15 @@ function TaskDetail({ id }: { id: string }) {
           ) : (
             <RequestsPanel taskId={id} provider={requestsProvider} />
           )
+        ) : tab?.tool === "document" ? (
+          <DocumentPanel
+            key={tab.id}
+            taskId={id}
+            document={documents.find((document) => document.id === tab.id)!}
+            version={versions[tab.id]}
+            live={live}
+            onVersion={(version) => setVersions((shown) => ({ ...shown, [tab.id]: version }))}
+          />
         ) : tab?.tool === "sub-agents" ? (
           <AgentsPanel
             chatId={id}
@@ -868,6 +923,7 @@ function TaskDetail({ id }: { id: string }) {
         onRequest={requestsProvider ? openRequest : undefined}
         onSideChat={sideChatAvailable ? openSideChat : undefined}
         onAgents={agentsAvailable ? openAgents : undefined}
+        onDocument={documents.length ? openDocument : undefined}
         onSource={(file) => {
           setSource(file);
           setPanel("open");

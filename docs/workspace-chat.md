@@ -100,6 +100,26 @@ Only your own messages give permission. A sub-agent can change files only when y
 
 A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can start 24 in all. They do not count toward your own limit of active chats. Stopping the main chat leaves its sub-agents running: stop each one from the Sub-agents panel or in its own chat. Archiving or deleting the main chat does the same to its sub-agents once none of them is working.
 
+## Documents
+
+Ask for a document, report, page, table or diagram and the agent writes it as a file of its own that opens beside the chat. It also starts one itself when a result is worth keeping. Documents belong to the chat, only you can read them, and they never enter a repository or a draft.
+
+A Markdown document opens as soon as it has a title. Each part the agent still has to write shimmers with a few words on what will go there, and the agent replaces it as its research turns something up. If the turn stops first, those parts say **Not written**. Ask the agent to go on to have them filled in. Other formats arrive complete.
+
+| Name ends in        | Shown as                  | Download                                 |
+| ------------------- | ------------------------- | ---------------------------------------- |
+| `.md`               | A page to read            | Word, PDF or Markdown                    |
+| `.html`             | A working page            | The file                                 |
+| `.svg`              | A drawing                 | The file                                 |
+| `.csv`              | A table, up to 1,000 rows | The file, which opens in any spreadsheet |
+| Another text format | Its text                  | The file                                 |
+
+Ask for a change in the chat and the agent saves the next version. Choose an earlier one from **Version** above the document. Sections being filled in for the first time do not add versions. Reopen a document from its card in the chat, from the chat's details or from a new tab in the panel. A document opens by itself only while it is being written and only where the window has room for both.
+
+An `.html` document runs in an isolated frame. It has no network access, storage or forms, cannot read the app or your session, and its links to other sites do not open. Word and PDF files are made in your browser from the Markdown. **PDF** opens the print dialog, where you save the file. Pictures in them become links.
+
+A document holds up to 200,000 characters. A chat holds up to 50 documents with 200 versions each. Deleting the chat deletes them. Sub-agents report in text and cannot write documents.
+
 ## Changing models
 
 Select the model beside **Send** to choose another model for this chat. A preview appears above the composer. Choose the original model again to undo the switch before sending. Once you send, a line above the message records the switch. Hover over the information icon, focus it or tap it to learn how switching can affect earlier context.

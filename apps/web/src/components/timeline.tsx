@@ -1,4 +1,5 @@
 import { AgentNotice, StartedAgents } from "./agents";
+import { DocumentCards } from "./documents";
 import { PluginActions } from "./plugin-actions";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
@@ -708,10 +709,10 @@ function entryKey(item: Entry, previous: Entry | undefined) {
 const isReply = (item: Entry, previous: Entry | undefined) =>
   item.kind === "message" && previous?.kind === "chatWork" && previous.rows.length > 0;
 
-/** What an entry follows, past the sub-agents a reply started between its work and itself. */
+/** What an entry follows, past what a reply started or wrote between its work and itself. */
 function followed(entries: Entry[], index: number) {
   let at = index - 1;
-  while (entries[at]?.kind === "agents") at -= 1;
+  while (entries[at]?.kind === "agents" || entries[at]?.kind === "documents") at -= 1;
   return entries[at];
 }
 
@@ -964,6 +965,12 @@ function Item({
       return (
         <Row at={undefined} className="py-0.5">
           <StartedAgents agents={item.agents} live={live} />
+        </Row>
+      );
+    case "documents":
+      return (
+        <Row at={undefined}>
+          <DocumentCards documents={item.documents} live={live} />
         </Row>
       );
     case "agentMessage":
@@ -1235,7 +1242,7 @@ export const Timeline = memo(function Timeline({
             previous={previous}
             live={
               live &&
-              (item.kind === "tools" || item.kind === "agents"
+              (item.kind === "tools" || item.kind === "agents" || item.kind === "documents"
                 ? index >= liveFrom
                 : index === entries.length - 1)
             }

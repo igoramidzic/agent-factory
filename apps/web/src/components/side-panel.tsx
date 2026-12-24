@@ -10,8 +10,10 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
+import type { DocumentRef } from "@af/core/api-contract";
 import { useEffect, useEffectEvent, useRef, type ReactNode } from "react";
 import { ChatMark, GroupMark } from "@/components/chat-mark";
+import { documentIcon } from "@/components/documents";
 import { Button } from "@/components/ui/button";
 import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { cn } from "@/lib/utils";
@@ -218,17 +220,21 @@ export function SidePanel({
   );
 }
 
-/** A new tab lists what it can become: a tool, or a side chat started before. */
+/** A new tab lists what it can become: a tool, a document, or a side chat started before. */
 export function NewTab({
   tools,
   chats,
+  documents,
   onTool,
   onChat,
+  onDocument,
 }: {
   tools: readonly { id: PanelTool; label: string; hint: string; icon: LucideIcon }[];
   chats?: readonly { id: string; title: string; state?: ChatState | undefined }[] | undefined;
+  documents: readonly DocumentRef[];
   onTool: (tool: PanelTool) => void;
   onChat: (chatId: string) => void;
+  onDocument: (documentId: string) => void;
 }) {
   const item = cn(
     "flex min-h-10 w-full cursor-pointer items-center gap-2 px-3 text-left text-sm outline-none",
@@ -252,6 +258,31 @@ export function NewTab({
             ))}
           </ul>
         </div>
+        {documents.length > 0 && (
+          <div>
+            <h2 id="panel-documents" className="mb-2 px-3 font-medium text-muted-foreground">
+              Documents
+            </h2>
+            <ul aria-labelledby="panel-documents" className="flex flex-col">
+              {documents.map(({ id, name, title }) => {
+                const Icon = documentIcon(name);
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      title={`${title} (${name})`}
+                      onClick={() => onDocument(id)}
+                      className={item}
+                    >
+                      <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">{title}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {!!chats?.length && (
           <div>
             <h2 id="panel-side-chats" className="mb-2 px-3 font-medium text-muted-foreground">

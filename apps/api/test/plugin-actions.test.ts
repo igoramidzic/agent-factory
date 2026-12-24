@@ -175,10 +175,13 @@ it.skipIf(!hasTestDatabase)(
       turn: { intent: "ask" },
     });
     await wait();
-    // Starting sub-agents is all a chat without a repository can do.
+    // Starting sub-agents and writing documents is all a chat without a repository can do.
     expect(models.requests.at(-1)?.tools).toEqual([
       { name: "spawn_agent" },
       { name: "message_agent" },
+      { name: "write_document" },
+      { name: "edit_document" },
+      { name: "read_document" },
     ]);
     expect(await owner.pluginActions(id)).toEqual(
       expect.arrayContaining([

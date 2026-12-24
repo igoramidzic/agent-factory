@@ -22,6 +22,7 @@ import type { JiraPlugin } from "../ports/jira";
 import type { CodebaseAnalyst } from "../ports/analyst";
 import type { WebFetch } from "./web";
 import type { ParentAgent, SentMessage, Subagents } from "./subagents";
+import type { Documents } from "./documents";
 import type { Effort } from "../ports/model";
 
 export interface ToolOutput {
@@ -374,6 +375,8 @@ export interface ConversationOptions {
   analyst?: CodebaseAnalyst | "disconnected";
   /** Reads public web pages. Absent: the chat has no web access. */
   web?: WebFetch;
+  /** Keeps what the agent writes for the requester. Absent: this chat writes no documents. */
+  documents?: Documents;
   /** Starts and messages sub-agents. Absent: this chat cannot have any. */
   subagents?: Subagents;
   /** Set on a sub-agent: its line back to the chat that started it. */

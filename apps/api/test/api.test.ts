@@ -1489,10 +1489,13 @@ describe.skipIf(!hasTestDatabase)("local auth", () => {
       await vi.waitFor(async () => expect((await api.getTask(chat.id)).status).toBe("completed"), {
         timeout: 5000,
       });
-      // Starting sub-agents is all a chat without a repository can do.
+      // Starting sub-agents and writing documents is all a chat without a repository can do.
       expect(scripted.requests[0]?.tools).toEqual([
         { name: "spawn_agent" },
         { name: "message_agent" },
+        { name: "write_document" },
+        { name: "edit_document" },
+        { name: "read_document" },
       ]);
       expect(lookup).not.toHaveBeenCalled();
       await api.deleteTask(chat.id);
@@ -1810,8 +1813,14 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       { timeout: 5000 },
     );
     expect(models.requests).toHaveLength(2);
-    // Starting sub-agents is all a chat without a repository can do.
-    expect(models.requests[1]?.tools).toEqual([{ name: "spawn_agent" }, { name: "message_agent" }]);
+    // Starting sub-agents and writing documents is all a chat without a repository can do.
+    expect(models.requests[1]?.tools).toEqual([
+      { name: "spawn_agent" },
+      { name: "message_agent" },
+      { name: "write_document" },
+      { name: "edit_document" },
+      { name: "read_document" },
+    ]);
     expect(JSON.stringify(models.requests[1]?.messages)).toContain("Answer 1");
     expect(await store.loadTranscript(chat.id, "author")).toEqual([
       { role: "user", content: prompt },
@@ -1936,8 +1945,9 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
     const { store } = db;
     const workerModels = new ScriptedModel((_, run) =>
       run === 3
-        ? Array.from({ length: 4 }, () => [
+        ? Array.from({ length: 9 }, () => [
             { tool: "unexpected", input: { secret: "sensitive detail" } },
+            { stop: "MAX_TOKENS" as const },
           ])
         : [[{ text: "partial" }, { text: " answer" }]],
     );
@@ -1952,9 +1962,7 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
       await held;
       return ok;
     });
-    // With no tools at all, a tool call can only be a mistake, and that ends the turn.
-    const toolless = { ...settings, AF_CHAT_SUBAGENTS: 0 };
-    stop = await startConversations(store, workerModels, toolless, warning);
+    stop = await startConversations(store, workerModels, settings, warning);
     try {
       const chat = await owner.createConversation({ ...input, requestId: crypto.randomUUID() });
       await vi.waitFor(() => expect(batch).toHaveBeenCalled());
@@ -1992,7 +2000,9 @@ describe.skipIf(!hasTestDatabase)("service conversations", () => {
         },
       ]);
       expect(JSON.stringify(await owner.listEvents(chat.id))).not.toContain("sensitive detail");
-      expect(warning.mock.calls).toEqual([[{ taskId: chat.id, reason: "unexpected_tool_call" }]]);
+      expect(warning.mock.calls).toEqual([
+        [{ taskId: chat.id, reason: "output_limit", finishReason: "MAX_TOKENS" }],
+      ]);
       await owner.deleteTask(chat.id);
     } finally {
       release();

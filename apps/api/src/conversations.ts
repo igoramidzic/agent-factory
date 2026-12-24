@@ -412,6 +412,21 @@ export async function startConversations(
         const sentMessages =
           ordinary && (task.agent || children?.length) ? await store.sentMessages(task.id) : [];
         const response = await runConversation({
+          // A sub-agent reports in words. What the requester keeps is written by their own chat.
+          ...(ordinary &&
+            !task.agent && {
+              documents: {
+                list: await store.documents.list(task.id),
+                async save(input) {
+                  const result = await store.saveDocument(task.id, worker, input);
+                  if (!("refused" in result) || result.refused !== "lease") return result;
+                  cancel.abort();
+                  signal.throwIfAborted();
+                  return { refused: "changed" };
+                },
+                read: (name, version) => store.documents.read(task.id, { name }, version),
+              },
+            }),
           ...(sentMessages.length && { sentMessages }),
           ...(children && {
             subagents: {

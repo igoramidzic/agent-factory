@@ -54,6 +54,8 @@ export async function request(
   maxOutputTokens = options.maxOutputTokens,
   onText?: (text: string) => Promise<void>,
   onFirstOutput?: () => void,
+  /** A tool call as the model writes it, piece by piece. */
+  onToolInput?: (toolCallId: string, tool: string, delta: string) => Promise<void>,
 ) {
   options.signal?.throwIfAborted();
   const timestamp = Date.now();
@@ -65,13 +67,16 @@ export async function request(
     tools,
     abortSignal: options.signal,
     maxRetries: 4,
-    streamRetries: onText ? 0 : 2,
+    // Left out, not 0: with an onError, even 0 has the SDK hold every tool call back until it
+    // is complete, and what is being written could not be shown.
+    ...(!onText && { streamRetries: 2 }),
     reasoning: options.effort,
     maxOutputTokens,
     // Provider errors may include request headers, bodies and model input.
     onError: () => {},
   });
   const text = new Map<string, string>();
+  const calls = new Map<string, string>();
   for await (const part of result.stream) {
     if (part.type === "abort") throw new AgentError("aborted", "The run was cancelled.");
     if (part.type === "error") {
@@ -92,6 +97,9 @@ export async function request(
       onFirstOutput = undefined;
     }
     if (onText && part.type === "text-delta") await onText(part.text);
+    if (onToolInput && part.type === "tool-input-start") calls.set(part.id, part.toolName);
+    if (onToolInput && part.type === "tool-input-delta")
+      await onToolInput(part.id, calls.get(part.id) ?? "", part.delta);
     if (!tools) continue;
     if (part.type === "text-delta") text.set(part.id, (text.get(part.id) ?? "") + part.text);
     if (part.type === "text-end") {

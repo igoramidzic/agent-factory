@@ -14,6 +14,7 @@ import {
   agentRefSchema,
   chatFileLimits,
   conversationEventSchema,
+  documentRefSchema,
   publicationEventSchema,
   type PublicationEvent,
   draftEventSchema,
@@ -24,6 +25,7 @@ import {
   type FileCitation,
   type AgentContext,
   type AgentRef,
+  type DocumentRef,
   type EventDto,
   type MessageTurn,
 } from "@af/core/api-contract";
@@ -116,6 +118,11 @@ export interface SandboxStats {
   memUsedMb: number;
   memTotalMb: number;
   oomKills: number;
+}
+
+function writtenDocument({ seq, payload }: EventDto): WrittenDocument | undefined {
+  const document = documentRefSchema.safeParse(payload["document"]).data;
+  return document && { ...document, saved: seq };
 }
 
 function toolResult(p: Payload): ToolResult {
@@ -415,6 +422,8 @@ export type CommandItem = Base & {
   output: string;
   result?: ExecutionResult;
 };
+/** A document as a save left it. `saved` tells apart the saves that fill in one version. */
+export type WrittenDocument = DocumentRef & { saved: number };
 /** One sub-agent a chat asked for: on its way, started, or turned down. */
 export interface SpawnedAgent {
   seq: number;
@@ -486,6 +495,8 @@ export type TimelineItem =
             result: ToolResult | undefined;
             /** The sub-agent a message was for. */
             agent?: AgentRef;
+            /** The version of a document it saved. */
+            document?: WrittenDocument;
           }
         | { kind: "checks"; checks: CheckResult[] }
         | { kind: "review"; review: ReviewRound }
@@ -830,6 +841,8 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             tool.result = toolResult(p);
             const agent = agentRefSchema.safeParse(p["agent"]).data;
             if (agent) tool.agent = agent;
+            const document = writtenDocument(event);
+            if (document && !tool.result.failed) tool.document = document;
             openTools.delete(tool);
             break;
           }
@@ -844,6 +857,9 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             summary: str(p, "summary", "command", "path") ?? "",
             result: undefined,
           };
+          // A new document opens as soon as it has a title, while the rest is being written.
+          const document = writtenDocument(event);
+          if (document) tool.document = document;
           openTools.set(tool, index);
           items.push(tool);
         }
@@ -1096,6 +1112,8 @@ export type ThreadEntry =
             rows?: (ToolItem | CommandItem)[];
           }
         | { kind: "agent" }
+        /** What a turn wrote for the reader, each at the version the turn left it at. */
+        | { kind: "documents"; documents: WrittenDocument[] }
         | { kind: "verification"; checks: CheckResult[] }
       ));
 
@@ -1439,7 +1457,7 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
       entries.push(item);
     }
   }
-  const liveFrom = agentStart ?? items.length;
+  let liveFrom = agentStart ?? items.length;
   const thinking =
     items.length === 0 ||
     (agentStart !== undefined &&
@@ -1451,8 +1469,38 @@ export function threadEntries(items: readonly TimelineItem[], live = false) {
             : entry.kind === "tools" &&
               [...entry.tools, ...(entry.commands ?? [])].some((work) => !work.result),
         ));
+  // What a turn wrote stays in view right after its work, above what the turn says of it.
+  for (const written of writtenDocuments(items)) {
+    const at = entries.findLastIndex((entry) => holds(entry, written.messageId));
+    if (at < 0) continue;
+    const { seq, at: time, documents } = written;
+    entries.splice(at + 1, 0, { kind: "documents", seq, at: time, documents });
+    if (at < liveFrom) liveFrom++;
+  }
   return { entries, thinking, liveFrom };
 }
+
+/** The documents each turn saved, under the tool call that saved its first. */
+function writtenDocuments(items: readonly TimelineItem[]) {
+  const turns = new Map<string, Base & { messageId: string; documents: WrittenDocument[] }>();
+  for (const item of items) {
+    if (item.kind !== "tool" || !item.document || !item.messageId) continue;
+    const { document, messageId, seq, at } = item;
+    const turn = turns.get(messageId) ?? { messageId, seq, at, documents: [] };
+    const known = turn.documents.findIndex(({ id }) => id === document.id);
+    if (known < 0) turn.documents.push(document);
+    else turn.documents[known] = document;
+    turns.set(messageId, turn);
+  }
+  return [...turns.values()];
+}
+
+/** Whether an entry lists a document that this turn saved. */
+const holds = (entry: ThreadEntry, messageId: string): boolean =>
+  entry.kind === "work"
+    ? entry.items.some((item) => holds(item, messageId))
+    : (entry.kind === "tools" || entry.kind === "chatWork") &&
+      entry.tools.some((tool) => tool.document && tool.messageId === messageId);
 
 function action(tool: ToolItem) {
   switch (tool.name) {
@@ -1471,14 +1519,17 @@ function action(tool: ToolItem) {
     case "read_instructions":
     case "view_file":
     case "read_file":
+    case "read_document":
     case "read":
       return "read";
     case "edit":
     case "edit_file":
+    case "edit_document":
     case "replace_file_content":
     case "multi_replace_file_content":
       return "edit";
     case "write_file":
+    case "write_document":
     case "write_to_file":
       return "write";
     case "grep_search":

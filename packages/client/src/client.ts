@@ -28,6 +28,10 @@ import {
   type ChatUpload,
   chatUploadSchema,
   messageFilesSchema,
+  documentsSchema,
+  documentContentSchema,
+  type DocumentContent,
+  type DocumentDto,
   sideChatHistorySchema,
   sideTurnSchema,
   type SideChatHistory,
@@ -213,6 +217,10 @@ export interface AgentFactoryClient {
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
   messageFiles(id: string, seq: number): Promise<ChatFile[]>;
+  /** What the chat's agent wrote for its requester, oldest first. */
+  documents(id: string): Promise<DocumentDto[]>;
+  /** One document's text, at its latest version unless another is named. */
+  document(id: string, documentId: string, version?: number): Promise<DocumentContent>;
   uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
   discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
@@ -490,6 +498,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
     messageFiles: (id, seq) => request("GET", ROUTES.messageFiles(id, seq), messageFilesSchema),
+    documents: (id) => request("GET", ROUTES.documents(id), documentsSchema),
+    document: (id, documentId, version) =>
+      request("GET", ROUTES.document(id, documentId), documentContentSchema, {
+        query: { version },
+      }),
     uploadChatFile: (file, signal) =>
       request("POST", ROUTES.chatUploads, chatUploadSchema, { body: file, signal }),
     discardChatUpload: async (id) => {

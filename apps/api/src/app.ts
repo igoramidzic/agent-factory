@@ -81,6 +81,7 @@ import {
   archiveTaskRequestSchema,
   renameTaskRequestSchema,
   sideChatQuerySchema,
+  documentQuerySchema,
   sideQuestionSchema,
   sendMessageRequestSchema,
   queuedMessageActionSchema,
@@ -165,7 +166,7 @@ export interface AppOptions {
   store: TaskStore &
     DirectoryStore &
     RunnerRegistry &
-    Pick<PgStore, "workingDraft" | "pluginActions" | "listAgents" | "listAgentsOf">;
+    Pick<PgStore, "workingDraft" | "pluginActions" | "listAgents" | "listAgentsOf" | "documents">;
   auth: AuthProvider;
   sideChats?: ReturnType<typeof createSideChats>;
   /** What chats can do here. Absent: they only read. */
@@ -1818,6 +1819,20 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         const files = await store.messageFiles(task.id, seq);
         if (!files) throw new HttpError(404, "not_found", "Attachment previews are unavailable.");
         return files;
+      });
+
+      api.get("/tasks/:id/documents", async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        return store.documents.list((await ownTask(request)).id);
+      });
+      api.get("/tasks/:id/documents/:documentId", async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const task = await ownTask(request);
+        const { documentId } = parse(z.object({ documentId: z.uuid() }), request.params);
+        const { version } = parse(documentQuerySchema, request.query);
+        const document = await store.documents.read(task.id, { id: documentId }, version);
+        if (!document) throw new HttpError(404, "not_found", "No such document.");
+        return document;
       });
 
       // A message to the task. Once it has stopped, the message starts its next turn,

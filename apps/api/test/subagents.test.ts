@@ -215,7 +215,13 @@ it.skipIf(!hasTestDatabase)(
         "second",
         "first",
       ]);
-      expect(runs[0]!.tools).toEqual(["spawn_agent", "message_agent"]);
+      expect(runs[0]!.tools).toEqual([
+        "spawn_agent",
+        "message_agent",
+        "write_document",
+        "edit_document",
+        "read_document",
+      ]);
       expect(runs[1]!.tools).toEqual(["message_parent"]);
       expect(runs[1]!.prompt).toBe(
         "Message from the main agent that started you (not typed by the user):\n" +
@@ -473,7 +479,11 @@ it.skipIf(!hasTestDatabase)(
           timeout: 10000,
         },
       );
-      expect(models.requests[0]!.tools).toEqual([]);
+      expect(models.requests[0]!.tools).toEqual([
+        { name: "write_document" },
+        { name: "edit_document" },
+        { name: "read_document" },
+      ]);
       expect(models.requests[0]!.system).not.toContain("sub-agents");
       expect((await owner.listTasks()).agents).toBeUndefined();
       expect(await owner.getTask(chat.id)).not.toHaveProperty("agents");

@@ -1,0 +1,474 @@
+import { documentKind, type DocumentKind } from "@af/core/api-contract";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  ChevronDownIcon,
+  CodeIcon,
+  CopyIcon,
+  DownloadIcon,
+  EyeIcon,
+  FileCodeIcon,
+  FileTextIcon,
+  GlobeIcon,
+  ShapesIcon,
+  TableIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { createContext, memo, useContext, useMemo, useState } from "react";
+import type { Components, Options } from "react-markdown";
+import { toast } from "sonner";
+import { Markdown } from "@/components/markdown";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { copyText } from "@/lib/clipboard";
+import type { WrittenDocument } from "@/lib/activity";
+import {
+  csvRows,
+  drawingUrl,
+  pageFrame,
+  PENDING_CLASS,
+  rehypeComments,
+  saveFile,
+} from "@/lib/documents";
+import { errorMessage } from "@/lib/format";
+import { useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
+
+const ICONS: Record<DocumentKind, LucideIcon> = {
+  markdown: FileTextIcon,
+  html: GlobeIcon,
+  svg: ShapesIcon,
+  csv: TableIcon,
+  text: FileCodeIcon,
+};
+export const documentIcon = (name: string) => ICONS[documentKind(name)];
+
+/** Shows a document beside the chat, at a version. Null where there is no panel to show it in. */
+export const OpenDocument = createContext<((id: string, version?: number) => void) | null>(null);
+
+/** What a turn wrote, in the conversation. Each opens at the version the turn left it at. */
+export function DocumentCards({
+  documents,
+  live,
+}: {
+  documents: readonly WrittenDocument[];
+  /** The turn that wrote them is still at work. */
+  live: boolean;
+}) {
+  const open = useContext(OpenDocument);
+  const style =
+    "flex w-full min-w-0 items-center gap-3 border border-input px-3 py-2.5 text-left text-sm";
+  return (
+    <ul aria-label="Documents" className="grid max-w-md grid-cols-1 gap-2">
+      {documents.map(({ id, name, title, version, pending }) => {
+        const Icon = documentIcon(name);
+        const card = (
+          <>
+            <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            <span className="grid min-w-0 flex-1">
+              <span className="truncate font-medium">{title}</span>
+              <span className="truncate text-xs text-muted-foreground">
+                {name}
+                {version > 1 && ` · Version ${version}`}
+                {pending && (
+                  <>
+                    {" · "}
+                    <span role={live ? "status" : undefined} className={cn(live && "shimmer")}>
+                      {live ? "Writing" : "Unfinished"}
+                    </span>
+                  </>
+                )}
+              </span>
+            </span>
+          </>
+        );
+        return (
+          <li key={id}>
+            {open ? (
+              <button
+                type="button"
+                title="Open document"
+                onClick={() => open(id, version)}
+                className={cn(
+                  style,
+                  "cursor-pointer outline-none hover:bg-muted focus-visible:ring-1 focus-visible:ring-ring",
+                )}
+              >
+                {card}
+              </button>
+            ) : (
+              <div className={style}>{card}</div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A chat's documents among its details. */
+export function DocumentsSection({
+  documents,
+  onOpen,
+}: {
+  documents: readonly WrittenDocument[];
+  onOpen?: ((id: string) => void) | undefined;
+}) {
+  const style = "flex min-h-8 w-full min-w-0 items-center gap-2.5";
+  return (
+    <section aria-label="Documents" className="w-full pt-1 [&:not(:first-child)]:mt-2">
+      <h2 className="mb-1 font-medium text-muted-foreground/70">Documents</h2>
+      <ul>
+        {documents.map(({ id, name, title }) => {
+          const Icon = documentIcon(name);
+          const line = (
+            <>
+              <Icon aria-hidden="true" className="size-4 shrink-0" />
+              <span className="min-w-0 truncate">{title}</span>
+            </>
+          );
+          return (
+            <li key={id}>
+              {onOpen ? (
+                <button
+                  type="button"
+                  title={`${title} (${name})`}
+                  onClick={() => onOpen(id)}
+                  className={cn(
+                    style,
+                    "cursor-pointer text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+                  )}
+                >
+                  {line}
+                </button>
+              ) : (
+                <div className={style}>{line}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** Set as a page to read rather than as a message: headings stand out and text has room. */
+const PAGE: Components = {
+  h1: ({ node: _node, ...props }) => (
+    <h1 className="mt-6 text-2xl font-semibold first:mt-0" {...props} />
+  ),
+  h2: ({ node: _node, ...props }) => (
+    <h2 className="mt-5 text-lg font-semibold first:mt-0" {...props} />
+  ),
+  h3: ({ node: _node, ...props }) => (
+    <h3 className="mt-3 text-base font-semibold first:mt-0" {...props} />
+  ),
+  h4: ({ node: _node, ...props }) => <h4 className="mt-2 font-semibold first:mt-0" {...props} />,
+  p: ({ node: _node, ...props }) => <p {...props} />,
+  // A document has no address of its own, so only links to other sites lead anywhere.
+  a: ({ node: _node, href, ...props }) =>
+    href && /^(https?|mailto):/i.test(href) ? (
+      <a
+        {...props}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="underline underline-offset-4"
+      />
+    ) : (
+      <span>{props.children}</span>
+    ),
+};
+
+const COMMENTS: Options["rehypePlugins"] = [[rehypeComments, { shown: true }]];
+/**
+ * What a section will hold, where it will be. It shimmers while the agent is at work, and
+ * each part of the page fades in as it is written.
+ */
+const page = (writing: boolean): Components => ({
+  ...PAGE,
+  div: ({ node: _node, className, children, ...props }) =>
+    className === PENDING_CLASS ? (
+      <p className={cn("text-muted-foreground", !writing && "italic")}>
+        {!writing && "Not written: "}
+        {/* Inside the paragraph, whose own animation is the one it arrives with. */}
+        <span data-slot="document-pending" className={cn(writing && "shimmer")}>
+          {children}
+        </span>
+      </p>
+    ) : (
+      <div className={className} {...props}>
+        {children}
+      </div>
+    ),
+});
+const WRITING = { components: page(true), rehypePlugins: COMMENTS };
+const WRITTEN = { components: page(false), rehypePlugins: COMMENTS };
+
+/** More rows than this are slow to lay out, and nobody reads them here. */
+const ROWS = 1000;
+
+function TablePreview({ content }: { content: string }) {
+  const [head, ...rows] = useMemo(() => csvRows(content), [content]);
+  if (!head) return <p className="p-4 text-muted-foreground">This table is empty.</p>;
+  return (
+    <div className="panel-scroll h-full overflow-auto">
+      <table className="min-w-full border-collapse text-[0.8125rem]">
+        <thead className="sticky top-0 bg-muted">
+          <tr>
+            {head.map((cell, index) => (
+              <th key={index} className="px-3 py-2 text-left font-medium whitespace-nowrap">
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(0, ROWS).map((row, index) => (
+            <tr key={index} className="border-b">
+              {row.map((cell, column) => (
+                <td key={column} className="max-w-96 px-3 py-1.5 align-top whitespace-pre-wrap">
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length > ROWS && (
+        <p className="p-3 text-muted-foreground">
+          Showing the first {ROWS.toLocaleString("en")} of {rows.length.toLocaleString("en")} rows.
+          Download the file to see them all.
+        </p>
+      )}
+    </div>
+  );
+}
+
+const Preview = memo(function Preview({
+  kind,
+  title,
+  content,
+  writing,
+}: {
+  kind: DocumentKind;
+  title: string;
+  content: string;
+  writing: boolean;
+}) {
+  switch (kind) {
+    case "markdown":
+      return (
+        <div className="panel-scroll h-full overflow-y-auto px-6 py-6">
+          <Markdown
+            text={content}
+            className={cn(
+              // A wide table scrolls rather than break its words.
+              "mx-auto max-w-2xl gap-3 text-[0.9375rem]/relaxed [&_table]:wrap-break-word",
+              writing && "motion-safe:*:animate-reveal",
+            )}
+            links={writing ? WRITING : WRITTEN}
+          />
+        </div>
+      );
+    case "html":
+      return (
+        <iframe
+          title={title}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          srcDoc={pageFrame(content)}
+          className="block size-full bg-white scheme-light"
+        />
+      );
+    case "svg":
+      return (
+        // Drawings are usually made for a light page, and dark lines would vanish on a dark one.
+        <div className="panel-scroll grid h-full place-items-center overflow-auto bg-white p-6">
+          <img src={drawingUrl(content)} alt={title} className="max-h-full max-w-full" />
+        </div>
+      );
+    case "csv":
+      return <TablePreview content={content} />;
+    case "text":
+      return <Source content={content} />;
+  }
+});
+
+const Source = ({ content }: { content: string }) => (
+  <pre className="panel-scroll h-full overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap wrap-anywhere">
+    {content}
+  </pre>
+);
+
+/** One document in the panel, with its versions, its source and ways to take it elsewhere. */
+export function DocumentPanel({
+  taskId,
+  document,
+  version,
+  live,
+  onVersion,
+}: {
+  taskId: string;
+  /** At its latest version. */
+  document: WrittenDocument;
+  /** The version chosen. Without one, the latest is shown, also as it changes. */
+  version: number | undefined;
+  /** The chat's agent is at work, so what is still to be written may yet be. */
+  live: boolean;
+  onVersion: (version: number | undefined) => void;
+}) {
+  const { client } = useSession();
+  const { id, name } = document;
+  const latest = document.version;
+  const shown = Math.min(version ?? latest, latest);
+  const read = useQuery({
+    // Every save of a version still being filled in is read again.
+    queryKey: ["document", taskId, id, shown, shown === latest ? document.saved : 0],
+    queryFn: () => client.document(taskId, id, shown),
+    // Once saved, what a save left never changes.
+    staleTime: Infinity,
+    // What was there before stays in view while the next arrives.
+    placeholderData: keepPreviousData,
+  });
+  const [source, setSource] = useState(false);
+  const kind = documentKind(name);
+  const content = read.data?.content;
+  const title = read.data?.title ?? document.title;
+  const ready = content !== undefined && !read.isPlaceholderData;
+  const stem = name.slice(0, name.lastIndexOf("."));
+  const exported = async (as: "word" | "print") => {
+    if (content === undefined) return;
+    try {
+      const { WORD_TYPE, wordFile, printDocument } = await import("@/lib/document-export");
+      if (as === "word") saveFile(stem + ".docx", wordFile(title, content), WORD_TYPE);
+      else printDocument(title, content);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    }
+  };
+  const save = () => content !== undefined && saveFile(name, content);
+  return (
+    <article aria-label={title} className="flex h-full flex-col text-sm">
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-input pr-2 pl-3 text-xs text-muted-foreground">
+        <span title={name} className="min-w-0 truncate">
+          {name}
+        </span>
+        {latest > 1 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className="shrink-0">
+                Version {shown}
+                <ChevronDownIcon data-icon="inline-end" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-h-80">
+              <DropdownMenuRadioGroup
+                value={String(shown)}
+                onValueChange={(value) =>
+                  onVersion(Number(value) === latest ? undefined : Number(value))
+                }
+              >
+                {Array.from({ length: latest }, (_, index) => latest - index).map((number) => (
+                  <DropdownMenuRadioItem key={number} value={String(number)}>
+                    Version {number}
+                    {number === latest && " (latest)"}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {kind !== "text" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={source ? "Show preview" : "Show source"}
+              title={source ? "Show preview" : "Show source"}
+              onClick={() => setSource(!source)}
+            >
+              {source ? <EyeIcon /> : <CodeIcon />}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Copy document"
+            title="Copy document"
+            disabled={!ready}
+            onClick={() => content !== undefined && void copyText(content, "Document")}
+          >
+            <CopyIcon />
+          </Button>
+          {kind === "markdown" ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Download document"
+                  title="Download document"
+                  disabled={!ready}
+                >
+                  <DownloadIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => void exported("word")}>
+                  Word (.docx)
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void exported("print")}>PDF</DropdownMenuItem>
+                <DropdownMenuItem onSelect={save}>Markdown (.md)</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Download document"
+              title="Download document"
+              disabled={!ready}
+              onClick={save}
+            >
+              <DownloadIcon />
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1">
+        {content !== undefined ? (
+          source ? (
+            <Source content={content} />
+          ) : (
+            <Preview
+              kind={kind}
+              title={title}
+              content={content}
+              writing={live && shown === latest && !!document.pending}
+            />
+          )
+        ) : read.error ? (
+          <Alert variant="destructive" className="m-3 w-auto">
+            <AlertDescription>{errorMessage(read.error)}</AlertDescription>
+          </Alert>
+        ) : (
+          <p role="status" className="p-4 text-xs text-muted-foreground">
+            Loading document…
+          </p>
+        )}
+      </div>
+    </article>
+  );
+}

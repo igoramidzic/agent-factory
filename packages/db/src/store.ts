@@ -7,6 +7,7 @@ import {
 } from "@af/core/api-contract";
 import { PluginActions, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
+import { ChatDocuments } from "./documents";
 import {
   environmentLaunches,
   listEnvironments,
@@ -16,7 +17,7 @@ import {
 } from "./environments";
 import { DiscussionActions } from "./discussion-actions";
 import { reviewHistory, reviewTask, reviewTurn, type ReviewRow, type ReviewScope } from "./reviews";
-import type { PipelineState, ReviewQuestion, ReviewAnswer } from "@af/core";
+import type { PipelineState, ReviewQuestion, ReviewAnswer, SaveDocumentResult } from "@af/core";
 import { Publications, latest, unlocked } from "./publications";
 import { type PublicationAction, type PublicationUpdate, type PublicationClaim } from "@af/core";
 import {
@@ -1218,6 +1219,27 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
 
   get sideChats() {
     return new SideChats(this.pool);
+  }
+
+  get documents() {
+    return new ChatDocuments(this.pool);
+  }
+
+  /** Only the turn that holds the chat writes its documents. */
+  async saveDocument(
+    taskId: string,
+    workerId: string,
+    input: Parameters<typeof ChatDocuments.save>[2],
+  ): Promise<SaveDocumentResult | { refused: "lease" }> {
+    return this.tx(async (db) => {
+      const { rowCount } = await db.query(
+        `SELECT 1 FROM tasks
+         WHERE id=$1 AND ${INFERENCE} AND status='running' AND locked_by=$2
+           AND lease_expires_at > clock_timestamp() AND NOT cancel_requested FOR UPDATE`,
+        [taskId, workerId],
+      );
+      return rowCount ? ChatDocuments.save(db, taskId, input) : { refused: "lease" as const };
+    });
   }
 
   get discussionActions() {
