@@ -9,6 +9,7 @@ import {
   ImageIcon,
   LoaderIcon,
   PaperclipIcon,
+  TextCursorInputIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -227,8 +228,11 @@ export function SentFiles({ taskId, seq, count }: MessageFiles) {
 
 export function FileTray({
   files,
+  moveToMessage,
   disabled = false,
 }: {
+  /** Returns the move for a pasted entry, or nothing when its text won't fit. */
+  moveToMessage?: (id: string, text: string) => (() => void) | undefined;
   files: Pick<ChatFiles, "entries" | "problem" | "dismiss" | "remove">;
   disabled?: boolean;
 }) {
@@ -242,6 +246,8 @@ export function FileTray({
           className="flex min-w-0 gap-2 overflow-x-auto p-px"
         >
           {files.entries.map((entry) => {
+            const pasted = entry.pasted && entry.content?.kind === "text" && entry.content.text;
+            const move = pasted ? moveToMessage?.(entry.id, pasted) : undefined;
             const action = (entry.error || entry.content ? "Remove " : "Cancel ") + entry.file.name;
             return (
               <li
@@ -252,6 +258,20 @@ export function FileTray({
                 )}
               >
                 <Preview entry={entry} />
+                {pasted && moveToMessage && (
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="outline"
+                    className="absolute top-1 right-8 rounded-full bg-card shadow-sm group-focus-within/file:opacity-100 group-hover/file:opacity-100 dark:bg-card pointer-fine:opacity-0"
+                    aria-label={"Move " + entry.file.name + " into the message"}
+                    title={move ? "Edit in message" : "Too long to fit in the message"}
+                    disabled={disabled || !move}
+                    onClick={move}
+                  >
+                    <TextCursorInputIcon className="size-3.5" />
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="icon-xs"

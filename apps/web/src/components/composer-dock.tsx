@@ -139,6 +139,23 @@ export function ComposerForm({
     !!plugins,
     !disabled && !readOnly,
   );
+  const moved = useRef(false);
+  useEffect(() => {
+    const input = own.current;
+    if (!moved.current || !input) return;
+    moved.current = false;
+    focusAt(input);
+    input.scrollTop = input.scrollHeight;
+  }, [value]);
+  function moveToMessage(id: string, text: string) {
+    const next = value.trim() ? value.trimEnd() + "\n\n" + text : text;
+    if (next.length > promptLimit) return;
+    return () => {
+      moved.current = true;
+      attachments?.remove(id);
+      onChange(next);
+    };
+  }
   const hint =
     !value && !disabled && !readOnly && !attachments?.entries.length ? suggestion : undefined;
   useEffect(() => {
@@ -182,7 +199,13 @@ export function ComposerForm({
     >
       <Setup>{setup}</Setup>
       <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
-        {attachments && <FileTray files={attachments} disabled={readOnly || disabled} />}
+        {attachments && (
+          <FileTray
+            files={attachments}
+            moveToMessage={moveToMessage}
+            disabled={readOnly || disabled}
+          />
+        )}
         <ComposerInput
           input={own}
           aria-label={label}

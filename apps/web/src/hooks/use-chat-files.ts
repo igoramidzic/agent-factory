@@ -5,6 +5,8 @@ import { prepareFile } from "@/lib/chat-files";
 interface Entry {
   file: File;
   id: string;
+  /** Came from a long paste, so its text can move into the message. */
+  pasted?: boolean;
   content?: ChatFile;
   error?: string;
 }
@@ -14,12 +16,12 @@ export function useChatFiles(images: boolean, restriction?: string) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [overflow, setOverflow] = useState(false);
   const add = useCallback(
-    (files: ArrayLike<File>) => {
+    (files: ArrayLike<File>, pasted = false) => {
       if (entries.length + files.length > chatFileLimits.count) {
         setOverflow(true);
         return;
       }
-      const next = Array.from(files, (file) => ({ id: crypto.randomUUID(), file }));
+      const next = Array.from(files, (file) => ({ id: crypto.randomUUID(), file, pasted }));
       setOverflow(false);
       setEntries((previous) => [...previous, ...next]);
     },
@@ -60,7 +62,7 @@ export function useChatFiles(images: boolean, restriction?: string) {
       const names = new Set(entries.map(({ file }) => file.name));
       let name = "Pasted text.txt";
       for (let n = 2; names.has(name); n++) name = `Pasted text ${n}.txt`;
-      add([new File([text], name, { type: "text/plain" })]);
+      add([new File([text], name, { type: "text/plain" })], true);
     },
     restricted: !!restriction,
     remove(id: string) {

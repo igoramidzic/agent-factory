@@ -290,10 +290,9 @@ const paste = (input: HTMLElement, value: string) =>
 it("attaches long pasted text, cleans it and leaves the message for the user's words", async () => {
   const { user, create, input } = await setup();
   // A canceled event means the browser won't also insert the text.
-  expect(paste(input, "a".repeat(4095))).toBe(true);
+  expect(paste(input, "a".repeat(1999))).toBe(true);
   expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
-  // Accented characters take two bytes each.
-  expect(paste(input, "é".repeat(2048))).toBe(false);
+  expect(paste(input, "a".repeat(2000))).toBe(false);
   await screen.findByRole("button", { name: "Remove Pasted text.txt" });
   const log = "error line\n".repeat(500);
   expect(paste(input, "\ufeff" + log.replaceAll("\n", "\r\n") + "\u200b")).toBe(false);
@@ -324,6 +323,26 @@ it("keeps long text in the message for a plain paste, but only that one", async 
   expect(paste(input, long)).toBe(true);
   expect(paste(input, long)).toBe(false);
   await screen.findByRole("button", { name: "Remove Pasted text.txt" });
+});
+
+it("moves pasted text into the message to edit, but only when it fits", async () => {
+  const { user, input, picker } = await setup();
+  const move = (name: string) => button("Move " + name + " into the message");
+  await user.type(input, "Explain");
+  const long = "line\n".repeat(500);
+  paste(input, long);
+  await user.click(await screen.findByRole("button", { name: /^Move Pasted text.txt/ }));
+  expect(input).toHaveProperty("value", "Explain\n\n" + long);
+  expect(input).toHaveProperty("selectionStart", ("Explain\n\n" + long).length);
+  expect(document.activeElement).toBe(input);
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  paste(input, "a".repeat(19_000));
+  await screen.findByRole("button", { name: "Remove Pasted text.txt" });
+  expect(move("Pasted text.txt")).toHaveProperty("disabled", true);
+  // Files chosen from disk stay files.
+  await user.upload(picker, text);
+  await screen.findByRole("button", { name: "Remove brief.md" });
+  expect(screen.queryByRole("button", { name: /^Move brief.md/ })).toBeNull();
 });
 
 it("pastes inline while files can't be sent, unless the message would be cut short", () => {
