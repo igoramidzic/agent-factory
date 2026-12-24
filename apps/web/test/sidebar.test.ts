@@ -230,13 +230,13 @@ it("puts a sub-agent's own sub-agents under the chat at the top", () => {
   expect(agents.get(PARENT)!.map((task) => task.id)).toEqual([CHILD, "grandchild"]);
 });
 
-it("counts a sub-agent's result as news only once it is marked unread", () => {
+it("never counts a sub-agent's result as news, even one marked unread before", () => {
   const seen = { since: at(1), seen: {} };
   const done = agent("done", 0, { status: "completed", finishedAt: at(5) });
   // It reported to its chat, which is where the news is.
   expect(chatState(done, seen, false)).toBe("done");
   expect(chatState({ ...done, status: "failed" }, seen, false)).toBe("failed");
-  expect(chatState(done, { since: at(1), seen: { done: "unread" } }, false)).toBe("new-result");
+  expect(chatState(done, { since: at(1), seen: { done: "unread" } }, false)).toBe("done");
   // What it is doing, and that it needs an answer, show as on any chat.
   expect(chatState({ ...done, status: "running", finishedAt: null }, seen, false)).toBe("working");
   expect(chatState({ ...done, status: "awaiting_input" }, seen, false)).toBe("needs-you");

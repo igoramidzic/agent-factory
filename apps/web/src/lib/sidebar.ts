@@ -147,11 +147,8 @@ export function chatState(task: TaskDto, seen: SeenResults, open: boolean): Chat
   if (status === "awaiting_input") return task.mine ? "needs-you" : "waiting";
   if (status === "running") return "working";
   if (status === "queued") return "queued";
-  // A sub-agent reports to the chat that started it, so its result is news there, not here:
-  // its own row is unread only once the person marks it so.
-  const unseen =
-    (task.agent ? isMarkedUnread(task.id, seen) : !open || isMarkedUnread(task.id, seen)) &&
-    isNewResult(task, seen);
+  // A sub-agent reports to the chat that started it, so its result is news there, never here.
+  const unseen = !task.agent && (!open || isMarkedUnread(task.id, seen)) && isNewResult(task, seen);
   if (status === "failed") return unseen ? "new-failure" : "failed";
   if (status === "cancelled") return "cancelled";
   return unseen ? "new-result" : "done";

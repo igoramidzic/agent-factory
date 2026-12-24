@@ -417,12 +417,10 @@ function family(route = "/", agents?: TaskDto[], parent: Partial<TaskDto> = {}) 
   ];
   return workspace(tasks, { listTasks: async () => ({ tasks, agents: listed }) }, route);
 }
-const described = (link: HTMLElement) =>
-  document.getElementById(link.getAttribute("aria-describedby") ?? "")?.textContent;
 const shape = (link: HTMLElement) =>
   link.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape");
 
-it("lists sub-agents under the chat that started them, each with its shape and what it is doing", async () => {
+it("lists sub-agents under the chat that started them, each on one line with its shape", async () => {
   family();
   const list = within(await chats());
   await list.findByRole("link", { name: "Sign-in, Working" });
@@ -436,20 +434,33 @@ it("lists sub-agents under the chat that started them, each with its shape and w
   ]);
   const under = within(list.getByRole("list", { name: "Sub-agents of Sign-in" }));
   const rows = under.getAllByRole("link");
-  expect(rows.map((link) => [link.getAttribute("href"), shape(link), described(link)])).toEqual([
-    ["/c/Session map", "pebble", "Done"],
-    ["/c/Token audit", "pick", "Reading tokens.ts"],
-    ["/c/Login tests", "bean", "Waiting to start"],
+  expect(rows.map((link) => [link.getAttribute("href"), shape(link)])).toEqual([
+    ["/c/Session map", "pebble"],
+    ["/c/Token audit", "pick"],
+    ["/c/Login tests", "bean"],
   ]);
-  // Each is still named by its title and state, with what it is doing said after.
+  // Only a screen reader is told its state. What it is doing is left to its chat.
+  expect(under.queryByText("Reading tokens.ts")).toBeNull();
   under.getByRole("link", { name: "Session map, Done" });
   under.getByRole("link", { name: "Token audit, Working" });
   under.getByRole("link", { name: "Login tests, Waiting to start" });
-  // A finished sub-agent reported to its chat, so its own row is not news.
-  expect(rows[0]!.querySelector("[data-slot=chat-dot]")).toBeNull();
-  expect(rows[1]!.querySelector("[data-slot=chat-dot]")?.className).toContain("animate-breathe");
+  // Its shape moves while it works, and its result is news in its chat: no dot for either.
+  for (const row of rows) expect(row.querySelector("[data-slot=chat-dot]")).toBeNull();
+  expect(rows[1]!.querySelector("[class*=animate-swell]")).not.toBeNull();
   expect(shape(list.getByRole("link", { name: "Sign-in, Working" }))).toBeUndefined();
   list.getByRole("button", { name: "Options for Token audit" });
+});
+
+it("offers no way to mark a sub-agent unread", async () => {
+  const user = userEvent.setup();
+  family();
+  const list = within(await chats());
+  await user.click(await list.findByRole("button", { name: "Options for Session map" }));
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "RenameR",
+    "ArchiveA",
+  ]);
 });
 
 it("folds a chat's sub-agents away under it, says what they need, and remembers it", async () => {
@@ -508,7 +519,6 @@ it("keeps a sub-agent listed as a chat while the one that started it is not load
   const list = within(await chats());
   const row = await list.findByRole("link", { name: "Token audit, Working" });
   expect(shape(row)).toBe("pick");
-  expect(described(row)).toBe("Working");
   expect(list.queryByRole("list", { name: /^Sub-agents of/ })).toBeNull();
   expect(list.getAllByRole("link").map((link) => link.title)).toEqual([
     "Token audit",

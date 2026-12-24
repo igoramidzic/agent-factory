@@ -20,7 +20,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -55,7 +54,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAllTasks } from "@/hooks/use-tasks";
-import { agentStatus, agentsSummary } from "@/lib/agents";
+import { agentsSummary } from "@/lib/agents";
 import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
 import { environmentChoices } from "@/lib/environments";
 import { errorMessage } from "@/lib/format";
@@ -109,8 +108,6 @@ const UNDER_NAME = "pl-7.5";
 /** Starts a sub-agent's row a step in from the chat that started it. */
 const UNDER_CHAT = "pl-5";
 const UNDER_NAMED_CHAT = "pl-10.5";
-/** A row of two lines: a sub-agent's name, and under it what it is doing. */
-const TWO_LINES = "h-auto items-start py-1.5 leading-5";
 
 /** Said in place of a list that has nothing in it. */
 const EMPTY = "flex h-8 items-center px-2 text-[0.8125rem] text-muted-foreground";
@@ -195,14 +192,13 @@ function ChatOptions({
   onRename,
   onUnread,
   onArchive,
-  className,
 }: {
   title: string;
   unread: boolean;
   onRename: () => void;
-  onUnread: ((unread: boolean) => void) | undefined;
+  /** Undefined while there is no result to read, null for a chat that is never unread. */
+  onUnread: ((unread: boolean) => void) | null | undefined;
   onArchive: (() => void) | undefined;
-  className?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   // The rename box takes the focus the menu would otherwise hand back to its button.
@@ -211,7 +207,7 @@ function ChatOptions({
     renaming.current = true;
     onRename();
   };
-  const toggleUnread = onUnread && (() => onUnread(!unread));
+  const toggleUnread = onUnread ? () => onUnread(!unread) : undefined;
   const shortcuts: Record<string, (() => void) | undefined> = {
     r: rename,
     u: toggleUnread,
@@ -238,7 +234,6 @@ function ChatOptions({
           className={cn(
             "grid h-6 w-0 shrink-0 cursor-pointer place-items-center overflow-hidden text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
             "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-focus-within/row:mr-1 group-focus-within/row:w-6 group-focus-within/row:opacity-100 data-[state=open]:mr-1 data-[state=open]:w-6 data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
-            className,
           )}
         >
           <EllipsisIcon aria-hidden="true" className="size-3.5" />
@@ -257,12 +252,20 @@ function ChatOptions({
           <DropdownMenuShortcut aria-hidden="true">R</DropdownMenuShortcut>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem aria-keyshortcuts="U" disabled={!toggleUnread} onSelect={toggleUnread}>
-          <EyeIcon />
-          {unread ? "Mark as read" : "Mark as unread"}
-          <DropdownMenuShortcut aria-hidden="true">U</DropdownMenuShortcut>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        {onUnread !== null && (
+          <>
+            <DropdownMenuItem
+              aria-keyshortcuts="U"
+              disabled={!toggleUnread}
+              onSelect={toggleUnread}
+            >
+              <EyeIcon />
+              {unread ? "Mark as read" : "Mark as unread"}
+              <DropdownMenuShortcut aria-hidden="true">U</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem aria-keyshortcuts="A" disabled={!onArchive} onSelect={onArchive}>
           <ArchiveIcon />
           Archive
@@ -328,23 +331,12 @@ function ChatRow({
   });
   // Only a finished result can be read or not: the other states speak for themselves.
   const readable = task.mine && task.finishedAt && ["completed", "failed"].includes(task.status);
-  // A sub-agent wears its shape wherever it is listed, and says what it is doing.
+  // A sub-agent wears its shape wherever it is listed. The shape moves while it works, so a
+  // dot is left for what needs a look: a question or a failure.
   const agent = task.agent;
-  const doing = useId();
+  const dotted = !agent || (state !== "working" && state !== "queued");
   const indent = under ? (nested ? UNDER_NAMED_CHAT : UNDER_CHAT) : nested && UNDER_NAME;
-  const shape = agent && (
-    <AgentShape ordinal={agent.ordinal} working={task.status === "running"} className="mt-0.5" />
-  );
-  const status = agent && (
-    // Read out as the link's description, after its name and state.
-    <span
-      id={doing}
-      aria-hidden="true"
-      className="truncate text-[0.75rem]/4 font-normal text-muted-foreground"
-    >
-      {agentStatus(task)}
-    </span>
-  );
+  const shape = agent && <AgentShape ordinal={agent.ordinal} working={task.status === "running"} />;
   return (
     <div
       onPointerEnter={() => setHovered(true)}
@@ -359,7 +351,7 @@ function ChatRow({
             : "bg-foreground/[0.06]"),
       )}
     >
-      <div className={cn("flex min-w-0", agent ? "items-start" : "items-center")}>
+      <div className="flex min-w-0 items-center">
         {renaming ? (
           <div
             className={cn(
@@ -367,12 +359,11 @@ function ChatRow({
               "cursor-text text-[0.8125rem] hover:bg-transparent",
               (loud || open) && "font-medium",
               loud ? "text-foreground" : "text-foreground/80",
-              agent && TWO_LINES,
               indent,
             )}
           >
             {shape}
-            <span className={cn("min-w-0 flex-1", agent ? "grid grid-cols-1" : "flex h-full")}>
+            <span className={"flex h-full min-w-0 flex-1"}>
               <RenameInput
                 title={title}
                 onDone={(next) => {
@@ -382,7 +373,6 @@ function ChatRow({
                   rename.mutate(next);
                 }}
               />
-              {status}
             </span>
           </div>
         ) : (
@@ -391,28 +381,19 @@ function ChatRow({
               to={`/c/${task.id}`}
               title={title}
               aria-current={open ? "page" : marked ? "true" : undefined}
-              aria-describedby={agent ? doing : undefined}
               className={cn(
                 ITEM,
                 "text-[0.8125rem] hover:bg-transparent aria-[current]:font-medium",
                 loud ? "font-medium text-foreground" : "text-foreground/80",
-                agent && TWO_LINES,
                 indent,
               )}
               // The open chat's page does not load again, so it would stay unread.
               onClick={() => open && unread && markSeen(user.id, [task])}
             >
               {shape}
-              {agent ? (
-                <span className="grid min-w-0 flex-1 grid-cols-1">
-                  <ChatTitle key={task.id} title={title} hovered={hovered} />
-                  {status}
-                </span>
-              ) : (
-                <ChatTitle key={task.id} title={title} hovered={hovered} />
-              )}
+              <ChatTitle key={task.id} title={title} hovered={hovered} />
               <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-              <ChatMark state={state} className={agent && "mt-[3px]"} />
+              {dotted && <ChatMark state={state} />}
             </Link>
             {!example && (
               <ChatOptions
@@ -420,13 +401,14 @@ function ChatRow({
                 unread={unread}
                 onRename={() => setRenaming(true)}
                 onUnread={
-                  readable
-                    ? (unread) =>
-                        unread ? markUnread(user.id, task.id) : markSeen(user.id, [task])
-                    : undefined
+                  agent
+                    ? null
+                    : readable
+                      ? (unread) =>
+                          unread ? markUnread(user.id, task.id) : markSeen(user.id, [task])
+                      : undefined
                 }
                 onArchive={onArchive}
-                className={agent && "mt-1"}
               />
             )}
           </>

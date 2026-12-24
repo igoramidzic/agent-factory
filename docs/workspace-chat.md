@@ -81,7 +81,7 @@ Ask for them in your message, for example “Use sub-agents to compare the three
 
 To choose the model, name it in the message: “Use two sub-agents on the smaller model for the lookups.” Any model in the chat's model list works, by its ID or by words that pick out exactly one. Without a name, a sub-agent uses the main chat's model and thinking level.
 
-Sub-agents appear in the sidebar under the chat that started them. Each has its own shape and colour, which it keeps wherever it is named, and a line that says how it stands: **Waiting to start**, what it is doing while it works, then **Done**, **Failed** or **Stopped**. The line under the main chat counts them and folds them away. Select one to read its work or write to it. The main chat names the ones it started, keeps those still working at its end with what each is doing, and shows every report as it arrives. A sub-agent's own chat details give its name, the chat that started it and its model.
+Sub-agents appear in the sidebar under the chat that started them. Each has its own shape and colour, which it keeps wherever it is named. The shape moves while the sub-agent works, and a dot marks one that needs an answer or failed. The line under the main chat counts them and folds them away. Select one to read its work or write to it. The main chat names the ones it started, keeps those still working at its end with what each is doing, and shows every report as it arrives. A sub-agent's own chat details give its name, the chat that started it and its model.
 
 Messages pass both ways:
 

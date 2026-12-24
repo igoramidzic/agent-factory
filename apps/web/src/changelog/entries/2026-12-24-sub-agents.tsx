@@ -135,7 +135,7 @@ export const entry: ChangelogNote = {
   summary: "A chat can start sub-agents that work at the same time and report back to it.",
   points: [
     "Ask for sub-agents or let the chat decide. Name a model in your message to choose what one runs on.",
-    "Find each one under its chat in the sidebar, with its own shape and what it is doing now.",
+    "Find each one under its chat in the sidebar, with its own shape that moves while it works.",
     "Open a sub-agent to read along or send it a message. Its answer goes back to the main chat.",
   ],
   Demo,
