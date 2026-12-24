@@ -159,6 +159,24 @@ describe("GitLab OAuth", () => {
     expect(gitlab.requests).toHaveLength(1);
   });
 
+  it("does not refresh again when another reader finished after this one read the old pair", async () => {
+    const gitlab = fakeGitLab();
+    const { store } = memoryStore({
+      accessToken: "access-0",
+      refreshToken: "refresh-0",
+      expiresAt: NOW - 1,
+    });
+    const oauth = { url: "https://gitlab.example.test", clientId: "app-id", fetch: gitlab.fetch };
+    const read = () => currentGitLabToken({ store, secrets, userId: "u1", oauth, now: () => NOW });
+    const old = await store.getScmAccountForUser();
+    expect(await read()).toBe("access-1");
+    const load = store.getScmAccountForUser;
+    let reads = 0;
+    store.getScmAccountForUser = async () => (reads++ ? load() : old);
+    expect(await read()).toBe("access-1");
+    expect(gitlab.requests).toHaveLength(1);
+  });
+
   it("gives nothing for an expired token it cannot refresh: the person signs in again", async () => {
     const gitlab = fakeGitLab();
     const { store } = memoryStore({

@@ -177,6 +177,13 @@ export async function currentGitLabToken(
   const { oauth } = options;
   const { refreshToken } = credentials;
   const refresh = async () => {
+    // A refresh can finish between reading the pair above and getting here. A second one
+    // would retire the token that the first one's readers are using.
+    const latest = await store.getScmAccountForUser(userId, "gitlab");
+    const stored = openGitLabCredentials(secrets, latest?.credentials);
+    if (stored && stored.refreshToken !== refreshToken && !expired(stored, now())) {
+      return stored.accessToken;
+    }
     const refreshed = await refreshGitLabCredentials(oauth, refreshToken, now());
     await store.saveScmAccount({
       userId,
