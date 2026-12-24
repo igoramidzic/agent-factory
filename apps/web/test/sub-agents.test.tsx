@@ -664,7 +664,7 @@ it("draws each sub-agent's mark in the one colour, out of a screen reader's way"
   const drawn = AGENT_SHAPES.map((_, ordinal) => shape(ordinal));
   expect(new Set(drawn).size).toBe(AGENT_SHAPES.length);
   for (const svg of drawn) {
-    expect(svg).toMatch(/^<svg aria-hidden="true"[^>]*text-chart-4/);
+    expect(svg).toMatch(/^<svg aria-hidden="true"[^>]*text-agent/);
     // Each is a pattern in two tones, inside its box, and still until its sub-agent works.
     expect(svg).toContain('viewBox="0 0 16 16"');
     expect(svg).toContain('opacity="0.4"');

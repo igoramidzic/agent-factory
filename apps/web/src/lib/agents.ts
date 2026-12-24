@@ -33,8 +33,8 @@ export const AGENT_SHAPES = [
 
 export type AgentShapeName = (typeof AGENT_SHAPES)[number];
 
-/** The one colour every sub-agent's mark is drawn in. */
-export const AGENT_COLOR = "text-chart-4";
+/** The one colour every sub-agent's mark is drawn in. Each theme sets its own. */
+export const AGENT_COLOR = "text-agent";
 
 /**
  * The shape of the sub-agent a chat started as its `ordinal`th. Each chat deals the shapes
