@@ -9,15 +9,21 @@ export const result = (text: string, isError = false) => ({
   isError,
 });
 
+/**
+ * `strict` has the provider hold the model to the schema. It compiles all strict schemas of
+ * a request into one grammar and refuses the request when that is too large, so leave it off
+ * for tools whose number grows. Every call is checked against the schema here either way.
+ */
 export function declareTool(
   declarations: ToolSet,
   definition: { name: string; description: string; schema: z.ZodType },
   execute: PiTool["execute"],
+  strict = true,
 ): PiTool {
   const { name, description, schema } = definition;
   declarations[name] = tool({
     description,
-    strict: true,
+    strict,
     inputSchema: jsonSchema(toStrictSchema(z.toJSONSchema(schema)) as JSONSchema7),
   });
   return {

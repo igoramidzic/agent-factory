@@ -408,10 +408,16 @@ export async function answer(input: ConversationOptions) {
   };
   const declarations: ToolSet = Object.create(null) as ToolSet;
   const tools = repo.tools.map((definition) =>
-    declareTool(declarations, definition, async (_id, args) => {
-      const output = await definition.run(definition.schema.parse(args), signal);
-      return result(output.content, output.isError);
-    }),
+    declareTool(
+      declarations,
+      definition,
+      async (_id, args) => {
+        const output = await definition.run(definition.schema.parse(args), signal);
+        return result(output.content, output.isError);
+      },
+      // Other repositories, plugins and drafts each add some. Together they can be too many.
+      false,
+    ),
   );
   let pending: ExecutionRequest | undefined;
   let batched = false;
