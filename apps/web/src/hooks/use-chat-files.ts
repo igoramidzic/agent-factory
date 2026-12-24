@@ -14,7 +14,7 @@ export function useChatFiles(images: boolean, restriction?: string) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [overflow, setOverflow] = useState(false);
   const add = useCallback(
-    (files: FileList) => {
+    (files: ArrayLike<File>) => {
       if (entries.length + files.length > chatFileLimits.count) {
         setOverflow(true);
         return;
@@ -56,6 +56,13 @@ export function useChatFiles(images: boolean, restriction?: string) {
   return {
     entries,
     add,
+    addText(text: string) {
+      const names = new Set(entries.map(({ file }) => file.name));
+      let name = "Pasted text.txt";
+      for (let n = 2; names.has(name); n++) name = `Pasted text ${n}.txt`;
+      add([new File([text], name, { type: "text/plain" })]);
+    },
+    restricted: !!restriction,
     remove(id: string) {
       setEntries((list) => list.filter((entry) => entry.id !== id));
       setOverflow(false);

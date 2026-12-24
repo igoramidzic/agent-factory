@@ -83,6 +83,8 @@ Use **Default** to slide through recommended combinations of model and thinking 
 
 Choose the paperclip, drop files anywhere in the main chat or paste an image into the message box. Select a card to preview the file. Choose **×** to cancel or remove a file. Add a message and send when the chat is idle. If a reply is running, you can prepare files for the next turn.
 
+Pasting 4 KB or more of text attaches it as `Pasted text.txt` instead of filling the message box. Shorter text stays in the message. To paste long text into the message anyway, press Cmd+Shift+V (Ctrl+Shift+V on Windows and Linux). Pasted text also stays in the message while a reply is running or several edit targets are selected, unless it exceeds the 20,000 character message limit. Invisible characters are removed from attached pastes.
+
 Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares files without scanning for credentials or redacting values.
 
 - UTF-8 text, code, Markdown, JSON and CSV keep their text. For PDFs (up to 100 pages) and Word documents (.docx), the model receives only the extracted text. The combined text limit is 48,000 characters. For scanned pages, attach images.

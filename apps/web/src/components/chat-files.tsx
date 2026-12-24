@@ -49,7 +49,7 @@ export function FilePicker({ add, disabled }: { add: ChatFiles["add"]; disabled:
         variant="ghost"
         disabled={disabled}
         aria-label="Attach files"
-        title="Attach files or paste an image"
+        title="Attach files, or paste an image or long text"
         onClick={() => input.current?.click()}
       >
         <PaperclipIcon />

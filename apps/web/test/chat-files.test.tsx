@@ -5,8 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { strToU8, zipSync } from "fflate";
 import { Route, Routes } from "react-router";
 import { expect, it, vi } from "vitest";
-import { ComposerDock } from "../src/components/composer-dock";
+import { ComposerDock, ComposerForm } from "../src/components/composer-dock";
 import { SentFiles } from "../src/components/chat-files";
+import type { ChatFiles } from "../src/hooks/use-chat-files";
 import { prepareFile } from "../src/lib/chat-files";
 import { TasksPage } from "../src/pages/tasks";
 import { TaskPage } from "../src/pages/task";
@@ -281,6 +282,83 @@ it("pastes an image as normalized pixels with a reviewable preview", async () =>
     kind: "files",
     files: [{ kind: "image", name: file.name, png: "AAAA" }],
   });
+});
+
+const paste = (input: HTMLElement, value: string) =>
+  fireEvent.paste(input, { clipboardData: { files: [], getData: () => value } });
+
+it("attaches long pasted text, cleans it and leaves the message for the user's words", async () => {
+  const { user, create, input } = await setup();
+  // A canceled event means the browser won't also insert the text.
+  expect(paste(input, "a".repeat(4095))).toBe(true);
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  // Accented characters take two bytes each.
+  expect(paste(input, "é".repeat(2048))).toBe(false);
+  await screen.findByRole("button", { name: "Remove Pasted text.txt" });
+  const log = "error line\n".repeat(500);
+  expect(paste(input, "\ufeff" + log.replaceAll("\n", "\r\n") + "\u200b")).toBe(false);
+  await screen.findByRole("button", { name: "Remove Pasted text 2.txt" });
+  expect(input).toHaveProperty("value", "");
+  expect(document.activeElement).toBe(input);
+  await user.click(button("Remove Pasted text.txt"));
+  await user.click(button("Preview Pasted text 2.txt"));
+  expect(screen.getByRole("dialog").textContent).toContain(log);
+  await user.keyboard("{Escape}");
+  await user.type(input, "Explain{Enter}");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0]).toMatchObject({
+    prompt: "Explain",
+    turn: {
+      attachment: {
+        kind: "files",
+        files: [{ kind: "text", name: "Pasted text 2.txt", text: log }],
+      },
+    },
+  });
+});
+
+it("keeps long text in the message for a plain paste, but only that one", async () => {
+  const { input } = await setup();
+  const long = "a".repeat(5000);
+  fireEvent.keyDown(input, { key: "V", metaKey: true, shiftKey: true });
+  expect(paste(input, long)).toBe(true);
+  expect(paste(input, long)).toBe(false);
+  await screen.findByRole("button", { name: "Remove Pasted text.txt" });
+});
+
+it("pastes inline while files can't be sent, unless the message would be cut short", () => {
+  const addText = vi.fn();
+  const attachments: ChatFiles = {
+    entries: [],
+    add: vi.fn(),
+    addText,
+    restricted: true,
+    remove: vi.fn(),
+    clear: vi.fn(),
+    dismiss: undefined,
+    problem: undefined,
+    blocked: false,
+    attachment: undefined,
+  };
+  renderPage(
+    <ComposerForm
+      name="Send"
+      label="Message"
+      placeholder=""
+      value="Steer"
+      onChange={vi.fn()}
+      onSend={vi.fn()}
+      attachments={attachments}
+      setup={<input aria-label="Search" />}
+      footer={null}
+    />,
+  );
+  const input = screen.getByRole("textbox", { name: "Message" });
+  expect(paste(input, "a".repeat(19_995))).toBe(true);
+  expect(paste(screen.getByLabelText("Search"), "a".repeat(20_000))).toBe(true);
+  expect(addText).not.toHaveBeenCalled();
+  expect(paste(input, "a".repeat(19_996))).toBe(false);
+  expect(addText).toHaveBeenCalledOnce();
 });
 
 it("keeps images visible for an incompatible model and never sends just the prompt", async () => {

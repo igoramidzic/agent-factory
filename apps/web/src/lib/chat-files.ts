@@ -12,6 +12,16 @@ const tooLong = "Choose a shorter file (up to 48,000 characters).";
 const unreadable = "Use UTF-8 text, a PDF, a Word document (.docx) or an image.";
 const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
+/** Claude's chat box attaches pastes from this size. Shorter ones stay in the message. */
+const longPaste = 4096;
+
+/** Return a long paste as plain text to attach, or nothing when it belongs in the message. */
+export function longPasteText(pasted: string) {
+  // Web pages and PDFs often carry invisible characters, which attachments reject.
+  const text = pasted.replace(/\r\n?/g, "\n").replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}]/gu, "");
+  return new TextEncoder().encode(text).length >= longPaste ? text : undefined;
+}
+
 async function wordText(bytes: Uint8Array) {
   const { unzipSync } = await import("fflate");
   // Read the document body only. Never render HTML or follow relationships.

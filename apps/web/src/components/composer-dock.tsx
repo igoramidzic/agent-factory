@@ -11,9 +11,15 @@ import {
 import { createPortal } from "react-dom";
 import { useComposerSuggestions } from "@/components/slash-commands";
 import type { FileScope } from "@/hooks/use-file-suggestions";
-import { ComposerInput, focusAt, type ComposerField } from "@/components/composer-input";
+import {
+  ComposerInput,
+  focusAt,
+  promptLimit,
+  type ComposerField,
+} from "@/components/composer-input";
 import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
 import type { ChatFiles } from "@/hooks/use-chat-files";
+import { longPasteText } from "@/lib/chat-files";
 import type { SlashCommand } from "@/lib/commands";
 import { cn, reducedMotion } from "@/lib/utils";
 
@@ -116,6 +122,7 @@ export function ComposerForm({
   footer,
 }: ComposerConfig) {
   const own = useRef<ComposerField | null>(null);
+  const plainPaste = useRef(false);
   const fileCount = attachments?.entries.length ?? 0;
   const previousCount = useRef(fileCount);
   useEffect(() => {
@@ -143,11 +150,29 @@ export function ComposerForm({
     <form
       aria-label={name}
       className="grid min-w-0 grid-cols-1"
+      onKeyDownCapture={(event) => {
+        // Paste events don't include modifier keys, so remember the shortcut.
+        plainPaste.current =
+          event.shiftKey && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v";
+      }}
       onPasteCapture={(event) => {
-        if (!attachments || disabled || readOnly || !event.clipboardData.files?.length) return;
+        const plain = plainPaste.current;
+        plainPaste.current = false;
+        if (!attachments || disabled || readOnly) return;
+        const { files } = event.clipboardData;
+        if (files?.length) attachments.add(files);
+        else {
+          // The setup card has text boxes of its own.
+          if (plain || !own.current?.contains(event.target as Node)) return;
+          const text = longPasteText(event.clipboardData.getData("text/plain"));
+          // Keep steering and queueing usable while files can't be sent, unless
+          // the message box would cut the text short.
+          if (!text || (attachments.restricted && value.length + text.length <= promptLimit))
+            return;
+          attachments.addText(text);
+        }
         event.preventDefault();
         event.stopPropagation();
-        attachments.add(event.clipboardData.files);
       }}
       onSubmit={(event) => {
         event.preventDefault();

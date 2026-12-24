@@ -40,7 +40,7 @@ export const entry: ChangelogNote = {
   sequence: 1,
   icon: PaperclipIcon,
   title: "Attach files to chat",
-  summary: "Drop files anywhere in the chat, paste an image or use the paperclip.",
+  summary: "Drop files anywhere in the chat, paste images or long text, or use the paperclip.",
   points: [
     "Select a file to preview what the model will see. Choose × to remove it before sending.",
     "Share text from PDFs, Word documents, code and data files. Images need a compatible model.",
