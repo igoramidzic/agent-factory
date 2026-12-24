@@ -5,6 +5,8 @@ const DARK_PRESETS = [
   "tokyo-night",
   "everforest",
   "monokai",
+  "lagoon",
+  "mulberry",
 ] as const;
 export const THEMES = [
   "light",
@@ -13,6 +15,7 @@ export const THEMES = [
   "mint",
   "github-light",
   "lavender",
+  "terracotta",
   ...DARK_PRESETS,
 ] as const;
 export const THEME_OPTIONS = ["system", ...THEMES] as const;
@@ -26,12 +29,15 @@ export const THEME_LABELS: Record<Theme, string> = {
   mint: "Mint",
   "github-light": "GitHub Light",
   lavender: "Lavender",
+  terracotta: "Terracotta",
   nord: "Nord",
   dracula: "Dracula",
   gruvbox: "Gruvbox",
   "tokyo-night": "Tokyo Night",
   everforest: "Everforest",
   monokai: "Monokai",
+  lagoon: "Lagoon",
+  mulberry: "Mulberry",
 };
 
 export function isTheme(value: string | undefined): value is Theme {

@@ -4,7 +4,7 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/geist-mono";
 
-@custom-variant dark (&:is(.dark *, .nord *, .dracula *, .gruvbox *, .tokyo-night *, .everforest *, .monokai *));
+@custom-variant dark (&:is(.dark *, .nord *, .dracula *, .gruvbox *, .tokyo-night *, .everforest *, .monokai *, .lagoon *, .mulberry *));
 
 /*
  * Agent Factory design tokens.
@@ -92,7 +92,9 @@
 .gruvbox,
 .tokyo-night,
 .everforest,
-.monokai {
+.monokai,
+.lagoon,
+.mulberry {
   color-scheme: dark;
   --chart-1: oklch(0.66 0.12 252);
   --chart-2: oklch(0.66 0.12 78);
@@ -109,12 +111,15 @@
 .mint,
 .github-light,
 .lavender,
+.terracotta,
 .nord,
 .dracula,
 .gruvbox,
 .tokyo-night,
 .everforest,
-.monokai {
+.monokai,
+.lagoon,
+.mulberry {
   --card-foreground: var(--foreground);
   --popover-foreground: var(--foreground);
   --secondary: var(--muted);
@@ -198,6 +203,25 @@
   --warning: #905912;
   --info: #325fb0;
   --selection: #fbd9e6;
+}
+
+.terracotta {
+  --background: #fff4ec;
+  --foreground: #39241f;
+  --card: #fffcf8;
+  --popover: #fffefd;
+  --primary: #9c3e20;
+  --primary-foreground: #fffaf5;
+  --muted: #f7e7dc;
+  --muted-foreground: #705248;
+  --accent: #f6d8c5;
+  --border: #e7cdbd;
+  --input: #d2ac96;
+  --positive: #236043;
+  --negative: #a31d45;
+  --warning: #794c02;
+  --info: #28558b;
+  --selection: #c5e4e2;
 }
 
 .nord {
@@ -312,6 +336,44 @@
   --warning: #fdab52;
   --info: #66d9ef;
   --selection: #5a4a78;
+}
+
+.lagoon {
+  --background: #081c24;
+  --foreground: #e1f6f5;
+  --card: #0e2831;
+  --popover: #14333d;
+  --primary: #4ae4ce;
+  --primary-foreground: #042623;
+  --muted: #193b44;
+  --muted-foreground: #a0c4c8;
+  --accent: #184953;
+  --border: #284951;
+  --input: #47707a;
+  --positive: #a4e48a;
+  --negative: #ffa69f;
+  --warning: #ffd07a;
+  --info: #86c9ff;
+  --selection: #484579;
+}
+
+.mulberry {
+  --background: #1e1522;
+  --foreground: #faedf5;
+  --card: #281d2d;
+  --popover: #312439;
+  --primary: #ffa1cd;
+  --primary-foreground: #321326;
+  --muted: #392a40;
+  --muted-foreground: #cab2ca;
+  --accent: #4e304a;
+  --border: #4b374f;
+  --input: #9e799a;
+  --positive: #89dfb8;
+  --negative: #ff9081;
+  --warning: #fbc777;
+  --info: #a7c5ff;
+  --selection: #3e3b70;
 }
 
 @theme inline {

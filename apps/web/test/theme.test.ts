@@ -12,6 +12,8 @@ it("uses dark styling for all dark surfaces", () => {
     "tokyo-night",
     "everforest",
     "monokai",
+    "lagoon",
+    "mulberry",
   ]);
   expect(THEME_OPTIONS.filter((name) => !isDarkTheme(name))).toEqual([
     "system",
@@ -20,6 +22,7 @@ it("uses dark styling for all dark surfaces", () => {
     "mint",
     "github-light",
     "lavender",
+    "terracotta",
   ]);
   expect(isDarkTheme(undefined)).toBe(false);
 });

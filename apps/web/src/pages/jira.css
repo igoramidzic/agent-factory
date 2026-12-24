@@ -16,7 +16,8 @@
   color: var(--ink);
   color-scheme: light;
 }
-:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai) .jira {
+:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai, .lagoon, .mulberry)
+  .jira {
   --soft: color-mix(in srgb, var(--paper), white 5%);
   --line: var(--border);
   --ink: var(--foreground);
@@ -508,14 +509,16 @@ aside .j-avatar {
 .j-board .j-card:active {
   cursor: grabbing;
 }
-:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai) .j-board .j-card {
+:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai, .lagoon, .mulberry)
+  .j-board
+  .j-card {
   background: color-mix(in srgb, var(--paper), white 9%);
   box-shadow: 0 0 0 1px var(--line);
 }
 .jira .j-board .j-card:hover:not(:disabled) {
   background: color-mix(in srgb, var(--paper), var(--ink) 5%);
 }
-:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai)
+:is(.dark, .nord, .dracula, .gruvbox, .tokyo-night, .everforest, .monokai, .lagoon, .mulberry)
   .jira
   .j-board
   .j-card:hover:not(:disabled) {
