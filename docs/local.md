@@ -180,7 +180,7 @@ The default local sandbox includes Go and stable Rust with Cargo, rustup, rustfm
 
 Rebuild the image with `pnpm sandbox:build` after changes. If the image build fails, the app can still read and edit repositories without a shell.
 
-The public web tool refuses requests when Node's environment proxy is active because the service cannot pin the resolved address through that proxy. Set `AF_CHAT_WEB=false` to hide the tool on those installations.
+The public web tool is not offered when Node's environment proxy is active because the service cannot pin the resolved address through that proxy. Set `AF_CHAT_WEB_PROXY=true` to [allow pages through the proxy](workspace-chat.md#choose-the-deployment-settings).
 
 ## What differs from the cloud profile
 

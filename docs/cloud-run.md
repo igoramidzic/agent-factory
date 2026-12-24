@@ -12,7 +12,7 @@ Use `AF_PROFILE=cloud`, `AF_GITLAB_ENABLED=true` and `AF_GITHUB_ENABLED=false`. 
 
 For a smoke test, open a chat on an authorized fixture. Request a small text edit and confirm the diff survives refreshing the browser. With shell access off, check that no command starts. Only choose **Create MR** on a disposable project where you have permission to publish. Verify one branch and one request.
 
-`AF_CHAT_WEB` defaults to `true`. Disable it when model-selected public URLs are inappropriate. The tool refuses requests when Node uses an environment proxy that would resolve the destination again. Other network access, including GitLab, model and package requests, has separate controls.
+`AF_CHAT_WEB` defaults to `true`. Disable it when model-selected public URLs are inappropriate. Behind an environment proxy the tool stays off unless `AF_CHAT_WEB_PROXY=true`, which leaves the final decision on reachable sites to the proxy. Other network access, including GitLab, model and package requests, has separate controls.
 
 ## Temporary dev shell commands
 

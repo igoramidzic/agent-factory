@@ -77,13 +77,24 @@ Check each environment and report what users will be able to do.
 | Read and edit  | Repository access      | A writable project supports private drafts without a shell. Read-only projects allow inspection.                                                                                                              |
 | Merge requests | `AF_SCM_GITLAB_MODE`   | Unset means `read-write`. With write mode and no `AF_SCM_GITLAB_GIT_URL_TEMPLATE`, a chat can open an MR as the signed-in user. There is no separate publication switch.                                      |
 | Shell commands | `AF_CHAT_SHELL`        | Unset means off with the `process` provider and on with `cloud-run`.                                                                                                                                          |
-| Web pages      | `AF_CHAT_WEB`          | Defaults to on. Not offered while the service sends requests through a Node environment proxy: the destination address cannot be pinned.                                                                      |
+| Web pages      | `AF_CHAT_WEB`          | Defaults to on. While the service sends requests through a Node environment proxy, it is offered only with [`AF_CHAT_WEB_PROXY=true`](#allow-web-pages-through-the-proxy).                                    |
 | Opening the MR | `AF_CHAT_AUTO_PUBLISH` | Defaults to on: a chat opens the MR itself when the requester's message asks for one. Set `false` only if every MR must start from the button.                                                                |
 | Sub-agents     | `AF_CHAT_SUBAGENTS`    | Defaults to 6 working at once per chat. Each is a model conversation of its own with its own checkout when it runs commands, so it adds to model usage and to `AF_CHAT_WORKSPACES`. Set `0` to turn them off. |
 
 **Review write access per environment.** The old publication switch is gone. Where GitLab writes are not approved, propose `AF_SCM_GITLAB_MODE=read-only`. Confirm any impact on Reviews. Preserve personal sign-in and existing project restrictions.
 
 **Review outbound access per environment.** If direct outbound requests are unavailable or disallowed, set `AF_CHAT_WEB=false`. Keep the approved proxy settings in place. Shell network access must be restricted separately.
+
+### Allow web pages through the proxy
+
+Do this only after the operator confirms that chats may read public web pages through the approved proxy, and that the proxy refuses internal destinations. This section prepares dev only.
+
+1. Confirm that the snapshot contains `AF_CHAT_WEB_PROXY` in `packages/core/src/config.ts`. If not, [update the local snapshot](#update-the-local-snapshot) first.
+2. On the dev service, set `AF_CHAT_WEB_PROXY=true`. Leave `AF_CHAT_WEB` unset or `true`. Change no proxy setting and no other environment.
+3. Confirm that `HTTP_PROXY` and `HTTPS_PROXY`, or their lowercase forms, are set on the service. Confirm that `NO_PROXY` covers the company's internal domains: chats are refused every host it names, subdomains included. Report missing domains. Do not add them yourself.
+4. Report the diff and leave it uncommitted.
+
+After the operator deploys the release and the setting, the startup log must say `Chats read public web pages through this service's proxy.` In a new chat, ask for a public documentation page and expect a fetch entry with an answer. Then ask for an internal address and expect a refusal. If the public page fails, the proxy may block that site. Try another site before changing anything.
 
 ### Prepare the dev settings
 

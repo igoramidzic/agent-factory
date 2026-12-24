@@ -119,6 +119,11 @@ describe("profiles", () => {
       ).publishes,
     ).not.toContain("gitlab");
   });
+  it("keeps web pages off a proxy unless the deployment allows it", () => {
+    for (const AF_PROFILE of ["cloud", "local"])
+      expect(loadEnv({ AF_PROFILE }).AF_CHAT_WEB_PROXY).toBe(false);
+    expect(loadEnv({ AF_CHAT_WEB_PROXY: "true" }).AF_CHAT_WEB_PROXY).toBe(true);
+  });
   it("defaults to the cloud setup: tokens, the model API, GitLab", () => {
     const env = loadEnv({});
     expect(env).toMatchObject({

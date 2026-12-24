@@ -68,8 +68,8 @@ if (local && !["127.0.0.1", "::1", "localhost"].includes(env.AF_API_HOST)) {
 
 // What chats can do here follows from the deployment's own settings.
 const chat = chatCapabilities(env);
-// Behind a proxy every page request would be refused, so the tool is not offered at all.
-const web = chat.web && !webProxied();
+// Behind a proxy page requests are refused unless allowed, so the tool is not offered at all.
+const web = chat.web && (env.AF_CHAT_WEB_PROXY || !webProxied());
 // The container list and its kill button exist where the sandboxes are containers
 // this process can see: the container provider, with its CLI on this machine.
 const containers =
@@ -306,7 +306,7 @@ const stopConversations = await startConversations(
   discovery,
   analyst?.forTask,
   jira,
-  web ? createWebFetch() : undefined,
+  web ? createWebFetch({ allowProxy: env.AF_CHAT_WEB_PROXY }) : undefined,
 );
 
 // Commands, edits and publication that chats queue are done here, in the service.
@@ -328,8 +328,11 @@ const workspaces =
 const boxNetwork = workspaces && sandboxNetworkNotice(env);
 if (boxNetwork) app.log.warn(boxNetwork);
 if (chat.web && !web) {
-  app.log.info("Web pages are not offered to chats: this service sends requests through a proxy.");
+  app.log.info(
+    "Web pages are not offered to chats: this service sends requests through a proxy. AF_CHAT_WEB_PROXY=true allows them through it.",
+  );
 }
+if (web && webProxied()) app.log.info("Chats read public web pages through this service's proxy.");
 if (chat.unisolated) {
   app.log.warn(
     "AF_CHAT_SHELL=true with AF_SANDBOX_PROVIDER=process: chat commands share this service's files, network and credentials. For development only.",

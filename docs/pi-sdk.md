@@ -86,7 +86,7 @@ Remove nonempty `AF_AGENT_*` settings and [retired worker settings](runners.md#u
 ## Security boundaries
 
 - The [adapter](../packages/core/src/agent/pi/index.ts) calls Pi's low-level loop with an explicit list of tools and a factory model callback. It never creates a Pi CLI session or loads repository extensions, custom providers, built-in host tools or user login settings.
-- [Public web reads](../apps/api/src/web-fetch.ts) check HTTP and HTTPS destinations and redirects, cap responses, reject private addresses and refuse environment proxies that would resolve the host again. `AF_CHAT_WEB=false` hides the tool. External content and tool output are untrusted evidence.
+- [Public web reads](../apps/api/src/web-fetch.ts) check HTTP and HTTPS destinations and redirects, cap responses, reject private addresses and refuse environment proxies that would resolve the host again. `AF_CHAT_WEB_PROXY=true` allows such a proxy and relies on it to refuse internal destinations. `AF_CHAT_WEB=false` hides the tool. External content and tool output are untrusted evidence.
 - The [adapter](../packages/adapters/src/providers.ts) rejects common credential environment names and credential mounts. Inspect every override. Restrict container networking, service metadata access and mounts. Shell network access is independent of the web tool.
 - Process commands share the API identity, network and filesystem. Keep them disabled outside [trusted development](cloud-run.md#temporary-dev-shell-commands).
 

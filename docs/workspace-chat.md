@@ -172,7 +172,8 @@ Files cannot choose a working repository. Select the repository yourself before 
 | `AF_SANDBOX_CLOUD_RUN_TEMPLATE`  | None                            | Runs every `cloud-run` sandbox in this one template. Unset, the chat's toolchain selects `node`, `python`, `dotnet`, `rust`, `go` or `universal`.                                                      |
 | `AF_SANDBOX_CLOUD_RUN_EGRESS`    | `false`                         | Gives `cloud-run` sandboxes outbound network. All or nothing: every address the service can reach. Off, installs fail quickly.                                                                         |
 | `AF_CHAT_SHELL`                  | Off for `process`, otherwise on | Controls commands. Reading, editing and publication work without a shell.                                                                                                                              |
-| `AF_CHAT_WEB`                    | `true`                          | Offers public page retrieval for ordinary chat turns. Not offered behind a proxy.                                                                                                                      |
+| `AF_CHAT_WEB`                    | `true`                          | Offers public page retrieval for ordinary chat turns. Behind a proxy it also needs `AF_CHAT_WEB_PROXY`.                                                                                                |
+| `AF_CHAT_WEB_PROXY`              | `false`                         | Sends those pages through the service's own proxy, which then decides what is reachable.                                                                                                               |
 | `AF_CHAT_AUTO_PUBLISH`           | `true`                          | Starts publication with the answer when the requester's message asks for a request or a push. `false` always waits for the button.                                                                     |
 | `AF_CHAT_SUBAGENTS`              | 6                               | Caps the [sub-agents](#sub-agents) one chat has working at once. `0` turns them off. Each one is a model turn of its own, counted by `AF_CONVERSATION_MAX`.                                            |
 | `AF_CHAT_WORKSPACES`             | 8                               | Caps retained checkouts per service and concurrent queued chat operations.                                                                                                                             |
@@ -188,7 +189,15 @@ Files cannot choose a working repository. Select the repository yourself before 
 
 **Cloud Run sandboxes run commands in a container apart from the service.** A sandbox starts from its template's image and receives none of the service's environment or cloud identity. It has no network unless `AF_SANDBOX_CLOUD_RUN_EGRESS=true`. Commands need no `AF_DEPLOYMENT_ENV`. A chat runs in the template for its [toolchain](environments.md#how-the-environment-is-chosen). Sandboxes are a Google preview feature. Read [the setup and its limits](cloud-run.md#isolated-shell-commands-with-cloud-run-sandboxes) before enabling them.
 
-The web tool reads HTTP or HTTPS text content, checks each redirect and connects to vetted public addresses. It accepts up to eight calls per turn, waits up to 15 seconds per call and retains at most 1 MiB of response data and 12,000 characters of text. It refuses environment-proxied requests because the proxy could resolve the destination differently. Use `AF_CHAT_WEB=false` where direct egress is unavailable or disallowed. This setting controls the page tool only. Shell network access has its own policy.
+The web tool reads HTTP or HTTPS text content, checks each redirect and connects to vetted public addresses. It accepts up to eight calls per turn, waits up to 15 seconds per call and retains at most 1 MiB of response data and 12,000 characters of text. Use `AF_CHAT_WEB=false` where chats must not read public pages. This setting controls the page tool only. Shell network access has its own policy.
+
+**Web pages behind a proxy are off by default.** The proxy resolves each host itself, so the service cannot guarantee which address it reaches. Set `AF_CHAT_WEB_PROXY=true` to accept that and send pages through the service's proxy. Do this only when the proxy itself refuses internal destinations. The service still checks every address and redirect first. It refuses:
+
+- Internal host names and every IP address.
+- Hosts in `NO_PROXY` and their subdomains.
+- Hosts that the service resolves to a private address.
+
+A host the service cannot resolve goes to the proxy, which decides. Pages never bypass the proxy. The tool opens addresses the model already knows. It does not search the web.
 
 ## Publish deliberately
 

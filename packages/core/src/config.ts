@@ -215,6 +215,12 @@ export const envSchema = z.object({
   /** Whether a chat can read public web pages. They are fetched by the service. */
   AF_CHAT_WEB: flag(true),
   /**
+   * Whether those pages may go through the service's own proxy. The proxy resolves
+   * the host itself, so it, not this service, has the final say on what is reachable.
+   * Off: chats behind a proxy get no web pages.
+   */
+  AF_CHAT_WEB_PROXY: flag(false),
+  /**
    * Whether a chat opens the pull or merge request itself when the requester's own
    * message asks for one. Off: it always waits for the button under the answer.
    */

@@ -222,6 +222,7 @@ See [the cloud example](.env.example), [the local example](.env.local.example) a
 | `AF_CHAT_WORKSPACE_IDLE_MINUTES`        | `30`                                 | Idle time before removing the checkout                                   |
 | `AF_CHAT_SHELL`                         | On with `docker`, off with `process` | Command execution, including setup                                       |
 | `AF_CHAT_WEB`                           | `true`                               | Public page reads from chat                                              |
+| `AF_CHAT_WEB_PROXY`                     | `false`                              | Allows those reads through the service's own proxy                       |
 | `AF_CHAT_AUTO_PUBLISH`                  | `true`                               | Open the request when the message asks for one, without the button       |
 | `AF_CHAT_SUBAGENTS`                     | `6`                                  | Sub-agents one chat may have working at once. `0` turns them off         |
 | `AF_SCM_GIT_MODE`, `AF_SCM_GITLAB_MODE` | `read-write`                         | Host write policy. Use `read-only` to disable publication for that host. |

@@ -3,8 +3,12 @@
  * is where "public" is enforced: only http and https, never an address on this
  * machine, a private network or a cloud metadata service, and every redirect is
  * checked the same way before it is followed.
+ *
+ * Through a proxy (AF_CHAT_WEB_PROXY) the proxy resolves the host and decides
+ * what is reachable. The checks here still run first, but cannot pin the address.
  */
 
+import { lookup } from "node:dns";
 import { lookup as resolveAll } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
@@ -15,6 +19,7 @@ const MAX_BYTES = 1024 * 1024;
 const MAX_TEXT = 12_000;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 15_000;
+const PROXIED_DNS_TIMEOUT_MS = 2_000;
 
 const blocked = new BlockList();
 for (const [network, prefix] of [
@@ -77,6 +82,15 @@ function pinnedLookup(answers: string[]): LookupFunction {
   };
 }
 
+// Only the proxy's own name may be resolved, so a page is never fetched around it.
+function proxyLookup(proxy: string): LookupFunction {
+  const { hostname } = new URL(proxy);
+  return (host, options, callback) => {
+    if (host === hostname) return lookup(host, options, callback);
+    callback(new Error("Blocked address"), "", 0);
+  };
+}
+
 async function resolveHost(
   resolve: (host: string) => Promise<string[]>,
   host: string,
@@ -88,12 +102,50 @@ async function resolveHost(
     signal.addEventListener("abort", cancel, { once: true });
   });
   try {
-    const addresses = await Promise.race([resolve(host), aborted]);
-    if (!addresses.length || !addresses.every(publicAddress)) throw new Error("Blocked address");
-    return addresses;
+    return await Promise.race([resolve(host), aborted]);
   } finally {
     signal.removeEventListener("abort", cancel!);
   }
+}
+
+/** Whether NO_PROXY names this host or a domain above it: such hosts are internal. */
+function bypassesProxy(host: string): boolean {
+  const name = host.replace(/\.$/, "").toLowerCase();
+  return `${process.env.no_proxy ?? ""},${process.env.NO_PROXY ?? ""}`
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .some((entry) => {
+      if (entry === "*") return true;
+      const domain = entry.replace(/:\d+$/, "").replace(/^\*?\./, "");
+      return name === domain || name.endsWith("." + domain);
+    });
+}
+
+/** The configured proxy for a page, after the checks that are possible without pinning. */
+async function proxyFor(
+  url: URL,
+  resolve: (host: string) => Promise<string[]>,
+  signal: AbortSignal,
+): Promise<string> {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (isIP(host) || bypassesProxy(host)) throw new Error("Blocked address");
+  // Behind a proxy a service often cannot resolve public names, so no answer is
+  // fine. An answer that is not public means the name is internal.
+  const answers = await resolveHost(
+    resolve,
+    host,
+    AbortSignal.any([signal, AbortSignal.timeout(PROXIED_DNS_TIMEOUT_MS)]),
+  ).catch(() => []);
+  signal.throwIfAborted();
+  if (!answers.every(publicAddress)) throw new Error("Blocked address");
+  const env = process.env;
+  const proxy =
+    url.protocol === "https:"
+      ? (env.https_proxy ?? env.HTTPS_PROXY)
+      : (env.http_proxy ?? env.HTTP_PROXY);
+  if (!proxy) throw new Error("No proxy for this address");
+  return proxy;
 }
 
 const entities: Record<string, string> = {
@@ -135,9 +187,16 @@ interface Page {
 export interface WebFetchOptions {
   /** A proxy could resolve the host again to a different address. */
   proxied?: boolean;
+  /** Send pages through that proxy anyway and leave the final decision to it. */
+  allowProxy?: boolean;
   /** Test seams. */
   resolve?: (host: string) => Promise<string[]>;
-  request?: (url: URL, signal: AbortSignal, lookup: LookupFunction) => Promise<Page>;
+  request?: (
+    url: URL,
+    signal: AbortSignal,
+    lookup: LookupFunction,
+    proxy?: string,
+  ) => Promise<Page>;
 }
 
 /**
@@ -162,9 +221,15 @@ export function createWebFetch(options: WebFetchOptions = {}): WebFetch {
     options.resolve ??
     (async (host: string) => (await resolveAll(host, { all: true })).map((entry) => entry.address));
 
-  function send(url: URL, signal: AbortSignal, lookup: LookupFunction): Promise<Page> {
+  function send(
+    url: URL,
+    signal: AbortSignal,
+    lookup: LookupFunction,
+    proxy?: string,
+  ): Promise<Page> {
     return new Promise((done, fail) => {
-      const request = (url.protocol === "https:" ? https : http).request(
+      const client = url.protocol === "https:" ? https : http;
+      const request = client.request(
         url,
         {
           method: "GET",
@@ -174,7 +239,9 @@ export function createWebFetch(options: WebFetchOptions = {}): WebFetch {
             "accept-encoding": "identity",
             "user-agent": "agent-factory-chat/1.0",
           },
-          agent: false,
+          agent: proxy
+            ? new client.Agent({ proxyEnv: { HTTP_PROXY: proxy, HTTPS_PROXY: proxy } })
+            : false,
           lookup,
         },
         (response) => {
@@ -220,11 +287,19 @@ export function createWebFetch(options: WebFetchOptions = {}): WebFetch {
         throw new Error("Unsupported address");
       if (!publicHost(url.hostname)) throw new Error("Blocked address");
       signal.throwIfAborted();
-      if (proxied) throw new Error("Cannot pin a web address through a proxy");
-      const host = url.hostname.replace(/^\[|\]$/g, "");
-      const answers = isIP(host) ? [host] : await resolveHost(resolve, host, signal);
-      signal.throwIfAborted();
-      const page = await request(url, signal, pinnedLookup(answers));
+      if (proxied && !options.allowProxy)
+        throw new Error("Cannot pin a web address through a proxy");
+      let page: Page;
+      if (proxied) {
+        const proxy = await proxyFor(url, resolve, signal);
+        page = await request(url, signal, proxyLookup(proxy), proxy);
+      } else {
+        const host = url.hostname.replace(/^\[|\]$/g, "");
+        const answers = isIP(host) ? [host] : await resolveHost(resolve, host, signal);
+        if (!answers.length || !answers.every(publicAddress)) throw new Error("Blocked address");
+        signal.throwIfAborted();
+        page = await request(url, signal, pinnedLookup(answers));
+      }
       signal.throwIfAborted();
       if (page.status >= 300 && page.status < 400 && page.location) {
         url = new URL(page.location, url);
