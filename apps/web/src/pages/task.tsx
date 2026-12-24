@@ -88,7 +88,6 @@ import {
   type QueueEntry,
 } from "@/components/message-queue";
 import { ModelChange } from "@/components/model-change";
-import { ContextMeter } from "@/components/context-meter";
 import { ModelPicker, useModelCommand } from "@/components/model-picker";
 import { ComposerAction, ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer, useComposerDocked } from "@/components/composer-dock";
@@ -666,6 +665,7 @@ function TaskDetail({ id }: { id: string }) {
               onChange={setMessage}
               // Read-only, not disabled: it would dim for the moment the chat takes to arrive.
               readOnly
+              held
               onSend={() => undefined}
               footer={
                 <ComposerAction text="" busy={false} disabled resume={false} canSend={false} />
@@ -1320,6 +1320,9 @@ function TaskDetail({ id }: { id: string }) {
                       ? "Describe what your setup needs…"
                       : placeholder
                 }
+                // The suggestion comes with the history, a moment after the chat.
+                settling={feed.loading}
+                context={feed.activity.context}
                 value={message}
                 onChange={setMessage}
                 commands={commands}
@@ -1351,7 +1354,6 @@ function TaskDetail({ id }: { id: string }) {
                 }}
                 footer={
                   <>
-                    {feed.activity.context && <ContextMeter context={feed.activity.context} />}
                     {chat?.models && selection && (
                       <ModelPicker
                         control={picker.control}

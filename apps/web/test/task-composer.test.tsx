@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { CatalogResponse } from "@af/core/api-contract";
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router";
@@ -597,4 +598,53 @@ it.each([
   expect(client.createConversation).toHaveBeenCalledWith(
     expect.objectContaining({ prompt: text, turn: { intent: "ask", autoSelect: true } }),
   );
+});
+
+it("keeps the setup card in place while the workspace and the saved environment load", async () => {
+  const environment = {
+    id: crypto.randomUUID(),
+    version: 1,
+    name: "Finance",
+    profile: "node" as const,
+    repositories: [{ tla: "FIN", repo: "ledger" }],
+  };
+  const repo = { slug: "team/ledger", ref: { tla: "FIN", repo: "ledger" } };
+  localStorage.setItem(
+    draft,
+    JSON.stringify({ text: "Hello", repo, environment: { id: environment.id, version: 1 } }),
+  );
+  let catalogArrives!: (value: CatalogResponse) => void;
+  let listArrives!: (value: (typeof environment)[]) => void;
+  const environments = vi.fn(
+    () => new Promise<(typeof environment)[]>((resolve) => (listArrives = resolve)),
+  );
+  renderPage(
+    <ComposerDock>
+      <TaskComposer />
+    </ComposerDock>,
+    {
+      path: "*",
+      client: { catalog: () => new Promise((resolve) => (catalogArrives = resolve)), environments },
+    },
+  );
+  const card = screen.getByRole("group", { name: "Chat setup" });
+  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send message" });
+  within(card).getByRole("button", { name: "Environment, loading" });
+
+  catalogArrives({
+    ...catalog,
+    workspaceEnvironments: true,
+    chatWorkspace: true,
+    conversationsAvailable: true,
+    executionAvailable: true,
+    editingAvailable: true,
+  });
+  await vi.waitFor(() => expect(environments).toHaveBeenCalled());
+  within(card).getByRole("button", { name: "Environment, loading" });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(send.disabled).toBe(true);
+
+  listArrives([environment]);
+  await within(card).findByRole("button", { name: "Environment, Finance" });
+  expect(send.disabled).toBe(false);
 });

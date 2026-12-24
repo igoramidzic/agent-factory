@@ -619,7 +619,8 @@ export function EnvironmentPicker({
   disabled,
 }: {
   manager: Manager;
-  catalog: CatalogResponse;
+  /** Absent while it loads. The choices wait for it. */
+  catalog: CatalogResponse | undefined;
   selection: Draft["environment"];
   trigger: RefObject<HTMLButtonElement | null>;
   targets: string[];
@@ -629,8 +630,10 @@ export function EnvironmentPicker({
   disabled: boolean;
 }) {
   const isDefault = !selection && !repositories.length;
+  // Only the saved environment's name has to be looked up.
+  const naming = manager.checking;
   const label = selection
-    ? (manager.selected?.name ?? "Choose environment")
+    ? (manager.selected?.name ?? (naming ? "loading" : "Choose environment"))
     : repositories.length
       ? repositories.map(repoLabel).join(", ")
       : defaultEnvironment;
@@ -652,7 +655,8 @@ export function EnvironmentPicker({
           ref={trigger}
           className="min-w-0 max-w-full rounded-full font-normal text-foreground hover:bg-foreground/5 aria-expanded:bg-foreground/5 dark:hover:bg-foreground/5 dark:aria-expanded:bg-foreground/5"
           aria-label={selection ? "Environment, " + label : label}
-          title={label}
+          aria-busy={naming}
+          title={naming ? undefined : label}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault();
@@ -661,86 +665,92 @@ export function EnvironmentPicker({
           }}
         >
           <CloudIcon className="size-3.5" />
-          <span className="truncate">{label}</span>
+          {naming ? (
+            <span className="h-2.5 w-20 bg-foreground/10 motion-safe:animate-pulse" />
+          ) : (
+            <span className="truncate">{label}</span>
+          )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        collisionPadding={12}
-        aria-label="Choose environment"
-        className={chatPickerContentClass + " max-w-xs"}
-        onCloseAutoFocus={(event) => {
-          if (openingDialog.current) event.preventDefault();
-          openingDialog.current = false;
-        }}
-      >
-        <EnvironmentOptions
-          isDefault={isDefault}
-          manager={manager}
-          catalog={catalog}
-          choose={choose}
-          disabled={disabled}
-        />
-        <div className="shrink-0 border-t p-1">
-          {selection && repositories.length > 1 && !manager.problem && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className={actionClass}
-                  disabled={disabled}
-                >
-                  <GitBranchIcon />
-                  Edit targets
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64 max-w-[calc(100vw-2rem)]">
-                <DropdownMenuLabel>Work in</DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value="0"
-                  onValueChange={(index) =>
-                    choose(targetFirst(repositories, Number(index)), selection)
-                  }
-                >
-                  {repositories.map((repo, i) => (
-                    <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
-                      <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-                <EnvironmentTargets
-                  catalog={catalog}
-                  repositories={repositories}
-                  targets={targets}
-                  setTargets={setTargets}
-                />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={actionClass}
-            onClick={() => openDialog("create")}
-          >
-            <PlusIcon />
-            Create environment
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={actionClass}
-            onClick={() => openDialog("manage")}
-          >
-            <SettingsIcon />
-            Manage environments
-          </Button>
-        </div>
-      </PopoverContent>
+      {catalog && (
+        <PopoverContent
+          align="start"
+          collisionPadding={12}
+          aria-label="Choose environment"
+          className={chatPickerContentClass + " max-w-xs"}
+          onCloseAutoFocus={(event) => {
+            if (openingDialog.current) event.preventDefault();
+            openingDialog.current = false;
+          }}
+        >
+          <EnvironmentOptions
+            isDefault={isDefault}
+            manager={manager}
+            catalog={catalog}
+            choose={choose}
+            disabled={disabled}
+          />
+          <div className="shrink-0 border-t p-1">
+            {selection && repositories.length > 1 && !manager.problem && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className={actionClass}
+                    disabled={disabled}
+                  >
+                    <GitBranchIcon />
+                    Edit targets
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-64 max-w-[calc(100vw-2rem)]">
+                  <DropdownMenuLabel>Work in</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    value="0"
+                    onValueChange={(index) =>
+                      choose(targetFirst(repositories, Number(index)), selection)
+                    }
+                  >
+                    {repositories.map((repo, i) => (
+                      <DropdownMenuRadioItem key={choiceName(repo)} value={String(i)}>
+                        <span className="min-w-0 wrap-anywhere">{repoLabel(repo)}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                  <EnvironmentTargets
+                    catalog={catalog}
+                    repositories={repositories}
+                    targets={targets}
+                    setTargets={setTargets}
+                  />
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={actionClass}
+              onClick={() => openDialog("create")}
+            >
+              <PlusIcon />
+              Create environment
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={actionClass}
+              onClick={() => openDialog("manage")}
+            >
+              <SettingsIcon />
+              Manage environments
+            </Button>
+          </div>
+        </PopoverContent>
+      )}
     </Popover>
   );
 }

@@ -100,7 +100,7 @@ export function useFollowLatest(count: number, live: boolean, waiting: boolean, 
         scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
       setShowLatest(!pinned.current);
     };
-    // As the queue slides out, the viewport shrinks on every frame. Preserve
+    // The viewport shrinks when the queue or a longer message grows the box. Preserve
     // the reader's position before measuring the new distance from the end.
     let height = scroller.clientHeight;
     const observer = new ResizeObserver(() => {
@@ -176,17 +176,20 @@ function useDetailsShown() {
 
 /**
  * The conversation ends where the details begin (w-80, 20rem), so its scroll bar stays
- * beside them instead of under them. Its centred column (max-w-3xl, 48rem) moves back
- * right by as much of that as the room allows, staying centred in the whole width until
- * it would run into the details, and then just clear of them.
+ * beside them instead of under them. Its centred column (max-w-3xl, 48rem, and 1.5rem either
+ * side) moves back right by as much of that as the room allows, staying centred in the whole
+ * width until it would run into the details, and then just clear of them.
+ *
+ * Only `--rail`, the room the details take, is animated. The rest follows from it and the width
+ * at that moment: the column never narrows on the way while it has room, and keeps up with a
+ * window being resized. A transition on the padding itself would trail behind it.
  */
 const chatRoom = (railOpen: boolean) =>
   cn(
-    "@container flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-300 ease-panel motion-reduce:transition-none",
-    railOpen && "pr-80 [--rail-shift:clamp(0px,calc(100cqw-48rem),20rem)]",
+    "@container flex min-h-0 min-w-0 flex-1 flex-col pr-(--rail) transition-[--rail] duration-300 ease-panel motion-reduce:transition-none",
+    railOpen ? "[--rail:20rem]" : "[--rail:0px]",
   );
-const RAIL_SHIFT =
-  "pl-(--rail-shift) transition-[padding] duration-300 ease-panel motion-reduce:transition-none";
+const RAIL_SHIFT = "pl-[clamp(0px,100cqw-51rem,var(--rail))]";
 
 /**
  * A chat on its way, holding the shared chat box where the loaded chat will put it. Its row in

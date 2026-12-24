@@ -101,6 +101,9 @@ export function TaskSplit({
     // Never so wide that the page has no room left, whatever was dragged on a wider window.
     "--panel-width": dragged ? `min(${dragged}px, 100cqw - ${NARROWEST}px)` : width,
   } as CSSProperties;
+  // How far open it is, from 0 to 1, is what moves. A transition on the width itself would also
+  // run each time the window is resized, and trail behind it.
+  const openness = open ? "[--panel-open:1]" : "[--panel-open:0]";
 
   return (
     <div
@@ -120,9 +123,8 @@ export function TaskSplit({
         <div
           aria-hidden="true"
           className={cn(
-            "h-full shrink-0 transition-[width] duration-300 ease-panel motion-reduce:transition-none",
-            open ? "w-(--panel-width)" : "w-0",
-            dragging && "transition-none",
+            "h-full w-[calc(var(--panel-open)*var(--panel-width))] shrink-0 transition-[--panel-open] duration-300 ease-panel motion-reduce:transition-none",
+            openness,
           )}
         />
       )}
@@ -133,12 +135,13 @@ export function TaskSplit({
           className={cn(
             "absolute z-11 overflow-hidden bg-background motion-reduce:transition-none",
             docked
-              ? "inset-y-0 right-0 flex justify-end border-l border-input transition-[width] duration-300 ease-panel data-[state=closed]:w-0"
+              ? "inset-y-0 right-0 flex w-[calc(var(--panel-open)*(var(--panel-width)+var(--panel-full)*(100%-var(--panel-width))))] justify-end border-l border-input transition-[--panel-open,--panel-full] duration-300 ease-panel"
               : "inset-0 transition-[translate,opacity] duration-300 ease-panel data-[state=closed]:translate-x-6 data-[state=closed]:opacity-0",
-            !arrived && (docked ? "starting:w-0" : "starting:translate-x-6 starting:opacity-0"),
+            !arrived &&
+              (docked ? "starting:[--panel-open:0]" : "starting:translate-x-6 starting:opacity-0"),
             // It grows from its place to the whole window and back.
-            docked && (full ? "w-full border-l-transparent" : "w-(--panel-width)"),
-            dragging && "transition-none",
+            docked && openness,
+            docked && (full ? "border-l-transparent [--panel-full:1]" : "[--panel-full:0]"),
           )}
         >
           {beside && (

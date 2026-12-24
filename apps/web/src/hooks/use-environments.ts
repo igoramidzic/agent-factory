@@ -29,10 +29,12 @@ export function useEnvironments(
   const open = enabled && params.has("environments");
   const list = useEnvironmentList(enabled && (picking || open || !!selection));
   const selected = list.data?.find((item) => item.id === selection?.id);
+  // The saved choice can't be used until the list arrives.
+  const checking = !!selection && list.isPending;
   function checkSelection() {
     if (!selection) return null;
     if (!enabled) return "Saved environments are unavailable here.";
-    if (list.isPending) return "Checking your environment…";
+    if (checking) return null;
     if (list.error) return "Could not check your environment. Open the picker to retry.";
     if (!selected) return "This environment is no longer available. Choose another environment.";
     // Never register a repository from an incomplete draft when restoring an environment.
@@ -66,6 +68,7 @@ export function useEnvironments(
     setPicking,
     list,
     selected,
+    checking,
     projectId: params.get("project"),
     problem: checkSelection(),
   };

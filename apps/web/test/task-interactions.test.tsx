@@ -1153,8 +1153,8 @@ it("keeps an open panel in place while the task loads, so nothing shifts when it
 const detailsRoom = () =>
   screen
     .getByRole("textbox", { name: "Message the agents" })
-    .closest('[class*="@container"][class*="transition-[padding]"]')
-    ?.classList.contains("pr-80") ?? false;
+    .closest('[class*="@container"][class*="transition-[--rail]"]')
+    ?.classList.contains("[--rail:20rem]") ?? false;
 
 it.each([
   { name: "makes room for open details", expected: true },

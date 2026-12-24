@@ -1,3 +1,4 @@
+import type { AgentContext } from "@af/core/api-contract";
 import {
   createContext,
   useContext,
@@ -9,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { ContextMeter } from "@/components/context-meter";
 import { useComposerSuggestions } from "@/components/slash-commands";
 import type { FileScope } from "@/hooks/use-file-suggestions";
 import {
@@ -21,7 +23,7 @@ import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
 import type { ChatFiles } from "@/hooks/use-chat-files";
 import { longPasteText } from "@/lib/chat-files";
 import type { SlashCommand } from "@/lib/commands";
-import { cn, reducedMotion } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 /** What a page puts in the chat box: its words, its buttons and where a message goes. */
 export interface ComposerConfig {
@@ -43,6 +45,16 @@ export interface ComposerConfig {
   onCancelEdit?: () => void;
   disabled?: boolean;
   readOnly?: boolean;
+  /**
+   * Stands in while the page's own box is on its way. The shared box keeps the controls it
+   * showed last, out of reach, so moving between chats doesn't blank and redraw them.
+   */
+  held?: boolean;
+  /**
+   * The chat's history is still loading. What the empty box should say isn't known yet: it says
+   * nothing, then fades in. The context meter stays at the last chat's, then moves to this one's.
+   */
+  settling?: boolean;
   describedBy?: string | undefined;
   /** Changes when the page wants the text box focused, such as on arrival. */
   focusKey?: string | number | undefined;
@@ -50,54 +62,10 @@ export interface ComposerConfig {
   environmentId?: string | undefined;
   /** The card behind the box, such as the environment and repositories of a new chat. */
   setup?: ReactNode;
+  /** How full the agent's context is, shown before the other controls. */
+  context?: AgentContext | undefined;
   /** The controls under the text, kept to the right: the model picker, then the send button. */
-  footer: ReactNode;
-}
-
-/** How the box and its card move: the same curve as the side panel. */
-const MOTION = { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
-/** How the card behind the box slides: evenly, since it is small and quick ease-outs hide it. */
-const TUCK = { duration: 300, easing: "cubic-bezier(0.4, 0, 0.2, 1)" };
-
-/**
- * The card behind the box, which slides up from behind it and back down. Run from script, not
- * CSS transitions: the box is carried between pages, and moving it in the page would cut a
- * transition short.
- */
-function Setup({ children }: { children: ReactNode }) {
-  // What it showed stays while it slides away.
-  const [shown, setShown] = useState(children);
-  if (children && children !== shown) setShown(children);
-  const open = !!children;
-  const outer = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
-  const was = useRef(open);
-  useLayoutEffect(() => {
-    const room = outer.current;
-    const card = inner.current;
-    if (was.current === open || !room || !card) return;
-    was.current = open;
-    if (reducedMotion() || typeof room.animate !== "function") return;
-    // In pixels: fractions of a grid row jump halfway instead of sliding when run from script.
-    const height = `${card.offsetHeight}px`;
-    // No fade: it tucks in behind the box, at an even pace so the move can be seen.
-    const rows = [{ height: "0px" }, { height }];
-    // `translate`, not `transform`: the resting class sets `translate`, and the two would add up.
-    const rise = [{ translate: "0 100%" }, { translate: "0 0" }];
-    room.animate(open ? rows : rows.reverse(), TUCK);
-    card.animate(open ? rise : rise.reverse(), TUCK);
-  }, [open]);
-  return (
-    <div ref={outer} inert={!open} className={cn("overflow-hidden", !open && "h-0")}>
-      <div
-        ref={inner}
-        data-snow-ledge
-        className={cn("mx-3 border border-b-0 border-input text-xs", !open && "translate-y-full")}
-      >
-        {shown}
-      </div>
-    </div>
-  );
+  footer?: ReactNode;
 }
 
 /** The chat box itself. */
@@ -117,9 +85,12 @@ export function ComposerForm({
   onCancelEdit,
   disabled = false,
   readOnly = false,
+  held = false,
+  settling = held,
   describedBy,
   focusKey,
   setup,
+  context,
   footer,
 }: ComposerConfig) {
   const own = useRef<ComposerField | null>(null);
@@ -198,7 +169,11 @@ export function ComposerForm({
         else onSend();
       }}
     >
-      <Setup>{setup}</Setup>
+      {setup && (
+        <div data-snow-ledge className="mx-3 border border-b-0 border-input text-xs">
+          {setup}
+        </div>
+      )}
       <div
         data-snow-ledge
         className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted"
@@ -225,6 +200,9 @@ export function ComposerForm({
           className={cn(
             "max-h-[min(40dvh,16rem)] min-h-[4.5rem] scroll-mt-48 resize-none border-0 px-3 py-3 text-sm focus-visible:ring-0 disabled:bg-transparent md:text-sm dark:bg-transparent dark:disabled:bg-transparent [@media(max-height:480px)]:min-h-10",
             hint && "placeholder:text-muted-foreground",
+            settling
+              ? "placeholder:opacity-0"
+              : "placeholder:transition-opacity placeholder:duration-200 motion-reduce:placeholder:transition-none",
           )}
           {...suggestions.inputProps}
           onKeyDown={(event) => {
@@ -258,15 +236,24 @@ export function ComposerForm({
           }}
         />
         {suggestions.menu}
-        <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
+        <div inert={held} className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
           {attachments && !suggestions.open && (
-            <FilePicker add={attachments.add} disabled={disabled || readOnly} />
+            <FilePicker add={attachments.add} disabled={disabled || (readOnly && !held)} />
           )}
           {!suggestions.open && suggestions.pluginBadge}
           {suggestions.open ? (
             suggestions.footer
           ) : (
             <div className="flex min-w-0 grow basis-44 items-center justify-end gap-1">
+              {context && (
+                <span
+                  // While it settles it still shows the last chat's numbers.
+                  inert={settling}
+                  className="flex transition-opacity duration-200 motion-reduce:transition-none starting:opacity-0"
+                >
+                  <ContextMeter context={context} />
+                </span>
+              )}
               {footer}
             </div>
           )}
@@ -279,8 +266,6 @@ export function ComposerForm({
 interface Dock {
   /** Where the one box lives. Each page's slot takes it in. */
   node: HTMLDivElement;
-  /** Where it was on screen as the last page let it go. */
-  left?: DOMRect | undefined;
   publish: (config: ComposerConfig | null) => void;
   subscribe: (listener: () => void) => () => void;
   current: () => ComposerConfig | null;
@@ -300,13 +285,24 @@ export function useComposerEnvironmentId() {
 
 function createDock(): Dock {
   let config: ComposerConfig | null = null;
+  let last: ComposerConfig | null = null;
   const listeners = new Set<() => void>();
   const node = document.createElement("div");
   node.dataset.slot = "composer-dock";
   return {
     node,
     publish(next) {
-      config = next;
+      if (next?.held && last)
+        // Its controls, but never the files waiting in another chat.
+        config = {
+          ...next,
+          footer: last.footer,
+          attachments: last.attachments && { ...last.attachments, entries: [] },
+        };
+      else config = next;
+      if (config && (config.held || config.settling))
+        config = { ...config, context: config.context ?? last?.context };
+      if (config && !config.held) last = config;
       for (const listener of listeners) listener();
     },
     subscribe(listener) {
@@ -344,26 +340,6 @@ export function ComposerDock({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * Pages hold the box in different places, such as beside a chat's details: it slides and
- * stretches from where it was to where it lands instead of jumping.
- */
-function glide(node: HTMLElement, from: DOMRect | undefined) {
-  if (!from || !from.width || typeof node.animate !== "function") return;
-  if (reducedMotion()) return;
-  const to = node.getBoundingClientRect();
-  const dx = from.left - to.left;
-  const dy = from.bottom - to.bottom;
-  if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(from.width - to.width) < 1) return;
-  node.animate(
-    [
-      { transform: `translate(${dx}px, ${dy}px)`, width: `${from.width}px` },
-      { transform: "none", width: `${to.width}px` },
-    ],
-    MOTION,
-  );
-}
-
 /** Whether pages share one chat box, so a page can hold it while its own content arrives. */
 export function useComposerDocked() {
   return useContext(DockContext) !== null;
@@ -380,11 +356,8 @@ export function Composer(config: ComposerConfig) {
     const here = slot.current;
     if (!dock || !here) return;
     here.appendChild(dock.node);
-    glide(dock.node, dock.left);
-    dock.left = undefined;
     return () => {
       if (dock.node.parentNode !== here) return;
-      dock.left = dock.node.getBoundingClientRect();
       here.removeChild(dock.node);
       dock.publish(null);
     };

@@ -60,6 +60,7 @@ export function TaskComposer() {
   const environments = useEnvironments(environmentSupport, draft.environment, repositories);
   const unavailable =
     !environmentSupport ||
+    environments.checking ||
     !!environments.problem ||
     (targets.length > 0 && !catalog.data?.editingAvailable);
 
@@ -202,8 +203,7 @@ export function TaskComposer() {
           </Button>
         </Alert>
       )}
-      {/* The dock retains its last setup strip for the slide animation. Keep the
-          modal on this page so navigation always unmounts the dialog portal. */}
+      {/* Kept on this page, not in the shared box, so navigation always unmounts the dialog. */}
       {environmentSupport && catalog.data && environments.open && !create.isPending && (
         <EnvironmentManager
           catalog={catalog.data}
@@ -225,15 +225,18 @@ export function TaskComposer() {
         attachments={attachments}
         plugins
         files={
-          environmentSupport && !environments.problem && repositories.every((repo) => repo.ref)
+          environmentSupport &&
+          !environments.checking &&
+          !environments.problem &&
+          repositories.every((repo) => repo.ref)
             ? { repositories: repositories.map((repo) => repo.ref!) }
             : undefined
         }
         onChange={setPrompt}
         onSend={send}
         setup={
-          environmentSupport &&
-          catalog.data && (
+          // In place from the first paint, before the catalog arrives.
+          (catalog.isPending || environmentSupport) && (
             <div
               className="flex min-w-0 flex-wrap items-center gap-x-1 bg-muted px-1.5 py-1 dark:bg-card"
               role="group"

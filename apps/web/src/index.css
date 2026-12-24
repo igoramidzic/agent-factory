@@ -380,6 +380,24 @@
   --selection: #3e3b70;
 }
 
+/* Typed, so they can be animated: the room a chat's details take, and how far its side panel is
+   open and fills the window. */
+@property --rail {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --panel-open {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --panel-full {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 @theme inline {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
