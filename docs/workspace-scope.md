@@ -37,7 +37,7 @@ The checkmarks record local implementation and verification, including real Post
 - [x] **[Steer, stop and resume](https://docs.factory.com/api-reference/sessions)** — Reuse live steering, clarification and cancellation. Keep the conversation after stopping a run.
 - [x] **[Live activity and results](https://docs.factory.com/droid-cli/settings)** — Show what is running, expandable tool output, test failures and the final answer. [Private commands](workspace-v1.md#verified-private-execution) stream and replay in the same chat.
 - [x] **[Long conversation memory](https://docs.factory.com/api-reference/sessions)** — Summarize older turns while preserving decisions and recent evidence. Reuse Pi compaction.
-- [x] **[API context for a turn](workspace-chat.md#attaching-context)** — API clients can provide source lines, an excerpt or a screenshot. The web composer accepts text only.
+- [x] **[Context for a turn](workspace-chat.md#attaching-context)** — Attach documents, text and images in chat. API clients can also provide source lines, an excerpt or a screenshot.
 - [x] **[Repository instructions](https://docs.factory.com/harness/agents-md)** — Chat reads root and ancestor `AGENTS.md` files at the pinned commit. [Tests](../packages/core/test/repository.test.ts) verify that guidance is untrusted and grants no additional tools.
 
 ### Editing and publishing

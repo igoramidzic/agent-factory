@@ -24,6 +24,8 @@ export type {
 import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
+  type ChatFile,
+  messageFilesSchema,
   sideChatHistorySchema,
   sideTurnSchema,
   type SideChatHistory,
@@ -208,6 +210,7 @@ export interface AgentFactoryClient {
   listTasks(options?: ListTasksOptions): Promise<ListTasksResponse>;
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
+  messageFiles(id: string, seq: number): Promise<ChatFile[]>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
@@ -477,6 +480,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         },
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
+    messageFiles: (id, seq) => request("GET", ROUTES.messageFiles(id, seq), messageFilesSchema),
     listEvents: (taskId, opts = {}) =>
       request("GET", ROUTES.events(taskId), eventsResponseSchema, {
         query: { after: opts.after, limit: opts.limit },

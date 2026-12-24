@@ -1,6 +1,6 @@
 import { crc32, inflateSync } from "node:zlib";
-import type { ChatAttachment } from "../chat";
-import { safePath, sensitive } from "./repository";
+import { chatFileLimits, chatFileNameProblem, chatTextProblem, type ChatAttachment } from "../chat";
+import { safePath } from "../file-safety";
 
 // Accept only the small, non-interlaced RGB(A) PNGs produced by the composer.
 // Reject text, profiles, animation, trailing data and compressed size surprises.
@@ -9,7 +9,8 @@ function screenshot(encoded: string): boolean {
   if (png.length < 57 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return false;
   const width = png.readUInt32BE(16),
     height = png.readUInt32BE(20);
-  if (!width || !height || width > 1600 || height > 1600 || width * height > 1600000) return false;
+  const { edge, pixels } = chatFileLimits;
+  if (!width || !height || width > edge || height > edge || width * height > pixels) return false;
   if (png[24] !== 8 || (png[25] !== 2 && png[25] !== 6) || png[26] || png[27] || png[28])
     return false;
   const data: Buffer[] = [];
@@ -35,20 +36,26 @@ function screenshot(encoded: string): boolean {
   return false;
 }
 
+function imageProblem(png: string, images: boolean) {
+  if (!images)
+    return "This model cannot read images. Choose a model with image support or remove the image.";
+  if (!screenshot(png)) return "Use a smaller image without embedded metadata.";
+  return undefined;
+}
+
 export function attachmentProblem(attachment: ChatAttachment, images: boolean) {
-  if (attachment.kind === "screenshot") {
-    if (!images)
-      return "Screenshots are unavailable for this model. Attach a text excerpt instead.";
-    if (!screenshot(attachment.png)) return "Use a smaller screenshot without embedded metadata.";
+  if (attachment.kind === "files") {
+    for (const [index, file] of attachment.files.entries()) {
+      const problem =
+        chatFileNameProblem(file.name) ??
+        (file.kind === "image" ? imageProblem(file.png, images) : chatTextProblem(file.text));
+      if (problem) return `File ${index + 1}. ${problem}`;
+    }
   }
+  if (attachment.kind === "screenshot") return imageProblem(attachment.png, images);
   if (attachment.kind === "source" && !safePath(attachment.path))
     return "Choose a readable repository file.";
-  if (
-    attachment.kind === "excerpt" &&
-    (sensitive.test(attachment.text) ||
-      /[\p{Cf}\p{Cs}\p{Cc}]/u.test(attachment.text.replace(/[\n\r\t]/g, "")) ||
-      /(?:token|password|secret|api[-_]?key|authorization)\s*[:=]\s*\S+/iu.test(attachment.text))
-  )
+  if (attachment.kind === "excerpt" && chatTextProblem(attachment.text))
     return "Remove credentials and control characters from the excerpt.";
   return undefined;
 }

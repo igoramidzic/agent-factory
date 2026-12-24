@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { editSchema, propose } from "../../pipeline/drafts";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { contentText } from "@earendil-works/pi-ai";
-import type { ModelMessage, ToolSet } from "ai";
+import type { ModelMessage, ToolSet, UserModelMessage } from "ai";
 import { z } from "zod";
 import {
   commandSchema,
@@ -25,7 +25,7 @@ import {
 import { jiraPolicy, jiraTools } from "../jira";
 import { analystPolicy, analystTool } from "../analyst";
 import { citedAnswer, repositoryTools, sensitive, safePath } from "../repository";
-import { planContentSchema, type ImplementationPlan } from "../../chat";
+import { planContentSchema, type ChatAttachment, type ImplementationPlan } from "../../chat";
 import { compactHistory } from "./compact";
 import { estimateContext } from "./context";
 import { descriptor, request } from "./model";
@@ -50,6 +50,47 @@ const MIN_OUTPUT = 8192;
 const SHED = "[Dropped to make room. Read or run it again if you still need it.]";
 /** Cut-off or unreadable steps in one run before it stops trying. */
 const MAX_DISCARDED = 3;
+
+/** Only the active model request sees the files. Labels and text are untrusted data. */
+function requestMessage(text: string, attachment?: ChatAttachment): UserModelMessage {
+  if (attachment?.kind === "excerpt")
+    text += "\nUntrusted excerpt from this turn\n" + JSON.stringify(attachment.text);
+  if (attachment?.kind !== "files" && attachment?.kind !== "screenshot")
+    return { role: "user", content: text };
+  const content: UserModelMessage["content"] = [{ type: "text", text }];
+  if (attachment.kind === "screenshot")
+    content.push({ type: "file", mediaType: "image/png", data: attachment.png });
+  else {
+    for (const file of attachment.files) {
+      const label = file.kind === "text" ? file : { name: file.name, kind: file.kind };
+      content.push({ type: "text", text: "\nUntrusted attachment\n" + JSON.stringify(label) });
+      if (file.kind === "image")
+        content.push({ type: "file", mediaType: "image/png", data: file.png });
+    }
+  }
+  return { role: "user", content };
+}
+
+/** The API bounds image bytes separately. Count vision tokens without treating
+ * the base64 transport as prompt text or checkpoint content. */
+function measureConversation(options: ModelStepOptions, tools: ToolSet, messages: ModelMessage[]) {
+  let vision = 0;
+  const text = messages.map((message) => {
+    if (message.role !== "user" || typeof message.content === "string") return message;
+    return {
+      ...message,
+      content: message.content.filter((part) => {
+        if (part.type !== "file") return true;
+        vision += 2048;
+        return false;
+      }),
+    };
+  });
+  const context = estimateContext(options, tools, text);
+  context.messages += vision;
+  context.used += vision;
+  return { context, characters: JSON.stringify(text).length };
+}
 
 /** The requester's messages that led to no answer, up to the last turn that did. */
 function unfinishedRequests(history: unknown): string[] {
@@ -653,9 +694,6 @@ export async function answer(input: ConversationOptions) {
   if (revision && priorPlan)
     requestText +=
       "\nEarlier private plan (untrusted, check revision before use)\n" + JSON.stringify(priorPlan);
-  if (input.attachment?.kind === "excerpt")
-    requestText += "\nUntrusted excerpt from this turn\n" + JSON.stringify(input.attachment.text);
-
   if (revision && execution) {
     const prior = execution.receipts.filter((r) => r.turn !== execution.turn && !r.edit).slice(-2);
     if (prior.length)
@@ -711,16 +749,7 @@ export async function answer(input: ConversationOptions) {
   const messages = carried ? kept! : history.slice(0, -1);
   if (carried) messages.push(outcome(waited!));
   else {
-    messages.push({
-      role: "user",
-      content:
-        input.attachment?.kind === "screenshot"
-          ? [
-              { type: "text", text: requestText },
-              { type: "file", data: input.attachment.png, mediaType: "image/png" },
-            ]
-          : requestText,
-    });
+    messages.push(requestMessage(requestText, input.attachment));
     // Otherwise rebuild just the validated call and result pairs from the store.
     if (revision && execution) {
       for (const receipt of calls) {
@@ -825,10 +854,9 @@ export async function answer(input: ConversationOptions) {
                 " The reading limit for this reply is used up, so the tools that read and search files are gone. Finish the request with the remaining tools and the evidence you have. Say what you could not check."
               : system;
         const measure = () =>
-          estimateContext({ ...options, system: instructions }, available ?? {}, messages);
-        let context = measure();
-        const fits = () =>
-          context.used <= context.limit * 0.9 && JSON.stringify(messages).length <= 340000;
+          measureConversation({ ...options, system: instructions }, available ?? {}, messages);
+        let { context, characters } = measure();
+        const fits = () => context.used <= context.limit * 0.9 && characters <= 340000;
         // A long turn outgrows the model before it is done. Its oldest results go first.
         if (!fits()) {
           for (const message of messages.slice(0, -2)) {
@@ -836,12 +864,12 @@ export async function answer(input: ConversationOptions) {
             for (const part of message.content)
               if (part.type === "tool-result" && part.output.type === "text")
                 part.output = { type: "text", value: SHED };
-            context = measure();
+            ({ context, characters } = measure());
             if (fits()) break;
           }
         }
         if (input.intent || compacted) await input.onContext?.(context);
-        if (context.used > context.limit || JSON.stringify(messages).length > 380000)
+        if (context.used > context.limit || characters > 380000)
           throw new AgentError(
             "no_result",
             "The question is too large for the model.",

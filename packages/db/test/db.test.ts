@@ -144,7 +144,45 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0038_plugin_connections",
       "0039_plugin_actions",
       "0040_environment_rust_go",
+      "0041_chat_files",
     ]);
+  });
+
+  it("upgrades existing chats and deletes sent previews with their chat", async () => {
+    const existing = await createTestDatabase();
+    try {
+      const { store, pool } = existing;
+      const user = await seedUser(existing, "attachments@example.com");
+      const task = await store.createTask({
+        requesterId: user.id,
+        prompt: "Hello",
+        title: "Hello",
+        options: { workflow: "conversation" },
+        state: { ...initialState(), intent: "ask" },
+      });
+      await store.updateTask(task.id, { status: "completed" });
+      const history = await store.listEvents(task.id, 0, 100);
+      await pool.query(
+        "DROP TABLE chat_files; DELETE FROM schema_migrations WHERE version='0041_chat_files'",
+      );
+      expect(await migrate(pool)).toEqual(["0041_chat_files"]);
+      expect(await store.listEvents(task.id, 0, 100)).toEqual(history);
+      expect(await store.messageFiles(task.id, history[0]!.seq)).toBeNull();
+      const files = [{ kind: "text" as const, name: "sample.txt", text: "Example" }];
+      await store.postMessage(task.id, "Read", "sample", {
+        intent: "ask",
+        attachment: { kind: "files", files },
+      });
+      const message = (await store.listEvents(task.id, 0, 100)).find(
+        (e) => e.type === "user.message",
+      )!;
+      expect(await store.messageFiles(task.id, message.seq)).toEqual(files);
+      await store.updateTask(task.id, { status: "completed" });
+      await store.deleteTask(task.id);
+      expect((await pool.query("SELECT 1 FROM chat_files")).rows).toEqual([]);
+    } finally {
+      await existing.cleanup();
+    }
   });
 
   it("upgrades existing tasks with separate, cascading side history", async () => {
@@ -732,6 +770,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0038_plugin_connections",
         "0039_plugin_actions",
         "0040_environment_rust_go",
+        "0041_chat_files",
       ]);
     } finally {
       await fresh.cleanup();

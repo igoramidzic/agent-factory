@@ -10,6 +10,7 @@ import {
 } from "@af/core/domain";
 import {
   agentContextSchema,
+  chatFileLimits,
   conversationEventSchema,
   publicationEventSchema,
   type PublicationEvent,
@@ -45,6 +46,19 @@ function num(p: Payload, ...keys: string[]): number | undefined {
     const value = p[key];
     if (typeof value === "number" && Number.isFinite(value)) return value;
   }
+  return undefined;
+}
+
+export interface MessageFiles {
+  taskId: string;
+  seq: number;
+  count: number;
+}
+
+export function messageFiles(event?: EventDto): MessageFiles | undefined {
+  const count = event && num(event.payload, "fileCount");
+  if (event && count && Number.isInteger(count) && count > 0 && count <= chatFileLimits.count)
+    return { taskId: event.taskId, seq: event.seq, count };
   return undefined;
 }
 
@@ -446,6 +460,7 @@ export type TimelineItem =
             steer: boolean;
             automatic: boolean;
             sideChatId?: string;
+            files?: MessageFiles;
             modelChange?: { from: string; to: string };
           }
         | { kind: "question"; question: string }
@@ -791,6 +806,7 @@ export function buildTimeline(events: readonly EventDto[]): TimelineItem[] {
             ...base,
             kind: "user",
             ...(typeof p.sideChatId === "string" && { sideChatId: p.sideChatId }),
+            files: messageFiles(event),
             ...(from && to && from !== to && !p.steer && { modelChange: { from, to } }),
             text,
             steer: p["steer"] === true,

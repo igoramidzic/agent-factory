@@ -81,7 +81,16 @@ Use **Default** to slide through recommended combinations of model and thinking 
 
 ## Attaching context
 
-The web composer accepts text only. API clients can still send a validated source range, excerpt or reviewed screenshot on compatible models. The service clears the attachment after the turn ends. An answer may discuss supplied information. Review it before sharing.
+Choose the paperclip, drop files anywhere in the main chat or paste an image into the message box. Select a card to preview what the model will see. Choose **×** to cancel or remove a file. Add a message and send when the chat is idle. If a reply is running, you can prepare files for the next turn.
+
+Attach up to six files of up to 10 MB each. The browser prepares them locally before sending.
+
+- UTF-8 text, code, Markdown, JSON and CSV keep their text. PDF (up to 100 pages) and Word (.docx) share extracted text only. Check the preview for missing layout or graphics. For scanned pages, attach images. The combined text limit is 48,000 characters.
+- HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. Images have a combined size limit after conversion.
+
+Unsent files leave the box when you leave the page or reload. After sending, select a card above your message to reopen the image or extracted text. These private previews stay with the chat until you delete it. The model receives the files for that turn only. A reply can still discuss their contents. Attach files again if you need the model to inspect them on a later turn.
+
+Files cannot choose a working repository. Select the repository yourself before asking for changes. Attachments are unavailable for a launch with multiple edit targets, setup, side chats and plan approval.
 
 ## Read, edit and run commands
 

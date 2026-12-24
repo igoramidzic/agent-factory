@@ -87,6 +87,7 @@ import { ComposerAction, ServiceCommandWarning } from "@/components/chat-compose
 import { Composer, useComposerDocked } from "@/components/composer-dock";
 import { useChangesPanel, usePanelTabs, useTaskChanges } from "@/hooks/use-changes";
 import { useDraft } from "@/hooks/use-draft";
+import { useChatFiles } from "@/hooks/use-chat-files";
 import { useNow } from "@/hooks/use-now";
 import { useTaskStep } from "@/hooks/use-runners";
 import { useWorkspaceExtension } from "@/hooks/use-workspace-extension";
@@ -94,7 +95,7 @@ import { useTaskEvents } from "@/hooks/use-task-events";
 import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
-import { buildTimeline } from "@/lib/activity";
+import { buildTimeline, messageFiles } from "@/lib/activity";
 import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import { markSeenInFront } from "@/lib/seen-results";
@@ -190,6 +191,12 @@ function TaskDetail({ id }: { id: string }) {
     chat?.models && task.data
       ? chatChoice(chat.models, task.data, feed.activity.queuedMessages, draft)
       : undefined;
+  const attachments = useChatFiles(
+    selection?.changes?.model
+      ? !!chat?.imageModels?.includes(selection.changes.model)
+      : !!chat?.images,
+    live ? "Wait for the current reply to finish before sending files." : undefined,
+  );
 
   useWorkspaceExtension(task.data?.historyOnly ? undefined : task.data);
   const cancel = useMutation({
@@ -209,6 +216,7 @@ function TaskDetail({ id }: { id: string }) {
   });
   const currentIntent = live ? chat?.intent : chat && (chat.execute || chat.edit ? "edit" : "ask");
   const send = useMutation({
+    gcTime: 0,
     mutationFn: (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;
       const queue = typeof input !== "string" && input.queue;
@@ -220,10 +228,13 @@ function TaskDetail({ id }: { id: string }) {
         (currentIntent ? { intent: currentIntent } : undefined);
       if (selection?.changes && !mode)
         throw new Error("Wait for this reply to finish before sending with new settings.");
+      const attachment = typeof input === "string" && !recovered && attachments.attachment;
       const turn = mode && {
         ...mode,
         ...selection?.changes,
+        ...(attachment && { attachment }),
         ...(typeof input === "string" &&
+          !attachment &&
           task.data?.status === "completed" &&
           !task.data.repo &&
           !isSetup &&
@@ -254,6 +265,7 @@ function TaskDetail({ id }: { id: string }) {
     onSuccess: (task, input) => {
       retry.current = null;
       attach.reset();
+      if (typeof input === "string" && !recovered) attachments.clear();
       if (typeof input === "string" || !input.turn?.publicationRevision) clearMessage();
       if (typeof input === "string" || !input.queue) jumpToLatest();
       applyTaskChange(queryClient, { kind: "upsert", task });
@@ -582,10 +594,11 @@ function TaskDetail({ id }: { id: string }) {
     !cancelling &&
     !waiting &&
     !send.isPending &&
+    !attachments.blocked &&
     !selection?.unavailable &&
     (!!text || cancelled);
   const queue =
-    live && !waiting && !cancelling && !locked
+    live && !waiting && !cancelling && !locked && !attachments.entries.length
       ? () => {
           if (canSend && text) send.mutate({ text, queue: true });
         }
@@ -786,6 +799,7 @@ function TaskDetail({ id }: { id: string }) {
         }}
         task={data}
         step={step}
+        openingFiles={messageFiles(feed.events.find((event) => event.type === "task.created"))}
         context={feed.activity.context}
         items={items}
         loading={feed.loading}
@@ -940,7 +954,13 @@ function TaskDetail({ id }: { id: string }) {
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!!text || locked || send.isPending || selection?.unavailable}
+                  disabled={
+                    !!text ||
+                    !!attachments.entries.length ||
+                    locked ||
+                    send.isPending ||
+                    selection?.unavailable
+                  }
                   onClick={() =>
                     send.mutate({
                       text: "Implement plan " + plan.version + " in my draft.",
@@ -1147,6 +1167,7 @@ function TaskDetail({ id }: { id: string }) {
                 commands={commands}
                 plugins={conversation && !isSetup}
                 files={files}
+                attachments={conversation && chat && !isSetup ? attachments : undefined}
                 setup={
                   feed.activity.queuedMessages.length > 0 && (
                     <MessageQueue

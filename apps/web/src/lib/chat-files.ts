@@ -1,0 +1,156 @@
+import {
+  chatFileLimits,
+  chatFileNameProblem,
+  chatTextProblem,
+  type ChatFile,
+} from "@af/core/api-contract";
+
+class FileProblem extends Error {}
+
+const tooLong = "Choose a shorter file (up to 48,000 characters).";
+const unreadable = "Use UTF-8 text, a PDF, a Word document (.docx) or an image.";
+const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+async function wordText(bytes: Uint8Array) {
+  const { unzipSync } = await import("fflate");
+  // Read the document body only. Never render HTML or follow relationships.
+  const body = "word/document.xml";
+  let found = false;
+  const xml = unzipSync(bytes, {
+    filter: ({ name, originalSize, size }) => {
+      if (name !== body) return false;
+      if (found || Math.max(originalSize, size) > 4 * 1024 * 1024)
+        throw new FileProblem("Choose a smaller Word document.");
+      found = true;
+      return true;
+    },
+  })[body];
+  if (!xml) throw new FileProblem("This Word document has no readable body.");
+  const source = decode(xml);
+  if (/<!DOCTYPE/i.test(source)) throw new FileProblem("Unsupported Word document.");
+  const doc = new DOMParser().parseFromString(source, "application/xml");
+  if (doc.querySelector("parsererror")) throw new FileProblem("Could not read this Word document.");
+  const bodyElement = doc.getElementsByTagNameNS("*", "body")[0];
+  if (!bodyElement) throw new FileProblem("This Word document has no readable body.");
+  let text = "";
+  for (const element of bodyElement.getElementsByTagNameNS(bodyElement.namespaceURI, "*")) {
+    if (element.localName === "t") text += element.textContent;
+    if (element.localName === "tab") text += "\t";
+    if (element.localName === "br" || (element.localName === "p" && text)) text += "\n";
+    if (text.length > chatFileLimits.characters) throw new FileProblem(tooLong);
+  }
+  return text;
+}
+
+async function pdfText(bytes: Uint8Array, signal: AbortSignal) {
+  const [pdf, worker] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+  ]);
+  signal.throwIfAborted();
+  pdf.GlobalWorkerOptions.workerSrc = worker.default;
+  const task = pdf.getDocument({
+    data: bytes,
+    useWorkerFetch: false,
+    disableFontFace: true,
+    useWasm: false,
+  });
+  const stop = () => void task.destroy();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    const document = await task.promise;
+    if (document.numPages > 100) throw new FileProblem("Choose a PDF with up to 100 pages.");
+    let text = "";
+    for (let n = 1; n <= document.numPages; n++) {
+      signal.throwIfAborted();
+      const page = await document.getPage(n);
+      const { items } = await page.getTextContent();
+      for (const item of items) {
+        if ("str" in item) text += item.str + (item.hasEOL ? "\n" : " ");
+        if (text.length > chatFileLimits.characters) throw new FileProblem(tooLong);
+      }
+      text += "\n";
+      page.cleanup();
+    }
+    if (!text.trim()) throw new FileProblem("No text found. Attach scanned pages as images.");
+    return text.trim();
+  } finally {
+    signal.removeEventListener("abort", stop);
+    if (!task.destroyed) await task.destroy();
+  }
+}
+
+async function imageBitmap(file: File, heif: boolean, signal: AbortSignal) {
+  try {
+    return await createImageBitmap(file);
+  } catch (error) {
+    if (!heif) throw error;
+    // Load the worker-based decoder only on browsers without native HEIC support.
+    signal.throwIfAborted();
+    const { heicTo } = await import("heic-to/csp");
+    signal.throwIfAborted();
+    return heicTo({ blob: file, type: "bitmap" });
+  }
+}
+
+/** Re-encode only the visible pixels, dropping metadata and bounding model input. */
+function imagePng(image: ImageBitmap, signal: AbortSignal) {
+  try {
+    signal.throwIfAborted();
+    const { width, height } = image;
+    const { edge, pixels, imageBase64 } = chatFileLimits;
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context || !width || !height) throw new FileProblem("Could not read this image.");
+    let scale = Math.min(1, edge / Math.max(width, height), Math.sqrt(pixels / (width * height)));
+    for (;;) {
+      canvas.width = Math.max(1, Math.floor(width * scale));
+      canvas.height = Math.max(1, Math.floor(height * scale));
+      context.imageSmoothingQuality = "high";
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const png = canvas.toDataURL("image/png").split(",")[1];
+      if (!png) throw new FileProblem("Could not prepare this image.");
+      if (png.length <= imageBase64) return png;
+      scale *= 0.8;
+    }
+  } finally {
+    image.close();
+  }
+}
+
+export async function prepareFile(file: File, signal: AbortSignal): Promise<ChatFile> {
+  const { name, size, type } = file;
+  if (!size) throw new FileProblem("This file is empty.");
+  if (size > 10 * 1024 * 1024) throw new FileProblem("Choose a file up to 10 MB.");
+  const nameProblem = chatFileNameProblem(name);
+  if (nameProblem) throw new FileProblem(nameProblem);
+  const heif = /^image\/hei[cf](-sequence)?$/i.test(type) || /\.(heic|heif|hif)$/i.test(name);
+  const image =
+    heif || /^image\/(png|jpeg|webp|gif)$/i.test(type) || /\.(png|jpe?g|webp|gif)$/i.test(name);
+  const pdf = /\.pdf$/i.test(name) || type === "application/pdf";
+  try {
+    if (image) {
+      const bitmap = await imageBitmap(file, heif, signal);
+      return { kind: "image", name, png: imagePng(bitmap, signal) };
+    }
+    const word = /\.docx$/i.test(name);
+    if (!word && !pdf && size > chatFileLimits.characters * 4) throw new FileProblem(tooLong);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    signal.throwIfAborted();
+    const text = pdf ? await pdfText(bytes, signal) : word ? await wordText(bytes) : decode(bytes);
+    if (!text.trim()) throw new FileProblem("This file contains no text.");
+    if (text.length > chatFileLimits.characters) throw new FileProblem(tooLong);
+    const problem = chatTextProblem(text);
+    if (problem) throw new FileProblem(problem);
+    return { kind: "text", name, text };
+  } catch (error) {
+    if (error instanceof FileProblem) throw error;
+    throw new FileProblem(
+      image
+        ? "Could not read this image. Try a JPEG or PNG."
+        : pdf
+          ? "Choose a readable, unlocked PDF."
+          : unreadable,
+    );
+  }
+}

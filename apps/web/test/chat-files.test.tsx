@@ -1,0 +1,389 @@
+// @vitest-environment jsdom
+import { ApiError, type AgentFactoryClient } from "@af/client/browser";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { strToU8, zipSync } from "fflate";
+import { Route, Routes } from "react-router";
+import { expect, it, vi } from "vitest";
+import { ComposerDock } from "../src/components/composer-dock";
+import { SentFiles } from "../src/components/chat-files";
+import { prepareFile } from "../src/lib/chat-files";
+import { TasksPage } from "../src/pages/tasks";
+import { TaskPage } from "../src/pages/task";
+import { renderPage } from "./render";
+import { taskDetail } from "./task-detail";
+
+const text = new File(["First line\nSecond line"], "brief.md", { type: "text/plain" });
+const button = (name: string) => screen.getByRole("button", { name });
+const transfer = (...files: File[]) => ({ dataTransfer: { files, types: ["Files"] } });
+
+async function setup(images = true) {
+  const task = taskDetail({
+    workflow: "conversation",
+    prompt: "Compare these",
+    status: "completed",
+    chat: { autoSelectAvailable: true, repositories: [], execute: false, edit: false, images },
+  });
+  const create = vi.fn<AgentFactoryClient["createConversation"]>(async () => task);
+  const follow = vi.fn<AgentFactoryClient["sendMessage"]>(async () => task);
+  const user = userEvent.setup();
+  renderPage(
+    <ComposerDock>
+      <main>
+        <Routes>
+          <Route path="/" element={<TasksPage />} />
+          <Route path="/c/:id" element={<TaskPage />} />
+        </Routes>
+      </main>
+    </ComposerDock>,
+    {
+      path: "*",
+      client: {
+        catalog: async () => ({
+          tlas: [],
+          workspaceEnvironments: true,
+          autoSelectAvailable: true,
+          chatModes: true,
+          taskModels: { default: "model", available: ["model"] },
+          imageModels: images ? ["model"] : [],
+        }),
+        environments: async () => [],
+        createConversation: create,
+        sendMessage: follow,
+        getTask: async () => task,
+        messageFiles: async (id, seq) => {
+          expect(id).toBe(task.id);
+          return seq === 1
+            ? [
+                { kind: "text", name: "brief.md", text: "First line\nSecond line" },
+                { kind: "text", name: "rows.csv", text: "line,item" },
+              ]
+            : [{ kind: "image", name: "plan.png", png: "AAAA" }];
+        },
+        listEvents: async () => ({
+          events: [
+            {
+              type: "task.created",
+              payload: { fileCount: 2 },
+              seq: 1,
+              taskId: task.id,
+              createdAt: task.createdAt,
+            },
+            {
+              type: "user.message",
+              payload: { text: "One more", fileCount: 1 },
+              seq: 2,
+              taskId: task.id,
+              createdAt: task.createdAt,
+            },
+          ],
+        }),
+        async *streamEvents() {
+          yield* [];
+        },
+      },
+    },
+  );
+  await screen.findByRole("button", { name: "Default environment" });
+  return {
+    user,
+    create,
+    follow,
+    input: screen.getByRole("textbox"),
+    picker: screen.getByLabelText("Choose files"),
+  };
+}
+
+it("drops on the page, previews and removes files, and keeps sent content out of the draft", async () => {
+  const { user, create, follow, input, picker } = await setup();
+  const heading = screen.getByRole("heading");
+  fireEvent.dragEnter(heading, { dataTransfer: { types: ["text/plain"] } });
+  expect(screen.queryByText("Drop files to attach")).toBeNull();
+  const drag = transfer(text);
+  fireEvent.dragEnter(heading, drag);
+  expect(fireEvent.dragOver(heading, drag)).toBe(false);
+  screen.getByText("Drop files to attach");
+  fireEvent.dragLeave(heading);
+  expect(screen.queryByText("Drop files to attach")).toBeNull();
+  fireEvent.dragEnter(heading, drag);
+  expect(fireEvent.drop(heading, drag)).toBe(false);
+  await screen.findByRole("button", { name: "Remove brief.md" });
+  expect(button("Preview brief.md").textContent).toContain("First line");
+  expect(screen.queryByText("Drop files to attach")).toBeNull();
+  await user.click(button("Preview brief.md"));
+  expect(screen.getByRole("dialog").textContent).toContain("First line\nSecond line");
+  await user.keyboard("{Escape}");
+  const csv = new File(["line,item"], "rows.csv");
+  await user.upload(picker, [csv, new File(["const a = 1"], "a.ts")]);
+  await user.click(await screen.findByRole("button", { name: "Remove a.ts" }));
+  await user.type(input, "Compare these");
+  expect(JSON.stringify(localStorage)).not.toMatch(/brief.md|First line|line,item/);
+  create.mockRejectedValueOnce(new Error("Connection lost"));
+  await user.keyboard("{Enter}");
+  await screen.findByText("Connection lost");
+  expect(input).toHaveProperty("value", "Compare these");
+  await user.click(button("Send message"));
+  const doc = await screen.findByRole("button", { name: "Preview brief.md" });
+  const image = await screen.findByRole("button", { name: "Preview plan.png" });
+  expect(doc.textContent).toContain("First line");
+  expect(image.querySelector("img")?.src).toBe("data:image/png;base64,AAAA");
+  expect(
+    doc.compareDocumentPosition(screen.getByText("Compare these")) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    image.compareDocumentPosition(screen.getByText("One more")) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.queryByText(/^\d files?$/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove brief.md" })).toBeNull();
+  await user.click(doc);
+  expect(screen.getByRole("dialog").textContent).toContain("First line\nSecond line");
+  await user.keyboard("{Escape}");
+  await user.click(image);
+  expect(screen.getByRole("img", { name: "plan.png" }).getAttribute("src")).toBe(
+    "data:image/png;base64,AAAA",
+  );
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
+  expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+  expect(create.mock.calls[0]![0].turn).toEqual({
+    intent: "ask",
+    attachment: {
+      kind: "files",
+      files: [
+        { kind: "text", name: "brief.md", text: "First line\nSecond line" },
+        { kind: "text", name: "rows.csv", text: "line,item" },
+      ],
+    },
+  });
+
+  // The same portal now lives under a different page. Drop on the history.
+  fireEvent.drop(screen.getByText("One more"), { dataTransfer: { files: [csv] } });
+  await screen.findByRole("button", { name: "Remove rows.csv" });
+  await user.type(screen.getByRole("textbox"), "Find totals{Enter}");
+  await waitFor(() => expect(follow).toHaveBeenCalledTimes(1));
+  expect(follow.mock.calls[0]![1].turn).toEqual({
+    intent: "ask",
+    attachment: { kind: "files", files: [{ kind: "text", name: csv.name, text: "line,item" }] },
+  });
+  await waitFor(() => expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull());
+  expect(screen.getAllByRole("list", { name: "Sent attachments" })).toHaveLength(2);
+});
+
+it("loads previews near the viewport and retries a failed read without resending", async () => {
+  const user = userEvent.setup();
+  let show!: () => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+        show = () => callback([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const messageFiles = vi
+    .fn<AgentFactoryClient["messageFiles"]>()
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce([{ kind: "text", name: "note.pdf", text: "Pages" }]);
+  renderPage(<SentFiles taskId="chat" seq={13} count={1} />, { client: { messageFiles } });
+  expect(messageFiles).not.toHaveBeenCalled();
+  expect(screen.getByRole("list", { name: "Sent attachments" }).getAttribute("aria-busy")).toBe(
+    "true",
+  );
+  show();
+  await user.click(await screen.findByRole("button", { name: "Retry attachment previews" }));
+  await screen.findByRole("button", { name: "Preview note.pdf" });
+  expect(messageFiles).toHaveBeenLastCalledWith("chat", 13);
+  expect(messageFiles).toHaveBeenCalledTimes(2);
+});
+
+it("handles an older message without saved previews", async () => {
+  renderPage(<SentFiles taskId="chat" seq={10} count={1} />, {
+    client: {
+      messageFiles: async () => {
+        throw new ApiError(404, "not_found", "Missing");
+      },
+    },
+  });
+  await screen.findByText("Attachment preview unavailable");
+});
+
+it("blocks an incomplete send and lets the user cancel, correct and reselect files", async () => {
+  const { user, input, create, picker } = await setup();
+  await user.type(input, "Read");
+  const click = vi.spyOn(picker, "click");
+  await user.click(button("Attach files"));
+  expect(click).toHaveBeenCalledOnce();
+  let finish!: (data: ArrayBuffer) => void;
+  const load = new Promise<ArrayBuffer>((resolve) => {
+    finish = resolve;
+  });
+  const slow = new File(["late"], "slow.txt");
+  vi.spyOn(slow, "arrayBuffer").mockReturnValue(load);
+  await user.upload(picker, slow);
+  expect(button("Send message")).toHaveProperty("disabled", true);
+  await user.type(input, "{Enter}");
+  expect(create).not.toHaveBeenCalled();
+  await user.click(button("Cancel slow.txt"));
+  finish(await text.arrayBuffer());
+  await user.upload(picker, new File(["\u0000"], "binary.zip"));
+  await screen.findByText(/binary data/);
+  expect(screen.queryByText("slow.txt")).toBeNull();
+  expect(button("Send message")).toHaveProperty("disabled", true);
+  await user.click(button("Remove binary.zip"));
+  fireEvent.drop(input, transfer(...Array<File>(7).fill(text)));
+  screen.getByText(/up to 6 files/);
+  await user.click(button("Dismiss file warning"));
+  await user.upload(picker, text);
+  await user.click(await screen.findByRole("button", { name: "Remove brief.md" }));
+  await user.upload(picker, text);
+  await screen.findByRole("button", { name: "Remove brief.md" });
+  expect(button("Send message")).toHaveProperty("disabled", false);
+});
+
+function mockImage() {
+  const image = { width: 3200, height: 1600, close: vi.fn() };
+  vi.stubGlobal("createImageBitmap", async () => image);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  const encode = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockReturnValueOnce("data:image/png;base64," + "A".repeat(2000004))
+    .mockReturnValue("data:image/png;base64,AAAA");
+  return { image, encode };
+}
+
+it("pastes an image as normalized pixels with a reviewable preview", async () => {
+  const { user, create, input } = await setup();
+  const { image, encode } = mockImage();
+  const file = new File(["image"], "drawing.jpg", { type: "image/jpeg" });
+  fireEvent.paste(input, { clipboardData: { files: [file] } });
+  await screen.findByRole("button", { name: "Remove drawing.jpg" });
+  expect(button("Preview drawing.jpg").textContent).toBe(file.name);
+  expect(button("Preview drawing.jpg").querySelector("img")?.src).toBe(
+    "data:image/png;base64,AAAA",
+  );
+  expect(image.close).toHaveBeenCalledOnce();
+  expect(encode).toHaveBeenCalledTimes(2);
+  await user.click(button("Preview drawing.jpg"));
+  expect(screen.getByRole("img", { name: file.name }).getAttribute("src")).toBe(
+    "data:image/png;base64,AAAA",
+  );
+  await user.keyboard("{Escape}");
+  await user.type(input, "Explain{Enter}");
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
+    kind: "files",
+    files: [{ kind: "image", name: file.name, png: "AAAA" }],
+  });
+});
+
+it("keeps images visible for an incompatible model and never sends just the prompt", async () => {
+  const { user, create, input } = await setup(false);
+  mockImage();
+  fireEvent.drop(input, transfer(new File(["x"], "screen.png")));
+  await screen.findByText(/model that accepts images/);
+  await user.type(input, "Read{Enter}");
+  expect(create).not.toHaveBeenCalled();
+  await user.click(button("Remove screen.png"));
+  expect(button("Send message")).toHaveProperty("disabled", false);
+});
+
+const prepare = (file: File) => prepareFile(file, new AbortController().signal);
+
+it("prepares a large .HEIC photo without a MIME type using native image support", async () => {
+  const { image } = mockImage();
+  const file = new File([new Uint8Array(2_200_000)], "photo.HEIC");
+  await expect(prepare(file)).resolves.toEqual({ kind: "image", name: file.name, png: "AAAA" });
+  expect(image.close).toHaveBeenCalledOnce();
+});
+
+it("decodes HEIF locally when the browser can't and previews the same PNG it sends", async () => {
+  const { user, create, input } = await setup();
+  const { image, encode } = mockImage();
+  vi.stubGlobal("createImageBitmap", vi.fn().mockRejectedValue(new Error("Unsupported")));
+  const heicTo = vi.fn().mockResolvedValue(image);
+  vi.doMock("heic-to/csp", () => ({ heicTo }));
+  try {
+    const photo = new File(["image"], "photo", { type: "image/heif" });
+    fireEvent.drop(input, transfer(photo));
+    await screen.findByRole("button", { name: "Remove photo" });
+    expect(heicTo).toHaveBeenCalledWith({ blob: photo, type: "bitmap" });
+    expect(encode).toHaveBeenCalledTimes(2);
+    expect(image.close).toHaveBeenCalledOnce();
+    expect(button("Preview photo").querySelector("img")?.src).toBe("data:image/png;base64,AAAA");
+    await user.type(input, "Describe this{Enter}");
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
+      kind: "files",
+      files: [{ kind: "image", name: photo.name, png: "AAAA" }],
+    });
+    heicTo.mockRejectedValueOnce(new Error("Damaged photo"));
+    await expect(prepare(new File([new Uint8Array(250000)], "broken.heif"))).rejects.toThrow(
+      /image/i,
+    );
+  } finally {
+    vi.doUnmock("heic-to/csp");
+  }
+});
+
+it("extracts only document text from Word, ignoring relationships and formatting", async () => {
+  const bytes = zipSync({
+    "word/document.xml": strToU8(
+      '<w:document xmlns:w="urn:word"><w:body><w:p><w:r><w:t>A &amp; B</w:t></w:r><w:t>!</w:t></w:p><w:p><w:t>Next</w:t><w:tab/><w:t>line</w:t><w:br/><w:t>end</w:t></w:p></w:body></w:document>',
+    ),
+    "word/other.xml": strToU8("ignored"),
+  });
+  await expect(prepare(new File([bytes], "plan.docx"))).resolves.toEqual({
+    kind: "text",
+    name: "plan.docx",
+    text: "A & B!\nNext\tline\nend",
+  });
+});
+
+it.each([
+  [new File([], "empty"), /empty/],
+  [new File(["key"], ".env"), /sensitive/],
+  [new File(["password=abc"], "config.ini"), /credentials/],
+  [new File([new Uint8Array([255, 0])], "test.exe"), /UTF-8/],
+  [new File([" ".repeat(50)], "spaces"), /no text/],
+  [new File(["A".repeat(48001)], "long.log"), /shorter/],
+  [new File(["A".repeat(200000)], "large.log"), /shorter/],
+  [new File(["text"], "a\u200b.txt"), /simple name/],
+  [new File([new Uint8Array(11 * 1024 * 1024)], "photo.png"), /10 MB/],
+  [new File(["bad image"], "broken.png"), /image/],
+])(
+  "rejects invalid files without truncating or misrepresenting them (%#)",
+  async (file, message) => {
+    await expect(prepare(file)).rejects.toThrow(message);
+  },
+);
+
+it("extracts PDF text in page order and closes the worker on empty or oversized documents", async () => {
+  const destroy = vi.fn();
+  const getPage = vi.fn(async (page: number) => ({
+    getTextContent: async () => ({
+      items: [{ str: "Page " + page, hasEOL: true }, { str: "Hello" }],
+    }),
+    cleanup: vi.fn(),
+  }));
+  const task = { promise: Promise.resolve({ numPages: 2, getPage }), destroy };
+  vi.doMock("pdfjs-dist", () => ({ getDocument: () => task, GlobalWorkerOptions: {} }));
+  try {
+    const file = new File(["data"], "data.pdf");
+    await expect(prepare(file)).resolves.toMatchObject({
+      kind: "text",
+      text: "Page 1\nHello \nPage 2\nHello",
+    });
+    task.promise = Promise.resolve({ numPages: 0, getPage });
+    await expect(prepare(file)).rejects.toThrow(/scanned/);
+    task.promise = Promise.resolve({ numPages: 101, getPage });
+    await expect(prepare(file)).rejects.toThrow(/100 pages/);
+    expect(destroy).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.doUnmock("pdfjs-dist");
+  }
+});

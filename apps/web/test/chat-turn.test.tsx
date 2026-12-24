@@ -411,3 +411,20 @@ it("keeps unsaved text available when delivery wins the race with an edit", asyn
   expect(button("Save")).toHaveProperty("disabled", true);
   expect(actOnQueuedMessage).not.toHaveBeenCalled();
 });
+
+it("can prepare attachments during work without steering or queueing a partial message", async () => {
+  const { user, sendMessage } = setup({ status: "running", finishedAt: null });
+  const file = new File(["Request"], "issue.txt");
+  await user.upload(await screen.findByLabelText("Choose files"), file);
+  await screen.findByText(/Wait for the current reply/);
+  await user.type(input(), "Please check{Enter}{Control>}{Enter}{/Control}");
+  expect(sendMessage).not.toHaveBeenCalled();
+  await user.click(button("Remove issue.txt"));
+  await user.keyboard("{Control>}{Enter}{/Control}");
+  await user.click(button("Send"));
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());
+  expect(sendMessage.mock.calls[0]![1]).toMatchObject({
+    text: "Please check",
+    turn: { intent: "plan" },
+  });
+});

@@ -566,6 +566,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           ...(execute && chat?.unisolated && { unisolatedCommands: true as const }),
           edit: !task.options.setupEnvironment && editable(info.repo),
           images: !task.options.setupEnvironment && imageModels.includes(task.options.model ?? ""),
+          ...(!task.options.setupEnvironment && { imageModels }),
         },
       }),
       ...toTaskDto(task, info, viewerId, options.gitlabUrl, pending),
@@ -1391,7 +1392,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           request,
         );
       });
-      api.post("/conversations", async (request, reply) => {
+      // Only these two routes carry bounded, normalized chat files.
+      const chatBody = { bodyLimit: 5 * 1024 * 1024 };
+      api.post("/conversations", chatBody, async (request, reply) => {
         const { task, created } = await submit(principalOf(request), request.body, true);
         return reply.status(created ? 201 : 200).send(task);
       });
@@ -1717,10 +1720,22 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         return detail((await store.getTask(task.id)) ?? task, request);
       });
 
+      api.get("/tasks/:id/messages/:seq/files", async (request, reply) => {
+        reply.header("Cache-Control", "private, no-store");
+        const task = await ownTask(request);
+        const { seq } = parse(
+          z.object({ seq: z.coerce.number().int().positive() }),
+          request.params,
+        );
+        const files = await store.messageFiles(task.id, seq);
+        if (!files) throw new HttpError(404, "not_found", "Attachment previews are unavailable.");
+        return files;
+      });
+
       // A message to the task. Once it has stopped, the message starts its next turn,
       // with everything it already knows. While it works, the message steers the
       // turn in progress unless explicitly queued for the next turn.
-      api.post("/tasks/:id/messages", async (request) => {
+      api.post("/tasks/:id/messages", chatBody, async (request) => {
         const task = await ownTask(request);
         requireConversation(task);
         const body = parse(sendMessageRequestSchema, request.body);

@@ -18,7 +18,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useSideBySide } from "@/hooks/use-changes";
 import { useListedTask } from "@/hooks/use-tasks";
-import type { TimelineItem } from "@/lib/activity";
+import type { MessageFiles, TimelineItem } from "@/lib/activity";
 import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
@@ -224,6 +224,7 @@ export function TaskLoading({
  */
 export function TaskView({
   task,
+  openingFiles,
   step,
   context,
   items,
@@ -249,6 +250,7 @@ export function TaskView({
   onSideChat?: ((id: string) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto & { setupEnvironment?: boolean; historyOnly?: boolean };
+  openingFiles?: MessageFiles;
   step: string | undefined;
   context?: AgentContext;
   items: TimelineItem[];
@@ -295,7 +297,7 @@ export function TaskView({
   return (
     <div
       data-slot="task-page"
-      className="flex h-full min-h-0 w-full min-w-0 flex-col wrap-anywhere [--thread-bg:var(--background)]"
+      className="relative flex h-full min-h-0 w-full min-w-0 flex-col wrap-anywhere [--thread-bg:var(--background)]"
     >
       <TaskSummary
         task={task}
@@ -337,6 +339,7 @@ export function TaskView({
                 )}
                 <RequesterMessage
                   at={task.createdAt}
+                  files={openingFiles}
                   requester={
                     task.startSource === "automatic"
                       ? "MR automation"

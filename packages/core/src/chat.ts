@@ -1,8 +1,80 @@
 import { z } from "zod";
+import { safePath, sensitive } from "./file-safety";
 
 export const chatIntentSchema = z.enum(["ask", "plan", "edit"]);
 export type ChatIntent = z.infer<typeof chatIntentSchema>;
+
+/** Limits on the normalized content sent with a single turn. */
+export const chatFileLimits = {
+  count: 6,
+  characters: 48_000,
+  imageBase64: 2_000_000,
+  totalBase64: 4_000_000,
+  edge: 1600,
+  pixels: 1_600_000,
+};
+const name = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^/\\\p{Cc}\p{Cf}\p{Cs}]+$/u);
+const chatFileSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("text"),
+    name,
+    text: z
+      .string()
+      .min(1)
+      .max(chatFileLimits.characters)
+      .refine((s) => !!s.trim()),
+  }),
+  z.strictObject({
+    kind: z.literal("image"),
+    name,
+    png: z.string().min(60).max(chatFileLimits.imageBase64).base64(),
+  }),
+]);
+export type ChatFile = z.infer<typeof chatFileSchema>;
+
+export function chatFileNameProblem(name: string) {
+  if (!name.trim() || name.length > 255 || name.includes("/") || !safePath(name))
+    return "Choose a non-sensitive file with a simple name.";
+  return undefined;
+}
+
+export function chatTextProblem(text: string) {
+  if (/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text.replace(/[\n\r\t]/g, "")))
+    return "This file contains binary data or hidden characters.";
+  if (
+    sensitive.test(text) ||
+    /(?:token|password|secret|api[-_]?key|authorization)\s*[:=]\s*\S+/iu.test(text)
+  )
+    return "Remove possible credentials before sending.";
+  return undefined;
+}
+
+export function chatFileProblem(files: ChatFile[]) {
+  let characters = 0,
+    encoded = 0;
+  for (const file of files) {
+    if (file.kind === "text") characters += file.text.length;
+    else encoded += file.png.length;
+  }
+  if (characters > chatFileLimits.characters)
+    return "Attach up to 48,000 characters of text per message.";
+  if (encoded > chatFileLimits.totalBase64)
+    return "These images are too large together. Remove an image or use smaller ones.";
+  return undefined;
+}
+
+export const messageFilesSchema = z
+  .array(chatFileSchema)
+  .min(1)
+  .max(chatFileLimits.count)
+  .refine((files) => !chatFileProblem(files));
+
 export const chatAttachmentSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("files"), files: messageFilesSchema }),
   z
     .strictObject({
       kind: z.literal("source"),

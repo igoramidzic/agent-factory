@@ -1,4 +1,4 @@
-import type { PublicationOffer, QueuedMessageAction } from "@af/core/api-contract";
+import type { ChatFile, PublicationOffer, QueuedMessageAction } from "@af/core/api-contract";
 import { PluginActions, saveProposals } from "./plugin-actions";
 import { SideChats } from "./side-chats";
 import {
@@ -275,6 +275,35 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       if (pgCode(error) === "23503") throw new StoreError("not_found", `task ${taskId} not found`);
       throw error;
     }
+  }
+
+  private async insertMessageEvent(
+    db: Queryable,
+    taskId: string,
+    type: "task.created" | "user.message",
+    payload: Record<string, unknown>,
+    attachment?: MessageTurn["attachment"],
+  ) {
+    const files = attachment?.kind === "files" ? attachment.files : undefined;
+    const event = await this.insertEvent(db, taskId, type, {
+      ...payload,
+      attachment: attachment?.kind,
+      fileCount: files?.length,
+    });
+    if (files)
+      await db.query("INSERT INTO chat_files (message_seq, files) VALUES ($1, $2)", [
+        event.seq,
+        JSON.stringify(files),
+      ]);
+  }
+
+  async messageFiles(taskId: string, seq: number): Promise<ChatFile[] | null> {
+    const { rows } = await this.pool.query<{ files: ChatFile[] }>(
+      `SELECT f.files FROM chat_files f JOIN task_events e ON e.seq = f.message_seq
+       WHERE e.task_id = $1 AND f.message_seq = $2`,
+      [taskId, seq],
+    );
+    return rows[0]?.files ?? null;
   }
 
   private async notifyQueued(db: Queryable): Promise<void> {
@@ -878,13 +907,13 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       ],
     );
     const task = rows[0]!;
-    await this.insertEvent(db, task.id, "task.created", {
-      title,
-      ...(input.state?.intent && {
-        intent: input.state.intent,
-        attachment: input.state.attachment?.kind,
-      }),
-    });
+    await this.insertMessageEvent(
+      db,
+      task.id,
+      "task.created",
+      { title, intent: input.state?.intent },
+      input.state?.attachment,
+    );
     if (input.repo && !input.options.workflow) {
       await this.insertEvent(db, task.id, "repo.resolved", {
         tla: input.repo.tlaKey,
@@ -1220,7 +1249,6 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       const metadata = {
         intent: turn?.intent,
         approvedPlanId: turn?.approvedPlanId,
-        attachment: turn?.attachment?.kind,
         model: turn?.model,
         effort: turn?.effort,
         previousModel:
@@ -1374,7 +1402,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         state.attachment = turn?.attachment;
         await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
       }
-      return this.followUp(db, taskId, text, "manual", key, metadata);
+      return this.followUp(db, taskId, text, "manual", key, metadata, turn?.attachment);
     });
   }
 
@@ -1463,15 +1491,22 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     source: FollowUpSource = "manual",
     requestId?: string,
     metadata?: Record<string, unknown> & Pick<MessageTurn, "model" | "effort">,
+    attachment?: MessageTurn["attachment"],
   ): Promise<Task> {
     // A manual follow-up can win the lock before requeueForMessages.
     const queued = await this.flushQueue(db, taskId);
-    await this.insertEvent(db, taskId, "user.message", {
-      text,
-      requestId,
-      ...metadata,
-      ...(source === "automatic" && { source }),
-    });
+    await this.insertMessageEvent(
+      db,
+      taskId,
+      "user.message",
+      {
+        text,
+        requestId,
+        ...metadata,
+        ...(source === "automatic" && { source }),
+      },
+      attachment,
+    );
     return this.requeue(db, taskId, source, {
       model: metadata?.model ?? queued?.model,
       effort: metadata?.effort ?? queued?.effort,

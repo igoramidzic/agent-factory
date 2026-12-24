@@ -1,4 +1,5 @@
 import { PluginActions } from "./plugin-actions";
+import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
 import { PublicationStep } from "./publication-step";
 import { AnswerSources, CitedAnswer } from "./source-preview";
@@ -39,6 +40,7 @@ import {
   type CheckResult,
   type ReviewRound,
   type TimelineItem,
+  type MessageFiles,
 } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/lib/format";
@@ -63,11 +65,13 @@ import { Reveal, RevealGrew } from "@/components/reveal";
 export function RequesterMessage({
   at,
   requester,
+  files,
   children,
   answer = false,
 }: {
   at: string;
   requester: string | undefined;
+  files?: MessageFiles;
   children: ReactNode;
   answer?: boolean;
 }) {
@@ -80,7 +84,10 @@ export function RequesterMessage({
           {formatClock(at).slice(0, 5)}
         </time>
       </div>
-      <div className="border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">{children}</div>
+      {files && <SentFiles {...files} />}
+      <div className="max-w-full justify-self-end border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">
+        {children}
+      </div>
     </div>
   );
 }
@@ -857,6 +864,7 @@ function Item({
           {item.kind === "user" && item.modelChange && <ModelChange {...item.modelChange} />}
           <RequesterMessage
             at={item.at}
+            files={item.kind === "user" ? item.files : undefined}
             requester={item.kind === "user" && item.automatic ? "MR automation" : requester}
             answer={item.kind === "answer"}
           >

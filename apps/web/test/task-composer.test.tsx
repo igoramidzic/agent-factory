@@ -431,7 +431,7 @@ it("opens the model picker from a slash command before a repository is selected"
   expect(client.createConversation).not.toHaveBeenCalled();
 });
 
-it("uses a single text input for questions and changes without modes or attachments", async () => {
+it("uses a single text input for questions and changes without requiring a mode", async () => {
   const { user, input, client } = setup();
   await screen.findByRole("button", { name: "Send message" });
   for (const name of ["Ask", "Plan", "Edit", "Attach context"])

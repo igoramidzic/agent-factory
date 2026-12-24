@@ -1,4 +1,5 @@
 import type {
+  ChatFile,
   MessageTurn,
   QueuedMessageAction,
   ChatProject,
@@ -234,6 +235,8 @@ export interface TaskStore extends PipelineStore {
   listTasksById(ids: string[]): Promise<ListedTask[]>;
   /** Events with `seq > afterSeq`, oldest first. */
   listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]>;
+  /** Private previews for one opening request or follow-up, separate from event replay. */
+  messageFiles(taskId: string, seq: number): Promise<ChatFile[] | null>;
   getPendingInput(taskId: string): Promise<InputRequest | null>;
   /**
    * Atomically: mark the request answered, append `input.answered`, and move the

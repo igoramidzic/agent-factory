@@ -12,6 +12,8 @@ import { createPortal } from "react-dom";
 import { useComposerSuggestions } from "@/components/slash-commands";
 import type { FileScope } from "@/hooks/use-file-suggestions";
 import { ComposerInput, focusAt, type ComposerField } from "@/components/composer-input";
+import { FileDrop, FilePicker, FileTray } from "@/components/chat-files";
+import type { ChatFiles } from "@/hooks/use-chat-files";
 import type { SlashCommand } from "@/lib/commands";
 import { cn, reducedMotion } from "@/lib/utils";
 
@@ -29,6 +31,7 @@ export interface ComposerConfig {
   onSend: () => void;
   commands?: SlashCommand[] | undefined;
   files?: FileScope | undefined;
+  attachments?: ChatFiles | undefined;
   plugins?: boolean;
   onQueue?: (() => void) | undefined;
   onCancelEdit?: () => void;
@@ -102,6 +105,7 @@ export function ComposerForm({
   commands,
   plugins,
   files,
+  attachments,
   onQueue,
   onCancelEdit,
   disabled = false,
@@ -112,6 +116,12 @@ export function ComposerForm({
   footer,
 }: ComposerConfig) {
   const own = useRef<ComposerField | null>(null);
+  const fileCount = attachments?.entries.length ?? 0;
+  const previousCount = useRef(fileCount);
+  useEffect(() => {
+    if (fileCount > previousCount.current) own.current?.focus({ preventScroll: true });
+    previousCount.current = fileCount;
+  }, [fileCount]);
   const suggestions = useComposerSuggestions(
     own,
     commands,
@@ -122,7 +132,8 @@ export function ComposerForm({
     !!plugins,
     !disabled && !readOnly,
   );
-  const hint = !value && !disabled && !readOnly ? suggestion : undefined;
+  const hint =
+    !value && !disabled && !readOnly && !attachments?.entries.length ? suggestion : undefined;
   useEffect(() => {
     const input = own.current;
     if (focusKey === undefined || !input) return;
@@ -132,6 +143,12 @@ export function ComposerForm({
     <form
       aria-label={name}
       className="grid min-w-0 grid-cols-1"
+      onPasteCapture={(event) => {
+        if (!attachments || disabled || readOnly || !event.clipboardData.files?.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        attachments.add(event.clipboardData.files);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (suggestions.open) suggestions.run();
@@ -140,6 +157,7 @@ export function ComposerForm({
     >
       <Setup>{setup}</Setup>
       <div className="relative border border-input bg-card text-card-foreground transition-colors focus-within:border-ring/60 dark:bg-muted">
+        {attachments && <FileTray files={attachments} disabled={readOnly || disabled} />}
         <ComposerInput
           input={own}
           aria-label={label}
@@ -189,11 +207,16 @@ export function ComposerForm({
         />
         {suggestions.menu}
         <div className="flex min-h-10 flex-wrap items-center gap-2 px-2 pb-2">
+          {attachments && !suggestions.open && (
+            <FilePicker add={attachments.add} disabled={disabled || readOnly} />
+          )}
           {!suggestions.open && suggestions.pluginBadge}
           {suggestions.open ? (
             suggestions.footer
           ) : (
-            <div className="flex min-w-0 grow items-center justify-end gap-1">{footer}</div>
+            <div className="flex min-w-0 grow basis-44 items-center justify-end gap-1">
+              {footer}
+            </div>
           )}
         </div>
       </div>
@@ -206,7 +229,7 @@ interface Dock {
   node: HTMLDivElement;
   /** Where it was on screen as the last page let it go. */
   left?: DOMRect | undefined;
-  publish: (config: ComposerConfig) => void;
+  publish: (config: ComposerConfig | null) => void;
   subscribe: (listener: () => void) => () => void;
   current: () => ComposerConfig | null;
 }
@@ -311,8 +334,20 @@ export function Composer(config: ComposerConfig) {
       if (dock.node.parentNode !== here) return;
       dock.left = dock.node.getBoundingClientRect();
       here.removeChild(dock.node);
+      dock.publish(null);
     };
   }, [dock]);
-  if (!dock) return <ComposerForm {...config} />;
-  return <div ref={slot} className="min-w-0" />;
+  return (
+    <>
+      <div ref={slot} className="min-w-0">
+        {!dock && <ComposerForm {...config} />}
+      </div>
+      {config.attachments && (
+        <FileDrop
+          slot={slot}
+          add={config.disabled || config.readOnly ? undefined : config.attachments.add}
+        />
+      )}
+    </>
+  );
 }

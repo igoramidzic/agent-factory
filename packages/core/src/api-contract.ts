@@ -971,6 +971,7 @@ export const taskDetailSchema = taskSchema.extend({
       unisolatedCommands: z.literal(true).optional(),
       edit: z.boolean(),
       images: z.boolean(),
+      imageModels: z.array(z.string()).optional(),
     })
     .optional(),
   /** Visible only while the runner has an idle checkout for this task. */
@@ -1673,6 +1674,7 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
  *                                    given the message during its work unless queue is true,
  *                                    which batches messages for the next turn. 409 while the
  *                                    task waits for an answer (answer with /reply instead).
+ *   GET  /tasks/:id/messages/:seq/files -> ChatFile[]    Private previews of the sent files.
  *   POST /tasks/:id/messages/queue -> TaskDetailDto       body: QueuedMessageAction
  *   POST /tasks/:id/cancel        -> TaskDetailDto
  *   DELETE /tasks/:id             -> { ok: true }         removes the task and its history. 409
@@ -1750,6 +1752,8 @@ export const ROUTES = {
   queuedMessage: (id: string) => `/tasks/${encodeURIComponent(id)}/messages/queue`,
   sideChats: (id: string) => `/tasks/${encodeURIComponent(id)}/side-chats`,
   messages: (id: string) => `/tasks/${encodeURIComponent(id)}/messages`,
+  messageFiles: (id: string, seq: number) =>
+    `/tasks/${encodeURIComponent(id)}/messages/${seq}/files`,
   extendWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/extend`,
   releaseWorkspace: (id: string) => `/tasks/${encodeURIComponent(id)}/workspace/release`,
   cancel: (id: string) => `/tasks/${encodeURIComponent(id)}/cancel`,

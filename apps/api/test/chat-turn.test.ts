@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import {
   createClient,
@@ -15,7 +16,7 @@ import { createTokenAuth, generateToken, hashToken } from "../src/auth";
 import { startConversations } from "../src/conversations";
 import { conversationRepositories } from "../src/repositories";
 
-function screenshot() {
+function screenshot(size = 1) {
   const chunk = (kind: string, content: Buffer) => {
     const result = Buffer.alloc(12 + content.length);
     result.writeUInt32BE(content.length);
@@ -24,10 +25,15 @@ function screenshot() {
     result.writeUInt32BE(crc32(result.subarray(4, -4)), 8 + content.length);
     return result;
   };
+  const header = Buffer.from("00000001000000010802000000", "hex");
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  const pixels = randomBytes((size * 3 + 1) * size);
+  for (let row = 0; row < size; row++) pixels[row * (size * 3 + 1)] = 0;
   return Buffer.concat([
     Buffer.from("89504e470d0a1a0a", "hex"),
-    chunk("IHDR", Buffer.from("00000001000000010802000000", "hex")),
-    chunk("IDAT", deflateSync(Buffer.from([0, 255, 255, 255]))),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(pixels)),
     chunk("IEND", Buffer.alloc(0)),
   ]).toString("base64");
 }
@@ -157,6 +163,13 @@ it.skipIf(!hasTestDatabase)(
         } as const,
       };
       const image = { kind: "screenshot", png, reviewed: true } as const;
+      const file = { kind: "text", name: "design.md", text: "private design note" } as const;
+      // Over the default HTTP body and model text limits, within the image budget.
+      const photo = { kind: "image", name: "diagram.png", png: screenshot(540) } as const;
+      const files: ChatTurn = {
+        intent: "ask",
+        attachment: { kind: "files", files: [file, photo] },
+      };
       await expect(
         owner.createConversation({
           ...request,
@@ -189,6 +202,10 @@ it.skipIf(!hasTestDatabase)(
           (await events()).findLast((e) => e.type === "task.completed")?.payload.implementationPlan,
         );
       await expect(other.getTask(id)).rejects.toMatchObject({ status: 404 });
+      await expect(
+        other.sendMessage(id, { text: "Read", turn: files, requestId: requestId() }),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(send("Attach while running", files)).rejects.toMatchObject({ status: 409 });
       await expect(send("Escalate", { intent: "edit" })).rejects.toMatchObject({ status: 409 });
       await send("Just explain", { intent: "ask" });
       stop = await start();
@@ -212,6 +229,24 @@ it.skipIf(!hasTestDatabase)(
         await expect(send("Bad input", { intent: "ask", attachment })).rejects.toMatchObject({
           status: 422,
         });
+      for (const invalid of [
+        { ...file, name: ".env.local" },
+        { ...file, text: "password=oops" },
+        { ...photo, png: Buffer.alloc(100).toString("base64") },
+      ])
+        await expect(
+          send("Bad file", {
+            intent: "ask",
+            attachment: { kind: "files", files: [file, invalid] },
+          }),
+        ).rejects.toMatchObject({ status: 422 });
+      await expect(
+        owner.sendMessage(id, {
+          requestId: requestId(),
+          text: "Read",
+          turn: { ...files, model: "unknown" },
+        }),
+      ).rejects.toMatchObject({ status: 422 });
       const error = "Trace-only sentinel.";
       const key = requestId();
       await send(
@@ -333,14 +368,43 @@ it.skipIf(!hasTestDatabase)(
         implementationPlan: { selectedOnTurn: 6, version: 3 },
       });
       await expect(send("Implement again", approve)).rejects.toMatchObject({ status: 409 });
-      await send("Plan the next step", { intent: "plan" });
+      await send("Plan the next step", { ...files, intent: "plan" });
       await wait();
+      expect(promptOf(models.requests.at(-1)!)).toContain(file.text);
+      expect(models.requests.at(-1)?.messages.at(-1)?.content).toContainEqual(
+        expect.objectContaining({ type: "file", mediaType: "image/png" }),
+      );
+      const followUp = (await events()).findLast((e) => e.type === "user.message")!;
+      expect(followUp.payload).toMatchObject({ fileCount: 2 });
+      expect(await owner.messageFiles(id, followUp.seq)).toEqual([file, photo]);
+      await expect(other.messageFiles(id, followUp.seq)).rejects.toMatchObject({ status: 404 });
       expect(await plan()).toMatchObject({
         version: 4,
         draftRevision: current!.id,
         digest: current!.digest,
       });
       expect(warn).not.toHaveBeenCalled();
+      const opening = { prompt: "Compare both files", requestId: requestId(), turn: files };
+      const created = await owner.createConversation(opening);
+      expect((await owner.createConversation(opening)).id).toBe(created.id);
+      await vi.waitFor(
+        async () => expect((await owner.getTask(created.id)).status).toBe("completed"),
+        { timeout: 6000 },
+      );
+      const log = await listAllEvents(owner, created.id);
+      const openingEvent = log.find((e) => e.type === "task.created")!;
+      expect(openingEvent.payload).toMatchObject({ fileCount: 2 });
+      expect(await owner.messageFiles(created.id, openingEvent.seq)).toEqual([file, photo]);
+      await expect(owner.messageFiles(id, openingEvent.seq)).rejects.toMatchObject({ status: 404 });
+      await expect(owner.messageFiles(created.id, -1)).rejects.toMatchObject({ status: 400 });
+      expect((await store.getTask(created.id))?.state).not.toHaveProperty("attachment");
+      const saved = JSON.stringify([
+        log,
+        await store.loadTranscript(created.id, "author"),
+        await events(),
+      ]);
+      for (const value of [file.name, file.text, photo.name, photo.png.slice(100, 200)])
+        expect(saved).not.toContain(value);
     } finally {
       await stop?.();
       await app.close();

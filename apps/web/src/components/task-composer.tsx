@@ -20,6 +20,7 @@ import { ServiceCommandWarning } from "@/components/chat-composer";
 import { Composer } from "@/components/composer-dock";
 import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { useDraft } from "@/hooks/use-draft";
+import { useChatFiles } from "@/hooks/use-chat-files";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import type { SelectedRepo } from "@/lib/drafts";
 import { errorMessage } from "@/lib/format";
@@ -80,7 +81,12 @@ export function TaskComposer() {
   const choice = models && currentChoice(models, draft);
   const model = choice?.model;
   const effort = choice?.effort;
+  const attachments = useChatFiles(
+    !!model && !!catalog.data?.imageModels?.includes(model),
+    targets.length ? "Choose a single edit target to send attachments." : undefined,
+  );
   const create = useMutation({
+    gcTime: 0,
     mutationFn: async (prompt: string) => {
       const { current, refs } = await resolveRepositories(client, repositories);
       if (!current.workspaceEnvironments) {
@@ -113,7 +119,9 @@ export function TaskComposer() {
             primary && (current.executionAvailable || current.editingAvailable)
               ? ("edit" as const)
               : ("ask" as const),
-          ...(!primary && current.autoSelectAvailable && { autoSelect: true as const }),
+          ...(attachments.attachment
+            ? { attachment: attachments.attachment }
+            : !primary && current.autoSelectAvailable && { autoSelect: true as const }),
         },
       };
       const key = JSON.stringify(chat);
@@ -124,6 +132,8 @@ export function TaskComposer() {
       if (draft.environment) void environments.list.refetch();
     },
     onSuccess: async (task) => {
+      attachments.clear();
+      retry.current = null;
       clear(task.id);
       applyTaskChange(queryClient, { kind: "upsert", task });
       // Let the chat subscribe immediately, even if catalog refresh is slow.
@@ -163,7 +173,14 @@ export function TaskComposer() {
   }, [location.key, navigation]);
 
   function send() {
-    if (create.isPending || catalog.isPending || !catalog.data || unavailable) return;
+    if (
+      create.isPending ||
+      catalog.isPending ||
+      !catalog.data ||
+      unavailable ||
+      attachments.blocked
+    )
+      return;
     if (prompt.trim()) create.mutate(prompt.trim());
   }
 
@@ -200,6 +217,7 @@ export function TaskComposer() {
         value={prompt}
         disabled={create.isPending}
         commands={commands}
+        attachments={attachments}
         plugins
         files={
           environmentSupport && !environments.problem && repositories.every((repo) => repo.ref)
@@ -250,7 +268,13 @@ export function TaskComposer() {
             )}
             <SendButton
               busy={create.isPending}
-              disabled={catalog.isPending || !prompt.trim() || !catalog.data || unavailable}
+              disabled={
+                catalog.isPending ||
+                !prompt.trim() ||
+                !catalog.data ||
+                unavailable ||
+                attachments.blocked
+              }
             />
           </>
         }
