@@ -12,6 +12,12 @@ it("preserves file whitespace and accepts a mixed set at the file count limit", 
   expect(parse([...files, image]).success).toBe(false);
 });
 
+it("allows six individually bounded images even above the old combined limit", () => {
+  const photos = Array<ChatFile>(6).fill({ ...image, png: "A".repeat(2_000_000) });
+  expect(parse(photos).success).toBe(true);
+  expect(parse([...photos, image]).success).toBe(false);
+});
+
 it("bounds each turn and rejects invalid names, empty documents and corrupt encodings", () => {
   for (const files of [
     [],
@@ -22,7 +28,6 @@ it("bounds each turn and rejects invalid names, empty documents and corrupt enco
     [{ ...text, firstPagePng: "A".repeat(200004) }],
     [{ ...text, firstPagePng: "!".repeat(80) }],
     [{ ...image, png: "A".repeat(2000004) }],
-    Array<ChatFile>(3).fill({ ...image, png: "A".repeat(1500000) }),
     [{ ...image, png: "!".repeat(80) }],
   ])
     expect(parse(files).success).toBe(false);

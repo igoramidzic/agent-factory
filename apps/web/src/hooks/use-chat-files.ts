@@ -95,23 +95,26 @@ export function useChatFiles(images: boolean, restriction?: string) {
     [entries.length],
   );
 
-  // Decode one at a time so dropping several large images doesn't multiply peak memory.
-  const pending = entries.find((entry) => !entry.content && !entry.error);
+  // Bound decoded photo memory without making every file wait for the slowest.
+  // Each transfer owns its cancellation callback from preparation through upload.
+  const pending = entries.filter((entry) => !entry.content && !entry.error);
   useEffect(() => {
-    if (!pending) return;
-    const controller = new AbortController();
-    void prepareFile(pending.file, controller.signal).then(
-      (content) => {
-        if (!controller.signal.aborted) upload(pending.id, content);
-      },
-      (error: Error) => {
-        if (!controller.signal.aborted)
-          setEntries((list) =>
-            list.map((item) => (item === pending ? { ...item, error: error.message } : item)),
-          );
-      },
-    );
-    return () => controller.abort();
+    for (const entry of pending.slice(0, 2)) {
+      if (transfers.current.has(entry.id)) continue;
+      const controller = new AbortController();
+      transfers.current.set(entry.id, () => controller.abort());
+      void prepareFile(entry.file, controller.signal).then(
+        (content) => {
+          if (!controller.signal.aborted) upload(entry.id, content);
+        },
+        (error: Error) => {
+          if (!controller.signal.aborted)
+            setEntries((list) =>
+              list.map((item) => (item === entry ? { ...item, error: error.message } : item)),
+            );
+        },
+      );
+    }
   }, [pending, upload]);
 
   const files = entries.flatMap(({ content }) => content ?? []);
@@ -154,7 +157,7 @@ export function useChatFiles(images: boolean, restriction?: string) {
           }
         : undefined,
     problem,
-    blocked: !!pending || !!problem,
+    blocked: pending.length > 0 || !!problem,
     async waitForUploads() {
       if (!entries.length) return;
       const ids = await Promise.all(

@@ -9,7 +9,6 @@ export const chatFileLimits = {
   characters: 48_000,
   imageBase64: 2_000_000,
   firstPageBase64: 200_000,
-  totalBase64: 4_000_000,
   edge: 1600,
   pixels: 1_600_000,
 };
@@ -58,16 +57,12 @@ export function chatTextProblem(text: string) {
 }
 
 export function chatFileProblem(files: ChatFile[]) {
-  let characters = 0,
-    encoded = 0;
+  let characters = 0;
   for (const file of files) {
     if (file.kind === "text") characters += file.text.length;
-    else encoded += file.png.length;
   }
   if (characters > chatFileLimits.characters)
     return "Attach up to 48,000 characters of text per message.";
-  if (encoded > chatFileLimits.totalBase64)
-    return "These images are too large together. Remove an image or use smaller ones.";
   return undefined;
 }
 

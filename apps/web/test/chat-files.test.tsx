@@ -192,6 +192,40 @@ it("drops on the page, previews and removes files, and keeps sent content out of
   expect(screen.getAllByRole("list", { name: "Sent attachments" })).toHaveLength(2);
 });
 
+it("prepares two photos concurrently and starts the next while earlier uploads are pending", async () => {
+  const { user, picker, upload, input, create } = await setup();
+  const { image } = mockImage();
+  const pending: (() => void)[] = [];
+  const decode = vi.fn(
+    () =>
+      new Promise<typeof image>((resolve) => {
+        pending.push(() => resolve(image));
+      }),
+  );
+  vi.stubGlobal("createImageBitmap", decode);
+  const slow = slowUpload();
+  upload.mockReturnValueOnce(slow.promise);
+  await user.upload(
+    picker,
+    ["a", "b", "c"].map((name) => new File(["pixels"], name + ".jpg")),
+  );
+  expect(decode).toHaveBeenCalledTimes(2);
+  pending[1]!();
+  await waitFor(() => expect(decode).toHaveBeenCalledTimes(3));
+  expect(upload.mock.calls[0]![0].name).toBe("b.jpg");
+  pending[2]!();
+  pending[0]!();
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(3));
+  await user.type(input, "Describe these{Enter}");
+  expect(create).not.toHaveBeenCalled();
+  slow.resolve(ticket("b.jpg-id"));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
+    kind: "uploads",
+    ids: ["a.jpg-id", "b.jpg-id", "c.jpg-id"],
+  });
+});
+
 it("starts uploads before Send, keeps previews usable and waits for all files in selection order", async () => {
   const { user, create, upload, picker, input } = await setup();
   const slow = slowUpload();

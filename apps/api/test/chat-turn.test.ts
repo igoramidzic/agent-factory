@@ -460,8 +460,17 @@ it.skipIf(!hasTestDatabase)(
       )!;
       expect(await owner.messageFiles(started.id, firstEvent.seq)).toEqual([file, pdf]);
       expect(promptOf(models.requests.at(-1)!)).toContain(pdf.text);
-      const picture = await owner.uploadChatFile(photo);
-      const next = { requestId: requestId(), text: "Check this", turn: staged(picture.id) };
+      // Together these exceed even the inline HTTP body limit.
+      const photos = Array.from({ length: 5 }, (_, i) => ({
+        ...photo,
+        name: "photo-" + i + ".png",
+      }));
+      const pictures = await Promise.all(photos.map((item) => owner.uploadChatFile(item)));
+      const next = {
+        requestId: requestId(),
+        text: "Check this",
+        turn: staged(...pictures.map((item) => item.id)),
+      };
       await expect(owner.sendMessage(started.id, next)).rejects.toMatchObject({ status: 422 });
       const withVision = { ...next, turn: { ...next.turn, model } };
       await owner.sendMessage(started.id, withVision);
@@ -469,11 +478,15 @@ it.skipIf(!hasTestDatabase)(
       const stagedEvents = await listAllEvents(owner, started.id);
       const sent = stagedEvents.filter((e) => e.type === "user.message");
       expect(sent).toHaveLength(1);
-      expect(await owner.messageFiles(started.id, sent[0]!.seq)).toEqual([photo]);
+      expect(await owner.messageFiles(started.id, sent[0]!.seq)).toEqual(photos);
       expect((await pool.query("SELECT 1 FROM chat_uploads")).rows).toEqual([]);
       await vi.waitFor(
         async () => expect((await owner.getTask(started.id)).status).toBe("completed"),
         { timeout: 6000 },
+      );
+      const content = models.requests.at(-1)!.messages.at(-1)!.content;
+      expect(Array.isArray(content) && content.filter((part) => part.type === "file")).toHaveLength(
+        5,
       );
       const saved = JSON.stringify([
         stagedEvents,
@@ -484,7 +497,7 @@ it.skipIf(!hasTestDatabase)(
       for (const value of [
         a,
         b,
-        picture.id,
+        ...pictures.map((item) => item.id),
         file.name,
         file.text,
         photo.name,

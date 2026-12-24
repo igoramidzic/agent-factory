@@ -91,7 +91,7 @@ You can select **Send** while a file is uploading. The message waits for all tra
 
 - UTF-8 text, code, Markdown, JSON and CSV keep their text. For PDFs (up to 100 pages) and Word documents (.docx), the model receives only the extracted text. The combined text limit is 48,000 characters. For scanned pages, attach images.
 - PDF cards show the first page when available. Open the card and choose **Extracted text** to review what the model receives from all pages. If the first page is unavailable, the card shows the text.
-- HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. Images have a combined size limit after conversion.
+- HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. You can attach up to six images. The browser resizes each image independently.
 
 Removing a file requests deletion of its private upload. Leaving the page or reloading clears the attachment cards. Unclaimed uploads expire after an hour, even if the browser disconnects. You can retry an expired upload while the card is still open.
 
