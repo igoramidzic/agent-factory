@@ -28,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { copyText } from "@/lib/clipboard";
+import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
 import type { WrittenDocument } from "@/lib/activity";
 import {
   csvRows,
@@ -219,7 +220,7 @@ function TablePreview({ content }: { content: string }) {
   const [head, ...rows] = useMemo(() => csvRows(content), [content]);
   if (!head) return <p className="p-4 text-muted-foreground">This table is empty.</p>;
   return (
-    <div className="panel-scroll h-full overflow-auto">
+    <div className="panel-scroll h-full overflow-auto pb-[30vh]">
       <table className="min-w-full border-collapse text-[0.8125rem]">
         <thead className="sticky top-0 bg-muted">
           <tr>
@@ -252,6 +253,7 @@ function TablePreview({ content }: { content: string }) {
   );
 }
 
+// Each file ends in empty space, so its last lines can be scrolled up to read.
 const Preview = memo(function Preview({
   kind,
   name,
@@ -268,7 +270,7 @@ const Preview = memo(function Preview({
   switch (kind) {
     case "markdown":
       return (
-        <div className="panel-scroll h-full overflow-y-auto px-6 py-6">
+        <div className="panel-scroll h-full overflow-y-auto px-6 pt-6 pb-[30vh]">
           <Markdown
             text={content}
             className={cn(
@@ -311,7 +313,7 @@ const Code = lazy(() =>
   })),
 );
 const Source = ({ name, content }: { name: string; content: string }) => (
-  <pre className="panel-scroll h-full overflow-auto p-4 font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap wrap-anywhere">
+  <pre className="panel-scroll h-full overflow-auto p-4 pb-[30vh] font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap wrap-anywhere">
     <Suspense fallback={content}>
       <Code name={name} content={content} />
     </Suspense>
@@ -365,6 +367,15 @@ export function DocumentPanel({
     }
   };
   const save = () => content !== undefined && saveFile(name, content);
+  const copy = () => {
+    if (content === undefined) return;
+    // What is on screen: the text as it reads, or the Markdown itself in the source view.
+    if (kind !== "markdown" || source) return void copyText(content, "Document");
+    void copyFormatted(
+      <CopiedMarkdown text={content} rehypePlugins={[[rehypeComments, { shown: false }]]} />,
+      "Document",
+    );
+  };
   return (
     <article aria-label={title} className="flex h-full flex-col text-sm">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-input pr-2 pl-3 text-xs text-muted-foreground">
@@ -416,7 +427,7 @@ export function DocumentPanel({
             aria-label="Copy document"
             title="Copy document"
             disabled={!ready}
-            onClick={() => content !== undefined && void copyText(content, "Document")}
+            onClick={copy}
           >
             <CopyIcon />
           </Button>

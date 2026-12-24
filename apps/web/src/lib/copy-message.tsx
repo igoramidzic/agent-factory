@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 
@@ -14,9 +14,16 @@ const components: Components = {
   img: ({ src, alt }) => (typeof src === "string" ? <a href={src}>{alt || src}</a> : null),
 };
 
-export function CopiedMarkdown({ text }: { text: string }) {
+export function CopiedMarkdown({
+  text,
+  rehypePlugins,
+}: { text: string } & Pick<Options, "rehypePlugins">) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={rehypePlugins}
+      components={components}
+    >
       {text}
     </ReactMarkdown>
   );
@@ -83,8 +90,8 @@ function plainText(root: Element, gap = "\n\n"): string {
   return blocks.join(gap);
 }
 
-/** Copies a message with its formatting, and as clean text for places that take only text. */
-export async function copyMessage(content: ReactNode) {
+/** Copies what is rendered with its formatting, and as clean text where only text can go. */
+export async function copyFormatted(content: ReactNode, what: string) {
   try {
     const element = document.createElement("div");
     const root = createRoot(element);
@@ -101,8 +108,8 @@ export async function copyMessage(content: ReactNode) {
           "text/plain": new Blob([text], { type: "text/plain" }),
         }),
       ]);
-    toast.success("Message copied");
+    toast.success(what + " copied");
   } catch {
-    toast.error("Could not copy message");
+    toast.error("Could not copy " + what.toLowerCase());
   }
 }

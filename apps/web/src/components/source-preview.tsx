@@ -229,7 +229,7 @@ function SourceText({ lines, source }: { lines: string[]; source: Source }) {
         ref={pane}
         tabIndex={0}
         aria-label={source.label}
-        className="panel-scroll relative min-h-0 flex-1 overflow-auto pt-3 pr-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap focus-visible:ring-1 focus-visible:ring-inset [&>span]:block [&>span]:pl-3.5"
+        className="panel-scroll relative min-h-0 flex-1 overflow-auto pt-3 pr-3 pb-[30vh] font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap focus-visible:ring-1 focus-visible:ring-inset [&>span]:block [&>span]:pl-3.5"
       >
         {parts}
       </pre>

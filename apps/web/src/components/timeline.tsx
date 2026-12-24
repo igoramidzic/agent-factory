@@ -48,7 +48,7 @@ import {
 } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
 import { Button } from "@/components/ui/button";
-import { CopiedMarkdown, copyMessage } from "@/lib/copy-message";
+import { CopiedMarkdown, copyFormatted } from "@/lib/copy-message";
 import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
@@ -80,7 +80,7 @@ function CopyMessage({ copy, className }: { copy: ReactNode; className?: string 
       title="Copy message"
       aria-label="Copy message"
       className={cn("text-muted-foreground [&_svg]:size-3.5", className)}
-      onClick={() => void copyMessage(copy)}
+      onClick={() => void copyFormatted(copy, "Message")}
     >
       <CopyIcon />
     </Button>

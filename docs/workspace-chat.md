@@ -116,6 +116,8 @@ A Markdown document opens as soon as it has a title. Each part the agent still h
 
 Ask for a change in the chat and the agent saves the next version. Choose an earlier one from **Version** above the document. Sections being filled in for the first time do not add versions. Reopen a document from its card in the chat, from the chat's details or from a new tab in the panel. A document opens by itself only while it is being written and only where the window has room for both.
 
+Copying a Markdown document keeps its formatting. In the source view it copies the Markdown.
+
 An `.html` document runs in an isolated frame. It has no network access, storage or forms, cannot read the app or your session, and its links to other sites do not open. Word and PDF files are made in your browser from the Markdown. **PDF** opens the print dialog, where you save the file. Pictures in them become links.
 
 A document holds up to 200,000 characters. A chat holds up to 50 documents with 200 versions each. Deleting the chat deletes them. Sub-agents report in text and cannot write documents.

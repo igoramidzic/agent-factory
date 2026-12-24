@@ -366,6 +366,43 @@ it("downloads a finished document under its own name", async () => {
   click.mockRestore();
 });
 
+it("copies a Markdown document as it reads, and its source from the source view", async () => {
+  contents[PLAN.id] = [
+    "# Launch plan\n\nShip **soon**.\n\n- one\n\n<!-- pending: Costs -->\n\n| a | b |\n| - | - |\n| 1 | 2 |",
+  ];
+  const { user } = openTask([...save("write_document", "1", { version: 1 }), completed()]);
+  await user.click((await screen.findAllByRole("button", { name: /Launch plan ?plan\.md/ }))[0]!);
+  await panel().findByRole("heading", { name: "Launch plan" });
+  let copied: Record<string, Blob> = {};
+  vi.stubGlobal(
+    "ClipboardItem",
+    class {
+      constructor(data: Record<string, Blob>) {
+        copied = data;
+      }
+    },
+  );
+  vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const read = (type: string) =>
+    new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.readAsText(copied[type]!);
+    });
+  await user.click(panel().getByRole("button", { name: "Copy document" }));
+  const html = await read("text/html");
+  expect(html).toContain("<h1>Launch plan</h1>");
+  expect(html).toContain("<strong>soon</strong>");
+  expect(html).toContain("<td>1</td>");
+  expect(html).not.toContain("pending");
+  expect(await read("text/plain")).toBe("Launch plan\n\nShip soon.\n\n• one\n\na\tb\n1\t2");
+
+  await user.click(panel().getByRole("button", { name: "Show source" }));
+  await user.click(panel().getByRole("button", { name: "Copy document" }));
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(contents[PLAN.id]![0]);
+});
+
 it("colors code by its file's extension and never changes its text", () => {
   const colored = (name: string, content: string) => {
     const { container } = render(<Code name={name} content={content} />);
