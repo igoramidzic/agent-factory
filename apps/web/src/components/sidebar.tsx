@@ -846,8 +846,9 @@ function ChatList({
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
     <nav aria-label="Chats" className="@container flex min-h-0 flex-1 flex-col">
-      {/* The edges fade where there are more chats above or below. */}
-      <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain pb-3 pl-2 [scrollbar-gutter:stable]">
+      {/* The edges fade where there are more chats above or below. Positioned, so the rows'
+          hidden labels scroll with them instead of making the page itself taller. */}
+      <div className="relative min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain pb-3 pl-2 [scrollbar-gutter:stable]">
         {/* The scrollbar's room is always kept, so rows stay as wide when the list grows past
             the window. It counts towards the 8px at their end: 100cqw is the whole sidebar and
             100% leaves out the scrollbar and the 8px in front. */}
