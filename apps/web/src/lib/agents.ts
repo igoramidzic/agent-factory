@@ -1,5 +1,5 @@
 /**
- * Sub-agents: chats another chat's agent started. What their rows say, and which shape
+ * Sub-agents: chats another chat's agent started. What is said of them, and which shape
  * each one wears. Pure: rows and events in, words out.
  */
 import type { AgentRef, TaskDetailDto, TaskDto } from "@af/core/api-contract";
@@ -8,25 +8,27 @@ import { STEP_LABEL } from "./steps";
 import { isActive } from "./task-list";
 
 /**
- * A chat's sub-agents each get a blob of their own, in the order it started them. Every
- * blob has its own outline and its own colour, so neither is the only thing that tells two
- * apart.
+ * A chat's sub-agents each get a mark of their own, in the order it started them: a small
+ * pattern of two tones. The outline alone tells them apart, so they all share one colour.
  */
 export const AGENT_SHAPES = [
-  { shape: "pebble", color: "text-chart-1" },
-  { shape: "pick", color: "text-chart-5" },
-  { shape: "bean", color: "text-chart-3" },
-  { shape: "pillow", color: "text-chart-4" },
-  { shape: "bloom", color: "text-chart-2" },
-  { shape: "drop", color: "text-chart-6" },
-  { shape: "peanut", color: "text-chart-7" },
-  { shape: "amoeba", color: "text-chart-8" },
+  "clover",
+  "lattice",
+  "compass",
+  "rings",
+  "tiles",
+  "bars",
+  "halves",
+  "burst",
 ] as const;
 
-export type AgentShapeName = (typeof AGENT_SHAPES)[number]["shape"];
+export type AgentShapeName = (typeof AGENT_SHAPES)[number];
+
+/** The one colour every sub-agent's mark is drawn in. */
+export const AGENT_COLOR = "text-chart-4";
 
 /** The ninth sub-agent starts over with the first shape. */
-export function agentShape(ordinal: number): (typeof AGENT_SHAPES)[number] {
+export function agentShape(ordinal: number): AgentShapeName {
   return AGENT_SHAPES[shapeIndex(ordinal)]!;
 }
 
@@ -35,16 +37,30 @@ function shapeIndex(ordinal: number): number {
   return Number.isFinite(ordinal) ? ((Math.trunc(ordinal) % count) + count) % count : 0;
 }
 
+/** How long a working sub-agent's mark takes to fade, in milliseconds, and again to come back. */
+export const AGENT_FADE_MS = 1100;
+
 /**
- * How a sub-agent's blob moves while it works, in milliseconds: how long one swell takes and
- * how far into it the blob starts. Stepping by the golden ratio keeps neighbours well apart,
- * so blobs that appear together never move as one.
+ * How far into its fade a mark starts, as an animation delay in milliseconds for a mark
+ * drawn at `now`. Every mark keeps the one clock, so they fade in step whenever each
+ * started.
  */
-export function agentPace(ordinal: number): { duration: number; offset: number } {
-  const step = (shapeIndex(ordinal) * 0.618) % 1;
-  const duration = Math.round(1300 + step * 700);
-  // There and back is two swells.
-  return { duration, offset: Math.round(step * 2 * duration) };
+export function agentFadeDelay(now: number): number {
+  const there = 2 * AGENT_FADE_MS;
+  return Number.isFinite(now) ? 0 - (((Math.trunc(now) % there) + there) % there) : 0;
+}
+
+/** Names, in a main chat's address, the sub-agent shown beside it. */
+export const AGENT_PARAM = "agent";
+
+/**
+ * Where a chat is read. A sub-agent's is read beside the chat that started it, so its
+ * address is that chat's, naming it.
+ */
+export function chatPath(task: Pick<TaskDto, "id" | "agent">): string {
+  return task.agent
+    ? `/c/${task.agent.parentId}?${AGENT_PARAM}=${encodeURIComponent(task.id)}`
+    : `/c/${task.id}`;
 }
 
 type Status = TaskDto["status"];
@@ -96,6 +112,102 @@ export function agentsSummary(agents: readonly Pick<TaskDto, "status">[]): strin
   const all = `${total} sub-agent${total === 1 ? "" : "s"}`;
   if (!working) return all;
   return working === total ? `${all} working` : `${working} of ${all} working`;
+}
+
+/** How far along a sub-agent is, as the chat that started it says it. */
+export type AgentStage = "starting" | "working" | "finished" | "failed" | "stopped" | "started";
+
+/** `undefined`: nothing is known of it yet beyond that it was started. */
+export function agentStage(status: Status | undefined): AgentStage {
+  if (status === undefined) return "started";
+  if (status === "completed") return "finished";
+  if (status === "failed") return "failed";
+  return status === "cancelled" ? "stopped" : "working";
+}
+
+/** Those that are through come first, then those still at it. */
+const STAGES: readonly AgentStage[] = [
+  "finished",
+  "failed",
+  "stopped",
+  "working",
+  "started",
+  "starting",
+];
+const STAGE_WORDS: Record<AgentStage, string> = {
+  finished: "finished",
+  failed: "failed",
+  stopped: "stopped",
+  working: "started working",
+  started: "started",
+  starting: "starting",
+};
+const names = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
+/**
+ * The sub-agents one reply started, in a single line: who is through and who is still at
+ * it, as "Session map finished, Token audit and Login tests started working". Each part
+ * says how its sub-agents are doing, so one that failed can be told apart.
+ */
+export function agentsLine(
+  agents: readonly { name: string; stage: AgentStage }[],
+): { stage: AgentStage; text: string }[] {
+  return STAGES.flatMap((stage) => {
+    const those = agents.filter((agent) => agent.stage === stage).map((agent) => agent.name);
+    return those.length ? [{ stage, text: names.format(those) + " " + STAGE_WORDS[stage] }] : [];
+  });
+}
+
+const TALLIED = [
+  ["working", "working"],
+  ["finished", "done"],
+  ["failed", "failed"],
+  ["stopped", "stopped"],
+] as const;
+
+/** A chat's sub-agents counted by how they are doing, as "2 working, 1 done". */
+export function agentsTally(agents: readonly { status?: Status | undefined }[]): string {
+  const stages = agents.map(({ status }) => agentStage(status ?? "running"));
+  return TALLIED.flatMap(([stage, word]) => {
+    const count = stages.filter((entry) => entry === stage).length;
+    return count ? [count + " " + word] : [];
+  }).join(", ");
+}
+
+/** When a sub-agent was last heard of in the chat that started it, and what it last reported. */
+export interface AgentNews {
+  at: string;
+  report?: string | undefined;
+}
+
+/**
+ * What a chat's events say of each sub-agent: when it was started or last reported, and
+ * the report itself, which is all the chat keeps of a finished one's answer.
+ */
+export function agentNews(items: readonly TimelineItem[]): Map<string, AgentNews> {
+  const news = new Map<string, AgentNews>();
+  for (const item of items) {
+    if (item.kind === "agents") {
+      for (const { agent } of item.agents) if (agent) news.set(agent.taskId, { at: item.at });
+    } else if (item.kind === "tool" && item.agent && item.result && !item.result.failed) {
+      news.set(item.agent.taskId, { ...news.get(item.agent.taskId), at: item.at });
+    } else if (item.kind === "agentMessage" && item.report) {
+      news.set(item.from.taskId, { at: item.at, report: item.text });
+    }
+  }
+  return news;
+}
+
+/** The start of what a sub-agent wrote, as one plain line. */
+export function plainLine(markdown: string, length = 200): string {
+  const text = markdown
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+\.|>)\s+/gm, "")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > length ? text.slice(0, length).trimEnd() + "…" : text;
 }
 
 /** A sub-agent as the chat that started it knows it, from its details or its own events. */

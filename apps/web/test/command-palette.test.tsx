@@ -197,10 +197,13 @@ it("finds a sub-agent by name once something is typed, marked with its shape", a
 
   await user.keyboard("sign-in");
   const found = await screen.findByRole("option", { name: /Sub-agent, .*Sign-in token audit/ });
-  expect(found.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape")).toBe("pick");
+  expect(found.querySelector("[data-slot=agent-shape]")?.getAttribute("data-shape")).toBe(
+    "lattice",
+  );
   const own = screen.getByRole("option", { name: /How does sign-in work\?/ });
   expect(own.querySelector("[data-slot=agent-shape]")).toBeNull();
   expect(own.textContent).not.toContain("Sub-agent");
+  // It is read beside the chat that started it.
   await user.click(found);
-  await screen.findByText("/c/sub");
+  await screen.findByText("/c/chat?agent=sub");
 });

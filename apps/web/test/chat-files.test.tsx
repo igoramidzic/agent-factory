@@ -122,9 +122,13 @@ it("drops on the page, previews and removes files, and keeps sent content out of
   const drag = transfer(text);
   fireEvent.dragEnter(heading, drag);
   expect(fireEvent.dragOver(heading, drag)).toBe(false);
-  screen.getByText("Drop files to attach");
+  // The frame is laid over the page, which holds it only for as long as it shows.
+  const page = screen.getByText("Drop files to attach").closest("[role=status]")!.parentElement!
+    .parentElement!;
+  expect(page.style.position).toBe("relative");
   fireEvent.dragLeave(heading);
   expect(screen.queryByText("Drop files to attach")).toBeNull();
+  expect(page.style.position).toBe("");
   fireEvent.dragEnter(heading, drag);
   expect(fireEvent.drop(heading, drag)).toBe(false);
   await screen.findByRole("button", { name: "Remove brief.md" });

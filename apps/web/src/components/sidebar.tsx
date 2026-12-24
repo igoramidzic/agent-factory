@@ -54,7 +54,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useAllTasks } from "@/hooks/use-tasks";
-import { agentsSummary } from "@/lib/agents";
+import { AGENT_PARAM, agentsSummary, chatPath } from "@/lib/agents";
 import { markSeen, markUnread, useSeenResults } from "@/lib/seen-results";
 import { environmentChoices } from "@/lib/environments";
 import { errorMessage } from "@/lib/format";
@@ -300,7 +300,8 @@ function ChatRow({
   task: TaskDto;
   state: ChatState;
   open: boolean;
-  /** One of its sub-agents is the open chat, folded away under it. */
+  /** One of its sub-agents is the open chat, folded away under it. Or, for a sub-agent, it is
+   * the one shown beside the open chat. */
   marked?: boolean;
   /** Listed under an environment. */
   nested?: boolean;
@@ -331,7 +332,7 @@ function ChatRow({
   });
   // Only a finished result can be read or not: the other states speak for themselves.
   const readable = task.mine && task.finishedAt && ["completed", "failed"].includes(task.status);
-  // A sub-agent wears its shape wherever it is listed. The shape moves while it works, so a
+  // A sub-agent wears its shape wherever it is listed. The shape fades while it works, so a
   // dot is left for what needs a look: a question or a failure.
   const agent = task.agent;
   const dotted = !agent || (state !== "working" && state !== "queued");
@@ -378,7 +379,7 @@ function ChatRow({
         ) : (
           <>
             <Link
-              to={`/c/${task.id}`}
+              to={chatPath(task)}
               title={title}
               aria-current={open ? "page" : marked ? "true" : undefined}
               className={cn(
@@ -451,6 +452,8 @@ interface Listing {
   folded: readonly string[];
   onFold: (key: string) => void;
   openId: string | undefined;
+  /** The sub-agent shown beside the open chat. */
+  shownAgent?: string | undefined;
   /** Archives a chat. Left out where the chats are made up. */
   onArchive?: ((task: TaskDto) => void) | undefined;
 }
@@ -469,7 +472,7 @@ export function ChatFamily({
   nested?: boolean;
   listing: Listing;
 }) {
-  const { states, folded, onFold, openId, onArchive } = listing;
+  const { states, folded, onFold, openId, shownAgent, onArchive } = listing;
   const agents = listing.agents.get(task.id) ?? [];
   const example = !onArchive;
   const archive = (chat: TaskDto) => (onArchive ? archiveFor(chat, onArchive) : undefined);
@@ -510,6 +513,7 @@ export function ChatFamily({
                     task={agent}
                     state={states.get(agent.id) ?? "done"}
                     open={agent.id === openId}
+                    marked={task.id === openId && agent.id === shownAgent}
                     nested={nested}
                     under
                     example={example}
@@ -756,6 +760,8 @@ function ChatList({
   const { user } = useSession();
   const query = useAllTasks();
   const openId = useMatch("/c/:id")?.params.id;
+  const [params] = useSearchParams();
+  const shownAgent = (openId && params.get(AGENT_PARAM)) || undefined;
   // Sub-agents arrive beside the chats that started them, and are listed under those.
   const { chats: tasks, agents } = useMemo(
     () => nestAgents(query.data?.pages.flatMap(pageRows) ?? []),
@@ -790,7 +796,15 @@ function ChatList({
         ? prefs.folded.filter((entry) => entry !== key)
         : [...prefs.folded, key],
     }));
-  const listing: Listing = { states, agents, folded, onFold: fold, openId, onArchive: archive };
+  const listing: Listing = {
+    states,
+    agents,
+    folded,
+    onFold: fold,
+    openId,
+    shownAgent,
+    onArchive: archive,
+  };
   const keys = environments.map((group) => group.key);
   const sectionOpen = !folded.includes(ENVIRONMENTS_SECTION);
   const otherOpen = !folded.includes(OTHER_SECTION);

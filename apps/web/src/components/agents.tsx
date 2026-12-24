@@ -1,14 +1,12 @@
-import type { TaskDetailDto, TaskDto } from "@af/core/api-contract";
+import type { AgentRef, TaskDetailDto, TaskDto } from "@af/core/api-contract";
 import { CornerLeftUpIcon, CpuIcon } from "lucide-react";
-import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
+import { createContext, Fragment, useContext, type ComponentProps, type ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { AgentShape } from "@/components/agent-shape";
-import { ARRIVING, type useArrivals } from "@/hooks/use-arrivals";
-import { useLiveRow } from "@/hooks/use-tasks";
+import { useLiveRow, useLiveRows } from "@/hooks/use-tasks";
 import type { SpawnedAgent, TimelineItem } from "@/lib/activity";
-import { AGENT_STATUS, agentStatus, type KnownAgent } from "@/lib/agents";
+import { agentsLine, agentsTally, agentStage, type KnownAgent } from "@/lib/agents";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
-import { isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
 /**
@@ -17,51 +15,83 @@ import { cn } from "@/lib/utils";
  */
 export const KnownAgents = createContext<readonly KnownAgent[]>([]);
 
+/**
+ * Shows a chat's sub-agents beside it: the one named, or all of them. Absent where there
+ * is nowhere to show them, and then nothing said of a sub-agent can be opened.
+ */
+export const OpenAgents = createContext<((agentId?: string) => void) | null>(null);
+
 /** A chat as a link. Outside the app's router it is an ordinary one. */
 export function ChatLink({ id, ...props }: { id: string } & Omit<ComponentProps<"a">, "href">) {
   const to = `/c/${id}`;
   return useInRouterContext() ? <Link to={to} {...props} /> : <a href={to} {...props} />;
 }
 
-/** A sub-agent as it is now: the list's row first, then what its chat's details said. */
-function useAgent(taskId: string | undefined) {
-  const row = useLiveRow(taskId);
-  const agents = useContext(KnownAgents);
-  const known = taskId === undefined ? undefined : agents.find((a) => a.taskId === taskId);
-  const status = row?.status ?? known?.status;
-  return {
-    title: row?.title ?? known?.title,
-    status,
-    /** Put away, so there is no chat left to open. */
-    archived: !row && known?.archived === true,
-    line:
-      !row && known?.archived
-        ? "Archived"
-        : row
-          ? agentStatus(row)
-          : status
-            ? AGENT_STATUS[status]
-            : undefined,
-  };
+/** Sub-agents as they are now: the list's row first, then what the chat's details said. */
+export function useAgentsNow(refs: readonly AgentRef[]) {
+  const rows = useLiveRows(refs.map((ref) => ref.taskId));
+  const known = useContext(KnownAgents);
+  return refs.map((ref, index) => {
+    const row = rows[index];
+    const last = known.find((agent) => agent.taskId === ref.taskId);
+    const status = row?.status ?? last?.status;
+    return {
+      ...ref,
+      row,
+      title: row?.title ?? last?.title ?? ref.name,
+      status,
+      stage: agentStage(status),
+      /** Its mark fades only while it is at work. */
+      working: status === "running",
+      /** Put away, so there is no chat left to open. */
+      archived: !row && last?.archived === true,
+    };
+  });
 }
 
-/** Where a row leads: its sub-agent's chat, or nowhere once that is archived. */
-function AgentRow({
-  taskId,
-  archived,
-  className,
-  ...props
-}: { taskId: string; archived: boolean } & ComponentProps<"a">) {
-  if (archived) return <div className={className}>{props.children}</div>;
+/** The marks of several sub-agents side by side, in the order they were started. */
+function AgentMarks({
+  agents,
+  most = 8,
+}: {
+  agents: readonly { taskId: string; ordinal: number; working: boolean }[];
+  most?: number;
+}) {
+  if (!agents.length) return null;
+  const more = agents.length - most;
   return (
-    <ChatLink
-      id={taskId}
+    <span className="flex shrink-0 items-center gap-1">
+      {agents.slice(0, most).map((agent) => (
+        <AgentShape key={agent.taskId} ordinal={agent.ordinal} working={agent.working} />
+      ))}
+      {more > 0 && <span>+{more}</span>}
+    </span>
+  );
+}
+
+/** A quiet line of the conversation, like the ones that say what the agent is doing. */
+const LINE = "flex max-w-full min-w-0 items-center gap-2 py-1 text-xs text-muted-foreground";
+
+/** A line about sub-agents. It opens them beside the chat where there is a way to. */
+function AgentsLine({
+  onOpen,
+  children,
+}: {
+  onOpen: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  if (!onOpen) return <div className={LINE}>{children}</div>;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
       className={cn(
-        className,
-        "outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
+        LINE,
+        "cursor-pointer text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
       )}
-      {...props}
-    />
+    >
+      {children}
+    </button>
   );
 }
 
@@ -69,61 +99,59 @@ function AgentRow({
 const firstSentence = (text: string | undefined) => text?.match(/^.*?[.!?](?=\s|$)/s)?.[0];
 
 /**
- * One sub-agent where it was started: its shape, its name, which leads to its chat, and what
- * it is doing right now for as long as it is at work.
- */
-function StartedAgent({ spawned }: { spawned: SpawnedAgent }) {
-  const { agent } = spawned;
-  const { title, status, archived, line } = useAgent(agent?.taskId);
-  if (!agent)
-    return (
-      <span className="flex min-h-7 min-w-0 items-center gap-2">
-        <span className="min-w-0 truncate">{spawned.name}</span>
-        <span className="shimmer shrink-0">Starting</span>
-      </span>
-    );
-  const running = status === "running";
-  const active = !archived && status !== undefined && isActive({ status });
-  return (
-    <AgentRow
-      taskId={agent.taskId}
-      archived={archived}
-      title={agent.model && modelName(agent.model)}
-      className={cn(
-        "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2",
-        !archived && "underline-offset-4 hover:underline",
-      )}
-    >
-      <AgentShape ordinal={agent.ordinal} working={running && active} />
-      <span className="min-w-0 truncate text-foreground">{title ?? agent.name}</span>{" "}
-      <span className={cn("min-w-0 truncate", running && active && "shimmer")}>
-        {active ? line : "started"}
-      </span>
-    </AgentRow>
-  );
-}
-
-/**
- * Where a chat started sub-agents: a quiet line for each, which stays at that point of the
- * conversation. It says what its sub-agent is doing until that is done.
+ * Where a chat started sub-agents: their marks and one line that says who is through and
+ * who is still at it. It stays at that point of the conversation, is brought up to date as
+ * they finish, and opens them beside the chat.
  */
 export function StartedAgents({ agents, live }: { agents: SpawnedAgent[]; live: boolean }) {
   // One still on its way when the turn ended never started.
   const failed = agents.filter(({ agent, failed }) => failed || (!agent && !live));
   const started = agents.filter((spawned) => !failed.includes(spawned));
+  const now = useAgentsNow(started.flatMap(({ agent }) => (agent ? [agent] : [])));
+  const open = useContext(OpenAgents);
+  const parts = agentsLine(
+    started.map((spawned) => {
+      const agent = now.find((entry) => entry.taskId === spawned.agent?.taskId);
+      return agent
+        ? { name: agent.title, stage: agent.stage }
+        : { name: spawned.name, stage: "starting" as const };
+    }),
+  );
+  const openable = now.filter((agent) => !agent.archived);
   return (
-    <div className="grid grid-cols-1 gap-1 text-sm text-muted-foreground">
+    <div className="grid grid-cols-1 justify-items-start text-muted-foreground">
       {started.length > 0 && (
-        <ul aria-label="Started sub-agents" className="grid grid-cols-1">
-          {started.map((spawned) => (
-            <li key={spawned.seq} className="min-w-0 motion-safe:animate-reveal">
-              <StartedAgent spawned={spawned} />
-            </li>
-          ))}
-        </ul>
+        <AgentsLine
+          onOpen={
+            open && openable.length
+              ? () => open(openable.length === 1 ? openable[0]!.taskId : undefined)
+              : undefined
+          }
+        >
+          <AgentMarks agents={now} />
+          <span
+            data-slot="agents-line"
+            title={parts.map((part) => part.text).join(", ")}
+            className="min-w-0 truncate"
+          >
+            {parts.map((part, index) => (
+              <Fragment key={part.stage}>
+                {index > 0 && ", "}
+                <span
+                  className={cn(
+                    part.stage === "failed" && "text-negative",
+                    part.stage === "starting" && "shimmer",
+                  )}
+                >
+                  {part.text}
+                </span>
+              </Fragment>
+            ))}
+          </span>
+        </AgentsLine>
       )}
       {failed.map((spawned) => (
-        <p key={spawned.seq} className="text-xs wrap-anywhere">
+        <p key={spawned.seq} className="py-1 text-xs wrap-anywhere">
           <span className="text-negative">Couldn’t start {spawned.name}.</span>{" "}
           {firstSentence(spawned.error)}
         </p>
@@ -135,80 +163,62 @@ export function StartedAgents({ agents, live }: { agents: SpawnedAgent[]; live: 
 const SENT = { completed: "finished", failed: "failed", cancelled: "stopped" } as const;
 
 /**
- * That a sub-agent finished, or wrote to the chat that started it. What it wrote is for that
- * chat's agent, so it is not repeated here: the line leads to the sub-agent's own chat.
+ * That a sub-agent wrote to the chat that started it. What it wrote is for that chat's
+ * agent, so it is not repeated here: the line opens the sub-agent's own chat.
  */
 export function AgentNotice({ item }: { item: Extract<TimelineItem, { kind: "agentMessage" }> }) {
   const { from, report, note } = item;
-  const { title, archived } = useAgent(from.taskId);
+  const [agent] = useAgentsNow([from]);
+  const open = useContext(OpenAgents);
   const sent = report ? SENT[report.outcome] : note ? "sent a message" : "asked a question";
   return (
-    <AgentRow
-      taskId={from.taskId}
-      archived={archived}
-      className={cn(
-        "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground",
-        !archived && "underline-offset-4 hover:underline",
-      )}
-    >
+    <AgentsLine onOpen={open && !agent!.archived ? () => open(from.taskId) : undefined}>
       <AgentShape ordinal={from.ordinal} />
-      <span className="min-w-0 truncate text-foreground">{title ?? from.name}</span>{" "}
-      <span className={cn("shrink-0", report?.outcome === "failed" && "text-negative")}>
-        {sent}
+      <span className="min-w-0 truncate">
+        {agent!.title}{" "}
+        <span className={cn(report?.outcome === "failed" && "text-negative")}>{sent}</span>
       </span>
-    </AgentRow>
-  );
-}
-
-/** One sub-agent in the details. What it is doing while it works is said in the chat. */
-function ListedAgent({ agent }: { agent: KnownAgent }) {
-  const { title, status, line } = useAgent(agent.taskId);
-  const running = status === "running";
-  return (
-    <ChatLink
-      id={agent.taskId}
-      className="flex min-h-8 min-w-0 items-center gap-2.5 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
-    >
-      {/* As wide as the icons of the facts above it, so the names line up. */}
-      <span className="grid size-4 shrink-0 place-items-center">
-        <AgentShape ordinal={agent.ordinal} working={running} />
-      </span>
-      <span className="min-w-0 flex-1 truncate">{title ?? agent.name}</span>
-      {!running && line && (
-        <span
-          className={cn("max-w-[55%] shrink-0 truncate", status === "failed" && "text-negative")}
-        >
-          {line}
-        </span>
-      )}
-    </ChatLink>
+    </AgentsLine>
   );
 }
 
 /**
- * The sub-agents a chat started, listed with its details: one quiet line each. New ones
- * open up in turn, as `arrival` has them.
+ * The sub-agents a chat started, in its details: their marks and how many are at work or
+ * done, in one line that opens them beside the chat.
  */
 export function AgentsSection({
   agents,
-  arrival,
+  onOpen,
 }: {
   agents: readonly KnownAgent[];
-  arrival: ReturnType<typeof useArrivals>;
+  onOpen?: (() => void) | undefined;
 }) {
+  const now = useAgentsNow(agents);
+  const line = (
+    <>
+      <AgentMarks agents={now} most={6} />
+      <span className="min-w-0 truncate">{agentsTally(now)}</span>
+    </>
+  );
+  const style = "flex min-h-8 w-full min-w-0 items-center gap-2.5";
   return (
     <section aria-label="Sub-agents" className="w-full pt-1 [&:not(:first-child)]:mt-2">
       <h2 className="mb-1 font-medium text-muted-foreground/70">Sub-agents</h2>
-      <ul>
-        {agents.map((agent) => {
-          const { arriving, props } = arrival(agent.taskId);
-          return (
-            <li key={agent.taskId} className={cn(arriving && ARRIVING)} {...props}>
-              <ListedAgent agent={agent} />
-            </li>
-          );
-        })}
-      </ul>
+      {onOpen ? (
+        <button
+          type="button"
+          title="Show sub-agents"
+          onClick={onOpen}
+          className={cn(
+            style,
+            "cursor-pointer text-left outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring",
+          )}
+        >
+          {line}
+        </button>
+      ) : (
+        <div className={style}>{line}</div>
+      )}
     </section>
   );
 }

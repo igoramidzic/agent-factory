@@ -92,6 +92,34 @@ export function useLiveRow(id: string | undefined): TaskDto | undefined {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** A number for each row the list has held, so a change of any of them can be told. */
+const rowStamps = new WeakMap<TaskDto, number>();
+let stamps = 0;
+function stamp(row: TaskDto | undefined): number {
+  if (!row) return 0;
+  if (!rowStamps.has(row)) rowStamps.set(row, ++stamps);
+  return rowStamps.get(row)!;
+}
+
+/** Several rows of the list as they are now, like `useLiveRow` for each, in the order asked. */
+export function useLiveRows(ids: readonly string[]): (TaskDto | undefined)[] {
+  const cache = useContext(QueryClientContext);
+  const subscribe = useCallback(
+    (changed: () => void) =>
+      cache?.getQueryCache().subscribe(notifyManager.batchCalls(changed)) ?? (() => undefined),
+    [cache],
+  );
+  const key = ids.join();
+  const rows = () => {
+    const listed = cache && key ? listedRows(cache) : [];
+    return ids.map((id) => listed.find((task) => task.id === id));
+  };
+  // The rows are read again on every render: this only says when one of them changed.
+  const changed = () => rows().map(stamp).join();
+  useSyncExternalStore(subscribe, changed, changed);
+  return rows();
+}
+
 export function useTask(id: string) {
   const { client } = useSession();
   const enabled = useContext(TasksReady);

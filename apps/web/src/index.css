@@ -590,18 +590,16 @@
     }
   }
 
-  /* A sub-agent's blob grows and shrinks a little, fading as it does, while that sub-agent
-   * works; set animation-duration and animation-delay so that no two keep time. */
-  --animate-swell: swell 1.5s ease-in-out infinite alternate;
+  /* A sub-agent's mark fades out and back while that sub-agent works, without moving; set
+   * animation-delay so that marks drawn at different moments keep time. */
+  --animate-ebb: ebb 1.1s ease-in-out infinite alternate;
 
-  @keyframes swell {
+  @keyframes ebb {
     from {
       opacity: 1;
-      transform: scale(1.06);
     }
     to {
-      opacity: 0.4;
-      transform: scale(0.8);
+      opacity: 0.3;
     }
   }
 

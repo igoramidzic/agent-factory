@@ -1,4 +1,5 @@
 import {
+  BotIcon,
   FileDiffIcon,
   GitPullRequestIcon,
   Maximize2Icon,
@@ -29,6 +30,12 @@ export const PANEL_TOOLS = [
     label: "Side chat",
     hint: "Ask a question without interrupting the task",
     icon: MessageCircleIcon,
+  },
+  {
+    id: "sub-agents",
+    label: "Sub-agents",
+    hint: "Read what the chat's sub-agents did",
+    icon: BotIcon,
   },
 ] as const satisfies readonly { id: string; label: string; hint: string; icon: LucideIcon }[];
 export type PanelTool = (typeof PANEL_TOOLS)[number]["id"];

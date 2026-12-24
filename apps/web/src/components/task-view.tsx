@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AgentContext, TaskDetailDto, TaskDto } from "@af/core/api-contract";
-import { AgentFacts, AgentsSection, KnownAgents } from "@/components/agents";
+import { AgentFacts, AgentsSection, KnownAgents, OpenAgents } from "@/components/agents";
 import {
   hasTaskDetails,
   TaskDetails,
@@ -25,7 +25,6 @@ import { OpenRequest, type RequestLink } from "./publication-step";
 import { FROM_MAIN_CHAT, RequesterMessage, Timeline } from "@/components/timeline";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useArrivals } from "@/hooks/use-arrivals";
 import { useSideBySide } from "@/hooks/use-changes";
 import { useListedAgents, useListedTask } from "@/hooks/use-tasks";
 import type { MessageFiles, TimelineItem } from "@/lib/activity";
@@ -34,7 +33,7 @@ import { chatMarkdown } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 
 /** The request as asked: a few lines, the rest a click away. */
-function Request({ text }: { text: string }) {
+export function Request({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const paragraph = useRef<HTMLParagraphElement>(null);
   const [clipped, setClipped] = useState(false);
@@ -247,6 +246,7 @@ export function TaskView({
   onCancel,
   onSource,
   onSideChat,
+  onAgents,
   onRequest,
   onLatest,
   onPreviewReady,
@@ -261,6 +261,8 @@ export function TaskView({
 }: {
   onRequest?: ((link: RequestLink) => void) | undefined;
   onSideChat?: ((id: string) => void) | undefined;
+  /** Shows the chat's sub-agents beside it: the one named, or all of them. */
+  onAgents?: ((agentId?: string) => void) | undefined;
   onSource?: (source: Source) => void;
   task: TaskDto &
     Pick<TaskDetailDto, "parent" | "agents"> & {
@@ -313,18 +315,14 @@ export function TaskView({
         {details}
       </>
     );
-  // The sub-agents this chat started: its lines name them, its details list them.
+  // The sub-agents this chat started: its lines name them, its details count them.
   const agents = useMemo(() => knownAgents(task.agents, items), [task.agents, items]);
   const listedAgents = agents.filter((agent) => !agent.archived);
-  const arrival = useArrivals(
-    listedAgents.map((agent) => agent.taskId),
-    !loading,
-  );
   if (listedAgents.length)
     details = (
       <KnownAgents value={agents}>
         {details}
-        <AgentsSection agents={listedAgents} arrival={arrival} />
+        <AgentsSection agents={listedAgents} onOpen={onAgents && (() => onAgents())} />
       </KnownAgents>
     );
   // With nothing to list, the details stay out of the way and nothing offers to show them.
@@ -336,7 +334,7 @@ export function TaskView({
   return (
     <div
       data-slot="task-page"
-      className="relative flex h-full min-h-0 w-full min-w-0 flex-col wrap-anywhere [--thread-bg:var(--background)]"
+      className="flex h-full min-h-0 w-full min-w-0 flex-col wrap-anywhere [--thread-bg:var(--background)]"
     >
       <TaskSummary
         task={task}
@@ -412,12 +410,14 @@ export function TaskView({
                       <RevealGrew value={onPreviewReady}>
                         <OpenRequest value={onRequest}>
                           <KnownAgents value={agents}>
-                            <Timeline
-                              onSideChat={onSideChat}
-                              items={items}
-                              live={live && !context?.compacting}
-                              requester={mine ? undefined : requester}
-                            />
+                            <OpenAgents value={onAgents ?? null}>
+                              <Timeline
+                                onSideChat={onSideChat}
+                                items={items}
+                                live={live && !context?.compacting}
+                                requester={mine ? undefined : requester}
+                              />
+                            </OpenAgents>
                           </KnownAgents>
                         </OpenRequest>
                       </RevealGrew>

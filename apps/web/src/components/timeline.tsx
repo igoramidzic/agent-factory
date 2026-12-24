@@ -962,13 +962,15 @@ function Item({
       );
     case "agents":
       return (
-        <Row at={undefined} className="py-2">
+        <Row at={undefined} className="py-0.5">
           <StartedAgents agents={item.agents} live={live} />
         </Row>
       );
     case "agentMessage":
+      // That a sub-agent's turn ended is said by the line where it was started.
+      if (item.report) return null;
       return (
-        <Row at={undefined} className="py-0.5">
+        <Row at={undefined} className="py-0">
           <AgentNotice item={item} />
         </Row>
       );

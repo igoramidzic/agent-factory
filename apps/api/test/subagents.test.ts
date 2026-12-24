@@ -256,62 +256,97 @@ it.skipIf(!hasTestDatabase)(
 );
 
 it.skipIf(!hasTestDatabase)(
-  "passes on what the requester told a sub-agent to send, and both sides remember it",
+  "takes no message for a sub-agent from the requester, only from the chat that started it",
   async () => {
     const { db, env, app, owner } = await setup("3");
+    const toAlpha = (message: string) => ({
+      tool: "message_agent",
+      input: { name: "Alpha adder", message },
+    });
     const models = new ScriptedModel((_, __, r) => {
       const prompt = promptOf(r);
       if (r.system.includes("You are a sub-agent.")) {
-        if (prompt.startsWith("Send 6"))
+        if (prompt.includes("Send 6 to the main agent"))
           return [
             [{ tool: "message_parent", input: { message: "6", question: false } }],
             [{ text: "I sent 6 to the main agent." }],
           ];
-        return [[{ text: prompt.startsWith("Did you") ? "Yes, I sent 6." : "1 + 1 = 2" }]];
+        return [[{ text: prompt.includes("Did you") ? "Yes, I sent 6." : "1 + 1 = 2" }]];
       }
+      if (prompt.startsWith("Have Alpha send 6"))
+        return [[toAlpha("Send 6 to the main agent")], [{ text: "Asked Alpha." }]];
+      if (prompt.startsWith("Check with Alpha"))
+        return [[toAlpha("Did you send 6?")], [{ text: "Asked Alpha again." }]];
       if (prompt.startsWith("Message from sub-agent")) return [[{ text: "Alpha passed on 6." }]];
       if (prompt.startsWith("Report from sub-agent")) return [[{ text: "The total is 2." }]];
       return [[spawn("Alpha adder", null)], [{ text: "One sub-agent is adding." }]];
     });
     const stop = await startConversations(db.store, models, env, vi.fn());
-    const settled = (id: string, turns: number) =>
+    const prompts = () => models.startsOf("other").map(promptOf);
+    /** The sub-agent ended that turn, and the main chat has read its report and is at rest. */
+    const settled = (agentId: string, turns: number, report: string) =>
       vi.waitFor(
-        async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),
+        async () => {
+          expect(await owner.getTask(agentId)).toMatchObject({ status: "completed", turns });
+          expect(prompts().some((p) => p.includes("Report from") && p.includes(report))).toBe(true);
+          expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed" });
+        },
         { timeout: 20000, interval: 50 },
       );
+    const chat = await owner.createConversation({
+      prompt: "Add 1 + 1 with a sub-agent",
+      requestId: crypto.randomUUID(),
+    });
     try {
-      const chat = await owner.createConversation({
-        prompt: "Add 1 + 1 with a sub-agent",
-        requestId: crypto.randomUUID(),
-      });
-      await settled(chat.id, 2);
+      await vi.waitFor(
+        async () =>
+          expect(await owner.getTask(chat.id)).toMatchObject({ status: "completed", turns: 2 }),
+        { timeout: 20000, interval: 50 },
+      );
       const agent = (await owner.listTasks()).agents![0]!;
-      await owner.sendMessage(agent.id, {
-        text: "Send 6 to the main agent",
+
+      // The requester reads a sub-agent's chat, and cannot write in it or beside it.
+      const refused = {
+        status: 409,
+        message: expect.stringContaining("only from the chat") as string,
+      };
+      await expect(
+        owner.sendMessage(agent.id, { text: "Send 6", requestId: crypto.randomUUID() }),
+      ).rejects.toMatchObject(refused);
+      await expect(
+        owner.sendMessage(agent.id, {
+          text: "Send 6",
+          queue: true,
+          requestId: crypto.randomUUID(),
+        }),
+      ).rejects.toMatchObject(refused);
+      const read = await owner.getTask(agent.id);
+      expect(read).toMatchObject({ status: "completed", turns: 1 });
+      expect(read.sideChatAvailable).toBeUndefined();
+
+      // What it should do next goes through the main chat, whose agent passes it on.
+      await owner.sendMessage(chat.id, {
+        text: "Have Alpha send 6 to you",
         requestId: crypto.randomUUID(),
       });
-      await settled(agent.id, 2);
-      await settled(chat.id, 3);
+      await settled(agent.id, 2, "I sent 6 to the main agent.");
 
-      // The main agent hears it as something passed on, not as a question to answer.
+      // The main agent hears what was passed on as that, not as a question to answer.
       const sent = (await owner.listEvents(chat.id, { limit: 200 })).events.filter(
         (e) => e.type === "user.message" && e.payload.text === "6",
       );
       expect(sent.map((e) => e.payload)).toMatchObject([{ note: true, from: { kind: "agent" } }]);
-      const heard = models
-        .startsOf("other")
-        .map(promptOf)
-        .find((p) => p.includes(":\n6"))!;
+      const heard = prompts().find((p) => p.includes(":\n6"))!;
       expect(heard).toContain("needs no answer");
       expect(heard).not.toContain("needs an answer to continue");
 
       // Asked about it in a later turn, the sub-agent is told what it sent.
-      await owner.sendMessage(agent.id, {
-        text: "Did you send 6?",
+      await owner.sendMessage(chat.id, {
+        text: "Check with Alpha that it was sent",
         requestId: crypto.randomUUID(),
       });
-      await settled(agent.id, 3);
-      expect(promptOf(models.startsOf("other").at(-1)!)).toContain(
+      await settled(agent.id, 3, "Yes, I sent 6.");
+      expect(prompts().find((p) => p.includes("Did you send 6?"))).toContain(
         '[{"to":"main agent","text":"6"}]',
       );
     } finally {

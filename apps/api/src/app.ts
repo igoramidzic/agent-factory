@@ -279,6 +279,16 @@ function requireConversation(task: Task) {
     );
 }
 
+/** A sub-agent is written to by the chat that started it, never by the person directly. */
+function requireOwnChat(task: Task) {
+  if (task.agent)
+    throw new HttpError(
+      409,
+      "conflict",
+      "A sub-agent takes messages only from the chat that started it. Write to that chat instead.",
+    );
+}
+
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
@@ -560,6 +570,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       ...(task.options.workflow !== "conversation" && { historyOnly: true as const }),
       ...(sideChats &&
         !task.options.reviewOnly &&
+        // A side chat hands its requests to the chat beside it, which a sub-agent never takes.
+        !task.agent &&
         task.requesterId === viewerId && { sideChatAvailable: true as const }),
       ...requestsProvider(task, viewerId, info.repo),
       ...(task.requesterId === viewerId &&
@@ -1814,6 +1826,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages", chatBody, async (request) => {
         const task = await ownTask(request);
         requireConversation(task);
+        requireOwnChat(task);
         const body = parse(sendMessageRequestSchema, request.body);
         if (body.sideChatId && !sideChats)
           throw new HttpError(409, "conflict", "Side chats are disabled.");
@@ -1876,7 +1889,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       api.post("/tasks/:id/messages/queue", async (request) => {
         const task = await ownTask(request);
         const input = parse(queuedMessageActionSchema, request.body);
-        if (input.action !== "remove") requireConversation(task);
+        if (input.action !== "remove") {
+          requireConversation(task);
+          requireOwnChat(task);
+        }
         return detail(
           await store.actOnQueuedMessage(task.id, input, principalOf(request).analystSessionId),
           request,

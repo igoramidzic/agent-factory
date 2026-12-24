@@ -4,11 +4,17 @@ import { buildTimeline } from "../src/lib/activity";
 import {
   AGENT_SHAPES,
   agentDoing,
-  agentPace,
+  AGENT_FADE_MS,
+  agentFadeDelay,
+  agentNews,
   agentShape,
+  agentsLine,
   agentsSummary,
+  agentStage,
+  agentsTally,
   agentStatus,
   knownAgents,
+  plainLine,
 } from "../src/lib/agents";
 
 let seq = 0;
@@ -24,15 +30,10 @@ const tool = (name: string, summary: string, phase = "started") =>
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 
-it("gives each of a chat's first eight sub-agents its own shape and colour", () => {
+it("gives each of a chat's first eight sub-agents its own shape", () => {
   const first = Array.from({ length: 8 }, (_, ordinal) => agentShape(ordinal));
-  expect(new Set(first.map(({ shape }) => shape)).size).toBe(8);
-  expect(new Set(first.map(({ color }) => color)).size).toBe(8);
-  expect(first.slice(0, 3)).toEqual([
-    { shape: "pebble", color: "text-chart-1" },
-    { shape: "pick", color: "text-chart-5" },
-    { shape: "bean", color: "text-chart-3" },
-  ]);
+  expect(new Set(first).size).toBe(8);
+  expect(first.slice(0, 3)).toEqual(["clover", "lattice", "compass"]);
   // The ninth starts over, and a number that makes no sense still gets a shape.
   expect(agentShape(8)).toBe(AGENT_SHAPES[0]);
   expect(agentShape(21)).toBe(AGENT_SHAPES[5]);
@@ -40,12 +41,14 @@ it("gives each of a chat's first eight sub-agents its own shape and colour", () 
   expect(agentShape(Number.NaN)).toBe(AGENT_SHAPES[0]);
 });
 
-it("moves each of a chat's first eight sub-agents at its own pace, from its own point", () => {
-  const paces = Array.from({ length: 8 }, (_, ordinal) => agentPace(ordinal));
-  expect(new Set(paces.map(({ duration }) => duration)).size).toBe(8);
-  expect(new Set(paces.map(({ duration, offset }) => offset / duration)).size).toBe(8);
-  expect(agentPace(8)).toEqual(agentPace(0));
-  expect(agentPace(Number.NaN)).toEqual(agentPace(0));
+it("starts a mark's fade where the shared clock is, so marks fade in step", () => {
+  const there = 2 * AGENT_FADE_MS;
+  expect(agentFadeDelay(0)).toBe(0);
+  expect(agentFadeDelay(300.7)).toBe(-300);
+  // A mark drawn later is as far into the fade as one drawn earlier has come by then.
+  expect(agentFadeDelay(there + 300)).toBe(agentFadeDelay(300));
+  expect(agentFadeDelay(5 * there - 1)).toBe(1 - there);
+  expect(agentFadeDelay(Number.NaN)).toBe(0);
 });
 
 it("says what a sub-agent is doing, or how it ended", () => {
@@ -83,6 +86,105 @@ it("counts a chat's sub-agents and how many are still at it", () => {
   expect(of("running")).toBe("1 sub-agent working");
   expect(of("running", "queued")).toBe("2 sub-agents working");
   expect(of("running", "queued", "completed")).toBe("2 of 3 sub-agents working");
+});
+
+it("says in one line which sub-agents are through and which are still at it", () => {
+  const line = (...agents: [string, Parameters<typeof agentStage>[0] | "starting"][]) =>
+    agentsLine(
+      agents.map(([name, status]) => ({
+        name,
+        stage: status === "starting" ? status : agentStage(status),
+      })),
+    )
+      .map((part) => part.text)
+      .join(", ");
+  expect(line(["Terracotta", "running"])).toBe("Terracotta started working");
+  expect(line(["Terracotta", "running"], ["Lagoon", "queued"])).toBe(
+    "Terracotta and Lagoon started working",
+  );
+  expect(line(["Terracotta", "running"], ["Lagoon", "running"], ["Mulberry", "running"])).toBe(
+    "Terracotta, Lagoon and Mulberry started working",
+  );
+  // Whoever is through is named first, however the sub-agents were started.
+  expect(line(["Terracotta", "running"], ["Lagoon", "completed"], ["Mulberry", "running"])).toBe(
+    "Lagoon finished, Terracotta and Mulberry started working",
+  );
+  expect(line(["Terracotta", "completed"], ["Lagoon", "completed"])).toBe(
+    "Terracotta and Lagoon finished",
+  );
+  expect(
+    line(
+      ["Terracotta", "failed"],
+      ["Lagoon", "cancelled"],
+      ["Mulberry", "awaiting_input"],
+      ["Moss", undefined],
+      ["Slate", "starting"],
+    ),
+  ).toBe(
+    "Terracotta failed, Lagoon stopped, Mulberry started working, Moss started, Slate starting",
+  );
+  // One that failed can be told from the rest.
+  expect(agentsLine([{ name: "Terracotta", stage: "failed" }])).toEqual([
+    { stage: "failed", text: "Terracotta failed" },
+  ]);
+  expect(agentsLine([])).toEqual([]);
+});
+
+it("counts a chat's sub-agents by how they are doing", () => {
+  const of = (...statuses: (Parameters<typeof agentStage>[0] | undefined)[]) =>
+    agentsTally(statuses.map((status) => ({ status })));
+  expect(of("completed", "completed", "completed")).toBe("3 done");
+  expect(of("running", "completed", "queued")).toBe("2 working, 1 done");
+  expect(of("awaiting_input", "failed", "cancelled", "completed")).toBe(
+    "1 working, 1 done, 1 failed, 1 stopped",
+  );
+  // One nothing is known of yet was only just started.
+  expect(of(undefined)).toBe("1 working");
+  expect(of()).toBe("");
+});
+
+it("knows when each sub-agent was last heard of, and what it reported", () => {
+  const ref = (n: number, name: string) => ({ taskId: ID(n), name, ordinal: n });
+  const spawn = (n: number, name: string) => {
+    const call = { tool: "spawn_agent", toolCallId: "s" + n, messageId: "m" };
+    return [
+      event("agent.tool", { ...call, phase: "started", summary: "Start sub-agent " + name }),
+      event("agent.tool", { ...call, phase: "finished", isError: false, agent: ref(n, name) }),
+    ];
+  };
+  const news = agentNews(
+    buildTimeline([
+      ...spawn(1, "Session map"),
+      ...spawn(2, "Token audit"),
+      event("user.message", {
+        text: "First pass.",
+        from: { kind: "agent", ...ref(1, "Session map") },
+        report: { outcome: "completed", turn: 1 },
+      }),
+      event("user.message", {
+        text: "Which branch?",
+        from: { kind: "agent", ...ref(2, "Token audit") },
+      }),
+      event("user.message", {
+        text: "**Sessions** last 30 days.",
+        from: { kind: "agent", ...ref(1, "Session map") },
+        report: { outcome: "completed", turn: 2 },
+      }),
+    ]),
+  );
+  // The latest report stands. A question is not one.
+  expect(news.get(ID(1))?.report).toBe("**Sessions** last 30 days.");
+  expect(news.get(ID(2))).toEqual({ at: "2026-12-24T12:00:00.000Z" });
+  expect(news.get(ID(3))).toBeUndefined();
+});
+
+it("reads the start of an answer as one plain line", () => {
+  expect(
+    plainLine("## Result\n\n**Mulberry** is in `af-mulberry.css`.\n\n- [docs](https://x.test)"),
+  ).toBe("Result Mulberry is in af-mulberry.css. docs");
+  expect(plainLine("Before\n```css\n:root {}\n```\nafter")).toBe("Before after");
+  expect(plainLine("1. One\n2. Two")).toBe("One Two");
+  expect(plainLine("word ".repeat(80), 20)).toBe("word word word word…");
 });
 
 it("knows a chat's sub-agents from its details and from what its events have said since", () => {

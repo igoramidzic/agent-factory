@@ -42,6 +42,7 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { useRecentAgents, useRecentTasks } from "@/hooks/use-tasks";
 import { navigationCommands } from "@/lib/commands";
+import { chatPath } from "@/lib/agents";
 import { taskTarget } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { taskList } from "@/lib/task-list";
@@ -199,7 +200,7 @@ function Actions({ current, onTheme, onChangelog, onConnect, close }: ActionsPro
               <CommandItem
                 key={task.id}
                 value={`task-${task.id}`}
-                onSelect={() => go(`/c/${task.id}`)}
+                onSelect={() => go(chatPath(task))}
               >
                 {task.agent ? (
                   // Inside a span, so the item does not paint the shape in its own colour.

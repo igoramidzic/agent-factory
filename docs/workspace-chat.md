@@ -81,20 +81,24 @@ Ask for them in your message, for example “Use sub-agents to compare the three
 
 To choose the model, name it in the message: “Use two sub-agents on the smaller model for the lookups.” Any model in the chat's model list works, by its ID or by words that pick out exactly one. Without a name, a sub-agent uses the main chat's model and thinking level.
 
-Sub-agents appear in the sidebar under the chat that started them. Each has its own shape and colour, which it keeps wherever it is named. The shape moves while the sub-agent works, and a dot marks one that needs an answer or failed. The line under the main chat counts them and folds them away. Select one to read its work or write to it. The main chat names each one at the point where it was started, with what it is doing while it works, and adds a line when it finishes. What it answered is in its own chat. You can write to the main chat while its sub-agents work. A sub-agent's own chat details give its name, the chat that started it and its model.
+Each sub-agent has a mark of its own shape, which it keeps wherever it is named. The mark fades out and back while the sub-agent works. The main chat says in one line where it started sub-agents, and keeps that line current: “Session map finished, Token audit and Login tests started working.” What a sub-agent answered is not repeated there. The chat's details count them in one line, such as “2 working, 1 done”.
+
+Select either line to open **Sub-agents** in the panel beside the chat. It lists them by how far along they are, each with the start of its report. Select one to read its brief, its work and its answer, and to stop it while it works. Sub-agents also appear in the sidebar under the chat that started them, where a dot marks one that needs an answer or failed, and the line under the main chat counts them and folds them away. Select one there to open the main chat with that sub-agent beside it.
+
+A sub-agent's chat is read-only. It takes messages only from the main chat, so tell the main chat what a sub-agent should know or do next. You can write to the main chat while its sub-agents work.
 
 Messages pass both ways:
 
 - **Reports.** When a sub-agent's turn ends, its answer goes to the main chat as that sub-agent's report. The main chat continues once every sub-agent has reported.
 - **More work.** The main agent can send a sub-agent a correction or a further task. The sub-agent keeps its context.
 - **Questions.** A sub-agent that cannot continue without a decision asks the main chat, which starts a turn to answer it.
-- **Your own messages.** You can write in a sub-agent's chat. Its answer to you also reaches the main chat, which reads it in its next turn and does not start one for it. Ask it to send the main chat something and that is passed on at once, as a message that needs no answer.
+- **Notes.** A sub-agent can pass something on before its report, as a message that needs no answer. The main chat reads it in its next turn.
 
 A sub-agent works on the same repositories and the same commit as the main chat. It starts from the main chat's draft as it is at that moment, unsaved edits included, and from there keeps a private draft of its own. What the main chat changes afterwards does not reach it. When the reports are in, the main chat brings every sub-agent's changes into its own draft without being asked, so there is one set of changes to review and one branch to publish. Changes to different lines are merged automatically. Where several sub-agents changed the same lines, the main agent writes the combined version. Say so in your message if you want the changes kept apart. Each sub-agent's own draft also stays in its chat. Once the sub-agent has changed something, its Changes also list the edits it started from, and undoing or discarding its work goes back to those. Sub-agents cannot see each other's changes and cannot start sub-agents.
 
 Only your own messages give permission. A sub-agent can change files only when your message in the main chat asked for changes. Briefs, reports and questions between agents are labelled as such for the model and can never start an edit, a publication or a Jira request by themselves. A pull or merge request you asked for in the main chat still opens when the reports are in. Combining the changes of sub-agents that your message allowed to change files is part of that same request.
 
-A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can start 24 in all. They do not count toward your own limit of active chats. Stopping the main chat leaves its sub-agents running: stop each one in its own chat. Archiving or deleting the main chat does the same to its sub-agents once none of them is working.
+A chat can have six sub-agents working at once (`AF_CHAT_SUBAGENTS`) and can start 24 in all. They do not count toward your own limit of active chats. Stopping the main chat leaves its sub-agents running: stop each one from the Sub-agents panel or in its own chat. Archiving or deleting the main chat does the same to its sub-agents once none of them is working.
 
 ## Changing models
 

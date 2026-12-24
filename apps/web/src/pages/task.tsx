@@ -11,6 +11,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
+  BotIcon,
   CloudIcon,
   FileDiffIcon,
   GitPullRequestIcon,
@@ -22,6 +23,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -36,8 +38,11 @@ import {
   useNavigate,
   useNavigationType,
   useParams,
+  useSearchParams,
 } from "react-router";
 import { toast } from "sonner";
+import { ChatLink } from "@/components/agents";
+import { AgentsPanel } from "@/components/agents-panel";
 import { ChatRepositoryAction, useAttachRepository } from "@/components/chat-repository-action";
 import { ChangesPanel, LineCounts, type ChangesTarget } from "@/components/changes-panel";
 import { PublishButton, currentOffer, publishVerb, publishing } from "@/components/publication";
@@ -96,6 +101,7 @@ import { isActive, useTask } from "@/hooks/use-tasks";
 import { countChanges } from "@/lib/changes";
 import { navigationCommands, type SlashCommand } from "@/lib/commands";
 import { buildTimeline, messageFiles } from "@/lib/activity";
+import { AGENT_PARAM, agentNews, knownAgents } from "@/lib/agents";
 import { errorMessage, taskTarget } from "@/lib/format";
 import { chatChoice } from "@/lib/models";
 import { markSeenInFront } from "@/lib/seen-results";
@@ -284,19 +290,49 @@ function TaskDetail({ id }: { id: string }) {
   const sideChatAvailable = !!(
     task.data?.mine &&
     task.data.sideChatAvailable &&
-    !task.data.setupEnvironment
+    !task.data.setupEnvironment &&
+    // A sub-agent takes word only from the chat that started it.
+    !task.data.agent
+  );
+  // The sub-agents this chat started that still have a chat to read, and what it heard of each.
+  const startedAgents = task.data?.agents;
+  const agents = useMemo(
+    () => knownAgents(startedAgents, items).filter((agent) => !agent.archived),
+    [startedAgents, items],
+  );
+  const news = useMemo(() => agentNews(items), [items]);
+  const agentsAvailable = !!task.data?.mine && agents.length > 0;
+  // The address names the sub-agent shown beside the chat, so a link can lead to one.
+  const [search, setSearch] = useSearchParams();
+  const agentShown = search.get(AGENT_PARAM) ?? undefined;
+  const showAgent = useCallback(
+    (agentId?: string) =>
+      setSearch(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (agentId) next.set(AGENT_PARAM, agentId);
+          else next.delete(AGENT_PARAM);
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearch],
   );
   const requestsProvider = task.data?.mine ? task.data.requestsProvider : undefined;
   const panelTabs = usePanelTabs(
     id,
     (t) =>
       (t.tool !== "side-chat" || sideChatAvailable) &&
-      (t.tool !== "requests" || !!requestsProvider),
+      (t.tool !== "requests" || !!requestsProvider) &&
+      (t.tool !== "sub-agents" || agentsAvailable),
     panel !== "closed",
   );
   // The repository's tab is named the way its host names them.
   const panelTools = PANEL_TOOLS.filter(
-    (t) => (t.id !== "side-chat" || sideChatAvailable) && (t.id !== "requests" || requestsProvider),
+    (t) =>
+      (t.id !== "side-chat" || sideChatAvailable) &&
+      (t.id !== "requests" || requestsProvider) &&
+      (t.id !== "sub-agents" || agentsAvailable),
   ).map((t) =>
     t.id === "requests" && requestsProvider
       ? {
@@ -423,6 +459,29 @@ function TaskDetail({ id }: { id: string }) {
     },
     [setPanel, openTab],
   );
+  const openAgents = useCallback(
+    (agentId?: string) => {
+      setSource(undefined);
+      if (agentId !== agentShown) showAgent(agentId);
+      openTab("sub-agents");
+      setPanel(panel === "full" ? "full" : "open");
+    },
+    [openTab, setPanel, panel, showAgent, agentShown],
+  );
+  // Going to an address that names a sub-agent opens it beside the chat, each time: the
+  // panel may have been closed since the last visit.
+  const showNamedAgent = useEffectEvent(() => openAgents(agentShown));
+  const visit = location.key;
+  useEffect(() => {
+    if (agentShown && agentsAvailable) showNamedAgent();
+  }, [agentShown, agentsAvailable, visit]);
+  // Once they are put away, the address names none of them.
+  const agentsOpen = panel !== "closed" && panelTabs.tabs.some((t) => t.tool === "sub-agents");
+  const agentsWereOpen = useRef(false);
+  useEffect(() => {
+    if (agentsWereOpen.current && !agentsOpen && agentShown) showAgent(undefined);
+    agentsWereOpen.current = agentsOpen;
+  }, [agentsOpen, agentShown, showAgent]);
   const tabIds = panelTabs.tabs.map((t) => t.id);
   const chatTitle = (chatId: string) => side.title(chatId) ?? "New side chat";
   const tabs: SidePanelTab[] = isSetup
@@ -446,7 +505,9 @@ function TaskDetail({ id }: { id: string }) {
                     label: REQUEST_WORDS[requestsProvider].many,
                     icon: GitPullRequestIcon,
                   }
-                : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
+                : t.tool === "sub-agents"
+                  ? { id: t.id, label: "Sub-agents", icon: BotIcon }
+                  : { id: t.id, label: "New tab", icon: NEW_TAB_ICON },
         );
   if (source) tabs.push({ id: "source", label: source.label, icon: FileTextIcon });
 
@@ -579,7 +640,10 @@ function TaskDetail({ id }: { id: string }) {
   const reviewUrl =
     reviewsAvailable && published?.base.provider === "gitlab" && published.link?.url;
   const { mine } = data;
-  const canReply = mine && !data.historyOnly;
+  // A sub-agent's chat is read, not written in: it takes word only from the chat that started it.
+  // A question it is held up on can still be answered there.
+  const canAnswer = mine && !data.historyOnly;
+  const canReply = canAnswer && !data.agent;
   const files = {
     repositories:
       chat?.repositories ?? (data.tla && data.repo ? [{ tla: data.tla, repo: data.repo }] : []),
@@ -630,7 +694,8 @@ function TaskDetail({ id }: { id: string }) {
       : undefined;
   // The agent offers to publish once it judges the work ready. The offer stands for the
   // saved draft it describes, under the latest answer, until publication starts or the draft changes.
-  const publishDraft = mine && conversation && !changes.error ? changes.data?.draft : undefined;
+  const publishDraft =
+    mine && conversation && !data.agent && !changes.error ? changes.data?.draft : undefined;
   const hasChanges = !!changes.data?.files.length;
   const completed = conversation
     ? feed.events.findLast((e) => e.type === "task.completed")
@@ -768,6 +833,8 @@ function TaskDetail({ id }: { id: string }) {
           ) : (
             <RequestsPanel taskId={id} provider={requestsProvider} />
           )
+        ) : tab?.tool === "sub-agents" ? (
+          <AgentsPanel agents={agents} news={news} selected={agentShown} onSelect={showAgent} />
         ) : tab?.tool === "side-chat" ? (
           <SideChat
             key={tab.id}
@@ -794,6 +861,7 @@ function TaskDetail({ id }: { id: string }) {
       <TaskView
         onRequest={requestsProvider ? openRequest : undefined}
         onSideChat={sideChatAvailable ? openSideChat : undefined}
+        onAgents={agentsAvailable ? openAgents : undefined}
         onSource={(file) => {
           setSource(file);
           setPanel("open");
@@ -924,6 +992,7 @@ function TaskDetail({ id }: { id: string }) {
               conversation &&
               ended &&
               !isSetup &&
+              !data.agent &&
               !data.repo &&
               !unanswered &&
               chat?.repositories?.length === 0 &&
@@ -950,29 +1019,33 @@ function TaskDetail({ id }: { id: string }) {
                   {!chat.edit && " · Read-only"}
                 </p>
               )}
-            {plan && plan.turn === data.turns && chat?.edit && !changes.data?.draft?.partial && (
-              <div className="py-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={
-                    !!text ||
-                    !!attachments.entries.length ||
-                    locked ||
-                    send.isPending ||
-                    selection?.unavailable
-                  }
-                  onClick={() =>
-                    send.mutate({
-                      text: "Implement plan " + plan.version + " in my draft.",
-                      turn: { intent: "edit", approvedPlanId: plan.id },
-                    })
-                  }
-                >
-                  Implement this plan
-                </Button>
-              </div>
-            )}
+            {plan &&
+              plan.turn === data.turns &&
+              chat?.edit &&
+              !data.agent &&
+              !changes.data?.draft?.partial && (
+                <div className="py-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={
+                      !!text ||
+                      !!attachments.entries.length ||
+                      locked ||
+                      send.isPending ||
+                      selection?.unavailable
+                    }
+                    onClick={() =>
+                      send.mutate({
+                        text: "Implement plan " + plan.version + " in my draft.",
+                        turn: { intent: "edit", approvedPlanId: plan.id },
+                      })
+                    }
+                  >
+                    Implement this plan
+                  </Button>
+                </div>
+              )}
             {publishDraft &&
               !publishingNow &&
               (showPublication || (offer && completed?.seq !== dismissedOffer)) && (
@@ -1026,7 +1099,7 @@ function TaskDetail({ id }: { id: string }) {
         }
         question={
           pendingInput &&
-          (!mine || data.historyOnly) && (
+          !canAnswer && (
             <Card>
               <CardHeader>
                 <CardTitle>
@@ -1044,6 +1117,28 @@ function TaskDetail({ id }: { id: string }) {
           )
         }
       >
+        {mine && data.agent && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <span>Sub-agents take messages only from the chat that started them.</span>
+            <ChatLink
+              id={data.agent.parentId}
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              Open the main chat
+            </ChatLink>
+            {live && !waiting && (
+              <Button
+                className="ml-auto"
+                size="sm"
+                variant="outline"
+                disabled={cancelling}
+                onClick={() => cancel.mutate()}
+              >
+                <SquareIcon data-icon="inline-start" /> Stop sub-agent
+              </Button>
+            )}
+          </div>
+        )}
         {mine && data.historyOnly && (
           <>
             {feed.activity.queuedMessages.length > 0 && (
@@ -1084,7 +1179,7 @@ function TaskDetail({ id }: { id: string }) {
             onAction={queuedAction.mutate}
           />
         )}
-        {!editing && pendingInput && canReply && feed.activity.queuedMessages.length > 0 && (
+        {!editing && pendingInput && canAnswer && feed.activity.queuedMessages.length > 0 && (
           <div className="mx-3 border border-input text-xs">
             <MessageQueue
               messages={feed.activity.queuedMessages}
@@ -1095,7 +1190,7 @@ function TaskDetail({ id }: { id: string }) {
             />
           </div>
         )}
-        {!editing && pendingInput && canReply && (
+        {!editing && pendingInput && canAnswer && (
           <PendingInput
             key={pendingInput.id}
             taskId={data.id}

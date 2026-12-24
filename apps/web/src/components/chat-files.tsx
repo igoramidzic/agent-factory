@@ -380,6 +380,18 @@ export function FileDrop({
       for (const type of events) area.removeEventListener(type, drag);
     };
   }, [add, slot]);
+  // The frame is laid over the area only while files are held over it. The area is not
+  // positioned the rest of the time: a chat's details and corner controls are held to the
+  // room it shares with its panel, which covers them when it opens.
+  useLayoutEffect(() => {
+    const position = target && getComputedStyle(target).position;
+    if (!target || (position && position !== "static")) return;
+    const before = target.style.position;
+    target.style.position = "relative";
+    return () => {
+      target.style.position = before;
+    };
+  }, [target]);
 
   return (
     target &&
