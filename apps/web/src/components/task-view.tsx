@@ -339,13 +339,16 @@ export function TaskView({
                 )}
                 <RequesterMessage
                   at={task.createdAt}
+                  copy={task.prompt && <p>{task.prompt}</p>}
                   files={openingFiles}
                   requester={
                     task.startSource === "automatic"
                       ? "MR automation"
                       : task.startSource === "mcp"
                         ? `${author} via MCP`
-                        : author
+                        : mine
+                          ? undefined
+                          : requester
                   }
                 >
                   <Request text={task.prompt} />

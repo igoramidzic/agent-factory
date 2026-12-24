@@ -16,7 +16,6 @@ import {
   UserIcon,
 } from "lucide-react";
 import { useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
-import { toast } from "sonner";
 import { ChatMark } from "@/components/chat-mark";
 import { EnvironmentManager } from "@/components/environments";
 import { GithubIcon } from "@/components/github-icon";
@@ -35,20 +34,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { copyText } from "@/lib/clipboard";
 import { isGitLabRequest, taskRepoUrl, taskTarget } from "@/lib/format";
 import { CHAT_STATE_LABEL, type ChatState } from "@/lib/sidebar";
 import { nowDoing } from "@/lib/steps";
 import { displayStatus, isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
-
-async function copyText(value: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(value);
-    toast.success(what + " copied");
-  } catch {
-    toast.error("Could not copy " + what.toLowerCase());
-  }
-}
 
 export function copyChatLink() {
   void copyText(window.location.origin + window.location.pathname, "Link");

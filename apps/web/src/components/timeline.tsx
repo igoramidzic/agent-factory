@@ -16,6 +16,7 @@ import {
   CircleCheckIcon,
   CircleHelpIcon,
   CircleXIcon,
+  CopyIcon,
   GitBranchIcon,
   GitPullRequestIcon,
 } from "lucide-react";
@@ -43,6 +44,8 @@ import {
   type MessageFiles,
 } from "@/lib/activity";
 import { GitlabIcon } from "@/components/gitlab-icon";
+import { Button } from "@/components/ui/button";
+import { CopiedMarkdown, copyMessage } from "@/lib/copy-message";
 import { isGitLabRequest, formatClock, formatDuration, formatElapsed } from "@/lib/format";
 import { SETUP_STEPS, STEP_LABEL } from "@/lib/steps";
 import { useRepoLabel } from "@/lib/repo-label";
@@ -62,33 +65,100 @@ import { Markdown, MarkdownPreview } from "@/components/markdown";
 import { ModelChange } from "@/components/model-change";
 import { Reveal, RevealGrew } from "@/components/reveal";
 
+/** Shown while its message is hovered or holds the focus, and always where nothing can hover. */
+const ON_HOVER =
+  "opacity-0 transition-opacity group-hover/message:opacity-100 group-has-focus-visible/message:opacity-100 [@media(hover:none)]:opacity-100";
+
+function CopyMessage({ copy, className }: { copy: ReactNode; className?: string }) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      title="Copy message"
+      aria-label="Copy message"
+      className={cn("text-muted-foreground [&_svg]:size-3.5", className)}
+      onClick={() => void copyMessage(copy)}
+    >
+      <CopyIcon />
+    </Button>
+  );
+}
+
+function MessageTime({ at, className }: { at: string; className?: string }) {
+  return (
+    <time
+      dateTime={at}
+      className={cn("font-mono text-[0.6875rem] text-muted-foreground", className)}
+    >
+      {formatClock(at).slice(0, 5)}
+    </time>
+  );
+}
+
+/** Under what the agent said. Needs a `group/message` around the message. */
+function ReplyFooter({ at, text }: { at: string; text: string }) {
+  return (
+    <div className="flex h-6 items-center gap-1">
+      <CopyMessage copy={<CopiedMarkdown text={text} />} className="-ml-1.5" />
+      <MessageTime at={at} className={ON_HOVER} />
+    </div>
+  );
+}
+
 export function RequesterMessage({
   at,
+  copy,
   requester,
   files,
   children,
   answer = false,
 }: {
   at: string;
+  /** What copying the message gives. */
+  copy: ReactNode;
+  /** Who wrote it, when not the reader. */
   requester: string | undefined;
   files?: MessageFiles;
   children: ReactNode;
   answer?: boolean;
 }) {
   return (
-    <div className="ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 py-3 sm:max-w-[80%]">
-      <div className="flex items-baseline justify-end gap-2 text-xs font-medium text-muted-foreground">
+    <div className="group/message ml-auto grid w-fit max-w-[90%] grid-cols-1 gap-1.5 pt-3 sm:max-w-[80%]">
+      {/* The reader's own messages are plain from their side of the chat. */}
+      <div
+        className={requester ? "text-right text-xs font-medium text-muted-foreground" : "sr-only"}
+      >
         {requester ?? "You"}
         {answer && " answered"}
-        <time dateTime={at} className="font-mono text-[0.6875rem] font-normal">
-          {formatClock(at).slice(0, 5)}
-        </time>
       </div>
       {files && <SentFiles {...files} />}
       <div className="max-w-full justify-self-end border bg-card px-4 py-3 text-[0.9375rem]/relaxed shadow-xs">
         {children}
       </div>
+      {/* Faded as one, so the time and the button arrive together. */}
+      <div className={cn("flex h-6 items-center justify-end gap-1", ON_HOVER)}>
+        <MessageTime at={at} />
+        {copy && <CopyMessage copy={copy} className="-mr-1.5" />}
+      </div>
     </div>
+  );
+}
+
+/** An answer to copy, each choice under the question it settles. */
+function CopiedAnswer({ text, responses = [] }: Extract<Entry, { kind: "answer" }>) {
+  return (
+    <>
+      {responses.map(({ question, answer, note }, index) => (
+        <div key={index}>
+          <CopiedMarkdown text={question} />
+          <p>
+            <strong>{answer}</strong>
+          </p>
+          {note && <p>{note}</p>}
+        </div>
+      ))}
+      {text && <p>{text}</p>}
+    </>
   );
 }
 
@@ -658,6 +728,7 @@ function Item({
   fresh = false,
   folded = false,
   folding = false,
+  settled = false,
   requester,
 }: {
   onSideChat?: ((id: string) => void) | undefined;
@@ -670,6 +741,8 @@ function Item({
   folded?: boolean | undefined;
   /** Finished work that was just on screen: its rows slide up into the line that sums it up. */
   folding?: boolean;
+  /** Its turn is over, so a reply that was cut short will not grow any more. */
+  settled?: boolean;
   requester: string | undefined;
 }) {
   const sameMinute =
@@ -814,7 +887,7 @@ function Item({
       );
     case "message":
       return (
-        <Row at={undefined} className="py-2">
+        <Row at={undefined} className="group/message py-2">
           <Reveal text={item.text} fromStart={fresh}>
             {(text) =>
               item.completion ? (
@@ -829,6 +902,12 @@ function Item({
           {item.completion?.pluginActions && <PluginActions {...item.completion.pluginActions} />}
           {item.unanswered && (
             <Markdown text={item.unanswered} className="text-[0.9375rem]/relaxed" />
+          )}
+          {(item.completion || (settled && item.conversation && !item.note)) && (
+            <ReplyFooter
+              at={item.completion?.at ?? item.at}
+              text={[item.text, item.unanswered].filter(Boolean).join("\n\n")}
+            />
           )}
         </Row>
       );
@@ -864,6 +943,11 @@ function Item({
           {item.kind === "user" && item.modelChange && <ModelChange {...item.modelChange} />}
           <RequesterMessage
             at={item.at}
+            copy={
+              item.kind === "answer"
+                ? (item.text || item.responses) && <CopiedAnswer {...item} />
+                : item.text && <CopiedMarkdown text={item.text} />
+            }
             files={item.kind === "user" ? item.files : undefined}
             requester={item.kind === "user" && item.automatic ? "MR automation" : requester}
             answer={item.kind === "answer"}
@@ -1006,10 +1090,11 @@ function Item({
       const completed = item.outcome === "completed";
       if (completed && item.text && previous?.kind === "work") {
         return (
-          <Row at={undefined}>
+          <Row at={undefined} className="group/message">
             <Reveal text={item.text} fromStart={fresh}>
               {(text) => <Markdown text={text} className="text-[0.9375rem]/relaxed" />}
             </Reveal>
+            <ReplyFooter at={item.at} text={item.text} />
           </Row>
         );
       }
@@ -1078,6 +1163,12 @@ export const Timeline = memo(function Timeline({
         keys: new Set(keys),
       };
   });
+  // A follow-up can be live while earlier turns are over.
+  const turnStart = live
+    ? entries.findLastIndex(
+        (item) => item.kind === "outcome" || (item.kind === "user" && !item.steer),
+      )
+    : entries.length;
   const list = useFoldRoom(folding, live);
   const grew = useContext(RevealGrew);
   useLayoutEffect(() => {
@@ -1102,6 +1193,7 @@ export const Timeline = memo(function Timeline({
             }
             fresh={fresh}
             folding={folding && foldingKeys.includes(keys[index]!)}
+            settled={!logs && index < turnStart}
             requester={requester}
           />
         );
