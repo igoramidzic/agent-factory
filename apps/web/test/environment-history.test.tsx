@@ -208,6 +208,16 @@ it("keeps a long environment short until the rest of its chats are asked for", a
   expect(six.queryByRole("button", { name: /Show/ })).toBeNull();
 });
 
+it("sets up a new environment from the environments header", async () => {
+  const { user } = page({ chats: [chat("Pick one", { environment: first })] });
+  const add = await button("New environment");
+  await user.click(add);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(add);
+});
+
 it("folds environments one at a time, all at once or the whole section, re-sorts, and remembers", async () => {
   const at = (day: number) => `2026-12-${String(day).padStart(2, "0")}T12:00:00.000Z`;
   const chats = [

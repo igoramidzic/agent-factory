@@ -6,6 +6,7 @@ import {
   EllipsisIcon,
   EyeIcon,
   PencilIcon,
+  PlusIcon,
   ArrowDownUpIcon,
   ChevronDownIcon,
   ChevronsDownUpIcon,
@@ -36,6 +37,7 @@ import { useWorkspaceCatalog } from "@/hooks/use-workspace";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { useComposerEnvironmentId } from "@/components/composer-dock";
 import { AgentShape } from "@/components/agent-shape";
+import { EnvironmentManager } from "@/components/environments";
 import { ChatMark, GroupMark, UNREAD_DOT } from "@/components/chat-mark";
 import { LoadMore } from "@/components/load-more";
 import { TaskTitle } from "@/components/task-title";
@@ -97,11 +99,15 @@ const CHAT_ROW = `${ROW} flex items-center`;
 /** A section's name, quieter than what it lists. */
 const HEADING = "text-[0.75rem] font-medium text-muted-foreground";
 /**
- * Holds a control that shows on a row only while the row is pointed at or holds the focus. It
- * takes no room until then, so a row's dot lines up with the others.
+ * Holds a control that shows on a row only while the row is pointed at, reached with the
+ * keyboard or has its menu open. It takes no room until then, and then stands where the row's
+ * dot was. The focus a click leaves behind does not count, or the dot would stay away.
  */
 const ON_HOVER =
-  "flex w-0 shrink-0 items-center overflow-hidden opacity-0 group-hover/row:mr-0.5 group-hover/row:w-7 group-hover/row:opacity-100 group-focus-within/row:mr-0.5 group-focus-within/row:w-7 group-focus-within/row:opacity-100 has-[[data-state=open]]:mr-0.5 has-[[data-state=open]]:w-7 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:mr-0.5 [@media(hover:none)]:w-7 [@media(hover:none)]:opacity-100";
+  "flex w-0 shrink-0 items-center overflow-hidden opacity-0 group-hover/row:mr-0.5 group-hover/row:w-7 group-hover/row:opacity-100 group-has-[:focus-visible]/row:mr-0.5 group-has-[:focus-visible]/row:w-7 group-has-[:focus-visible]/row:opacity-100 group-has-[[data-state=open]]/row:mr-0.5 group-has-[[data-state=open]]/row:w-7 group-has-[[data-state=open]]/row:opacity-100 [@media(hover:none)]:mr-0.5 [@media(hover:none)]:w-7 [@media(hover:none)]:opacity-100";
+/** Takes a row's dot away while a control shows in its place. Touch screens show both. */
+const SWAPPED =
+  "group-hover/row:hidden [@media(hover:hover)]:group-has-[:focus-visible]/row:hidden [@media(hover:hover)]:group-has-[[data-state=open]]/row:hidden";
 
 /** Starts a row's text under its environment's name, past the icon in front of it. */
 const UNDER_NAME = "pl-7.5";
@@ -233,7 +239,7 @@ function ChatOptions({
           title="Options"
           className={cn(
             "grid h-6 w-0 shrink-0 cursor-pointer place-items-center overflow-hidden text-muted-foreground opacity-0 outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset",
-            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-focus-within/row:mr-1 group-focus-within/row:w-6 group-focus-within/row:opacity-100 data-[state=open]:mr-1 data-[state=open]:w-6 data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
+            "group-hover/row:mr-1 group-hover/row:w-6 group-hover/row:opacity-100 group-has-[:focus-visible]/row:mr-1 group-has-[:focus-visible]/row:w-6 group-has-[:focus-visible]/row:opacity-100 data-[state=open]:mr-1 data-[state=open]:w-6 data-[state=open]:text-foreground data-[state=open]:opacity-100 [@media(hover:none)]:mr-1 [@media(hover:none)]:w-6 [@media(hover:none)]:opacity-100",
           )}
         >
           <EllipsisIcon aria-hidden="true" className="size-3.5" />
@@ -400,7 +406,7 @@ function ChatRow({
               {shape}
               <ChatTitle key={task.id} title={title} hovered={hovered} />
               <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-              {dotted && <ChatMark state={state} />}
+              {dotted && <ChatMark state={state} className={cn(!example && SWAPPED)} />}
             </Link>
             {!example && (
               <ChatOptions
@@ -582,6 +588,8 @@ function EnvironmentFolder({
     : undefined;
   const { name, saved } = group;
   const navigate = useNavigate();
+  const startable =
+    saved && catalog && environmentChoices(saved, catalog).every((repo) => repo.slug);
   return (
     <li className="min-w-0">
       <div className={CHAT_ROW}>
@@ -598,9 +606,9 @@ function EnvironmentFolder({
         >
           <CloudIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{name}</span>
-          <GroupMark state={mark} />
+          <GroupMark state={mark} className={cn(startable && SWAPPED)} />
         </button>
-        {saved && catalog && environmentChoices(saved, catalog).every((repo) => repo.slug) && (
+        {startable && (
           <div className={ON_HOVER}>
             <Button
               type="button"
@@ -659,6 +667,7 @@ function SectionToggle({
   open,
   onFold,
   state,
+  controls = false,
   children,
 }: {
   id: string;
@@ -666,6 +675,8 @@ function SectionToggle({
   onFold: () => void;
   /** The most pressing state among its chats, shown while they are folded away. */
   state: ChatState | undefined;
+  /** Whether controls take its dot's place on hover. */
+  controls?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -684,7 +695,7 @@ function SectionToggle({
           aria-hidden="true"
           className={cn("mr-auto size-3 motion-safe:transition-transform", !open && "-rotate-90")}
         />
-        {!open && <GroupMark state={state} />}
+        {!open && <GroupMark state={state} className={cn(controls && SWAPPED)} />}
       </button>
     </h2>
   );
@@ -780,6 +791,8 @@ function ChatList({
     () => sidebarChats(tasks, saved.data, sort),
     [tasks, saved.data, sort],
   );
+  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   const seen = useSeenResults(user.id);
   const states = useMemo(() => {
     const states = new Map<string, ChatState>();
@@ -834,85 +847,116 @@ function ChatList({
 
   return (
     // Pretend chats are there to be looked at: none of them has a page to open.
-    <nav aria-label="Chats" className="flex min-h-0 flex-1 flex-col">
+    <nav aria-label="Chats" className="@container flex min-h-0 flex-1 flex-col">
       {/* The edges fade where there are more chats above or below. */}
-      <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain px-2 pb-3">
-        {environments.length > 0 && (
-          <section aria-labelledby="sidebar-environments" className="mb-4">
+      <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto overscroll-contain pb-3 pl-2 [scrollbar-gutter:stable]">
+        {/* The scrollbar's room is always kept, so rows stay as wide when the list grows past
+            the window. It counts towards the 8px at their end: 100cqw is the whole sidebar and
+            100% leaves out the scrollbar and the 8px in front. */}
+        <div className="pr-[max(0px,calc(100%-100cqw+1rem))]">
+          {environments.length > 0 && (
+            <section aria-labelledby="sidebar-environments" className="mb-4">
+              <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
+                <SectionToggle
+                  id="sidebar-environments"
+                  open={sectionOpen}
+                  onFold={() => fold(ENVIRONMENTS_SECTION)}
+                  state={lead(environments.flatMap((group) => group.tasks))}
+                  controls
+                >
+                  By environment
+                </SectionToggle>
+                {catalog && saved.isSuccess && (
+                  <div className={ON_HOVER}>
+                    <Button
+                      ref={addButton}
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="New environment"
+                      title="New environment"
+                      onClick={() => setAdding(true)}
+                    >
+                      <PlusIcon />
+                    </Button>
+                  </div>
+                )}
+                {options}
+              </div>
+              <Fold open={sectionOpen}>
+                <ul className="grid min-w-0 grid-cols-1 gap-1">
+                  {environments.map((group) => (
+                    <EnvironmentFolder
+                      key={group.key}
+                      group={group}
+                      current={environmentId !== undefined && environmentId === group.saved?.id}
+                      catalog={saved.isSuccess ? catalog : undefined}
+                      folded={folded.includes(group.key)}
+                      onFold={() => fold(group.key)}
+                      listing={listing}
+                    />
+                  ))}
+                </ul>
+              </Fold>
+            </section>
+          )}
+          <section aria-labelledby="sidebar-other">
             <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
               <SectionToggle
-                id="sidebar-environments"
-                open={sectionOpen}
-                onFold={() => fold(ENVIRONMENTS_SECTION)}
-                state={lead(environments.flatMap((group) => group.tasks))}
+                id="sidebar-other"
+                open={otherOpen}
+                onFold={() => fold(OTHER_SECTION)}
+                state={lead(other)}
+                controls={!environments.length}
               >
-                By environment
+                Other chats
               </SectionToggle>
-              {options}
+              {!environments.length && options}
             </div>
-            <Fold open={sectionOpen}>
-              <ul className="grid min-w-0 grid-cols-1 gap-1">
-                {environments.map((group) => (
-                  <EnvironmentFolder
-                    key={group.key}
-                    group={group}
-                    current={environmentId !== undefined && environmentId === group.saved?.id}
-                    catalog={saved.isSuccess ? catalog : undefined}
-                    folded={folded.includes(group.key)}
-                    onFold={() => fold(group.key)}
-                    listing={listing}
-                  />
-                ))}
-              </ul>
+            <Fold open={otherOpen}>
+              {other.length > 0 ? (
+                <ul aria-label="Other chats" className="grid min-w-0 grid-cols-1">
+                  {other.map((task) => (
+                    <ChatFamily key={task.id} task={task} listing={listing} />
+                  ))}
+                </ul>
+              ) : (
+                !query.isPending && !query.error && <p className={EMPTY}>No chats</p>
+              )}
             </Fold>
           </section>
-        )}
-        <section aria-labelledby="sidebar-other">
-          <div className="group/row flex h-8 items-center text-muted-foreground hover:bg-foreground/[0.06]">
-            <SectionToggle
-              id="sidebar-other"
-              open={otherOpen}
-              onFold={() => fold(OTHER_SECTION)}
-              state={lead(other)}
-            >
-              Other chats
-            </SectionToggle>
-            {!environments.length && options}
-          </div>
-          <Fold open={otherOpen}>
-            {other.length > 0 ? (
-              <ul aria-label="Other chats" className="grid min-w-0 grid-cols-1">
-                {other.map((task) => (
-                  <ChatFamily key={task.id} task={task} listing={listing} />
-                ))}
-              </ul>
-            ) : (
-              !query.isPending && !query.error && <p className={EMPTY}>No chats</p>
-            )}
-          </Fold>
-        </section>
-        {/* A folded group can hide an entire page. Keep pagination outside
+          {/* A folded group can hide an entire page. Keep pagination outside
             both sections, and avoid loading endless pages behind a fold. */}
-        {query.hasNextPage &&
-          (query.isFetchNextPageError || environments.length || !otherOpen ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="w-full text-muted-foreground"
-              disabled={query.isFetchingNextPage}
-              onClick={loadMore}
-            >
-              {query.isFetchingNextPage
-                ? "Loading chats…"
-                : query.isFetchNextPageError
-                  ? "Retry older chats"
-                  : "Load older chats"}
-            </Button>
-          ) : (
-            <LoadMore more loading={query.isFetchingNextPage} onLoad={loadMore} />
-          ))}
+          {query.hasNextPage &&
+            (query.isFetchNextPageError || environments.length || !otherOpen ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="w-full text-muted-foreground"
+                disabled={query.isFetchingNextPage}
+                onClick={loadMore}
+              >
+                {query.isFetchingNextPage
+                  ? "Loading chats…"
+                  : query.isFetchNextPageError
+                    ? "Retry older chats"
+                    : "Load older chats"}
+              </Button>
+            ) : (
+              <LoadMore more loading={query.isFetchingNextPage} onLoad={loadMore} />
+            ))}
+        </div>
       </div>
+      {adding && catalog && (
+        <EnvironmentManager
+          create
+          catalog={catalog}
+          list={saved}
+          trigger={addButton}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </nav>
   );
 }

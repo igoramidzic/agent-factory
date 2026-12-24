@@ -36,12 +36,18 @@ export function ChatMark({ state, className }: { state: ChatState; className?: s
 }
 
 /** A dot that is also read out after the name it stands beside. */
-export function GroupMark({ state }: { state: ChatState | undefined }) {
+export function GroupMark({
+  state,
+  className,
+}: {
+  state: ChatState | undefined;
+  className?: string;
+}) {
   if (!state) return null;
   return (
     <>
       <span className="sr-only">, {CHAT_STATE_LABEL[state]}</span>
-      <ChatMark state={state} />
+      <ChatMark state={state} className={className} />
     </>
   );
 }
