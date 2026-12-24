@@ -81,14 +81,15 @@ Use **Default** to slide through recommended combinations of model and thinking 
 
 ## Attaching context
 
-Choose the paperclip, drop files anywhere in the main chat or paste an image into the message box. Select a card to preview what the model will see. Choose **×** to cancel or remove a file. Add a message and send when the chat is idle. If a reply is running, you can prepare files for the next turn.
+Choose the paperclip, drop files anywhere in the main chat or paste an image into the message box. Select a card to preview the file. Choose **×** to cancel or remove a file. Add a message and send when the chat is idle. If a reply is running, you can prepare files for the next turn.
 
-Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares the previewed content without scanning for credentials or redacting values.
+Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares files without scanning for credentials or redacting values.
 
-- UTF-8 text, code, Markdown, JSON and CSV keep their text. PDF (up to 100 pages) and Word (.docx) share extracted text only. Check the preview for missing layout or graphics. For scanned pages, attach images. The combined text limit is 48,000 characters.
+- UTF-8 text, code, Markdown, JSON and CSV keep their text. For PDFs (up to 100 pages) and Word documents (.docx), the model receives only the extracted text. The combined text limit is 48,000 characters. For scanned pages, attach images.
+- PDF cards show the first page when available. Open the card and choose **Extracted text** to review what the model receives from all pages. If the first page is unavailable, the card shows the text.
 - HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. Images have a combined size limit after conversion.
 
-Unsent files leave the box when you leave the page or reload. After sending, select a card above your message to reopen the image or extracted text. These private previews stay with the chat until you delete it. The model receives the files for that turn only. A reply can still discuss their contents. Attach files again if you need the model to inspect them on a later turn.
+Unsent files leave the box when you leave the page or reload. After sending, select a card above your message to reopen the preview. These private previews stay with the chat until you delete it. The model receives the files for that turn only. A reply can still discuss their contents. Attach files again if you need the model to inspect them on a later turn.
 
 Files cannot choose a working repository. Select the repository yourself before asking for changes. Attachments are unavailable for a launch with multiple edit targets, setup, side chats and plan approval.
 

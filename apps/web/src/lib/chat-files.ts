@@ -4,6 +4,7 @@ import {
   chatTextProblem,
   type ChatFile,
 } from "@af/core/api-contract";
+import type { PDFPageProxy } from "pdfjs-dist";
 
 class FileProblem extends Error {}
 
@@ -42,7 +43,26 @@ async function wordText(bytes: Uint8Array) {
   return text;
 }
 
-async function pdfText(bytes: Uint8Array, signal: AbortSignal) {
+async function firstPagePreview(page: PDFPageProxy, signal: AbortSignal) {
+  const canvas = document.createElement("canvas");
+  const bounds = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: 1200 / Math.max(bounds.width, bounds.height) });
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const render = page.render({ canvas, viewport });
+  const stop = () => render.cancel();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    await render.promise;
+    signal.throwIfAborted();
+    return imagePng(canvas, chatFileLimits.firstPageBase64);
+  } finally {
+    signal.removeEventListener("abort", stop);
+    canvas.width = 0;
+  }
+}
+
+async function pdfContent(bytes: Uint8Array, signal: AbortSignal) {
   const [pdf, worker] = await Promise.all([
     import("pdfjs-dist"),
     import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
@@ -52,7 +72,7 @@ async function pdfText(bytes: Uint8Array, signal: AbortSignal) {
   const task = pdf.getDocument({
     data: bytes,
     useWorkerFetch: false,
-    disableFontFace: true,
+    canvasMaxAreaInBytes: 16 * 1024 * 1024,
     useWasm: false,
   });
   const stop = () => void task.destroy();
@@ -61,6 +81,7 @@ async function pdfText(bytes: Uint8Array, signal: AbortSignal) {
     const document = await task.promise;
     if (document.numPages > 100) throw new FileProblem("Choose a PDF with up to 100 pages.");
     let text = "";
+    let firstPagePng: string | undefined;
     for (let n = 1; n <= document.numPages; n++) {
       signal.throwIfAborted();
       const page = await document.getPage(n);
@@ -70,10 +91,19 @@ async function pdfText(bytes: Uint8Array, signal: AbortSignal) {
         if (text.length > chatFileLimits.characters) throw new FileProblem(tooLong);
       }
       text += "\n";
+      if (n === 1) {
+        signal.throwIfAborted();
+        try {
+          firstPagePng = await firstPagePreview(page, signal);
+        } catch {
+          // A rendering failure should not prevent sharing readable text.
+          signal.throwIfAborted();
+        }
+      }
       page.cleanup();
     }
     if (!text.trim()) throw new FileProblem("No text found. Attach scanned pages as images.");
-    return text.trim();
+    return { text: text.trim(), firstPagePng };
   } finally {
     signal.removeEventListener("abort", stop);
     if (!task.destroyed) await task.destroy();
@@ -94,27 +124,22 @@ async function imageBitmap(file: File, heif: boolean, signal: AbortSignal) {
 }
 
 /** Re-encode only the visible pixels, dropping metadata and bounding model input. */
-function imagePng(image: ImageBitmap, signal: AbortSignal) {
-  try {
-    signal.throwIfAborted();
-    const { width, height } = image;
-    const { edge, pixels, imageBase64 } = chatFileLimits;
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (!context || !width || !height) throw new FileProblem("Could not read this image.");
-    let scale = Math.min(1, edge / Math.max(width, height), Math.sqrt(pixels / (width * height)));
-    for (;;) {
-      canvas.width = Math.max(1, Math.floor(width * scale));
-      canvas.height = Math.max(1, Math.floor(height * scale));
-      context.imageSmoothingQuality = "high";
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      const png = canvas.toDataURL("image/png").split(",")[1];
-      if (!png) throw new FileProblem("Could not prepare this image.");
-      if (png.length <= imageBase64) return png;
-      scale *= 0.8;
-    }
-  } finally {
-    image.close();
+function imagePng(image: ImageBitmap | HTMLCanvasElement, maxBase64: number) {
+  const { width, height } = image;
+  const { edge, pixels } = chatFileLimits;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context || !width || !height) throw new FileProblem("Could not read this image.");
+  let scale = Math.min(1, edge / Math.max(width, height), Math.sqrt(pixels / (width * height)));
+  for (;;) {
+    canvas.width = Math.max(1, Math.floor(width * scale));
+    canvas.height = Math.max(1, Math.floor(height * scale));
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL("image/png").split(",")[1];
+    if (!png) throw new FileProblem("Could not prepare this image.");
+    if (png.length <= maxBase64) return png;
+    scale *= 0.8;
   }
 }
 
@@ -131,18 +156,26 @@ export async function prepareFile(file: File, signal: AbortSignal): Promise<Chat
   try {
     if (image) {
       const bitmap = await imageBitmap(file, heif, signal);
-      return { kind: "image", name, png: imagePng(bitmap, signal) };
+      try {
+        signal.throwIfAborted();
+        return { kind: "image", name, png: imagePng(bitmap, chatFileLimits.imageBase64) };
+      } finally {
+        bitmap.close();
+      }
     }
     const word = /\.docx$/i.test(name);
     if (!word && !pdf && size > chatFileLimits.characters * 4) throw new FileProblem(tooLong);
     const bytes = new Uint8Array(await file.arrayBuffer());
     signal.throwIfAborted();
-    const text = pdf ? await pdfText(bytes, signal) : word ? await wordText(bytes) : decode(bytes);
+    const content = pdf
+      ? await pdfContent(bytes, signal)
+      : { text: word ? await wordText(bytes) : decode(bytes) };
+    const { text } = content;
     if (!text.trim()) throw new FileProblem("This file contains no text.");
     if (text.length > chatFileLimits.characters) throw new FileProblem(tooLong);
     const problem = chatTextProblem(text);
     if (problem) throw new FileProblem(problem);
-    return { kind: "text", name, text };
+    return { kind: "text", name, ...content };
   } catch (error) {
     if (error instanceof FileProblem) throw error;
     throw new FileProblem(

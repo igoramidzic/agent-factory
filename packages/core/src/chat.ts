@@ -8,6 +8,7 @@ export const chatFileLimits = {
   count: 6,
   characters: 48_000,
   imageBase64: 2_000_000,
+  firstPageBase64: 200_000,
   totalBase64: 4_000_000,
   edge: 1600,
   pixels: 1_600_000,
@@ -21,6 +22,8 @@ const chatFileSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("text"),
     name,
+    /** Optional PDF preview for the chat UI. The model receives only the text. */
+    firstPagePng: z.string().min(60).max(chatFileLimits.firstPageBase64).base64().optional(),
     text: z
       .string()
       .min(1)

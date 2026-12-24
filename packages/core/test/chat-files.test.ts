@@ -19,6 +19,8 @@ it("bounds each turn and rejects invalid names, empty documents and corrupt enco
     [{ ...text, name: "x\u202efile" }],
     [{ ...text, text: "   " }],
     [{ ...text, text: "a".repeat(48000) }, text],
+    [{ ...text, firstPagePng: "A".repeat(200004) }],
+    [{ ...text, firstPagePng: "!".repeat(80) }],
     [{ ...image, png: "A".repeat(2000004) }],
     Array<ChatFile>(3).fill({ ...image, png: "A".repeat(1500000) }),
     [{ ...image, png: "!".repeat(80) }],

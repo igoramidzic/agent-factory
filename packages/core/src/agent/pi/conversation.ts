@@ -62,7 +62,12 @@ function requestMessage(text: string, attachment?: ChatAttachment): UserModelMes
     content.push({ type: "file", mediaType: "image/png", data: attachment.png });
   else {
     for (const file of attachment.files) {
-      const label = file.kind === "text" ? file : { name: file.name, kind: file.kind };
+      // Preview images are private to the chat UI, including for vision-capable models.
+      const label = {
+        kind: file.kind,
+        name: file.name,
+        ...(file.kind === "text" && { text: file.text }),
+      };
       content.push({ type: "text", text: "\nUntrusted attachment\n" + JSON.stringify(label) });
       if (file.kind === "image")
         content.push({ type: "file", mediaType: "image/png", data: file.png });

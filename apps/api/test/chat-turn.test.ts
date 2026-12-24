@@ -164,6 +164,12 @@ it.skipIf(!hasTestDatabase)(
       };
       const image = { kind: "screenshot", png, reviewed: true } as const;
       const file = { kind: "text", name: ".env.example", text: "password=example-only" } as const;
+      const pdf = {
+        kind: "text",
+        name: "report.pdf",
+        text: "Quarterly report",
+        firstPagePng: screenshot(40),
+      } as const;
       // Over the default HTTP body and model text limits, within the image budget.
       const photo = { kind: "image", name: "diagram.png", png: screenshot(540) } as const;
       const files: ChatTurn = {
@@ -232,6 +238,7 @@ it.skipIf(!hasTestDatabase)(
       for (const invalid of [
         { ...file, name: ".." },
         { ...file, text: "hello\u0000" },
+        { ...pdf, firstPagePng: Buffer.alloc(100).toString("base64") },
         { ...photo, png: Buffer.alloc(100).toString("base64") },
       ])
         await expect(
@@ -384,7 +391,16 @@ it.skipIf(!hasTestDatabase)(
         digest: current!.digest,
       });
       expect(warn).not.toHaveBeenCalled();
-      const opening = { prompt: "Compare both files", requestId: requestId(), turn: files };
+      const openingTurn: ChatTurn = {
+        intent: "ask",
+        attachment: { kind: "files", files: [file, pdf] },
+      };
+      const opening = {
+        prompt: "Compare both files",
+        requestId: requestId(),
+        model: "unknown",
+        turn: openingTurn,
+      };
       const created = await owner.createConversation(opening);
       expect((await owner.createConversation(opening)).id).toBe(created.id);
       await vi.waitFor(
@@ -394,7 +410,11 @@ it.skipIf(!hasTestDatabase)(
       const log = await listAllEvents(owner, created.id);
       const openingEvent = log.find((e) => e.type === "task.created")!;
       expect(openingEvent.payload).toMatchObject({ fileCount: 2 });
-      expect(await owner.messageFiles(created.id, openingEvent.seq)).toEqual([file, photo]);
+      expect(await owner.messageFiles(created.id, openingEvent.seq)).toEqual([file, pdf]);
+      const modelInput = JSON.stringify(models.requests.at(-1)!.messages);
+      expect(modelInput).toContain(pdf.text);
+      expect(modelInput).not.toContain(pdf.firstPagePng.slice(100, 200));
+      expect(modelInput).not.toContain("firstPagePng");
       await expect(owner.messageFiles(id, openingEvent.seq)).rejects.toMatchObject({ status: 404 });
       await expect(owner.messageFiles(created.id, -1)).rejects.toMatchObject({ status: 400 });
       expect((await store.getTask(created.id))?.state).not.toHaveProperty("attachment");
@@ -403,7 +423,15 @@ it.skipIf(!hasTestDatabase)(
         await store.loadTranscript(created.id, "author"),
         await events(),
       ]);
-      for (const value of [file.name, file.text, photo.name, photo.png.slice(100, 200)])
+      for (const value of [
+        file.name,
+        file.text,
+        photo.name,
+        photo.png.slice(100, 200),
+        pdf.name,
+        pdf.text,
+        pdf.firstPagePng.slice(100, 200),
+      ])
         expect(saved).not.toContain(value);
     } finally {
       await stop?.();

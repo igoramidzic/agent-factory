@@ -50,6 +50,8 @@ export function attachmentProblem(attachment: ChatAttachment, images: boolean) {
         chatFileNameProblem(file.name) ??
         (file.kind === "image" ? imageProblem(file.png, images) : chatTextProblem(file.text));
       if (problem) return `File ${index + 1}. ${problem}`;
+      if (file.kind === "text" && file.firstPagePng && !screenshot(file.firstPagePng))
+        return `File ${index + 1}. Invalid PDF preview.`;
     }
   }
   if (attachment.kind === "screenshot") return imageProblem(attachment.png, images);

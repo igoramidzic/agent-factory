@@ -14,6 +14,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -78,8 +79,16 @@ function Preview(props: { entry: Entry } | { sent: ChatFile }) {
   const content = sent ? props.sent : props.entry.content;
   const name = sent ? props.sent.name : props.entry.file.name;
   const error = !sent && props.entry.error;
-  const src = content?.kind === "image" ? "data:image/png;base64," + content.png : undefined;
-  const { Icon, color } = src ? { Icon: ImageIcon, color: "text-[#ff4fa3]" } : fileInfo(name);
+  const firstPage = content?.kind === "text" ? content.firstPagePng : undefined;
+  const png = content?.kind === "image" ? content.png : firstPage;
+  const src = png && "data:image/png;base64," + png;
+  const { Icon, color } =
+    content?.kind === "image" ? { Icon: ImageIcon, color: "text-[#ff4fa3]" } : fileInfo(name);
+  const text = content?.kind === "text" && (
+    <pre className="max-h-[65dvh] overflow-auto bg-muted p-3 font-mono wrap-anywhere whitespace-pre-wrap">
+      {content.text}
+    </pre>
+  );
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -91,7 +100,12 @@ function Preview(props: { entry: Entry } | { sent: ChatFile }) {
           className="grid size-full grid-cols-1 grid-rows-[minmax(0,1fr)_2rem] overflow-hidden rounded-[inherit] text-left transition-colors hover:enabled:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           {src ? (
-            <img src={src} alt="" draggable={false} className="size-full bg-muted object-cover" />
+            <img
+              src={src}
+              alt=""
+              draggable={false}
+              className={cn("size-full bg-muted object-cover", firstPage && "object-top")}
+            />
           ) : content?.kind === "text" ? (
             <span className="overflow-hidden bg-muted/60 p-2 text-[0.625rem]/3.5 wrap-anywhere whitespace-pre-wrap text-muted-foreground">
               <span className="line-clamp-5">{content.text.trimStart().slice(0, 180)}</span>
@@ -112,20 +126,33 @@ function Preview(props: { entry: Entry } | { sent: ChatFile }) {
         </button>
       </DialogTrigger>
       {content && (
-        <DialogContent className="grid-cols-1 sm:max-w-2xl">
+        <DialogContent className="max-h-[95dvh] grid-cols-1 overflow-auto sm:max-w-2xl">
           <div className="grid gap-1 pr-8">
             <DialogTitle className="truncate">{name}</DialogTitle>
             <DialogDescription>
-              {src ? "Image" : "Text"}{" "}
+              {content.kind === "image" ? "Image" : firstPage ? "Extracted text" : "Text"}{" "}
               {sent ? "attached to this message" : "shared with the model when you send"}
             </DialogDescription>
           </div>
           {content.kind === "image" ? (
             <img src={src} alt={name} className="mx-auto max-h-[65dvh] max-w-full object-contain" />
+          ) : firstPage ? (
+            <Tabs defaultValue="page" className="min-w-0">
+              <TabsList aria-label="PDF preview">
+                <TabsTrigger value="page">First page</TabsTrigger>
+                <TabsTrigger value="text">Extracted text</TabsTrigger>
+              </TabsList>
+              <TabsContent value="page" className="bg-muted p-2">
+                <img
+                  src={src}
+                  alt={"Page 1 of " + name}
+                  className="mx-auto max-h-[65dvh] max-w-full shadow-sm"
+                />
+              </TabsContent>
+              <TabsContent value="text">{text}</TabsContent>
+            </Tabs>
           ) : (
-            <pre className="max-h-[65dvh] overflow-auto bg-muted p-3 font-mono wrap-anywhere whitespace-pre-wrap">
-              {content.text}
-            </pre>
+            text
           )}
         </DialogContent>
       )}

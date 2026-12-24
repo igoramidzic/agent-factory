@@ -17,7 +17,7 @@ const text = new File(["First line\nSecond line"], "brief.md", { type: "text/pla
 const button = (name: string) => screen.getByRole("button", { name });
 const transfer = (...files: File[]) => ({ dataTransfer: { files, types: ["Files"] } });
 
-async function setup(images = true) {
+async function setup(images = true, messageFiles?: AgentFactoryClient["messageFiles"]) {
   const task = taskDetail({
     workflow: "conversation",
     prompt: "Compare these",
@@ -51,15 +51,17 @@ async function setup(images = true) {
         createConversation: create,
         sendMessage: follow,
         getTask: async () => task,
-        messageFiles: async (id, seq) => {
-          expect(id).toBe(task.id);
-          return seq === 1
-            ? [
-                { kind: "text", name: "brief.md", text: "First line\nSecond line" },
-                { kind: "text", name: "rows.csv", text: "line,item" },
-              ]
-            : [{ kind: "image", name: "plan.png", png: "AAAA" }];
-        },
+        messageFiles:
+          messageFiles ??
+          (async (id, seq) => {
+            expect(id).toBe(task.id);
+            return seq === 1
+              ? [
+                  { kind: "text", name: "brief.md", text: "First line\nSecond line" },
+                  { kind: "text", name: "rows.csv", text: "line,item" },
+                ]
+              : [{ kind: "image", name: "plan.png", png: "AAAA" }];
+          }),
         listEvents: async () => ({
           events: [
             {
@@ -371,9 +373,65 @@ it.each([
   },
 );
 
+it("shows the rendered first page before and after sending a PDF to a text-only model", async () => {
+  const pdf = {
+    kind: "text" as const,
+    name: "overview.pdf",
+    text: "Cover \nDetails",
+    firstPagePng: "AAAA",
+  };
+  const { user, create, picker, input } = await setup(false, async (id, seq) =>
+    seq === 1
+      ? [pdf, { kind: "text", name: "notes.md", text: "Notes" }]
+      : [{ kind: "text", name: "earlier.pdf", text: "Earlier text" }],
+  );
+  const render = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }));
+  const getPage = vi.fn(async (n: number) => ({
+    getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+    render,
+    getTextContent: async () => ({ items: [{ str: n === 1 ? "Cover" : "Details" }] }),
+    cleanup: vi.fn(),
+  }));
+  const task = { promise: Promise.resolve({ numPages: 2, getPage }), destroy: vi.fn() };
+  vi.doMock("pdfjs-dist", () => ({ getDocument: () => task, GlobalWorkerOptions: {} }));
+  try {
+    mockImage();
+    await user.upload(picker, new File(["pdf"], pdf.name, { type: "application/pdf" }));
+    await screen.findByRole("button", { name: "Remove overview.pdf" });
+    expect(render).toHaveBeenCalledOnce();
+    expect(getPage.mock.calls).toEqual([[1], [2]]);
+    expect(task.destroy).toHaveBeenCalledOnce();
+    const checkPreview = async () => {
+      const card = button("Preview overview.pdf");
+      expect(card.querySelector("img")?.src).toBe("data:image/png;base64,AAAA");
+      expect(card.textContent).toBe(pdf.name);
+      await user.click(card);
+      expect(screen.getByRole("img", { name: "Page 1 of overview.pdf" }).getAttribute("src")).toBe(
+        "data:image/png;base64,AAAA",
+      );
+      await user.click(screen.getByRole("tab", { name: "Extracted text" }));
+      expect(screen.getByRole("tabpanel").textContent).toBe(pdf.text);
+      await user.keyboard("{Escape}");
+    };
+    await checkPreview();
+    await user.type(input, "Review this{Enter}");
+    await screen.findByRole("button", { name: "Preview earlier.pdf" });
+    expect(create.mock.calls[0]![0].turn?.attachment).toEqual({ kind: "files", files: [pdf] });
+    expect(button("Preview earlier.pdf").textContent).toContain("Earlier text");
+    await checkPreview();
+  } finally {
+    vi.doUnmock("pdfjs-dist");
+  }
+});
+
 it("extracts PDF text in page order and closes the worker on empty or oversized documents", async () => {
   const destroy = vi.fn();
   const getPage = vi.fn(async (page: number) => ({
+    getViewport: () => ({ width: 600, height: 800 }),
+    render: () => ({
+      promise: Promise.reject(new Error("Rendering unavailable")),
+      cancel: vi.fn(),
+    }),
     getTextContent: async () => ({
       items: [{ str: "Page " + page, hasEOL: true }, { str: "Access token: not confirmed." }],
     }),
