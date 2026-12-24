@@ -1,6 +1,13 @@
-import { chatFileLimits, chatFileProblem, type ChatFile } from "@af/core/api-contract";
-import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "@af/client/browser";
+import {
+  chatFileLimits,
+  chatFileProblem,
+  type ChatFile,
+  type ChatUpload,
+} from "@af/core/api-contract";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { prepareFile } from "@/lib/chat-files";
+import { useSession } from "@/lib/session";
 
 interface Entry {
   file: File;
@@ -9,12 +16,72 @@ interface Entry {
   pasted?: boolean;
   content?: ChatFile;
   error?: string;
+  uploading?: boolean;
+  upload?: Promise<ChatUpload | undefined>;
 }
 
 /** Files belong to the mounted chat only. Never put their contents in saved drafts. */
 export function useChatFiles(images: boolean, restriction?: string) {
+  const { client } = useSession();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [overflow, setOverflow] = useState(false);
+  const transfers = useRef(new Map<string, (discard: boolean) => void>());
+  useEffect(() => {
+    const current = transfers.current;
+    return () => {
+      for (const stop of current.values()) stop(true);
+      current.clear();
+    };
+  }, []);
+
+  // Start each transfer as soon as its local preview is ready. Network I/O can
+  // overlap decoding the next file. A slow upload never changes the file order.
+  const upload = useCallback(
+    (id: string, content: ChatFile) => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const update = (patch: Partial<Entry>) => {
+        if (!signal.aborted)
+          setEntries((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+      };
+      const discard = (key: string) => {
+        // Expiry also covers a tab closing or an offline removal.
+        void client.discardChatUpload(key).catch(() => {});
+      };
+      let saved: string | undefined;
+      let timer: number | undefined;
+      transfers.current.set(id, (remove) => {
+        controller.abort();
+        window.clearTimeout(timer);
+        if (remove && saved) discard(saved);
+      });
+      const result = client.uploadChatFile(content, signal).then(
+        (ticket) => {
+          if (signal.aborted) {
+            discard(ticket.id);
+            return undefined;
+          }
+          saved = ticket.id;
+          update({ uploading: false });
+          timer = window.setTimeout(
+            () => update({ error: "Upload expired." }),
+            Math.max(0, Date.parse(ticket.expiresAt) - Date.now()),
+          );
+          return ticket;
+        },
+        (error: unknown) => {
+          update({
+            uploading: false,
+            error:
+              error instanceof ApiError && error.status === 422 ? error.message : "Upload failed.",
+          });
+          return undefined;
+        },
+      );
+      update({ content, upload: result, uploading: true, error: undefined });
+    },
+    [client],
+  );
   const add = useCallback(
     (files: ArrayLike<File>, pasted = false) => {
       if (entries.length + files.length > chatFileLimits.count) {
@@ -33,18 +100,19 @@ export function useChatFiles(images: boolean, restriction?: string) {
   useEffect(() => {
     if (!pending) return;
     const controller = new AbortController();
-    function finish(result: Pick<Entry, "content" | "error">) {
-      if (!controller.signal.aborted)
-        setEntries((list) =>
-          list.map((item) => (item === pending ? { ...item, ...result } : item)),
-        );
-    }
     void prepareFile(pending.file, controller.signal).then(
-      (content) => finish({ content }),
-      (error: Error) => finish({ error: error.message }),
+      (content) => {
+        if (!controller.signal.aborted) upload(pending.id, content);
+      },
+      (error: Error) => {
+        if (!controller.signal.aborted)
+          setEntries((list) =>
+            list.map((item) => (item === pending ? { ...item, error: error.message } : item)),
+          );
+      },
     );
     return () => controller.abort();
-  }, [pending]);
+  }, [pending, upload]);
 
   const files = entries.flatMap(({ content }) => content ?? []);
   const hasImages = files.some((file) => file.kind === "image");
@@ -66,17 +134,41 @@ export function useChatFiles(images: boolean, restriction?: string) {
     },
     restricted: !!restriction,
     remove(id: string) {
+      transfers.current.get(id)?.(true);
+      transfers.current.delete(id);
       setEntries((list) => list.filter((entry) => entry.id !== id));
       setOverflow(false);
     },
     clear() {
+      for (const stop of transfers.current.values()) stop(false);
+      transfers.current.clear();
       setEntries([]);
       setOverflow(false);
     },
     dismiss: overflow ? () => setOverflow(false) : undefined,
+    retry:
+      !overflow && failed?.content
+        ? () => {
+            transfers.current.get(failed.id)?.(true);
+            upload(failed.id, failed.content!);
+          }
+        : undefined,
     problem,
     blocked: !!pending || !!problem,
-    attachment: files.length ? { kind: "files" as const, files } : undefined,
+    async waitForUploads() {
+      if (!entries.length) return;
+      const ids = await Promise.all(
+        entries.map(async (entry) => {
+          const ticket = await entry.upload;
+          if (!transfers.current.has(entry.id))
+            throw new Error("Upload cancelled. Message not sent.");
+          if (!ticket || Date.parse(ticket.expiresAt) <= Date.now())
+            throw new Error("Retry the upload before sending.");
+          return ticket.id;
+        }),
+      );
+      return { kind: "uploads" as const, ids };
+    },
   };
 }
 

@@ -106,6 +106,7 @@ export function TaskComposer() {
         (targets.length && (!draft.environment || !current.editingAvailable))
       )
         throw Error("Review the selected edit targets before sending.");
+      const attachment = await attachments.waitForUploads();
       const input = { prompt, ...(model && { model }), ...(effort && { effort }) };
       const chat = {
         ...input,
@@ -119,8 +120,8 @@ export function TaskComposer() {
             primary && (current.executionAvailable || current.editingAvailable)
               ? ("edit" as const)
               : ("ask" as const),
-          ...(attachments.attachment
-            ? { attachment: attachments.attachment }
+          ...(attachment
+            ? { attachment }
             : !primary && current.autoSelectAvailable && { autoSelect: true as const }),
         },
       };

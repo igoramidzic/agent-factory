@@ -85,13 +85,17 @@ Choose the paperclip, drop files anywhere in the main chat or paste an image int
 
 Pasting 2,000 or more characters attaches it as `Pasted text.txt` instead of filling the message box. Shorter text stays in the message. To edit an attached paste, choose **Edit in message** on its card, which moves the text to the end of your message if it fits. To paste long text into the message directly, press Cmd+Shift+V (Ctrl+Shift+V on Windows and Linux). Pasted text also stays in the message while a reply is running or several edit targets are selected, unless it exceeds the 20,000 character message limit. Invisible characters are removed from attached pastes.
 
-Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares files without scanning for credentials or redacting values.
+Attach up to six files of up to 10 MB each. As soon as you attach a file, the browser prepares it locally and uploads the prepared content to the server while you type. Chat does not scan files for credentials or redact values. The model only receives the files after you send the message.
+
+You can select **Send** while a file is uploading. The message waits for all transfers to finish. If a transfer fails, choose **Retry upload** or remove the file and send again. Canceling an upload also cancels a waiting send.
 
 - UTF-8 text, code, Markdown, JSON and CSV keep their text. For PDFs (up to 100 pages) and Word documents (.docx), the model receives only the extracted text. The combined text limit is 48,000 characters. For scanned pages, attach images.
 - PDF cards show the first page when available. Open the card and choose **Extracted text** to review what the model receives from all pages. If the first page is unavailable, the card shows the text.
 - HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. Images have a combined size limit after conversion.
 
-Unsent files leave the box when you leave the page or reload. After sending, select a card above your message to reopen the preview. These private previews stay with the chat until you delete it. The model receives the files for that turn only. A reply can still discuss their contents. Attach files again if you need the model to inspect them on a later turn.
+Removing a file requests deletion of its private upload. Leaving the page or reloading clears the attachment cards. Unclaimed uploads expire after an hour, even if the browser disconnects. You can retry an expired upload while the card is still open.
+
+After sending, select a card above your message to reopen the preview. These private previews stay with the chat until you delete it. The model receives the files for that turn only. A reply can still discuss their contents. Attach files again if you need the model to inspect them on a later turn.
 
 Files cannot choose a working repository. Select the repository yourself before asking for changes. Attachments are unavailable for a launch with multiple edit targets, setup, side chats and plan approval.
 

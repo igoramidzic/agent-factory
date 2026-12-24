@@ -25,6 +25,8 @@ import { createParser } from "eventsource-parser";
 import { z } from "zod";
 import {
   type ChatFile,
+  type ChatUpload,
+  chatUploadSchema,
   messageFilesSchema,
   sideChatHistorySchema,
   sideTurnSchema,
@@ -211,6 +213,8 @@ export interface AgentFactoryClient {
   getTask(id: string): Promise<TaskDetailDto>;
   listEvents(id: string, options?: ListEventsOptions): Promise<EventsResponse>;
   messageFiles(id: string, seq: number): Promise<ChatFile[]>;
+  uploadChatFile(file: ChatFile, signal?: AbortSignal): Promise<ChatUpload>;
+  discardChatUpload(id: string): Promise<void>;
   taskSource(id: string, seq: number, index: number): Promise<CitedFile>;
   /** The files the task has changed so far, with their diffs. */
   taskChanges(id: string): Promise<TaskChanges>;
@@ -312,7 +316,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
     method: "GET" | "POST" | "PUT" | "DELETE",
     route: string,
     schema: S,
-    extra: { query?: Record<string, string | number | undefined>; body?: unknown } = {},
+    extra: {
+      query?: Record<string, string | number | undefined>;
+      body?: unknown;
+      signal?: AbortSignal | undefined;
+    } = {},
   ): Promise<z.output<S>> {
     const hasBody = extra.body !== undefined;
     const response = await send(url(route, extra.query), {
@@ -322,6 +330,7 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
         ...(hasBody ? { "content-type": "application/json" } : {}),
       }),
       ...(hasBody ? { body: JSON.stringify(extra.body) } : {}),
+      ...(extra.signal && { signal: extra.signal }),
     });
     let json: unknown;
     try {
@@ -481,6 +490,11 @@ export function createClient(options: ClientOptions): AgentFactoryClient {
       }),
     getTask: (taskId) => request("GET", ROUTES.task(taskId), taskDetailSchema),
     messageFiles: (id, seq) => request("GET", ROUTES.messageFiles(id, seq), messageFilesSchema),
+    uploadChatFile: (file, signal) =>
+      request("POST", ROUTES.chatUploads, chatUploadSchema, { body: file, signal }),
+    discardChatUpload: async (id) => {
+      await request("DELETE", ROUTES.chatUpload(id), z.object({ ok: z.literal(true) }));
+    },
     listEvents: (taskId, opts = {}) =>
       request("GET", ROUTES.events(taskId), eventsResponseSchema, {
         query: { after: opts.after, limit: opts.limit },

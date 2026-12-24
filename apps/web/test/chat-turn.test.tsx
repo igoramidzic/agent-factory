@@ -42,6 +42,11 @@ function setup(
     status: "queued",
   }));
   const actOnQueuedMessage = vi.fn(async () => task);
+  const uploadChatFile = vi.fn<AgentFactoryClient["uploadChatFile"]>(async () => ({
+    id: crypto.randomUUID(),
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  }));
+  const discardChatUpload = vi.fn<AgentFactoryClient["discardChatUpload"]>(async () => {});
   const cancel = vi.fn<AgentFactoryClient["cancel"]>(async () => ({
     ...task,
     status: "cancelled",
@@ -52,6 +57,8 @@ function setup(
     client: {
       getTask: async () => task,
       sendMessage,
+      uploadChatFile,
+      discardChatUpload,
       actOnQueuedMessage,
       cancel,
       listEvents: async () => ({
@@ -102,7 +109,15 @@ function setup(
       },
     },
   });
-  return { sendMessage, actOnQueuedMessage, cancel, user: userEvent.setup(), task };
+  return {
+    sendMessage,
+    actOnQueuedMessage,
+    uploadChatFile,
+    discardChatUpload,
+    cancel,
+    user: userEvent.setup(),
+    task,
+  };
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const input = () => screen.getByRole("textbox", { name: "Message the agents" });
@@ -413,13 +428,23 @@ it("keeps unsaved text available when delivery wins the race with an edit", asyn
 });
 
 it("can prepare attachments during work without steering or queueing a partial message", async () => {
-  const { user, sendMessage } = setup({ status: "running", finishedAt: null });
+  const { user, sendMessage, uploadChatFile, discardChatUpload } = setup({
+    status: "running",
+    finishedAt: null,
+  });
   const file = new File(["Request"], "issue.txt");
   await user.upload(await screen.findByLabelText("Choose files"), file);
   await screen.findByText(/Wait for the current reply/);
+  await screen.findByRole("button", { name: "Remove issue.txt" });
+  expect(uploadChatFile.mock.calls[0]![0]).toEqual({
+    kind: "text",
+    name: file.name,
+    text: "Request",
+  });
   await user.type(input(), "Please check{Enter}{Control>}{Enter}{/Control}");
   expect(sendMessage).not.toHaveBeenCalled();
   await user.click(button("Remove issue.txt"));
+  expect(discardChatUpload).toHaveBeenCalledOnce();
   await user.keyboard("{Control>}{Enter}{/Control}");
   await user.click(button("Send"));
   await waitFor(() => expect(sendMessage).toHaveBeenCalledOnce());

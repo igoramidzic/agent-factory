@@ -1,6 +1,7 @@
 import type {
   ChatFile,
   MessageTurn,
+  ChatUpload,
   QueuedMessageAction,
   ChatProject,
   WorkspaceEnvironment,
@@ -117,6 +118,8 @@ export interface UserMessage {
 // ---------------------------------------------------------------------------
 
 export interface NewTask {
+  /** Resolved once inside the submission transaction, after replay detection. */
+  uploads?: { ids: string[]; images: boolean };
   /** Internal login binding for this chat turn, never part of the task projection. */
   analystSessionId?: string;
   /** Applied only at insertion, independent of the request fingerprint. */
@@ -237,6 +240,8 @@ export interface TaskStore extends PipelineStore {
   listEvents(taskId: string, afterSeq: number, limit: number): Promise<TaskEvent[]>;
   /** Private previews for one opening request or follow-up, separate from event replay. */
   messageFiles(taskId: string, seq: number): Promise<ChatFile[] | null>;
+  uploadChatFile(userId: string, file: ChatFile): Promise<ChatUpload>;
+  discardChatUpload(userId: string, id: string): Promise<void>;
   getPendingInput(taskId: string): Promise<InputRequest | null>;
   /**
    * Atomically: mark the request answered, append `input.answered`, and move the
@@ -262,6 +267,7 @@ export interface TaskStore extends PipelineStore {
     queue?: boolean,
     origin?: { sideChatId: string },
     analystSessionId?: string,
+    imageModels?: readonly string[],
   ): Promise<Task>;
   actOnQueuedMessage(
     taskId: string,

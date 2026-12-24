@@ -339,8 +339,13 @@ const sweepWorkspaces = (startup: boolean) =>
         `Could not look for leftover chat workspaces: ${error instanceof Error ? error.message : String(error)}`,
       ),
     );
-await sweepWorkspaces(true);
-const sweeper = setInterval(() => void sweepWorkspaces(false), 5 * 60_000);
+const sweep = (startup: boolean) =>
+  Promise.all([
+    sweepWorkspaces(startup),
+    store.sweepChatUploads().catch(() => app.log.warn("Could not clear expired chat uploads")),
+  ]);
+await sweep(true);
+const sweeper = setInterval(() => void sweep(false), 5 * 60_000);
 sweeper.unref();
 const chatWork = await startChatWork({
   env,

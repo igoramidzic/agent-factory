@@ -65,6 +65,12 @@ For a new chat or an idle follow-up, send `turn.attachment` as `{ kind: "files",
 
 For PDFs, a text entry can include `firstPagePng` with a rendered first page using the same PNG format and a separate limit of 200,000 base64 characters per preview. The chat stores this image for display. The model receives only the filename and extracted text, so the preview works with text-only models.
 
+With [migration 0042](../packages/db/migrations/0042_chat_uploads.sql), clients can upload each prepared file while the requester types. The web composer uses this flow for new chats and follow-ups.
+
+1. Call `client.uploadChatFile(file, signal)` (`POST /v1/chat-uploads`) with one text or image entry. The response contains `id` and `expiresAt`. Each user can hold 24 pending uploads. They expire after one hour. The API clears expired rows at startup and every five minutes.
+2. To cancel, abort the transfer or call `client.discardChatUpload(id)` (`DELETE /v1/chat-uploads/:id`). Deletion is idempotent and scoped to the uploader.
+3. Send `turn.attachment` as `{ kind: "uploads", ids: [...] }` with up to six distinct IDs in display order. The server checks ownership, expiry, combined limits and model compatibility. A successful send consumes the uploads in the message transaction. A failed transaction leaves them available. For a lost response, retry the same request with the same request ID and upload IDs.
+
 With [migration 0041](../packages/db/migrations/0041_chat_files.sql), the requester can reopen the normalized files through `client.messageFiles(taskId, seq)` using the `task.created` or `user.message` event sequence. `GET /v1/tasks/:id/messages/:seq/files` returns a private, uncached array in send order. Missing previews and inaccessible messages return 404. The previews are deleted with their chat and stay out of later model requests.
 
 While a turn is active, send `queue: true` to select settings for the next turn. Steering cannot change either setting and returns 409 if a selection is supplied. The last explicit value of each setting in the remaining queue applies when the batch starts. The delivered `user.message` includes `previousModel` and `model` when the saved model changes. These fields stay out of the model transcript.

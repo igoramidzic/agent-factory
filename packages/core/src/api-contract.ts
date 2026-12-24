@@ -1732,6 +1732,8 @@ export const ROUTES = {
   reviewFix: "/reviews/fix",
   reviewTrace: "/reviews/trace",
   conversations: "/conversations",
+  chatUploads: "/chat-uploads",
+  chatUpload: (id: string) => `/chat-uploads/${encodeURIComponent(id)}`,
   environments: "/environments",
   environment: (id: string) => `/environments/${encodeURIComponent(id)}`,
   chatProjects: "/chat-projects",

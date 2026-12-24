@@ -217,7 +217,7 @@ function TaskDetail({ id }: { id: string }) {
   const currentIntent = live ? chat?.intent : chat && (chat.execute || chat.edit ? "edit" : "ask");
   const send = useMutation({
     gcTime: 0,
-    mutationFn: (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
+    mutationFn: async (input: string | { text: string; turn?: MessageTurn; queue?: boolean }) => {
       const text = typeof input === "string" ? input : input.text;
       const queue = typeof input !== "string" && input.queue;
       if (!conversation && !queue) return client.sendMessage(id, { text });
@@ -228,7 +228,8 @@ function TaskDetail({ id }: { id: string }) {
         (currentIntent ? { intent: currentIntent } : undefined);
       if (selection?.changes && !mode)
         throw new Error("Wait for this reply to finish before sending with new settings.");
-      const attachment = typeof input === "string" && !recovered && attachments.attachment;
+      const attachment =
+        typeof input === "string" && !recovered && (await attachments.waitForUploads());
       const turn = mode && {
         ...mode,
         ...selection?.changes,

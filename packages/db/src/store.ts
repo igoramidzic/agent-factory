@@ -33,6 +33,8 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import {
   StoreError,
+  chatFileProblem,
+  type ChatAttachment,
   type BoxLimits,
   type ExecutionCheckpoint,
   type JiraProposals,
@@ -121,6 +123,30 @@ import {
 } from "./rows";
 
 type Queryable = Pick<pg.Pool, "query">;
+
+// Claim only after checking the request ID. A failed turn rolls back the DELETE,
+// and a retry after success needs neither the original bytes nor the upload.
+async function claimUploads(
+  db: Queryable,
+  user: string,
+  ids: string[],
+  images: boolean,
+): Promise<ChatAttachment> {
+  const { rows } = await db.query<{ id: string; file: ChatFile }>(
+    `DELETE FROM chat_uploads WHERE requester_id=$1 AND id=ANY($2::uuid[])
+       AND expires_at > now() RETURNING id, file`,
+    [user, ids],
+  );
+  if (rows.length !== ids.length)
+    throw new StoreError("invalid", "An upload expired or is unavailable. Attach the file again.");
+  const byId = new Map(rows.map(({ id, file }) => [id, file]));
+  const files = ids.map((id) => byId.get(id)!);
+  const problem = chatFileProblem(files);
+  if (problem) throw new StoreError("invalid", problem);
+  if (!images && files.some((file) => file.kind === "image"))
+    throw new StoreError("invalid", "Choose a model that accepts images or remove the images.");
+  return { kind: "files", files };
+}
 
 export interface PgStoreOptions {
   /** End the pool in `close()`. Default false: whoever created the pool closes it. */
@@ -282,7 +308,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     taskId: string,
     type: "task.created" | "user.message",
     payload: Record<string, unknown>,
-    attachment?: MessageTurn["attachment"],
+    attachment?: ChatAttachment,
   ) {
     const files = attachment?.kind === "files" ? attachment.files : undefined;
     const event = await this.insertEvent(db, taskId, type, {
@@ -304,6 +330,35 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
       [taskId, seq],
     );
     return rows[0]?.files ?? null;
+  }
+
+  async uploadChatFile(user: string, file: ChatFile) {
+    return this.tx(async (db) => {
+      // Serialize the per-user quota across tabs and API replicas.
+      await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [user]);
+      const { rows } = await db.query<{ id: string; expires_at: Date }>(
+        `INSERT INTO chat_uploads(requester_id, file)
+         SELECT $1, $2 WHERE (SELECT count(*) FROM chat_uploads
+           WHERE requester_id=$1 AND expires_at > now()) < 24
+         RETURNING id, expires_at`,
+        [user, JSON.stringify(file)],
+      );
+      const upload = rows[0];
+      if (!upload)
+        throw new StoreError(
+          "invalid",
+          "Too many pending uploads. Remove unused files or try again later.",
+        );
+      return { id: upload.id, expiresAt: upload.expires_at.toISOString() };
+    });
+  }
+
+  async discardChatUpload(user: string, id: string) {
+    await this.pool.query("DELETE FROM chat_uploads WHERE requester_id=$1 AND id=$2", [user, id]);
+  }
+
+  async sweepChatUploads() {
+    await this.pool.query("DELETE FROM chat_uploads WHERE expires_at <= now()");
   }
 
   private async notifyQueued(db: Queryable): Promise<void> {
@@ -766,7 +821,14 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
               repo?.id,
               input.prompt,
               ...(options.workflow ? [{ workflow: options.workflow }] : []),
-              ...(input.state?.intent ? [input.state.intent, input.state.attachment] : []),
+              ...(input.state?.intent
+                ? [
+                    input.state.intent,
+                    input.uploads
+                      ? { kind: "uploads", ids: input.uploads.ids }
+                      : input.state.attachment,
+                  ]
+                : []),
               ...(input.state?.autoSelect ? [{ autoSelect: true }] : []),
               options.baseBranch,
               options.pullRequest,
@@ -818,6 +880,15 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
           maxActiveTasks,
           1 + (input.editRepoIds?.length ?? 0),
         );
+      }
+      if (input.uploads && input.state) {
+        const attachment = await claimUploads(
+          db,
+          requesterId,
+          input.uploads.ids,
+          input.uploads.images,
+        );
+        input = { ...input, state: { ...input.state, attachment } };
       }
       const task = await this.insertTask(db, input);
       if (input.jiraCommentId) await acknowledgeJira(db, input.jiraCommentId, requesterId, task.id);
@@ -1198,6 +1269,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     queue = false,
     origin?: { sideChatId: string } | Omit<NonNullable<PipelineState["reviewFix"]>, "turn">,
     analystSessionId?: string,
+    imageModels: readonly string[] = [],
   ): Promise<Task> {
     return this.tx(async (db) => {
       const task = await this.lockTask(db, taskId);
@@ -1341,6 +1413,15 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         });
         return mapTask(task);
       }
+      const attachment =
+        turn?.attachment?.kind === "uploads"
+          ? await claimUploads(
+              db,
+              task.requester_id,
+              turn.attachment.ids,
+              imageModels.includes(turn.model ?? task.options.model ?? ""),
+            )
+          : turn?.attachment;
       const state = task.options.workflow === "conversation" ? parseState(task.state) : undefined;
       if (state && (turn || state.intent)) {
         const plan = state.implementationPlan;
@@ -1399,10 +1480,10 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
         state.approvedPlanId = turn?.approvedPlanId;
         state.publicationRevision = turn?.publicationRevision;
         state.createRequest = turn?.publicationRevision ? turn.createRequest : undefined;
-        state.attachment = turn?.attachment;
+        state.attachment = attachment;
         await db.query("UPDATE tasks SET state=$2 WHERE id=$1", [taskId, toJson(state)]);
       }
-      return this.followUp(db, taskId, text, "manual", key, metadata, turn?.attachment);
+      return this.followUp(db, taskId, text, "manual", key, metadata, attachment);
     });
   }
 
@@ -1491,7 +1572,7 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
     source: FollowUpSource = "manual",
     requestId?: string,
     metadata?: Record<string, unknown> & Pick<MessageTurn, "model" | "effort">,
-    attachment?: MessageTurn["attachment"],
+    attachment?: ChatAttachment,
   ): Promise<Task> {
     // A manual follow-up can win the lock before requeueForMessages.
     const queued = await this.flushQueue(db, taskId);

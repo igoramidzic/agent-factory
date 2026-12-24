@@ -418,12 +418,73 @@ it.skipIf(!hasTestDatabase)(
       await expect(owner.messageFiles(id, openingEvent.seq)).rejects.toMatchObject({ status: 404 });
       await expect(owner.messageFiles(created.id, -1)).rejects.toMatchObject({ status: 400 });
       expect((await store.getTask(created.id))?.state).not.toHaveProperty("attachment");
+
+      // Staging a file has no model or conversation side effects. Draft IDs
+      // belong to their uploader and become single-use on a successful send.
+      const before = models.requests.length;
+      await expect(owner.uploadChatFile({ ...file, name: ".." })).rejects.toMatchObject({
+        status: 422,
+      });
+      const { id: discarded } = await owner.uploadChatFile(file);
+      await owner.discardChatUpload(discarded);
+      const { id: a } = await owner.uploadChatFile(pdf);
+      const { id: b } = await owner.uploadChatFile(file);
+      expect(models.requests).toHaveLength(before);
+      const staged = (...ids: string[]) =>
+        ({ intent: "ask", attachment: { kind: "uploads", ids } }) as const;
+      const uploadRequest = { ...opening, requestId: requestId(), turn: staged(b, a) };
+      await expect(other.createConversation(uploadRequest)).rejects.toMatchObject({ status: 422 });
+      await other.discardChatUpload(a);
+      await expect(
+        owner.createConversation({ ...uploadRequest, turn: staged(b, b) }),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        owner.createConversation({ ...uploadRequest, turn: staged(b, discarded) }),
+      ).rejects.toMatchObject({ status: 422 });
+      const long = await owner.uploadChatFile({ ...file, text: "a".repeat(48000) });
+      await expect(
+        owner.createConversation({ ...uploadRequest, turn: staged(b, long.id) }),
+      ).rejects.toMatchObject({ status: 422 });
+      await owner.discardChatUpload(long.id);
+      const started = await owner.createConversation(uploadRequest);
+      expect((await owner.createConversation(uploadRequest)).id).toBe(started.id);
+      await expect(
+        owner.createConversation({ ...uploadRequest, requestId: requestId() }),
+      ).rejects.toMatchObject({ status: 422 });
+      await vi.waitFor(
+        async () => expect((await owner.getTask(started.id)).status).toBe("completed"),
+        { timeout: 6000 },
+      );
+      const firstEvent = (await listAllEvents(owner, started.id)).find(
+        (e) => e.type === "task.created",
+      )!;
+      expect(await owner.messageFiles(started.id, firstEvent.seq)).toEqual([file, pdf]);
+      expect(promptOf(models.requests.at(-1)!)).toContain(pdf.text);
+      const picture = await owner.uploadChatFile(photo);
+      const next = { requestId: requestId(), text: "Check this", turn: staged(picture.id) };
+      await expect(owner.sendMessage(started.id, next)).rejects.toMatchObject({ status: 422 });
+      const withVision = { ...next, turn: { ...next.turn, model } };
+      await owner.sendMessage(started.id, withVision);
+      await owner.sendMessage(started.id, withVision);
+      const stagedEvents = await listAllEvents(owner, started.id);
+      const sent = stagedEvents.filter((e) => e.type === "user.message");
+      expect(sent).toHaveLength(1);
+      expect(await owner.messageFiles(started.id, sent[0]!.seq)).toEqual([photo]);
+      expect((await pool.query("SELECT 1 FROM chat_uploads")).rows).toEqual([]);
+      await vi.waitFor(
+        async () => expect((await owner.getTask(started.id)).status).toBe("completed"),
+        { timeout: 6000 },
+      );
       const saved = JSON.stringify([
+        stagedEvents,
         log,
         await store.loadTranscript(created.id, "author"),
         await events(),
       ]);
       for (const value of [
+        a,
+        b,
+        picture.id,
         file.name,
         file.text,
         photo.name,

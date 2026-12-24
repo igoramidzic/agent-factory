@@ -17,6 +17,14 @@ import { taskDetail } from "./task-detail";
 const text = new File(["First line\nSecond line"], "brief.md", { type: "text/plain" });
 const button = (name: string) => screen.getByRole("button", { name });
 const transfer = (...files: File[]) => ({ dataTransfer: { files, types: ["Files"] } });
+const ticket = (id: string) => ({ id, expiresAt: new Date(Date.now() + 3600000).toISOString() });
+function slowUpload() {
+  let resolve!: (value: ReturnType<typeof ticket>) => void;
+  const promise = new Promise<ReturnType<typeof ticket>>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 async function setup(images = true, messageFiles?: AgentFactoryClient["messageFiles"]) {
   const task = taskDetail({
@@ -27,8 +35,12 @@ async function setup(images = true, messageFiles?: AgentFactoryClient["messageFi
   });
   const create = vi.fn<AgentFactoryClient["createConversation"]>(async () => task);
   const follow = vi.fn<AgentFactoryClient["sendMessage"]>(async () => task);
+  const upload = vi.fn<AgentFactoryClient["uploadChatFile"]>(async (file) =>
+    ticket(file.name + "-id"),
+  );
+  const discard = vi.fn<AgentFactoryClient["discardChatUpload"]>(async () => {});
   const user = userEvent.setup();
-  renderPage(
+  const { unmount } = renderPage(
     <ComposerDock>
       <main>
         <Routes>
@@ -51,6 +63,8 @@ async function setup(images = true, messageFiles?: AgentFactoryClient["messageFi
         environments: async () => [],
         createConversation: create,
         sendMessage: follow,
+        uploadChatFile: upload,
+        discardChatUpload: discard,
         getTask: async () => task,
         messageFiles:
           messageFiles ??
@@ -92,13 +106,16 @@ async function setup(images = true, messageFiles?: AgentFactoryClient["messageFi
     user,
     create,
     follow,
+    upload,
+    discard,
+    unmount,
     input: screen.getByRole("textbox"),
     picker: screen.getByLabelText("Choose files"),
   };
 }
 
 it("drops on the page, previews and removes files, and keeps sent content out of the draft", async () => {
-  const { user, create, follow, input, picker } = await setup();
+  const { user, create, follow, input, picker, upload, discard } = await setup();
   const heading = screen.getByRole("heading");
   fireEvent.dragEnter(heading, { dataTransfer: { types: ["text/plain"] } });
   expect(screen.queryByText("Drop files to attach")).toBeNull();
@@ -119,6 +136,12 @@ it("drops on the page, previews and removes files, and keeps sent content out of
   const csv = new File(["line,item"], "rows.csv");
   await user.upload(picker, [csv, new File(["const a = 1"], "a.ts")]);
   await user.click(await screen.findByRole("button", { name: "Remove a.ts" }));
+  expect(discard).toHaveBeenCalledWith("a.ts-id");
+  expect(upload.mock.calls.map(([file]) => file)).toEqual([
+    { kind: "text", name: "brief.md", text: "First line\nSecond line" },
+    { kind: "text", name: "rows.csv", text: "line,item" },
+    { kind: "text", name: "a.ts", text: "const a = 1" },
+  ]);
   await user.type(input, "Compare these");
   expect(JSON.stringify(localStorage)).not.toMatch(/brief.md|First line|line,item/);
   create.mockRejectedValueOnce(new Error("Connection lost"));
@@ -149,15 +172,11 @@ it("drops on the page, previews and removes files, and keeps sent content out of
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
   expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+  expect(upload).toHaveBeenCalledTimes(3);
+  expect(discard).toHaveBeenCalledTimes(1);
   expect(create.mock.calls[0]![0].turn).toEqual({
     intent: "ask",
-    attachment: {
-      kind: "files",
-      files: [
-        { kind: "text", name: "brief.md", text: "First line\nSecond line" },
-        { kind: "text", name: "rows.csv", text: "line,item" },
-      ],
-    },
+    attachment: { kind: "uploads", ids: ["brief.md-id", "rows.csv-id"] },
   });
 
   // The same portal now lives under a different page. Drop on the history.
@@ -167,10 +186,72 @@ it("drops on the page, previews and removes files, and keeps sent content out of
   await waitFor(() => expect(follow).toHaveBeenCalledTimes(1));
   expect(follow.mock.calls[0]![1].turn).toEqual({
     intent: "ask",
-    attachment: { kind: "files", files: [{ kind: "text", name: csv.name, text: "line,item" }] },
+    attachment: { kind: "uploads", ids: ["rows.csv-id"] },
   });
   await waitFor(() => expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull());
   expect(screen.getAllByRole("list", { name: "Sent attachments" })).toHaveLength(2);
+});
+
+it("starts uploads before Send, keeps previews usable and waits for all files in selection order", async () => {
+  const { user, create, upload, picker, input } = await setup();
+  const slow = slowUpload();
+  upload.mockReturnValueOnce(slow.promise);
+  await user.upload(picker, [text, new File(["second"], "second.txt")]);
+  await screen.findByRole("button", { name: "Remove second.txt" });
+  expect(upload).toHaveBeenCalledTimes(2);
+  screen.getByText("Uploading…");
+  await user.click(button("Preview brief.md"));
+  await user.keyboard("{Escape}");
+  await user.type(input, "Summarize{Enter}");
+  expect(create).not.toHaveBeenCalled();
+  slow.resolve(ticket("first"));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
+    kind: "uploads",
+    ids: ["first", "second.txt-id"],
+  });
+  expect(JSON.stringify(create.mock.calls)).not.toContain("First line");
+});
+
+it("aborts cancelled uploads, discards late responses and clears unsent files on navigation", async () => {
+  const { user, picker, input, upload, create, discard, unmount } = await setup();
+  const slow = slowUpload();
+  upload.mockReturnValueOnce(slow.promise);
+  await user.upload(picker, text);
+  await screen.findByText("Uploading…");
+  await user.type(input, "Read it{Enter}");
+  await user.click(button("Cancel brief.md"));
+  expect(upload.mock.calls[0]![1]?.aborted).toBe(true);
+  slow.resolve(ticket("cancelled"));
+  await waitFor(() => expect(discard).toHaveBeenCalledWith("cancelled"));
+  expect(create).not.toHaveBeenCalled();
+  await user.upload(picker, text);
+  await screen.findByRole("button", { name: "Remove brief.md" });
+  unmount();
+  expect(discard).toHaveBeenCalledWith("brief.md-id");
+});
+
+it("preserves the draft and retries a failed or expired upload without sending a partial message", async () => {
+  const { user, picker, input, upload, create } = await setup();
+  upload
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ ...ticket("old"), expiresAt: new Date(0).toISOString() });
+  await user.type(input, "Read this");
+  await user.upload(picker, text);
+  await screen.findByText(/Upload failed/);
+  expect(button("Send message")).toHaveProperty("disabled", true);
+  await user.click(button("Retry upload"));
+  await screen.findByText(/Upload expired/);
+  expect(create).not.toHaveBeenCalled();
+  await user.click(button("Retry upload"));
+  await waitFor(() => expect(button("Send message")).toHaveProperty("disabled", false));
+  expect(input).toHaveProperty("value", "Read this");
+  await user.click(button("Send message"));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
+    kind: "uploads",
+    ids: ["brief.md-id"],
+  });
 });
 
 it("loads previews near the viewport and retries a failed read without resending", async () => {
@@ -260,7 +341,7 @@ function mockImage() {
 }
 
 it("pastes an image as normalized pixels with a reviewable preview", async () => {
-  const { user, create, input } = await setup();
+  const { user, create, input, upload } = await setup();
   const { image, encode } = mockImage();
   const file = new File(["image"], "drawing.jpg", { type: "image/jpeg" });
   fireEvent.paste(input, { clipboardData: { files: [file] } });
@@ -279,16 +360,17 @@ it("pastes an image as normalized pixels with a reviewable preview", async () =>
   await user.type(input, "Explain{Enter}");
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
-    kind: "files",
-    files: [{ kind: "image", name: file.name, png: "AAAA" }],
+    kind: "uploads",
+    ids: ["drawing.jpg-id"],
   });
+  expect(upload.mock.calls[0]![0]).toEqual({ kind: "image", name: file.name, png: "AAAA" });
 });
 
 const paste = (input: HTMLElement, value: string) =>
   fireEvent.paste(input, { clipboardData: { files: [], getData: () => value } });
 
 it("attaches long pasted text, cleans it and leaves the message for the user's words", async () => {
-  const { user, create, input } = await setup();
+  const { user, create, input, upload } = await setup();
   // A canceled event means the browser won't also insert the text.
   expect(paste(input, "a".repeat(1999))).toBe(true);
   expect(screen.queryByRole("list", { name: "Attachments" })).toBeNull();
@@ -297,6 +379,7 @@ it("attaches long pasted text, cleans it and leaves the message for the user's w
   const log = "error line\n".repeat(500);
   expect(paste(input, "\ufeff" + log.replaceAll("\n", "\r\n") + "\u200b")).toBe(false);
   await screen.findByRole("button", { name: "Remove Pasted text 2.txt" });
+  expect(upload.mock.calls[1]![0]).toEqual({ kind: "text", name: "Pasted text 2.txt", text: log });
   expect(input).toHaveProperty("value", "");
   expect(document.activeElement).toBe(input);
   await user.click(button("Remove Pasted text.txt"));
@@ -309,8 +392,8 @@ it("attaches long pasted text, cleans it and leaves the message for the user's w
     prompt: "Explain",
     turn: {
       attachment: {
-        kind: "files",
-        files: [{ kind: "text", name: "Pasted text 2.txt", text: log }],
+        kind: "uploads",
+        ids: ["Pasted text 2.txt-id"],
       },
     },
   });
@@ -357,7 +440,8 @@ it("pastes inline while files can't be sent, unless the message would be cut sho
     dismiss: undefined,
     problem: undefined,
     blocked: false,
-    attachment: undefined,
+    waitForUploads: async () => undefined,
+    retry: undefined,
   };
   renderPage(
     <ComposerForm
@@ -401,7 +485,7 @@ it("prepares a large .HEIC photo without a MIME type using native image support"
 });
 
 it("decodes HEIF locally when the browser can't and previews the same PNG it sends", async () => {
-  const { user, create, input } = await setup();
+  const { user, create, input, upload } = await setup();
   const { image, encode } = mockImage();
   vi.stubGlobal("createImageBitmap", vi.fn().mockRejectedValue(new Error("Unsupported")));
   const heicTo = vi.fn().mockResolvedValue(image);
@@ -417,9 +501,10 @@ it("decodes HEIF locally when the browser can't and previews the same PNG it sen
     await user.type(input, "Describe this{Enter}");
     await waitFor(() => expect(create).toHaveBeenCalledOnce());
     expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
-      kind: "files",
-      files: [{ kind: "image", name: photo.name, png: "AAAA" }],
+      kind: "uploads",
+      ids: ["photo-id"],
     });
+    expect(upload.mock.calls[0]![0]).toEqual({ kind: "image", name: photo.name, png: "AAAA" });
     heicTo.mockRejectedValueOnce(new Error("Damaged photo"));
     await expect(prepare(new File([new Uint8Array(250000)], "broken.heif"))).rejects.toThrow(
       /image/i,
@@ -477,7 +562,7 @@ it("shows the rendered first page before and after sending a PDF to a text-only 
     text: "Cover \nDetails",
     firstPagePng: "AAAA",
   };
-  const { user, create, picker, input } = await setup(false, async (id, seq) =>
+  const { user, create, picker, input, upload } = await setup(false, async (id, seq) =>
     seq === 1
       ? [pdf, { kind: "text", name: "notes.md", text: "Notes" }]
       : [{ kind: "text", name: "earlier.pdf", text: "Earlier text" }],
@@ -513,7 +598,11 @@ it("shows the rendered first page before and after sending a PDF to a text-only 
     await checkPreview();
     await user.type(input, "Review this{Enter}");
     await screen.findByRole("button", { name: "Preview earlier.pdf" });
-    expect(create.mock.calls[0]![0].turn?.attachment).toEqual({ kind: "files", files: [pdf] });
+    expect(upload.mock.calls[0]![0]).toEqual(pdf);
+    expect(create.mock.calls[0]![0].turn?.attachment).toEqual({
+      kind: "uploads",
+      ids: ["overview.pdf-id"],
+    });
     expect(button("Preview earlier.pdf").textContent).toContain("Earlier text");
     await checkPreview();
   } finally {

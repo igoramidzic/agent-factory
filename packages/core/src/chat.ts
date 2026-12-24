@@ -18,7 +18,7 @@ const name = z
   .min(1)
   .max(255)
   .regex(/^[^/\\\p{Cc}\p{Cf}\p{Cs}]+$/u);
-const chatFileSchema = z.discriminatedUnion("kind", [
+export const chatFileSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("text"),
     name,
@@ -97,12 +97,24 @@ export const chatAttachmentSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+// Upload references are only valid on the wire. Checkpoints and models always
+// receive the resolved files, never a capability to read an unsent draft.
+export const chatUploadSchema = z.strictObject({ id: z.uuid(), expiresAt: z.iso.datetime() });
+export type ChatUpload = z.infer<typeof chatUploadSchema>;
+const uploadsSchema = z.strictObject({
+  kind: z.literal("uploads"),
+  ids: z
+    .array(z.uuid().toLowerCase())
+    .min(1)
+    .max(chatFileLimits.count)
+    .refine((ids) => new Set(ids).size === ids.length),
+});
 export const chatTurnSchema = z
   .strictObject({
     intent: chatIntentSchema,
     autoSelect: z.literal(true).optional(),
     approvedPlanId: z.uuid().optional(),
-    attachment: chatAttachmentSchema.optional(),
+    attachment: z.union([chatAttachmentSchema, uploadsSchema]).optional(),
   })
   .refine((t) => !t.autoSelect || (t.intent === "ask" && !t.attachment))
   .refine((t) => !t.approvedPlanId || (t.intent === "edit" && !t.attachment));

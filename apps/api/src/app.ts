@@ -23,6 +23,7 @@ import {
   type Repo,
   type CreateTaskRequest,
   type ChatTurn,
+  chatFileSchema,
   attachmentProblem,
   chatImageModels,
   API_PREFIX,
@@ -395,7 +396,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         "conflict",
         "This action is unavailable for the current repository.",
       );
-    if (turn.attachment) {
+    if (turn.attachment && turn.attachment.kind !== "uploads") {
       const problem = attachmentProblem(turn.attachment, imageModels.includes(model ?? ""));
       if (problem) throw new HttpError(422, "invalid_attachment", problem);
     }
@@ -845,10 +846,17 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         : undefined,
     ]);
     const ticket = findTicket([body.prompt], options.ticketPattern);
+    const { attachment, ...turn } = body.turn ?? {};
     const task = await store.createTask({
       ...(options.taskModels && { defaultModel: options.taskModels.default }),
       ...(jira && { jiraCommentId: jira.comment }),
       requesterId: principal.userId,
+      ...(attachment?.kind === "uploads" && {
+        uploads: {
+          ids: attachment.ids,
+          images: imageModels.includes(body.model ?? options.taskModels?.default ?? ""),
+        },
+      }),
       projectId: body.projectId,
       workspaceRoute: body.workspaceRoute ?? managedWorkspaceRoute,
       analystSessionId: principal.analystSessionId,
@@ -866,7 +874,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         ...initialState(),
         ticket,
         hasOpeningTitle: true,
-        ...body.turn,
+        ...turn,
+        ...(attachment && attachment.kind !== "uploads" && { attachment }),
         ...(primary &&
           repo && {
             baseBranch: primary.ref,
@@ -1392,7 +1401,31 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           request,
         );
       });
-      // Only these two routes carry bounded, normalized chat files.
+      api.post("/chat-uploads", { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+        const { userId } = principalOf(request);
+        const file = parse(chatFileSchema, request.body);
+        // Validate the pixels and content now. Model compatibility and combined
+        // limits depend on the final selection and are checked when claiming.
+        const problem = attachmentProblem({ kind: "files", files: [file] }, true);
+        if (problem) throw new HttpError(422, "invalid_attachment", problem);
+        const upload = await store.uploadChatFile(userId, file);
+        const discard = () => {
+          if (!reply.raw.writableFinished)
+            void store
+              .discardChatUpload(userId, upload.id)
+              .catch(() => app.log.warn("Could not discard cancelled upload"));
+        };
+        if (reply.raw.destroyed) discard();
+        else reply.raw.once("close", discard);
+        return reply.header("Cache-Control", "private, no-store").status(201).send(upload);
+      });
+      api.delete("/chat-uploads/:id", async (request) => {
+        const { id } = parse(z.object({ id: z.uuid() }), request.params);
+        await store.discardChatUpload(principalOf(request).userId, id);
+        return { ok: true };
+      });
+
+      // Older clients can still include normalized chat files inline.
       const chatBody = { bodyLimit: 5 * 1024 * 1024 };
       api.post("/conversations", chatBody, async (request, reply) => {
         const { task, created } = await submit(principalOf(request), request.body, true);
@@ -1791,6 +1824,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
           body.queue,
           body.sideChatId ? { sideChatId: body.sideChatId } : undefined,
           principalOf(request).analystSessionId,
+          imageModels,
         );
         // A chat that is worked on again belongs back in the lists.
         return detail(task.archivedAt ? await store.setArchived(task.id, false) : posted, request);

@@ -145,7 +145,36 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       "0039_plugin_actions",
       "0040_environment_rust_go",
       "0041_chat_files",
+      "0042_chat_uploads",
     ]);
+  });
+
+  it("bounds unsent files per user and rejects expired uploads even before cleanup", async () => {
+    const user = await seedUser(db, "uploads@example.com");
+    const file = { kind: "text" as const, name: "test.txt", text: "draft" };
+    const expired = await db.store.uploadChatFile(user.id, file);
+    expect(Date.parse(expired.expiresAt)).toBeGreaterThan(Date.now());
+    await db.pool.query("UPDATE chat_uploads SET expires_at=now() WHERE id=$1", [expired.id]);
+    await rejectsWith(
+      db.store.createTask({
+        requesterId: user.id,
+        requestId: crypto.randomUUID(),
+        prompt: "Read",
+        title: "Read",
+        options: { workflow: "conversation" },
+        uploads: { ids: [expired.id], images: false },
+        state: { ...initialState(), intent: "ask" },
+      }),
+      "invalid",
+    );
+    for (let i = 0; i < 24; i++) await db.store.uploadChatFile(user.id, file);
+    await rejectsWith(db.store.uploadChatFile(user.id, file), "invalid");
+    await db.store.sweepChatUploads();
+    const rows = (
+      await db.pool.query("SELECT id FROM chat_uploads WHERE requester_id=$1", [user.id])
+    ).rows;
+    expect(rows).toHaveLength(24);
+    expect(rows).not.toContainEqual({ id: expired.id });
   });
 
   it("upgrades existing chats and deletes sent previews with their chat", async () => {
@@ -176,6 +205,11 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
       const message = (await store.listEvents(task.id, 0, 100)).find(
         (e) => e.type === "user.message",
       )!;
+      expect(await store.messageFiles(task.id, message.seq)).toEqual(files);
+      await pool.query(
+        "DROP TABLE chat_uploads; DELETE FROM schema_migrations WHERE version='0042_chat_uploads'",
+      );
+      expect(await migrate(pool)).toEqual(["0042_chat_uploads"]);
       expect(await store.messageFiles(task.id, message.seq)).toEqual(files);
       await store.updateTask(task.id, { status: "completed" });
       await store.deleteTask(task.id);
@@ -771,6 +805,7 @@ describe.skipIf(!hasTestDatabase)("PgStore", () => {
         "0039_plugin_actions",
         "0040_environment_rust_go",
         "0041_chat_files",
+        "0042_chat_uploads",
       ]);
     } finally {
       await fresh.cleanup();

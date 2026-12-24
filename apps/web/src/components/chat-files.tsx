@@ -50,7 +50,7 @@ export function FilePicker({ add, disabled }: { add: ChatFiles["add"]; disabled:
         variant="ghost"
         disabled={disabled}
         aria-label="Attach files"
-        title="Attach files, or paste an image or long text"
+        title="Attach files, images or long text. Uploads start immediately."
         onClick={() => input.current?.click()}
       >
         <PaperclipIcon />
@@ -233,7 +233,7 @@ export function FileTray({
 }: {
   /** Returns the move for a pasted entry, or nothing when its text won't fit. */
   moveToMessage?: (id: string, text: string) => (() => void) | undefined;
-  files: Pick<ChatFiles, "entries" | "problem" | "dismiss" | "remove">;
+  files: Pick<ChatFiles, "entries" | "problem" | "dismiss" | "remove"> & { retry?: () => void };
   disabled?: boolean;
 }) {
   if (!files.entries.length && !files.problem) return null;
@@ -248,7 +248,9 @@ export function FileTray({
           {files.entries.map((entry) => {
             const pasted = entry.pasted && entry.content?.kind === "text" && entry.content.text;
             const move = pasted ? moveToMessage?.(entry.id, pasted) : undefined;
-            const action = (entry.error || entry.content ? "Remove " : "Cancel ") + entry.file.name;
+            const action =
+              (entry.error || (entry.content && !entry.uploading) ? "Remove " : "Cancel ") +
+              entry.file.name;
             return (
               <li
                 key={entry.id}
@@ -272,6 +274,14 @@ export function FileTray({
                     <TextCursorInputIcon className="size-3.5" />
                   </Button>
                 )}
+                {entry.uploading && (
+                  <span
+                    role="status"
+                    className="pointer-events-none absolute bottom-8 left-0 flex w-full items-center gap-1 bg-background/90 px-2 py-1 text-xs"
+                  >
+                    <LoaderIcon className="size-3 animate-spin" /> Uploading…
+                  </span>
+                )}
                 <Button
                   type="button"
                   size="icon-xs"
@@ -279,11 +289,13 @@ export function FileTray({
                   className={cn(
                     "absolute top-1 right-1 rounded-full bg-card shadow-sm dark:bg-card",
                     entry.content &&
+                      !entry.uploading &&
+                      !entry.error &&
                       "pointer-fine:opacity-0 group-hover/file:opacity-100 group-focus-within/file:opacity-100",
                   )}
                   aria-label={action}
                   title={action}
-                  disabled={disabled}
+                  disabled={disabled && !entry.uploading}
                   onClick={() => files.remove(entry.id)}
                 >
                   <XIcon className="size-3.5" />
@@ -299,6 +311,17 @@ export function FileTray({
           className="flex items-center justify-between gap-1 px-1 text-xs text-negative wrap-anywhere"
         >
           {files.problem}
+          {files.retry && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={files.retry}
+            >
+              Retry upload
+            </Button>
+          )}
           {files.dismiss && (
             <Button
               type="button"
@@ -367,7 +390,7 @@ export function FileDrop({
           <FileUpIcon className="size-7" />
           <span className="text-base font-medium">Drop files to attach</span>
           <span className="text-xs text-muted-foreground">
-            Images, PDFs, Word documents, code and text
+            Uploads start when you drop the files.
           </span>
         </div>
       </div>,
