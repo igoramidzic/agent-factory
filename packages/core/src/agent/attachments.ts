@@ -56,6 +56,6 @@ export function attachmentProblem(attachment: ChatAttachment, images: boolean) {
   if (attachment.kind === "source" && !safePath(attachment.path))
     return "Choose a readable repository file.";
   if (attachment.kind === "excerpt" && chatTextProblem(attachment.text))
-    return "Remove credentials and control characters from the excerpt.";
+    return "Remove hidden or control characters from the excerpt.";
   return undefined;
 }

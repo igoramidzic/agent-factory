@@ -83,7 +83,7 @@ Use **Default** to slide through recommended combinations of model and thinking 
 
 Choose the paperclip, drop files anywhere in the main chat or paste an image into the message box. Select a card to preview what the model will see. Choose **×** to cancel or remove a file. Add a message and send when the chat is idle. If a reply is running, you can prepare files for the next turn.
 
-Attach up to six files of up to 10 MB each. The browser prepares them locally before sending.
+Attach up to six files of up to 10 MB each. The browser prepares them locally before sending. Chat shares the previewed content without scanning for credentials or redacting values.
 
 - UTF-8 text, code, Markdown, JSON and CSV keep their text. PDF (up to 100 pages) and Word (.docx) share extracted text only. Check the preview for missing layout or graphics. For scanned pages, attach images. The combined text limit is 48,000 characters.
 - HEIC, HEIF, PNG, JPEG, WebP and GIF share a resized still image with a compatible model. Images have a combined size limit after conversion.

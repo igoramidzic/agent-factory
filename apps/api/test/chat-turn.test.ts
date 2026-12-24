@@ -163,7 +163,7 @@ it.skipIf(!hasTestDatabase)(
         } as const,
       };
       const image = { kind: "screenshot", png, reviewed: true } as const;
-      const file = { kind: "text", name: "design.md", text: "private design note" } as const;
+      const file = { kind: "text", name: ".env.example", text: "password=example-only" } as const;
       // Over the default HTTP body and model text limits, within the image budget.
       const photo = { kind: "image", name: "diagram.png", png: screenshot(540) } as const;
       const files: ChatTurn = {
@@ -222,16 +222,16 @@ it.skipIf(!hasTestDatabase)(
       expect((await owner.getTask(id)).model).toBe(model);
       for (const attachment of [
         { ...image, png: Buffer.alloc(100).toString("base64") },
-        { kind: "excerpt", text: "password=oops" },
         { kind: "excerpt", text: "hello\u001b" },
+        { kind: "source", path: ".env.local", startLine: 1 },
         { kind: "source", path: "../auth.ts", startLine: 1, endLine: 1 },
       ] as const)
         await expect(send("Bad input", { intent: "ask", attachment })).rejects.toMatchObject({
           status: 422,
         });
       for (const invalid of [
-        { ...file, name: ".env.local" },
-        { ...file, text: "password=oops" },
+        { ...file, name: ".." },
+        { ...file, text: "hello\u0000" },
         { ...photo, png: Buffer.alloc(100).toString("base64") },
       ])
         await expect(
@@ -247,7 +247,7 @@ it.skipIf(!hasTestDatabase)(
           turn: { ...files, model: "unknown" },
         }),
       ).rejects.toMatchObject({ status: 422 });
-      const error = "Trace-only sentinel.";
+      const error = "Trace-only sentinel. Access token: not confirmed.";
       const key = requestId();
       await send(
         "Propose an alternative",

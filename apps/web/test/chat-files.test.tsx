@@ -344,10 +344,19 @@ it("extracts only document text from Word, ignoring relationships and formatting
   });
 });
 
+it("keeps user-selected filenames and credential examples intact", async () => {
+  const example = "password=example-only\nAuthorization: Bearer example-only";
+  await expect(prepare(new File([example], ".env.example"))).resolves.toEqual({
+    kind: "text",
+    name: ".env.example",
+    text: example,
+  });
+});
+
 it.each([
   [new File([], "empty"), /empty/],
-  [new File(["key"], ".env"), /sensitive/],
-  [new File(["password=abc"], "config.ini"), /credentials/],
+  [new File(["example"], ".."), /simple name/],
+  [new File(["example"], "dir\\config.ini"), /simple name/],
   [new File([new Uint8Array([255, 0])], "test.exe"), /UTF-8/],
   [new File([" ".repeat(50)], "spaces"), /no text/],
   [new File(["A".repeat(48001)], "long.log"), /shorter/],
@@ -366,7 +375,7 @@ it("extracts PDF text in page order and closes the worker on empty or oversized 
   const destroy = vi.fn();
   const getPage = vi.fn(async (page: number) => ({
     getTextContent: async () => ({
-      items: [{ str: "Page " + page, hasEOL: true }, { str: "Hello" }],
+      items: [{ str: "Page " + page, hasEOL: true }, { str: "Access token: not confirmed." }],
     }),
     cleanup: vi.fn(),
   }));
@@ -376,7 +385,7 @@ it("extracts PDF text in page order and closes the worker on empty or oversized 
     const file = new File(["data"], "data.pdf");
     await expect(prepare(file)).resolves.toMatchObject({
       kind: "text",
-      text: "Page 1\nHello \nPage 2\nHello",
+      text: "Page 1\nAccess token: not confirmed. \nPage 2\nAccess token: not confirmed.",
     });
     task.promise = Promise.resolve({ numPages: 0, getPage });
     await expect(prepare(file)).rejects.toThrow(/scanned/);

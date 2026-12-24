@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { safePath, sensitive } from "./file-safety";
 
 export const chatIntentSchema = z.enum(["ask", "plan", "edit"]);
 export type ChatIntent = z.infer<typeof chatIntentSchema>;
@@ -36,20 +35,22 @@ const chatFileSchema = z.discriminatedUnion("kind", [
 ]);
 export type ChatFile = z.infer<typeof chatFileSchema>;
 
-export function chatFileNameProblem(name: string) {
-  if (!name.trim() || name.length > 255 || name.includes("/") || !safePath(name))
-    return "Choose a non-sensitive file with a simple name.";
+// A selected file's name is a display label, never a repository path.
+export function chatFileNameProblem(filename: string) {
+  if (
+    !name.safeParse(filename).success ||
+    !filename.trim() ||
+    filename === "." ||
+    filename === ".." ||
+    /[:\x60]/.test(filename)
+  )
+    return "Choose a file with a simple name.";
   return undefined;
 }
 
 export function chatTextProblem(text: string) {
   if (/[\p{Cc}\p{Cf}\p{Cs}]/u.test(text.replace(/[\n\r\t]/g, "")))
     return "This file contains binary data or hidden characters.";
-  if (
-    sensitive.test(text) ||
-    /(?:token|password|secret|api[-_]?key|authorization)\s*[:=]\s*\S+/iu.test(text)
-  )
-    return "Remove possible credentials before sending.";
   return undefined;
 }
 
