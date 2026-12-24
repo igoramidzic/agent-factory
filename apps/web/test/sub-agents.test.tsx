@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { AgentShape } from "../src/components/agent-shape";
-import { KnownAgents, WorkingAgents } from "../src/components/agents";
+import { KnownAgents } from "../src/components/agents";
 import { Timeline } from "../src/components/timeline";
 import { applyTaskChange } from "../src/lib/task-updates";
 import { TaskPage } from "../src/pages/task";
@@ -58,15 +58,8 @@ function openTask(
 
 const activity = async () => within(await screen.findByRole("list", { name: "Activity" }));
 
-// Both open with a numbered list. The first point of one ends in a sentence, the other's runs on.
-const REST = "\n3. **Third.** More.\n4. **Fourth.** More.\n5. **Fifth.** More.\n6. **Sixth.** End.";
-const SESSIONS = "1. **Sessions.** They last 30 days.\n2. **Renewal.** On every visit." + REST;
-const TOKENS =
-  "1. **Tokens** are minted in `mintToken` after the session check and then stored with the " +
-  "device they were made on so that a stolen cookie cannot be replayed from another machine " +
-  "which is why the store keeps a fingerprint beside every entry and compares it on each request" +
-  "\n2. **Rotation.** On every visit." +
-  REST;
+const SESSIONS = "1. **Sessions.** They last 30 days.\n2. **Renewal.** On every visit.";
+const TOKENS = "**Tokens** are minted in `mintToken` after the session check.";
 
 const parent = taskDetail({
   id: ID(0),
@@ -111,21 +104,21 @@ const parentEvents = () => [
   event("user.message", { text: "Which branch should I read?", from: { kind: "agent", ...MAP } }),
 ];
 
-it("names the sub-agents a chat started in one line, each a way into its own chat", async () => {
+it("names each sub-agent a chat started, each a way into its own chat", async () => {
   openTask(parent, parentEvents());
   const list = await activity();
   const started = within(list.getByRole("list", { name: "Started sub-agents" }));
   // The reads that came first are summed up in one line, and the start is not among them.
   list.getByRole("button", { name: /Worked for/ });
-  const map = started.getByRole("link", { name: "Session map" });
+  const map = started.getByRole("link", { name: "Session map started" });
   expect(map.getAttribute("href")).toBe(`/c/${ID(1)}`);
   expect(map.title).toBe("Neon 2");
   // Its chat was renamed since.
-  const audit = started.getByRole("link", { name: "Audit of tokens" });
+  const audit = started.getByRole("link", { name: "Audit of tokens started" });
   expect(audit.getAttribute("href")).toBe(`/c/${ID(2)}`);
   expect(started.getAllByRole("link")).toHaveLength(2);
   // Both are done, so none is shown at work.
-  expect(screen.queryByRole("list", { name: "Working sub-agents" })).toBeNull();
+  for (const link of [map, audit]) expect(link.querySelector("[class*=animate-swell]")).toBeNull();
   // One that could not be started is a line under them, without the advice meant for the agent.
   const refused = list.getByText("Couldn’t start Login tests.").parentElement!;
   expect(refused.textContent).toContain("This chat already has 2 sub-agents working.");
@@ -133,49 +126,61 @@ it("names the sub-agents a chat started in one line, each a way into its own cha
   expect(started.queryByText("Login tests")).toBeNull();
 });
 
-it("previews every long report the same way, and opens it on request", async () => {
-  const user = userEvent.setup();
-  openTask(parent, parentEvents());
+it("says that a sub-agent finished without repeating what it wrote", async () => {
+  openTask(parent, [
+    ...parentEvents(),
+    event("user.message", { text: "Six in all.", from: { kind: "agent", ...MAP }, note: true }),
+    event("user.message", {
+      text: "Left early.",
+      from: { kind: "agent", ...AUDIT },
+      report: { outcome: "cancelled", turn: 2 },
+    }),
+  ]);
   const list = await activity();
-  const done = within(list.getByRole("article", { name: "Session map reported" }));
-  const failed = within(list.getByRole("article", { name: "Audit of tokens failed" }));
-  // Plain words from where each starts, whatever its first point looks like.
-  done.getByText(/^Sessions\. They last 30 days\. Renewal\. On every visit\./);
-  failed.getByText(/^Tokens are minted in mintToken after the session check/);
-  for (const report of [done, failed]) {
-    expect(report.queryByRole("list")).toBeNull();
-    report.getByRole("button", { name: "Show more" });
-    // It is the sub-agent's, so nothing offers it as the person's own message.
-    expect(report.queryByRole("button", { name: "Copy message" })).toBeNull();
-  }
-  expect(done.getByRole("link", { name: "Session map" }).getAttribute("href")).toBe(`/c/${ID(1)}`);
-
-  await user.click(failed.getByRole("button", { name: "Show more" }));
-  expect(within(failed.getByRole("list")).getAllByRole("listitem")).toHaveLength(6);
-  expect(failed.getByText("mintToken").tagName).toBe("CODE");
-  expect(failed.queryByText(/^Tokens are minted in mintToken after/)).toBeNull();
-  await user.click(failed.getByRole("button", { name: "Show less" }));
-  expect(failed.queryByRole("list")).toBeNull();
-  // The other stayed as it was.
-  done.getByRole("button", { name: "Show more" });
-
-  // A question along the way is short, so it is there whole.
-  const asked = within(list.getByRole("article", { name: "Session map asked" }));
-  asked.getByText("Which branch should I read?");
-  expect(asked.queryByRole("button")).toBeNull();
+  // Each line leads to the chat that holds the answer.
+  for (const [name, id] of [
+    ["Session map finished", 1],
+    ["Audit of tokens failed", 2],
+    ["Session map asked a question", 1],
+    ["Session map sent a message", 1],
+    ["Audit of tokens stopped", 2],
+  ] as const)
+    expect(list.getByRole("link", { name }).getAttribute("href")).toBe(`/c/${ID(id)}`);
+  for (const text of [/They last 30 days/, /minted in/, /Which branch/, /Six in all/, /Left early/])
+    expect(screen.queryByText(text)).toBeNull();
   // Only the request that opened the chat is the person's own.
   expect(screen.getAllByText("You")).toHaveLength(1);
 });
 
-it("shows what a sub-agent passed on as a message, not as a question", async () => {
-  openTask(parent, [
-    ...parentEvents(),
-    event("user.message", { text: "6", from: { kind: "agent", ...MAP }, note: true }),
-  ]);
+it("keeps a working sub-agent where it was started, with later messages after it", async () => {
+  const user = userEvent.setup();
+  const sendMessage = vi.fn(async () => working);
+  const working = taskDetail({
+    ...parent,
+    agents: [
+      { ...MAP, title: "Session map", status: "running" },
+      { ...AUDIT, title: "Audit of tokens", status: "completed" },
+    ],
+  });
+  openTask(
+    working,
+    [
+      // Everything up to the chat's first answer, then a new request.
+      ...parentEvents().slice(0, 10),
+      event("user.message", { text: "And how does sign-out work?" }),
+    ],
+    { sendMessage },
+  );
   const list = await activity();
-  within(list.getByRole("article", { name: "Session map sent a message" })).getByText("6");
-  // The one that did ask still says so.
-  list.getByRole("article", { name: "Session map asked" });
+  const line = list.getByRole("link", { name: "Session map Working" });
+  expect(line.querySelector("[class*=animate-swell]")).not.toBeNull();
+  const next = list.getByText("And how does sign-out work?");
+  expect(line.compareDocumentPosition(next)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // It is said once: nothing is held at the end of the chat.
+  expect(screen.getAllByRole("link", { name: /^Session map/ })).toHaveLength(1);
+  // Its work does not hold up the chat that started it.
+  await user.type(screen.getByRole("textbox", { name: "Message the agents" }), "One more{Enter}");
+  await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
 });
 
 it("lists a chat's sub-agents with its details, leaving out the archived", async () => {
@@ -303,7 +308,7 @@ it("offers no sub-agent details for an ordinary chat", async () => {
   expect(screen.queryByRole("button", { name: "Chat details" })).toBeNull();
 });
 
-it("keeps each sub-agent at the end of the chat, with what it is doing, until it is done", async () => {
+it("says beside each started sub-agent what it is doing, until it is done", async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
   const row = taskDetail({
     id: ID(1),
@@ -343,31 +348,23 @@ it("keeps each sub-agent at the end of the chat, with what it is doing, until it
           },
         ]}
       />
-      <WorkingAgents agents={known} />
     </KnownAgents>,
     { queryClient },
   );
   // An archived one has no chat to open, and one on its way has none yet.
   const started = within(screen.getByRole("list", { name: "Started sub-agents" }));
-  expect(started.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "Session map",
-    "Token audit",
-    "Old notes",
-    "Docs check",
+  const lines = () => started.getAllByRole("listitem");
+  // What one is doing right now comes from its row in the list.
+  expect(lines().map((line) => line.textContent)).toEqual([
+    "Session map Reading session.ts",
+    "Token audit Waiting to start",
+    "Old notes started",
+    "Docs checkStarting",
   ]);
   expect(started.getAllByRole("link")).toHaveLength(2);
-  // What it is doing right now comes from its row in the list.
-  const working = within(screen.getByRole("list", { name: "Working sub-agents" }));
-  const lines = () => working.getAllByRole("link");
-  expect(lines().map((line) => line.textContent)).toEqual([
-    "Session mapReading session.ts",
-    "Token auditWaiting to start",
-  ]);
   // Only the one at work moves.
-  expect(lines().map((line) => !!line.querySelector("[class*=animate-swell]"))).toEqual([
-    true,
-    false,
-  ]);
+  const moving = () => lines().map((line) => !!line.querySelector("[class*=animate-swell]"));
+  expect(moving()).toEqual([true, false, false, false]);
 
   act(() =>
     applyTaskChange(queryClient, {
@@ -375,9 +372,9 @@ it("keeps each sub-agent at the end of the chat, with what it is doing, until it
       task: { ...row, status: "completed", updatedAt: "2026-12-25", finishedAt: "2026-12-25" },
     }),
   );
-  await waitFor(() =>
-    expect(lines().map((line) => line.textContent)).toEqual(["Token auditWaiting to start"]),
-  );
+  await waitFor(() => expect(lines()[0]!.textContent).toBe("Session map started"));
+  expect(lines()).toHaveLength(4);
+  expect(moving()).toEqual([false, false, false, false]);
 });
 
 it("lets new sub-agents flow into the details one by one, and leaves those already there", async () => {
@@ -426,10 +423,10 @@ it("draws without the app around it, as in a changelog demo, and says when a sta
     />,
   );
   expect(html).toContain(`href="/c/${ID(1)}"`);
-  expect(html).toMatch(/Started.*Session map/);
+  expect(html).toMatch(/Session map<.*>started</);
   // The turn that asked for it is over.
   expect(html).toContain("Couldn’t start Docs check.");
-  expect(html).toContain('aria-label="Session map asked"');
+  expect(html).toContain("asked a question");
 });
 
 it("draws each sub-agent's shape in its own colour, out of a screen reader's way", () => {

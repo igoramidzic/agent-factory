@@ -386,6 +386,12 @@ export interface ConversationOptions {
    * Absent: the prompt is theirs.
    */
   requesterText?: string | null;
+  /**
+   * Everything the requester typed since the chat was last published or stopped, oldest first,
+   * as far as this turn has read. A request to publish stands until one of those happens.
+   * Absent: only this turn's own words count.
+   */
+  standingMessages?: () => Promise<string[]>;
   /** The requester already asked for file changes when this sub-agent was started. */
   editGranted?: boolean;
   /** Untrusted display name for the selected repository, never a remote URL. */
@@ -410,7 +416,7 @@ export interface ConversationOptions {
   onText: (text: string) => Promise<void>;
   /** A sentence the model wrote before a group of tool calls, to show beside the work. */
   onNote?: (text: string) => Promise<void>;
-  /** Publication may start with this answer when the requester's own message asked for it. */
+  /** Publication may start with this answer when the requester's own messages ask for it. */
   autoPublish?: boolean;
 }
 

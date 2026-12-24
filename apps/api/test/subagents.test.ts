@@ -1,4 +1,5 @@
 import { ApiError, createClient } from "@af/client";
+import { listAllEvents } from "@af/client/browser";
 import { loadEnv, type ExecutionUpdate, type FactoryConfig } from "@af/core";
 import { createGitFixture, promptOf, ScriptedModel } from "@af/core/testing";
 import { syncCatalog } from "@af/db";
@@ -451,7 +452,7 @@ it.skipIf(!hasTestDatabase)(
 );
 
 it.skipIf(!hasTestDatabase)(
-  "puts what every sub-agent changed into the main chat's one draft, overlaps included",
+  "puts what every sub-agent changed into the main chat's one draft and publishes it as asked earlier",
   async () => {
     const db = await createTestDatabase();
     const { store } = db;
@@ -550,7 +551,17 @@ it.skipIf(!hasTestDatabase)(
           ],
         },
       };
+      const offer = {
+        tool: "offer_publication",
+        input: { message: "Add two themes", title: "Add two themes", body: "Adds two themes." },
+      };
       const models = new ScriptedModel((_, __, r) => {
+        // Like the real check, it says yes only when it can read the request itself.
+        if (r.system.includes("Return exactly PUBLISH"))
+          return [
+            [{ text: JSON.stringify(r.messages).includes("make an MR") ? "PUBLISH" : "DENY" }],
+            [{ text: "Both themes are in." }],
+          ];
         // The check starts a new scripted run, which goes on after the starts it allowed.
         if (r.system.startsWith("Classify user intent"))
           return [
@@ -565,7 +576,16 @@ it.skipIf(!hasTestDatabase)(
             [{ text: "Added the theme." }],
           ];
         if (prompt.includes("Report from sub-agent"))
-          return [[combine], [combine], [both], [combine], [{ text: "Both themes are in." }]];
+          return [
+            [combine],
+            [combine],
+            [both],
+            [combine],
+            [offer],
+            [{ text: "Both themes are in." }],
+          ];
+        if (prompt === "And make an MR" || prompt === "PR*")
+          return [[{ text: "I will once both themes are in." }]];
         return [[prepare]];
       });
       const warn = vi.fn();
@@ -578,34 +598,56 @@ it.skipIf(!hasTestDatabase)(
       });
       // Stands in for the executor, which replays each private edit.
       const worker = crypto.randomUUID();
+      const settle = (turns: number) =>
+        vi.waitFor(
+          async () => expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns }),
+          { timeout: 10000, interval: 20 },
+        );
+      const runEdit = async () => {
+        const work = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.execution;
+        if (work) {
+          const update = (change: ExecutionUpdate) =>
+            store.executionUpdate(work.taskId, worker, work.lease, change);
+          for (const phase of ["checkout", "setup"] as const) await update({ phase });
+          await update({ phase: "running", actualSha: fixture.head });
+          await update({
+            phase: "finish",
+            captured: work.proposal?.digest,
+            result: {
+              durationMs: 1,
+              exitCode: 0,
+              truncated: false,
+              warm: false,
+              actualSha: fixture.head,
+              timing: {},
+              stdout: "",
+              stderr: "",
+            },
+          });
+        }
+        return !!work;
+      };
+      await vi.waitFor(async () => expect(await runEdit()).toBe(true), { timeout: 10000 });
+      await settle(1);
+      // Asked while the sub-agents work, and corrected. Their edits wait for the executor.
+      for (const [i, text] of ["And make an MR", "PR*"].entries()) {
+        await owner.sendMessage(id, { text, requestId: crypto.randomUUID() });
+        await settle(i + 2);
+      }
+      const events = () => listAllEvents(owner, id);
+      const answers = async () => (await events()).filter((e) => e.type === "task.completed");
       await vi.waitFor(
         async () => {
-          const work = (await store.claimWork(worker, 30000, { max: 1, perUser: 1 }))?.execution;
-          if (work) {
-            const update = (change: ExecutionUpdate) =>
-              store.executionUpdate(work.taskId, worker, work.lease, change);
-            for (const phase of ["checkout", "setup"] as const) await update({ phase });
-            await update({ phase: "running", actualSha: fixture.head });
-            await update({
-              phase: "finish",
-              captured: work.proposal?.digest,
-              result: {
-                durationMs: 1,
-                exitCode: 0,
-                truncated: false,
-                warm: false,
-                actualSha: fixture.head,
-                timing: {},
-                stdout: "",
-                stderr: "",
-              },
-            });
-          }
-          expect(await owner.getTask(id)).toMatchObject({ status: "completed", turns: 2 });
+          await runEdit();
+          expect(await answers()).toHaveLength(4);
         },
         { timeout: 20000, interval: 50 },
       );
       expect(warn).not.toHaveBeenCalled();
+      // The report that woke the chat asks for nothing. The earlier request still stands, so
+      // publication starts with the answer and there is no button to press.
+      expect((await answers()).at(-1)!.payload.publicationOffer).toBeUndefined();
+      expect((await owner.taskChanges(id)).draft!.publication).toBeDefined();
       const { files } = await store.workingDraft((await store.getTask(id))!).then((d) => d.draft!);
       expect(Object.fromEntries(files.map(({ path, after }) => [path, after]))).toEqual({
         "base.css": ":root {}\n",

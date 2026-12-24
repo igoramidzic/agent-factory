@@ -92,34 +92,6 @@ export function useLiveRow(id: string | undefined): TaskDto | undefined {
   return useSyncExternalStore(subscribe, read, read);
 }
 
-/**
- * Which of these chats are at work now: by the list's own row, or by the status given for
- * one the list does not hold.
- */
-export function useActiveChats(
-  chats: readonly { id: string; status: TaskDto["status"] | undefined }[],
-): ReadonlySet<string> {
-  const cache = useContext(QueryClientContext);
-  const subscribe = useCallback(
-    (changed: () => void) =>
-      cache?.getQueryCache().subscribe(notifyManager.batchCalls(changed)) ?? (() => undefined),
-    [cache],
-  );
-  // One string, so nothing is drawn again until the answer changes.
-  const read = () => {
-    const rows = new Map((cache ? listedRows(cache) : []).map((row) => [row.id, row.status]));
-    return chats
-      .filter(({ id, status }) => {
-        const now = rows.get(id) ?? status;
-        return now !== undefined && isActive({ status: now });
-      })
-      .map(({ id }) => id)
-      .join(" ");
-  };
-  const active = useSyncExternalStore(subscribe, read, read);
-  return useMemo(() => new Set(active.split(" ").filter(Boolean)), [active]);
-}
-
 export function useTask(id: string) {
   const { client } = useSession();
   const enabled = useContext(TasksReady);

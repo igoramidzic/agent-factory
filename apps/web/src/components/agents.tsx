@@ -1,23 +1,14 @@
 import type { TaskDetailDto, TaskDto } from "@af/core/api-contract";
-import { ChevronRightIcon, CornerLeftUpIcon, CpuIcon } from "lucide-react";
-import {
-  createContext,
-  useContext,
-  useLayoutEffect,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from "react";
+import { CornerLeftUpIcon, CpuIcon } from "lucide-react";
+import { createContext, useContext, type ComponentProps, type ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { AgentShape } from "@/components/agent-shape";
-import { Markdown } from "@/components/markdown";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ARRIVING, useArrivals } from "@/hooks/use-arrivals";
-import { useActiveChats, useLiveRow } from "@/hooks/use-tasks";
+import { ARRIVING, type useArrivals } from "@/hooks/use-arrivals";
+import { useLiveRow } from "@/hooks/use-tasks";
 import type { SpawnedAgent, TimelineItem } from "@/lib/activity";
-import { AGENT_STATUS, agentStatus, reportPreview, type KnownAgent } from "@/lib/agents";
-import { formatClock } from "@/lib/format";
+import { AGENT_STATUS, agentStatus, type KnownAgent } from "@/lib/agents";
 import { EFFORT_LABELS, modelName } from "@/lib/models";
+import { isActive } from "@/lib/task-list";
 import { cn } from "@/lib/utils";
 
 /**
@@ -77,30 +68,44 @@ function AgentRow({
 /** What the service said in its first sentence. The rest is advice for the agent that asked. */
 const firstSentence = (text: string | undefined) => text?.match(/^.*?[.!?](?=\s|$)/s)?.[0];
 
-/** One sub-agent where it was started: its shape and its name, which leads to its chat. */
+/**
+ * One sub-agent where it was started: its shape, its name, which leads to its chat, and what
+ * it is doing right now for as long as it is at work.
+ */
 function StartedAgent({ spawned }: { spawned: SpawnedAgent }) {
   const { agent } = spawned;
-  const { title, archived } = useAgent(agent?.taskId);
-  if (!agent) return <span className="shimmer">{spawned.name}</span>;
+  const { title, status, archived, line } = useAgent(agent?.taskId);
+  if (!agent)
+    return (
+      <span className="flex min-h-7 min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate">{spawned.name}</span>
+        <span className="shimmer shrink-0">Starting</span>
+      </span>
+    );
+  const running = status === "running";
+  const active = !archived && status !== undefined && isActive({ status });
   return (
     <AgentRow
       taskId={agent.taskId}
       archived={archived}
       title={agent.model && modelName(agent.model)}
       className={cn(
-        "flex min-w-0 items-center gap-1.5",
-        !archived && "underline-offset-4 hover:text-foreground hover:underline",
+        "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2",
+        !archived && "underline-offset-4 hover:underline",
       )}
     >
-      <AgentShape ordinal={agent.ordinal} className="size-3.5" />
-      <span className="min-w-0 truncate">{title ?? agent.name}</span>
+      <AgentShape ordinal={agent.ordinal} working={running && active} />
+      <span className="min-w-0 truncate text-foreground">{title ?? agent.name}</span>{" "}
+      <span className={cn("min-w-0 truncate", running && active && "shimmer")}>
+        {active ? line : "started"}
+      </span>
     </AgentRow>
   );
 }
 
 /**
- * Where a chat started sub-agents: one quiet line that names them. How each is doing is
- * said at the end of the chat while it works, and by its report after that.
+ * Where a chat started sub-agents: a quiet line for each, which stays at that point of the
+ * conversation. It says what its sub-agent is doing until that is done.
  */
 export function StartedAgents({ agents, live }: { agents: SpawnedAgent[]; live: boolean }) {
   // One still on its way when the turn ended never started.
@@ -109,16 +114,13 @@ export function StartedAgents({ agents, live }: { agents: SpawnedAgent[]; live: 
   return (
     <div className="grid grid-cols-1 gap-1 text-sm text-muted-foreground">
       {started.length > 0 && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <span>{started.some(({ agent }) => agent) ? "Started" : "Starting"}</span>
-          <ul aria-label="Started sub-agents" className="contents">
-            {started.map((spawned) => (
-              <li key={spawned.seq} className="min-w-0 motion-safe:animate-reveal">
-                <StartedAgent spawned={spawned} />
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ul aria-label="Started sub-agents" className="grid grid-cols-1">
+          {started.map((spawned) => (
+            <li key={spawned.seq} className="min-w-0 motion-safe:animate-reveal">
+              <StartedAgent spawned={spawned} />
+            </li>
+          ))}
+        </ul>
       )}
       {failed.map((spawned) => (
         <p key={spawned.seq} className="text-xs wrap-anywhere">
@@ -130,117 +132,31 @@ export function StartedAgents({ agents, live }: { agents: SpawnedAgent[]; live: 
   );
 }
 
-function WorkingAgent({ agent }: { agent: KnownAgent }) {
-  const { title, status, line } = useAgent(agent.taskId);
-  const running = status === "running";
-  return (
-    <ChatLink
-      id={agent.taskId}
-      title={agent.model && modelName(agent.model)}
-      className="flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 underline-offset-4 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-ring"
-    >
-      <AgentShape ordinal={agent.ordinal} working={running} />
-      <span className="max-w-[60%] min-w-0 shrink-0 truncate">{title ?? agent.name}</span>
-      <span className={cn("min-w-0 truncate text-muted-foreground", running && "shimmer")}>
-        {line}
-      </span>
-    </ChatLink>
-  );
-}
+const SENT = { completed: "finished", failed: "failed", cancelled: "stopped" } as const;
 
 /**
- * The sub-agents still at work, at the end of the chat that started them, each with what it
- * is doing right now. They stay there after the chat has answered. One that is done leaves,
- * since its report says the rest.
+ * That a sub-agent finished, or wrote to the chat that started it. What it wrote is for that
+ * chat's agent, so it is not repeated here: the line leads to the sub-agent's own chat.
  */
-export function WorkingAgents({
-  agents,
-  onGrew,
-}: {
-  agents: readonly KnownAgent[];
-  /** Called when lines were added, so a reader at the end of the chat stays there. */
-  onGrew?: (() => void) | undefined;
-}) {
-  const active = useActiveChats(agents.map(({ taskId, status }) => ({ id: taskId, status })));
-  const working = agents.filter((agent) => active.has(agent.taskId));
-  const arrival = useArrivals(working.map((agent) => agent.taskId));
-  const count = working.length;
-  useLayoutEffect(() => {
-    if (count) onGrew?.();
-  }, [count, onGrew]);
-  if (!count) return null;
-  return (
-    <ul aria-label="Working sub-agents" className="grid grid-cols-1 text-sm">
-      {working.map((agent) => {
-        const { arriving, props } = arrival(agent.taskId);
-        return (
-          <li
-            key={agent.taskId}
-            className={cn("min-w-0", arriving && "motion-safe:animate-rise")}
-            {...props}
-          >
-            <WorkingAgent agent={agent} />
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-const SENT = { completed: "reported", failed: "failed", cancelled: "stopped" } as const;
-
-/**
- * What a sub-agent sent back to the chat that started it, under its own name and never as
- * the person's message. A long report shows how it opens, with the rest a click away.
- */
-export function AgentReport({ item }: { item: Extract<TimelineItem, { kind: "agentMessage" }> }) {
-  const { from, report, note, text } = item;
-  const [open, setOpen] = useState(false);
+export function AgentNotice({ item }: { item: Extract<TimelineItem, { kind: "agentMessage" }> }) {
+  const { from, report, note } = item;
   const { title, archived } = useAgent(from.taskId);
-  const preview = reportPreview(text);
-  const sent = report ? SENT[report.outcome] : note ? "sent a message" : "asked";
+  const sent = report ? SENT[report.outcome] : note ? "sent a message" : "asked a question";
   return (
-    <article
-      aria-label={`${title ?? from.name} ${sent}`}
-      className="grid grid-cols-1 gap-1.5 border bg-card px-3 py-2.5 text-xs"
-    >
-      <header className="flex min-w-0 items-center gap-2 text-muted-foreground">
-        <AgentShape ordinal={from.ordinal} />
-        <AgentRow
-          taskId={from.taskId}
-          archived={archived}
-          className={cn(
-            "min-w-0 truncate font-medium text-foreground",
-            !archived && "underline-offset-4 hover:underline",
-          )}
-        >
-          {title ?? from.name}
-        </AgentRow>
-        <span className={cn("shrink-0", report?.outcome === "failed" && "text-negative")}>
-          {sent}
-        </span>
-        <time dateTime={item.at} className="ml-auto shrink-0 font-mono text-[0.6875rem]">
-          {formatClock(item.at).slice(0, 5)}
-        </time>
-      </header>
-      {preview ? (
-        <Collapsible open={open} onOpenChange={setOpen} className="grid grid-cols-1 gap-1">
-          {!open && <p className="line-clamp-2 wrap-anywhere">{preview}</p>}
-          <CollapsibleContent>
-            <Markdown text={text} />
-          </CollapsibleContent>
-          <CollapsibleTrigger className="w-fit items-center gap-1 py-0.5 text-muted-foreground hover:text-foreground">
-            {open ? "Show less" : "Show more"}
-            <ChevronRightIcon
-              aria-hidden="true"
-              className="size-3.5 motion-safe:transition-transform group-aria-expanded/trigger:rotate-90"
-            />
-          </CollapsibleTrigger>
-        </Collapsible>
-      ) : (
-        <Markdown text={text} />
+    <AgentRow
+      taskId={from.taskId}
+      archived={archived}
+      className={cn(
+        "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground",
+        !archived && "underline-offset-4 hover:underline",
       )}
-    </article>
+    >
+      <AgentShape ordinal={from.ordinal} />
+      <span className="min-w-0 truncate text-foreground">{title ?? from.name}</span>{" "}
+      <span className={cn("shrink-0", report?.outcome === "failed" && "text-negative")}>
+        {sent}
+      </span>
+    </AgentRow>
   );
 }
 

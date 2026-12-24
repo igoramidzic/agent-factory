@@ -477,6 +477,8 @@ export async function startConversations(
               editGranted: delegated && !!task.options.delegation?.edits,
             }),
           ...(requesterText !== undefined && { requesterText }),
+          // Read when the work is ready to publish, so it includes messages sent meanwhile.
+          standingMessages: () => store.standingMessages(task.id, through),
           ...(jira && { jira }),
           ...(web && { web }),
           publicationRevision: state.publicationRevision,
@@ -558,8 +560,7 @@ export async function startConversations(
           signal,
           onText: (text) => record({ kind: "delta", text }),
           onNote: (text) => record({ kind: "note", text }),
-          // Never on another agent's word alone.
-          autoPublish: chat.autoPublish && (!delegated || own.length > 0),
+          autoPublish: chat.autoPublish,
         });
         if (earlier) {
           const { usage } = response;

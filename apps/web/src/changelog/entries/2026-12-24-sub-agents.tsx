@@ -2,7 +2,7 @@ import type { TaskDto } from "@af/core/api-contract";
 import { ShapesIcon } from "lucide-react";
 import { useState } from "react";
 import type { ChangelogNote } from "@/changelog";
-import { KnownAgents, WorkingAgents } from "@/components/agents";
+import { KnownAgents } from "@/components/agents";
 import { ChatFamily } from "@/components/sidebar";
 import { Timeline } from "@/components/timeline";
 import type { KnownAgent } from "@/lib/agents";
@@ -121,7 +121,6 @@ function Demo() {
             },
           ]}
         />
-        <WorkingAgents agents={known} />
       </KnownAgents>
     </div>
   );

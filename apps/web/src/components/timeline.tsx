@@ -1,4 +1,4 @@
-import { AgentReport, StartedAgents } from "./agents";
+import { AgentNotice, StartedAgents } from "./agents";
 import { PluginActions } from "./plugin-actions";
 import { SentFiles } from "./chat-files";
 import { JiraLogo } from "./jira-logo";
@@ -968,8 +968,8 @@ function Item({
       );
     case "agentMessage":
       return (
-        <Row at={undefined} className="py-2">
-          <AgentReport item={item} />
+        <Row at={undefined} className="py-0.5">
+          <AgentNotice item={item} />
         </Row>
       );
     case "user":

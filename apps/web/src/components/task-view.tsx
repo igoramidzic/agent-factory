@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import type { AgentContext, TaskDetailDto, TaskDto } from "@af/core/api-contract";
-import { AgentFacts, AgentsSection, KnownAgents, WorkingAgents } from "@/components/agents";
+import { AgentFacts, AgentsSection, KnownAgents } from "@/components/agents";
 import {
   hasTaskDetails,
   TaskDetails,
@@ -313,7 +313,7 @@ export function TaskView({
         {details}
       </>
     );
-  // The sub-agents this chat started: its lines and reports name them, its details list them.
+  // The sub-agents this chat started: its lines name them, its details list them.
   const agents = useMemo(() => knownAgents(task.agents, items), [task.agents, items]);
   const listedAgents = agents.filter((agent) => !agent.archived);
   const arrival = useArrivals(
@@ -434,11 +434,6 @@ export function TaskView({
                   )}
                 {changes}
                 {question}
-                {!loading && (
-                  <KnownAgents value={agents}>
-                    <WorkingAgents agents={listedAgents} onGrew={onPreviewReady} />
-                  </KnownAgents>
-                )}
               </div>
             </div>
           </div>

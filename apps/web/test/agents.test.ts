@@ -9,7 +9,6 @@ import {
   agentsSummary,
   agentStatus,
   knownAgents,
-  reportPreview,
 } from "../src/lib/agents";
 
 let seq = 0;
@@ -159,59 +158,4 @@ it("takes a sub-agent given more to do as working again", () => {
     event("user.message", { text: "Which branch?", from: { kind: "agent", ...ref } }),
   ]);
   expect(knownAgents(undefined, asked)).toEqual([{ ...ref, status: undefined }]);
-});
-
-it("previews every long report as plain words, whatever it starts with", () => {
-  const rest = "\n3. **Third.** More.\n4. **Fourth.** More.\n5. **Fifth.** More.\n6. End.";
-  // A numbered list whose first point ends in a sentence, and one whose first point runs on.
-  const short =
-    "1. **Sessions.** They last 30 days.\n2. **Tokens.** Rotated on every visit." + rest;
-  const long =
-    "1. **Sessions** are created in `createSession` after the password check " +
-    "and then stored with the device they were made on " +
-    "so that a stolen cookie cannot be replayed from another machine, which is why the " +
-    "store keeps a fingerprint beside every entry and compares it on each request it sees" +
-    "\n2. **Tokens.** Rotated on every visit." +
-    rest;
-  expect(reportPreview(short)).toBe(
-    "Sessions. They last 30 days. Tokens. Rotated on every visit. Third. More. Fourth. More. Fifth. More. End.",
-  );
-  const preview = reportPreview(long)!;
-  expect(preview.startsWith("Sessions are created in createSession after the password check")).toBe(
-    true,
-  );
-  expect(preview.endsWith("…")).toBe(true);
-  expect(preview.length).toBeLessThanOrEqual(281);
-  // No list numbers, emphasis marks or code ticks are left in either.
-  for (const text of [reportPreview(short)!, preview]) expect(text).not.toMatch(/[*`]|^\d+\./);
-});
-
-it("reads headings, lists, quotes, links and tables as words", () => {
-  const report = [
-    "## Findings",
-    "",
-    "- [x] Read the [session store](https://example.com/store) and its _tests_",
-    "> - Quoted: `snake_case_name` stays whole",
-    "",
-    "---",
-    "",
-    "| File | Lines |",
-    "| --- | ---: |",
-    "| auth.ts | 120 |",
-    "```ts",
-    "const a = 2 * 3 * 4;",
-    "```",
-    "<!-- hidden -->Last line.<br>",
-  ].join("\n");
-  expect(reportPreview(report)).toBe(
-    "Findings · Read the session store and its tests · Quoted: snake_case_name stays whole · " +
-      "File Lines · auth.ts 120 · const a = 2 * 3 * 4; Last line.",
-  );
-});
-
-it("shows a brief report whole, with nothing to open", () => {
-  expect(reportPreview("Sessions last 30 days.")).toBeUndefined();
-  expect(reportPreview("1. One\n2. Two\n3. Three")).toBeUndefined();
-  // Long, with nothing in it but marks: it still has a preview to show.
-  expect(reportPreview("|\n".repeat(8))).toBe("| | | | | | | |");
 });

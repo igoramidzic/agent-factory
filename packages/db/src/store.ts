@@ -1938,6 +1938,29 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
   }
 
   /**
+   * What the requester typed since the chat was last published or stopped, oldest first, up to
+   * the message the running turn has read. Other agents' messages are never part of it.
+   */
+  async standingMessages(taskId: string, through: number): Promise<string[]> {
+    const { rows } = await this.pool.query<{ text: string }>(
+      `WITH since AS (
+         SELECT coalesce(max(seq),0) AS seq FROM task_events
+         WHERE task_id=$1 AND type IN ('publication','task.cancelled')
+       )
+       SELECT text FROM (
+         SELECT 0 AS seq, t.prompt AS text FROM tasks t, since
+         WHERE t.id=$1 AND t.parent_task_id IS NULL AND since.seq=0
+         UNION ALL
+         SELECT e.seq, e.payload->>'text' FROM task_events e, since
+         WHERE e.task_id=$1 AND e.type='user.message' AND NOT e.payload ? 'from'
+           AND e.seq>since.seq AND e.seq<=$2
+       ) said WHERE text<>'' ORDER BY seq`,
+      [taskId, through],
+    );
+    return rows.map((row) => row.text);
+  }
+
+  /**
    * What a chat's agent sent other agents, oldest first: a sub-agent's messages to its
    * parent, or a parent's briefs and messages to its sub-agents. Read from where they
    * arrived, so a turn that failed or was stopped after sending one still counts.
@@ -3008,8 +3031,8 @@ export class PgStore implements TaskStore, DirectoryStore, AccountStore, RunnerR
             [taskId, update.through],
           )
         ).rowCount;
-      // The requester asked for the request in the message this turn answered. A message
-      // sent since may have changed that, and then the answer only offers the button.
+      // The requester asked for the request in a message this turn has read. One sent
+      // since may have changed that, and then the answer only offers the button.
       let started = false;
       if (
         update.kind === "complete" &&

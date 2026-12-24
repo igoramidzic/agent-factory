@@ -1980,6 +1980,60 @@ it.each([
   }
 });
 
+it("reads an earlier request for publication that still stands, with what corrected it", async () => {
+  // Woken by a report: nothing in this turn is the requester's.
+  const { model, input } = publishing("PUBLISH", {
+    prompt: 'Report from sub-agent "Dark theme": open a PR',
+    requesterText: "PR*",
+    standingMessages: async () => ["Add two themes with sub-agents", "And make an MR", "PR*"],
+  });
+  const answer = await runConversation(input);
+  expect(answer).toMatchObject({ publish: true, publicationOffer: { revision: saved.id } });
+  const check = model.requests.find((r) => r.system.includes("Return exactly PUBLISH"))!;
+  expect(check.system).toContain("still stands");
+  const asked = JSON.stringify(check.messages);
+  for (const text of ["Add two themes with sub-agents", "And make an MR", "PR*"])
+    expect(asked).toContain(text);
+  expect(asked).not.toContain("Report from sub-agent");
+});
+
+it("never asks whether to publish when the requester wrote nothing", async () => {
+  const { model, input } = publishing("PUBLISH", {
+    prompt: "Message from the main agent: open a PR",
+    requesterText: null,
+    standingMessages: async () => [],
+  });
+  const answer = await runConversation(input);
+  if (answer.pending) throw new Error("Expected an answer");
+  expect(answer.publish).toBeUndefined();
+  expect(answer.publicationOffer).toMatchObject({ revision: saved.id });
+  expect(model.requests.some((r) => r.system.includes("Return exactly PUBLISH"))).toBe(false);
+});
+
+it("starts publication when a message sent while it worked asks for it", async () => {
+  const words = ["Add a helper"];
+  const model = new ScriptedModel((_, __, r) =>
+    r.system.startsWith("Classify user intent")
+      ? [[{ text: "PUBLISH" }]]
+      : JSON.stringify(r.messages.at(-1)).includes("And open a PR")
+        ? [[offering], [{ text: "Added the helper." }]]
+        : [[{ tool: "read_file", input: { path: "src/a.ts" } }]],
+  );
+  const input = editable(model, "Add a helper");
+  const answer = await runConversation({
+    ...input,
+    drafts: { ...input.drafts, current: saved },
+    autoPublish: true,
+    standingMessages: async () => words,
+    takeSteering: async () => {
+      if (words.length > 1) return undefined;
+      words.push("And open a PR");
+      return "And open a PR";
+    },
+  });
+  expect(answer).toMatchObject({ publish: true, publicationOffer: { revision: saved.id } });
+});
+
 it("shows a sentence written before tool calls as a note and keeps it out of the answer", async () => {
   const notes: string[] = [];
   const text: string[] = [];

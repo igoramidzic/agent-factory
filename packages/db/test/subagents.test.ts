@@ -323,10 +323,32 @@ describe.skipIf(!hasTestDatabase)("sub-agents", () => {
         },
       ]);
       expect(reports[1]!.text).not.toBe("");
+      const last = reports.at(-1)!.seq;
       // The requester's own last words are what the woken turn answers to.
       expect(await store.lastRequesterMessage(parent.id)).toBe("Compare the two parsers");
       expect(await store.lastRequesterMessage(lexer.id)).toBeNull();
-      await claim(store, parent);
+      // Only what the requester typed can stand as a request to publish.
+      expect(await store.standingMessages(parent.id, last)).toEqual(["Compare the two parsers"]);
+      expect(await store.standingMessages(lexer.id, last)).toEqual([]);
+      const working = await claim(store, parent);
+      const post = (text: string) => store.postMessage(parent.id, text, randomUUID());
+      await post("And make an MR");
+      const mr = (await store.listMessages(parent.id, 0)).at(-1)!.seq;
+      await post("PR*");
+      const pr = (await store.listMessages(parent.id, 0)).at(-1)!.seq;
+      // A message the turn has not read yet is left out.
+      expect(await store.standingMessages(parent.id, mr)).toEqual([
+        "Compare the two parsers",
+        "And make an MR",
+      ]);
+      expect(await store.standingMessages(parent.id, pr)).toHaveLength(3);
+      // Stopping the chat withdraws what was asked before it.
+      await store.requestCancel(parent.id);
+      await store.writeConversation(parent.id, working, { kind: "failed", through: pr });
+      expect(await status(store, parent)).toBe("cancelled");
+      await post("Compare them again");
+      const again = (await store.listMessages(parent.id, 0)).at(-1)!.seq;
+      expect(await store.standingMessages(parent.id, again)).toEqual(["Compare them again"]);
     } finally {
       await db.cleanup();
     }
